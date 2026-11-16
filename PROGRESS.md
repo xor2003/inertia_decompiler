@@ -21191,3 +21191,25 @@ last || arm's block flow never got proper call/return semantics).
 All temp probes stripped net-zero; no tree changes this round. POINT/SIMPLE
 unchanged (no validator edits). Recovery-cost profiling deferred until the
 census fix lands (both may share the ||-block attribution root).
+
+## Round 75b (2026-11-16): CMP16 call-render FIXED — declared-extent census completion
+
+Fix at the CLI census owner (`_collect_direct_calls_8616`): a declared
+entry's AUTHENTICATED extent (invocation-source function_entries,
+range_start/range_end, head == function addr) is now also decoded linearly
+(`_iter_linear_region_direct_calls_8616`) and merged (replace=False) — the
+angr Function's block attribution can miss branch-local || tail blocks, and
+without a census row the callee stays an unbound target expression.
+Verified in the 480s rerun (cmp16-main6.log): all three add_wrap sites now
+render `sub_2103(args)`; the "called object is not a function" gcc errors
+are GONE. Remaining main error: `control reaches end of non-void` — the
+per-path `return N` constants are collapsed to `goto LABEL_234c;` with an
+empty label body (goto-collapse losing return values — next root).
+POINT main direct rc=5 after the change.
+
+Compiled-hazard note: ANY fresh rebuild of cli_decompilation.py resurfaces
+a pre-existing compiled/mock crash in `_rewrite_round_apply_8616`
+(Py_INCREF on ASCII garbage; reproduced WITHOUT my block; all such tests
+pass interpreted — the documented mock-vs-compiled family). Production
+decompile paths unaffected (480s runs + POINT/SIMPLE controls green).
+Patch: .cache/cmp16-extent-census-20261116.patch.

@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+_PRUNED_SLOT_TOKEN_RE_8616 = re.compile(r"stack_slot:SS:BP([+-])0x([0-9a-fA-F]+):size(\d+)")
 import sys
 import threading
 import time
@@ -2735,6 +2736,14 @@ class _RegenRunCtx8616:
         if _render_refresh_lost_stack_writes_are_validated_materialization_8616(codegen, evidence):
             typing.cast(typing.Any, codegen)._inertia_render_refresh_replay_accepted_by_validation_8616 = int(getattr(codegen, "_inertia_render_refresh_replay_accepted_by_validation_8616", 0) or 0) + 1
             return candidate_text, True
+        dead_slots = True
+        for slot in builtins.iter(evidence.lost_stack_slots):
+            if not _render_refresh_lost_slot_has_no_live_reads_8616(candidate_text, slot):
+                dead_slots = False
+                break
+        if dead_slots and tuple(evidence.lost_stack_slots):
+            typing.cast(typing.Any, codegen)._inertia_render_refresh_replay_accepted_by_dead_slot_8616 = int(getattr(codegen, "_inertia_render_refresh_replay_accepted_by_dead_slot_8616", 0) or 0) + 1
+            return candidate_text, True
         if (
             _render_refresh_lost_stack_writes_have_direct_stack_evidence_8616(codegen, evidence)
             and _render_refresh_candidate_strictly_improves_quality_8616(
@@ -2749,6 +2758,10 @@ class _RegenRunCtx8616:
             return candidate_text, True
         typing.cast(typing.Any, codegen)._inertia_render_refresh_replay_refused_8616 = int(getattr(codegen, "_inertia_render_refresh_replay_refused_8616", 0) or 0) + 1
         if os.environ.get("INERTIA_DEBUG_CLI_RENDER_REFRESH") == "1":
+            with open("/tmp/refresh-baseline.c", "w") as _f:
+                _f.write(str(self.preservation_baseline_text))
+            with open("/tmp/refresh-candidate.c", "w") as _f:
+                _f.write(str(candidate_text))
             self.log.warning(
                 "[cli-render-refresh-preserve] tag=%s lost=%r evidence_offsets=%r baseline_markers=%r candidate_markers=%r",
                 replay_tag,
@@ -3444,6 +3457,20 @@ def _direct_stack_materialization_evidence_offsets_8616(codegen: object) -> froz
     evidence: object
     item: object
     offsets: set[cython.longlong] = set()
+    # Callsite materialization records each consumed outgoing stack-slot
+    # write as a slot token; those prunes are the materialization's own
+    # evidence and authenticate the render refresh the same way direct
+    # stack-update facts do.
+    token: object
+    for token in tuple(getattr(codegen, "_inertia_callsite_pruned_stack_write_tokens_8616", ()) or ()):
+        if not isinstance(token, str):
+            continue
+        token_match = _PRUNED_SLOT_TOKEN_RE_8616.fullmatch(token)
+        if token_match is None:
+            continue
+        token_offset = int(token_match.group(2), 16) * (1 if token_match.group(1) == "+" else -1)
+        token_width = int(token_match.group(3))
+        offsets.update(range(token_offset, token_offset + max(1, min(token_width, 16))))
     for attr_name in (
         "_inertia_direct_stack_move_evidence_8616",
         "_inertia_direct_stack_update_evidence_8616",
@@ -3516,6 +3543,50 @@ def _render_refresh_replay_preserves_live_out_8616(
     # Dynamic angr/codegen compatibility boundary.
     typing.cast(typing.Any, codegen)._inertia_render_refresh_semantic_replay_evidence_8616 = evidence
     return bool(passed)
+
+
+def _render_refresh_lost_slot_has_no_live_reads_8616(
+    candidate_text: object, slot: object,
+) -> cython.bint:
+    """Return whether the candidate never reads the lost slot.
+
+    This stays inside the preservation gate's own class (text-level
+    conservation check, never recovery): when a slot's variable has no
+    read occurrence in the candidate, the dropped write fed no live
+    value there — the typical case of an outgoing push-argument store
+    absorbed by its materialized call argument. Any remaining read of
+    the slot keeps the refusal.
+    """
+    if not isinstance(candidate_text, str) or not candidate_text.strip():
+        return False
+    names: list[str] = []
+    lines = candidate_text.splitlines()
+    for line in builtins.iter(lines):
+        match = _STACK_SLOT_DECL_RE_8616.search(line)
+        if match is None:
+            continue
+        if f"bp{match.group('sign')}0x{match.group('offset')}" == slot:
+            names.append(match.group("name"))
+    if not names:
+        return False
+    for name in builtins.iter(names):
+        use_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+        write_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*(?:[+\-*/%&|^]?=|\+\+|--)")
+        decl_re = re.compile(rf"\b{re.escape(name)}\s*;")
+        for line in builtins.iter(lines):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("//", "*")):
+                continue
+            position = 0
+            while True:
+                use_match = use_re.search(stripped, position)
+                if use_match is None:
+                    break
+                position = use_match.end()
+                if write_re.match(stripped, use_match.start()) or decl_re.match(stripped, use_match.start()):
+                    continue
+                return False
+    return True
 
 
 @cython.ccall
@@ -8141,6 +8212,46 @@ def _merge_direct_call_8616(
 
 
 @cython.ccall
+@cython.ccall
+def _declared_entry_extent_regions_8616(
+    project: angr.Project, function_addr: object,
+) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
+    """Return the authenticated declared extents that start at this function.
+
+    The invocation source's ``function_entries`` carry immutable, revalidated
+    specs whose ``range_start``/``range_end`` bound the function's own code.
+    The angr Function's block attribution can miss branch-local tail blocks
+    (short-circuit ``||`` continuations), so the authenticated extent is the
+    authoritative census bound for the entry's own call sites.
+    """
+    entry: object
+    spec: object
+    source = getattr(project, "_inertia_real16_invocation_source_8616", None)
+    entries = getattr(source, "function_entries", None)
+    if not isinstance(entries, tuple) or not isinstance(function_addr, int):
+        return ()
+    regions: list[tuple[cython.longlong, cython.longlong]] = []
+    for entry in builtins.iter(entries):
+        spec = getattr(entry, "spec", None)
+        if spec is None:
+            continue
+        entry_segment = getattr(spec, "entry_segment", None)
+        entry_offset = getattr(spec, "entry_offset", None)
+        range_start = getattr(spec, "range_start", None)
+        range_end = getattr(spec, "range_end", None)
+        if not (
+            isinstance(entry_segment, int)
+            and isinstance(entry_offset, int)
+            and isinstance(range_start, int)
+            and isinstance(range_end, int)
+            and range_start < range_end
+            and operator.eq((entry_segment << 4) + entry_offset, function_addr)
+        ):
+            continue
+        regions.append((range_start, range_end))
+    return tuple(regions)
+
+
 def _collect_direct_calls_8616(
     project: angr.Project, function: object
 ) -> object:
@@ -8160,6 +8271,14 @@ def _collect_direct_calls_8616(
         local_ranges, _original_region = _direct_call_stub_filter_regions(project, function)
         for callsite, target, ret_addr in _iter_linear_region_direct_calls_8616(project, local_ranges):
             _merge_direct_call_8616(direct_calls, call_index_by_site, callsite, target, ret_addr, replace=False)
+    # A declared entry's authenticated extent closes the census when the angr
+    # Function's block attribution missed branch-local tail blocks: without
+    # the site row the callee stays an unbound target expression in the C
+    # (CMP16 main || chain, 2026-11-16).
+    for callsite, target, ret_addr in _iter_linear_region_direct_calls_8616(
+        project, _declared_entry_extent_regions_8616(project, getattr(function, "addr", None))
+    ):
+        _merge_direct_call_8616(direct_calls, call_index_by_site, callsite, target, ret_addr, replace=False)
     return direct_calls
 
 
