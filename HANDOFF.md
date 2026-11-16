@@ -79,23 +79,23 @@ examples/compiler_coverage/signatures/lib-bcc31s.pat`
 
 ## Next actions (in order)
 
-1. **2/16 closed** (POINT + SIMPLE, both suite-PASSED; controls
-   `.cache/point-suite-r74c`, `.cache/simple-suite24`/`25`).
-2. **CMP16 (word_comparisons@msc51-small) — 6/7 heads CONDITIONAL direct**;
-   declared lane fully built: `.cache/compiler-coverage-resume-20261110/
-   declared-compare16-msc51-main.json` (captures in compare16-msc51-native/,
-   ONE gdb session for all 8 states; module offsets = COD listing +0x10).
-   REMAINING blockers, both in main 0x211d: (a) x86-16 function-recovery
-   timeout (120s and 480s both insufficient — recovery cost defect);
-   (b) recovered C renders add_wrap_u16 calls as
-   `(inertia_cs*16+8991-inertia_cs*16-540)()` — address arithmetic instead
-   of the callee symbol — plus a missing final return (gcc portable-flat
-   refuses; see .cache/agent-tool-output/cmp16-main2.log + /tmp/inertia-
-   recompile-drmlm2re/generated.c lines 234/238/258). Root the call-target
-   lowering for 0x2103 first, then the recovery cost; then suite → 3/16.
-3. Operational: staging cp MUST use the FULL module .so name (short names
-   created a stray module and masked two rebuilds); verify .so mtime after
-   install. Tools AND inertia have compiled shadows.
+1. **2/16 closed** (POINT + SIMPLE; controls .cache/point-suite-r74c,
+   .cache/simple-suite24/25).
+2. **CMP16 (word_comparisons@msc51-small)**: declared lane built (7
+   entries), 6/7 heads CONDITIONAL direct; call-render FIXED r75
+   (declared-extent census completion — all add_wrap sites now
+   sub_2103(args); commit 7c98eab1a). REMAINING blockers, both main
+   0x211d: (a) goto-collapse LOSES the per-path `return N` constants —
+   fail-paths became `goto LABEL_234c;` with an EMPTY label body → gcc
+   "control reaches end of non-void" (witness .cache/agent-tool-output/
+   cmp16-main6.log); root in the return-chain/goto-collapse owner
+   (return_chains.py family); (b) x86-16 function recovery cost —
+   120s suite timeout insufficient, 480s completes (cmp16-main6 did);
+   profile INERTIA_CHILD_CPROFILE. Then suite → 3/16 + POINT control.
+3. Compiled hazards: any fresh cli_decompilation.py rebuild resurfaces a
+   pre-existing mock-crash in _rewrite_round_apply_8616 (interpreted
+   passes; production unaffected). Tools AND inertia have compiled
+   shadows; staging cp must use FULL module .so names.
 
 ## Verification discipline reminders
 
