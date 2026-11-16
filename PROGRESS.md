@@ -21154,3 +21154,40 @@ recovery cost.
 POINT control: r74/r74b timed_out — STALE-BUILD artifact (wide-acceptance .so
 was live), not a real regression; clean control rerun r74c after the correct
 rebuild. Patch: .cache/cmp16-validator-lanes-20261116.patch.
+
+## Round 75 (2026-11-16): CMP16 main call-render root DIAGNOSED to the census boundary
+
+The `(inertia_cs*16+8991-inertia_cs*16-540)()` callee leak is NOT a rendering
+bug — it is a CALL-SITE CENSUS GAP. Evidence chain (three 480s instrumented
+runs + direct VEX dumps):
+
+1. ALL 21 near-call VEX targets in main share one shape: the lifter emits
+   target = cs<<4 + ((const(next_ip) − cs<<4) + rel16) — the architectural
+   projection composes linear→offset→linear and leaves TWO cs<<4 terms that
+   pyvex/AIL never cancel. Constant folding is therefore downstream-only.
+2. `owned-inventory` (callsite summaries, from function.get_call_sites()) has
+   19 of main's 21 sites: everything up to and including the FIRST add_wrap
+   site 0x2306, but NOT 0x231c/0x2332 (the || chain's last two calls).
+   `represented` (blocks in the structured C) has all 21 — the structuring
+   tree knows the blocks; the angr Function does not.
+3. The CLI stub seeding (`INERTIA_DEBUG_CALLSITE_SEEDING`) seeds only
+   0x2123..0x2306 — `_iter_capstone_direct_calls_8616` walks
+   `function.block_addrs_set`, which lacks the || continuation blocks → no
+   stub, no summary, no ledger entry → `_bind_site_callee_from_ledger_8616`
+   never fires (probe: zero invocations) → angr renders the raw target
+   expression as the callee.
+
+ROOT (named, not yet fixed): the declared-lane angr Function's
+block_addrs_set is missing the || tail blocks of main (0x2319+). Candidate
+owners to check next: the declared function boundary/reachability walk that
+populates the Function (`bounded_entry_function_boundary_8616` /
+declared_entry_pipeline scoped CFG), or complete the census at the CLI owner
+by also walking the authenticated declared extent linearly
+(`_iter_linear_region_direct_calls_8616(project, [(range_start, range_end)])`
+already exists for the original-project lane).
+
+The missing final `return` in main's C is downstream of the same gap (the
+last || arm's block flow never got proper call/return semantics).
+All temp probes stripped net-zero; no tree changes this round. POINT/SIMPLE
+unchanged (no validator edits). Recovery-cost profiling deferred until the
+census fix lands (both may share the ||-block attribution root).
