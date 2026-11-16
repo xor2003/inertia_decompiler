@@ -3948,6 +3948,31 @@ class _JccRewriteRun8616:
         )
 
     @cython.ccall
+    def _cond_is_inverted_zero_equality_8616(
+        self, cond: object, decoded: _DecodedCmpGuard8616
+    ) -> cython.bint:
+        """Recognize ``CmpEQ(x, 0)`` as the negation of a ``CmpNE(x, 0)`` truthy guard.
+
+        A previously materialized inverse often canonicalizes the logical Not
+        into an explicit zero equality. The decoded plan still carries the
+        branch-taken polarity, so replacing that condition without inverting
+        would flip the arm polarity (SIMPLE switch_fold case 0, 2026-11-16).
+        """
+        cond_rhs: object
+        truthy: object
+        if not (isinstance(cond, CBinaryOp) and str(cond.op) == "CmpEQ"):
+            return False
+        if str(decoded.op) != "CmpNE":
+            return False
+        cond_rhs = cond.rhs
+        while isinstance(cond_rhs, CTypeCast):
+            cond_rhs = cond_rhs.expr
+        if not (isinstance(cond_rhs, CConstant) and isinstance(cond_rhs.value, int) and cond_rhs.value == 0):
+            return False
+        truthy = decoded.expr if decoded.expr is not None else decoded.lhs
+        return _same_c_expression_8616(cond.lhs, truthy)
+
+    @cython.ccall
     def _build_rewrite_8616(self,
         cond: object,
         decoded: _DecodedCmpGuard8616,
@@ -3970,6 +3995,13 @@ class _JccRewriteRun8616:
         tags["inertia_jcc_materialized_8616"] = True
         tags["inertia_jcc_polarity_evidence_8616"] = polarity_evidence.value
         invert_guard = self._condition_inverts_decoded_guard_8616(cond)
+        if (
+            not invert_guard
+            and polarity_evidence is not _JccPolarityEvidence8616.JCC_TARGET_BODY
+            and polarity_evidence is not _JccPolarityEvidence8616.JCC_TARGET_FOLLOWING_SIBLING
+            and self._cond_is_inverted_zero_equality_8616(cond, decoded)
+        ):
+            invert_guard = True
         if polarity_evidence is _JccPolarityEvidence8616.JCC_TARGET_BODY:
             invert_guard = False
         elif polarity_evidence is _JccPolarityEvidence8616.JCC_TARGET_FOLLOWING_SIBLING:
@@ -4290,6 +4322,14 @@ class _JccRewriteRun8616:
 
         def _replace_nested_condition(child: object) -> object:
             nested_replacement: object
+            if isinstance(child, CConstant):
+                # A leaf constant inside a larger expression is data, not a
+                # decoded-guard host: Boolean-encoding ITE arms (0/1) and
+                # flag-lane masks (e.g. 0x40) carry the branch tags they were
+                # built under. Replacing such a constant with the decoded
+                # guard expression collapses the encoding and inverts the
+                # guard's truth (SIMPLE switch_fold case 0, 2026-11-16).
+                return child
             nested_replacement = self._rewrite_condition(child)
             return child if nested_replacement is None else nested_replacement
 

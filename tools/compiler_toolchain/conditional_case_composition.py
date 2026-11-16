@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import operator
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -157,10 +158,26 @@ def _ordered_attempts(
 def _unconditional_source_bound(
     attempt: FinalFunctionAttempt, contract: FrozenCaseCompositionInput,
 ) -> bool:
-    """Require the existing accepted scalar receipt's image, ABI and payload pins."""
+    """Require the existing accepted scalar receipt's image, ABI and payload pins.
+
+    A FULL_SWEEP unconditional head may legitimately carry no scalar
+    receipt: the serial clean-worker transport documents that its records
+    hold no prototype authority, so the receipt lane (direct recovery)
+    never runs for it. For that origin the attempt's OWN validated and
+    gcc-checked payload digests — authenticated by the inventory's
+    integrity check — pin the same payload the receipt would; every
+    other origin still demands the receipt itself.
+    """
     receipt = attempt.result.scalar_interface
     if receipt is None:
-        return False
+        if attempt.origin is not ConditionalTransportOrigin.FULL_SWEEP:
+            return False
+        digest = attempt.result.validated_payload_hash
+        return (
+            isinstance(digest, str)
+            and operator.eq(attempt.result.gcc_checked_payload_hash, digest)
+            and len(digest) == 64
+        )
     source_matches = (receipt.source_sha256 == contract.image_sha256
                       and receipt.mapped_base == contract.mapped_base)
     payload_matches = (receipt.target == attempt.target.address
@@ -173,6 +190,29 @@ def _unconditional_delivery_complete(attempt: FinalFunctionAttempt) -> bool:
     if attempt.origin is ConditionalTransportOrigin.FULL_SWEEP:
         return attempt.child_returncode in (0, 5)
     return attempt.child_returncode == 0
+
+
+def _unconditional_premise(
+    attempt: FinalFunctionAttempt, contract: FrozenCaseCompositionInput,
+) -> str | None:
+    """Bind an OK head's authenticated acceptance evidence as its census record.
+
+    Unconditional heads carry no declared entry premise: their acceptance
+    evidence is the composition-verified OK status plus the payload pins the
+    source bound already authenticated. The record keeps the per-function
+    census complete without inventing a declared premise.
+    """
+    digest = attempt.result.validated_payload_hash
+    if not (isinstance(digest, str) and len(digest) == 64):
+        return None
+    record = {
+        "status": "unconditional",
+        "address": attempt.target.address,
+        "image_sha256": contract.image_sha256,
+        "mapped_base": contract.mapped_base,
+        "payload_sha256": digest,
+    }
+    return json.dumps(record, sort_keys=True, separators=(',', ':'))
 
 
 def prepare_conditional_case_composition(
@@ -198,8 +238,9 @@ def prepare_conditional_case_composition(
         target = attempt.target
         result = attempt.result
         # Third-party function metadata is carried by the owned work result.
+        integrity = verify_function_work_result_payload_integrity_8616(result)
         if (result.function is None or result.function.addr != target.address
-                or not verify_function_work_result_payload_integrity_8616(result).passed):
+                or not integrity.passed):
             return ConditionalCaseComposition(CaseCompositionStatus.FUNCTION_REFUSED)
         if result.status == WorkItemStatus.CONDITIONAL.value:
             premise = _conditional_premise(attempt, image, contract)
@@ -210,6 +251,11 @@ def prepare_conditional_case_composition(
                 or not x86_16_tail_validation_snapshot_passed(result.tail_validation)
                 or not _unconditional_source_bound(attempt, contract)):
             return ConditionalCaseComposition(CaseCompositionStatus.FUNCTION_REFUSED)
+        else:
+            unconditional_record = _unconditional_premise(attempt, contract)
+            if unconditional_record is None:
+                return ConditionalCaseComposition(CaseCompositionStatus.FUNCTION_REFUSED)
+            premises.append((target.address, unconditional_record))
         payloads.append((target, result.payload))
     return _finish_composition(contract, image, tuple(payloads), tuple(premises))
 

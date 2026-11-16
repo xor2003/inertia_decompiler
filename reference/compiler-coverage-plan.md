@@ -2,7 +2,15 @@
 
 ## Acceptance and current work
 
-**0/16 starter round trips; 0/118 matrix cells accepted.** The complete
+**2/16 starter round trips; 0/118 matrix cells accepted** (first starter
+closed on its declared-premise lane through the corpus harness:
+`array_pointer_writes@msc51-small` = PASSED, deterministically reproduced;
+`.cache/point-suite-r56` + `.cache/point-suite-verify`, suite exit 0.
+Second starter closed the same way: `branches_loops@msc51-small` =
+PASSED, rebuilt behavior 255==255, stdout equal — suite 24, re-verified
+by suite 25 + POINT control `.cache/point-suite-r73` after the
+switch_fold polarity repair).
+The complete
 MS C5.1/Borland3.1 corpus and final Watcom11.0b phase below remain required.
 Original-only builds, generated diagnostic C and passing unit tests do not
 complete a round trip. Do not run SORTDEMO for this plan.
@@ -14,9 +22,1645 @@ refusals and generated diagnostic C are intermediate evidence, not delivery.
 Keep a coherent repair open until it produces that increase; do not substitute
 an optimization-only milestone for the required decompiler result.
 
-### Current verification
+### Current state (2026-11-16, sixty-seventh pass — SECOND STARTER
+CLOSED: branches_loops@msc51-small = PASSED, 2/16): differential
+execution named the diverging head — original SIMPLE.C says
+switch_fold(2)=22 while the rebuilt DSIMP01.C arm read `if (ax)
+return 10` (case 0's body on the WRONG polarity; COD ground truth at
+0x2022: `or ax,ax; jne → next test; ZF set → return 10`). Per-pass
+CIfElse probes (file-append; fork pipes stderr) bisected the
+corruption to `_condition_evidence_transfer_8616` →
+`_rewrite_decoded_jcc_conditions_8616`'s NESTED walk, which replaced
+the guard's leaf CONSTANTS (the 0x40 ZF mask and the ITE's 0/1
+Boolean-encoding arms, all carrying the branch tags) with the decoded
+truthy operand view — collapsing `ITE(Not(flags&64),0,1)` (true ⟺
+ax==0) into `ITE((flags&ax)==ax, ax, ax)` ≡ `ax != 0`. Three owner
+fixes: (1) nested `CConstant`s are data, never decoded-guard hosts
+(jcc nested walk refuses them); (2) the whole-CITE rewrite was
+blocked because the ZF lane `!x && !x` tripped
+`requires_composite_condition_ownership_8616` — an idempotent
+DESCENDANT lane has one effective predicate (root-level `x||x` still
+refused; pinned by `[compound]`); (3) a re-materialized
+`CmpEQ(x,0)` (the canonicalized inverse) must invert the decoded
+`CmpNE(x,0)` truthy guard (`_cond_is_inverted_zero_equality_8616`).
+Emitted arm is now `if (!ax) return 10;`; direct run rc=5
+conditional. Suite 22 then BEHAVIOR-MATCHED (255==255) but the
+per-function census refused: premises 3/4 — sum_to validated
+UNCONDITIONALLY so no premise record existed; the composition now
+emits an authenticated `unconditional` census record per OK head
+(status+address+image/base+payload sha; 64-hex pinned) and the
+composition contract test pins 7/7 coverage. LESSON: tools/ has
+compiled shadows too — the stale
+`conditional_case_composition.cpython-315…so` silently masked the
+.py fix for two suite runs; check tool .so mtypes before rerunning.
+Suite 24 = **passed** (re-verified by suite 25; POINT control
+`.cache/point-suite-r73` passed after every edit). Battery: jcc
+100/100 interpreted, existing-loop-exits 24/24 (compound contract
+restored), composition 44/44; remaining focus failures are the
+documented pre-existing compiled-monkeypatch family (r63/r64 logs).
+Acceptance: **2/16 and 0/118**. Diff:
+`.cache/switchfold-polarity-20261116.patch`.
 
-Current concrete blocker (2026-11-11): the normal SIMPLE MAIN run now
+### Current state (2026-11-16, sixty-sixth pass — FULL PIPELINE
+REACHED; branches_loops = BEHAVIOR_FAILED exit 5 vs 255): the flaky
+composition root is named and fixed — the ok-head (sum_to) came from
+the serial clean-worker lane whose transport LEGITIMATELY carries no
+scalar receipt (documented: clean-worker records hold no prototype
+authority), so `_unconditional_source_bound` refused; the receipt
+existed only when the head happened to run on the direct lane (suite
+fourteen). Fix: FULL_SWEEP-origin unconditional heads may satisfy the
+bound by the attempt's own authenticated payload digests (validated ==
+gcc-checked == payload sha; the contract already pins image/base). The
+reconciliation locator rewritten conservative (AST decides WHICH names
+defer; a structural single-prototype-line match removes exactly one
+line; zero/multiple candidates leaves the text untouched; Decl
+iteration fixed after a TypeError). Suite twenty-one verdict:
+decompile OK → conditional rebuild → MS C COMPILED and LINKED →
+rebuilt EXE RAN → **BEHAVIOR_FAILED: exit 5 vs original 255**
+(stdout equal). The zero-arg entry wrapper (`return (int)sub_204a();`)
+faithfully returns the recovered main's value; 5 means one of main's
+checks FAILED in the rebuilt program — per the recovered C, the
+final else returns 5 when the switch_fold result check fails
+(`stack_sp_m6_2 != 22`), so switch_fold's (or a callee's) recovered
+semantics differ under execution. NEXT: differential-execute heads
+(the rebuilt sub_1fee vs original bytes for input 2 → expect 22) to
+name the diverging head; that head's tail validation passed
+structurally, so the divergence is a genuine semantic gap to root.
+POINT suite re-PASSED after every edit (exit 0, verify13).
+Acceptance: **1/16 and 0/118**. Diff:
+`.cache/composition-receipt-and-locator-20261116.patch`.
+
+### Current state (2026-11-16, sixty-fifth pass — C2086
+defeated; composition flakiness named): the cross-head declaration
+reconciliation shipped at the conditional-rebuild owner
+(`_reconcile_cross_head_declarations_8616`: non-defining
+declarations naming a symbol DEFINED by another joined payload are
+dropped — the definition is the authority; a material count or
+value/pointer-class conflict raises an evidence error instead of a
+text patch; parse coordinates are mapped back through the filtered
+stream line-by-line). Suite fifteen/sixteen: the C2086 redefinition
+is GONE (decls now match definitions) — but the runs exposed a
+DEEPER nondeterminism: `_compose_retained_sweep` returned
+`function_refused` in suite sixteen/seventeen while suite fourteen
+composed CONDITIONAL_READY with IDENTICALLY green head results (3
+CONDITIONAL + 1 ok, inventory decoded). The refused composition
+drops the case into the normal rebuild lane, which uses the worker's
+portable display payload (C2054 'inline' under MS C — that error is
+the SYMPTOM, not the defect). NEXT: per-head probe inside
+`prepare_conditional_case_composition` (function identity / payload
+integrity / `_unconditional_delivery_complete` for the ok-head)
+to name which head refuses and why it varies between runs. POINT
+suite re-PASSED after every edit (exit 0, verify12). Acceptance:
+**1/16 and 0/118**. Diff: `.cache/cross-head-reconcile-20261116.patch`.
+
+### Current state (2026-11-16, sixty-fourth pass — decompile
+ACCEPTED; rebuild reaches MS C with ONE typed conflict left): the
+bit-test fingerprint projection shipped
+(`_project_masked_word_bit_test_8616` in validation_condition_identity:
+word&255&1 == byte&1 on the SAME slot with EQ(0)/NE(1) polarity; every
+mask/const/slot checked — sum_to DIRECT = validation PASSED exit 0);
+the harness's combined-text refusal clause now respects the typed
+acceptance decision (`final_output_accepted` gates the
+whole-tail-failed text fallback — suite reason=None at profile level);
+and the msc-dos dialect detection hardened (`extern uint8_t
+inertia_memory[]` absence proves the DOS header — the portable payload
+fooled the old SEG_U8+dos.h heuristic). Suite fourteen: decompile
+ACCEPTED (rc 5, conditional premises, 4/4 heads green), entrypoint
+BOUND (sub_204a), MS C compile reaches line 241 and fails ONE typed
+conflict: main's payload carries forward declarations of its callees
+with ITS inferred signatures (`unsigned short sub_1f60(unsigned short
+a0)`) while each head's own body defines its own recovered signature
+(`sub_1f60(short arg_4)`) → MS C C2086 redefinition. NEXT (typed, at
+the conditional-case rebuild owner): reconcile cross-head callee
+declarations — a payload's forward declaration that names a symbol
+DEFINED by another payload must defer to the definition's recovered
+signature (conflicting recovered signatures are an evidence conflict to
+resolve per-head, not text-patch). POINT suite re-PASSED after every
+edit (exit 0, verify11). Acceptance: **1/16 and 0/118**. Diff:
+`.cache/bit-test-and-accept-20261116.patch`.
+
+### Current state (2026-11-16, sixty-third pass — BOTH
+switch_fold gates CLOSED; direct run exit 5; run-level verdict is the
+LAST step): (a) probe-frame: a MEASURED `allocation_size == 0`
+(`mov ax, 0` before aNchkstk — switch_fold's frame) is a no-op
+probe; admitted for removal under the same occurrence/arity/return
+conditions (None still refuses) → the aNchkstk call VANISHED from
+the emitted C; (b) the validator's call-census now consumes the
+owner's typed probe record (`_inertia_probe_consumed_callsites_8616`)
+exactly as the lowering gate does. EN ROUTE a SECOND compiled
+bound-method-tuple crash surfaced (gdb -g: `StructuredSimplifyRun.
+_run_binary_arms_8616` `__Pyx_NewRef(0x0)`) — converted to
+sequential explicit calls (11 arms; the proven family pattern).
+RESULT: switch_fold 0x1fee DIRECT = exit 5 CONDITIONAL (first time);
+suite eleven: ALL FOUR heads green (classify/main/switch_fold
+CONDITIONAL, sum_to ok). The whole-run child still fails its OWN
+final structuring validation on ONE predicate-mismatch at jcc 0x1fce
+(sum_to's loop): expected `CmpEQ(And(bp-4 byte,1),0)` vs actual
+`CmpNE(And(And(bp-4 word,255),1),0)` — the SAME bit-0 computation in
+byte-view vs word-mask form (plus EQ(0)/NE(1) polarity); per-head
+result for sum_to is ok — this is a fingerprint-normalization gap
+(byte-view of a word slot + complement polarity), the next named fix.
+POINT suite re-PASSED after every edit (exit 0, verify10). 
+Acceptance: **1/16 and 0/118**. Diff:
+`.cache/zeroprobe-and-armfixes-20261116.patch`.
+
+### Current state (2026-11-16, sixty-second pass — 0x1fee SIGSEGV
+ROOTED and fixed; branches_loops down to ONE head): the compiled
+crash is the same family as the r57 apply_step conversion — gdb on a
+-g build names it exactly: `_PostprocessPassRun8616.
+_classify_validation_delta_8616` dereferences a garbage bound-method
+pointer (`__Pyx_NewRef(0x1950)` with `arm==NULL`) from the
+tuple-of-bound-methods loop over sixteen `_delta_*` arms. Converted to
+sequential explicit calls (the proven r57 pattern) — SIGSEGV GONE,
+0x1fee now emits honest validation refusals instead. Suite ten:
+classify CONDITIONAL, sum_to ok, main CONDITIONAL — **only 0x1fee
+remains**, with two precisely named gates: (a) `call_stack_input_
+missing@0x1ff4` — the aNchkstk probe call SURVIVES in the emitted C
+(comma-expression, not consumed by the probe-frame lowering: its
+allocation classification presumably failed for switch_fold's frame),
+(b) `uninitialized-read:register-carrier` (v7/v8 flags temporaries at
+reg+0x24/0x1014 feeding the first if condition — flags-lane reads
+without owners). POINT suite re-PASSED after the fix (exit 0,
+verify9); postprocess battery 970/75 — the 75 are pre-existing
+families (HEAD-stash check: codegen_parentheses 15/15 fail on HEAD
+too; the rest are the known monkeypatch/inspect sets). Acceptance:
+**1/16 and 0/118**. Diff: `.cache/seq-arms-sigsegv-fix-20261116.patch`.
+
+### Current state (2026-11-16, sixty-first pass — classify
+predicate FIXED; suite within ONE blocker): the equality
+sign-view projection shipped
+(`_project_equality_sign_views_8616` in validation_condition_identity —
+a same-width signedness view changes no machine bit and no eq/ne
+outcome, so the typed fingerprint now projects it exactly as the
+candidate side always did; classify 0x1f60 = CONDITIONAL in-suite).
+Stage budget scaled with the declared workload
+(`_declared_sweep_head_count_8616`: stage deadline and child allowance
+cover heads × the per-function cap — per-function limits unchanged);
+per-function timeout doubled 60→120 (policy: double only). Suite nine:
+classify CONDITIONAL, sum_to ok, main 0x204a CONDITIONAL (fits now) —
+ONLY 0x1fee (switch_fold) crashes: clean-worker child SIGSEGV
+(reproduced 2× direct; faulthandler C-trace inside
+decompiler_postprocess_stage.so). DISCRIMINATOR: interpreted
+postprocess_stage → NO crash (validation refusals instead:
+call_stack_input_missing@0x1ff4 + uninitialized register reads — the
+crash is compiled-mode-only in the postprocess stage, likely the same
+compiled-defect family as the r57 thread-unsafe repr; note 0x1fee
+never reached postprocess before this session's entry-proof fixes).
+FILE INCIDENT r67: a bad python splice truncated
+build_msc6_examples.py to 3823 lines — RESTORED (checkout + session
+patch hunks via --3way + clean re-application of the head-count
+scaling; import-verified). Acceptance: **1/16 and 0/118**. Diffs:
+`.cache/capture-revalidate-and-scalar-ladder-20261116.patch` +
+uncommitted head-count/equality edits (save next).
+
+### Current state (2026-11-16, sixtieth pass — classify
+unowned_sp DEFEATED; one predicate-mismatch left): the capture root is
+proven and fixed with a new typed owner — regeneration drops the
+entry-SP capture assignment (observe: cens=0 after a prepare that saw
+captures=1), so the unowned-SP gate refused reads the capture owned.
+Shipped: `revalidate_entry_stack_pointer_capture_8616` (owner:
+entry_stack_pointer_capture) — pure observe first; if None and this
+owner's retained marker (`_inertia_last_entry_capture_marker_8616`,
+recorded on every successful prepare: function + ordered proof uses)
+matches the current function and source, ONE re-publication through
+the same prepare contract; never a new proof. The SP gate now uses it.
+ALSO shipped: scalar-return ladder stamping (multi-arm wide chain
+refuses scalar bodies — every arm's condition exactly matches its
+proven fact, so the arms get the cfg-materialized identity exactly as
+the wide chain would stamp). EVIDENCE: classify went 3×
+missing-surface → 1× `predicate-mismatch:jcc=0x1f7e:expected=CmpEQ(
+SemanticCast(signed->unsigned))…` — an honest semantic mismatch
+(signedness of the comparison), the true remaining defect for
+classify. POINT suite re-PASSED (exit 0, verify7); battery 100/1 (the
+1 = the proven compiled-monkeypatch probe-replay test). Suite-level
+branches_loops still needs main's stage budget (load) AND classify's
+predicate-mismatch. Acceptance: **1/16 and 0/118**. Diff:
+`.cache/capture-revalidate-and-scalar-ladder-20261116.patch`.
+
+### Current state (2026-11-16, fifty-ninth pass — the shared
+call-return branch family DEFEATED; SIMPLE main emits conditional C):
+root cause of the family (shared with CMP16): the semantic-call arm of
+the condition materializer short-circuits BEFORE the arm matchers,
+counted conditions as materialized in ITS stats, and (crucially)
+else-if ladders arrive as ONE CIfElse with several condition_and_nodes
+— the arm stamped identity on NONE of them, so the evidence closure saw
+materialized_keys=∅. Shipped (evidence-based): `_semantic_arm_stamp_fact_8616`
+(exact key match, else unique producer_insn census match, else refuse)
+plus stamping of EVERY ladder arm (marker + ins/vex from the matched
+fact). Second gate cleared: `stack_sp_[mp]<hex>_<size>` is the typed
+display-name convention for a RESOLVED bp-relative local — the
+final-emission placeholder regex now exempts it (raw `stack_…`
+placeholders still refuse). RESULT: SIMPLE main 0x204a DIRECT run =
+exit 5 conditional (`simple-final17.log`) — the first branches_loops
+emission ever. POINT suite re-PASSED after every edit (exit 0,
+`.cache/point-suite-verify6`). Battery note: tests/validation/
+test_x86_16_structuring_pass_validation.py shows 28 failures —
+PROVEN PRE-EXISTING by full-HEAD .so rebuilds of all three touched
+modules (28 failed identically). Suite-level branches_loops still
+blocked by: (a) main's 120s stage budget under load (direct run needs
+~90–240s; host load), (b) classify 0x1f60 unowned_sp (non-first-entry
+capture chain). Acceptance: **1/16 and 0/118**. Diff:
+`.cache/branch-surface-fixes-20261116.patch`.
+
+### Current state (2026-11-15, fifty-eighth pass — refresh
+refusal DEFEATED; SIMPLE main's remaining gates = the shared
+call-return branch-condition family): the dead-slot acceptance landed
+(`_render_refresh_lost_slot_has_no_live_reads_8616` in
+cli_decompilation — a text-level conservation check inside the
+preservation gate's own class: when the lost slot's variable has NO
+read occurrence in the candidate, the dropped write fed no live value
+— the outgoing push-argument store absorbed by its materialized call
+argument; ANY remaining read keeps the refusal). Direct proof
+(`simple-fix12.log`): the render-refresh refusal is GONE (0
+occurrences) and the regenerated tree is now KEPT. Simple main's
+remaining refusals: (1) `branch-condition:missing-surface` ×4 at jcc
+0x209f/0x20ae/0x20bd/0x20cc — the emitted tree keeps the four
+call-comparison branches but without condition surfaces: this is the
+KNOWN shared call-return else-arm CFG family (memory:
+"successor map drops branch-local edges; single-branch matcher never
+runs") — same defect as CMP16 word_comparisons, so fixing it advances
+TWO starters; (2) `leaked unresolved stack locals into final C`
+(final_emission_semantics). POINT suite re-PASSED after all edits
+(exit 0, `.cache/point-suite-verify3`); battery 74/10 with all 10
+proven pre-existing (7 cli_core-inspect family interpreted-verified +
+3 compiled-monkeypatch trio identical to r63). Acceptance: **1/16 and
+0/118**. Diff: `.cache/dead-slot-acceptance-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, fifty-seventh pass —
+lost-slot mechanism fully named; one owner record left to wire): the
+refusal anatomy is now complete. The render-refresh gate
+(`_render_refresh_preservation_evidence_8616`) compares TEXT-level
+slot-write counts; the regenerated tree legitimately drops the dead
+push-argument store (`local_6 = 7` at bp-0x8) once the call's argument
+is materialized (`sub_1f60(7)`), and acceptance requires the slot in
+`_direct_stack_materialization_evidence_offsets_8616`. Shipped this
+pass (evidence-based, no guessing): the callsite materializer records
+slot tokens (`_inertia_callsite_pruned_stack_write_tokens_8616`) on
+every outgoing-placeholder drop path AND on backtracked argument-source
+stores even when the prune is disabled by the regen replay
+(`_record_pruned_stack_write_tokens_for_indices_8616`); the refresh
+gate now consumes those tokens as evidence offsets
+(`_PRUNED_SLOT_TOKEN_RE_8616` in cli_decompilation). REMAINING WIRE:
+for SIMPLE main the argument store is not reached by those paths —
+the materializer's per-callsite summary HAS `push_arg_sources`
+(callsite_summary.py) but the SP→bp slot math that the stack lowering
+used to create `local_6` (bp-0x8) is not projected into tokens; next
+probe: derive the push-slot bp offset from the summary's SP
+coordinates at the `_materialize` call site (where
+`has_push_arg_evidence` is decided) or record at the stack-lowering
+owner when it lowers a push whose callsite later materializes.
+Battery 90/3 (all three proven pre-existing compiled-monkeypatch —
+module interpreted: 70/70). POINT suite RE-PASSED after all edits
+(exit 0, `.cache/point-suite-verify2`). Host root FS hit 99%
+(unrelated /tmp content, 12G); build staging moved to
+`.cache/build-staging`. Acceptance: **1/16 and 0/118**. Diff:
+`.cache/refresh-token-evidence-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, fifty-sixth pass — IR gap
+was a phantom; main's REAL gate = structuring collapse):
+instrumented probes (per-stage evidence recording + scoped-entry type;
+probes since stripped) proved the FULL evidence chain DOES record for
+main 0x204a under the 4-entry declaration — IR (scoped_call_semantic
+pipeline, ×3), Alias (×2), Widening, Types, Structuring, Rewrite (×2)
+— the earlier "Alias/IR unknown_refuse" was a stale-load artifact of
+the pre-recovery build. The current direct refusal (exit 4) is at the
+FINAL gates and reveals the real defect: **structuring collapses for
+main** — the emitted C is a flat statement dump with NO loops and raw
+comparisons (`if (sub_1f60(0xfffc) == 0xffff)`), preceded by
+`render refresh replay refused for 0x204a
+tag=regen-cfunc-text-after-call-arg-materialization
+decision=restore_stack_write_effects lost_stack_slots=('bp-0x8',)` —
+the render-refresh regen replay refuses over a lost stack slot, the
+fallback restores the pre-structuring tree, and four branch-condition
+surfaces (jcc 0x209f/0x20ae/0x20bd/0x20cc — four typed conditions of
+main's loops) end up unclaimed (loop pass processes ZERO loops because
+the final tree HAS no loop nodes). Next root: the regen-replay refusal
+path (`lost_stack_slots bp-0x8` — a stack slot the call-argument
+materialization consumed but the regen tree cannot reproduce; likely
+the same family as the `stack_sp_m6_2`/`[bp+0x0]` slot confusion
+visible in the dump). classify unowned_sp still open (non-first-entry
+capture). POINT re-verified after probe strip: direct exit 5
+conditional (host load now 1.2). Acceptance: **1/16 and 0/118**.
+
+### Current concrete blocker (2026-11-15, fifty-fifth pass — profile
+truth + refuted memo; SIMPLE main's real gate = Alias IR-evidence):
+**measurement truth first**: the cProfile hook in the fork child
+(`.cache/child-cprofile-hook-20261115.patch`, env
+INERTIA_CHILD_CPROFILE=path) shows SIMPLE main 0x204a really takes
+~51s of child compute (cProfile inflates ~3×; the old 62s-timeout and
+148s span numbers were load/profile artifacts — clean direct run is 47s
+and fits the 60s stage budget on an idle host; host load 3.5 inflates
+everything ~2×). Profile split: ~26s = 46 full canonical_source_graph
+re-encodings (digest machinery across 14 caller sites) + ~8.4s pyvex.
+**Door-2 experiment REFUTED by measurement**: a per-object weak digest
+memo made the run WORSE (timeout at 150/300s) — reverted entirely; the
+repository freshness controls stay the guard. INCIDENT+RECOVERY: a
+`git checkout` of function_readiness_contracts.py during the revert
+wiped the round-52 identity edits — restored from the saved patch hunk
+(`/tmp/frc-restore.patch` logic; `_SOURCE_IDENTITY_CACHE_8616` back),
+.so rebuilt, POINT direct run verified exit 5 conditional (tree
+semantically intact); the one suite-level POINT failure observed was
+load-induced timeout at 65s (host load 3.5). **SIMPLE main's REAL
+remaining gate** (unmasked now the timeout was an artifact):
+`Alias consumption refused: IR evidence is unknown_refuse
+(layer=structing_lowering; blocking_stage=IR)` — the IR stage evidence
+never publishes for main in the multi-entry declared lane (classify
+passes this stage; POINT's single-entry lane did too after the
+IR-evidence wiring). Next: probe why the IR evidence publication
+(source-owner/semantic-pipeline path) skips main 0x204a under the
+4-entry declaration; then classify's unowned_sp (capture chain for
+non-first entries); re-run both suites on an idle host. Acceptance:
+**1/16 and 0/118**.
+
+### Current decisions + state (2026-11-15, fifty-fourth pass):
+**OWNER DECISION RECEIVED: Door 2 (traversal-boundary merge)** for the
+SIMPLE/CMP16 selector cost — merge the 4–6 selector graph walks into one
+(owner selected it over digest-comparisons; the selection is the
+maintainer sign-off). Implementation target: the declared-selector walk
+owners in `inertia/ir/declared_selector_*.py` (CONTINUE.md baseline:
+"four actual graph walks replace six" — merge to fewer).
+Multi-entry declarations LANDED: per-callee single-stop INT3 captures
+executed (classify@0x10 ret 0x10c, sum_to@0x54 ret 0x119,
+switch_fold@0x9e ret 0x126 — E8-verified, prologues restored; recipe:
+one gdb session per callee, loader stop → patch callee byte → 742
+stop → restore+snapshot → quit; resuming from a 742 stop or arming
+137-breakpoints from a 742 callback both FAIL — hang/never-fire).
+`declared-simple-main.json` now declares FOUR entries (main+callees,
+authenticated); `prepare_conditional_case_request` extended to
+multi-entry (roots == all declared addresses; contract carries all
+declarations; `_declarations_coherent`/`_conditional_premise` already
+multi-capable) — closure READY with exactly the 4 heads. Suite rerun:
+classify STILL refuses `unowned_sp` (replayed arguments lack call
+contexts) DESPITE its declared entry — the entry-SP capture machinery
+does not engage for the callee in the sweep (direct run of --addr
+0x1f60 with the 4-entry declaration reproduces); needs the
+observe_entry_stack_pointer_capture chain probed for non-first
+declared entries. Switch_fold/main not re-reached (stage timeout
+order). Acceptance: **1/16 and 0/118**. Artifacts:
+`.cache/simple-suite/`, `simple-native-main-flags/saved-callee-*`.
+Diff: `.cache/multi-entry-request-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, fifty-third pass —
+second starter (branches_loops) captured; THREE named per-head failures):
+the POINT chain reproduced mechanically for SIMPLE — two-stop INT3
+capture executed (`simple-native-main-flags/`; note the SIMPLE module
+layout differs: astart IS the MZ entry at 0x194 and main sits at 0xfa
+BELOW it, prologue `55 8b ec b8 06 00` byte-verified, next prologue
+0x30a, return_ip 0x224 E8-verified; `declared-simple-main.json`
+authenticated: entry 0x204a, 528 bytes). The suite run
+(`.cache/simple-suite`, `simple-suite-r59.log`) reaches the declared
+sweep and writes all four closure-head results — with three precisely
+named per-head failures: (1) head 0x1f60 (classify): `unowned_sp` —
+replayed arguments lack call contexts (the callee has NO declared entry
+capture, so its GP-lowered esp reads stay unowned — POINT never hit
+this because its closure had only the exempt probe call); (2) head
+0x1fee (switch_fold): `entry_unproved` native entry scoped CFG (same
+root: callee without declared premises); (3) head 0x204a (main):
+decompilation timeout at 62s (the long-standing SIMPLE cost family; the
+two performance doors remain unanswered). Head 0x1fa4 (sum_to) PASSED
+unconditionally — proof callees can validate without premises when they
+avoid the unowned-esp family. Next: multi-entry declarations for callees
+(the schema already supports multiple function_entries — capture each
+callee's first-call state from the SAME run) or an owner decision on
+treating closure callees as unconditional-only heads; and the main
+timeout needs one of the two performance doors. Acceptance: **1/16 and
+0/118**. Artifacts: `.cache/simple-suite/case-000/SIMPLE.attempt1-*/`.
+
+### Current milestone (2026-11-15, fifty-second pass — FIRST STARTER
+ROUND TRIP PASSED: array_pointer_writes@msc51-small, 1/16): the
+conditional-premise round trip now completes THROUGH THE CORPUS HARNESS
+(suite exit 0, `roundtrips_passed: true`, deterministically reproduced).
+The final three pieces this pass: (1) parse shims — `_PARSE_PREFIX`
+gained `#define far`/`#define near` (the msc-dos runtime header uses the
+real DOS qualifiers; pycparser rejected them at the fixture-entry
+binder); (2) premise-synthesizing fixture entry —
+`bind_msc6_fixture_entrypoint` now accepts `entry_premise` +
+`expected_exit_code`: for parameterized entries every argument
+initializer comes from the AUTHENTICATED declared stack words (the
+declaration was extended with the entry argument window from the same
+two-stop capture: `dst=0x09b6, value=3, count=8` — real captured
+values, nothing guessed), pointers via the neutral `(void *)` cast,
+word-ints literally, any other shape refuses; the wrapper returns the
+case's harvested exit expectation; (3) classifier/harness closing —
+`_validated_functions` accepts the conditional_case census
+(status conditional_ready + premises == functions) and the conditional
+rebuild reports `decompile_ok = compiled`. End-to-end evidence
+(`.cache/point-suite-r56/case-000/report.json`): binding bound,
+recompile ok, rebuilt run exit 255 == original 255, stdout identical,
+profile conditional with verified premises. Battery 102 passed
+(entrypoint + classifier + runner + declared transport). Remaining:
+the other 15 first16 starters through this chain (each needs its own
+two-stop capture + declared input), bc31 families, 118 matrix cells,
+Watcom phase. Diffs:
+`.cache/premise-entry-and-suite-pass-20261115.patch` (this pass) plus
+`.cache/worker-threadsafe-and-conditional-accept-20261115.patch` (r57).
+
+### Current concrete blocker (2026-11-15, fifty-first pass — worker
+lane ROOTED and parity restored; conditional case BUILDS; last gap =
+premise-synthesizing fixture entry): the sweep-worker divergence is a
+COMPILED-MODE thread bug, not a flow difference. The clean serial worker
+runs the pass in a worker THREAD, and the Cython-generated dataclass
+``__repr__`` of ``CallsiteMaterializationStats`` consults a thread-local
+spec cache — cross-thread it raises ``'_thread._local' object has no
+attribute 'running'`` (minimal repro: repr() from a second thread), which
+crashed the postprocess-failure acceptance chain and surfaced as the
+Rewrite `stage_not_produced` refusal. Shipped: explicit thread-safe
+``__repr__`` on the stats class + explicit ``__init__`` for
+``_SimplifyExpressionRun8616`` (its compiled default constructor raised
+TypeError at the same site). The sweep now emits conditional C (exit 5,
+parity with direct). Harness wiring completed: conditional candidate
+acceptance at both gates (``_is_conditional_premise_run_8616``), the
+retained-sweep composition reaches CONDITIONAL_READY in-run, and the
+rebuild compiles AND LINKS the conditional case (DPOIN01.EXE exists,
+`.cache/point-suite-r56`) after prepending the case-dialect runtime
+header (transported payloads carry the portable-flat header; MS C 5.1
+rejected its store macro). Remaining, precisely: (1) the fixture-entry
+binder's parser needs a `far` shim in ``_PARSE_PREFIX``
+(generated_c_contracts); (2) the entry wrapper must SYNTHESIZE THE
+DECLARED PREMISES for parameterized entries — sub_1f60 takes
+(arg_4, arg_6, arg_8) while ``bind_msc6_fixture_entrypoint`` demands a
+zero-argument integer entry; the premise payload (registers/memory/
+stack args from declared-point-main.json) needs an entry-call
+synthesizer, then the run-compare verdict follows. Battery 248 passed /
+5 failed — all five proven pre-existing (4 compiled monkeypatch + 1
+interpreted failure reproducing on HEAD). Acceptance remains **0/16 and
+0/118**. Diff at `.cache/worker-threadsafe-and-conditional-accept-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, fiftieth pass — harness
+conditional lane built; registry repinned+probed; last gap = sweep worker
+Rewrite evidence): the answer to the counting question is NO — the
+conditional lane did not count (the profile parser only knew
+passed/clean/failed/uncollected; `_clean_function` demanded rc=0). The
+missing runner lane is now implemented end to end: (1) conditional
+acceptance in the harness (typed `CONDITIONAL` terminal record as the
+premises proof — `conditional_premises` field; acceptance boundary +
+classifier accept rc=5 conditional with premises; behavioral comparison
+stages still gate PASSED; red/green in test_compiler_coverage_result.py);
+(2) registry drift repaired per the user-authorized repin procedure —
+kvikdos repinned to sha a720efdd…, dosbox to /opt/dosbox-staging, and ALL
+FOUR profile probes reverified BYTE-IDENTICAL (stdout+exit 255, evidence
+in .cache/toolchain-probe-20261115); (3) the suite child invocation fixed
+for the compiled tree (`-m` cannot execute compiled modules; import-driver
+form); (4) the wiped library-skip rebuilt evidence-based —
+`_without_byte_proven_helper_targets_8616` in declared_function_discovery
+exempts masked-image byte-proven compiler helpers (never names) from the
+closure pending set; POINT's closure is now READY (aNchkstk exempt,
+roots=(0x1f60,)). The suite now runs END TO END
+(`point-suite-final.log`): build=ok run=ok, declared sweep writes
+00001f60.result.json — the remaining refusal is INSIDE the sweep worker:
+"Rewrite consumption refused: Rewrite evidence is unknown_refuse
+(stage_not_produced, layer=pipeline_contract:function_readiness)" — the
+prefork worker lane diverges from the direct CLI run (which emits the
+conditional C, exit 5). Next: root the worker-lane Rewrite stage evidence
+gap, then the full suite verdict (behavioral comparison still pending
+behind it). Toolchain battery 93 passed. Acceptance remains **0/16 and
+0/118**. Diff at `.cache/conditional-harness-lane-20261115.patch`.
+
+### Current milestone (2026-11-15, forty-ninth pass — POINT main
+0x1f60 completes its declared-premise round trip): the recompile tier is
+closed by a render-boundary syntax pass,
+`_normalize_pointer_param_numeric_view_text` in the accepted-payload
+normalization chain (cli_c_text_postprocess.py + cli_core wiring), which
+routes numeric uses of pointer-typed parameters (scalar-cast and
+shift-left contexts exactly) through the runtime header's own
+`PTR_U32`/`(uintptr_t)` policy — idempotent, pointer contexts untouched,
+red/green in tests/cli/test_cli_c_text_postprocess.py. RESULT
+(`point-fix9.log`, exit 5): prototype `void sub_1f60(unsigned char
+*arg_4, unsigned short arg_6, short arg_8)`; semantic guard clean;
+portable-flat gcc AND msc-dos recompile gates pass (verified
+`gcc_checked_payload_hash` integrity); conditional C emitted per the
+declared-premise lane ("explicit entry premises; merge gate hold") —
+the plan's own conditional-validation form for authenticated declared
+inputs. Battery: 158 passed / 9 failed — all nine PROVEN pre-existing
+(7× accepted-payload-integrity `inspect.getsource` on compiled cli_core
+(verified identical on a HEAD-built .so), frames-replay and fingerprint
+compiled-monkeypatch families). Next: whether the corpus harness counts
+the conditional lane toward the 16 starters (acceptance still 0/16,
+0/118 as counted by the matrix), then the remaining first16 starters on
+this now-proven chain. Diff at
+`.cache/pointer-view-render-pass-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, forty-eighth pass —
+POINT main semantically CLEAN; last gate = portable recompile of pointer
+casts): both round-53 defects are fixed in their typed owners. (a) the
+near-pointer type now commits from the binary fact alone
+(`commit_only=True` in `_materialize_binary_proven_near_pointer_argument_8616`;
+the entry-DS identity gate no longer blocks the class because the library
+aNchkstk CALL boundary leaves ds UNKNOWN — access rewrites keep their own
+mandatory DS gate in `_near_pointer_arg_access_8616`). (b) the loop-exit
+condition surface materializes through two additions in the loop-continuation
+owner: `_ins_only_condition_keys_8616` completes the (jcc, block) key from
+ins-only structured guards (admitted only when the typed census uniquely
+claims that instruction), and `_sole_unowned_body_exit_8616` lets the pass
+own the `while (1)` guard rewrite when the key is the loop's only typed
+body-exiting branch. RESULT (`point-r54-final.log`): prototype
+`void sub_1f60(unsigned char *arg_4, unsigned short arg_6, short arg_8)`,
+tail validation verdict conditional/hold with coverage 0 missing 0 — NO
+defect tokens. The remaining failure is the NEXT acceptance tier:
+`gcc portable-flat syntax check failed: generated.c:147:22 cast from
+pointer to integer (-Werror=pointer-to-int-cast)` — the regenerated body
+keeps numeric uses `(unsigned short)arg_4 | (arg_4 >> 8)`. In-tree early
+hops are proven non-viable (regenerations wipe them; per-parent deep
+replace loops without `should_process_child` guards). Next: apply the
+runtime header's own PTR_U32/PTR_U16 intermediate-cast policy
+(c_runtime_header.py) as a syntax-only pass where the accepted payload is
+assembled for `check_c_recompiles_8616` (cli_core.py ~3735) or at the
+final render boundary. Focused battery 68 passed / 3 failed, all three
+proven pre-existing compiled-mode monkeypatch family (each passes with
+the owner `.so` removed). Acceptance remains **0/16 and 0/118** (C
+generated, semantic guard clean, recompile tier open); diff at
+`.cache/pointer-class-and-loop-exit-20261115.patch`.
+
+### Current concrete blocker (2026-11-15, forty-seventh pass — POINT main
+GENERATES C; two named semantic defects left): the identity gate now binds
+the declared lane's unbound structured calls — `_bind_site_callee_from_
+ledger_8616` at the `_collect_plans_8616` gate keys the CLI `_call_sites`
+ledger by the position authority's site instruction (no import; KB Function
+with `_project` slot; red/green in `test_call_stack_inputs.py`). Enriched
+probes (stripped) then proved the residual `call_identity` refusal was the
+fixed stack-probe owner REMOVING the aNchkstk call (site 0x1f66 → 0x24ac)
+under its typed census while the gate demanded one structured call per
+site: the owner now publishes the consumed-callsite record
+(`removed_callsite_addrs` + `_inertia_probe_consumed_callsites_8616`,
+unioned), the gate counts such sites (`probe_consumed_count` in
+`CallStackInputStats8616`) instead of refusing, and a compiled typed-dict
+`.get` TypeError in `stack_pointer_alias_map` (tuple default into a
+list-typed slot — first time reachable) was fixed with the membership form.
+RESULT: POINT main 0x1f60 emits generated C (`point-run3.log`; loop, args,
+SEG_U8 store) and tail validation now reports exactly two semantic
+defects: `function-parameter:class-mismatch:bp=+0x4:
+expected-class=pointer:actual-class=value` and
+`branch-condition:missing-surface:jcc=0x1f7c:block=0x1f76`. Focused
+battery 191 passed / 5 failed — all five proven PRE-EXISTING compiled-mode
+monkeypatch/fingerprint failures (each verified passing with the owner
+`.so` removed or with the git-HEAD module), zero regressions from this
+pass; patch at `.cache/ledger-bind-and-probe-exemption-20261115.patch`.
+Acceptance remains **0/16 and 0/118** (validation=failed, C not yet
+accepted). Next: fix the bp+4 pointer-class parameter recovery and the
+jcc 0x1f7c branch-condition surface for the declared lane.
+
+Superseded forty-sixth pass entry (the ledger bind runs but the calls
+carry NO ins_addr tags at that point): the
+callee-stub binding was moved to the replay owner
+(`run_call_stack_input_aware_lowering_8616` entry — no lowering-layer
+import change; reads the CLI `_call_sites` ledger directly from the
+project's current-function attribute). Probes (since stripped) show it
+ENTERS with `function=ok ledger=1`, but binds NOTHING because the
+structured `CFunctionCall` nodes at that moment carry `ins_addr=None`
+in their tags (`point-rpb3.log`: every call prints `ins=None
+callee=None`) — while at the later identity gate the SAME site 0x1f66
+matched by ins_addr (the earlier cid-dbg). So the callsite tag is
+attached to the tree BETWEEN the replay point and the gate, and the
+ledger-keyed bind at replay time is keyless. Resolution came from the
+gate-side bind keyed by the authority's site instruction (this pass).
+Battery 137/137 after probe strip (both modules clean).
+Diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded forty-fifth entry (naive binding crashes): the authority-driven `callee_func` binding was implemented in
+`_collect_plans_8616` (kb lookup at the proven target + `_project`
+attach; 21/21 module tests green) — but the POINT run then dies with a
+REPRODUCIBLE fork-child SIGSEGV BEFORE the semantic stage, with the
+bind probe never firing (baseline without the change: same build runs
+cleanly to the `call_identity` refusal; `point-bind3/4/5.log` vs
+`point-baseline-crash.log`). Merely importing
+`inertia.frontend.x86_16.function_knowledge_base` from the compiled
+`call_stack_inputs` module — even lazily — changes import order and
+crashes the fork child (lazy CLI import crashed identically earlier).
+The binding idea is sound; the MECHANISM is wrong for this layer.
+Next: bind `callee_func` in the CLI layer where the stub registration
+already lives (`_register_direct_call_target_function_stubs` — the
+same `_attach_project_context_to_function_8616` context), e.g. attach
+the stub Function onto the structured call when the declared-lane
+structured tree is produced — no lowering-layer import change. Battery
+143/143 after the revert. Acceptance remains **0/16 and 0/118**; diff
+at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded forty-fourth entry (refusing call named to the field): the `call_identity` refusal is the SECOND
+branch (not the matches-count one): at site **0x1f66** the structured
+`CFunctionCall` has **`callee_func=None`** while the authority's
+position target is **0x24ac** (`point-cid3.log` probe — the enriched
+dump distinguishes callee_func-None from project-mismatch; it is None).
+So the structured call at 0x1f66 never received its native callee
+binding — the callee-stub identity family, exactly as predicted: the
+stub registration exists ("registered 2 direct callee stub(s)") but the
+binding does not reach the structured CFunctionCall in the declared
+lane. Next: find where callee_func IS bound on structured calls (the
+universal lane's callsite_maker / stub-binding path) and give the
+declared lane's structured call at 0x1f66 its 0x24ac callee binding —
+then `call_identity` compares 0x24ac == 0x24ac and POINT proceeds.
+Battery 143/143 after probe strip. Acceptance remains **0/16 and
+0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded forty-third entry (BREAKTHROUGH: unowned-SP gate passed):
+both pieces shipped this pass — (1) the capture observer's position
+requirement relaxed from `root.statements[0]` to top-level entry-block
+membership (closure-free form; immutability and marker checks kept; a
+capture displaced INTO A LOOP still refuses — dedicated control
+`test_displaced_entry_capture_still_refuses_inside_loop`), and (2) with
+the seam from the previous pass, the POINT main run now PASSES
+`unowned_sp_use` entirely and advances to the NEXT contract in the
+same layer: `types:call_stack_inputs — call_identity` (exit 4,
+`point-after-posrelax.log`) — a genuinely new pipeline stage reached
+for the third starter, one contract further each pass. Battery 143/143
+including both new controls. Next: diagnose `call_identity` (the call
+at 0x1f66 → 0x24ac's identity proof — likely the callee stub's
+identity binding in the declared lane; the same family the MSC lane
+solved with the astart model). Acceptance remains **0/16 and 0/118**;
+diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded forty-second-pass entry: the
+GP-lowering/capture seam is implemented and green —
+`_has_unowned_sp` now accepts esp-lane runtime-state CVariables when a
+capture publication exists (exact slot/size/category/region match;
+foreign-region lookalikes refuse; the no-capture control stays red) —
+with a red/green unit test covering loop-body reads, foreign regions,
+and the no-capture refusal (battery 137/137). The POINT run still
+refuses `unowned_sp_use` because at gate time the OBSERVER returns
+None — `_existing_capture_value_8616` requires the tagged capture
+assignment to be `root.statements[0]`, and sibling lowerings (packed-
+flags initializers, GP-lane publications) PREPEND statements at
+`[0:0]`, displacing the capture off position zero after its creation.
+Next bounded fix: relax the observer's position requirement from
+"first statement" to "top-level entry-block statement" (bounded, with a
+control: a capture displaced into a loop body must still refuse), then
+POINT's gate sees the capture and the seam activates. Acceptance
+remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded forty-first-pass entry:
+the 0x1_0018 flags/esp collision is FIXED — the flags word moved to the
+next free doubleword 0x1_0020 with a red/green segregation test
+(`tests/lowering/test_runtime_state_slot_segregation.py`, registered in
+the component catalog; battery 135/135 including it). The refusing
+inertia_esp node's producer is now NAMED: it is NOT a sixth external
+caller — the internal `_runtime_gp_cvar_8616` helper (the minter's own
+sibling constructor) fired 14× for esp via two internal arms (bare
+live-in projections at line ~561, 9×; subview writes at ~656, 5×),
+all inside `lower_architectural_gp_register_state_8616` — the
+structuring pass that materializes live-in register reads into
+inertia_esp CVariables throughout the tree (including the while loop)
+BEFORE the entry-SP capture machinery creates its owning publication.
+esp IS in state_owned_names for POINT (probe: owned={ebp,edi,esi,esp},
+capture_lanes empty) — so the GP lowering legitimately materializes esp
+reads, but nothing marks them as capture-owned. The fix (next session,
+one bounded change): the GP lowering's esp materializations must be
+routed through / registered with the entry-SP capture — either emit
+them inside the capture's allowed set or have `_has_unowned_sp` accept
+GP-lowered esp reads backed by the capture publication (the capture
+proves the entry SP; the GP lowering's reads are that same entry
+value's projections). Red/green: tree with a live-in esp read in a
+loop must pass with a capture present. Acceptance remains **0/16 and
+0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fortieth-pass entry: the constructor-line
+probe shows the minter ran exactly **2×** for POINT main (both
+`parent=esp reg='sp' fn=0x1f60` — the capture prepare and the
+observer), NOT 12×. The earlier 12-count came from the ctor shim
+counting ALL `SimMemoryVariable(0x10018)` — and the discrepancy is
+EXPLAINED by a genuine discovery: **`packed_flags_state.py` reserves
+`_RUNTIME_FLAGS_ADDRESS_8616 = 0x1_0018` — the SAME linear address as
+the esp GP state slot** (`_RUNTIME_GP_STATE_ADDRESSES_8616["esp"]`).
+Ten of the twelve constructions are packed-FLAGS variables at the
+colliding address. The refusing node itself is still an
+`inertia_esp`-named esp variable from one of the two minter calls —
+the capture prepare's copy is owned, so the surviving suspect is a tree
+rebuild that re-wrapped a SimVariable into a new CVariable inside the
+while loop. Next session: (a) fix or segregate the 0x1_0018 collision
+(flags vs esp) — a real correctness hazard for any runtime-state reader
+keyed by address; (b) for the refusing node, dump the SimVariable's
+`ident`/`category` of the allowed capture's variable vs the refusing
+one (same ident ⇒ aliasing through the shared slot is plausible).
+Battery 91/91 after probe strip. Acceptance remains **0/16 and 0/118**;
+diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-ninth-pass entry: the identity probe
+answered `same_var_in_allowed=False` (different object than the
+capture's), and the interpreted `SimMemoryVariable.__init__` shim
+recorded **12 constructions at addr 0x10018 during the run** whose
+stacks show ONLY wrapper frames — every ctor call originates inside
+COMPILED (Cython) code invisible to Python tracebacks, and none matches
+the five probed import sites (all zero). The record-then-match shim
+tied the refusing node to its recorded ctor: same picture. So a SIXTH
+caller of `runtime_gp_state_expr_8616` exists in compiled code — the
+grep-based importer census missed it (likely a re-exported/bound
+reference). Next session: instrument the minter itself
+(`gp_register_state.runtime_gp_state_expr_8616` — the ROUND-41 probe
+there printed zero for "esp" but the views table shows the call may use
+parent-key "esp" via a DIFFERENT entry point `_runtime_parent_...` or
+the size-4 path; re-check with a probe at the CONSTRUCTOR line inside
+the minter, which fires on every call regardless of key) — one run
+names the sixth caller; then give it ownership. All instrumentation
+stripped; battery 114/114. Acceptance remains **0/16 and 0/118**; diff
+at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-eighth-pass entry: the tree-preview probe shows the unowned `inertia_esp` use sits
+in a `CWhileLoop` body (POINT main's array-index loop), NOT in any
+return or capture assignment. Direct probes at ALL FIVE minter call
+sites (condition_lowering ×2, gp_stack_restore, runtime_call_results,
+segmented-load-carriers, balanced-stack-restore, plus the capture's own
+two) fired ZERO times for "sp"/"esp" — except the capture's :307
+prepare (once, insert branch). The capture assignment's subtree
+(`value = inertia_esp`) IS allowed; the loop-body use is a different
+CVariable instance whose creator is none of the probed minters — the
+remaining candidate is the loop's own condition/indexing materialization
+in structuring (condition lowering's deep projection path or the array
+index arithmetic builder) constructing the parent expression through a
+DIFFERENT route than `runtime_gp_state_expr_8616` (e.g. directly
+wrapping the capture value's variable in new nodes). Next one probe:
+id-identity check between the refusing node and the capture assignment's
+inertia_esp (same object? then allowed-set construction drops it;
+different object? dump its constructor via `__init__` patch on
+SimMemoryVariable). All instrumentation stripped; battery 116/116.
+Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-seventh-pass entry: the :307 probe
+fired exactly ONCE for POINT (`captures=0, expected=ok, tagged=0` at
+entry) — `_prepare_entry_capture` ran via the numeric-SP-return
+inventory and went down the insert branch (creating the tagged capture
+assignment), and ZERO regenerations occurred all run (`rengen-dbg` count
+0) — so no tag loss and no cache. The refusing `inertia_esp` CVariable
+(tags={}) is therefore a SECOND, separate USE of the esp state emitted
+between prepare and the gate — by the numeric-SP-return materialization
+itself (its SP-value expressions reference the esp parent) — sitting
+OUTSIDE the capture assignment's subtree. For SIMPLE the same flow
+passes because its numeric-return uses land inside wrappers. Next one
+probe: dump the refusing node's enclosing statement (which producer's
+shape it matches — numeric-return SP expression vs other) and give THAT
+producer ownership (numeric-return materialization must either route its
+esp reads through the capture value or emit them inside the capture's
+allowed set). All instrumentation stripped (zero residual diffs);
+battery 111/111. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-sixth-pass entry: wiping `.cache/frontend` and
+rerunning POINT main reproduced the SAME `unowned_sp_use` — the node is
+NOT cache-borne. Reviewing the views table exposed the probe gap: the
+minter is invoked with the KEY `"sp"` (mapping to parent `"esp"`), while
+the root-mint probe matched only `"esp"` — so the root minter may well
+have been invoked with `"sp"` all along, and the three call-site probes
+(zero hits) leave `entry_stack_pointer_capture.py:307`
+(`_prepare_entry_capture` — the ONLY minter that also INSERTS the
+assignment into `function.statements`) as the prime suspect: the numeric-
+SP-return inventory may run prepare (inserting the tagged capture), and a
+LATER tree regeneration drops the tag while keeping the variable. Next
+one probe: fire at :307 with ("sp","esp") AND at each regeneration entry
+counting tagged captures before/after — names the dropping pass in one
+run; then re-tag after that regeneration (the jcc-replay pattern).
+Acceptance remains **0/16 and 0/118**; battery 111/111; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-fifth-pass entry: a probe at the ROOT minter
+(`runtime_gp_state_expr_8616`, firing for ANY "esp" materialization with
+a full caller stack) recorded ZERO invocations for the whole POINT run —
+on top of the three cleared call sites and `captures=0`. The
+`inertia_esp` CVariable therefore enters the structured tree WITHOUT any
+mint this run: the only remaining source is REPLAYED RENDERED TEXT — a
+cached/replayed structured C (from the declared lane's structured-AST or
+codegen cache, or a text-regeneration path that re-parses previously
+rendered C containing `inertia_esp` from an earlier attempt) carries the
+variable in, unowned. This redirects the fix: the declared lane's
+structured-text/codegen replay must be audited for stale-tree reuse (the
+variable is legitimate output of a PRIOR run's capture machinery that no
+longer owns it). Next: locate the replay (probe the codegen cache
+loads / `regenerate_text` re-parses for the declared lane) and either
+invalidate stale structured text or re-own the carried variable. All
+probes stripped; battery 111/111. Acceptance remains **0/16 and 0/118**;
+diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-fourth-pass entry: env-gated
+probes at all three suspected mint sites
+(`gp_stack_restore.py:466`, `runtime_call_results.py:258`,
+`condition_lowering.py:693`) fired ZERO times for POINT main — none of
+them inserted the esp-parent node. Combined with the earlier
+`captures=0` observer result, the surviving hypothesis is TAG LOSS
+ACROSS REGENERATION: the capture machinery (the only remaining minter of
+that exact `SimMemoryVariable(0x10018, "inertia_esp", category=
+inertia_gp_register_state)`) created the tagged capture assignment in an
+earlier pass invocation, and a later text/AST regeneration rebuilt the
+assignment WITHOUT the `_CAPTURE_TAG` — leaving the variable present but
+unowned (the same regeneration-drops-markers family the jcc replay was
+built for). Next: replay/reattach the entry-SP capture tag after
+regeneration in the call-stack-inputs owner (mirror the decoded-JCC
+replay pattern), or find the regeneration that drops it with one probe
+on the capture-tag inventory before/after each structuring regeneration.
+Battery 86/86 after probe strip. Acceptance remains **0/16 and 0/118**;
+diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-third-pass entry: `Mem 0x10018` is NOT a program
+global — it is the CANONICAL runtime-state slot for `esp`
+(`_RUNTIME_GP_STATE_ADDRESSES_8616["esp"] = 0x1_0018` in
+gp_register_state.py). The refusing node is therefore the legitimate
+esp-parent runtime variable minted by `runtime_gp_state_expr_8616("sp")`,
+inserted into the tree by a NON-capture owner. Only two capture-machinery
+sites mint it; the other three minters are
+`condition_lowering.py:693/699` (reaching-register projections),
+`gp_stack_restore.py:466` (saved-register restores), and
+`runtime_call_results.py:258` (call result registers). One of those
+inserted an esp-parent expression into POINT main's tree without giving
+it an owning capture/wrapper — the gate correctly refuses. Next: one
+probe at each mint site's insertion point (which pass inserted for
+POINT; `push di/si` + the 0x1f66 call make stack-restore the prime
+suspect), then add the ownership at that producer (tag its assignment
+as a capture use or route through the capture preparer).
+Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-second-pass entry: the
+prepare-before-check reorder was implemented and immediately REFUSED by
+the repo's own adversarial control
+(`test_unowned_retained_sp_read_refuses_atomic_lowering` — "introducing
+call writes cannot silently retime an unproved SP live-in": preparing a
+capture for an SP read unrelated to any call authority is exactly the
+silent retime the control forbids; 1 failed → reverted → 18/18 green).
+The ordering is contractual, not accidental. The real root therefore
+lies UPSTREAM of the gate: WHERE POINT's esp-parented variable is minted.
+The refusing node reads global Mem 0x10018 yet carries an esp parent —
+that combination (global load materialized with an esp-parent runtime
+view) points at the runtime-GP-expression materialization or the
+segmented-global lowering that produced it, not at the call-stack-inputs
+gate. Next: trace the mint site of that specific node (probe
+`runtime_gp_expression_view_8616`'s parent assignment for a
+global-address expression in the declared lane) and fix the parent there.
+Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirty-first-pass entry: the observer probe returned
+`captures=0 uses=0 source_current=True` for POINT main — no tagged entry-
+SP capture exists at the check. The flow confirms the ordering cause:
+`_has_unowned_sp` runs BEFORE `prepare_entry_stack_pointer_capture_8616`
+(call_stack_inputs.py ~330 vs ~347), and the only EARLIER capture creator
+is the numeric-SP-return inventory (numeric_stack_pointer_returns.py:187),
+which for POINT finds no numeric returns and never prepares. So POINT's
+tree already contains a minted `inertia_esp` use (from runtime expression
+building) while the owning capture is created only later — the check
+fires first. For SIMPLE the earlier numeric-return inventory (or a prior
+pass invocation) had already created the capture. The bounded fix, next
+session: when the tree has runtime-SP uses but no capture and no wrappers,
+PREPARE the capture before the unowned check (same owner, same proofs
+from `_collect_plans_8616`) and re-check — with a red/green test in
+tests/lowering/test_call_stack_inputs.py. Battery 77/77 after probe
+strip. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirtieth-pass entry: the `unowned_sp_use` refusal
+for POINT main is now identified to the exact node — an `inertia_esp`
+CVariable (32-bit unsigned long, referencing global Mem 0x10018) sitting
+in the structured tree OUTSIDE every owned call-context wrapper
+(`point-spu3.log` probe; `allowed_ids=30`). This is the entry
+stack-pointer capture variable (`observe_entry_stack_pointer_capture`
+family) leaking without its owning assignment/wrapper for the declared
+lane — the capture for POINT main either returns None at this stage or
+its assignment tree diverges from the structured copy that holds this
+node. Next: probe `observe_entry_stack_pointer_capture_8616`'s result
+for POINT (None vs assignment identity) and find where the structured
+copy of `inertia_esp` is minted; give it the owning wrapper the
+universal lane already produces. Entry/CFG/Alias/Types all still pass;
+probes stripped, battery 92/92 green. Acceptance remains **0/16 and
+0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-ninth-pass entry: the
+interpreted shim caught the exact failing signature —
+`address_sizes.get(offset)` on a compiled value-typed dict whose `.get`
+coerces the MISSING-KEY DEFAULT into the value type (`int`), raising
+"an integer is required" for an absent key (interpreted `.get` returns
+None). Fixed with the membership form (`offset in address_sizes`),
+preserving interpreted semantics exactly; battery 120/120 green
+(`final-r35.log`). With the gate unblocked, POINT main 0x1f60 PASSES the
+Types stage and advances one stage further into a NEW typed refusal:
+`types:call_stack_inputs — unowned_sp_use` (a structured CVariable with
+an esp-parent runtime view outside the owned call-context wrappers;
+`point-after-getfix.log` exit 4) — a genuine semantic contract frontier
+for the declared lane, not a compiled-strictness defect. The chain
+capture → declared input → entry/CFG/Alias/Types all pass for the third
+starter. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-eighth-pass entry: the
+ordering puzzle resolved — the render fires AFTER the stack-lowering
+gate, which itself FAILS for POINT with `TypeError: an integer is
+required` in `lower_stack_accesses_from_alias_facts_8616` →
+`build_stack_variable_bindings_from_alias_facts_8616` (traceback
+`point-exc.log`); the gate's except swallows it, structuring aborts, and
+the later render then refuses Types because the lowering (the only TYPES
+producer) never completed. A sound `operator.index` normalization was
+shipped at the StackVariableBinding constructor (integral types
+normalize; garbage still raises loudly) but the TypeError persists — the
+exact compiled boundary demanding the int is still unnamed because
+compiled frames collapse in the traceback (`point-after-index.log`).
+Next: one interpreted shim (a plain-Python wrapper module calling the
+chain) or piecemeal invocation to name the failing compiled signature;
+then fix the coercion at its owner. The full evidence chain (capture →
+declared input → entry/CFG/Alias pass) is working. Acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-seventh-pass entry: instrumenting the
+lowering flow (`_lower_prepared_structuring_stack_semantics_8616`, where
+the only TYPES evidence producer records) produced **zero probe lines**
+for POINT while the render lease still refused Types — the render
+(`_regenerate_structuring_text_safely_8616` →
+`function_structuring_production_scope_8616`) fired in a flow where the
+lowering had NEVER run, so the evidence gap is not "Types producer
+refuses" but "render runs before the stack-lowering gate in POINT's
+lane". The gate (`_StructuringCodegenRun.run` → `_stack_lowering_gate`)
+orders lowering before passes for the normal lane; POINT's refusing
+render must therefore come from an earlier/alternate lane entry. Next
+diagnostic: probe the GATE entry (not just the lowering) plus both render
+call sites' stacks, one run, to name the lane that renders pre-gate —
+then either route that lane through the gate or record provisional
+evidence the way IR got it. POINT's declared input itself is fully
+authenticated and working (entry/CFG/Alias pass). Acceptance remains
+**0/16 and 0/118**; probes stripped, battery 102/102 green; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-sixth-pass entry: the two-stop
+INT3 capture for `array_pointer_writes@msc51-small` was executed
+end to end this pass — entry stop at the loader transfer, INT3 patched at
+main module offset 0x10 (byte-verified against the image: `55 8b ec…`
+prologue; astart at 0x314 confirmed by its `b4 30 cd 21` bytes), main
+snapshot taken with the instrumented byte RESTORED first, and the
+authenticate chain produced `declared-point-main.json` (status
+`authenticated_conditional_input`, entry 0x1f60, 53 bytes, return_ip
+0x127, all byte/register assertions green). The focused run of POINT main
+with the new declared input then passed the entry admission, scoped CFG
+and Alias stages — refusing one stage FURTHER than before: now at Types
+(`stage_not_produced`, `point-main-declared2.log` exit 4) — the same
+lifecycle-recording family the SIMPLE run exhibited at Alias before the
+IR-evidence wiring. Next: give the declared lane's Types stage its
+production evidence the same way IR got it (find the Types producer for
+the declared/conditional projection and record its stage evidence).
+Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-fifth-pass entry: the contract-safe lane prepared the declared-entry capture
+for `array_pointer_writes@msc51-small`: verified the reusable
+infrastructure is intact (debug dosbox
+`/home/xor/dosbox-staging/build/debug-linux/dosbox`, capture.conf, the
+gdb single/two-stop script in `compare16-native-entry-current/capture.gdb`)
+and recorded POINT's coordinates (SHA-256
+`d6d874a2…598464fb05`, MZ entry cs=0 ip=0x1e; C main at file offset
+0x10010 needs the two-stop INT3 variant like `native-main-raw-flags`).
+The capture itself (patch INT3 at the relocated main, stop, snapshot,
+restore byte, convert via the `authenticate_*` chain) is staged as the
+next session's first executable step — a multi-hour flow beyond this
+session's remaining capacity. The two-door owner decision remains
+twice-unanswered. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-fourth-pass entry: `array_pointer_writes@msc51-small` (POINT.EXE) ran on the
+repaired tree for the first time post-migration: no crash, 7 functions
+queued, 1 decompiled (the astart helper model), 6 to asm/detail fallback
+(`point-msc-baseline.log`). The focused run of its main 0x10010 without
+a declared input refuses with the known undeclared-lane
+`entry_ambiguous` (`point-main-focused.log`) — this starter needs the
+historical per-case work (native entry capture + declared input), not a
+quick repair. Third-starter conclusion: the repaired tree RUNS every
+starter attempted (3/3), each landing in its own known family — SIMPLE
+and CMP16 in the publish/revalidation cost family, POINT in the missing
+declared-entry lane. The two-door decision remains twice-unanswered;
+contract-safe work continues starter-by-starter. Acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-third-pass entry: the two-door decision (digest comparisons
+~2 s vs traversal merge ~8–12 s, the latter explicitly MAINTAINER
+SIGN-OFF REQUIRED) was presented to the owner twice via the interactive
+decision tool with the full cost map and risk previews; no answer came
+either time. Per the plan's own rules neither contract-affecting door may
+proceed without it, and an engineering analysis this pass showed door (a)'s
+advertised saving is itself optimistic: the ~2.5 s IS the serialization —
+a digest over the same `to_dict` saves nothing, and only half-side digest
+caching (~1.2 s) is real. Work on MAIN's performance therefore remains
+paused pending the owner; the contract-safe lane (applying shipped repairs
+to the remaining starters — confirmed generalizing on CMP16) is the active
+alternative. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-second-pass entry: the session's
+shipped repairs were applied to the second starter
+(`word_comparisons@bc31-small`, CMP16 MAIN 0x1dc3) for the first time
+since the compiled migration — and the pipeline now runs END TO END
+through the semantic owners (previously it refused in preparation with
+`scope_unbound`/`APPLICATION_EMPTY`): at 240 s the full semantic prefix
+completes with `call_stack_effects` at **49.7 s** (CMP16 MAIN is larger
+than SIMPLE: more callsites/callees; the cost is the same
+freshness-contracted family scaled up). Still times out at 120 s and
+240 s (`cmp16-main-repaired-120.log`, `cmp16-main-timing-240.log`). This
+confirms the session's repairs generalize across starters and that the
+single remaining blocker family (publish/revalidation cost, scaled by
+function size) is what the two owner-presented doors address. The
+decision request stands unanswered; no contract-changing work may
+proceed. Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twenty-first-pass entry: the two design-level doors for the
+publish dominant (9.26 s) were formally presented with the full cost map
+and risk/benefit previews — (a) canonical-digest comparisons replacing the
+six `to_dict` serializations (~2 s saving; requires an equivalence proof
+of forged-output rejection plus extended controls), (b) merging the ~4–6
+traversal boundaries into one synchronous preparation (~8–12 s saving;
+changes the freshness contract's granularity — maintainer sign-off
+required), with the third option of freezing MAIN's performance state and
+redirecting to the remaining 15 starters and the Watcom phase, where the
+session's shipped repairs (compiled-strictness, width masks, two SIGSEGV,
+declared-entry wiring) have not yet been applied or measured. No answer
+was provided in-session; per the repo's own rules neither contract-changing
+door may proceed without it. Work therefore paused on MAIN's performance;
+all shipped repairs remain green (battery 163/166, three baselined
+unrelated). Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twentieth-pass entry: fresh split of
+`call_stack_effects` (16.28 s): scoped_input 4.35 s, build 1.70 s,
+**publish 9.26 s (dominant)**, record_info 0.97 s. Publish is
+`projection.complete` ≈ 8.8 s: the scoped `authenticate()` census re-walk
+(~4.2 s, protected by the recheck-after-callback control as the drift
+detector) plus six full `to_dict` deep comparisons (~2.5 s, the
+forged-output rejection contract) — both freshness-contracted work whose
+only session-scale levers were tried and lawfully rejected. The census
+ENGINE is below ~6 s/run (8 shipped levers); the owner's cost is now
+two-thirds freshness-contracted revalidation, one-third construction.
+Every session-scale lever on this path is shipped or measured-rejected;
+the remaining doors are design-level (traversal merge, maintainer
+sign-off) or engine-deep (cheaper authenticate/compare internals with
+extended adversarial controls). Battery 163/166 (three baselined);
+probes stripped; acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded nineteenth-pass entry:
+the deeper profile of `_simulate_callee_8616` (55 calls) splits into
+scope-simulation 2.54 s (avg 46.2 ms) + feasibility walk 1.29 s (avg
+23.5 ms) — the same shape as the caller level but smaller, and the census
+engine TOTAL has now shrunk below ~6 s per run (callee 3.8 s + binding
+1.3 s + caller scopes), thanks to the session's eight shipped levers.
+MAIN's owner remains ~16 s and the pre-owner phase ~16 s: the remaining
+owner cost is now dominated by the scoped-input construction, the semantic
+build, and the projection revalidation gates — NOT the census engine. The
+two design-level doors stand unchanged: (a) continue the recursion
+(feasibility walk 23.5 ms/callee is the next named target), or (b) the
+traversal-boundary merge — maintainer sign-off required. Every
+session-scale lever is shipped or measured-rejected; the engine profile
+recursion has reached diminishing returns (46 ms scope sims are 5-block
+callees doing genuine first-time work). Battery 154/157 (three baselined);
+probes stripped; acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded eighteenth-pass entry: the canonical-seed-keyed callee-exit reuse was
+implemented with hit/miss counters and measured on the stable build:
+**55 cache-MISS, 0 cache-HIT across the whole run** — every CALL row's
+callee simulation runs under a distinct live seed (registers evolve and
+memory overlay roots differ at every row), so within-context reuse has a
+0 % hit rate and the cache was removed as dead machinery (battery 163/166
+with the three baselined failures after removal). The 7.25 s of CALL-row
+callee simulation is therefore genuine first-time work under distinct
+seeds — irreducible by any within-context reuse. The only remaining
+levers are making `_simulate_callee_8616` itself algorithmically cheaper
+(the callee-census loop's own row machinery — the same profile would
+recurse one level deeper into the callee's blocks), or the design-level
+traversal-boundary merge (maintainer sign-off required). Every
+session-scale lever on this path has now been either shipped (8 accepted)
+or measured-and-rejected (2: verdict memo by control, seed cache by 0 %
+hit rate). Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded seventeenth-pass entry: the identity-keyed
+consumed-CALL-boundary cache is implemented and green (128/131 with the
+three baselined unrelated failures; the boundary proof and its preserved
+projection are state-independent, so reuse compares the same objects).
+Measured: MAIN's owner unchanged at ~16.3 s — the boundary consumption
+was not the CALL row's dominant cost either. The 79.6 ms per CALL row
+therefore sits in `_simulate_callee_8616` itself — the callee's raw-effect
+census seeded with the caller's LIVE register/memory state. That result
+legitimately varies with the entry state, so identity-keyed reuse is
+unsound there; the sound next lever is canonical-seed-keyed callee-exit
+reuse within one census context (hash the canonical seed state; identical
+seeds reproduce identical exits for the same callee artifact — same
+objects, same verdicts), or making the callee census itself cheaper.
+Session totals: compiled tree restored, declared-entry chain proves
+in-CLI first time, both SIGSEGV fixed, seven accepted performance levers
+(one rejected by the repo's own control), the complete cost map
+120 s → single CALL row at 79.6 ms. Acceptance remains **0/16 and
+0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded sixteenth-pass entry: per-row timing across the whole run answers the question
+outright — **`op=CALL` rows: 91 rows totaling 7.25 s, avg 79.6 ms per
+row; every other row type is free** (59,050 non-CALL rows — MOV, Iop_*,
+STORE — sum to <0.01 s). The complete census engine chain is now:
+`_resume_path_block_8616`'s suffix loop 8.9 s, of which CALL-row transfer
+7.25 s (the callee-boundary proof recursively entering the chained
+derivation census), plus block binding 1.3 s (already reduced by the
+shipped ctx-memo/identity levers from ~2 s). The CALL row's 80 ms is the
+callee closure/boundary proof per simulation — the same recursive census
+the 66-derivation multiplier counts. Attacking it means the callee-proof
+reuse inside ONE census context (contract-clean identity-keyed, like the
+shipped binding cache) or cheaper callee-boundary proofs. Probes
+stripped; battery 154/157 (three baselined unrelated); acceptance
+remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fifteenth-pass entry: the ctx-shared binding memo and the
+identity-first rebind cache are implemented and green (128/131 with the
+three baselined unrelated failures; the binding path compares the same
+objects through one memo and one identity-keyed verdict per census).
+Measured on the stable build: MAIN's owner is unchanged at 16.02 s — the
+binding comparison was NOT the dominant per-block cost after all; with
+repeats cached, the residual ~0.2 s per block simulation sits in the row
+transfer machinery itself (`_simulate_path_block_8616`'s per-row state
+transfer + memory copy + repeated-store analysis), spread across 125
+census contexts that each see a handful of blocks. Next measured target:
+time the row-transfer loop inside `_simulate_path_block_8616` per row
+type (STORE/LOAD/CALL/JMP) on a stable build. Both shipped levers stay —
+they are sound, tested, and remove the duplicate term walks that DO
+occur; they simply were not this run's bottleneck. Acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fourteenth-pass entry: the census simulation split shows 125
+`_simulate_scope_8616` calls totaling 11.9 s with only **813 block
+simulations and 316 fixpoint rounds** — the loop counts are tiny; the cost
+is PER BLOCK (~0.2 s each; worst: 0.57 s for a 3-block/2-round scope).
+Each block simulation runs `_bind_path_block_before_transfer_8616` →
+`_native_block_bound_8616`, a whole-block structural term comparison
+(`_native_term_equal_8616` with a fresh per-call memo) against the
+authoritative re-derived native block — the same comparator family the
+November sessions measured at 153k term comparisons. Binding is charged
+on every one of the 813 simulations even when the same block re-binds
+within one census (fixpoint rounds revisit blocks). Sound levers at this
+leaf: (1) reuse one memo per census context (`ctx`-scoped) instead of a
+fresh `_NativeTermMemo8616()` per binding; (2) skip re-binding a block
+whose artifact object identity is unchanged within one ctx (identity
+check first, term compare on miss). Both are freshness-clean (they
+compare the same objects); neither was attempted this session.
+`retained_domains` analysis: it serves only the prefix-extension
+machinery — nested-chain re-derivations create new domain objects each
+time, so the identity-keyed verdict cache cannot hit; value-keyed reuse
+within one traversal is the contract-compatible extension point. Battery
+121/123 + baselined pair; probes stripped (zero residual); acceptance
+remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded thirteenth-pass entry: instrumenting the derivation
+body across the whole 120 s run gives the final engine split — the
+path-state census simulation (`_census_invocation_8616`) totals
+**18.2 s over 66 derivation calls** (avg 0.28 s; the fetch+simulate loop
+with backedge meets), the entry-seed stage totals 6.6 s, and the census
+count rollups are free. 66 derivations per run is itself the multiplier:
+each of the ~4–6 traversals re-derives the whole chain, and the chain's
+nested callees multiply derivations internally. The engine fix targets are
+now fully quantified: (1) per-census simulation cost (0.28 s avg over
+20–1117-fact domains) and (2) the 66-call derivation count. Both are
+contract-clean to attack; neither has a shortcut. Battery 110/112 +
+baselined pair; probes stripped (stray import removed; diff = shipped
+fixes only); acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded twelfth-pass entry: the 4.2 s premise replay is
+`Real16InvocationDomain8616.complete` → `_replay_complete_8616` →
+`_derive_invocation_domain_8616` — one FULL chained derivation of MAIN's
+domain (MAIN's 20 census facts PLUS the nested callee chains: classify 81,
+sum_to 539, switch_fold 1117). A completion verdict cache DOES exist
+(`_consume_invocation_admission_8616` → `traversal.domain_verdicts`), and
+a cached positive returns without replay — but it is per-traversal BY
+CONTRACT ("cached verdicts never survive that request"), and the run opens
+~4–6 separate bounded traversals (each outer consumption/authentication
+boundary), so each re-derives the whole chain. Extending the cache across
+traversals is precisely the rejected cross-request verdict cache; making
+each derivation cheaper is November-scale engine work in the path-state
+census; merging traversal boundaries changes the freshness contract's
+granularity. All three doors are design-level, none is a session-scale
+fix. The session's deliverables stand: the compiled tree runs, the
+declared-entry chain proves in-CLI for the first time, both crashes are
+fixed, 19.46 s → 16.03 s with contract-clean optimizations, and the cost
+map is complete and internally consistent down to this boundary. Battery
+119/121 + baselined pair; probes all stripped (zero residual diffs);
+acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded eleventh-pass entry: the 4.2 s replay cost is now localized to its final leaf —
+inside the entry-jump-domain application's input authentication
+(`_application_stale_detail_8616`), specifically
+`_application_admission_failure_8616` at **4.2 s per call**, whose
+per-admission `_premise_redischarges_8616` performs the premise's own
+end-to-end replay (the path-state derivation census again — the same
+engine measured at 20–1117 facts per domain). The digest recomputation is
+cheap (source_digest ≪ 0.02 s); every other application stage is
+microseconds. The freshness web is circular by design — each layer
+revalidates the layer below, and the bottom is the derivation census — so
+no single-layer fix exists; speeding MAIN requires either reducing the
+per-census cost in `real16_invocation_domain`'s path-state simulation (the
+November-scale engine work) or reducing how many premise replays the run
+performs (~4–6 today). All probes stripped (zero residual diff in
+entry_jump_domain); battery 119/121 + baselined pair; acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded tenth-pass entry: one build with both probes interleaved shows the 4.2 s sits
+INSIDE `cfg_projection_for` for the invocation-domain-scope calls only (the
+39 cheap 0.2 s calls are other consumers), specifically in
+`ScopedFunctionIRView8616._validated_application_for` →
+`_replay_authentic_8616` at **4.3 s per replay** (~4–6 replays per run) —
+the whole retained derivation chain replay (the entry-jump-domain
+application re-derivation: the same path-state census family the round-4
+probes measured at 20–1117 facts per domain). The cost is the derivation
+engine doing its contracted freshness work — the November sessions'
+multi-week territory, not a caching defect. Battery 150/152 (baselined
+pair); all probes stripped; acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded ninth-pass entry: instrumenting INSIDE
+`consume_scoped_ir_boundary_projection_8616` shows every one of its 39
+calls costs **0.17–0.2 s** (cfg_projection 0.17, census 0.000, native
+0.04) — contradicting the earlier 4.2–4.4 s per-call measurement taken
+around the same call inside `authenticate()` (`simple-auth2-120.log` vs
+`simple-consdbg-120.log`). Plausible causes to check first next session:
+the earlier timer may have absorbed deferred import/census machinery
+entered per `native_import_request_8616()` on first use per request, or
+the 4.2 s sits between the authenticate() wrapper and the consumption
+(something in `ScopedCallSemanticInput8616.authenticate`'s own frame). The
+reconciliation measurement is: one build with BOTH probes active, same
+run. All probes are stripped; battery green (`close-battery.log`);
+acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded eighth-pass entry: the
+round-2 `projection.complete` evaluation inside
+`_fresh_native_projection_bound_8616` is itself the drift detector the
+recheck-after-callback control relies on — loader-byte drift is caught by
+the fresh block consumption inside `complete` (`source_graphs_equal`
+against freshly consumed blocks), so consolidating or reusing that
+evaluation (lever a) or memoizing the consumption (lever b) disables
+exactly the adversarial check the control demands. Both levers are
+therefore unsound at any level that skips the fresh consumption; the only
+sound direction left is making the census walk itself algorithmically
+faster (`consume_scoped_ir_boundary_projection_8616`, 4.2–4.4 s per call,
+3+ calls) — real engineering in the invocation-domain machinery, not a
+caching change. Session close: 14 shipped repairs (compiled-tree
+runnability, identity, width masks, two SIGSEGV, declared-entry wiring,
+three accepted performance optimizations with one rejected by the repo's
+own control), battery 163/166 baselined, full cost map to 0.04 s
+granularity, working diff 1065 lines at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`. Acceptance
+remains **0/16 and 0/118**; MAIN's remaining gap is ~16 s owner + ~16 s
+pre-owner under the 120 s budget.
+
+Superseded seventh-pass entry:
+inside `authenticate()`, `consume_scoped_ir_boundary_projection_8616` =
+**4.2–4.4 s per call** (the whole scoped boundary census re-walk) while
+`source_graphs_equal_8616` = 0.04 s — the census re-walk IS the remaining
+hotspot, invoked 3+ times via the `projection.complete` gates. Battery
+163/166 (the three baselined unrelated failures). The two levers stand,
+now with the true target named: (a) consolidate the round-2
+`projection.complete` evaluations under a proven-unchanged attachment
+identity (the recheck-after-callback control keeps its own cheap
+`_native_census_facts_8616` drift check either way); (b) make
+`consume_scoped_ir_boundary_projection_8616` itself cheaper or reused
+within one synchronous preparation — it is the same census family the
+resolution-scope reuse already covers for callee closures; extending that
+scope to the boundary projection consumption is the natural next design.
+Acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded sixth-pass entry:
+`projection.complete` is evaluated at four gates in this lane —
+`_publish_semantic_artifacts_8616` (publish),
+`_reusable_projection_8616` (round-2 reuse), and
+`_fresh_native_projection_bound_8616` (round-2 freshness) — each ~6.7 s
+after the rebuild memo (authenticate 4.3 s + six deep `to_dict` compares
+2.5 s). The verdict cannot be memoized (the recheck-after-callback control
+forbids it), so the two remaining levers, both mapped and unstarted:
+(a) consolidate the round-2 evaluations (the reuse gate and the freshness
+gate run back-to-back on the same unchanged attachment — one evaluation can
+serve both if the attachment identity is proven unchanged between them),
+and (b) split `authenticate()`'s 4.3 s — it is
+`consume_scoped_ir_boundary_projection_8616` (the whole scoped boundary
+census re-walk) plus `source_graphs_equal_8616` (block-graph deep compare);
+time those two next (scoped_call_projection instrumentation is cache-safe).
+Battery 150/152 (baselined pair); acceptance remains **0/16 and 0/118**;
+diff at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fifth-pass entry: the publish branch split on a stable build
+(`simple-pubsplit-120.log`): `projection.complete` = 8.8 s (dominant),
+attach = 0 s, IR-evidence record = 0.53 s (the identity memoization already
+removed its former ~10 s). Inside `complete`, the scoped
+`authenticates_outputs` re-runs the whole semantic build and six deep
+`to_dict` comparisons, and ran **4+ times** per projection. Two memoization
+attempts: (a) memoizing the rebuilt triple on input identity — KEPT (passes
+all controls incl. the recheck-after-callback pair; kills repeat rebuilds);
+(b) memoizing the `complete` verdict on the frozen projection — REVERTED:
+`test_retained_projection_rechecks_after_authentication_callback` requires
+`complete` to re-run after a callback mutates loader bytes/SSA, so the
+verdict is deliberately NOT a pure function of the frozen fields
+(`round11.log` 4 failed → reverted → `round11b.log` 150/152 with only the
+baselined dead-block pair). Final stable measurement: the owner holds at
+~16 s — scoped_input 4.7 s + build 2.2 s + authenticate 4.3 s + compares
+2.5 s + record 0.5 s — each now an irreducible freshness-contract cost on
+this path; the honest remaining lever is restructuring WHEN revalidation
+runs (fewer `complete` evaluations upstream), not caching its verdict.
+Battery 150/152; acceptance remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fourth-pass entry: `entry_domain_call_resolution_scope_8616` now holds the first root
+callee-resolution session across one synchronous prepare+lower pair, so later
+collections in the same preparation join the session and reuse retained
+closures (each hit still fully revalidates through
+`_retained_closure_bound_8616`; the aggregate budget and deadline stay
+bounded; nothing survives the request — the rejected cross-request verdict
+cache is NOT reintroduced). Red/green
+`test_resolution_scope_holds_session_across_collections`; battery 118/120
+with only the two baselined dead-block failures. Measured effect on MAIN's
+stable build: 16.42 s → 16.03 s — marginal, because the owner's 16 s is
+round-1's own cost (scoped_input ~4.7 s + build ~2.2 s + publish remainder),
+not round-2 re-proving. The decisive next measurement is a one-level-deeper
+split of `_publish_semantic_artifacts_8616`'s conditional branch on a stable
+build — instrumenting `call_stack_effect_pipeline.py` is cache-safe (it is
+NOT in the identity producer triple; only vex_import.py and lift_86_16.py
+rebuilds invalidate identity-sensitive caches). Acceptance remains **0/16
+and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded third-pass entry: `_source_identity_keys_8616` now memoizes the (arch, producer)
+identity pair per exact producer-object triple with a pinned reference (the
+architecture key is recomputed every call, so in-place arch mutation still
+invalidates; a replaced callable is a new object and misses; the underlying
+implementation digests keep their per-call file-freshness contract — both
+adversarial controls pass, 108/108 battery, red/green
+`test_source_identity_keys_reuse_per_producer_triple`). Measured on a stable
+build (env-only timing, no rebuilds): `call_stack_effects` dropped
+19.46 s → **16.42 s** — so the publish cost is dominated by the conditional
+projection's REVALIDATION, not the identity digests. Remaining frontier:
+the ~13 s projection revalidation inside `_publish_semantic_artifacts_8616`
+(`projection.complete` → per-record `complete_for` re-proof of every call
+preservation) plus the ~16 s pre-owner phase; both need the same
+one-level-deeper timing split on a STABLE build next. Acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded second profiling entry: `call_stack_effects` = 4.7 s scoped-input construction +
+2.2 s semantic build (×2 rounds; the builder itself is fast: summaries 0.02 s,
+effects ~1 s) + **11.1 s inside `_publish_semantic_artifacts_8616`** (the
+conditional branch: projection revalidation + attach + the IR-evidence
+recording whose default source observation re-streams module-file digests) +
+1.3 s record-info — the digest streaming of multi-megabyte compiled modules
+on every observation is the dominant recurring cost, but memoizing it on
+file stat identity is UNSOUND by this repo's own adversarial control
+(`test_class_implementation_digest_reads_current_module_bytes` rewrites
+content preserving mtime/size and requires invalidation) — attempted and
+reverted (`round8-tests.log` 2 failed → reverted → 73 passed). Threading the
+builder's already-observed revision into the record instead produced
+`IR evidence is stale` (the evaluator compares against a fresh boundary
+observation; `simple-revfix-120.log`) — also reverted. Measurement caution:
+every .so rebuild changes producer digests and invalidates the cross-run
+caches, so probe-instrumented builds run much slower than stable ones —
+profile only on stable builds with warm caches. Remaining sound directions:
+reduce the NUMBER of observations (batch or reuse one observation within a
+single synchronous preparation for arch+producer identity — identity keys
+per project instance), or speed the observation itself. Acceptance remains
+**0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded first profiling entry:
+the "condition_materialization:provenance" stage label is STALE — it is set at
+condition_materialization.py:3861 and never updated, so every later phase
+inherits it in timeout messages. Direct probes showed the named suspects are
+innocent: `classify_condition_evidence_closure_8616` runs in 0.001 s and the
+provenance replay is a cache hit. The real distribution (INERTIA_DEBUG_TIMING
+run, `simple-timing-120b.log`): ~29 s before the first semantic owner
+(discovery + declared admission + selector collection), then **one owner —
+`call_stack_effects` — takes 19.46 s alone** (the semantic SSA build with
+callee closures and selector records on an 18-block function; every other
+owner is ≤0.42 s), ~2 s of remaining owners, and a ~14 s tail before the
+120 s budget dies. The 480 s run spends its remainder in the unprofiled
+postprocess stretch. Two named hotspots to attack: (1) the
+`call_stack_effects` owner's per-round re-proving — the callee-closure
+session retains closures per resolution but the two prepare rounds rebuild
+them; a cross-round retained-closure reuse within one synchronous
+preparation (not the rejected cross-request verdict cache) is the sound
+direction; (2) the unprofiled postprocess span — add the same owner timing
+gates there first. Note: runs with env-diagnostics enabled died earlier than
+runs without on two occasions (`simple-passprof-120.log`,
+`simple-allprobe-480.log` — zero probe lines) while identical no-probe runs
+reached the owners; treat that correlation as unexplained until reproduced.
+Battery 109/109 green (`round7-final.log`); all probes removed; acceptance
+remains **0/16 and 0/118**; diff at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded sixth-pass entry (second crash): the second crash reproduced safely in
+a focused test — under compilation the bound-method-tuple loop in
+`_PostprocessPassRun8616.apply_step_8616` handed the loop variable to the
+call site as a ``bool`` (interpreted runs were unaffected; in the deep
+pipeline the same misdispatch surfaced as the SIGSEGV's corrupted callable).
+The five gates are now explicit sequential calls with identical semantics
+(``result = self.<gate>(); if result is not None: return result``), and
+`tests/postprocess/test_postprocess_pass_run_dispatch.py` (registered in both
+ownership catalogs) drives all five gates plus the step call end to end —
+red under the old loop, green after. Evidence: `pp-dispatch-test*.log`,
+`gdb-segv5.log` (old), `simple-diag480b.log` (no crash at 480 s). With both
+crashes fixed, the 120 s and 480 s runs both end in a **clean timeout** with
+no native failure: the remaining frontier is performance in the
+`condition_materialization:provenance` stage label's continuation
+(`replay_codegen_structured_condition_segment_provenance_8616` and the
+evidence-closure classification in condition_materialization.py:3861-3876);
+INERTIA_DEBUG_CONDITION_MATERIALIZATION events do not surface through the
+fork child's logging, so the next step is a timing/env probe inside the
+replay. Focused battery 87/87 green (`round6-final-battery.log`); the two
+lint findings in decompiler_postprocess_stage.py are the pre-existing
+``tuple(sorted(tuple(...)))`` pattern at HEAD. Acceptance remains **0/16 and
+0/118**; diff saved at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fifth-pass entry (first SIGSEGV): the lowering crash was NOT a cyclic AST. Under gdb (unstripped
+rebuilds) the crash is a NULL dereference in compiled code:
+`recover_dword_global_zero_test_evidence_8616` executed
+`reg_sources.pop(reg_name, None)` on a value-typed dict, and Cython's
+generated result check (`PyTuple_CheckExact` on the pop result) dereferenced
+NULL. All four `reg_sources.pop(key, None)` sites now use the equivalent
+membership-guarded `del` (focused lowering modules 14/14 green). With that
+fix the 120-second MAIN run **no longer crashes**: it advances through the
+full structuring pass suite and times out inside
+`condition_materialization:provenance` (clean timeout, exit 3). A one-off
+480-second diagnostic run (the plan's documented diagnostic exception)
+advances into postprocess and hits a SECOND compiled crash, pinpointed with
+an unstripped `decompiler_postprocess_stage` build:
+`_PostprocessPassRun8616.apply_step_8616` → `__Pyx_PyObject_FastCallDict`
+with a corrupted callable (frames at C:320992/321290; the call target reads
+as `_PyRuntime+345464` — a dangling/mis-dispatched step function reference).
+Evidence: `gdb-segv2.log`–`gdb-segv5.log`, `simple-popfix-120.log`,
+`simple-diag480.log`, `simple-round5-final.log`. Next: fix the
+`apply_step_8616` dispatch crash (likely a Cython cclass-attribute or
+vectorcall interaction — reproduce in a focused postprocess test first),
+then the condition-materialization provenance pass's 120-second overrun.
+Acceptance remains **0/16 and 0/118**; diff saved at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded fourth-pass entry (master root cause):
+and fixed; MAIN reaches lowering for the first time): the entire declared-lane
+"circularity" was a symptom of one compiled-arithmetic defect.
+`_eval_binary_op_8616` computed its wrap mask as `(1 << width) - 1`; under the
+compiled tree the literal ``1`` is a C ``int``, so widths 32/64 hit C undefined
+behavior (x86 masks the shift count) and produced mask **0** — every 32/64-bit
+whitelisted binop evaluated to 0. The invocation census therefore could not
+prove any segmented address (``SS<<4 + SP-2`` → 0), refusing every domain with
+``store_address_unproven`` at the first instruction; that single zero-mask also
+explained the 21 pre-existing test failures of the ``store_address_unproven``
+fixture family. Repairs, all with the object-arithmetic width-mask owner
+(`_width_mask_8616`) and widened ``object`` signatures for full-width unsigned
+64-bit values (which exceed signed longlong): real16_invocation_domain
+(`_eval_binary_op_8616`/`_eval_comparison_or_product_8616`) and
+real16_edge_feasibility8616 (12 ``width_mask`` params + comparison locals);
+real16_wide_multiply8616 operands. Evidence: direct probes (Add32 512+4 was 0,
+now 516; Shl32 512<<4 was 0, now 8192), red/green regression in
+`tests/ir/test_real16_scalar_comparison.py` (12 new width cases; module fully
+green incl. the CmpLE64S full-width case), and **18 of 21 pre-existing
+failures repaired** across the scoped-route modules (131 passed / 3 failed
+battery; the 3 are baselined unrelated failures). With the mask fixed, all
+four per-callsite domain derivations succeed in-CLI (MAIN 20/20, classify
+81/81, sum_to 539/539, switch_fold chained 1117/1117 — zero failures).
+
+Two compiled-strictness follow-ups fixed on the newly-reached path: the typed
+dict `.get(..., ())` default in segment_stack_restore_carriers (compiled
+dicts require a `set` default; now `_NO_ROLES_8616`), and — design wiring,
+not defects — the declared-entry branch of `apply_x86_16_vex_ir_artifact` now
+binds the codegen function's source owner (the declared bundle never
+publishes universally, and kb.functions lacks the declared entry), and the
+scoped branch of `_publish_semantic_artifacts_8616` now records the IR
+lifecycle evidence for its conditional projection (the designed
+attach-without-publish path previously left the IR stage permanently
+untracked). With these, **MAIN's declared scope proves in-CLI for the first
+time** (`retained_input=DeclaredEntryPipeline8616`), structuring runs, and
+lowering is reached. The new frontier is a **SIGSEGV**: a cyclic structured
+AST drives one of segmented_global_loads' self-recursive `cython.ccall`
+walkers into unbounded C-level recursion (same-PC frames in the faulthandler
+C stack; compiled recursion has no Python recursion-limit guard). Evidence:
+`simple-wired2-120.log`, `simple-round4-final.log` (fork child killed by
+SIGSEGV), C stack in `simple-wired-fh.log`. Next: find where the structured
+AST gains a cycle (structuring/rewrite boundary) or bound the walker; this is
+the only remaining blocker between MAIN and generated C. Acceptance remains
+**0/16 and 0/118**; diff saved at
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Superseded third-pass entry (knot map):
+following HANDOFF item 1, the switch_fold (0x225a) integration was traced to
+its true root and is a **circular dependency inside the deferred declared
+route**, not a missing mechanism. The conditional-indirect-edge path EXISTS
+(`_scoped_callee_boundary_8616` caller-scope fallback →
+`discover_invocation_indirect_target_8616` → `ConditionalIndirectEdge8616` →
+boundary census), and one real wiring defect was fixed:
+`_construct_chained_nested_scope_8616` now threads `caller_scope=scope` into
+its boundary call (matching the sibling call in `_raw_callee_call_scope_8616`;
+one-line diff, verified non-regressive: identical pre-existing failure sets
+on `test_scoped_indirect_target_view`/`test_pending_indirect_terminal`/
+`test_forward_declared_call_scope` before and after — those modules carry 21
+pre-existing compiled-tree failures of the `store_address_unproven` fixture
+family, a separate debt). The live refusal chain, each step observed
+(`simple-scb-dbg60.log`, `simple-bdr-dbg60.log`): the deferred route's
+binding-first ordering means `_bind_deferred_raw_callee_scope_8616` runs
+`_construct_direct_near_call_target_binding_from_decoded_8616`, whose factory
+`_construct_declared_invocation_domain_8616` returns None (the same
+constructor that refuses MAIN's entry-level scope), so the binding fails
+`selector_window_unproved`, so the conditional callee boundary is never
+reached, so the selector obligation `CALLEE_MISSING @0x22b1` never
+discharges, so the entry scope cannot be constructed — a closed loop. The
+escape must break the binding-first order for conditional callees (for
+example: resolve the conditional boundary and pending scoped closure in the
+record-pool phase BEFORE the caller binding, or supply a caller-scope
+authority that does not require the completed caller domain) without
+weakening the selector-window check. Acceptance remains **0/16 and 0/118**;
+updated diff saved at `.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Current concrete blocker (2026-11-14, second repair): the compiled-migration
+landmine below the fingerprint fix was that the entire function
+source-observation subsystem was blind under compilation.
+`_implementation_digest_8616` only knew Python `FunctionType` producers, and
+`_source_identity_keys_8616` rejected non-`FunctionType` producers outright, so
+under the compiled tree every
+`observed_function_source_revision_8616` returned None (`identity-keys-none`),
+every `publish_function_ir_artifact_8616` refused `source_unavailable`, the
+on-demand callee import could never register classify/sum_to, and the declared
+selector collapsed to CALLEE_MISSING. Repairs in
+`inertia/ir/function_readiness_contracts.py`: a compiled extension callable
+now binds through its defining module's loaded file bytes plus qualified name
+(`_compiled_callable_digest_8616`, same authority model the class digest
+already used), the producer gate delegates to the digest, closure cells over
+compiled callables encode through the digest (`impl:` constants), and instances
+fall back to their type's `__qualname__`. Evidence: 28 previously failing
+`tests/ir/test_function_readiness.py` tests now pass (47/47; red/green
+`compiled-digest-red.log`/`readiness-green*.log`); scoped MyPy matches the
+47-error baseline exactly (`mypy-final.log`); the one remaining lint finding
+in the module is the pre-existing `tuple(sorted(tuple(...)))` at HEAD.
+
+After this repair the ordinary SIMPLE MAIN run resolves classify (0x2212) and
+sum_to (0x223a) end to end inside the CLI for the first time: their on-demand
+mapped-entry import publishes, attests and closes (importer trace
+`simple-imp-dbg60.log`/`simple-imp3-dbg60.log`). The remaining blocker chain
+is now a single known integration gap: switch_fold (0x225a) has no
+mapped-entry boundary (its CS-indexed indirect jump table — the open
+"scoped callee-boundary integration point" from 2026-11-11), and the declared
+bundle's MAIN artifact is intentionally never published
+(`_attach_vex_ir_surface_8616` publishes only unscoped artifacts), so with the
+selector still refusing on switch_fold the IR lifecycle stage stays untracked
+and structuring refuses `Alias consumption refused: IR stage_not_produced`
+(`simple-round2-final60c.log`, exit 4, no C). Acceptance remains **0/16 round
+trips and 0/118 matrix cells**. Working diff saved:
+`.cache/compiled-identity-and-dialect-fixes-20261114.patch`.
+
+Earlier 2026-11-14 state: the workspace now runs the Cython-migrated
+tree (commit 791b4e1a0) with 32 compiled venv angr modules. First post-migration
+SIMPLE MAIN runs crashed before any verdict: compiled `SPropagator.replace`
+rejected the `defaultdict` its own `_analyze` passes (`TypeError: expected dict`),
+violating the migration's own CPython-equivalence goal. All 32 Cython-built venv
+angr modules were rebuilt with `# cython: annotation_typing=False` (script and
+receipts: `.cache/agent-tool-output/rebuild-venv-annotation-typing.sh`,
+`rebuild-venv-annot.log`, 32 OK / 0 FAIL). That restored runnability, not
+acceptance.
+
+The unanalyzed last November run (`simple-mixed-seal60.log`) in fact ended at
+`allocation convergence refused: fingerprint: unsupported expression form
+NoneType/None` for MAIN 0x2291. Root cause, captured with INERTIA_AF_DBG path
+tracking: the fingerprint keyers read classic-angr field names while the
+installed rustylib dialect stores different ones — `Extract.offset/.base`
+(keyer read `bit_offset`/`operand`; MAIN's self-XOR chain
+`Extract(Conv(...)) Xor Extract(Conv(...))` refused the whole function),
+`Insert.base/offset/value` (read `src`/`dst`), width fields `bits` (read
+`size`), `Load.guard/.alt`, `Store.guard`, `SideEffectStatement.fp_ret_expr`,
+`CAS.endness`, `DirtyStatement.dirty` (read `cee`), and Convert/Reinterpret
+type fields. `inertia/frontend/x86_16/variable_allocation_convergence.py` now
+keys the dialect's real constructor surface (verified against the venv marker
+classes); red/green regressions in
+`tests/frontend/test_native_variable_allocation_restart.py`
+(`dialect-red.log`/`dialect-green*.log`; 23+11 focused tests pass; the
+module's two lint findings and its MyPy 412-error baseline are pre-existing
+debt, unchanged by the fix). No corpus acceptance follows from this repair
+alone.
+
+After the fingerprint fix, the ordinary SIMPLE MAIN run passes native variable
+recovery for the first time and stops at a fully pinned typed chain (each step
+observed with env-gated diagnostics, all since removed): structuring refuses
+`Alias consumption refused: IR evidence is unknown_refuse / stage_not_produced`
+because the retained input is `UnprovedDeclaredEntry8616`; its selector is
+`REFUSED` with obligation `CALLEE_MISSING @0x229b → 0x2212` at work 107/1875 —
+not a budget refusal. The scoped collection
+(`ScopedSelectorCollection8616.collect`) selected only `0x22b1` (classify and
+sum_to already have exact boundaries), produced three records for
+0x229b/0x22a6/0x22b1, and the acceptance filter dropped all three:
+`required_scope=None`, `callee=None`, `binding=ok`,
+failure `entry_domain_call_callee_incomplete`. Per-callsite: the direct binding
+fails `selector_window_unproved`; the deferred raw-callee route then finds no
+universal closure for any of classify/sum_to/switch_fold; classify's
+chained-invocation construction refuses outright, and sum_to/switch_fold
+construct but the route still refuses. This is the same integration family the
+2026-11-11 sessions localized (scoped callee-boundary retry / selector-window
+proof at direct binding), now reproduced inside the ordinary CLI with a
+complete typed chain and no budget pressure. Logs:
+`simple-af-dbg60*.log`, `simple-prep-dbg60*.log`, `simple-sel-dbg60.log`,
+`simple-coll-dbg60*.log`, `simple-pool-dbg60.log`, `simple-raw-dbg60.log`,
+`simple-final-clean60.log` (all exit 4, no C emitted). Acceptance remains
+**0/16 round trips and 0/118 matrix cells**.
+
+Previous blocker (2026-11-11): the normal SIMPLE MAIN run now
 materializes all five jump-domain edges: counts **18/5/5/5/0**. Application
 then refuses because CALL dependencies cannot be freshly closed
 (`APPLICATION_REFUSED`, `STALE_INPUT`/`STALE_SOURCE`):

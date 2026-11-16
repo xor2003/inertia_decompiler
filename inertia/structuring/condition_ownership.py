@@ -26,7 +26,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 
 from inertia.ir.condition_ir import ConditionIR
-from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _same_c_expression_8616
 
 from .condition_chain_provenance import condition_chain_provenance_8616
 import operator
@@ -87,13 +87,31 @@ def _is_neutral_logical_root_8616(expression: object) -> cython.bint:
     )
 
 
+@cython.ccall
+def _is_idempotent_logical_lane_8616(node: object) -> cython.bint:
+    """Recognize a logical lane whose two operands are the same expression.
+
+    Flag-lane constructions double one predicate (for example the zero lane
+    renders ``!x && !x``); such a lane still has exactly one effective
+    predicate, so it is not a compound branch predicate.
+    """
+    return (
+        isinstance(node, CBinaryOp)
+        and node.op in {"LogicalAnd", "LogicalOr"}
+        and _same_c_expression_8616(node.lhs, node.rhs)
+    )
+
+
 def requires_composite_condition_ownership_8616(expression: object) -> cython.bint:
     """Refuse single-fact replacement of wrapped logical or statement-bearing guards.
 
     One descendant's JCC tag cannot establish ownership of the full compound
     predicate. CFG-chain materialization must account for every constituent.
     A direct ``1 && predicate`` or ``0 || predicate`` has only one effective
-    predicate. Nested identities remain refused: their enclosing polarity
+    predicate, as does a descendant idempotent flag lane whose logical
+    operator repeats one identical operand. The root condition keeps the
+    compound refusal: a whole-condition ``x || x`` still needs composite
+    ownership. Nested identities remain refused: their enclosing polarity
     wrapper needs its own ownership proof.
     """
     provenance: object
@@ -107,6 +125,7 @@ def requires_composite_condition_ownership_8616(expression: object) -> cython.bi
             isinstance(node, CBinaryOp)
             and node.op in {"LogicalAnd", "LogicalOr"}
             and node is not neutral_root
+            and not (node is not expression and _is_idempotent_logical_lane_8616(node))
         )
         for node in builtins.iter(_iter_c_nodes_deep_8616(expression))
     )

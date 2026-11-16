@@ -58,9 +58,18 @@ def test_ready_retains_conditional_premise_without_acceptance(case):
                                                 observations=contract.observations,
                                                 compiler_context=contract.compiler_context)
     assert result.status is CaseCompositionStatus.CONDITIONAL_READY
-    assert len(result.payloads) == 7 and len(result.premises) == 1
+    # The per-function census covers every selected head: the conditional
+    # entry keeps its declared premise; each unconditional leaf contributes
+    # its authenticated acceptance record instead.
+    assert len(result.payloads) == 7 and len(result.premises) == 7
     assert result.contract is contract
     assert json.loads(result.premises[0][1])['status'] == 'conditional'
+    unconditional_records = [json.loads(premise) for _address, premise in result.premises[1:]]
+    assert all(record['status'] == 'unconditional' for record in unconditional_records)
+    assert all(
+        record['address'] == attempt.target.address and record['payload_sha256'] == attempt.result.validated_payload_hash
+        for record, attempt in zip(unconditional_records, attempts[1:], strict=True)
+    )
 
 
 @pytest.mark.parametrize('damage', ['missing', 'duplicate', 'payload', 'compiler_hash', 'image',
