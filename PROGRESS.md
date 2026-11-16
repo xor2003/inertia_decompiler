@@ -21116,3 +21116,41 @@ control passed (.cache/point-suite-r73). Battery: jcc 100/100 interpreted,
 loop-exit 24/24, composition+inventory+coverage_result 44/44; remaining
 focus-battery failures = documented pre-existing compiled-monkeypatch family.
 Patch: .cache/switchfold-polarity-20261116.patch.
+
+## Round 74 (2026-11-16): CMP16 declared lane — captures + auth landed; clamp gate fixed; main blockers named
+
+Capture: COD listing offsets are segment-internal (+0x10 vs module) — true module
+offsets found by reloc-masked signature search (main=0x1cd, callees=0x10/0x5a/
+0xd6/0x152/0x17a/0x1b3, astart=0x402; the first "main" capture at 0x1bd was
+inside add_wrap — invalid, redone). Final recipe: ONE gdb session for ALL heads
+(multi-callee capture.gdb; fixed CalleeEntry expected_linear double-adding main
+ip; per-callee INT3 scripts obsolete). All 8 captures valid (ax matches each
+first-call argument). authenticate_compare16_msc51.py → declared-compare16-msc51-main.json
+(7 entries; loader ip differs by phase — compare load_segment/cs/ss/sp only).
+
+Head states after validator fix: cmp_i16/rel_i16/rel_u16/clamp_u16/in_window/
+add_wrap CONDITIONAL (rc5 direct). clamp was branch-condition:missing-surface:
+its final condition carries the TYPED-lane provenance (typed_condition tag)
+which the evidence closure did not count. Fix (FINAL design after a detour):
+accept typed_condition + inertia_jcc_materialized keys ONLY in the closure
+(_tagged_key_8616, set semantics — no duplicates) + a symmetric inverted_actual
+fingerprint view; the surface INDEX stays authoritative-only (cfg/loop tags) —
+index-side acceptance produced duplicate-surface on POINT 0x1f7c (two
+typed-tagged conditions on one jcc) and was REVERTED. Both POINT main and
+clamp verify rc5 direct; branch battery 24/25 (1 = known monkeypatch artifact).
+
+OPERATIONAL LESSON (twice this round): staging `cp` under a SHORT name
+(vbc.*.so) does NOT replace the installed module — two "rebuilds" silently ran
+stale code (the POINT duplicate was the stale wide-acceptance build, not the
+reverted code). Always cp to the FULL module file name and verify mtime.
+
+Remaining blockers for 3/16, main (0x211d): (a) 120s timeout during x86-16
+function recovery (480s diagnostic also insufficient — recovery cost defect);
+(b) recovered C calls add_wrap_u16 as (cs*16+8991-cs*16-540)() — address
+arithmetic instead of the callee symbol — plus missing final return; gcc
+portable-flat refuses. NEXT: root the add_wrap call-target lowering and main
+recovery cost.
+
+POINT control: r74/r74b timed_out — STALE-BUILD artifact (wide-acceptance .so
+was live), not a real regression; clean control rerun r74c after the correct
+rebuild. Patch: .cache/cmp16-validator-lanes-20261116.patch.

@@ -90,6 +90,11 @@ def _tagged_key_8616(tags: Mapping[str, object]) -> ConditionEvidenceKey8616 | N
     if not (
         tags.get("inertia_structuring_condition_cfg_materialized_8616") is True
         or tags.get("inertia_typed_loop_condition_bound_8616") is True
+        # Typed-fact application and the decoded-JCC lane are proven
+        # materialization lanes with the same jcc/block origin contract
+        # (clamp_u16 jbe, 2026-11-16; mirrors the validator's surface index).
+        or tags.get("typed_condition") is True
+        or tags.get("inertia_jcc_materialized_8616") is True
     ):
         return None
     instruction_addr = tags.get("ins_addr")

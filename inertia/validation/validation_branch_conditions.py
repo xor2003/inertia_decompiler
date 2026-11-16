@@ -817,6 +817,7 @@ class _JccFingerprintViews8616:
     semantic_view: object
     post_body: object
     inverted: object
+    inverted_actual: object = None
 
 
 @cython.dataclasses.dataclass()
@@ -857,6 +858,7 @@ def _jcc_fingerprint_views_8616(
         vctx.condition_fingerprint,
     )
     inverted_raw = invert_condition_fingerprint_string_8616(expected_raw)
+    inverted_actual_raw = invert_condition_fingerprint_string_8616(actual_raw)
     return _JccFingerprintViews8616(
         expected=_normalized_fingerprint_8616(
             expected_raw, vctx.condition_fingerprint_normalizer
@@ -886,6 +888,13 @@ def _jcc_fingerprint_views_8616(
             if inverted_raw is not None
             else None
         ),
+        inverted_actual=(
+            _normalized_fingerprint_8616(
+                inverted_actual_raw, vctx.condition_fingerprint_normalizer
+            )
+            if inverted_actual_raw is not None
+            else None
+        ),
     )
 
 
@@ -913,6 +922,7 @@ def _jcc_evidence_matches_8616(
     })
     fingerprint_matches = (
         views.actual in {views.expected, views.inverted}
+        or views.inverted_actual in {views.expected, views.inverted}
         or views.semantic_view in {views.expected, views.inverted}
         or views.post_body in {views.expected, views.inverted}
         or views.actual in reload_fingerprints

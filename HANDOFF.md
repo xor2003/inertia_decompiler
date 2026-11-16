@@ -79,23 +79,23 @@ examples/compiler_coverage/signatures/lib-bcc31s.pat`
 
 ## Next actions (in order)
 
-1. **2/16 starters closed** (POINT array_pointer_writes + SIMPLE
-   branches_loops, both suite-PASSED with behavior match; POINT control
-   `.cache/point-suite-r73`, SIMPLE `.cache/simple-suite24`/`25`).
-   The switch_fold polarity repair chain is in
-   `.cache/switchfold-polarity-20261116.patch` (jcc nested-constant gate,
-   idempotent-lane ownership carve-out, inverted-zero-equality rebuild,
-   unconditional census records). Tools have compiled shadows — rebuild
-   tool .so files after editing tools/**.py.
-2. **CMP16 (word_comparisons@msc51-small) declared lane next**: capture
-   (recipe in memory: ONE gdb session PER callee, loader stop → patch
-   callee byte → 742 stop → restore+snapshot), authenticate
-   (compare16 authenticator exists at
-   .cache/compiler-coverage-resume-20261110/authenticate_compare16_main.py),
-   multi-entry declared JSON → suite. All landed branch-condition fixes
-   (sign-view equality, bit-test projection, jcc polarity lanes) apply.
-3. Then remaining 13 starters each need capture+argument-window
-   declaration; bc31 twins; 118 matrix cells; Watcom 11.0b phase.
+1. **2/16 closed** (POINT + SIMPLE, both suite-PASSED; controls
+   `.cache/point-suite-r74c`, `.cache/simple-suite24`/`25`).
+2. **CMP16 (word_comparisons@msc51-small) — 6/7 heads CONDITIONAL direct**;
+   declared lane fully built: `.cache/compiler-coverage-resume-20261110/
+   declared-compare16-msc51-main.json` (captures in compare16-msc51-native/,
+   ONE gdb session for all 8 states; module offsets = COD listing +0x10).
+   REMAINING blockers, both in main 0x211d: (a) x86-16 function-recovery
+   timeout (120s and 480s both insufficient — recovery cost defect);
+   (b) recovered C renders add_wrap_u16 calls as
+   `(inertia_cs*16+8991-inertia_cs*16-540)()` — address arithmetic instead
+   of the callee symbol — plus a missing final return (gcc portable-flat
+   refuses; see .cache/agent-tool-output/cmp16-main2.log + /tmp/inertia-
+   recompile-drmlm2re/generated.c lines 234/238/258). Root the call-target
+   lowering for 0x2103 first, then the recovery cost; then suite → 3/16.
+3. Operational: staging cp MUST use the FULL module .so name (short names
+   created a stray module and masked two rebuilds); verify .so mtime after
+   install. Tools AND inertia have compiled shadows.
 
 ## Verification discipline reminders
 
