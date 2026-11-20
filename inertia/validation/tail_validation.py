@@ -7234,9 +7234,15 @@ def collect_x86_16_tail_validation_summary(
         boundary_context.summary_input_generation,
         premise,
     ) if boundary_context is not None else None
+    import time as _tv_time
+    _tv_t0 = _tv_time.perf_counter()
     if isinstance(boundary_entries, dict) and boundary_cache_key is not None:
         boundary_cached_summary = boundary_entries.get(boundary_cache_key)
         if isinstance(boundary_cached_summary, X86_16TailValidationSummary):
+            if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _tv_f:
+                    _tv_f.write("[pass] TV boundary-hit wall=%.2f t0=%.2f\n"
+                                % (_tv_time.perf_counter(), _tv_t0))
             return _finish_tail_validation_summary_8616(
                 boundary_cached_summary,
                 codegen,
@@ -7300,6 +7306,11 @@ def collect_x86_16_tail_validation_summary(
         if len(boundary_entries) >= 32:
             boundary_entries.pop(next(iter(boundary_entries)))
         boundary_entries[boundary_cache_key] = summary
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _tv_f:
+            _tv_f.write("[pass] TV full-collect wall=%.2f elapsed=%.2f hit=%s\n"
+                        % (_tv_time.perf_counter(), _tv_time.perf_counter() - _tv_t0,
+                           bool(cached["cache_hit"])))
     return _finish_tail_validation_summary_8616(
         summary,
         codegen,
