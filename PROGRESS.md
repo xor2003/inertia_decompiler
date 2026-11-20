@@ -21483,3 +21483,31 @@ a hidden re-lift in the graph access).
 NEXT (fast loop on cmp_i16 head, 8s baseline): probe the two calls inside
 apply_instruction_fragment_placement separately, name the pathological
 loop, fix it, re-measure main (target ≤120s), then suite + POINT control.
+
+## Round 82 (2026-11-20): r81 hotspot OVERTURNED — the 65s is the typed-conditions RELIFT
+
+Probe cascade (DS prologue split, chronological wall correlation across
+invocations — the earlier sorted-view misled): fragment placement and the
+ownership bind are INSTANT. The 65.3s sits in
+**transfer_typed_conditions_to_codegen_8616** (inertia/lowering/
+condition_transfer.py) — called once per codegen inside the first
+_apply_structuring_direct_stack_materialization (guarded by
+_inertia_typed_conditions_transferred). Chain: transfer →
+_collect_typed_condition_artifacts_8616 → condition RELIFT
+(_resolve_condition_relift_artifact / relift_function_condition_cache —
+re-lifting every function block through pyvex to collect ConditionIR).
+This is the SAME relift family the r77 stack samples showed (2774 block
+lifts, 3.3M capstone reg_name). Each codegen regeneration re-transfers and
+re-relifts everything.
+
+Map after this round (main rc5 runs, 180-200s window):
+CORE 71-77s + prepare-stack 20-33s + continue-stack 8-14s + TYPED-CONDITION
+RELIFT (in DS prologue) 58-65s + everything else <10s. r81's
+"instruction_fragment_placement 107s" was a probe-anchor artifact (two
+functions under one probe — the r79 lesson, now repeated: anchor AFTER each
+single call).
+
+NEXT: the relift path (inertia/ir/condition_cache_relift.py +
+condition_transfer artifact resolution) — cache/incremental relift across
+codegen rebuilds; fast loop on cmp_i16 head (8s baseline); target main
+≤120s; then suite + POINT control.

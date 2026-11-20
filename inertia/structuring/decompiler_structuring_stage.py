@@ -2506,10 +2506,17 @@ def _bind_direct_stack_move_branch_ownership_8616(
     def replay() -> cython.bint:
         """Reapply proven control-flow ownership after a lowering replay."""
         stable_generation: object
+        generation_before = None
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] BIND pre-gen wall=%.2f\n" % time.perf_counter())
         generation_before = direct_stack_replay_scheduling_generation_8616(
             codegen,
             function,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] BIND post-gen wall=%.2f\n" % time.perf_counter())
         stable_generation = getattr(
             codegen,
             "_inertia_direct_stack_ownership_replay_stable_generation_8616",
@@ -2537,16 +2544,25 @@ def _bind_direct_stack_move_branch_ownership_8616(
             codegen,
             function,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] BO branch-own wall=%.2f\n" % time.perf_counter())
         loop_entry_changed = materialize_direct_stack_move_loop_entry_ownership_8616(
             project,
             codegen,
             function,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] BO loop-entry wall=%.2f\n" % time.perf_counter())
         loop_tail_changed = materialize_direct_stack_move_loop_tail_ownership_8616(
             project,
             codegen,
             function,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] BO loop-tail wall=%.2f\n" % time.perf_counter())
         cast(Any, codegen)._inertia_direct_stack_move_ownership_replayed_8616 = True
         ownership_changed = bool(
             branch_changed or loop_entry_changed or loop_tail_changed
@@ -2613,11 +2629,17 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
 
     started = time.perf_counter()
     function = _current_structuring_function_8616(project, codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS resolved wall=%.2f\n" % time.perf_counter())
     if not getattr(codegen, "_inertia_typed_conditions_transferred", False):
         func_addr = getattr(getattr(codegen, "cfunc", None), "addr", None)
         if isinstance(func_addr, int):
             transfer_typed_conditions_to_codegen_8616(project, func_addr, codegen)
         codegen._inertia_typed_conditions_transferred = True
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] DS typed-transfer wall=%.2f\n" % time.perf_counter())
     _bind_direct_stack_move_branch_ownership_8616(project, codegen, function)
     fragment_placement_changed = apply_instruction_fragment_placement_8616(project, codegen)
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
