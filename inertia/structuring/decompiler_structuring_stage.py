@@ -5104,6 +5104,11 @@ class _StructuringCodegenRun8616:
         if spec.name == "_simplify_structured_expressions_8616":
             return False
         pass_started = time.perf_counter()
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write(
+                    "[pass] begin %s wall=%.2f\n" % (spec.name, pass_started)
+                )
         if timing_output_enabled() and os.environ.get("INERTIA_TAIL_VALIDATION_STDERR_JSON") != "1":
             sys.stderr.write(
                 f"[{time.strftime('%H:%M:%S')}] structuring pass: {spec.name} (+{time.perf_counter() - structuring_start:.1f}s)\n"
@@ -5114,6 +5119,12 @@ class _StructuringCodegenRun8616:
             getattr(getattr(codegen, "cfunc", None), "statements", None)
         )
         self.known_cycle_path = cycle_after_pass
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write(
+                    "[pass] end %s elapsed=%.3f changed=%s\n"
+                    % (spec.name, time.perf_counter() - pass_started, bool(spec_changed))
+                )
         if timing_output_enabled() and os.environ.get("INERTIA_TAIL_VALIDATION_STDERR_JSON") != "1":
             sys.stderr.write(
                 f"[{time.strftime('%H:%M:%S')}] structuring pass done: {spec.name} "
@@ -5240,6 +5251,9 @@ def _run_angr_core_decompile_8616(self: AngrDecompilerSurface) -> cython.double:
         orig = Decompiler._decompile
         cast(Any, _decompile_structuring_8616)._orig_decompiler_decompile = orig
     structuring_started = time.perf_counter()
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] CORE begin wall=%.2f\n" % structuring_started)
     self.project._inertia_decompiler_stage = "core"
     _ensure_decompiler_prototype_8616(self)
     with span(
@@ -5247,6 +5261,12 @@ def _run_angr_core_decompile_8616(self: AngrDecompilerSurface) -> cython.double:
         function=getattr(getattr(self, "function", None) or getattr(self, "func", None), "addr", None),
     ), _guard_condition_processor_multibit_bool_predicates_8616(self.project):
         orig(self)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write(
+                "[pass] CORE end wall=%.2f elapsed=%.2f\n"
+                % (time.perf_counter(), time.perf_counter() - structuring_started)
+            )
     return time.perf_counter() - structuring_started
 
 

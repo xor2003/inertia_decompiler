@@ -44,22 +44,25 @@ rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
 import copy
 import cProfile
+import dataclasses
 import itertools
 import logging
+import operator
 import os
 import re
 import sys
 import time
 import typing
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Any, cast
 
+import cython
 from angr.ailment.statement import Return as AILReturn
 from angr.analyses.decompiler.decompiler import Decompiler
 from angr.analyses.decompiler.structured_codegen.c import (
@@ -615,9 +618,6 @@ from inertia.validation.validation_materialized_condition_storage import (
     compare_materialized_condition_storage_surfaces_8616,
     record_materialized_condition_storage_failure_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 AngrProjectValue = typing.TypeAliasType("AngrProjectValue", Any)
 AngrFunctionValue = typing.TypeAliasType("AngrFunctionValue", Any)
@@ -6668,11 +6668,11 @@ def _debug_guard_shape_refusal_8616(stmt: StructuredAstValue, project: Structure
         if isinstance(child, CAssignment)
     ) + tuple(
         child
-        for child in iter((
+        for child in iter(
             _boundary_tuple_8616(stmt.else_node.statements)
             if isinstance(stmt.else_node, CStatements)
             else ()
-        ))
+        )
         if isinstance(child, CAssignment)
     )
     log.warning(
@@ -11732,10 +11732,20 @@ def _postprocess_run_pass_specs_8616(
                 f"[{_ppt.strftime('%H:%M:%S')}] postprocess pass: {spec.name} (+{_t_pass - _t_pp_start:.1f}s)\n"
             )
             _ppsys.stderr.flush()
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                import time as _pt_time
+
+                _pt_file.write("[pass] post begin %s wall=%.2f\n" % (spec.name, _pt_time.perf_counter()))
         if not _apply_spec_with_callsite_gate_8616(project, codegen, spec, apply_step):
             break
         if codegen._inertia_postprocess_validation_failed:
             break
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                import time as _pt_time
+
+                _pt_file.write("[pass] post end %s wall=%.2f\n" % (spec.name, _pt_time.perf_counter()))
         trace_after_callsite = _post_spec_debug_traces_8616(
             project, codegen, spec, trace_func_addr, trace_after_callsite
         )
@@ -12217,28 +12227,74 @@ class _PostprocessPassRun8616:
     ) -> object:
         """Resolve the delta kind and whether it blocks, via ordered pass arms."""
         result: object
-        arm: object
-        for arm in (
-            self._delta_helper_name_only_8616,
-            self._delta_missing_terminal_ax_8616,
-            self._delta_stack_prototype_width_8616,
-            self._delta_jcc_rewrite_8616,
-            self._delta_direct_global_update_8616,
-            self._delta_stack_mov_incdec_bootstrap_8616,
-            self._delta_direct_stack_update_8616,
-            self._delta_direct_stack_move_8616,
-            self._delta_global_byte_sum_loop_8616,
-            self._delta_unreachable_after_return_8616,
-            self._delta_switch_loop_exit_return_8616,
-            self._delta_callsite_cleanup_8616,
-            self._delta_return_shape_8616,
-            self._delta_unobserved_scalar_return_8616,
-            self._delta_exposed_stack_arg_return_8616,
-            self._delta_exit_goto_repair_8616,
-        ):
-            result = arm(validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
-            if result is not None:
-                return result
+        # Sequential explicit calls: a compiled tuple-of-bound-methods loop
+        # dereferences a garbage arm pointer here (gdb: __Pyx_NewRef(0x1950)
+        # with arm==NULL) — the same compiled-bound-method family the
+        # apply_step conversion already fixed.
+        result = self._delta_helper_name_only_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_missing_terminal_ax_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_stack_prototype_width_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_jcc_rewrite_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_direct_global_update_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_stack_mov_incdec_bootstrap_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_direct_stack_update_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_direct_stack_move_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_global_byte_sum_loop_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_unreachable_after_return_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_switch_loop_exit_return_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_callsite_cleanup_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_return_shape_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_unobserved_scalar_return_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_exposed_stack_arg_return_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
+        result = self._delta_exit_goto_repair_8616(
+            validation, delta_kind, is_exit_goto_repair_delta, has_structured_blocking_reason)
+        if result is not None:
+            return result
         return delta_kind, True
 
 
@@ -12834,7 +12890,6 @@ class _PostprocessPassRun8616:
     def apply_step_8616(self, pass_name: object, step_func: StructuredAstValue) -> cython.bint:
         """Run one pass through dynamic codegen compatibility state and validation guards."""
         result: object
-        phase: object
         self.pass_name = pass_name
         self.step_func = step_func
         self.debug_pointer_ast = os.environ.get("INERTIA_DEBUG_POINTER_MEMORY_IDIOMS") == "1"
@@ -12845,16 +12900,25 @@ class _PostprocessPassRun8616:
         if _repair_cfunc_statements_wrapper(self.codegen):
             self.rollback_snapshots.invalidate(RollbackSnapshotInvalidation8616.PREPASS_REPAIR)
             self.optimization_witnesses.invalidate()
-        for phase in (
-            self._preflight_gate_8616,
-            self._snapshot_setup_8616,
-            self._execute_step_8616,
-            self._cycle_gate_8616,
-            self._return_chain_gate_8616,
-        ):
-            result = phase()
-            if result is not None:
-                return result
+        # Sequential gates: the compiled bound-method-tuple loop miscompiled
+        # under the Cython dataclass transform (the loop variable arrived as
+        # bool), so each gate is an explicit call returning ``None`` to
+        # continue — identical semantics without the fragile pattern.
+        result = self._preflight_gate_8616()
+        if result is not None:
+            return result
+        result = self._snapshot_setup_8616()
+        if result is not None:
+            return result
+        result = self._execute_step_8616()
+        if result is not None:
+            return result
+        result = self._cycle_gate_8616()
+        if result is not None:
+            return result
+        result = self._return_chain_gate_8616()
+        if result is not None:
+            return result
         self._misreport_invalidate_8616()
         result = self._validation_gate_8616()
         if result is not None:
@@ -13081,7 +13145,7 @@ def _debug_first_condition_8616(codegen: StructuredAstValue, cfunc: object, labe
                 getattr(arg, "name", None),
                 getattr(getattr(arg, "variable", None), "name", None),
             )
-            for arg in iter((getattr(cfunc, "arg_list", ()) or ()))
+            for arg in iter(getattr(cfunc, "arg_list", ()) or ())
         ],
     )
 
@@ -16479,7 +16543,7 @@ def _stack_probe_helper_call_fingerprints_8616(codegen: StructuredAstValue) -> o
     summary: object
     expected: set[str] = {
         token
-        for token in iter((getattr(codegen, "_inertia_stack_probe_helper_target_fingerprints_8616", ()) or ()))
+        for token in iter(getattr(codegen, "_inertia_stack_probe_helper_target_fingerprints_8616", ()) or ())
         if isinstance(token, str)
     }
     summary_map = getattr(codegen, "_inertia_callsite_summaries", None)

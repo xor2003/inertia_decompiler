@@ -21386,3 +21386,33 @@ NEXT (in order): (1) root the call_stack_input_missing nondeterminism
 (why the 21 sites' callee-entry evidence misses the validator some runs);
 (2) cut the 22s validation round (collect+tail_validation) or the round
 count; (3) only then re-baseline main toward the 120s budget.
+
+## Round 78 (2026-11-20): complete wall-clock map of CMP16 main — new INERTIA_DEBUG_PASS_TIMES hook
+
+Landed an env-gated file-append timing hook (INERTIA_DEBUG_PASS_TIMES=<path>)
+in the structuring pass runner (_execute_pass), the postprocess pass loop,
+and the angr-core driver (_run_angr_core_decompile_8616) — child-stderr is
+piped in the direct lane, so file-append is the only visible channel
+(same lesson as the r73 probes). Permanent diagnostic, follows the
+INERTIA_DEBUG_* pattern.
+
+Full map (rc5 run, ~440s total, /tmp/pass-times.log):
+- intake + recovery: ~22s
+- angr core _decompile (ail→clinic→structure→codegen): 69.3s
+- VALIDATED PRE-PASS PHASES (validation baseline, guard/jcc/refresh repair
+  phases, lowering replay — each change revalidates): 123.0s  ← biggest
+- structuring pass loop: 47s passes + ~51s in-loop gaps + postprocess 0.7s
+  (top passes: _call_stack_effect_semantics 19.0s, _structuring_codegen
+  18.2s, segment artifacts 7s)
+- final whole-tail validation + conditional emission + report: ~120s
+  (r77 measured one round = 22s)
+
+CONCLUSION: no single 2x lever — the 120s suite budget needs a broad
+campaign across four owners (core analyses, validated-phase batching,
+pass-loop validation gaps, final-validation rounds). Each is now
+individually measurable with the hook. The r77 "~20 rounds × 22s" guess is
+SUPERSEDED: the postprocess loop is 0.7s; the rounds live in the validated
+phases and the final validation, not the postprocess pass loop.
+
+Also: background commands must use ABSOLUTE paths (a relative redirect
+silently killed one run from the staging cwd).
