@@ -2,6 +2,17 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r95 (2026-11-20)
+
+- r94 diagnosis CORRECTED (commit ff3d73ad2): the wrapper lowering NEVER
+  succeeds on main (all 5 decision points probed; only unowned-sp and
+  position_unproven fire). rc=5 = conditional FALLBACK (pre-postprocess C
+  + declared premises + merge-gate hold). Tail: 73s first validation
+  (semantic guards ×21) + 62s + 14s identical-repro retries + 54s
+  fallback emission. The 21-site position proof is a REAL semantic gap;
+  perf lever = bounded retry reproduction; structural = the position
+  proof itself.
+
 ## Compiler coverage — r94 (2026-11-20)
 
 - Retry-convergence root NAMED (commit 684ef2342): attempt 1 UNOWNED_SP
