@@ -21845,3 +21845,23 @@ conserves. NEXT: extend the record to the semantic-failure categories
 (the verdict's failing guard families) and map each retry family's
 influence over those categories; the skip then fires for main and saves
 the ~76s of provably-identical retries.
+
+## Round 97 (2026-11-21): calm-host truth — direct main wall 168s (CORE 31.8s); suite still main-timeout; semantic-family record needs the guard's own surface
+
+Calm window (load 0.19): direct main rc5 wall **168s** (r93's "366s calm"
+was load-polluted): CORE 31.8s (the r92 compiled angr modules +
+source-graph memo shine on a truly idle host), post-CORE to CSE reused
+~57s, post-pass tail ~79s. Suite run 4 (calm): 6/7 heads conditional,
+main 0x211d **timeout at its 120s/function budget** — direct 168s > 120s;
+gap ≈ 48s.
+
+The semantic-family skip extension landed (discard now records
+semantic_failures families too) but does NOT fire: the detail artifact
+contains ZERO "semantic_failures" keys — the "call_interfaces:
+call_stack_input_missing..." text is formatted by the absolute-final-
+semantic-guard from its own report surface (not the validation dict's
+semantic_failures). NEXT for the skip: read the guard's report surface
+(the same source build_x86_16_tail_validation_verdict formats) at discard
+time. Remaining honest owners to close the 48s: post-pass first
+validation (~40s calm), the 2 retries (~30s calm), fallback emission
+(~20s).

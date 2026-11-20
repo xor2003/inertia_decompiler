@@ -20260,6 +20260,27 @@ def _salvage_callsite_stack_args_after_discard_8616(
         return False
 
 
+
+def _discard_semantic_failure_families_8616(validation: object) -> set[str]:
+    """Return the semantic-guard failure families named by one validation.
+
+    Guard refusals (``call_interfaces``, ``control_flow``, ...) live in the
+    validation's semantic-failure mapping, not its delta. Recording them
+    lets retry families compare their influence against the guard surface
+    that actually refused.
+    """
+    families: set[str] = set()
+    failures = None
+    if isinstance(validation, dict):
+        failures = validation.get("semantic_failures")
+    if not isinstance(failures, dict):
+        return families
+    for family in iter(failures):
+        if isinstance(family, str) and family:
+            families.add(family)
+    return families
+
+
 def _salvage_family_cannot_fix_discard_8616(
     codegen: StructuredAstValue,
     influenced_fields: tuple[str, ...],
@@ -20616,7 +20637,10 @@ def _discard_failed_postprocess_result_8616(
         )
         return
     _delta_fields = tuple(sorted((validation.get("delta") or {}).keys()))
-    cast(Any, self.codegen)._inertia_postprocess_discard_failure_fields_8616 = _delta_fields
+    _semantic_families = tuple(sorted(_discard_semantic_failure_families_8616(validation)))
+    cast(Any, self.codegen)._inertia_postprocess_discard_failure_fields_8616 = (
+        _delta_fields + _semantic_families
+    )
     log.warning(
         "Postprocess validation changed — discarding postprocessed C, emitting pre-postprocess C: %s "
         "(last_pass=%s failure_pass=%s)",
