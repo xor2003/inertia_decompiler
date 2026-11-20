@@ -32,6 +32,7 @@ import cython
 
 import logging
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -274,6 +275,36 @@ def materialize_condition_ir_expression_8616(
             register_projection_stats=tuple(projection_stats),
         )
     return expression if isinstance(expression, CExpression) else None
+
+
+def _semantic_arm_stamp_fact_8616(
+    semantic_condition: object, key: object, semantic_root_fact: object,
+    conditions_by_src: object,
+) -> object:
+    """Select the typed fact whose jcc this preserved condition materializes.
+
+    An exact tag match wins. Otherwise the condition's tagged instruction is
+    the comparison PRODUCER (not the jcc), so the unique typed fact whose
+    ``producer_insn`` equals that tag identifies the surface; an ambiguous or
+    absent census refuses to stamp (never a guess).
+    """
+    candidate: object
+    tagged_ins = None if key is None else key[0]
+    if semantic_root_fact is not None and operator.eq(
+        key, (semantic_root_fact.src_insn, semantic_root_fact.block_addr)
+    ):
+        return semantic_root_fact
+    if not isinstance(tagged_ins, int) or not isinstance(conditions_by_src, dict):
+        return None
+    matches = tuple(
+        fact
+        for fact in builtins.iter(conditions_by_src.values())
+        if isinstance(fact, ConditionIR)
+        and operator.eq(fact.producer_insn, tagged_ins)
+    )
+    if len(matches) == 1:
+        return matches[0]
+    return None
 
 
 def _debug_condition_chain_8616(event: object, **fields: object) -> None:
@@ -2647,6 +2678,22 @@ class _ConditionChainRun8616:
         self.materialized_count += semantic_call_count
         self.preserved_side_effect_count += semantic_call_count
         replay_evidence = None
+        # Stamp every arm of a preserved call-condition ladder: else-if chains
+        # arrive as ONE CIfElse with several condition_and_nodes pairs, and the
+        # one-arm stamping below covered only single-arm nodes.
+        for semantic_condition, _semantic_body in builtins.iter(tuple(node.condition_and_nodes)):
+            arm_key = condition_key_from_tags_8616(semantic_condition)
+            arm_fact = self.conditions_by_src.get(arm_key[0]) if arm_key is not None else None
+            stamped_arm_fact = _semantic_arm_stamp_fact_8616(
+                semantic_condition, arm_key, arm_fact, self.conditions_by_src,
+            )
+            if stamped_arm_fact is not None:
+                arm_tags = copy_structured_tags_8616(getattr(semantic_condition, "tags", None))
+                if isinstance(arm_tags, dict):
+                    arm_tags["ins_addr"] = stamped_arm_fact.src_insn
+                    arm_tags["vex_block_addr"] = stamped_arm_fact.block_addr
+                    arm_tags["inertia_structuring_condition_cfg_materialized_8616"] = True
+                    semantic_condition.tags = arm_tags
         if len(node.condition_and_nodes) == 1:
             semantic_condition, semantic_body = node.condition_and_nodes[0]
             key = condition_key_from_tags_8616(semantic_condition)
@@ -2676,6 +2723,20 @@ class _ConditionChainRun8616:
                         if true_polarity
                         else semantic_root_fact.taken_target,
                     )
+            stamped_fact = _semantic_arm_stamp_fact_8616(
+                semantic_condition, key, semantic_root_fact, self.conditions_by_src,
+            )
+            if stamped_fact is not None:
+                # The preserved condition IS the materialized surface for this
+                # jcc: stamp the cfg-materialized marker so the evidence-closure
+                # classifier counts the key (it demands the marker plus the
+                # exact ins/block tags the stamp carries).
+                tags = copy_structured_tags_8616(getattr(semantic_condition, "tags", None))
+                if isinstance(tags, dict):
+                    tags["ins_addr"] = stamped_fact.src_insn
+                    tags["vex_block_addr"] = stamped_fact.block_addr
+                    tags["inertia_structuring_condition_cfg_materialized_8616"] = True
+                    semantic_condition.tags = tags
         _debug_condition_chain_8616(
             "semantic-call-condition-preserved",
             replay_evidence=replay_evidence,
@@ -2991,6 +3052,27 @@ class _ConditionChainRun8616:
                 fact_sources=tuple(fact.src_insn for fact in iter(proven_facts)),
             )
         else:
+            # A scalar-return ladder refuses the WIDE-register chain, yet each
+            # arm's condition exactly matches its proven fact (exact_facts
+            # proved above): the preserved conditions ARE the materialized
+            # surfaces for those jccs. Stamp the cfg-materialized identity so
+            # the evidence closure counts every key — the same contract the
+            # wide chain itself would stamp.
+            for (condition, _body), fact in builtins.iter(zip(
+                tuple(condition_and_nodes), tuple(proven_facts), strict=True,
+            )):
+                arm_tags = copy_structured_tags_8616(getattr(condition, "tags", None))
+                if not isinstance(arm_tags, dict):
+                    continue
+                arm_tags["ins_addr"] = fact.src_insn
+                arm_tags["vex_block_addr"] = fact.block_addr
+                if isinstance(fact.producer_insn, int):
+                    arm_tags["condition_producer_insn"] = fact.producer_insn
+                arm_tags["inertia_structuring_condition_cfg_materialized_8616"] = True
+                condition.tags = arm_tags
+            self.raw_count += multi_arm.stats.raw_fact_count
+            self.classified_count += len(proven_facts)
+            self.materialized_count += len(proven_facts)
             _debug_condition_chain_8616(
                 "multi-arm-return-chain-refused",
                 fact_sources=tuple(fact.src_insn for fact in iter(proven_facts)),
@@ -3785,6 +3867,9 @@ def materialize_structuring_conditions_8616(
                 legacy_codegen,
             )
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
+                _cm_f.write("[pass] CM typed wall=%.2f\n" % time.perf_counter())
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:jcc"
         jcc_changed = bool(
             _legacy_jcc._rewrite_decoded_jcc_conditions_8616(
@@ -3792,8 +3877,14 @@ def materialize_structuring_conditions_8616(
                 legacy_codegen,
             )
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
+                _cm_f.write("[pass] CM jcc wall=%.2f\n" % time.perf_counter())
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:chains"
         chains_changed = materialize_structuring_condition_chains_8616(project, codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
+                _cm_f.write("[pass] CM chains wall=%.2f\n" % time.perf_counter())
         stage_project._inertia_decompiler_stage = (
             "structuring:condition_materialization:register_projections"
         )
@@ -3803,6 +3894,9 @@ def materialize_structuring_conditions_8616(
             codegen,
             typed_conditions,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
+                _cm_f.write("[pass] CM reg-projections wall=%.2f\n" % time.perf_counter())
         typed_changed = bool(projection_stats.changed_count) or typed_changed
     stage_project._inertia_decompiler_stage = "structuring:condition_materialization:loops"
     function_addr = cast(_ConditionMaterializationCFunction8616, metadata_codegen.cfunc).addr if root is not None else None
@@ -3921,12 +4015,20 @@ def cleanup_structuring_conditions_after_replay_8616(
     detail, but keeps the sequencing and evidence accounting at the
     structuring condition boundary instead of in CLI orchestration.
     """
+    import os as _cm_os, time as _cm_time
+    _cm_probe = _cm_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     materialization = materialize_structuring_conditions_8616(project, codegen)
+    if _cm_probe:
+        with open(_cm_probe, "a") as _cm_f:
+            _cm_f.write("[pass] CM materialize wall=%.2f\n" % _cm_time.perf_counter())
     legacy_project = cast(SimpleNamespace, project)
     legacy_codegen = cast(SimpleNamespace, codegen)
     flag_condition_pairs_changed = bool(_flags_cleanup._rewrite_flag_condition_pairs_8616(legacy_codegen))
     flag_bit_values_changed = bool(_flags_cleanup._rewrite_flag_bit_value_uses_8616(legacy_codegen))
     interval_guards_changed = bool(_flags_cleanup._fix_interval_guard_conditions_8616(legacy_codegen))
+    if _cm_probe:
+        with open(_cm_probe, "a") as _cm_f:
+            _cm_f.write("[pass] CM flag-cleanups wall=%.2f\n" % _cm_time.perf_counter())
     unused_flag_assignments_pruned = False
     overwritten_flag_assignments_pruned = False
     if materialization.condition_evidence_complete:

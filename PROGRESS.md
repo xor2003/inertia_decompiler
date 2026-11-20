@@ -21441,3 +21441,23 @@ NEXT: root run_structuring_condition_cleanup (56.8s — its multi-arm walks
 over 21 call-return sites; likely quadratic per-site condition
 materialization) and _prepare_structuring_stack_semantics (32s); both are
 measurable with the committed hook on the <1min cmp_i16 head loop.
+
+## Round 80 (2026-11-20): cond-cleanup EXONERATED — the 65s sits in the 8 steps around it
+
+CM sub-walk probes (commit-pending): cleanup_structuring_conditions_after_replay
+runs 3× per run at **0.1-0.2s each** — typed/jcc/chains/register-projections
+all fast. The PFX "cond-cleanup" 65.6s (reproduced 2 runs: 56.8/65.6) is the
+EIGHT steps between the continue-stack probe and the cond-cleanup probe:
+_apply_structuring_direct_stack_materialization (r78 also showed a 51s gap
+right after call_stack_effect), _prime_structuring_segment_global_semantics,
+lower_stable_ds_es_linear_global_dereferences,
+apply_x86_16_segmented_memory_reasoning, word-projection recompositions,
+typed transfer, wide-stack-return predicate, then the cheap cleanup.
+
+Fast reproducer CONFIRMED healthy: cmp_i16 head = 8s total (CORE 4.3,
+prepare-stack 1.2, cond-cleanup 0.4) vs main ~400s at 21 sites = super-
+linear scaling signature.
+
+NEXT: one probe run over those 8 steps (direct-stack materialization and
+segmented-memory reasoning are the prime suspects), then the fix at that
+owner; re-measure main, then suite + POINT control.
