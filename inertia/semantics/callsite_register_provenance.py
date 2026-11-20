@@ -158,6 +158,11 @@ def _block_transfer_8616(
     return kind, source, clobbers_memory_sources
 
 
+#: Full-block transfer cache keyed by inventory identity; each entry
+#: pins its inventory so the id stays unique while entries live.
+_FULL_BLOCK_TRANSFER_CACHE_8616: dict[cython.longlong, tuple[object, dict[tuple[object, object], tuple[object, object, cython.bint]]]] = {}
+
+
 @cython.ccall
 def recover_register_source_before_instruction_8616(
     function: object,
@@ -182,6 +187,23 @@ def recover_register_source_before_instruction_8616(
             entry_addr=entry_addr,
             sink_addr=0,
         )
+    # A non-sink block's transfer covers its FULL instruction tuple (the
+    # sink break never fires there), and that transfer is pure in
+    # (inventory, register, block). Many reaching requests share one
+    # inventory, so caching full-block transfers per register removes the
+    # per-request re-analysis of every block (CMP16 main: hundreds of
+    # condition operands over one function; 65s -> seconds). The cache
+    # pins the inventory object, so its id cannot be reused while entries
+    # are live; a changed function graph mints a new inventory object and
+    # therefore a fresh cache.
+    cache_entry = _FULL_BLOCK_TRANSFER_CACHE_8616.get(id(inventory))
+    if cache_entry is None or cache_entry[0] is not inventory:
+        cache_entry = (inventory, {})
+        _FULL_BLOCK_TRANSFER_CACHE_8616[id(inventory)] = cache_entry
+    if len(_FULL_BLOCK_TRANSFER_CACHE_8616) > 8:
+        _FULL_BLOCK_TRANSFER_CACHE_8616.clear()
+        _FULL_BLOCK_TRANSFER_CACHE_8616[id(inventory)] = cache_entry
+    full_block_transfers = cache_entry[1]
     transfers: list[RegisterBlockTransfer8616] = []
     sink_addr = None
     for block in inventory.blocks:
@@ -197,12 +219,36 @@ def recover_register_source_before_instruction_8616(
                 sink_addr = block.block_addr
                 break
             prefix.append(instruction)
-        kind, source, clobbers_memory_sources = _block_transfer_8616(
-            project,
-            tuple(prefix),
-            register,
-            caller_inventory=inventory,
-        )
+        if sink_addr == block.block_addr or sink_addr is None:
+            kind, source, clobbers_memory_sources = _block_transfer_8616(
+                project,
+                tuple(prefix),
+                register,
+                caller_inventory=inventory,
+            )
+            if sink_addr is None:
+                cache_key = (block.block_addr, register)
+                full_block_transfers[cache_key] = (
+                    kind,
+                    source,
+                    clobbers_memory_sources,
+                )
+        else:
+            cached_transfer = full_block_transfers.get((block.block_addr, register))
+            if cached_transfer is not None:
+                kind, source, clobbers_memory_sources = cached_transfer
+            else:
+                kind, source, clobbers_memory_sources = _block_transfer_8616(
+                    project,
+                    tuple(prefix),
+                    register,
+                    caller_inventory=inventory,
+                )
+                full_block_transfers[(block.block_addr, register)] = (
+                    kind,
+                    source,
+                    clobbers_memory_sources,
+                )
         transfers.append(
             RegisterBlockTransfer8616(
                 block.block_addr,

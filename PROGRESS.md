@@ -21538,3 +21538,27 @@ codegen rebuilds; fast loop on cmp_i16 head (8s baseline); target main
 
 Head cmp_i16 stays rc5 at ~6s. Map now: CORE ~81 + prepare 28 + continue
 9.5 + BIND-FILTER 65.5 + rest <10 (rc5, 206s window).
+
+## Round 84 (2026-11-20): incremental (block,register) full-transfer cache landed — one clean measure pending
+
+Landed in semantics/callsite_register_provenance.py
+(recover_register_source_before_instruction_8616): non-sink blocks' FULL
+transfers are pure in (inventory, register, block) and are now cached per
+inventory identity (entry pins the inventory → id reuse impossible; a new
+function graph mints a new inventory → fresh cache; bounded at 8
+inventories). Only the sink block's prefix transfer is computed per
+request. Evidence-equivalent by construction: non-sink prefixes already
+equaled the full block (the sink break never fires there).
+
+Battery: 77/77 provenance/register-source tests. Head cmp_i16 rc5.
+
+Measure attempt hit ABNORMAL HOST LOAD (whole run ~2x slower: CORE 137.8s
+vs the usual 71-81s; run timed out rc3): bind-filter read 98.6s under that
+load — NOT comparable with the 65.5s baseline taken on a calm host. A
+clean solo re-measure is required before judging the win; do not conclude
+from the loaded run (known ~2x lesson, r77).
+
+NEXT: clean solo measure of main (expect bind-filter to collapse if the
+cache holds; if not, the remaining cost is in
+resolve_register_reaching_source over the transfer graph or the inventory
+rebuild — both now one probe away), then main ≤120s → suite + POINT.
