@@ -21710,3 +21710,9 @@ ONE build + `CSE reused`, measured window COLLAPSED 161-200s → **70.7s**
 (bind 27.2s, call-stack-effects 11.4s, continue 7.0s; load ~4-6 during
 the run). 104/104 focused tests. Full wall 355s under load — the final
 validation tail (outside the probe window) is now the dominant remainder.
+
+## Round 90b: suite evidence after the double-build defeat
+
+Suite run 3 (.cache/cmp16-suite3): all 6 callee heads conditional; main
+0x211d STILL timeout at its 120s/function budget → decompile_failed.
+The direct main run improved to wall
