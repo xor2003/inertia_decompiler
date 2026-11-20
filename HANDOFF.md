@@ -2,6 +2,20 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r87 (2026-11-20)
+
+- CSE double-build named (prefix 23-29s + pass-loop 9-17s); projection is
+  CODEGEN-boundary-scoped so the rebuilt codegen loses it — content-
+  identity digest gate landed (harmless, right primitive) but the fix
+  needs a PROJECT-level content-keyed projection store with context-
+  equivalence admission. Commits 764e55d06, aecb65b85.
+- HOST under external load (avg 10-12+, hours): bind 30.8→107.9s; wall
+  measurements INVALID for the <120s target until calm (load <3). Owner
+  decision stands: main <120s strict, no budget exceptions.
+- Remaining owners: project-level projection store (kills 9-17s + enables
+  cross-rebuild caching), tail validation rounds (~120s calm), angr CORE
+  (~70s upstream), bind (31s calm).
+
 ## Compiler coverage — r86 suite evidence (2026-11-20)
 
 - SUITE RUN (.cache/cmp16-suite2): **6/7 heads conditional under the
