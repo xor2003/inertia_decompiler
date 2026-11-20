@@ -49,6 +49,7 @@ from .call_stack_input_contracts import (
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
 from .entry_stack_pointer_capture import (
+    revalidate_entry_stack_pointer_capture_8616,
     ScopedCallPositionAuthority8616,
     StackPointerCaptureFunction8616,
     entry_stack_pointer_projection_8616,
@@ -88,9 +89,28 @@ class _CallPlan8616:
 
 
 @cython.ccall
+
+def _csi_log_8616(label: object, sites: cython.longlong, plans: cython.longlong) -> None:
+    """Log one lowering decision when pass-time diagnostics are enabled."""
+    import os as _csi_os, time as _csi_time
+
+    if _csi_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_csi_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _csi_f:
+            _csi_f.write("[pass] CSI %s sites=%d plans=%d wall=%.2f\n"
+                         % (label, sites, plans, _csi_time.perf_counter()))
+
+
 def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallStackInputFailure8616 | None = None,
-             *, changed: cython.longlong = 0, classified: int | None = None) -> CallStackInputResult8616:
-    """Close one atomic function attempt without claiming partial publication."""
+             *, changed: cython.longlong = 0, classified: int | None = None,
+             probe_consumed: cython.longlong = 0) -> CallStackInputResult8616:
+    """Close one atomic function attempt without claiming partial publication.
+
+    ``probe_consumed`` sites are calls whose contexts the fixed stack-probe
+    owner materialized by consuming the call under typed facts; they count
+    as normalized facts and as changes of this attempt's census so a
+    consumer's tree whose only missing call is a consumed probe verifies as
+    materialized, never as silently skipped.
+    """
     known = normalized if failure is None else (classified or 0)
     status = CallStackInputStatus8616.REFUSED if failure is not None else (
         CallStackInputStatus8616.MATERIALIZED if changed else CallStackInputStatus8616.STABLE)
@@ -98,6 +118,7 @@ def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallSta
         raw, normalized, known, normalized if failure is None else 0,
         max(1, raw) if failure is not None and known else 0, changed,
         max(1, raw) if failure is not None and not known else 0,
+        probe_consumed,
     ), failure)
 
 
@@ -149,11 +170,53 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
                for actual, offset in iter(pairs) if (expected := _sp_write(codegen, function, entry, offset)) is not None)
 
 
-def _has_unowned_sp(root: object, allowed: object) -> cython.bint:
-    """Require all remaining runtime-SP observations to have a proved owner."""
+_ESP_RUNTIME_STATE_SLOT_8616 = 0x1_0018
+
+
+def _has_unowned_sp(
+    root: object, allowed: object, *, esp_lane_addr: cython.longlong = -1,
+    esp_lane_region: cython.longlong = -1,
+) -> cython.bint:
+    """Require all remaining runtime-SP observations to have a proved owner.
+
+    When an entry-SP capture publication exists (``esp_lane_addr`` is its
+    canonical slot), esp-lane runtime-state CVariables at that exact slot,
+    region and category are projections of the captured entry value — the
+    GP-lowering materializes them from the live-in version before the
+    capture publishes its owner — and count as owned. Any other SP
+    observation still requires its own owner.
+    """
     allowed_ids = {id(node) for item in iter(allowed) for node in builtins.iter(_iter_c_nodes_deep_8616(item))}
-    return any(id(node) not in allowed_ids and isinstance(node, c.CVariable)
-               and call_stack_has_runtime_sp_8616(node) for node in builtins.iter(_iter_c_nodes_deep_8616(root)))
+    for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
+        if id(node) in allowed_ids or not isinstance(node, c.CVariable):
+            continue
+        if not call_stack_has_runtime_sp_8616(node):
+            continue
+        if (
+            esp_lane_addr >= 0
+            and _is_capture_backed_esp_lane_8616(node, esp_lane_addr, esp_lane_region)
+        ):
+            continue
+        return True
+    return False
+
+
+@cython.ccall
+def _is_capture_backed_esp_lane_8616(
+    node: object, esp_lane_addr: cython.longlong, esp_lane_region: cython.longlong,
+) -> cython.bint:
+    """Return whether one CVariable is the canonical esp runtime-state lane."""
+    from angr.sim_variable import SimMemoryVariable
+
+    variable = getattr(node, "variable", None)
+    return bool(
+        isinstance(variable, SimMemoryVariable)
+        and operator.eq(variable.addr, esp_lane_addr)
+        and operator.eq(variable.size, 4)
+        and variable.category == "inertia_gp_register_state"
+        and isinstance(variable.region, int)
+        and operator.eq(variable.region, esp_lane_region)
+    )
 
 
 @cython.dataclasses.dataclass
@@ -248,6 +311,70 @@ def _site_authority_8616(
     return ScopedCallPositionAuthority8616(result)
 
 
+def _bind_site_callee_from_ledger_8616(
+    codegen: object, call: object, callsite_addr: cython.longlong,
+) -> cython.bint:
+    """Bind the CLI ledger callee for the position authority's site.
+
+    The declared lane resolves ``callee_func`` only for constant call-target
+    expressions, so a structured call can reach this gate unbound even though
+    the position authority just proved its site. The CLI ``_call_sites``
+    ledger on the current decompile function (callsite -> (target, return))
+    is written from the same decoded CALL heads the authority proves against,
+    so a ledger hit at the authority's own site is that proof's target
+    binding, not a guess: attach the knowledge-base Function without creating
+    one and bind the project on the private slot the universal target
+    resolver's identity check reads. Everything here is an angr/dynamic
+    boundary object (codegen, function manager, KB callee), hence the
+    attribute probes; a missing ledger entry, KB function or writable slot
+    leaves the call unbound and the identity check refuses unchanged.
+    """
+    project = getattr(codegen, "project", None)
+    function = getattr(project, "_inertia_current_decompile_function_8616", None)
+    call_sites = getattr(function, "_call_sites", None)
+    if function is None or not isinstance(call_sites, dict):
+        return False
+    if callsite_addr not in call_sites:
+        return False
+    entry = call_sites[callsite_addr]
+    if not isinstance(entry, tuple) or len(entry) < 1 or not isinstance(entry[0], int):
+        return False
+    kb_functions = getattr(
+        getattr(getattr(function, "_function_manager", None), "_kb", None),
+        "functions", None)
+    if kb_functions is None:
+        return False
+    callee = kb_functions.function(addr=entry[0], create=False)
+    if callee is None or not isinstance(getattr(callee, "addr", None), int):
+        return False
+    try:
+        callee._project = project
+    except AttributeError:
+        return False
+    call.callee_func = callee
+    return True
+
+
+@cython.ccall
+def _consumed_probe_callsites_8616(codegen: object) -> frozenset:
+    """Read the fixed stack-probe owner's record of consumed callsites.
+
+    The probe-frame lowerer removes probe call statements only under typed
+    facts (closed raw/classified/materialized census) and publishes the exact
+    removed callsite addresses on the codegen carrier
+    (``_inertia_probe_consumed_callsites_8616``). A site in that record has
+    no structured call by design; an absent record is an empty census. A
+    malformed record is a broken owned contract and must not silently
+    authorize skipping any site.
+    """
+    record = getattr(codegen, "_inertia_probe_consumed_callsites_8616", None)
+    if record is None:
+        return frozenset()
+    if not isinstance(record, frozenset):
+        raise TypeError("consumed probe-callsite record must be a frozenset")
+    return record
+
+
 @cython.ccall
 def _collect_plans_8616(
     codegen: object, source: IRFunctionArtifact, nodes: object,
@@ -255,8 +382,14 @@ def _collect_plans_8616(
     value_uses: object,
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
-) -> tuple[tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None]:
-    """Require a complete function-wide set of source- and type-bound calls."""
+) -> tuple[tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None, cython.longlong]:
+    """Require a complete function-wide set of source- and type-bound calls.
+
+    A source CALL site whose structured call was consumed by the fixed
+    stack-probe owner (typed record on the codegen) is counted as consumed
+    rather than refused — its frame was already materialized by that owner's
+    closed census. Any other unmatched site still refuses.
+    """
     authority: object
     failure: object
     position: object
@@ -265,29 +398,36 @@ def _collect_plans_8616(
     index: object
     instruction: object
     plans: list[_CallPlan8616] = []
+    probe_consumed: cython.longlong = 0
+    consumed = _consumed_probe_callsites_8616(codegen)
     for block, index, instruction in sites:
         matches = [node for node in iter(nodes) if isinstance(node, c.CFunctionCall)
                    and operator.eq(structured_callsite_addr_8616(node), instruction.addr)]
         if len(matches) != 1:
-            return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY
+            if operator.contains(consumed, instruction.addr):
+                probe_consumed += 1
+                continue
+            return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY, probe_consumed
         authority = _site_authority_8616(
             source, block, index, scoped_context, scoped_caller_scope)
         position = None if authority is None else call_stack_authority_position_8616(authority)
         if authority is None or position is None:
-            return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN
+            return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
         call = matches[0]
+        if call.callee_func is None:
+            _bind_site_callee_from_ledger_8616(codegen, call, instruction.addr)
         if operator.ne(direct_call_target_8616(codegen, call), position.target_addr):
-            return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY
+            return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY, probe_consumed
         failure = _plan_failure(call)
         if failure is not None:
-            return tuple(plans), failure
+            return tuple(plans), failure, probe_consumed
         value_use = value_uses.get(id(call), CallStackValueUse8616.UNKNOWN)
         if value_use is CallStackValueUse8616.UNKNOWN:
-            return tuple(plans), CallStackInputFailure8616.RESULT_USE_UNPROVEN
+            return tuple(plans), CallStackInputFailure8616.RESULT_USE_UNPROVEN, probe_consumed
         if value_use is CallStackValueUse8616.VALUE and call_stack_value_size_8616(call.type) == 0:
-            return tuple(plans), CallStackInputFailure8616.TYPE_UNPROVEN
+            return tuple(plans), CallStackInputFailure8616.TYPE_UNPROVEN, probe_consumed
         plans.append(_CallPlan8616(call, authority, tuple(call.args or []), value_use))
-    return tuple(plans), None
+    return tuple(plans), None, probe_consumed
 
 
 def lower_call_stack_inputs_8616(
@@ -323,31 +463,41 @@ def lower_call_stack_inputs_8616(
     nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
     wrappers = [node for node in iter(nodes) if isinstance(node, c.CMultiStatementExpression)
                 and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
-    capture = observe_entry_stack_pointer_capture_8616(
+    capture = revalidate_entry_stack_pointer_capture_8616(
         codegen, source, scoped_context=scoped_context,
         scoped_caller_scope=scoped_caller_scope)
     allowed = (tuple((capture.assignment,)) if capture is not None else tuple(())) + tuple(wrappers)
-    if _has_unowned_sp(function.statements, allowed):
+    esp_lane_addr = _ESP_RUNTIME_STATE_SLOT_8616 if capture is not None else -1
+    esp_lane_region = function.addr if capture is not None else -1
+    if _has_unowned_sp(
+        function.statements, allowed,
+        esp_lane_addr=esp_lane_addr, esp_lane_region=esp_lane_region,
+    ):
+        _csi_log_8616("unowned-sp", len(sites), 0)
         return _outcome(len(sites), 0, CallStackInputFailure8616.UNOWNED_SP_USE)
     value_uses = call_stack_value_uses_8616(function.statements)
-    plans, failure = _collect_plans_8616(
+    plans, failure, probe_consumed = _collect_plans_8616(
         codegen, source, nodes, sites, value_uses, scoped_context, scoped_caller_scope)
     if failure is not None:
-        return _outcome(len(sites), len(plans), failure)
+        _csi_log_8616("collect-failure:%s" % failure, len(sites), len(plans))
+        return _outcome(len(sites), len(plans) + probe_consumed, failure)
     if wrappers:
         valid = capture is not None and operator.eq(len(wrappers), len(plans))
         if valid and capture is not None:
             valid = all(any(_existing_binding_is_current(codegen, function, wrapper, capture.value, plan.authority,
                                                          value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
                             for wrapper in iter(wrappers)) for plan in iter(plans))
-        return _outcome(len(sites), len(plans), None if valid else CallStackInputFailure8616.INVALID_BINDING,
-                        classified=len(plans))
+        _csi_log_8616("binding-valid=%s" % valid, len(sites), len(plans))
+        return _outcome(len(sites), len(plans) + probe_consumed, None if valid else CallStackInputFailure8616.INVALID_BINDING,
+                        classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
     captured = prepare_entry_stack_pointer_capture_8616(
         codegen, source, tuple(plan.authority for plan in iter(plans)),
         scoped_context=scoped_context,
         scoped_caller_scope=scoped_caller_scope)
     if captured is None or captured.failure is not None or captured.value is None:
-        return _outcome(len(sites), len(plans), CallStackInputFailure8616.ENTRY_CAPTURE, classified=len(plans))
+        _csi_log_8616("entry-capture-fail", len(sites), len(plans))
+        return _outcome(len(sites), len(plans) + probe_consumed, CallStackInputFailure8616.ENTRY_CAPTURE,
+                        classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
     used = [node.variable.tmp_id for node in builtins.iter(_iter_c_nodes_deep_8616(function.statements))
             if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)]
     used.extend(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
@@ -357,7 +507,10 @@ def lower_call_stack_inputs_8616(
     _replace_c_children_8616(function.statements, lambda node: replacements.get(id(node), node),
                            should_process_child=lambda node, _field: id(node) not in opaque_ids)
     function.refresh()
-    return _outcome(len(sites), len(plans), changed=len(plans) + captured.changed_count)
+    _csi_log_8616("materialized", len(sites), len(plans))
+    return _outcome(len(sites), len(plans) + probe_consumed,
+                    changed=len(plans) + probe_consumed + captured.changed_count,
+                    probe_consumed=probe_consumed)
 
 
 @cython.ccall

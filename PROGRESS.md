@@ -21770,3 +21770,30 @@ the call-interface semantic guards over 21 sites (the same
 `_verify_context` walk family as the r86 call_stack_input_missing).
 Discard/retry convergence = both a perf (3×60s) and a latent-correctness
 smell (refusal recovered only by re-running).
+
+## Round 94 (2026-11-20): retry-convergence root named to the decision level
+
+CSI probes on every decision point of lower_call_stack_inputs_8616 (the
+wrapper producer): main's convergence is exactly two typed refusals
+before acceptance —
+1. FIRST attempt: **UNOWNED_SP** (sites=21, plans=0) — the entry-SP
+   capture does not exist yet at that point, so the unowned-SP guard
+   fires before any plan is collected.
+2. SECOND attempt: **POSITION_UNPROVEN** (sites=21, plans=0) — the
+   capture now exists (a retry made it) but plan position authentication
+   still refuses.
+3. Acceptance follows without a logged "materialized" decision — the
+   successful wrapper creation runs through a lane the probes do not
+   cover (apply_call_stack_input_lowering_8616's own retry/cache, or the
+   postprocess callsite-argument materializer — the two wrapper-producing
+   mechanisms). NEXT: instrument apply_call_stack_input_lowering + the
+   postprocess materializer entry, and find who creates the capture
+   between attempt 1 and 2 (the r66 revalidation machinery exists — is
+   it invoked at the first lowering call site?).
+
+The retry cycle is therefore THREE different states of the same pipeline
+(no capture → capture-but-positions-unproven → ready), each ~60s apart.
+Fix directions: (a) make the first attempt capture-ready (invoke
+revalidate at the first lowering call or hoist the capture from the
+declared entry), (b) make POSITION_UNPROVEN carry its evidence need so
+the retry is one round, not two.
