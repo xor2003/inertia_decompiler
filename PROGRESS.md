@@ -21416,3 +21416,28 @@ phases and the final validation, not the postprocess pass loop.
 
 Also: background commands must use ABSOLUTE paths (a relative redirect
 silently killed one run from the staging cwd).
+
+## Round 79 (2026-11-20): prefix hotspot named — cond-cleanup 57s, prepare-stack 32s
+
+Extended the INERTIA_DEBUG_PASS_TIMES hook: step probes in the structuring
+entry (clinic/bind-consumers/baseline), the angr-core driver, the
+validation-baseline PRIME sub-steps, the boundary FINGERPRINT sub-steps, and
+the pipeline-prefix sub-steps. Supersedes the r78 area map (validated phases
+= the PRIME PREFIX, 104.5s measured twice).
+
+Final named structure of main 0x211d (~400s rc5 run):
+- angr core _decompile: 72-85s
+- PRIME PREFIX = 101-104s: _prepare_structuring_stack_semantics 32.1s +
+  _continue_structuring_stack_semantics 10.8s +
+  **run_structuring_condition_cleanup 56.8s** (single biggest step) + rest 2s
+- lowering-replay + baseline fingerprint + collect: ~15s (the FINGERPRINT
+  itself is 0.6-1.6s per call — cheap; r78's "fingerprint 129s" guess was
+  the prefix running before it)
+- pass loop + validated repair phases: ~100s (10+ rounds between fast
+  fingerprint invocations, each round 7-41s)
+- final validation + emission: ~90-120s
+
+NEXT: root run_structuring_condition_cleanup (56.8s — its multi-arm walks
+over 21 call-return sites; likely quadratic per-site condition
+materialization) and _prepare_structuring_stack_semantics (32s); both are
+measurable with the committed hook on the <1min cmp_i16 head loop.

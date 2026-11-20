@@ -3208,6 +3208,9 @@ def _prime_validation_pipeline_prefix_8616(
     func_addr: object
     changed = False
     prepared = _prepare_structuring_stack_semantics_8616(project, codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] PFX prepare-stack wall=%.2f\n" % time.perf_counter())
     _segment_stack_restore.apply_x86_16_segment_stack_restore_artifact(project, codegen)
     _segment_stack_restore.apply_x86_16_stack_register_restore_artifact_8616(
         project,
@@ -3222,6 +3225,9 @@ def _prime_validation_pipeline_prefix_8616(
     )
 
     changed = bool(_continue_structuring_stack_semantics_8616(project, codegen, prepared)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] PFX continue-stack wall=%.2f\n" % time.perf_counter())
     changed = bool(_apply_structuring_direct_stack_materialization_8616(project, codegen)) or changed
     changed = bool(_prime_structuring_segment_global_semantics_8616(project, codegen)) or changed
     if changed:
@@ -3244,6 +3250,9 @@ def _prime_validation_pipeline_prefix_8616(
     if isinstance(func_addr, int):
         changed = bool(_materialize_structuring_wide_stack_return_predicate_8616(project, codegen)) or changed
         changed = bool(run_structuring_condition_cleanup_8616(project, codegen, func_addr)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] PFX cond-cleanup wall=%.2f\n" % time.perf_counter())
     else:
         _structuring_conditions.apply_structuring_condition_materialization_8616(project, codegen)
     changed = materialize_annotated_stack_prototype_8616(project, codegen) or changed
@@ -3256,6 +3265,9 @@ def _prime_validation_pipeline_prefix_8616(
     changed = bool(_structuring_conditions.apply_structuring_condition_materialization_8616(project, codegen)) or changed
     changed = materialize_call_return_conditions_8616(project, codegen) or changed
     changed = bool(_materialize_structuring_selector_return_branches_8616(project, codegen)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] PFX condmat+callret2+selector wall=%.2f\n" % time.perf_counter())
     changed = bool(
         _materialize_structuring_return_chains_8616(
             project,
@@ -3392,10 +3404,16 @@ def _prime_structuring_validation_semantics_8616(project: AngrProjectSurface, co
         # not invalidate unchanged IR/Alias projections; actual input changes
         # still force the ordinary authenticated prefix to run again.
         changed, prepared = _prime_validation_pipeline_prefix_8616(project, codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PRIME prefix wall=%.2f\n" % time.perf_counter())
         # Structuring passes above may rebuild subtrees from angr nodes that
         # predate typed segmented-global materialization. Replay the owning
         # Lowering stage before establishing the validation baseline.
         changed |= bool(_replay_structuring_lowering_before_validation_8616(project, codegen, prepared=prepared))
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PRIME lowering-replay wall=%.2f\n" % time.perf_counter())
         switch_exit_changed = bool(
             _repair_structuring_switch_loop_exit_returns_8616(project, codegen)
         )
@@ -3411,6 +3429,9 @@ def _prime_structuring_validation_semantics_8616(project: AngrProjectSurface, co
             project, codegen, terminal_call_return_changed
         )
         changed |= terminal_return_shape_changed
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PRIME terminal-shape wall=%.2f\n" % time.perf_counter())
         # Final return/prototype shaping may rebuild expressions from an older
         # angr subtree after the general Lowering replay. Consume any recreated
         # segmented-global expressions at their owning Types/Lowering layer
@@ -3423,6 +3444,9 @@ def _prime_structuring_validation_semantics_8616(project: AngrProjectSurface, co
             terminal_return_shape_changed,
         )
         changed = _prime_validation_pipeline_suffix_8616(project, codegen, changed)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PRIME end wall=%.2f\n" % time.perf_counter())
         if changed:
             codegen._inertia_codegen_decl_refresh_required_8616 = True
     except PipelineHardError:
@@ -5992,7 +6016,13 @@ def _decompile_structuring_8616(self: AngrDecompilerSurface) -> None:
         )
 
         handoff_clinic_declared_entry_8616(clinic, self.codegen, self.project)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] STEP clinic-done wall=%.2f\n" % time.perf_counter())
     _bind_structuring_callsite_consumers_8616(self.codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] STEP bind-consumers-done wall=%.2f\n" % time.perf_counter())
     if not bool(getattr(self.project, "_inertia_tail_validation_enabled", True)):
         _decompile_structuring_unvalidated_8616(self, structuring_elapsed)
         _publish_final_structuring_ast_8616(self)
@@ -6002,6 +6032,12 @@ def _decompile_structuring_8616(self: AngrDecompilerSurface) -> None:
     func_addr = getattr(getattr(codegen, "cfunc", None), "addr", None)
     validation_mode = "live_out"
     baseline = _structuring_validation_baseline_8616(self, codegen, func_addr, validation_mode)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write(
+                "[pass] STEP baseline-done wall=%.2f before_collect=%.2fs\n"
+                % (time.perf_counter(), baseline.before_collect_elapsed)
+            )
     flags = _ValidatedStructuringFlags8616()
     changed, lowering_replay_impact = _validated_codegen_run_8616(
         self, func_addr, baseline.prime_changed

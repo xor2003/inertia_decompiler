@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -3936,6 +3937,9 @@ def fingerprint_x86_16_tail_validation_boundary(
     with contextlib.suppress(Exception):
         codegen._inertia_jcc_register_exprs_by_ins_addr_8616 = None
     root = _codegen_root(codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+            _fp_probe.write("[pass] FP start wall=%.2f\n" % time.perf_counter())
     previous_active_codegen = getattr(project, "_inertia_tail_validation_active_codegen", None)
     project._inertia_tail_validation_active_codegen = codegen
     # Dynamic angr/codegen compatibility boundary.
@@ -3947,14 +3951,23 @@ def fingerprint_x86_16_tail_validation_boundary(
             project,
             summary_inventory=summary_inventory,
         )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+            _fp_probe.write("[pass] FP ctx-calls wall=%.2f\n" % time.perf_counter())
     with span("x86_16.tail_validation.boundary.call_summaries", function=func_addr):
         contextual_call_summaries = _build_contextual_call_summary_map(
             root,
             project,
             summary_inventory,
         )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+            _fp_probe.write("[pass] FP ctx-summaries wall=%.2f\n" % time.perf_counter())
     with span("x86_16.tail_validation.boundary.contextual_conditions", function=func_addr):
         contextual_condition_fingerprints = build_x86_16_contextual_condition_fingerprints(root, project)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+            _fp_probe.write("[pass] FP ctx-conditions wall=%.2f\n" % time.perf_counter())
     previous_condition_fingerprints = getattr(
         project,
         "_inertia_tail_validation_contextual_condition_fingerprints",
@@ -3979,6 +3992,9 @@ def fingerprint_x86_16_tail_validation_boundary(
                 contextual_call_fingerprints,
                 contextual_call_summaries,
             )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+                _fp_probe.write("[pass] FP root-fp wall=%.2f\n" % time.perf_counter())
         payload = {
             # Dynamic angr/codegen compatibility boundary.
             "arch": getattr(getattr(project, "arch", None), "name", None),
@@ -3988,6 +4004,9 @@ def fingerprint_x86_16_tail_validation_boundary(
             "entry_premise": entry_premise_cache_identity_8616(codegen),
         }
         descriptor = build_x86_16_validation_cache_descriptor("tail_validation.boundary", payload)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+                _fp_probe.write("[pass] FP descriptor wall=%.2f\n" % time.perf_counter())
         codegen._inertia_tail_validation_boundary_context_8616 = _TailValidationBoundaryContext8616(
             mode=mode,
             root_id=id(root),
@@ -4000,6 +4019,9 @@ def fingerprint_x86_16_tail_validation_boundary(
             contextual_call_summaries=contextual_call_summaries,
             contextual_condition_fingerprints=contextual_condition_fingerprints,
         )
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
+                _fp_probe.write("[pass] FP end wall=%.2f\n" % time.perf_counter())
     finally:
         if previous_condition_fingerprints is None:
             with contextlib.suppress(Exception):
