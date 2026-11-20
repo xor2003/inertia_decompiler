@@ -21662,3 +21662,27 @@ admission legs; (3) then the context-equivalence admission can decide
 reuse on content. ALSO: host disk hit 100% (my build-staging .c/.so
 generations cleaned; build intermediates now removed after each build);
 external CPU load persists (11-19).
+
+## Round 89 (2026-11-20): the identity lattice fully mapped — final blocker is CONTENT-DIVERGENT raw IR
+
+Probes on every silent admission leg (entry-type, scoped-none,
+admission-None, project/function/scope-view identity, digest legs):
+- the "pre-attached projection" mystery RESOLVED: only ONE writer of
+  `_inertia_call_semantic_projection_8616` exists (the pipeline's own
+  attach) — the second call sees call-1's projection on the SAME boundary.
+- Context admission now PASSES end-to-end (digest-aware source+bundle;
+  project/function/scope/view identical).
+- FINAL refusal: matches_codegen requires identity of raw IR and SSA;
+  the content-aware restore shows **ir-digest=False ssa-digest=False** —
+  the second boundary's raw IR genuinely differs IN CONTENT from the
+  projection's embedded IR (the source-IR digest IS stable — key
+  419bc9ca — but the raw import surface diverges). The conservative
+  refusal is therefore CORRECT under current evidence: reusing would
+  attach a projection built from different raw state.
+
+NEXT QUESTION (named): WHY does the raw IR content differ between the
+prefix and pass-loop invocations? Either (a) the raw import is
+nondeterministic (a real defect — find and fix it, then the digest
+matches and reuse fires automatically), or (b) the stages legitimately
+differ (then admit on the stable source-IR digest with a typed
+raw-divergence note). Discriminate by diffing the two pickles.

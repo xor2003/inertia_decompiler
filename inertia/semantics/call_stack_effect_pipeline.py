@@ -508,12 +508,39 @@ def _scoped_reuse_context_current_8616(
     if (entry is None
             or (type(entry) is not DeclaredEntryPipeline8616
                 and type(entry) is not NativeNearCallPipeline8616)):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-entry-refused entry=%s\n" % type(entry).__name__)
         return False
-    if (scoped.project is not project
-            or scoped.function is not function or scoped.source_ir is not source_ir):
+    if scoped.project is not project:
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-project-differs\n")
         return False
-    if (entry.bundle.artifact is not source_ir
-            or scoped.scope is not entry.scope or scoped.view is not entry.view):
+    if scoped.function is not function:
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-function-differs\n")
+        return False
+    if not (scoped.source_ir is source_ir
+            or _ir_artifact_digest_8616(scoped.source_ir)
+            == _ir_artifact_digest_8616(source_ir)):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-source-digest-mismatch\n")
+        return False
+    if not (entry.bundle.artifact is source_ir
+            or _ir_artifact_digest_8616(entry.bundle.artifact)
+            == _ir_artifact_digest_8616(source_ir)):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-bundle-digest-mismatch\n")
+        return False
+    if scoped.scope is not entry.scope or scoped.view is not entry.view:
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP ctx-scope-view-differs scope=%s view=%s\n"
+                            % (scoped.scope is entry.scope, scoped.view is entry.view))
         return False
     return (type(entry) is not NativeNearCallPipeline8616
             or _native_retained_entry_current_8616(boundary, entry, project))
@@ -583,7 +610,23 @@ def _admit_retained_projection_8616(
     """
     scoped: object
     scoped = projection.scoped_input
-    restore = not projection.matches_codegen(raw_ir, function_ssa)
+    codegen_identity = projection.matches_codegen(raw_ir, function_ssa)
+    codegen_content = codegen_identity or (
+        _ir_artifact_digest_8616(projection.outputs.function)
+        == _ir_artifact_digest_8616(raw_ir)
+        and _ssa_artifact_digest_8616(projection.function_ssa)
+        == _ssa_artifact_digest_8616(function_ssa)
+    )
+    restore = not codegen_content
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES") and not codegen_content:
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+            _rp_f.write("[pass] RP restore-needed ir-ident=%s ssa-ident=%s ir-digest=%s ssa-digest=%s\n"
+                        % (projection.outputs.function is raw_ir,
+                           projection.function_ssa is function_ssa,
+                           _ir_artifact_digest_8616(projection.outputs.function)
+                           == _ir_artifact_digest_8616(raw_ir),
+                           _ssa_artifact_digest_8616(projection.function_ssa)
+                           == _ssa_artifact_digest_8616(function_ssa)))
     if restore and not _raw_reatach_current_8616(
         boundary, raw_ir, source_ir, function_ssa, function,
     ):
@@ -593,6 +636,10 @@ def _admit_retained_projection_8616(
         return None
     if scoped is None:
         if entry is not None or source_ir.refusals or restore:
+            if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                    _rp_f.write("[pass] RP scoped-none-refused entry=%s refusals=%d restore=%s\n"
+                                % (type(entry).__name__, len(source_ir.refusals), restore))
             return None
         return _RetainedSemanticsAdmission8616(entry, None, False)
     if not _scoped_reuse_context_current_8616(
@@ -613,6 +660,33 @@ def _admit_retained_projection_8616(
 
 #: Pinned-identity memo for IR artifact content digests (see _ir_artifact_digest_8616).
 _IR_ARTIFACT_DIGEST_MEMO_8616: dict[cython.longlong, tuple[object, str]] = {}
+
+
+#: Pinned-identity memo for SSA artifact content digests.
+_SSA_ARTIFACT_DIGEST_MEMO_8616: dict[cython.longlong, tuple[object, str]] = {}
+
+
+def _ssa_artifact_digest_8616(artifact: object) -> str | None:
+    """Return one deterministic content digest for an SSA artifact, or None.
+
+    Same contract as ``_ir_artifact_digest_8616``: value-deterministic pickle
+    of the frozen artifact tree; unpicklable content returns None so callers
+    fall back to the identity comparison.
+    """
+    import pickle as _cse_pickle
+
+    identity = id(artifact)
+    cached = _SSA_ARTIFACT_DIGEST_MEMO_8616.get(identity)
+    if cached is not None and cached[0] is artifact:
+        return cached[1]
+    try:
+        digest = hashlib.sha256(_cse_pickle.dumps(artifact, protocol=5)).hexdigest()
+    except (_cse_pickle.PicklingError, TypeError, AttributeError, RecursionError):
+        return None
+    if len(_SSA_ARTIFACT_DIGEST_MEMO_8616) > 16:
+        _SSA_ARTIFACT_DIGEST_MEMO_8616.clear()
+    _SSA_ARTIFACT_DIGEST_MEMO_8616[identity] = (artifact, digest)
+    return digest
 
 
 def _scoped_projection_store_8616(project: object) -> dict:
@@ -739,9 +813,10 @@ def _reusable_projection_8616(
                                 and _ir_artifact_digest_8616(existing_projection.source_ir)
                                 == _ir_artifact_digest_8616(source_ir))))
         return False
+    _retained = _retained_input_8616(boundary)
     admission = _admit_retained_projection_8616(
         boundary,
-        _retained_input_8616(boundary),
+        _retained,
         existing_projection,
         source_ir,
         raw_ir,
@@ -750,6 +825,11 @@ def _reusable_projection_8616(
         function=function,
     )
     if admission is None:
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP admission-None entry=%s scoped=%s\n"
+                            % (type(_retained).__name__,
+                               type(existing_projection.scoped_input).__name__))
         return False
     if not existing_projection.complete:
         raise PipelineHardError(
