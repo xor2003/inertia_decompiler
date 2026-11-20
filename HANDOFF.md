@@ -2,6 +2,15 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r91 (2026-11-20)
+
+- Validation-tail hypothesis REFUTED by measurement (commit f191215c3):
+  main's tail-validation collects cost **3.4s total** (6 rounds); the old
+  "~10×11s" estimate predates the atoms memo. Fingerprint-gating would
+  save ~3s — not the lever. The <120s path runs through angr CORE
+  (~70s calm, upstream) + the 70.7s post-CORE window (bind 27.2,
+  call-stack-effects 11.4, continue 7.0).
+
 ## Compiler coverage — r90 (2026-11-20)
 
 - DOUBLE CSE BUILD DEFEATED (commit 97bbf547f): source_digest recorded at
