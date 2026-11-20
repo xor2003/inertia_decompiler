@@ -2,6 +2,21 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r77 perf map (2026-11-20)
+
+- CMP16 main 0x211d: recovery=9s, structuring+validation=441s, text=2s
+  (clean solo run rc5, 471s). The validation loop is the cost: one round
+  ≈22s (collect 7.5+3.6s, tail_validation 11.1s); ~20 rounds/run. The
+  call_stack_input_missing×21 refusals fire in EVERY run mid-pipeline and
+  are recovered by later rounds when time allows — NOT nondeterminism;
+  runs sit ON the 480s line (461/471s pass, +timing env → timeout).
+- Suite gap: 120s/function budget vs ~465s work = 3.8×. Levers: (1) round
+  count (~20 validation rounds — why so many retries after discard?), 
+  (2) per-round cost (collect+tail_validation 22s). capstone reg_name
+  (3.3M calls from 2774 block re-lifts, ~25s) is secondary.
+- Regenerated declared inputs live at .cache/declared-{compare16,point}-msc51-main.json
+  (recipes .cache/cmp16-native-regen/, .cache/point-native-regen/).
+
 ## Compiler coverage — r207
 
 - A machine-byte control exposed a guard memory-lifetime error in the active POINT candidate. The native lift writes a word as two byte `STORE` rows with `dst=None`. Both an exact write to `SS:0xec` and a partial write starting at `SS:0xeb` were accepted when `DS=SS`. A normalized span starting at `SS:0xeb` also passed because the old test inspected the start byte. The two independent failing probes took 4.59 s and 2.92 s.
