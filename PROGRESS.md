@@ -21562,3 +21562,17 @@ NEXT: clean solo measure of main (expect bind-filter to collapse if the
 cache holds; if not, the remaining cost is in
 resolve_register_reaching_source over the transfer graph or the inventory
 rebuild — both now one probe away), then main ≤120s → suite + POINT.
+
+## Round 84b: the "worse" measurements were EXTERNAL LOAD — host evidence
+
+uptime at measure time: load average 11.95/22.52/24.79 with an external
+177%-CPU process (vowifi gateway) plus a games replay runner. The two r84
+runs (bind-filter 98.6s and 139.5s) were taken under that load — the
+identical-command CORE varied 127-138s vs 71-81s in calm windows this
+session, so per-run comparisons are INVALID under this load (r77 lesson
+quantified: ~2x). The incremental cache itself is evidence-equivalent
+(non-sink prefixes already equaled full blocks) and 77/77 green; the head
+stays rc5. Do NOT conclude the cache failed — re-measure on a calm host
+or use an in-process microbenchmark (bind_condition_register_sources over
+main's conditions, back-to-back old/new in one process — load-independent
+relative comparison) before touching the algorithm again.
