@@ -2,6 +2,18 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r90 (2026-11-20)
+
+- DOUBLE CSE BUILD DEFEATED (commit 97bbf547f): source_digest recorded at
+  publish; admission on current-raw-IR-digest == build-input-digest;
+  re-attach on SSA identity drift (the missing piece — without it the
+  boundary keeps raw SSA → rc4). Head+main: ONE build, CSE reused;
+  **main measured window 161-200s → 70.7s** (load 4-6). 104/104.
+- Suite3: 6/7 heads conditional; main STILL timeout at 120s/function —
+  the FINAL-VALIDATION TAIL (~120s+ calm, outside the probe window) +
+  angr CORE (~70s) are the remaining owners. Next round: fingerprint-
+  gated skip of unchanged repair-round validations.
+
 ## Compiler coverage — r89 (2026-11-20)
 
 - Admission lattice fully mapped (commit bebb094a0): the pre-attacher was
