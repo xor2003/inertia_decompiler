@@ -14,10 +14,13 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+import typing
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import field
 from enum import Enum
 from typing import NoReturn, TypeVar
 
@@ -41,10 +44,10 @@ from .core import (
     SegmentOrigin,
 )
 from .instruction_origin import IRInstructionOrigin8616
-from .source_graph_json import canonical_json_dumps_8616
-import dataclasses
-import operator
-import builtins
+from .source_graph_json import (
+    canonical_json_dumps_8616,
+    canonical_json_dumps_presorted_8616,
+)
 
 __all__ = [
     "SOURCE_GRAPH_FORMAT_8616",
@@ -88,6 +91,17 @@ def _fail(owner: object, field_name: object, value: object, expected: object) ->
     )
 
 
+# Owned builders validate fields in their original order and emit the sorted
+# ``(names, values)`` pair directly; the interned record dict materializes
+# only for nodes the serialized surface actually retains.
+_SourceRecordPair8616 = typing.TypeAliasType(  # noqa: UP040 - PEP 695 `type` is not compilable by Cython
+    "_SourceRecordPair8616", tuple[tuple[str, ...], tuple[object, ...]]
+)
+_SourceRecord8616 = typing.TypeAliasType(  # noqa: UP040 - PEP 695 `type` is not compilable by Cython
+    "_SourceRecord8616", dict[str, object] | _SourceRecordPair8616
+)
+
+
 def _record_atom_8616(value: object) -> object:
     """Freeze an owned shallow record value without conflating booleans and integers.
 
@@ -100,7 +114,7 @@ def _record_atom_8616(value: object) -> object:
     if kind is bool:
         return (bool, value)
     if type(value) is list:
-        return (list, tuple(_record_atom_8616(item) for item in iter(value)))
+        return (list, tuple(_record_atom_8616(item) for item in builtins.iter(value)))
     if isinstance(value, str):
         # JSON serializes a str subclass's contents, not its custom __str__.
         return str.__str__(value)
@@ -109,37 +123,100 @@ def _record_atom_8616(value: object) -> object:
 
 @cython.ccall
 def _record_key_8616(
-    record: object,
-    field_orders: object = None,
+    record: _SourceRecord8616,
+    field_orders: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] | None = None,
 ) -> tuple[tuple[str, ...], tuple[object, ...]]:
     """Intern sorted JSON equality without allocating a pair for every field.
 
-    Field orders derive from actual records and may be reused within one
-    encoder. Values are always read and validated afresh; this stores neither
-    source objects nor proof verdicts. Field names remain part of each key so
-    different schemas cannot alias even when their values happen to agree.
+    ``record`` accepts either the owned ``_SourceRecordPair8616`` — whose
+    names are already sorted and values raw — or an external ``dict`` of
+    field name to raw value. Field orders still verify dict shape once per
+    schema and provide the sorted fallback for records built outside this
+    encoder. Field names remain part of each key so different schemas
+    cannot alias even when their values happen to agree.
     """
-    value: object
-    name: object
-    names = cython.declare(tuple)
+    names: tuple[str, ...]
+    if type(record) is tuple:
+        # Owned builders emit (sorted names, raw values) pairs directly so a
+        # record dict is materialized only where the serialized surface
+        # actually retains it.
+        names, raw_values = record
+        return names, tuple(_record_atoms_8616(raw_values))
+    mapping = typing.cast("dict[str, object]", record)
     if field_orders is None:
-        names = tuple(sorted(record))
-    else:
-        shape = cython.declare(tuple, tuple(record))
-        cached_names = cython.declare(tuple, field_orders.get(shape))
-        if cached_names is None:
-            cached_names = tuple(sorted(shape))
-            field_orders[shape] = cached_names
-        names = cached_names
-    values = cython.declare(list, [])
-    for name in names:
-        value = record[name]
-        kind = type(value)
-        if kind is int or kind is str or value is None:
+        names = tuple(sorted(mapping))
+        return names, tuple(_record_atoms_by_name_8616(mapping, names))
+    shape = tuple(mapping)
+    entry = field_orders.get(shape)
+    if entry is None:
+        names = tuple(sorted(shape))
+        entry = (names, names == shape)
+        field_orders[shape] = entry
+    names, sorted_insert = entry
+    if sorted_insert:
+        return names, tuple(_record_atoms_8616(mapping.values()))
+    return names, tuple(_record_atoms_by_name_8616(mapping, names))
+
+
+@cython.ccall
+def _record_atoms_8616(raw_values: Iterable[object]) -> list[object]:
+    """Atom-normalize an iterable of raw field values with the scalar fast path."""
+    values: list[object] = []
+    for value in builtins.iter(raw_values):
+        if type(value) is int or type(value) is str or value is None:
             values.append(value)
         else:
             values.append(_record_atom_8616(value))
-    return names, tuple(values)
+    return values
+
+
+@cython.ccall
+def _record_atoms_by_name_8616(
+    record: Mapping[str, object], names: tuple[str, ...]
+) -> list[object]:
+    """Atom-normalize dict record values addressed by sorted field name."""
+    values: list[object] = []
+    value: object
+    for name in builtins.iter(names):
+        value = record[name]
+        if type(value) is int or type(value) is str or value is None:
+            values.append(value)
+        else:
+            values.append(_record_atom_8616(value))
+    return values
+
+
+
+# Sorted field-name surface shared by every owned record builder. Emitting
+# (names, values) pairs lets the interned-record dict materialize only for
+# nodes the serialized surface actually retains.
+_NAMES_VALUE_8616 = (
+    "active_unary", "call_output", "const", "expr", "index", "index_shift",
+    "memory_access_insn", "memory_access_size", "name", "node", "offset",
+    "size", "source_tmp", "space", "version",
+)
+_NAMES_BINARY_8616 = ("lhs", "node", "op", "rhs", "size")
+_NAMES_ACTIVE_UNARY_8616 = ("node", "op", "operand", "result_bits")
+_NAMES_CALL_OUTPUT_8616 = ("callsite_addr", "node", "shape", "target_addr")
+_NAMES_ADDRESS_8616 = (
+    "base", "base_values", "expr", "node", "offset", "segment_origin",
+    "size", "space", "status", "version",
+)
+_NAMES_CONDITION_8616 = ("args", "expr", "node", "op", "width_bits")
+_NAMES_CALL_STACK_EFFECT_8616 = (
+    "bp_preserved", "complete", "current_net_stack_delta", "escaped_ranges",
+    "net_stack_delta", "node", "preserved_ranges", "scoped_coordinates",
+    "stack_coordinates",
+)
+_NAMES_ORIGIN_8616 = (
+    "address_tmp", "block_addr", "block_next_tmp", "is_block_next",
+    "is_instruction_mark", "node", "statement_index",
+)
+_NAMES_INSTR_8616 = (
+    "addr", "args", "call_stack_effect", "dst", "node", "op", "origin", "size",
+)
+_NAMES_BLOCK_8616 = ("addr", "instrs", "node", "refusals", "successor_addrs")
+_NAMES_REFUSAL_8616 = ("block_addr", "detail", "kind", "node")
 
 
 @cython.cclass
@@ -306,7 +383,7 @@ class _SourceGraphEncoder8616:
 
     @cython.ccall
     def _intern_node(
-        self, node: object, build: Callable[[], dict[str, object]],
+        self, node: object, build: Callable[[], _SourceRecord8616],
     ) -> cython.longlong:
         """Encode one owned node structurally, interning equal subtrees."""
         memoized: object
@@ -322,7 +399,7 @@ class _SourceGraphEncoder8616:
         self._pinned.append(node)
         self._visiting.add(identity)
         try:
-            record = build()
+            record: _SourceRecord8616 = build()
         finally:
             self._visiting.discard(identity)
         key = _record_key_8616(record, self._field_orders)
@@ -331,6 +408,9 @@ class _SourceGraphEncoder8616:
             node_id = len(self._record_keys)
             self._interned[key] = node_id
             if self._retain_records:
+                if type(record) is tuple:
+                    names, raw_values = record
+                    record = dict(builtins.zip(names, raw_values, strict=True))
                 self._records.append(record)
             self._record_keys.append(key)
         self._identity[identity] = node_id
@@ -384,7 +464,7 @@ class _SourceGraphEncoder8616:
             _fail(owner, field_name, value, "tuple[str, ...] | None")
         return [
             self._str(owner, field_name, item)
-            for item in iter(value)
+            for item in builtins.iter(value)
         ]
 
     @cython.ccall
@@ -405,7 +485,7 @@ class _SourceGraphEncoder8616:
             _fail(owner, field_name, value, "tuple[int, ...]")
         return [
             self._int(owner, field_name, item)
-            for item in iter(value)
+            for item in builtins.iter(value)
         ]
 
     @cython.ccall
@@ -471,51 +551,55 @@ class _SourceGraphEncoder8616:
         """Require an immutable tuple of typed atoms."""
         if type(nodes) is not tuple:
             _fail(owner, field_name, nodes, "tuple[IRAtom, ...]")
-        return [self._atom(node) for node in iter(nodes)]
+        return [self._atom(node) for node in builtins.iter(nodes)]
 
     # --- node records --------------------------------------------------------
 
     def _value(self, node: IRValue) -> cython.longlong:
         """Intern one ``IRValue`` with its complete field surface."""
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "value",
-                "space": self._enum("IRValue", "space", node.space, MemSpace),
-                "name": self._str_or_none("IRValue", "name", node.name),
-                "offset": self._int("IRValue", "offset", node.offset),
-                "const": self._int_or_none("IRValue", "const", node.const),
-                "size": self._int("IRValue", "size", node.size),
-                "version": self._int_or_none("IRValue", "version", node.version),
-                "expr": self._str_tuple_or_none("IRValue", "expr", node.expr),
-                "index": self._value_or_binary_or_none(node.index),
-                "index_shift": self._int("IRValue", "index_shift", node.index_shift),
-                "memory_access_size": self._int_or_none(
-                    "IRValue", "memory_access_size", node.memory_access_size
-                ),
-                "memory_access_insn": self._int_or_none(
-                    "IRValue", "memory_access_insn", node.memory_access_insn
-                ),
-                "source_tmp": self._int_or_none(
-                    "IRValue", "source_tmp", node.source_tmp
-                ),
-                "call_output": self._call_output_or_none(node.call_output),
-                "active_unary": self._active_unary_or_none(node.active_unary),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            space = self._enum("IRValue", "space", node.space, MemSpace)
+            name = self._str_or_none("IRValue", "name", node.name)
+            offset = self._int("IRValue", "offset", node.offset)
+            const = self._int_or_none("IRValue", "const", node.const)
+            size = self._int("IRValue", "size", node.size)
+            version = self._int_or_none("IRValue", "version", node.version)
+            expr = self._str_tuple_or_none("IRValue", "expr", node.expr)
+            index = self._value_or_binary_or_none(node.index)
+            index_shift = self._int("IRValue", "index_shift", node.index_shift)
+            memory_access_size = self._int_or_none(
+                "IRValue", "memory_access_size", node.memory_access_size
+            )
+            memory_access_insn = self._int_or_none(
+                "IRValue", "memory_access_insn", node.memory_access_insn
+            )
+            source_tmp = self._int_or_none(
+                "IRValue", "source_tmp", node.source_tmp
+            )
+            call_output = self._call_output_or_none(node.call_output)
+            active_unary = self._active_unary_or_none(node.active_unary)
+            return _NAMES_VALUE_8616, (
+                active_unary, call_output, const, expr, index, index_shift,
+                memory_access_insn, memory_access_size, name, "value", offset,
+                size, source_tmp, space, version,
+            )
+        return self._intern_node(node, build)
 
     def _binary(self, node: IRBinaryValue) -> cython.longlong:
         """Intern one ``IRBinaryValue`` with both operand children."""
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "binary_value",
-                "op": self._str("IRBinaryValue", "op", node.op),
-                "lhs": self._value_or_binary(node.lhs),
-                "rhs": self._value_or_binary(node.rhs),
-                "size": self._int("IRBinaryValue", "size", node.size),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            op = self._str("IRBinaryValue", "op", node.op)
+            lhs = self._value_or_binary(node.lhs)
+            rhs = self._value_or_binary(node.rhs)
+            size = self._int("IRBinaryValue", "size", node.size)
+            return _NAMES_BINARY_8616, (lhs, "binary_value", op, rhs, size)
+        return self._intern_node(node, build)
 
     def _active_unary_or_none(
         self, node: object,
@@ -525,17 +609,19 @@ class _SourceGraphEncoder8616:
             return None
         if type(node) is not IRActiveUnary8616:
             _fail("IRValue", "active_unary", node, "IRActiveUnary8616 | None")
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "active_unary",
-                "op": self._str("IRActiveUnary8616", "op", node.op),
-                "operand": self._unary_operand(node.operand),
-                "result_bits": self._int(
-                    "IRActiveUnary8616", "result_bits", node.result_bits
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            op = self._str("IRActiveUnary8616", "op", node.op)
+            operand = self._unary_operand(node.operand)
+            result_bits = self._int(
+                "IRActiveUnary8616", "result_bits", node.result_bits
+            )
+            return _NAMES_ACTIVE_UNARY_8616, (
+                "active_unary", op, operand, result_bits,
+            )
+        return self._intern_node(node, build)
 
     @cython.ccall
     def _unary_operand(self, node: IRValue) -> cython.longlong:
@@ -555,51 +641,54 @@ class _SourceGraphEncoder8616:
                 "IRValue", "call_output", node,
                 "IRCallOutputProvenance8616 | None",
             )
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "call_output_provenance",
-                "callsite_addr": self._int(
-                    "IRCallOutputProvenance8616", "callsite_addr",
-                    node.callsite_addr,
-                ),
-                "target_addr": self._int(
-                    "IRCallOutputProvenance8616", "target_addr",
-                    node.target_addr,
-                ),
-                "shape": self._enum(
-                    "IRCallOutputProvenance8616", "shape", node.shape,
-                    IRCallOutputShape8616,
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            callsite_addr = self._int(
+                "IRCallOutputProvenance8616", "callsite_addr",
+                node.callsite_addr,
+            )
+            target_addr = self._int(
+                "IRCallOutputProvenance8616", "target_addr",
+                node.target_addr,
+            )
+            shape = self._enum(
+                "IRCallOutputProvenance8616", "shape", node.shape,
+                IRCallOutputShape8616,
+            )
+            return _NAMES_CALL_OUTPUT_8616, (
+                callsite_addr, "call_output_provenance", shape, target_addr,
+            )
+        return self._intern_node(node, build)
 
     def _address(self, node: IRAddress) -> cython.longlong:
         """Intern one ``IRAddress`` with its complete field surface."""
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "address",
-                "space": self._enum("IRAddress", "space", node.space, MemSpace),
-                "base": self._str_tuple("IRAddress", "base", node.base),
-                "offset": self._int("IRAddress", "offset", node.offset),
-                "size": self._int("IRAddress", "size", node.size),
-                "status": self._enum(
-                    "IRAddress", "status", node.status, AddressStatus
-                ),
-                "segment_origin": self._enum(
-                    "IRAddress", "segment_origin", node.segment_origin,
-                    SegmentOrigin,
-                ),
-                "expr": self._str_tuple_or_none("IRAddress", "expr", node.expr),
-                "version": self._int_or_none(
-                    "IRAddress", "version", node.version
-                ),
-                "base_values": self._value_tuple(
-                    "IRAddress", "base_values", node.base_values
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            space = self._enum("IRAddress", "space", node.space, MemSpace)
+            base = self._str_tuple("IRAddress", "base", node.base)
+            offset = self._int("IRAddress", "offset", node.offset)
+            size = self._int("IRAddress", "size", node.size)
+            status = self._enum(
+                "IRAddress", "status", node.status, AddressStatus
+            )
+            segment_origin = self._enum(
+                "IRAddress", "segment_origin", node.segment_origin,
+                SegmentOrigin,
+            )
+            expr = self._str_tuple_or_none("IRAddress", "expr", node.expr)
+            version = self._int_or_none("IRAddress", "version", node.version)
+            base_values = self._value_tuple(
+                "IRAddress", "base_values", node.base_values
+            )
+            return _NAMES_ADDRESS_8616, (
+                base, base_values, expr, "address", offset, segment_origin,
+                size, space, status, version,
+            )
+        return self._intern_node(node, build)
 
     @cython.ccall
     def _value_tuple(
@@ -618,20 +707,20 @@ class _SourceGraphEncoder8616:
 
     def _condition(self, node: IRCondition) -> cython.longlong:
         """Intern one ``IRCondition`` including ``compare=False`` width."""
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "condition",
-                "op": self._str("IRCondition", "op", node.op),
-                "args": self._atom_tuple("IRCondition", "args", node.args),
-                "expr": self._str_tuple_or_none(
-                    "IRCondition", "expr", node.expr
-                ),
-                "width_bits": self._int_or_none(
-                    "IRCondition", "width_bits", node.width_bits
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            op = self._str("IRCondition", "op", node.op)
+            args = self._atom_tuple("IRCondition", "args", node.args)
+            expr = self._str_tuple_or_none("IRCondition", "expr", node.expr)
+            width_bits = self._int_or_none(
+                "IRCondition", "width_bits", node.width_bits
+            )
+            return _NAMES_CONDITION_8616, (
+                args, expr, "condition", op, width_bits,
+            )
+        return self._intern_node(node, build)
 
     def _call_stack_effect_or_none(
         self, node: object,
@@ -649,52 +738,59 @@ class _SourceGraphEncoder8616:
                 "IRInstr", "call_stack_effect", node,
                 "IRCallStackEffect8616 | None",
             )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
         return self._intern_node(
             node,
             lambda: self._call_stack_effect_record(node),
         )
 
     @cython.ccall
-    def _call_stack_effect_record(self, node: IRCallStackEffect8616) -> dict[str, object]:
+    def _call_stack_effect_record(self, node: IRCallStackEffect8616) -> _SourceRecordPair8616:
         """Share one immediate coordinate observation across both projections."""
         observation: object
         observation = None if node.stack_coordinates is None else node.stack_coordinates.observe()
         current_delta = node.net_stack_delta
         if observation is not None and operator.ne(observation.proven_net_sp_delta, current_delta):
             current_delta = None
-        return {
-                "node": "call_stack_effect",
-                "net_stack_delta": self._int_or_none(
-                    "IRCallStackEffect8616", "net_stack_delta",
-                    node.net_stack_delta,
-                ),
-                "current_net_stack_delta": self._int_or_none(
-                    "IRCallStackEffect8616", "current_net_stack_delta",
-                    current_delta,
-                ),
-                "stack_coordinates": (
-                    None if observation is None
-                    else canonical_json_dumps_8616(observation.to_dict())
-                ),
-                "bp_preserved": self._bool(
-                    "IRCallStackEffect8616", "bp_preserved", node.bp_preserved
-                ),
-                "preserved_ranges": self._address_tuple(
-                    "IRCallStackEffect8616", "preserved_ranges",
-                    node.preserved_ranges,
-                ),
-                "escaped_ranges": self._address_tuple(
-                    "IRCallStackEffect8616", "escaped_ranges",
-                    node.escaped_ranges,
-                ),
-                "complete": self._bool(
-                    "IRCallStackEffect8616", "complete", node.complete
-                ),
-                "scoped_coordinates": self._bool(
-                    "IRCallStackEffect8616", "scoped_coordinates",
-                    node.scoped_coordinates is not None,
-                ),
-            }
+        net_stack_delta = self._int_or_none(
+            "IRCallStackEffect8616", "net_stack_delta", node.net_stack_delta,
+        )
+        current_net_stack_delta = self._int_or_none(
+            "IRCallStackEffect8616", "current_net_stack_delta", current_delta,
+        )
+        stack_coordinates = (
+            None if observation is None
+            else canonical_json_dumps_8616(observation.to_dict())
+        )
+        bp_preserved = self._bool(
+            "IRCallStackEffect8616", "bp_preserved", node.bp_preserved
+        )
+        preserved_ranges = self._address_tuple(
+            "IRCallStackEffect8616", "preserved_ranges", node.preserved_ranges,
+        )
+        escaped_ranges = self._address_tuple(
+            "IRCallStackEffect8616", "escaped_ranges", node.escaped_ranges,
+        )
+        complete = self._bool(
+            "IRCallStackEffect8616", "complete", node.complete
+        )
+        scoped_coordinates = self._bool(
+            "IRCallStackEffect8616", "scoped_coordinates",
+            node.scoped_coordinates is not None,
+        )
+        return _NAMES_CALL_STACK_EFFECT_8616, (
+                bp_preserved,
+                complete,
+                current_net_stack_delta,
+                escaped_ranges,
+                net_stack_delta,
+                "call_stack_effect",
+                preserved_ranges,
+                scoped_coordinates,
+                stack_coordinates,
+            )
 
     @cython.ccall
     def _address_tuple(
@@ -719,52 +815,57 @@ class _SourceGraphEncoder8616:
             _fail(
                 "IRInstr", "origin", node, "IRInstructionOrigin8616 | None",
             )
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "instruction_origin",
-                "block_addr": self._int(
-                    "IRInstructionOrigin8616", "block_addr", node.block_addr
-                ),
-                "statement_index": self._int(
-                    "IRInstructionOrigin8616", "statement_index",
-                    node.statement_index,
-                ),
-                "address_tmp": self._int_or_none(
-                    "IRInstructionOrigin8616", "address_tmp", node.address_tmp
-                ),
-                "is_block_next": self._bool(
-                    "IRInstructionOrigin8616", "is_block_next",
-                    node.is_block_next,
-                ),
-                "block_next_tmp": self._int_or_none(
-                    "IRInstructionOrigin8616", "block_next_tmp",
-                    node.block_next_tmp,
-                ),
-                "is_instruction_mark": self._bool(
-                    "IRInstructionOrigin8616", "is_instruction_mark",
-                    node.is_instruction_mark,
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            block_addr = self._int(
+                "IRInstructionOrigin8616", "block_addr", node.block_addr
+            )
+            statement_index = self._int(
+                "IRInstructionOrigin8616", "statement_index",
+                node.statement_index,
+            )
+            address_tmp = self._int_or_none(
+                "IRInstructionOrigin8616", "address_tmp", node.address_tmp
+            )
+            is_block_next = self._bool(
+                "IRInstructionOrigin8616", "is_block_next",
+                node.is_block_next,
+            )
+            block_next_tmp = self._int_or_none(
+                "IRInstructionOrigin8616", "block_next_tmp",
+                node.block_next_tmp,
+            )
+            is_instruction_mark = self._bool(
+                "IRInstructionOrigin8616", "is_instruction_mark",
+                node.is_instruction_mark,
+            )
+            return _NAMES_ORIGIN_8616, (
+                address_tmp, block_addr, block_next_tmp, is_block_next,
+                is_instruction_mark, "instruction_origin", statement_index,
+            )
+        return self._intern_node(node, build)
 
     def _instr(self, node: IRInstr) -> cython.longlong:
         """Intern one ``IRInstr`` with effect and origin provenance."""
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "instr",
-                "op": self._str("IRInstr", "op", node.op),
-                "dst": self._value_or_none(node.dst),
-                "args": self._atom_tuple("IRInstr", "args", node.args),
-                "size": self._int("IRInstr", "size", node.size),
-                "addr": self._int_or_none("IRInstr", "addr", node.addr),
-                "call_stack_effect": self._call_stack_effect_or_none(
-                    node.call_stack_effect
-                ),
-                "origin": self._origin_or_none(node.origin),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            op = self._str("IRInstr", "op", node.op)
+            dst = self._value_or_none(node.dst)
+            args = self._atom_tuple("IRInstr", "args", node.args)
+            size = self._int("IRInstr", "size", node.size)
+            addr = self._int_or_none("IRInstr", "addr", node.addr)
+            call_stack_effect = self._call_stack_effect_or_none(
+                node.call_stack_effect
+            )
+            origin = self._origin_or_none(node.origin)
+            return _NAMES_INSTR_8616, (
+                addr, args, call_stack_effect, dst, "instr", op, origin, size,
+            )
+        return self._intern_node(node, build)
 
     def _refusal(self, node: IRRefusal) -> cython.longlong:
         """Intern one ``IRRefusal`` evidence record."""
@@ -774,20 +875,22 @@ class _SourceGraphEncoder8616:
         """Intern one ``IRBlock`` with instr/refusal order preserved."""
         if type(node) is not IRBlock:
             _fail("blocks", "*", node, "IRBlock")
-        return self._intern_node(
-            node,
-            lambda: {
-                "node": "block",
-                "addr": self._int("IRBlock", "addr", node.addr),
-                "instrs": self._instr_tuple("IRBlock", "instrs", node.instrs),
-                "refusals": self._refusal_tuple(
-                    "IRBlock", "refusals", node.refusals
-                ),
-                "successor_addrs": self._int_tuple(
-                    "IRBlock", "successor_addrs", node.successor_addrs
-                ),
-            },
-        )
+        bound = self._identity.get(id(node))
+        if bound is not None:
+            return bound
+        def build() -> _SourceRecordPair8616:
+            addr = self._int("IRBlock", "addr", node.addr)
+            instrs = self._instr_tuple("IRBlock", "instrs", node.instrs)
+            refusals = self._refusal_tuple(
+                "IRBlock", "refusals", node.refusals
+            )
+            successor_addrs = self._int_tuple(
+                "IRBlock", "successor_addrs", node.successor_addrs
+            )
+            return _NAMES_BLOCK_8616, (
+                addr, instrs, "block", refusals, successor_addrs,
+            )
+        return self._intern_node(node, build)
 
     @cython.ccall
     def _instr_tuple(
@@ -822,21 +925,19 @@ class _SourceGraphEncoder8616:
 
 @cython.ccall
 @cython.locals(encoder=_SourceGraphEncoder8616)
-def _refusal_record_8616(node: IRRefusal, encoder: _SourceGraphEncoder8616) -> dict[str, object]:
+def _refusal_record_8616(node: IRRefusal, encoder: _SourceGraphEncoder8616) -> _SourceRecordPair8616:
     """Build the single validated shallow record for one ``IRRefusal``.
 
     This is the same field surface the encoder interns for block-level
     refusals; extracting it lets detached fact capture freeze one refusal
     without a second schema.
     """
-    return {
-        "node": "refusal",
-        "kind": encoder._str("IRRefusal", "kind", node.kind),
-        "detail": encoder._str("IRRefusal", "detail", node.detail),
-        "block_addr": encoder._int_or_none(
-            "IRRefusal", "block_addr", node.block_addr
-        ),
-    }
+    kind = encoder._str("IRRefusal", "kind", node.kind)
+    detail = encoder._str("IRRefusal", "detail", node.detail)
+    block_addr = encoder._int_or_none(
+        "IRRefusal", "block_addr", node.block_addr
+    )
+    return _NAMES_REFUSAL_8616, (block_addr, detail, kind, "refusal")
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -894,6 +995,26 @@ def _frozen_refusal_8616(owner: object, node: object, encoder: _SourceGraphEncod
     return FrozenSourceNodeRecord8616(names, values)
 
 
+@cython.ccall
+@cython.locals(encoder=_SourceGraphEncoder8616)
+def _frozen_block_refusal_8616(node: object, encoder: _SourceGraphEncoder8616) -> FrozenSourceNodeRecord8616:
+    """Freeze a block refusal by reusing the key already interned for it.
+
+    ``prepare`` interns every block-level refusal as a block child before this
+    detached-facts tuple is built, so the identical ``(names, values)`` key is
+    already validated and bound to this node's identity. Reusing it keeps the
+    frozen record byte-identical without a second record build; a refusal
+    that was never interned still derives and validates its key through the
+    ordinary path.
+    """
+    node_id: object
+    node_id = encoder._identity.get(id(node))
+    if node_id is not None:
+        names, values = encoder._record_keys[node_id]
+        return FrozenSourceNodeRecord8616(names, values)
+    return _frozen_refusal_8616("IRBlock.refusals", node, encoder)
+
+
 def capture_immutable_source_graph_facts_8616(
     function_addr: cython.longlong,
     blocks: object,
@@ -935,19 +1056,19 @@ def capture_immutable_source_graph_facts_8616(
     encoder.prepare(blocks)
     return ImmutableSourceGraphFacts8616(
         function_addr,
-        tuple(encoder.block(block) for block in iter(blocks)),
+        tuple(encoder.block(block) for block in builtins.iter(blocks)),
         tuple(
             FrozenSourceNodeRecord8616(names, values)
-            for names, values in iter(encoder.record_keys)
+            for names, values in builtins.iter(encoder.record_keys)
         ),
         tuple(
             _frozen_refusal_8616("function_refusals", refusal, encoder)
-            for refusal in iter(function_refusals)
+            for refusal in builtins.iter(function_refusals)
         ),
         tuple(
-            _frozen_refusal_8616("IRBlock.refusals", refusal, encoder)
-            for block in iter(blocks)
-            for refusal in iter(block.refusals)
+            _frozen_block_refusal_8616(refusal, encoder)
+            for block in builtins.iter(blocks)
+            for refusal in builtins.iter(block.refusals)
         ),
     )
 
@@ -978,7 +1099,7 @@ def source_graphs_equal_8616(
         if not isinstance(blocks, (tuple, list)):
             _fail("source_graphs_equal_8616", "blocks", blocks, "tuple[IRBlock, ...]")
         encoder.prepare(blocks)
-        roots.append(tuple(encoder.block(block) for block in iter(blocks)))
+        roots.append(tuple(encoder.block(block) for block in builtins.iter(blocks)))
     return left_addr == right_addr and operator.eq(roots[0], roots[1])
 
 
@@ -996,10 +1117,18 @@ def canonical_call_stack_effect_8616(effect: IRCallStackEffect8616) -> object:
     encoder = cython.declare(_SourceGraphEncoder8616, _SourceGraphEncoder8616())
     payload: dict[str, object] = {
         "format": SOURCE_GRAPH_FORMAT_8616,
-        "root": encoder._call_stack_effect_or_none(effect),
         "nodes": encoder.records,
+        "root": encoder._call_stack_effect_or_none(effect),
     }
-    return canonical_json_dumps_8616(payload)
+    return canonical_json_dumps_presorted_8616(payload)
+
+
+#: Pinned-identity memo for canonical source-graph encodings. IR block
+#: tuples are immutable; a retained tuple object yields the identical
+#: canonical JSON, and pinning the tuple keeps its id unique while cached.
+_CANONICAL_SOURCE_GRAPH_MEMO_8616: dict[
+    cython.longlong, tuple[object, cython.longlong, object]
+] = {}
 
 
 @cython.ccall
@@ -1027,15 +1156,29 @@ def canonical_source_graph_8616(
             "canonical_source_graph_8616", "blocks", blocks,
             "tuple[IRBlock, ...]",
         )
+    _memo_key = id(blocks)
+    _memo_entry = _CANONICAL_SOURCE_GRAPH_MEMO_8616.get(_memo_key)
+    if (
+        _memo_entry is not None
+        and _memo_entry[0] is blocks
+        and operator.eq(_memo_entry[1], function_addr)
+    ):
+        return _memo_entry[2]
     encoder = cython.declare(_SourceGraphEncoder8616, _SourceGraphEncoder8616())
     encoder.prepare(blocks)
     payload = {
         "format": SOURCE_GRAPH_FORMAT_8616,
         "function_addr": function_addr,
-        "roots": [encoder.block(block) for block in iter(blocks)],
         "nodes": encoder.records,
+        "roots": [encoder.block(block) for block in builtins.iter(blocks)],
     }
-    return canonical_json_dumps_8616(payload)
+    _canonical = canonical_json_dumps_presorted_8616(payload)
+    if len(_CANONICAL_SOURCE_GRAPH_MEMO_8616) > 16:
+        _CANONICAL_SOURCE_GRAPH_MEMO_8616.clear()
+    _CANONICAL_SOURCE_GRAPH_MEMO_8616[_memo_key] = (
+        blocks, function_addr, _canonical,
+    )
+    return _canonical
 
 
 def canonical_ir_instruction_graph_8616(
@@ -1047,16 +1190,16 @@ def canonical_ir_instruction_graph_8616(
     node encoder retains every instruction/value field and refuses opaque or
     cyclic nodes; no synthetic machine instructions or storage facts are added.
     """
-    if type(instruction_groups) is not tuple or any(type(group) is not tuple for group in iter(instruction_groups)):
+    if type(instruction_groups) is not tuple or any(type(group) is not tuple for group in builtins.iter(instruction_groups)):
         _fail("canonical_ir_instruction_graph_8616", "instruction_groups", instruction_groups, "tuple[tuple[IRInstr, ...], ...]")
-    if type(values) is not tuple or any(type(value) is not IRValue for value in iter(values)):
+    if type(values) is not tuple or any(type(value) is not IRValue for value in builtins.iter(values)):
         _fail("canonical_ir_instruction_graph_8616", "values", values, "tuple[IRValue, ...]")
     encoder = cython.declare(_SourceGraphEncoder8616, _SourceGraphEncoder8616())
-    roots = tuple(instruction for group in iter(instruction_groups) for instruction in iter(group)) + values
+    roots = tuple(instruction for group in builtins.iter(instruction_groups) for instruction in builtins.iter(group)) + values
     encoder.prepare(roots)
-    return canonical_json_dumps_8616({
+    return canonical_json_dumps_presorted_8616({
         "format": "owned-ir-instruction-graph-v1",
-        "instruction_groups": [[encoder._instr(instruction) for instruction in iter(group)] for group in iter(instruction_groups)],
-        "values": [encoder._atom(value) for value in iter(values)],
+        "instruction_groups": [[encoder._instr(instruction) for instruction in builtins.iter(group)] for group in builtins.iter(instruction_groups)],
         "nodes": encoder.records,
+        "values": [encoder._atom(value) for value in builtins.iter(values)],
     })

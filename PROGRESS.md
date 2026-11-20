@@ -21716,3 +21716,32 @@ validation tail (outside the probe window) is now the dominant remainder.
 Suite run 3 (.cache/cmp16-suite3): all 6 callee heads conditional; main
 0x211d STILL timeout at its 120s/function budget → decompile_failed.
 The direct main run improved to wall
+## Round 92 (2026-11-20): "angr CORE" unmasked — it is Inertia's source-graph binding; two landed cuts
+
+Owner order (fresh cProfile of main, 903s profiled): the analysis-wrapper
+time is dominated by Inertia's own `inertia/ir/source_graph_binding.py` —
+capture_immutable_source_graph_facts 241.9s/225 + canonical_source_graph
+220.4s/353 + source_graphs_equal 65.9s + canonical_ir_instruction_graph
+20.7s (~550s profiled across the run), then capstone regs_access 24s
+(1.29M calls via 2651 block re-lifts). The "upstream angr" share is much
+smaller than the r78 attribution suggested.
+
+LANDED (all green: head rc5, main rc5, 111/111 source-graph tests,
+104/104 semantics):
+1. COMPILED the two hot interpreted angr modules:
+   `angr/analyses/decompiler/condition_processor.py` and
+   `angr/engines/ail/engine_light.py` (the AIL symbolic engine that runs
+   every block during variable recovery; needed the PEP-695 `type X =`
+   aliases transformed to assignments in a compile copy — same blocker as
+   r76 tail_validation_generation_atoms).
+2. Pinned-identity memo on `canonical_source_graph_8616` keyed by the
+   immutable blocks-tuple id (+function addr): retained tuples return the
+   identical canonical JSON without re-encoding (the proven r84/r88
+   pattern; entries pin the tuple so ids cannot be reused).
+
+Measurement under load 6-8: CORE 68.6s, window 147.5s (bind 51s —
+load-inflated; r90 calm window was 70.7s). The combined r90+r92 effect
+needs a calm-window run to quantify; the suite gate (<120s) remains
+closed until then. NEXT: (a) calm-window measure of the combined effect;
+(b) if CORE still ~70s, the remaining owners are the 2651 block re-lifts
+(lift cache reuse) and the 225 capture_facts call sites (batch/dedupe).
