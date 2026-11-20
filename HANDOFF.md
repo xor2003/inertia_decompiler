@@ -2,6 +2,19 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r81 THE hotspot (2026-11-20)
+
+- **apply_instruction_fragment_placement_8616 = 106.8s first call / 3.6s
+  second** (inertia/structuring/instruction_fragment_placement.py, 222
+  lines) — everything else in the prime prefix is 0-1s. Cascade: r78
+  areas → r79 steps (cond-cleanup suspected) → r80 exonerated cleanup →
+  r81 named this one function. Commits 23268229d + 7bbcd963e.
+- NEXT: probe its two internals (condition_chain_successors vs the
+  restore walk) on the cmp_i16 fast head (8s), fix the pathological loop,
+  re-measure main (≤120s target), suite word_comparisons + POINT control.
+- Run-to-run variance is large (CORE 71-139s; frag-place 63-150s) —
+  always measure solo, never concurrently.
+
 ## Compiler coverage — r79 named hotspots (2026-11-20)
 
 - CMP16 main ~400s rc5 = angr core 72-85s + PRIME PREFIX 101s
