@@ -21461,3 +21461,25 @@ linear scaling signature.
 NEXT: one probe run over those 8 steps (direct-stack materialization and
 segmented-memory reasoning are the prime suspects), then the fix at that
 owner; re-measure main, then suite + POINT control.
+
+## Round 81 (2026-11-20): THE hotspot named — apply_instruction_fragment_placement = 107s
+
+Probe cascade completed (P8 8-step split, then DS 6-component split inside
+_apply_structuring_direct_stack_materialization): everything in the prefix
+group is 0-1s EXCEPT **apply_instruction_fragment_placement_8616 = 106.8s
+first call / 3.6s second** (instruction_fragment_placement.py, 222 lines).
+seeglob 1.0s, linear-deref 0, mov/incdec/spills/branch-ownership 0-0.1s.
+Run-to-run variance persists (CORE 71-139s, prepare-stack 20-70s,
+frag-place 63-150s inside the same group) — host load sensitive, but
+frag-place is consistently dominant.
+
+The function = condition_chain_successors_8616 (graph walk, looks linear)
++ restore_instruction_fragment_placement_8616 (loop walk with per-arm
+typed-fact iteration and _reaches_before BFS). 107s for a 40-block function
+means something inside is pathological (suspects: _branch_sites iterating
+ALL typed conditions per arm × _conditional_block's _reaches_before BFS, or
+a hidden re-lift in the graph access).
+
+NEXT (fast loop on cmp_i16 head, 8s baseline): probe the two calls inside
+apply_instruction_fragment_placement separately, name the pathological
+loop, fix it, re-measure main (target ≤120s), then suite + POINT control.

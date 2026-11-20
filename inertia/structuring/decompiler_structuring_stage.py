@@ -2620,17 +2620,26 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
         codegen._inertia_typed_conditions_transferred = True
     _bind_direct_stack_move_branch_ownership_8616(project, codegen, function)
     fragment_placement_changed = apply_instruction_fragment_placement_8616(project, codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS frag-place wall=%.2f\n" % time.perf_counter())
     component_started = time.perf_counter()
     control_stack_escape_changed = materialize_proven_control_stack_escape_8616(
         codegen,
         project,
         function=function,
     )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS ctl-escape wall=%.2f\n" % time.perf_counter())
     callee_saved_changed = prune_callee_saved_stack_spills_8616(
         codegen,
         project,
         function=function,
     )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS callee-spills wall=%.2f\n" % time.perf_counter())
     callee_saved_elapsed = time.perf_counter() - component_started
     changed = fragment_placement_changed or control_stack_escape_changed or callee_saved_changed
     component_started = time.perf_counter()
@@ -2640,6 +2649,9 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
         function=function,
         allow_stack_slot_fallback=True,
     )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS mov wall=%.2f\n" % time.perf_counter())
     mov_elapsed = time.perf_counter() - component_started
     changed = mov_changed or changed
     component_started = time.perf_counter()
@@ -2648,6 +2660,9 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
         project=project,
         function=function,
     )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS incdec wall=%.2f\n" % time.perf_counter())
     incdec_elapsed = time.perf_counter() - component_started
     changed = incdec_changed or changed
     component_started = time.perf_counter()
@@ -2670,6 +2685,9 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
             codegen,
             function,
         )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] DS branch-own wall=%.2f\n" % time.perf_counter())
         changed = branch_changed or changed
         loop_entry_changed = materialize_direct_stack_move_loop_entry_ownership_8616(
             project,
@@ -3229,14 +3247,29 @@ def _prime_validation_pipeline_prefix_8616(
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
             _pt_file.write("[pass] PFX continue-stack wall=%.2f\n" % time.perf_counter())
     changed = bool(_apply_structuring_direct_stack_materialization_8616(project, codegen)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 stackmat wall=%.2f\n" % time.perf_counter())
     changed = bool(_prime_structuring_segment_global_semantics_8616(project, codegen)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 seeglob wall=%.2f\n" % time.perf_counter())
     if changed:
         codegen._inertia_codegen_decl_refresh_required_8616 = True
     lower_stable_ds_es_linear_global_dereferences_8616(codegen, project=project)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 linear-deref wall=%.2f\n" % time.perf_counter())
     _segmented_mem.apply_x86_16_segmented_memory_reasoning(codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 segmem-reasoning wall=%.2f\n" % time.perf_counter())
     # SS projection creates typed byte lanes. Recompose their proven word
     # values before condition ownership compares shared-epilogue return arms.
     changed = materialize_word_projection_recompositions_8616(codegen) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 word-proj wall=%.2f\n" % time.perf_counter())
     # Keep structuring-tail validation stable: if priming already applied
     # SS stack lowering and alias-fact lowering, skip re-running it in the
     # structuring body to avoid representation-only drift.
@@ -3246,9 +3279,15 @@ def _prime_validation_pipeline_prefix_8616(
         if isinstance(func_addr, int):
             transfer_typed_conditions_to_codegen_8616(project, func_addr, codegen)
         codegen._inertia_typed_conditions_transferred = True
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 typed-transfer wall=%.2f\n" % time.perf_counter())
     func_addr = getattr(getattr(codegen, "cfunc", None), "addr", None)
     if isinstance(func_addr, int):
         changed = bool(_materialize_structuring_wide_stack_return_predicate_8616(project, codegen)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write("[pass] P8 wide-stack-ret wall=%.2f\n" % time.perf_counter())
         changed = bool(run_structuring_condition_cleanup_8616(project, codegen, func_addr)) or changed
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
