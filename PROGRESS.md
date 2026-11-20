@@ -21576,3 +21576,20 @@ stays rc5. Do NOT conclude the cache failed — re-measure on a calm host
 or use an in-process microbenchmark (bind_condition_register_sources over
 main's conditions, back-to-back old/new in one process — load-independent
 relative comparison) before touching the algorithm again.
+
+## Round 85 (2026-11-20): CACHE VERDICT — 2.1x win confirmed (bind-filter 65.5 → 30.8s)
+
+Calm-window run (CORE 68.5s = comparable to the r83 baseline's 71-81s):
+CT bind-filter = **30.81s** vs 65.5s before the incremental cache — the
+(block,register) full-transfer cache delivers ~2.1x on the reaching
+analysis. rc=5 (conditional). The per-call REACH counters didn't emit
+(<50 calls or fork-context quirk) — the wall verdict stands on its own.
+
+Updated main map (calm): CORE ~70 + prepare-stack ~23-30 + continue ~13 +
+bind-filter ~31 + rest ~10-15 ≈ 150-160s — remaining gap to the 120s
+budget: the angr CORE (upstream, ~70s) and prepare-stack (~25s). Next
+levers: prepare-stack internals (probe first) and/or the suite budget
+question (120s/function was doubled once from 60; the manifest's frozen
+budgets live in first16.json — a stage-budget exception needs the owner).
+
+Committed probes remain env-gated (INERTIA_DEBUG_PASS_TIMES).
