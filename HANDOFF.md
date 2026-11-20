@@ -2,6 +2,19 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r78 wall-clock map (2026-11-20)
+
+- NEW: INERTIA_DEBUG_PASS_TIMES=<file> hook (structuring passes, postprocess
+  loop, angr core) — child stderr is piped, file-append is the only channel.
+- CMP16 main ~440s rc5 splits: intake/recovery 22s; angr core 69s; VALIDATED
+  PRE-PASS PHASES 123s (baseline + guard/jcc/refresh repair, revalidating);
+  pass loop 108s (passes 47s: call_stack_effect 19s + codegen 18s; gaps 51s;
+  postprocess 0.7s); final validation+emit+report ~120s (22s/round).
+- The 120s suite budget = broad campaign over four owners; no single lever.
+  Start with the validated pre-pass phases (123s) and the final-validation
+  round count. r77's "~20 postprocess rounds" guess is superseded.
+- Background shells: ALWAYS absolute paths (relative redirect killed a run).
+
 ## Compiler coverage — r77 perf map (2026-11-20)
 
 - CMP16 main 0x211d: recovery=9s, structuring+validation=441s, text=2s
