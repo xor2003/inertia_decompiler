@@ -2,6 +2,22 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r83 (2026-11-20)
+
+- Lifter COMPILED (lift_86_16.cpython-315…so installed; only imported in
+  production) — the relift artifact resolution dropped to 0.75s; the
+  r82 "RELIFT 65s" attribution is exonerated. Commit 8328d1dd7.
+- TRUE 65s owner: `_bind_and_filter_conditions_8616` → per-operand
+  `recover_register_source_before_instruction_8616` — per call it walks the
+  block inventory AND computes `_block_transfer_8616` per block with the
+  prefix-before-sink per register (O(conditions × blocks × instructions));
+  zero_extended_register_storage doubles it (high/low views).
+- FIX (next round): incremental per-(block, register) prefix sweep in
+  semantics/callsite_register_provenance.py — one backward sweep per block
+  per register instead of per-sink re-analysis; red/green on the
+  provenance tests (tests/ir/test_x86_16_stack_pointer_provenance.py has
+  1 pre-existing native-lane failure). Then main ≤120s → suite + POINT.
+
 ## Compiler coverage — r82 overturn (2026-11-20)
 
 - r81's "fragment placement 107s" OVERTURNED (probe bundled two functions;
