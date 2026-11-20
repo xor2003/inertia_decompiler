@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r94 (2026-11-20)
+
+- Retry-convergence root NAMED (commit 684ef2342): attempt 1 UNOWNED_SP
+  (no entry-SP capture), attempt 2 POSITION_UNPROVEN (capture present,
+  positions refuse), acceptance via an unlogged lane
+  (apply_call_stack_input_lowering retry / postprocess callsite-argument
+  materializer — two wrapper mechanisms). Levers: capture-ready first
+  attempt; POSITION_UNPROVEN evidence need. Killing both refusals ≈ -120s
+  → main <120s becomes reachable.
+
 ## Compiler coverage — r93 (2026-11-20)
 
 - Calm-window measure (commit 4412612ff): main rc5 wall 366s; CORE
