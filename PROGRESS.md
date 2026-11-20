@@ -21797,3 +21797,31 @@ Fix directions: (a) make the first attempt capture-ready (invoke
 revalidate at the first lowering call or hoist the capture from the
 declared entry), (b) make POSITION_UNPROVEN carry its evidence need so
 the retry is one round, not two.
+
+## Round 95 (2026-11-20): r94 diagnosis CORRECTED — acceptance is the conditional fallback; the retry is 3 identical refusals
+
+All five decision points of lower_call_stack_inputs_8616 are probed; the
+r94 run fired ONLY unowned-sp and collect-failure:position_unproven —
+"materialized"/"binding-valid" NEVER fired. The wrapper-producing
+lowering never succeeds on main. The rc=5 acceptance is the CONDITIONAL
+fallback (postprocess discards its C after the 21-site
+call_stack_input_missing; the pipeline emits the pre-postprocess C and
+accepts with declared premises + merge-gate hold — statuses
+structuring/postprocess both conditional, "conditional generated C...
+merge gate hold" in the log). The ~203s tail is therefore: one full
+postprocess validation (~60s) whose typed refusal is DETERMINISTIC, the
+discard, and two isolated-repair retries that re-derive the SAME refusal
+(Rejected isolated flag cleanup / isolated cleanup — identical text) —
+each re-running the whole-tail semantic guards.
+
+The honest lever is NOT forcing capture-ready success (that is a real
+unresolved 21-site semantic gap the conditional form legitimately
+tolerates): it is RETRY-IDENTICAL-REFUSAL SHORT-CIRCUIT — once a
+postprocess retry reproduces the exact same typed refusal set as the
+discard that caused it, further isolated retries cannot change the
+outcome and must stop (bounded, evidence-typed, deterministic).
+
+NEXT: implement the short-circuit in the postprocess discard/retry owner
+(decompiler_postprocess_stage: after "Rejected isolated X after
+postprocess discard", if the refusal set is identical to the discard's,
+skip further isolated retries) → saves ~2×60s on main → re-measure wall.
