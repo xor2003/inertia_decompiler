@@ -21593,3 +21593,28 @@ question (120s/function was doubled once from 60; the manifest's frozen
 budgets live in first16.json — a stage-budget exception needs the owner).
 
 Committed probes remain env-gated (INERTIA_DEBUG_PASS_TIMES).
+
+## Round 86b: SUITE EVIDENCE — 6/7 heads conditional under the suite budget; main = timeout at 120s
+
+Suite run (.cache/cmp16-suite2): per-head records — cmp_i16/rel_i16/
+rel_u16/clamp_u16/in_window/add_wrap ALL **conditional**; main 0x211d
+**timeout** at its 120s/function budget → inventory process_refused →
+suite decompile_failed (scope=unproven proof=missing).
+
+This makes the blocker exactly one function and one number. The perf
+campaign (r77-86) took main from ~465s to ~150s calm / ~400s under the
+current sustained external load (host load average 12-30 for hours from
+external processes). The remaining cost: angr CORE ~70s (upstream),
+call_stack_effects ~19s, bind ~31s (cached), final-validation rounds
+~120-200s. The per-function budget 120s was already doubled once from 60
+(user policy: double only).
+
+OWNER DECISION REQUIRED (surfaced, not taken):
+  A) Raise the declared-sweep per-function timeout for main (beyond the
+     one double — needs explicit approval), OR scale it with declared
+     heads like the stage deadline already does (r67 mechanism), OR
+  B) Continue the perf campaign into angr CORE + final-validation round
+     count (est. several more rounds; upstream angr work), OR
+  C) Both: a modest head-scaled budget + continued optimization.
+Until decided, the suite cannot pass: main alone exceeds the per-function
+budget on every observed run.
