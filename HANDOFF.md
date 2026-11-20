@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r92 (2026-11-20)
+
+- "angr CORE" unmasked (commit e6df808a1): the wrapper time is Inertia's
+  source_graph_binding (canonical/capture ×353/225) + capstone re-lifts;
+  upstream share smaller than believed. Landed: compiled angr
+  condition_processor + engines/ail/engine_light (PEP-695 alias
+  transform), pinned-identity memo on canonical_source_graph. 111/111 +
+  104/104; head/main rc5. CORE 68.6s under load 6-8; calm-window measure
+  pending to quantify the combined r90+r92 effect.
+
 ## Compiler coverage — r91 (2026-11-20)
 
 - Validation-tail hypothesis REFUTED by measurement (commit f191215c3):
