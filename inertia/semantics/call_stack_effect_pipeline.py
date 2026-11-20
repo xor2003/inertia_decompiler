@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import hashlib
 import operator
 import os
 import time
@@ -604,6 +605,35 @@ def _admit_retained_projection_8616(
     return _RetainedSemanticsAdmission8616(entry, seal, restore)
 
 
+#: Pinned-identity memo for IR artifact content digests (see _ir_artifact_digest_8616).
+_IR_ARTIFACT_DIGEST_MEMO_8616: dict[cython.longlong, tuple[object, str]] = {}
+
+
+def _ir_artifact_digest_8616(artifact: IRFunctionArtifact) -> str | None:
+    """Return one deterministic content digest for an IR artifact, or None.
+
+    Pickle of the frozen dataclass tree is value-deterministic for equal
+    artifacts built separately (the SSA cache codec relies on the same
+    property). The memo pins the artifact so its id cannot be reused while
+    the entry lives; unpicklable content returns None so callers fall back
+    to the identity comparison instead of guessing.
+    """
+    import pickle as _cse_pickle
+
+    identity = id(artifact)
+    cached = _IR_ARTIFACT_DIGEST_MEMO_8616.get(identity)
+    if cached is not None and cached[0] is artifact:
+        return cached[1]
+    try:
+        digest = hashlib.sha256(_cse_pickle.dumps(artifact, protocol=5)).hexdigest()
+    except (_cse_pickle.PicklingError, TypeError, AttributeError, RecursionError):
+        return None
+    if len(_IR_ARTIFACT_DIGEST_MEMO_8616) > 16:
+        _IR_ARTIFACT_DIGEST_MEMO_8616.clear()
+    _IR_ARTIFACT_DIGEST_MEMO_8616[identity] = (artifact, digest)
+    return digest
+
+
 @cython.ccall
 def _reusable_projection_8616(
     boundary: _CodegenBoundary8616,
@@ -621,7 +651,11 @@ def _reusable_projection_8616(
         existing_projection = None
     if not (
         isinstance(existing_projection, CallSemanticProjection8616)
-        and existing_projection.source_ir is source_ir
+        and (
+            existing_projection.source_ir is source_ir
+            or _ir_artifact_digest_8616(existing_projection.source_ir)
+            == _ir_artifact_digest_8616(source_ir)
+        )
         and existing_stage is FunctionSSAArtifactStage8616.SEMANTIC
     ):
         return False

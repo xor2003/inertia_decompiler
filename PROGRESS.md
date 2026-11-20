@@ -21618,3 +21618,22 @@ OWNER DECISION REQUIRED (surfaced, not taken):
   C) Both: a modest head-scaled budget + continued optimization.
 Until decided, the suite cannot pass: main alone exceeds the per-function
 budget on every observed run.
+
+## Round 87b (2026-11-20): content-identity gate landed; double-build persists — projection is BOUNDARY-scoped
+
+Landed `_ir_artifact_digest_8616` (pinned-identity pickle+sha256 memo, the
+same proven pattern) and made `_reusable_projection_8616` accept
+digest-equal source IR. 104/104 focused tests. Measurement: the second
+apply_x86_16_call_stack_effects STILL builds — the projection attribute
+lives on the CODEGEN boundary, and the pass loop runs on a rebuilt codegen
+(AttributeError → no existing projection; the digest gate never sees a
+candidate). The architectural fix is a PROJECT-level content-keyed
+projection store with context-equivalence admission — a focused round of
+its own (the current admission machinery proves "identical consuming
+context" via boundary state, which by construction changes across
+codegen rebuilds).
+
+Load note: this run timed out rc3 with bind=107.9s (vs 30.8s calm) — the
+host has been under external load for hours; NO wall measurement made now
+is valid for the <120s target. All further perf verification must wait
+for a calm window (load < ~3) or use in-process relative benchmarks.
