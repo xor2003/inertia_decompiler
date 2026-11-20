@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r93 (2026-11-20)
+
+- Calm-window measure (commit 4412612ff): main rc5 wall 366s; CORE
+  **59.2s** (r92 fixes visible, was 68-77); post-CORE window 82s; **NEW
+  dominant owner ~203s post-pass discard/retry** — whole-tail discard
+  (call_stack_input_missing ×21) → rejected retries +62s/+14s →
+  acceptance +54s, all cycles the SAME refusal; ~60s/cycle = call-
+  interface guards over 21 sites. Next: retry-convergence root + the
+  21-site verify walk.
+
 ## Compiler coverage — r92 (2026-11-20)
 
 - "angr CORE" unmasked (commit e6df808a1): the wrapper time is Inertia's
