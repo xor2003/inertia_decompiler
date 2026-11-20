@@ -21355,3 +21355,34 @@ What stands from this round: CMP16 7/7 heads validate (main rc5, first
 time), the label-terminal repair is live and committed, the atoms cost is
 fixed, both declared inputs are regenerable from scratch, and the remaining
 3/16 blocker is exactly main's 461s vs 120s/240s budgets (perf round).
+
+## Round 77 (2026-11-20): CMP16 main perf root QUANTIFIED — the validation loop, not recovery
+
+Phase split (clean solo run, rc5, 471s total, layer mtimes + log timestamps):
+recovery = 9s; structuring+validation = 441s; final text pipeline = 2s; emit/report = 12s.
+RECOVERY IS NOT THE COST. One postprocess validation round = ~22s
+(collect=7.5s + 3.6s, compare=14.8ms, tail_validation=11.1s — from the
+stage's own WARNING line); the loop runs many rounds per function.
+
+Nondeterminism found: an identical rerun (only INERTIA_DEBUG_TIMING=1 added)
+refused with call_interfaces: call_stack_input_missing × 21 (sites
+0x2130..0x2332 — including the || tail) at 07:10:21, discarded postprocess,
+burned more 22s rounds and timed out at 480s; the sibling run passed rc5.
+The per-site stack-input evidence (from the multi-entry declared callee
+specs) reached the validator in one run and not the other — a transport/
+ordering race, also a correctness smell (r63's probe exemption covers only
+probe CALLs).
+
+capstone cost named via stack sampling (cProfile is blind to compiled
+frames — all .so calls misattribute to the angr wrapper): reg_name calls
+come from repeated block VEX lifts (2774 lifts ≈ 25s profiled; instr_helper
+reads reg names per operand). Secondary lever only.
+
+Host variance: consecutive SOLO runs of the same command: 471s (pass) vs
+>480s (timeout) — the boundary sits ON the budget; any regression or load
+flips it. Concurrent background runs poison each other (~2×, known lesson).
+
+NEXT (in order): (1) root the call_stack_input_missing nondeterminism
+(why the 21 sites' callee-entry evidence misses the validator some runs);
+(2) cut the 22s validation round (collect+tail_validation) or the round
+count; (3) only then re-baseline main toward the 120s budget.
