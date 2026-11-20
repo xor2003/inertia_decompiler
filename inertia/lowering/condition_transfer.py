@@ -42,11 +42,21 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any
 
+from angr.errors import AngrError, SimEngineError
+from pyvex.errors import PyVEXError
+
 from inertia.alias.condition_register_bindings import bind_condition_register_sources_8616
 from inertia.alias.condition_register_carriers import normalize_condition_register_carriers_8616
 from inertia.alias.condition_register_liveness import (
     ConditionRegisterTopology8616,
     normalize_condition_register_liveness_8616,
+)
+from inertia.frontend.x86_16.declared_function_entry import (
+    authenticated_function_block_addrs_8616,
+)
+from inertia.frontend.x86_16.frontend_block_inventory import (
+    DecodedBlockStatus8616,
+    collect_decoded_block_evidence_8616,
 )
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.ir.condition_cache_relift import (
@@ -99,6 +109,7 @@ class _ConditionFunctionOwnership8616:
     conditional_owners: object
     register_topology: ConditionRegisterTopology8616
     relift_blocks: object
+    extra_block_addrs: object = frozenset()
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -110,6 +121,7 @@ class _ConditionOwnershipStats8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
+    merged_duplicate_count: cython.longlong = 0
 
 
 @cython.ccall
@@ -181,8 +193,66 @@ def _direct_counter_condition_op_8616(mnemonic: object) -> object:
     return None
 
 
-def _current_function_condition_ownership_8616(func: object) -> _ConditionFunctionOwnership8616:
-    """Decode exact current-function block terminators for condition ownership."""
+@cython.ccall
+def _authenticated_membership_extra_blocks_8616(
+    project: object, func: object, block_addrs: object,
+) -> tuple[object, ...]:
+    """Decode authenticated-membership blocks absent from ``func.blocks``.
+
+    The angr Function object can omit tail blocks that the declared-extent
+    census proved reachable. Ownership still requires a decoded terminator,
+    so each missing block is lifted through the shared decode evidence
+    helper; a decode refusal contributes no extra block rather than a guess.
+    """
+    block_addr: object
+    func_blocks = tuple(_dynamic_boundary_attr_8616(func, "blocks", ()) or ())
+    owned: set[object] = set()
+    for block in iter(func_blocks):
+        owned.add(_dynamic_boundary_attr_8616(block, "addr", None))
+    extra: list[object] = []
+    for block_addr in iter(block_addrs):
+        if not isinstance(block_addr, int) or block_addr in owned:
+            continue
+        try:
+            evidence = collect_decoded_block_evidence_8616(
+                project, int(block_addr), opt_level=0,
+            )
+        except (AngrError, SimEngineError, PyVEXError):
+            continue
+        block = evidence.block if evidence.status is DecodedBlockStatus8616.DECODED else None
+        if block is not None:
+            extra.append(block)
+    return tuple(extra)
+
+
+@cython.ccall
+def _merge_extra_ownership_blocks_8616(
+    blocks: tuple[object, ...], extra_blocks: object,
+) -> tuple[object, ...]:
+    """Append membership blocks absent from the function's own block list."""
+    if not extra_blocks:
+        return blocks
+    known_addrs: set[object] = set()
+    for block in iter(blocks):
+        known_addrs.add(_dynamic_boundary_attr_8616(block, "addr", None))
+    merged_blocks: list[object] = list(blocks)
+    for extra_block in iter(extra_blocks):
+        if _dynamic_boundary_attr_8616(extra_block, "addr", None) not in known_addrs:
+            merged_blocks.append(extra_block)
+    return tuple(merged_blocks)
+
+
+def _current_function_condition_ownership_8616(
+    func: object, extra_blocks: object = (),
+) -> _ConditionFunctionOwnership8616:
+    """Decode exact current-function block terminators for condition ownership.
+
+    ``extra_blocks`` carries already-decoded blocks that belong to the
+    authenticated function membership but are absent from ``func.blocks``
+    (e.g. tail blocks proven only by the declared-extent census). They are
+    decoded through the same owner extraction, never reclassified by
+    position or name.
+    """
     existing: object
     owner: object
     block: object
@@ -190,6 +260,7 @@ def _current_function_condition_ownership_8616(func: object) -> _ConditionFuncti
         blocks = tuple(_dynamic_boundary_attr_8616(func, "blocks", ()) or ())
     except (AttributeError, TypeError):
         blocks = ()
+    blocks = _merge_extra_ownership_blocks_8616(blocks, extra_blocks)
 
     decoded_block_addrs: set[cython.longlong] = set()
     owners: dict[cython.longlong, _ConditionBlockOwner8616] = {}
@@ -225,6 +296,9 @@ def _current_function_condition_ownership_8616(func: object) -> _ConditionFuncti
     if not isinstance(func, ExactFunctionRangeBoundary8616):
         predecessors_by_block.update(_graph_predecessors_by_block_8616(graph))
 
+    extra_addrs = frozenset(
+        _dynamic_boundary_attr_8616(b, "addr", None) for b in iter(extra_blocks)
+    )
     return _ConditionFunctionOwnership8616(
         decoded_block_addrs=frozenset(decoded_block_addrs),
         conditional_owners=owners,
@@ -233,6 +307,7 @@ def _current_function_condition_ownership_8616(func: object) -> _ConditionFuncti
             frozenset(condition_only_blocks),
         ),
         relift_blocks=tuple(relift_blocks_by_addr[address] for address in builtins.iter(sorted(relift_blocks_by_addr))),
+        extra_block_addrs=extra_addrs,
     )
 
 
@@ -393,6 +468,53 @@ def _condition_matches_current_owner_8616(
     return owner.fallthrough_target is None or operator.eq(cond.fallthrough_target, owner.fallthrough_target)
 
 
+def _merge_extra_owner_fact_duplicates_8616(
+    retained: object, ownership: _ConditionFunctionOwnership8616,
+) -> tuple[list[ConditionIR], cython.longlong]:
+    """Merge authenticated-extra-owner facts into their canonical owner fact.
+
+    An authenticated extra block (membership census absent from
+    ``func.blocks``) may decode an extent whose terminator instruction is
+    already owned by a canonical block. Facts identical in every ConditionIR
+    field except ``block_addr`` describe the same physical branch; exactly
+    one must survive or validation sees a conflicting-facts pair plus a
+    phantom required key. Structural equality is authoritative — computed by
+    ``dataclasses.replace(block_addr=None)`` so every binding field
+    (``register_bindings``, ``relative_edge``, ``producer_semantics``,
+    operands) participates; no field is silently excluded and unhashable
+    operands never enter a dict key. Merge only when exactly one canonical
+    (non-extra) counterpart exists: zero -> keep all extras (real evidence,
+    never dropped for a missing surface); more than one -> ambiguous, keep
+    all so the conflict stays visible. Output preserves ``retained`` order.
+    """
+    extra_addrs = ownership.extra_block_addrs
+    if not extra_addrs:
+        return list(retained), 0
+    # Bucket by the hashable branch site only; equality confirms identity.
+    buckets: dict[tuple[object, object], list[ConditionIR]] = {}
+    for cond in retained:
+        buckets.setdefault((cond.src_insn, cond.producer_insn), []).append(cond)
+    mergeable_extra_ids: set[int] = set()
+    for bucket in buckets.values():
+        if len(bucket) == 1:
+            continue
+        canonical = [
+            cond for cond in bucket if cond.block_addr not in extra_addrs
+        ]
+        if len(canonical) != 1:
+            continue
+        canon_norm = dataclasses.replace(canonical[0], block_addr=None)
+        for cond in bucket:
+            if cond.block_addr in extra_addrs and operator.eq(
+                dataclasses.replace(cond, block_addr=None), canon_norm
+            ):
+                mergeable_extra_ids.add(id(cond))
+    if not mergeable_extra_ids:
+        return list(retained), 0
+    merged = [cond for cond in retained if id(cond) not in mergeable_extra_ids]
+    return merged, len(mergeable_extra_ids)
+
+
 def _filter_conditions_to_current_function_8616(
     conditions: object,
     ownership: _ConditionFunctionOwnership8616,
@@ -462,12 +584,16 @@ def _filter_conditions_to_current_function_8616(
         classified += 1
         retained.append(cond)
 
+    retained, merged_dupes = _merge_extra_owner_fact_duplicates_8616(
+        retained, ownership
+    )
     return retained, _ConditionOwnershipStats8616(
         raw_fact_count=len(conditions),
         normalized_fact_count=len(normalized),
         classified_fact_count=classified,
         materialized_count=len(retained),
         failure_count=failures,
+        merged_duplicate_count=merged_dupes,
     )
 
 
@@ -720,18 +846,44 @@ def _collect_typed_condition_artifacts_8616(
         if func is None:
             return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
 
-        block_addrs = sorted(tuple(_dynamic_boundary_attr_8616(func, "block_addrs_set", set()) or set()))
+        membership = frozenset(
+            authenticated_function_block_addrs_8616(project, func) or ()
+        )
+        authenticated_membership = bool(membership)
+        if not membership:
+            membership = frozenset(
+                _dynamic_boundary_attr_8616(func, "block_addrs_set", set()) or set()
+            )
+        block_addrs = sorted(membership)
         if not block_addrs:
             return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
-        ownership = _current_function_condition_ownership_8616(func)
+        # Extra-block admission requires the authenticated census: the
+        # block_addrs_set fallback is an unauthenticated func claim, so its
+        # extras neither join ownership nor enter the merge domain.
+        extra_blocks = (
+            _authenticated_membership_extra_blocks_8616(project, func, block_addrs)
+            if authenticated_membership
+            else ()
+        )
+        ownership = _current_function_condition_ownership_8616(
+            func,
+            extra_blocks,
+        )
 
         # Seed loader-less fixtures from the ambient lifter compatibility cache.
         module_cache, pending_sources, lifter_available = _seed_lifter_condition_caches_8616()
         condition_block_addrs = sorted(ownership.conditional_owners) or block_addrs
 
+        import os as _ct_os, time as _ct_time
+        _ct_probe = _ct_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+        _ct_t0 = _ct_time.perf_counter()
         relift_artifact, relift_stats = _resolve_condition_relift_artifact_8616(
             project, func_addr, ownership, condition_block_addrs
         )
+        if _ct_probe:
+            with open(_ct_probe, "a") as _ct_f:
+                _ct_f.write("[pass] CT resolve-artifact wall=%.2f relift_blocks=%d expected=%d elapsed=%.2f\n"
+                            % (_ct_time.perf_counter(), len(ownership.relift_blocks), len(condition_block_addrs), _ct_time.perf_counter() - _ct_t0))
         if relift_artifact is not None:
             module_cache = relift_artifact.condition_cache()
             pending_sources = relift_artifact.pending_source_cache()
@@ -753,9 +905,15 @@ def _collect_typed_condition_artifacts_8616(
             all_conditions.extend(pending_conditions)
             edge_evidence.extend(pending_edges)
 
+        if _ct_probe:
+            with open(_ct_probe, "a") as _ct_f:
+                _ct_f.write("[pass] CT post-cache wall=%.2f\n" % _ct_time.perf_counter())
         conditions, ownership_stats = _bind_and_filter_conditions_8616(
             func, all_conditions, ownership, relift_stats
         )
+        if _ct_probe:
+            with open(_ct_probe, "a") as _ct_f:
+                _ct_f.write("[pass] CT bind-filter wall=%.2f\n" % _ct_time.perf_counter())
         return conditions, edge_evidence, ownership_stats, relift_stats
 
     return _impl()

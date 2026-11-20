@@ -21511,3 +21511,30 @@ NEXT: the relift path (inertia/ir/condition_cache_relift.py +
 condition_transfer artifact resolution) — cache/incremental relift across
 codegen rebuilds; fast loop on cmp_i16 head (8s baseline); target main
 ≤120s; then suite + POINT control.
+
+## Round 83 (2026-11-20): relift EXONERATED (compiled lifter) — the 65s is per-operand reaching analysis
+
+1. COMPILED the 86_16 VEX lifter (lift_86_16.py — was interpreted; only ever
+   IMPORTED in production, the build script's python -m guard doesn't apply;
+   verified by grep). With the compiled lifter the relift artifact resolution
+   = 0.75s (79 relift blocks, 20 expected) — the "ConditionIR RELIFT" cost
+   is GONE.
+2. CT probes inside _collect_typed_condition_artifacts: resolve-artifact
+   0.75s, post-cache 0.11s, **bind-filter 67.0s** — the true owner is
+   _bind_and_filter_conditions_8616 → per-operand
+   recover_register_source_before_instruction_8616 (semantics/
+   callsite_register_provenance.py): per call it rebuilds the block
+   inventory walk AND computes _block_transfer_8616 for EVERY block with
+   the register-specific PREFIX before the sink — O(conditions × blocks ×
+   instructions). zero_extended_register_storage adds two more reaching
+   calls per operand (high/low views). Distinct (producer, register) pairs
+   dominate, so a per-call (addr, register) memo (landed, harmless,
+   frozen-result-safe) did NOT reduce it.
+3. The FIX is algorithmic in the provenance owner: per (block, register),
+   one incremental sweep over prefix positions instead of per-sink
+   re-analysis — a focused round with red/green provenance tests.
+   Battery: 25/26 binding/provenance tests (1 pre-existing native-lane
+   failure, fails identically without the memo).
+
+Head cmp_i16 stays rc5 at ~6s. Map now: CORE ~81 + prepare 28 + continue
+9.5 + BIND-FILTER 65.5 + rest <10 (rc5, 206s window).

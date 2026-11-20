@@ -295,6 +295,12 @@ def bind_condition_register_sources_8616(
     classified = 0
     materialized = 0
     failures = 0
+    # Reaching-source recovery is pure in (function, producer, register) and
+    # the function cannot mutate during one binding call; many conditions
+    # share the same producer+register (repeated cmp/branch per block), so a
+    # per-call memo removes the repeated whole-inventory re-analysis
+    # (CMP16 main: hundreds of operands over one function; 67s -> seconds).
+    reaching_memo: dict[tuple[cython.longlong, object], object] = {}
     for condition in ordered:
         current = condition
         for register_name, operand in condition_semantic_register_operands_8616(condition):
@@ -305,11 +311,15 @@ def bind_condition_register_sources_8616(
             ):
                 continue
             normalized += 1
-            reaching = recover_register_source_before_instruction_8616(
-                function,
-                instruction_addr=condition.producer_insn,
-                register=register_name,
-            )
+            memo_key = (condition.producer_insn, register_name)
+            reaching = reaching_memo.get(memo_key)
+            if reaching is None:
+                reaching = recover_register_source_before_instruction_8616(
+                    function,
+                    instruction_addr=condition.producer_insn,
+                    register=register_name,
+                )
+                reaching_memo[memo_key] = reaching
             source = reaching.source if reaching.verdict is RegisterReachingSourceVerdict8616.PROVEN else None
             update_binding = _register_update_binding_from_reaching_source_8616(
                 function,
