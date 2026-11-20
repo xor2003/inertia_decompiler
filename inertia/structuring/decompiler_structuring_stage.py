@@ -3009,6 +3009,9 @@ def _prepare_structuring_stack_semantics_8616(
             _vex_ir.apply_x86_16_vex_ir_artifact(project, codegen)
     with _timed_owner("indexed_address_ir"):
         _indexed_address_ir.apply_x86_16_indexed_address_evidence_8616(project, codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PS indexed-ir wall=%.2f\n" % time.perf_counter())
     if retained_entry is not None and not _native_prefix_input_bound_8616(
         project, codegen, retained_entry, original_function,
     ):
@@ -3017,8 +3020,14 @@ def _prepare_structuring_stack_semantics_8616(
         )
     with _timed_owner("call_stack_effects"):
         apply_x86_16_call_stack_effects_8616(project, codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PS call-stack-effects wall=%.2f\n" % time.perf_counter())
     with _timed_owner("numeric_stack_pointer_return_evidence"):
         apply_numeric_stack_pointer_return_inventory_8616(codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PS sp-return-inv wall=%.2f\n" % time.perf_counter())
     if retained_entry is not None and not _fresh_native_projection_bound_8616(
         project, codegen, retained_entry, prior_projection, original_function,
     ):
@@ -3027,6 +3036,9 @@ def _prepare_structuring_stack_semantics_8616(
         )
     with _timed_owner("indexed_address_aliases"):
         _indexed_address_aliases.apply_x86_16_indexed_address_aliases_8616(project, codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write("[pass] PS indexed-alias wall=%.2f\n" % time.perf_counter())
     with _timed_owner("stack_memory_ssa_alias"):
         _stack_memory_ssa.apply_x86_16_stack_memory_ssa_alias_artifact(project, codegen)
     try:
