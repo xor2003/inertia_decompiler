@@ -21825,3 +21825,23 @@ NEXT: implement the short-circuit in the postprocess discard/retry owner
 (decompiler_postprocess_stage: after "Rejected isolated X after
 postprocess discard", if the refusal set is identical to the discard's,
 skip further isolated retries) → saves ~2×60s on main → re-measure wall.
+
+## Round 96 (2026-11-20): retry short-circuit LANDED (typed, deterministic) — first wiring does not fire for main's refusal family; wall 331s
+
+Landed in decompiler_postprocess_stage: at the postprocess discard the
+failing DELTA field names are recorded on the codegen
+(`_inertia_postprocess_discard_failure_fields_8616`); each isolated
+post-discard retry (flag cleanup, DCE/cleanup) now skips when EVERY
+recorded failing field is outside the family's influence set
+(`_salvage_family_cannot_fix_discard_8616`). Deterministic, typed, and
+conservative (unknown/empty fields → run the retry as before).
+
+Head rc5 green. Main rc5 wall 331s (was 366s r93) — but the skips did
+NOT fire (0 skipped, 2 rejections still ran): main's discard refusal
+lives in the SEMANTIC-GUARD category ("absolute final semantic guard
+failed: call_interfaces: call_stack_input_missing..."), not in the delta
+fields — so the recorded tuple is empty and the guard correctly
+conserves. NEXT: extend the record to the semantic-failure categories
+(the verdict's failing guard families) and map each retry family's
+influence over those categories; the skip then fires for main and saves
+the ~76s of provably-identical retries.

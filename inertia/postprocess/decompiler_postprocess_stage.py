@@ -19682,6 +19682,13 @@ def _salvage_dce_after_discard_8616(
         return False
     metadata_snapshot = _snapshot_codegen_inertia_metadata_8616(self.codegen)
     try:
+        if _salvage_family_cannot_fix_discard_8616(
+            self.codegen, ("dead_flag_assignments", "helper_calls", "stack_writes")
+        ):
+            log.warning(
+                "Skipped isolated cleanup after postprocess discard: discard failure fields cannot be fixed by this family"
+            )
+            return False
         before_fingerprint = fingerprint_x86_16_tail_validation_boundary(
             self.project,
             self.codegen,
@@ -20253,7 +20260,25 @@ def _salvage_callsite_stack_args_after_discard_8616(
         return False
 
 
-@cython.ccall
+def _salvage_family_cannot_fix_discard_8616(
+    codegen: StructuredAstValue,
+    influenced_fields: tuple[str, ...],
+) -> cython.bint:
+    """Return True when the discard refusal is outside this family's influence.
+
+    Each post-discard salvage retries one change family (flag prunes, dead
+    code, ...). A retry is provably futile when every field that failed the
+    discarded validation is outside the family's influence set: the retry
+    re-derives the identical refusal and is rejected. Skipping it preserves
+    the outcome deterministically (main CMP16: call_interfaces refusals vs
+    flag/DCE families, 2026-11-20).
+    """
+    failing = getattr(codegen, "_inertia_postprocess_discard_failure_fields_8616", None)
+    if not isinstance(failing, tuple) or not failing:
+        return False
+    return all(field not in influenced_fields for field in failing)
+
+
 def _salvage_flag_cleanup_after_discard_8616(
     self: StructuredAstValue,
     *,
@@ -20268,6 +20293,13 @@ def _salvage_flag_cleanup_after_discard_8616(
         return False
     metadata_snapshot = _snapshot_codegen_inertia_metadata_8616(self.codegen)
     try:
+        if _salvage_family_cannot_fix_discard_8616(
+            self.codegen, ("flags", "dead_flag_assignments", "helper_calls")
+        ):
+            log.warning(
+                "Skipped isolated flag cleanup after postprocess discard: discard failure fields cannot be fixed by this family"
+            )
+            return False
         before_fingerprint = fingerprint_x86_16_tail_validation_boundary(
             self.project,
             self.codegen,
@@ -20583,6 +20615,8 @@ def _discard_failed_postprocess_result_8616(
             getattr(self.codegen, "_inertia_postprocess_validation_failure_pass", None),
         )
         return
+    _delta_fields = tuple(sorted((validation.get("delta") or {}).keys()))
+    cast(Any, self.codegen)._inertia_postprocess_discard_failure_fields_8616 = _delta_fields
     log.warning(
         "Postprocess validation changed — discarding postprocessed C, emitting pre-postprocess C: %s "
         "(last_pass=%s failure_pass=%s)",
