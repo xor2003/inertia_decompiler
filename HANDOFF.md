@@ -2,6 +2,21 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r82 overturn (2026-11-20)
+
+- r81's "fragment placement 107s" OVERTURNED (probe bundled two functions;
+  2nd anchor lesson). The 58-65s = **transfer_typed_conditions_to_codegen
+  → condition RELIFT** (re-lifting all function blocks via pyvex per
+  ConditionIR collection; once per codegen; every regeneration re-relifts).
+  Fragment placement, ownership bind, condition cleanup: all instant.
+- Map (rc5, ~180-200s window): CORE 71-77 + prepare-stack 20-33 +
+  continue 8-14 + RELIFT 58-65 + rest <10. Commits cb6a9314b (+ earlier
+  734799266/23268229d/7bbcd963e probes all env-gated).
+- NEXT: incremental/cached relift across codegen rebuilds
+  (inertia/ir/condition_cache_relift.py + _resolve_condition_relift_
+  artifact); verify on cmp_i16 head (8s); target main ≤120s; then suite
+  word_comparisons + POINT control.
+
 ## Compiler coverage — r81 THE hotspot (2026-11-20)
 
 - **apply_instruction_fragment_placement_8616 = 106.8s first call / 3.6s
