@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r85 cache verdict (2026-11-20)
+
+- Incremental (block,register) cache CONFIRMED: bind-filter 65.5 → 30.8s
+  (calm-window run, CORE 68.5s comparable). Commit 360744463. Main map
+  ~150-160s; gap to 120s = angr CORE (~70s, upstream) + prepare-stack
+  (~25s, probe first).
+- Suite: 120s/function (already doubled once from 60). After the next
+  lever (prepare-stack or budget decision), run word_comparisons +
+  POINT control.
+
 ## Compiler coverage — r83 (2026-11-20)
 
 - Lifter COMPILED (lift_86_16.cpython-315…so installed; only imported in
