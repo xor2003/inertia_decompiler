@@ -28,17 +28,21 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
     CBreak,
     CConstant,
+    CContinue,
     CDoWhileLoop,
     CExpression,
     CExpressionStatement,
     CForLoop,
     CFunctionCall,
     CGoto,
+    CITE,
     CIfElse,
+    CLabel,
     CReturn,
     CStatement,
     CStatements,
     CTypeCast,
+    CUnaryOp,
     CVariable,
     CWhileLoop,
 )
@@ -46,6 +50,7 @@ from angr.sim_type import SimTypeLong, SimTypeShort
 from angr.sim_variable import SimRegisterVariable
 
 from inertia.frontend.x86_16.frontend_function_instructions import FunctionInstructionInventory8616
+from inertia.ir.condition_ir import ConditionIR
 from inertia.lowering.terminal_call_return_types import (
     CalleeResultContract8616 as TerminalCallResultContract8616,
 )
@@ -4991,3 +4996,804 @@ def materialize_empty_if_return_branches_8616(
         unsafe_effects=unsafe_effects,
     )
     return scan.run()
+
+
+class LabelTerminalReturnRefusal8616(Enum):
+    """Typed refusal reasons for label/goto terminal-return materialization."""
+
+    NONE = "none"
+    MISSING_ROOT = "missing_root"
+    NO_LABEL_ADDRESS = "no_label_address"
+    RETURN_PROOF_MISSING = "return_proof_missing"
+    LABEL_VALUES_DISAGREE = "label_values_disagree"
+    BRANCH_IDENTITY_UNPROVEN = "branch_identity_unproven"
+    BRANCH_EDGE_UNPROVEN = "branch_edge_unproven"
+    TAIL_STILL_REFERENCED = "tail_still_referenced"
+    TAIL_REACHABLE = "tail_reachable"
+    UNRESOLVED_LABEL_ADDRESS = "unresolved_label_address"
+
+
+@cython.dataclasses.dataclass
+class LabelTerminalReturnStats8616:
+    """Closed evidence counters for label/goto terminal-return materialization."""
+
+    raw_fact_count: cython.longlong = 0
+    normalized_fact_count: cython.longlong = 0
+    classified_fact_count: cython.longlong = 0
+    materialized_count: cython.longlong = 0
+    failure_count: cython.longlong = 0
+    label_return_count: cython.longlong = 0
+    goto_return_count: cython.longlong = 0
+    else_return_count: cython.longlong = 0
+    dead_tail_removal_count: cython.longlong = 0
+    dead_label_count: cython.longlong = 0
+    refusals: dict = field(default_factory=dict)
+
+    def refuse(self, reason: LabelTerminalReturnRefusal8616) -> None:
+        """Record one typed refusal in the closed evidence loop."""
+        self.failure_count += 1
+        self.refusals[reason.value] = int(self.refusals.get(reason.value, 0)) + 1
+
+
+@dataclasses.dataclass(frozen=True)
+class LabelTerminalReturnResult8616:
+    """Immutable outcome published on the codegen boundary after one pass."""
+
+    raw_fact_count: cython.longlong = 0
+    normalized_fact_count: cython.longlong = 0
+    classified_fact_count: cython.longlong = 0
+    materialized_count: cython.longlong = 0
+    failure_count: cython.longlong = 0
+    label_return_count: cython.longlong = 0
+    goto_return_count: cython.longlong = 0
+    else_return_count: cython.longlong = 0
+    dead_tail_removal_count: cython.longlong = 0
+    dead_label_count: cython.longlong = 0
+    refusals: tuple = ()
+
+    @property
+    def changed(self) -> cython.bint:
+        """Return whether any structured statement was materialized or removed."""
+        return bool(
+            self.materialized_count
+            + self.dead_tail_removal_count
+            + self.dead_label_count
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class LabelTerminalReturnCallbacks8616:
+    """Dynamic adapters for CFG/branch/label proof at angr codegen boundaries."""
+
+    typed_conditions: Callable[[], Iterable[ConditionIR]]
+    recover_return_expr: Callable[[object, object, int], object | None]
+    expressions_equivalent: Callable[[object, object], cython.bint]
+    iter_c_nodes_deep: Callable[[object], Iterable[object]]
+
+
+@cython.ccall
+def _label_terminal_condition_tags_walk_8616(node: object, seen: object) -> object:
+    """Walk one condition tree for the exact (jcc_addr, block_addr) tag pair."""
+    if node is None:
+        return None
+    marker = id(node)
+    if marker in seen:
+        return None
+    seen.add(marker)
+    tags = getattr(node, "tags", None)
+    if isinstance(tags, dict):
+        ins_addr = tags.get("ins_addr")
+        block_addr = tags.get("vex_block_addr")
+        if isinstance(ins_addr, int) and isinstance(block_addr, int):
+            return (int(ins_addr), int(block_addr))
+    for attr in ("lhs", "rhs", "expr", "operand", "condition", "cond"):
+        found = _label_terminal_condition_tags_walk_8616(
+            getattr(node, attr, None), seen,
+        )
+        if found is not None:
+            return found
+    return None
+
+
+@cython.ccall
+def _label_terminal_condition_tags_8616(condition: object) -> object:
+    """Extract the exact (jcc_addr, block_addr) tag pair from one condition."""
+    return _label_terminal_condition_tags_walk_8616(
+        condition, set()
+    )
+
+
+@cython.ccall
+def _label_terminal_peel_once_8616(node: object) -> tuple[object, cython.bint, cython.bint]:
+    """Peel one polarity-transparent wrapper off a structured condition.
+
+    Returns ``(next_node, flip, advanced)`` where ``flip`` toggles the
+    accumulated inversion flag and ``advanced`` reports whether a wrapper
+    was actually removed.  Unrecognized nodes return ``advanced=False`` so
+    the caller stops instead of guessing.
+    """
+    if isinstance(node, CTypeCast):
+        return node.expr, False, True
+    if isinstance(node, CUnaryOp) and node.op == "Not":
+        return node.operand, True, True
+    if isinstance(node, CITE):
+        true_value = node.iftrue.value if isinstance(node.iftrue, CConstant) else None
+        false_value = node.iffalse.value if isinstance(node.iffalse, CConstant) else None
+        if (true_value, false_value) == (0, 1):
+            return node.cond, True, True
+        if (true_value, false_value) == (1, 0):
+            return node.cond, False, True
+    return node, False, False
+
+
+@cython.ccall
+def _label_terminal_leaf_orientation_8616(node: object) -> bool | None:
+    """Return base true-on-equal polarity of a peeled condition leaf."""
+    if isinstance(node, CBinaryOp):
+        if node.op == "CmpEQ":
+            return True
+        if node.op == "CmpNE":
+            return False
+        return None
+    if isinstance(node, CFunctionCall):
+        # A bare call test is a nonzero (inequality) check.
+        return False
+    return None
+
+
+@cython.ccall
+def _label_terminal_equal_orientation_8616(expression: object) -> bool | None:
+    """Return whether the structured true arm corresponds to an equality edge.
+
+    ``True`` means the structured condition is true exactly when the compared
+    values are equal (a ``je``/``jz`` machine edge), ``False`` means true on
+    inequality (``jne``/``jnz``), and ``None`` means the shape is not
+    orientable and must be refused instead of guessed.
+    """
+    node = expression
+    inverted = False
+    while True:
+        node, flip, advanced = _label_terminal_peel_once_8616(node)
+        if not advanced:
+            break
+        inverted = inverted != flip
+    base = _label_terminal_leaf_orientation_8616(node)
+    if base is None:
+        return None
+    return base != inverted
+
+
+@cython.ccall
+def _label_terminal_ir_equality_sense_8616(op: object) -> bool | None:
+    """Return whether a typed condition's true edge means equality, or refuse.
+
+    Only equality-sense operators participate in this pass's polarity proof;
+    asymmetric comparisons (``slt``/``ult``/...) stay unproven here.
+    """
+    if op in ("eq", "zero"):
+        return True
+    if op in ("ne", "nonzero"):
+        return False
+    return None
+
+
+@cython.ccall
+def _label_terminal_condition_fact_8616(
+    condition: object,
+    typed_conditions: Iterable[ConditionIR],
+) -> ConditionIR | None:
+    """Return the unique typed ConditionIR this structured condition names.
+
+    ``typed_conditions`` is the codegen boundary's census payload; each
+    element is narrowed to the owned ``ConditionIR`` contract before field
+    access — non-``ConditionIR`` members cannot carry typed identity and
+    are excluded rather than read dynamically.
+
+    Exact ``(src_insn, block_addr)`` tag identity wins; a tag naming the
+    comparison producer matches a unique ``producer_insn`` instead, mirroring
+    ``_semantic_arm_stamp_fact_8616``.  Absent, stale, or ambiguous identity
+    refuses — including multiple ``src_insn`` facts: a unique producer
+    candidate must not evade that ambiguity.  When the structured tag also
+    carries the provenance ``condition_producer_insn``, a conflicting
+    producer on the matched fact rejects the pair.
+    """
+    key = _label_terminal_condition_tags_8616(condition)
+    if not isinstance(key, tuple) or len(key) != 2:
+        return None
+    ins_addr, block_addr = key
+    conditions = tuple(
+        [fact for fact in builtins.iter(typed_conditions or ())
+         if isinstance(fact, ConditionIR)]
+    )
+    fact: ConditionIR | None = None
+    exact = [
+        item
+        for item in conditions
+        if isinstance(item.src_insn, int)
+        and int(item.src_insn) == int(ins_addr)
+        and isinstance(item.block_addr, int)
+        and int(item.block_addr) == int(block_addr)
+    ]
+    if len(exact) == 1:
+        fact = exact[0]
+    elif len(exact) > 1:
+        return None
+    else:
+        # The tag's block namespace may differ from the census block_addr;
+        # a unique instruction-address match is still exact typed identity.
+        by_insn = [
+            item
+            for item in conditions
+            if isinstance(item.src_insn, int)
+            and int(item.src_insn) == int(ins_addr)
+        ]
+        if len(by_insn) == 1:
+            fact = by_insn[0]
+        elif len(by_insn) > 1:
+            return None
+        else:
+            produced = [
+                item
+                for item in conditions
+                if isinstance(item.producer_insn, int)
+                and int(item.producer_insn) == int(ins_addr)
+            ]
+            if len(produced) != 1:
+                return None
+            fact = produced[0]
+    tagged_producer = _label_terminal_tagged_producer_8616(condition)
+    if (
+        isinstance(tagged_producer, int)
+        and isinstance(fact.producer_insn, int)
+        and int(fact.producer_insn) != int(tagged_producer)
+    ):
+        return None
+    return fact
+
+
+@cython.ccall
+def _label_terminal_tagged_producer_walk_8616(node: object, seen: object) -> object:
+    """Walk one condition tree for the ``condition_producer_insn`` tag."""
+    if node is None:
+        return None
+    marker = id(node)
+    if marker in seen:
+        return None
+    seen.add(marker)
+    tags = getattr(node, "tags", None)
+    if isinstance(tags, dict):
+        producer = tags.get("condition_producer_insn")
+        if isinstance(producer, int):
+            return int(producer)
+    for attr in ("lhs", "rhs", "expr", "operand", "condition", "cond"):
+        found = _label_terminal_tagged_producer_walk_8616(
+            getattr(node, attr, None), seen,
+        )
+        if found is not None:
+            return found
+    return None
+
+
+@cython.ccall
+def _label_terminal_tagged_producer_8616(condition: object) -> object:
+    """Return the ``condition_producer_insn`` provenance tag when present."""
+    return _label_terminal_tagged_producer_walk_8616(condition, set())
+
+
+@cython.ccall
+def _label_terminal_arm_edge_target_8616(
+    condition: object,
+    arm_is_true: cython.bint,
+    callbacks: LabelTerminalReturnCallbacks8616,
+) -> int | None:
+    """Return the machine CFG edge a structured arm represents or refuse.
+
+    Branch identity and machine edge sense come from the authoritative typed
+    ``ConditionIR`` census (``taken_target``/``fallthrough_target``), matched
+    by exact instruction/block provenance tags — never from raw decode or
+    expression shape alone.  Structured polarity is proved from the
+    expression tree and must reconcile with the typed fact's equality sense.
+    """
+    conditions = callbacks.typed_conditions()
+    fact = _label_terminal_condition_fact_8616(condition, conditions)
+    if fact is None:
+        logging.getLogger(__name__).debug(
+            "[label-terminal-return] edge refused key=%r census=%d",
+            _label_terminal_condition_tags_8616(condition),
+            len(tuple(conditions or ())),
+        )
+        if os.environ.get("INERTIA_DEBUG_LABEL_TERMINAL_RETURNS") == "1":
+            keys = sorted(
+                [
+                    (
+                        int(item.src_insn),
+                        item.block_addr if isinstance(item.block_addr, int) else -1,
+                    )
+                    for item in builtins.iter(conditions or ())
+                    if isinstance(item, ConditionIR)
+                    and isinstance(item.src_insn, int)
+                ]
+            )[:40]
+            logging.getLogger(__name__).warning(
+                "[label-terminal-return] edge refused key=%r census=%d keys=%r",
+                _label_terminal_condition_tags_8616(condition),
+                len(conditions or ()),
+                keys,
+            )
+        return None
+    taken = fact.taken_target
+    fallthrough = fact.fallthrough_target
+    if not isinstance(taken, int) or not isinstance(fallthrough, int):
+        return None
+    ir_equal = _label_terminal_ir_equality_sense_8616(fact.op)
+    if ir_equal is None:
+        return None
+    structured_equal = _label_terminal_equal_orientation_8616(condition)
+    if structured_equal is None:
+        return None
+    same_sense = bool(operator.eq(structured_equal, ir_equal))
+    arm_is_taken = same_sense if arm_is_true else not same_sense
+    return int(taken) if arm_is_taken else int(fallthrough)
+
+
+@cython.ccall
+def _label_terminal_stmt_always_terminal_8616(statement: object) -> cython.bint:
+    """Return whether control can never reach the statement following this one."""
+    if isinstance(statement, (CReturn, CGoto, CBreak, CContinue)):
+        return True
+    if isinstance(statement, CStatements):
+        nested = tuple(statement.statements or ())
+        return bool(nested) and bool(
+            _label_terminal_stmt_always_terminal_8616(nested[-1])
+        )
+    if isinstance(statement, CIfElse):
+        pairs = tuple(statement.condition_and_nodes or ())
+        else_node = statement.else_node
+        if not pairs or else_node is None:
+            return False
+        return all(
+            [_label_terminal_stmt_always_terminal_8616(body) for _cond, body in iter(pairs)]
+        ) and bool(_label_terminal_stmt_always_terminal_8616(else_node))
+    return False
+
+
+@cython.dataclasses.dataclass
+class _LabelTerminalReturnScan8616:
+    """Stateful pass materializing label/goto terminal returns in one C AST."""
+
+    project: object
+    codegen: object
+    callbacks: LabelTerminalReturnCallbacks8616
+    stats: LabelTerminalReturnStats8616 = field(
+        default_factory=LabelTerminalReturnStats8616
+    )
+    _seen_ifs: set = field(default_factory=set)
+    _label_addrs: dict = field(default_factory=dict)
+
+    def _label_addr(self, label: CLabel) -> int | None:
+        """Resolve one CLabel's machine address from tags or the codegen map."""
+        return self._label_addrs.get(id(label))
+
+    def _index_label_addrs(self, root: object) -> None:
+        """Index CLabel nodes to their exact addresses via tags and label map."""
+        cfunc = getattr(self.codegen, "cfunc", None)
+        mapping = getattr(cfunc, "map_addr_to_label", None) if cfunc is not None else None
+        if isinstance(mapping, dict):
+            for key, label in iter(mapping.items()):
+                if not isinstance(key, tuple) or not key:
+                    continue
+                addr = key[0]
+                if not isinstance(addr, int):
+                    continue
+                self._label_addrs.setdefault(id(label), int(addr))
+        for node in self.callbacks.iter_c_nodes_deep(root):
+            if not isinstance(node, CLabel):
+                continue
+            tags = getattr(node, "tags", None)
+            if isinstance(tags, dict) and isinstance(tags.get("ins_addr"), int):
+                self._label_addrs[id(node)] = int(tags["ins_addr"])
+
+    def _recover(self, target_addr: object) -> object:
+        """Recover one proven return expression for one exact CFG address."""
+        if not isinstance(target_addr, int):
+            return None
+        expr = self.callbacks.recover_return_expr(
+            self.project, self.codegen, int(target_addr)
+        )
+        return expr if isinstance(expr, CExpression) else None
+
+    def _return_stmt(self, expr: object) -> CReturn:
+        """Build one typed return statement on the dynamic codegen boundary."""
+        return CReturn(expr, codegen=self.codegen)
+
+    def _analyze_label_tail(
+        self, container: CStatements
+    ) -> tuple[int, cython.bint, object] | None:
+        """Locate a trailing run of CLabels and any bare CReturn behind it.
+
+        Returns ``(run_end, bare_return, labels)`` or ``None`` when the
+        container does not end with a label run. ``run_end`` indexes either
+        the bare ``CReturn`` to replace or the append position.
+        """
+        statements = getattr(container, "statements", None)
+        if not isinstance(statements, list) or not statements:
+            return None
+        index = len(statements)
+        bare_return = False
+        tail = statements[index - 1]
+        if isinstance(tail, CReturn) and not isinstance(tail.retval, CExpression):
+            bare_return = True
+            index -= 1
+        run_end = index
+        while index > 0 and isinstance(statements[index - 1], CLabel):
+            index -= 1
+        labels = statements[index:run_end]
+        if not labels:
+            return None
+        return run_end, bare_return, labels
+
+    def _prove_label_exprs(
+        self, labels: object
+    ) -> tuple[object, LabelTerminalReturnRefusal8616]:
+        """Return ``(exprs, refusal)`` — proven return exprs per label or refusal.
+
+        Every label in the run must independently prove a return expression
+        and all proven expressions must be equivalent; otherwise the run is
+        refused with the most specific reason.
+        """
+        exprs = []
+        for label in labels:
+            addr = self._label_addr(label)
+            if addr is None:
+                return None, LabelTerminalReturnRefusal8616.NO_LABEL_ADDRESS
+            expr = self._recover(addr)
+            if expr is None:
+                return None, LabelTerminalReturnRefusal8616.RETURN_PROOF_MISSING
+            exprs.append(expr)
+        if len(exprs) > 1:
+            first = exprs[0]
+            if not all(
+                self.callbacks.expressions_equivalent(first, other)
+                for other in exprs[1:]
+            ):
+                return None, LabelTerminalReturnRefusal8616.LABEL_VALUES_DISAGREE
+        return exprs, LabelTerminalReturnRefusal8616.NONE
+
+    def _materialize_label_tail(self, container: CStatements) -> None:
+        """Append one proven CReturn behind a trailing run of CLabels.
+
+        Every trailing label must independently prove the same return
+        expression; disagreement or missing proof refuses the whole run.
+        """
+        scan = self._analyze_label_tail(container)
+        if scan is None:
+            return
+        run_end, bare_return, labels = scan
+        statements = getattr(container, "statements", None)
+        self.stats.raw_fact_count += 1
+        exprs, refused = self._prove_label_exprs(labels)
+        if refused is not LabelTerminalReturnRefusal8616.NONE:
+            self.stats.refuse(refused)
+            return
+        self.stats.normalized_fact_count += 1
+        self.stats.classified_fact_count += 1
+        self.stats.materialized_count += 1
+        self.stats.label_return_count += len(labels)
+        expr = exprs[0]
+        if bare_return:
+            statements[run_end] = self._return_stmt(expr)
+        else:
+            statements.insert(run_end, self._return_stmt(expr))
+
+    def _splice_goto_return(
+        self,
+        goto: CGoto,
+        container: object,
+        index: cython.longlong,
+        parent_if: object,
+        arm_is_true: object,
+        expr: object,
+    ) -> cython.bint:
+        """Splice the proven CReturn where the CGoto stood."""
+        replacement = self._return_stmt(expr)
+        if isinstance(container, CStatements):
+            container.statements[index] = replacement
+            return True
+        if parent_if is None or arm_is_true is None:
+            return False
+        if arm_is_true:
+            pairs = tuple(parent_if.condition_and_nodes or ())
+            if len(pairs) == 1 and pairs[0][1] is goto:
+                _set_if_true_body_compat_8616(
+                    parent_if,
+                    pairs[0][0],
+                    CStatements(statements=[replacement], codegen=self.codegen),
+                )
+                return True
+            return False
+        if parent_if.else_node is goto:
+            parent_if.else_node = replacement
+            return True
+        return False
+
+    def _materialize_goto(
+        self,
+        goto: CGoto,
+        container: object,
+        index: cython.longlong,
+        parent_if: object,
+        arm_is_true: object,
+    ) -> None:
+        """Replace one CGoto by a proven CReturn when evidence allows.
+
+        Primary proof is the goto target's own terminal-return region. When the
+        target region is ambiguous (a shared epilogue), a sole-statement arm
+        can still resolve its exact machine edge through the enclosing JCC.
+        """
+        self.stats.raw_fact_count += 1
+        expr = self._recover(getattr(goto, "target", None))
+        if expr is None:
+            sole_arm = container is goto or (
+                isinstance(container, CStatements)
+                and len(tuple(container.statements or ())) == 1
+            )
+            if parent_if is None or arm_is_true is None or not sole_arm:
+                self.stats.refuse(LabelTerminalReturnRefusal8616.RETURN_PROOF_MISSING)
+                return
+            pairs = tuple(getattr(parent_if, "condition_and_nodes", ()) or ())
+            if len(pairs) != 1:
+                self.stats.refuse(
+                    LabelTerminalReturnRefusal8616.BRANCH_IDENTITY_UNPROVEN
+                )
+                return
+            edge_target = _label_terminal_arm_edge_target_8616(
+                pairs[0][0], bool(arm_is_true), self.callbacks
+            )
+            expr = self._recover(edge_target) if edge_target is not None else None
+            if expr is None:
+                self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_EDGE_UNPROVEN)
+                return
+        if not self._splice_goto_return(
+            goto, container, index, parent_if, arm_is_true, expr
+        ):
+            self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_IDENTITY_UNPROVEN)
+            return
+        self.stats.normalized_fact_count += 1
+        self.stats.classified_fact_count += 1
+        self.stats.materialized_count += 1
+        self.stats.goto_return_count += 1
+
+    def _materialize_else(self, node: CIfElse) -> None:
+        """Synthesize ``else: return expr`` when the unrepresented edge proves it.
+
+        A CIfElse without an else arm means the other machine edge flows past
+        the branch. When that edge is a proven terminal-return path the else is
+        an explicit return, not a fallthrough.
+        """
+        else_node = node.else_node
+        if else_node is not None:
+            if isinstance(else_node, CStatements) and not tuple(
+                else_node.statements or ()
+            ):
+                else_node = None
+            else:
+                return
+        pairs = tuple(node.condition_and_nodes or ())
+        if len(pairs) != 1:
+            return
+        self.stats.raw_fact_count += 1
+        edge_target = _label_terminal_arm_edge_target_8616(
+            pairs[0][0], False, self.callbacks
+        )
+        if edge_target is None:
+            self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_IDENTITY_UNPROVEN)
+            return
+        expr = self._recover(edge_target)
+        if expr is None:
+            self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_EDGE_UNPROVEN)
+            return
+        self.stats.normalized_fact_count += 1
+        self.stats.classified_fact_count += 1
+        self.stats.materialized_count += 1
+        self.stats.else_return_count += 1
+        node.else_node = CStatements(
+            statements=[self._return_stmt(expr)], codegen=self.codegen
+        )
+
+    def _process_body(self, body: object, parent_if: object, arm_is_true: object) -> None:
+        """Walk one structured arm body with its branch-edge context."""
+        if isinstance(body, CIfElse):
+            self._process_ifelse(body)
+            return
+        if isinstance(body, CGoto):
+            self._materialize_goto(body, body, -1, parent_if, arm_is_true)
+            return
+        if isinstance(body, CStatements):
+            self._walk_container(body, parent_if, arm_is_true)
+            return
+        for child in self.callbacks.iter_c_nodes_deep(body):
+            if isinstance(child, CIfElse) and id(child) not in self._seen_ifs:
+                self._process_ifelse(child)
+
+    def _process_ifelse(self, node: CIfElse) -> None:
+        """Process one CIfElse's arms and its missing-else edge exactly once."""
+        if id(node) in self._seen_ifs:
+            return
+        self._seen_ifs.add(id(node))
+        pairs = tuple(node.condition_and_nodes or ())
+        for _cond, body in iter(pairs):
+            self._process_body(body, node, True)
+        else_node = node.else_node
+        if else_node is not None:
+            self._process_body(else_node, node, False)
+        self._materialize_else(node)
+
+    def _walk_container(self, container: CStatements, parent_if: object, arm_is_true: object) -> None:
+        """Walk one statement container; materialize tail labels and gotos."""
+        self._materialize_label_tail(container)
+        for index, statement in enumerate(tuple(container.statements or ())):
+            if isinstance(statement, CGoto):
+                self._materialize_goto(
+                    statement, container, index, parent_if, arm_is_true
+                )
+            elif isinstance(statement, CIfElse):
+                self._process_ifelse(statement)
+            elif isinstance(statement, CStatements):
+                self._walk_container(statement, None, None)
+            else:
+                for child in self.callbacks.iter_c_nodes_deep(statement):
+                    if isinstance(child, CIfElse) and id(child) not in self._seen_ifs:
+                        self._process_ifelse(child)
+
+    def _goto_targets(self, root: object) -> frozenset:
+        """Collect every remaining CGoto's integer target address."""
+        targets: set[cython.longlong] = set()
+        for node in self.callbacks.iter_c_nodes_deep(root):
+            if isinstance(node, CGoto) and isinstance(node.target, int):
+                targets.add(int(node.target))
+        return frozenset(targets)
+
+    def _sweep_unreferenced_labels(
+        self, root: object, referenced: frozenset
+    ) -> None:
+        """Drop CLabel markers no remaining CGoto can target.
+
+        A label marker is inert syntax: only a CGoto carrying its exact
+        machine address can reach it, and fallthrough flow does not depend
+        on the marker. Labels whose address cannot be resolved are refused
+        and kept rather than guessed.
+        """
+        for container in self.callbacks.iter_c_nodes_deep(root):
+            if not isinstance(container, CStatements):
+                continue
+            statements = getattr(container, "statements", None)
+            if not isinstance(statements, list) or not statements:
+                continue
+            kept = []
+            removed = 0
+            for statement in statements:
+                if not isinstance(statement, CLabel):
+                    kept.append(statement)
+                    continue
+                addr = self._label_addr(statement)
+                if addr is None:
+                    self.stats.refuse(
+                        LabelTerminalReturnRefusal8616.UNRESOLVED_LABEL_ADDRESS
+                    )
+                    kept.append(statement)
+                    continue
+                if int(addr) in referenced:
+                    kept.append(statement)
+                    continue
+                removed += 1
+            if removed:
+                del statements[:]
+                statements.extend(kept)
+                self.stats.dead_label_count += removed
+
+    def _sweep_dead_tails(self, root: object, referenced: frozenset) -> None:
+        """Remove unreachable trailing label runs and bare returns.
+
+        A tail of ``CLabel*`` plus an optional bare ``return;`` is dead only
+        when no remaining CGoto targets any of its labels and the preceding
+        statement terminates every path. Anything else refuses and stays.
+        """
+        for container in self.callbacks.iter_c_nodes_deep(root):
+            if not isinstance(container, CStatements):
+                continue
+            statements = getattr(container, "statements", None)
+            if not isinstance(statements, list) or not statements:
+                continue
+            index = len(statements)
+            has_bare = isinstance(statements[index - 1], CReturn) and not isinstance(
+                statements[index - 1].retval, CExpression
+            )
+            if has_bare:
+                index -= 1
+            run_end = index
+            while index > 0 and isinstance(statements[index - 1], CLabel):
+                index -= 1
+            labels = statements[index:run_end]
+            if not labels and not has_bare:
+                continue
+            self.stats.raw_fact_count += 1
+            if index == 0 or not _label_terminal_stmt_always_terminal_8616(
+                statements[index - 1]
+            ):
+                self.stats.refuse(LabelTerminalReturnRefusal8616.TAIL_REACHABLE)
+                continue
+            label_addrs = frozenset(
+                addr
+                for addr in iter(self._label_addr(label) for label in iter(labels))
+                if addr is not None
+            )
+            if label_addrs & referenced:
+                self.stats.refuse(
+                    LabelTerminalReturnRefusal8616.TAIL_STILL_REFERENCED
+                )
+                continue
+            del container.statements[index:len(statements)]
+            self.stats.dead_tail_removal_count += len(labels) + (1 if has_bare else 0)
+
+    def run(self, root: object) -> None:
+        """Execute the materialization sweep then the dead-label/tail sweeps."""
+        self._index_label_addrs(root)
+        if isinstance(root, CStatements):
+            self._walk_container(root, None, None)
+        else:
+            for node in self.callbacks.iter_c_nodes_deep(root):
+                if isinstance(node, CIfElse) and id(node) not in self._seen_ifs:
+                    self._process_ifelse(node)
+                elif isinstance(node, CStatements):
+                    self._walk_container(node, None, None)
+        referenced = self._goto_targets(root)
+        self._sweep_unreferenced_labels(root, referenced)
+        self._sweep_dead_tails(root, referenced)
+
+
+def materialize_label_terminal_return_chains_8616(
+    project: object,
+    codegen: object,
+    callbacks: LabelTerminalReturnCallbacks8616,
+) -> LabelTerminalReturnResult8616:
+    """Materialize per-path terminal returns lost behind labels and gotos.
+
+    When upstream analysis leaves a void return, terminal value blocks
+    (``mov ax, N; jmp epilogue``) are dead-store-eliminated and the structured
+    AST keeps only ``CLabel``/``CGoto`` markers. This pass re-proves each
+    label's, goto's, and missing-else edge's terminal return expression from
+    typed CFG block evidence and splices explicit ``CReturn`` statements.
+    Label markers no remaining ``CGoto`` can target are dropped, and
+    unreachable tails of unreferenced labels and bare returns are removed.
+    Any unproven or ambiguous candidate is refused unchanged.
+    """
+    cfunc = getattr(codegen, "cfunc", None)
+    root = getattr(cfunc, "statements", None) if cfunc is not None else None
+    scan = _LabelTerminalReturnScan8616(project, codegen, callbacks)
+    if root is not None:
+        scan.run(root)
+    else:
+        scan.stats.refuse(LabelTerminalReturnRefusal8616.MISSING_ROOT)
+    stats = scan.stats
+    result = LabelTerminalReturnResult8616(
+        raw_fact_count=stats.raw_fact_count,
+        normalized_fact_count=stats.normalized_fact_count,
+        classified_fact_count=stats.classified_fact_count,
+        materialized_count=stats.materialized_count,
+        failure_count=stats.failure_count,
+        label_return_count=stats.label_return_count,
+        goto_return_count=stats.goto_return_count,
+        else_return_count=stats.else_return_count,
+        dead_tail_removal_count=stats.dead_tail_removal_count,
+        dead_label_count=stats.dead_label_count,
+        refusals=tuple(
+            (name, int(count)) for name, count in iter(stats.refusals.items())
+        ),
+    )
+    codegen._inertia_label_terminal_return_result_8616 = result
+    logging.getLogger(__name__).debug("[label-terminal-return] result=%r", result)
+    if os.environ.get("INERTIA_DEBUG_LABEL_TERMINAL_RETURNS") == "1":
+        logging.getLogger(__name__).warning(
+            "[label-terminal-return] result=%r", result
+        )
+    return result

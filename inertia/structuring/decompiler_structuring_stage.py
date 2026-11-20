@@ -17,6 +17,7 @@ import typing
 import cython
 
 import contextlib
+import functools
 import logging
 import os
 import sys
@@ -283,9 +284,11 @@ from inertia.structuring.return_chain_integrity import (
     require_materialized_return_chain_integrity_8616,
 )
 from inertia.structuring.return_chains import (
+    LabelTerminalReturnCallbacks8616,
     TerminalCallResultReturnCallbacks8616,
     TerminalCallResultReturnStatus8616,
     collapse_surplus_identical_assignment_arms_8616,
+    materialize_label_terminal_return_chains_8616,
     materialize_terminal_call_result_return_8616,
 )
 from inertia.structuring.shared_call_occurrence_finalization import finalize_shared_call_occurrences_8616
@@ -1767,6 +1770,19 @@ def _materialize_structuring_wide_stack_return_predicate_8616(
 
 
 @cython.ccall
+def _label_terminal_typed_conditions_8616(
+    codegen: AngrCodegenSurface,
+) -> tuple[ConditionIR, ...]:
+    """Read the lazily attached ConditionIR census at the codegen boundary.
+
+    Dynamic angr codegen boundary: the census is attached lazily by
+    condition materialization and may be absent.
+    """
+    census = getattr(codegen, "_inertia_typed_conditions", None)
+    return tuple(census or ())
+
+
+@cython.ccall
 def _materialize_structuring_return_chains_8616(
     project: AngrProjectSurface,
     codegen: AngrCodegenSurface,
@@ -1807,6 +1823,19 @@ def _materialize_structuring_return_chains_8616(
         expressions_equivalent=_same_c_expression_8616,
     )
     changed = tagged_return_result.changed or changed
+    label_terminal_result = materialize_label_terminal_return_chains_8616(
+        project,
+        codegen,
+        LabelTerminalReturnCallbacks8616(
+            typed_conditions=functools.partial(
+                _label_terminal_typed_conditions_8616, codegen,
+            ),
+            recover_return_expr=recover_branch_target_return_expression_8616,
+            expressions_equivalent=_same_c_expression_8616,
+            iter_c_nodes_deep=_iter_c_nodes_deep_8616,
+        ),
+    )
+    changed = label_terminal_result.changed or changed
     changed = bool(_postprocess_stage._materialize_missing_terminal_ax_return_8616(project, codegen)) or changed
     codegen._inertia_missing_terminal_ax_return_structuring_pass_ran_8616 = True
     changed = bool(_postprocess_stage._materialize_empty_if_return_branches_8616(project, codegen)) or changed
@@ -2994,9 +3023,19 @@ def _prepare_structuring_stack_semantics_8616(
 
 @cython.ccall
 def _apply_structuring_stable_stack_semantics_8616(project: AngrProjectSurface, codegen: AngrCodegenSurface) -> cython.bint:
-    """Prepare and lower an independent stable-stack consumption."""
-    _prepare_structuring_stack_semantics_8616(project, codegen)
-    return _lower_prepared_structuring_stack_semantics_8616(project, codegen)
+    """Prepare and lower an independent stable-stack consumption.
+
+    The whole prepare+lower pair runs inside one callee-resolution session so
+    the second round reuses the first round's retained closures (each hit
+    still fully revalidates) instead of re-proving every shared callee.
+    """
+    from inertia.ir.entry_domain_call_preservation import (
+        entry_domain_call_resolution_scope_8616,
+    )
+
+    with entry_domain_call_resolution_scope_8616(project):
+        _prepare_structuring_stack_semantics_8616(project, codegen)
+        return _lower_prepared_structuring_stack_semantics_8616(project, codegen)
 
 
 @cython.ccall

@@ -21213,3 +21213,139 @@ a pre-existing compiled/mock crash in `_rewrite_round_apply_8616`
 pass interpreted — the documented mock-vs-compiled family). Production
 decompile paths unaffected (480s runs + POINT/SIMPLE controls green).
 Patch: .cache/cmp16-extent-census-20261116.patch.
+
+STARTUP SLICE (r76 worker): deferral of direct_request_fast_path eager deps
+implemented in 4 files (lazy imports for generated_c_artifacts + signature
+builder; PathFinder-based source resolution replacing import-for-__file__ in
+cache_source_manifest/function_ir_ssa_source_scope). --help: 3.5-5.4s -> ~0.85s,
+RSS 314MB -> 50MB, output byte-identical. Fingerprint lists/digests verified
+identical under pre-edit bytes; live digests differ (honest invalidation).
+tests/cli/test_cache_source_module_resolution.py 8/8 via explicit .py seeding
+(.so shadows stale until parent rebuild). Full evidence + limits:
+.cache/devin-r76/startup/{STATUS,HANDOFF}.md
+
+RETURNS SLICE (r76 worker, POST-REVIEW): materialize_label_terminal_return_chains_8616
+in inertia/structuring/return_chains.py + stage wiring. Arm-edge identity now
+consumes the authoritative typed ConditionIR census (unique src_insn/tag or
+producer match, stale-tag + producer-conflict rejection); raw jcc decode and
+the except-Exception path removed per review. Label-tail/goto/missing-else
+materialize CReturn only via recover_branch_target_return_expression_8616;
+unreferenced CLabel markers swept. Root cause proven: same-function censuses
+show block_addrs_set snapshots of 2 vs 79 blocks; the ConditionIR census
+covers src_insn 0x2137..0x22ff only — declared-extent tail blocks
+(0x231c/0x2332, documented in 8e5e44dd9) miss both jcc 0x233b and the
+condition census. OWNER EXPANSION requested (declared-extent census owner).
+repro8: materialized=18 (was 21 under unproven decode draft); residual
+goto LABEL_234c + 1 control-reaches-end is honest refusal — resolves when
+census covers tail blocks (0x232d tag also stale: names push ax not jcc).
+sub_2103 calls preserved; tail validation conditional; MS C lane needs
+/dev/kvm (absent). 137/137 focused tests; ruff net-new 0. Receipts
+repro1-8 = 4,4,3,4,4,4,4,4. Handoff: .cache/devin-r76/returns/HANDOFF.md
+
+STARTUP SLICE REV2 (r76): parent review fixed. Resolver now uses
+importlib.util.find_spec (meta_path honored) + explicit ImportError on
+sys.modules[name]=None halt marker; parent probe both equal=True.
+lazy->function-local imports (Cython 3.3.0 rejects lazy; lazy users are
+source-only by design). Private .so build of all 4 modules defers correctly;
+--help private-.so 0.55-0.62s vs shipped 3.5-5.4s, output identical.
+9/9 tests, 24/24 equivalence checks, startup arch checks pass. Seeded 120s
+timeout on nonexistent.bin traced to honest signature-catalog rebuild from
+changed __file__ fingerprint, not a regression. HANDOFF/STATUS updated.
+
+HELPER-CALLEE CONSUMPTION + CYTHON-3.3.1 COHORT (unmarred-bathroom):
+Consumption gap closed: callee=None+helper_evidence records now consume
+the authenticated callee surface. _helper_callee_surface_8616 re-derives
+premise+binding+chain scope live via edcp._deferred_declared_raw_callee_scope_8616
+(same gates as production — decoded row, target binding, premise, boundary,
+import); _census_helper_callee_bytes_8616 censuses the authenticated body;
+_helper_callee_exits_8616 requires a proven NearReturnContinuationArtifact
+(JMP-terminal return rows only), prunes via _callee_feasible_scope_8616 and
+simulates the returning cone under source_bound_callee_transfer_8616.
+Shared leg _callee_effects_8616 dispatches helper vs closure; _cross_call_8616
+and _feasibility_call_effect_8616 reconcile via _reconcile_call_exit_8616
+(now takes return_block_addrs). Speculative request-shared census-artifact
+cache REMOVED (mutable IRFunctionArtifact leak); behavioral mutation-isolation
+test through raw_boot_native_surface_cache.request_raw_boot_native_import_8616.
+Probe (native, CMP16 real binary): 0x23f9 failure=None helper=True;
+0x23fe advances to honest entry_domain_call_dependency_unproven (nested
+pool, includes indirect call 0x26e5 `call word ptr [0x00ea]` — unresolvable
+today for lack of memory-init/alias/entry-scope resolver evidence, not
+inherent impossibility).
+TOOLCHAIN ROOT CAUSE: Cython 3.3.0 miscompiles dict/iter on non-trivial
+expressions (elides the receiver fetch → GetIter/dict_iterator on NULL
+temp). Confirmed at generated-C level in nisc._retain_8616:564 and
+rid._census_invocation_8616:6980; fixed in 3.3.1 (upstream GH-7931 family).
+Additional wrinkle: the first 3.3.1 cohort build ran during ENOSPC and
+silently produced a corrupt rid.so — rebuilt cleanly on tmpfs
+(/dev/shm/native-cache-coherent). venv Cython now 3.3.1 (uv.lock still
+pins 3.3.0 — bump is a follow-up decision; within declared >=3.2,<4).
+Coherent cohort: 60 modules, receipt
+.cache/agent-tool-output/coherent-build-receipt.json (deployed hashes),
+build log .cache/agent-tool-output/coherent-build-331b.log.
+Native focused batch: 131 passed, 0 crashes; all 22 failures pre-existing
+sibling debt — 3 nisc _Session/revalidation tests (fail identically
+interpreted), 8 near-call-replay tests (source-mode baseline), 11
+test_native_call_feasibility tests that monkeypatch intra-module ccall
+functions (unpatchable under native by construction). Helper tests
+rewritten to stub the cross-module edcp seam — 10/10 pass BOTH modes.
+Permanent currentness controls pass natively:
+test_complete_revokes_byte_mutation_within_same_traversal,
+test_declared_executable_mutation_revokes_expired_recall.
+Negative controls (real binary): forged callsite row, mutated callsite
+bytes, mutated callee bytes, unbound scope — all refuse.
+NOT claimed: validation=passed, coverage increase, whole-program count.
+Remaining honest blocker: 0x23fe prefix waits on its callee's nested
+record pool (entry_domain_call_dependency_unproven) — structural, not
+the helper path. Full logs in .cache/agent-tool-output/native-batch-331.log.
+r166 bounded provenance/native-controls validation (test+docs only):
+tmpfs build caches gone — per-module build receipts unrecoverable, reported
+unverified; no rebuild launched. Surviving evidence exported to
+.cache/devin-r166/native-controls/provenance: 60/60 deployed .so digests
+match deploy receipt; 60/60 current source digests reproduce surviving
+build-1 cohort keys (no source drift); 59/60 build-1 artifacts byte-identical
+to deployed artifacts (postprocess_stage tmpfs-only, no comparison). Variant
+receipts preserved: rid/nisc -g1 debug, rid -g0 recheck (== deployed rid).
+ENOSPC-corruption claim marked UNPROVEN per parent (prior rid was old 3.3.0).
+TEST CLASSIFICATION: same 153-node set passes 153/153 in byte-exact source
+mode (source_mode_runner audit clean, hashes pinned) vs 131/22 native —
+22/22 are mock-seam incompatibilities (intra-module mocks inside compiled
+modules never dispatch; from-import globals DO resolve dynamically).
+Zero production defects reproduced. 9 nodes corrected in overlay
+(tests/test_native_controls_overlay.py, 9/9 pass BOTH modes: field-injection,
+direct-mutation, dynamic-seam rebind); 13 marked requires-owner-review with
+recipes in classification-22.json. No production edits, no skips/xfails.
+CHECKPOINT/PROGRESS: 'intrinsically unresolvable' corrected — 0x26e5 lacks
+memory-init/alias/entry-scope resolver evidence, not inherent impossibility.
+
+## Round 76 (2026-11-20): CMP16 main VALIDATES (rc5) — label-terminal return repair live; perf blocker quantified
+
+Session break wiped .cache/compiler-coverage-resume-20261110/ (all captures,
+declared JSONs, authenticators). Regenerated from scratch: CMP16 multi-callee
+capture (one gdb session, all 8 states byte-identical to r74) + authenticate →
+.cache/declared-compare16-msc51-main.json; POINT single-entry capture →
+.cache/declared-point-msc51-main.json (initially wrong: range_end=astart and
+3-word window → rc4; corrected to next-prologue bound 0x45 + the original
+16-byte stack window verified against the fresh capture → head rc5, FULL
+suite control PASSED 255==255, .cache/point-suite-r76).
+
+The compacted rounds' label-terminal return repair (return_chains.py +806,
+wired in decompiler_structuring_stage) was present in .py but its .so was
+STALE — never executed. Rebuilt 8 structuring modules; 176/176 return-chain
+tests pass. CMP16 main 0x211d now: 21 terminal returns materialized
+(2 label + 3 goto + 16 else-arm; 4 refusals typed), goto-collapse GONE,
+rc=5 conditional — the semantic blocker is CLOSED.
+
+Perf (the remaining 3/16 blocker), measured: main 461s real (7m41) vs suite
+budgets 120s/function + 240s/stage. Profile
+(.cache/agent-tool-output/main-r76.prof, 694s profiled): (1) validation
+generation atoms — 170s profiled — FIXED this round by keeping the atom memo
+for the whole builder session (memo pins values → identity reuse impossible;
+per-field root clearing rebuilt shared subtrees, 7.1M atom visits/round);
+atoms tests 23/23. (2) angr-internal instruction property walks: 1.94M
+capstone regs_access (44.8s) + 3.34M reg_name (26.6s) + vex re-lifts +
+300s opaque angr analysis wrapper self-time — needs a dedicated perf round
+(no single-knob fix; decode already has a per-project cache).
+
+STATE: 2/16 (POINT control green on regen chain; SIMPLE declared still to
+regen the same way if needed). CMP16 = 7/7 heads validate; suite blocked
+ONLY by main's 461s vs 120s budget.
