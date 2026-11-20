@@ -12,12 +12,17 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import os
+import time
 from collections.abc import MutableMapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Protocol, cast
+
+import cython
 
 from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.declared_entry_pipeline import (
@@ -60,9 +65,6 @@ from .call_target_evidence_8616 import (
     publish_call_semantic_projection_8616,
 )
 from .scoped_call_projection import ScopedCallSemanticInput8616, scoped_call_semantic_input_8616
-import dataclasses
-import operator
-import builtins
 
 
 class _CFunctionBoundary8616(Protocol):
@@ -127,7 +129,7 @@ class CallSemanticProjection8616:
         )
         if not accounting or self.scoped_input is None:
             return accounting
-        return (
+        return bool(
             self.scoped_input.source_ir is self.source_ir
             and self.scoped_input.authenticates_outputs(self.effects, self.outputs, self.function_ssa)
         )
@@ -718,6 +720,21 @@ def _publish_semantic_artifacts_8616(
         if not projection.complete:
             raise PipelineHardError("conditional call projection failed revalidation", layer="semantics")
         _attach_semantic_artifacts_8616(boundary, projection)
+        # The conditional projection is never published to the universal
+        # registries; record its production as the IR lifecycle evidence so
+        # downstream stage admission can authenticate the declared authority
+        # without a registry body. Outputs are the exact attached objects;
+        # replacing either invalidates every recorded dependent stage. The
+        from inertia.ir.function_readiness_contracts import FunctionLifecycleStage8616
+        from inertia.pipeline.function_readiness import record_function_stage_evidence_8616
+
+        record_function_stage_evidence_8616(
+            project,
+            source_ir.function_addr,
+            FunctionLifecycleStage8616.IR,
+            producer="x86_16_scoped_call_semantic_pipeline",
+            outputs=(source_ir, function_ssa),
+        )
         return
     ir_publication = publish_function_ir_artifact_8616(project, source_ir)
     if ir_publication.verdict is not FunctionIRArtifactVerdict8616.PROVEN:
@@ -807,9 +824,16 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
         # No entry premise authorizes semantic enrichment or universal
         # publication. Keep the raw SSA and every unresolved effect attached.
         return False
+    import os as _cse_os
+    if _cse_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_cse_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+            _cse_f.write("[pass] CSE check-reuse wall=%.2f\n" % __import__("time").perf_counter())
     if _reusable_projection_8616(
         boundary, source_ir, raw_ir, project=project, function=function,
     ):
+        if _cse_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(_cse_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+                _cse_f.write("[pass] CSE reused wall=%.2f\n" % __import__("time").perf_counter())
         return False
     scoped_input = scoped_call_semantic_input_8616(project, codegen, function, source_ir)
     if source_ir.refusals and scoped_input is None:
@@ -824,11 +848,17 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
                 "refusals": [refusal.to_dict() for refusal in iter(source_ir.refusals)],
             },
         )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+            _cse_f.write("[pass] CSE pre-build wall=%.2f scoped=%s\n" % (time.perf_counter(), scoped_input is not None))
     effects, outputs, function_ssa = build_semantic_function_ssa_8616(
         project,
         function,
         ir_artifact=source_ir if scoped_input is None else scoped_input.input_ir,
     )
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+            _cse_f.write("[pass] CSE post-build wall=%.2f\n" % time.perf_counter())
     if scoped_input is None:
         function_ssa = _published_function_ssa_8616(project, function_ssa, outputs, cfunc.addr)
     _publish_semantic_artifacts_8616(
