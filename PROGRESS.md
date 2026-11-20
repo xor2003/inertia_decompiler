@@ -21637,3 +21637,28 @@ Load note: this run timed out rc3 with bind=107.9s (vs 30.8s calm) — the
 host has been under external load for hours; NO wall measurement made now
 is valid for the <120s target. All further perf verification must wait
 for a calm window (load < ~3) or use in-process relative benchmarks.
+
+## Round 88 (2026-11-20): project-level projection store LANDED; reuse blocked by a pre-attached boundary projection
+
+Landed in inertia/semantics/call_stack_effect_pipeline.py:
+- `_scoped_projection_store_8616` (project-level dict, bounded 16),
+  `_store_projection_on_project_8616` (key = function_addr + source-IR
+  pickle digest), `_try_restore_projection_from_store_8616` (digest-equal
+  candidate attach before the reuse gate; the existing admission still
+  decides). 104/104 focused tests; head rc5.
+
+DIAGNOSTIC VERDICT (store probes): call-1 lookup misses (empty store),
+builds, stores key=419bc9ca. Call-2 SKIPS the restore entirely — the
+rebuilt boundary ALREADY carries `_inertia_call_semantic_projection_8616`
+(pre-attached between the two invocations, provenance not yet named), so
+the restore guard returns False, the admission lattice then refuses
+silently (an `admission is None` path and an entry-type leg have no
+probes), and the build runs again (new projection object stored under the
+SAME digest key). No regression; the double-build stands.
+
+NEXT for this owner: (1) name who pre-attaches the projection on the
+rebuilt boundary and what stage it carries; (2) probe the two silent
+admission legs; (3) then the context-equivalence admission can decide
+reuse on content. ALSO: host disk hit 100% (my build-staging .c/.so
+generations cleaned; build intermediates now removed after each build);
+external CPU load persists (11-19).

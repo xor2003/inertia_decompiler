@@ -21,7 +21,7 @@ import os
 import time
 from collections.abc import MutableMapping
 from dataclasses import replace
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import cython
 
@@ -587,6 +587,9 @@ def _admit_retained_projection_8616(
     if restore and not _raw_reatach_current_8616(
         boundary, raw_ir, source_ir, function_ssa, function,
     ):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP admit-refused raw-reattach\n")
         return None
     if scoped is None:
         if entry is not None or source_ir.refusals or restore:
@@ -595,6 +598,9 @@ def _admit_retained_projection_8616(
     if not _scoped_reuse_context_current_8616(
         boundary, entry, scoped, source_ir, project=project, function=function,
     ):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP admit-refused scoped-context entry=%s\n" % type(entry).__name__)
         return None
     if type(entry) is not NativeNearCallPipeline8616:
         return None if restore else _RetainedSemanticsAdmission8616(entry, None, False)
@@ -607,6 +613,71 @@ def _admit_retained_projection_8616(
 
 #: Pinned-identity memo for IR artifact content digests (see _ir_artifact_digest_8616).
 _IR_ARTIFACT_DIGEST_MEMO_8616: dict[cython.longlong, tuple[object, str]] = {}
+
+
+def _scoped_projection_store_8616(project: object) -> dict:
+    """Return the project-level content-keyed scoped projection store.
+
+    Scoped (declared-premise) projections are deliberately never published
+    to the universal registries; this store only offers reuse candidates
+    inside one project's lifetime, keyed by (function addr, source IR
+    digest). Admission still runs the full boundary-context proof before
+    any reuse, so a candidate is only a candidate.
+    """
+    store = getattr(project, "_inertia_scoped_projection_store_8616", None)
+    if not isinstance(store, dict):
+        store = {}
+        cast(Any, project)._inertia_scoped_projection_store_8616 = store
+    return store
+
+
+def _try_restore_projection_from_store_8616(
+    project: object, boundary: _CodegenBoundary8616, source_ir: IRFunctionArtifact,
+) -> bool:
+    """Offer a digest-equal scoped projection as the boundary candidate.
+
+    Attaching only restores the boundary attributes; the existing
+    ``_reusable_projection_8616`` admission still decides actual reuse
+    against the current consuming context, and a refused candidate is
+    overwritten by the next full build's publication.
+    """
+    if getattr(boundary, "_inertia_call_semantic_projection_8616", None) is not None:
+        return False
+    digest = _ir_artifact_digest_8616(source_ir)
+    if digest is None:
+        return False
+    store = _scoped_projection_store_8616(project)
+    key = (source_ir.function_addr, digest)
+    projection = store.get(key)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+            _rp_f.write("[pass] STORE lookup fn=%#x id(proj)=%#x entries=%d hit=%s\n"
+                        % (source_ir.function_addr, id(project), len(store),
+                           isinstance(projection, CallSemanticProjection8616)))
+    if not isinstance(projection, CallSemanticProjection8616):
+        return False
+    _attach_semantic_artifacts_8616(boundary, projection)
+    return True
+
+
+def _store_projection_on_project_8616(
+    project: object, source_ir: IRFunctionArtifact, projection: CallSemanticProjection8616,
+) -> None:
+    """Retain one scoped projection for digest-keyed reuse within this project."""
+    digest = _ir_artifact_digest_8616(source_ir)
+    if digest is None:
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] STORE digest-none fn=%#x\n" % source_ir.function_addr)
+        return
+    store = _scoped_projection_store_8616(project)
+    if len(store) > 16:
+        store.clear()
+    store[(source_ir.function_addr, digest)] = projection
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+            _rp_f.write("[pass] STORE stored fn=%#x key=%s id(proj)=%#x proj-id=%#x\n"
+                        % (source_ir.function_addr, digest[:8], id(project), id(projection)))
 
 
 def _ir_artifact_digest_8616(artifact: IRFunctionArtifact) -> str | None:
@@ -643,6 +714,8 @@ def _reusable_projection_8616(
 ) -> cython.bint:
     """Reauthenticate retained Semantics only in the identical consuming context."""
     admission: object
+    existing_stage = None
+    existing_ssa = None
     try:
         existing_projection = boundary._inertia_call_semantic_projection_8616
         existing_stage = boundary._inertia_vex_ir_function_ssa_stage_8616
@@ -658,6 +731,13 @@ def _reusable_projection_8616(
         )
         and existing_stage is FunctionSSAArtifactStage8616.SEMANTIC
     ):
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+                _rp_f.write("[pass] RP gate-refused proj=%s stage=%s digest-ok=%s\n"
+                            % (type(existing_projection).__name__, existing_stage,
+                               (existing_projection is not None
+                                and _ir_artifact_digest_8616(existing_projection.source_ir)
+                                == _ir_artifact_digest_8616(source_ir))))
         return False
     admission = _admit_retained_projection_8616(
         boundary,
@@ -862,6 +942,7 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
     if _cse_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(_cse_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
             _cse_f.write("[pass] CSE check-reuse wall=%.2f\n" % __import__("time").perf_counter())
+    _try_restore_projection_from_store_8616(project, boundary, source_ir)
     if _reusable_projection_8616(
         boundary, source_ir, raw_ir, project=project, function=function,
     ):
@@ -869,6 +950,9 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
             with open(_cse_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
                 _cse_f.write("[pass] CSE reused wall=%.2f\n" % __import__("time").perf_counter())
         return False
+    if _cse_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_cse_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+            _cse_f.write("[pass] CSE store-miss wall=%.2f\n" % __import__("time").perf_counter())
     scoped_input = scoped_call_semantic_input_8616(project, codegen, function, source_ir)
     if source_ir.refusals and scoped_input is None:
         # Import already retained the failure; no derived publication can
@@ -897,6 +981,10 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
         function_ssa = _published_function_ssa_8616(project, function_ssa, outputs, cfunc.addr)
     _publish_semantic_artifacts_8616(
         project, boundary, source_ir, effects, outputs, function_ssa, scoped_input=scoped_input,
+    )
+    _store_projection_on_project_8616(
+        project, source_ir,
+        cast(_CodegenBoundary8616, boundary)._inertia_call_semantic_projection_8616,
     )
     _record_function_info_8616(function, outputs, effects, function_ssa)
     return False
