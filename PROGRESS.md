@@ -21686,3 +21686,27 @@ nondeterministic (a real defect — find and fix it, then the digest
 matches and reuse fires automatically), or (b) the stages legitimately
 differ (then admit on the stable source-IR digest with a typed
 raw-divergence note). Discriminate by diffing the two pickles.
+
+## Round 90 (2026-11-20): DOUBLE BUILD DEFEATED — digest-recorded source admission + SSA re-attach
+
+VERDICT on the r89 question: NOT import nondeterminism — the pickle dumps
+showed the projection's EMBEDDED artifacts are UNPICKLABLE (digest none)
+while the raw IR digest is stable (419bc9ca in both invocations). r89's
+"content divergence" was a None-vs-digest comparison artifact.
+
+FIX (evidence-safe, 3 pieces):
+1. `CallSemanticProjection8616.source_digest` — the build-input IR digest
+   recorded at publish time (None = not recorded → identity fallback).
+2. Admission accepts the projection when the CURRENT raw IR digest equals
+   the recorded build-input digest (content-identical consuming input).
+3. On digest-reuse, re-attach the projection's artifacts when the
+   boundary's SSA object differs (identity-drift signal) — downstream
+   consumers observe the semantic SSA the reuse stands for (this was the
+   rc=4 regression caught immediately: without re-attach, the boundary
+   kept its raw SSA).
+
+RESULTS: head cmp_i16 rc5, ONE build + `CSE reused`; main 0x211d rc5,
+ONE build + `CSE reused`, measured window COLLAPSED 161-200s → **70.7s**
+(bind 27.2s, call-stack-effects 11.4s, continue 7.0s; load ~4-6 during
+the run). 104/104 focused tests. Full wall 355s under load — the final
+validation tail (outside the probe window) is now the dominant remainder.

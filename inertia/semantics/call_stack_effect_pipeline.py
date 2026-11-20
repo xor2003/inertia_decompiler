@@ -107,6 +107,11 @@ class CallSemanticProjection8616:
     outputs: CallOutputArtifact8616
     function_ssa: SSAFunctionArtifact
     scoped_input: ScopedCallSemanticInput8616 | None = None
+    #: Content digest of the source IR this projection was built from;
+    #: recorded at build time so a later invocation can prove its consuming
+    #: raw IR is content-identical even when the embedded artifacts are not
+    #: picklable (None = not recorded; callers fall back to identity).
+    source_digest: str | None = None
 
     @property
     def complete(self) -> cython.bint:
@@ -611,22 +616,26 @@ def _admit_retained_projection_8616(
     scoped: object
     scoped = projection.scoped_input
     codegen_identity = projection.matches_codegen(raw_ir, function_ssa)
+    recorded_digest = projection.source_digest
     codegen_content = codegen_identity or (
-        _ir_artifact_digest_8616(projection.outputs.function)
-        == _ir_artifact_digest_8616(raw_ir)
-        and _ssa_artifact_digest_8616(projection.function_ssa)
-        == _ssa_artifact_digest_8616(function_ssa)
+        recorded_digest is not None
+        and _ir_artifact_digest_8616(raw_ir) == recorded_digest
     )
     restore = not codegen_content
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES") and not codegen_content:
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-            _rp_f.write("[pass] RP restore-needed ir-ident=%s ssa-ident=%s ir-digest=%s ssa-digest=%s\n"
+            _rp_f.write("[pass] RP restore-needed ir-ident=%s ssa-ident=%s ir-digest=%s ssa-digest=%s old-ir-d=%s new-ir-d=%s old-ssa-d=%s new-ssa-d=%s\n"
                         % (projection.outputs.function is raw_ir,
                            projection.function_ssa is function_ssa,
                            _ir_artifact_digest_8616(projection.outputs.function)
                            == _ir_artifact_digest_8616(raw_ir),
                            _ssa_artifact_digest_8616(projection.function_ssa)
-                           == _ssa_artifact_digest_8616(function_ssa)))
+                           == _ssa_artifact_digest_8616(function_ssa),
+                           (_ir_artifact_digest_8616(projection.outputs.function) or "none")[:8],
+                           (_ir_artifact_digest_8616(raw_ir) or "none")[:8],
+                           (_ssa_artifact_digest_8616(projection.function_ssa) or "none")[:8],
+                           (_ssa_artifact_digest_8616(function_ssa) or "none")[:8]))
+
     if restore and not _raw_reatach_current_8616(
         boundary, raw_ir, source_ir, function_ssa, function,
     ):
@@ -824,6 +833,12 @@ def _reusable_projection_8616(
         project=project,
         function=function,
     )
+    if admission is not None and existing_projection.function_ssa is not existing_ssa:
+        # Digest-admitted reuse: the projection's artifacts were built from
+        # content-identical IR, but the boundary still carries its own raw
+        # imports. Re-attach the semantic artifacts so downstream consumers
+        # observe the semantic SSA this reuse stands for.
+        _attach_semantic_artifacts_8616(boundary, existing_projection)
     if admission is None:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
@@ -909,7 +924,10 @@ def _publish_semantic_artifacts_8616(
     *, scoped_input: ScopedCallSemanticInput8616 | None = None,
 ) -> None:
     """Publish all Semantics artifacts onto codegen and the project."""
-    projection = CallSemanticProjection8616(source_ir, effects, outputs, function_ssa, scoped_input)
+    projection = CallSemanticProjection8616(
+        source_ir, effects, outputs, function_ssa, scoped_input,
+        source_digest=_ir_artifact_digest_8616(source_ir),
+    )
     if scoped_input is not None:
         if not projection.complete:
             raise PipelineHardError("conditional call projection failed revalidation", layer="semantics")
