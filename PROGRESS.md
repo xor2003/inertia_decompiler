@@ -21346,6 +21346,12 @@ capstone regs_access (44.8s) + 3.34M reg_name (26.6s) + vex re-lifts +
 300s opaque angr analysis wrapper self-time — needs a dedicated perf round
 (no single-knob fix; decode already has a per-project cache).
 
-STATE: 2/16 (POINT control green on regen chain; SIMPLE declared still to
-regen the same way if needed). CMP16 = 7/7 heads validate; suite blocked
-ONLY by main's 461s vs 120s budget.
+STATE RECONCILED with the r166-r207 audit framing: the previous 2/16 starter
+count is WITHDRAWN (POINT's accepted receipt returned a fixed 255 from the
+harness — a declared-function experiment, not a full round trip; the r207
+lane is repairing guard-memory scope verification). My .cache/point-suite-r76
+pass reproduces the OLD acceptance shape only — it does NOT restore 1/16.
+What stands from this round: CMP16 7/7 heads validate (main rc5, first
+time), the label-terminal repair is live and committed, the atoms cost is
+fixed, both declared inputs are regenerable from scratch, and the remaining
+3/16 blocker is exactly main's 461s vs 120s/240s budgets (perf round).
