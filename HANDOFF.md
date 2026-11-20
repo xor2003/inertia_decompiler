@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r89 (2026-11-20)
+
+- Admission lattice fully mapped (commit bebb094a0): the pre-attacher was
+  call-1's own projection on the SAME boundary (one writer only); context
+  admission passes (digest-aware); FINAL blocker = content-divergent RAW
+  IR between prefix and pass-loop invocations (ir/ssa digests False;
+  source-IR digest stable). NEXT: diff the raw pickles — import
+  nondeterminism (defect) vs stage divergence (admit on source digest).
+  104/104; head rc5.
+
 ## Compiler coverage — r88 (2026-11-20)
 
 - Project-level content-keyed projection store landed (commit 1ebcdb6be):
