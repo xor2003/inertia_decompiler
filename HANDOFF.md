@@ -2,6 +2,17 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r79 named hotspots (2026-11-20)
+
+- CMP16 main ~400s rc5 = angr core 72-85s + PRIME PREFIX 101s
+  (cond-cleanup **56.8s** + prepare-stack **32.1s** + continue-stack 10.8s)
+  + baseline/fingerprint ~15s (FP cheap: 0.6-1.6s/call — r78's "129s
+  fingerprint" was the prefix) + validated rounds ~100s (10+ × 7-41s) +
+  final ~90-120s. Commits 734799266 + 341292610 (all probes env-gated).
+- NEXT: root run_structuring_condition_cleanup (multi-arm walks, 21
+  call-return sites) then _prepare_structuring_stack_semantics; verify on
+  the cmp_i16 head loop (<1min), re-measure main, then suite + POINT.
+
 ## Compiler coverage — r78 wall-clock map (2026-11-20)
 
 - NEW: INERTIA_DEBUG_PASS_TIMES=<file> hook (structuring passes, postprocess
