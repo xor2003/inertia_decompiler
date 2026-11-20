@@ -21745,3 +21745,28 @@ needs a calm-window run to quantify; the suite gate (<120s) remains
 closed until then. NEXT: (a) calm-window measure of the combined effect;
 (b) if CORE still ~70s, the remaining owners are the 2651 block re-lifts
 (lift cache reuse) and the 225 capture_facts call sites (batch/dedupe).
+
+## Round 93 (2026-11-20): calm-window combined measure — CORE 59.2s (r92 helped); NEW dominant owner = post-pass discard/retry tail ~203s
+
+Calm window (load ~1). Main 0x211d rc5, wall 366s:
+- intake ~20s
+- **CORE 59.2s** (r86-92 fixes visible: was 68-77s calm in r83/r85 — the
+  compiled condition_processor + ail engine_light + source-graph memo
+  moved it)
+- window after CORE 82s (CSE build 2.2 + prepare 8.5 + continue 6.0 +
+  bind 29.9 + baseline 16.8 + pass-loop remainder 18.5 to CSE reused)
+- **NEW dominant: ~203s AFTER the pass loop** — postprocess validation
+  DISCARD at +73s (whole-tail failed: call_interfaces:
+  call_stack_input_missing @0x2130..0x2332 ×21), then REJECTED isolated
+  retry cycles at +62s/+14s, final acceptance ~+54s. All three cycles
+  show the IDENTICAL 21-site refusal; the eventual acceptance comes from
+  a later materialization round (the r86 recovery family). Each cycle
+  re-runs postprocess + whole-tail validation (~60s each).
+
+NEXT OWNER (named): the post-discard retry machinery — (a) why does the
+first discard not carry the materialization that later rounds provide
+(the retry converges but slowly); (b) the per-cycle ~60s is dominated by
+the call-interface semantic guards over 21 sites (the same
+`_verify_context` walk family as the r86 call_stack_input_missing).
+Discard/retry convergence = both a perf (3×60s) and a latent-correctness
+smell (refusal recovered only by re-running).
