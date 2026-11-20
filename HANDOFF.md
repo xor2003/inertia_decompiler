@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r96 (2026-11-20)
+
+- Typed post-discard retry short-circuit landed (commit 80822581a):
+  discard records failing delta fields; retries skip when outside family
+  influence (conservative). Head rc5; main rc5 wall 331s (366→331).
+  Skips don't fire for main yet — its refusal is a semantic-guard
+  category (call_interfaces), not a delta field. NEXT: record
+  semantic-failure categories at discard + family influence map → skip
+  fires (~76s), then the 21-site position proof structural work.
+
 ## Compiler coverage — r95 (2026-11-20)
 
 - r94 diagnosis CORRECTED (commit ff3d73ad2): the wrapper lowering NEVER
