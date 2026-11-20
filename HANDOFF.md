@@ -2,6 +2,16 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r97 (2026-11-21)
+
+- CALM TRUTH (commit 02260895b): load 0.19 → direct main rc5 wall
+  **168s** (CORE **31.8s** — r92 fixes deliver on idle host); suite 4
+  (calm): 6/7 conditional, main timeout at 120s (gap ~48s). The
+  semantic-families skip landed but needs the ABSOLUTE-GUARD report
+  surface (the validation dict has no semantic_failures key at discard).
+  Remaining owners: first validation ~40s + 2 retries ~30s + fallback
+  ~20s (calm).
+
 ## Compiler coverage — r96 (2026-11-20)
 
 - Typed post-discard retry short-circuit landed (commit 80822581a):
