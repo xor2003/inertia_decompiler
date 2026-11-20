@@ -2,6 +2,17 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r88 (2026-11-20)
+
+- Project-level content-keyed projection store landed (commit 1ebcdb6be):
+  digest stable across both CSE builds (same key), 104/104 tests. Reuse
+  blocked: the rebuilt boundary already carries a pre-attached projection
+  (provenance unnamed) and two admission legs refuse silently. NEXT:
+  name the pre-attacher, probe the silent legs, then content admission —
+  that kills the 9-17s second build.
+- Host: disk hit 100% (staging cleaned — delete .c/.so after builds);
+  external CPU load persists (11-19). Wall measurements still invalid.
+
 ## Compiler coverage — r87 (2026-11-20)
 
 - CSE double-build named (prefix 23-29s + pass-loop 9-17s); projection is
