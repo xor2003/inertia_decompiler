@@ -2,6 +2,20 @@
 
 Goal: finish the full compiler coverage plan (16 starters, 118 case/profile cells, then Watcom). Whole-program acceptance **0/118**. English work and Russian reports. Devin performs bounded work. Preserve the dirty tree. No commits.
 
+## Compiler coverage — r86 suite evidence (2026-11-20)
+
+- SUITE RUN (.cache/cmp16-suite2): **6/7 heads conditional under the
+  suite's own 120s budget**; main 0x211d = timeout → process_refused →
+  decompile_failed. ONE function, ONE number left.
+- prepare-stack split: apply_x86_16_call_stack_effects ~19s (rest
+  instant). Final-validation tail re-measured ~200s under load (r78 calm:
+  ~120s).
+- OWNER DECISION REQUIRED (surfaced in PROGRESS r86b, commit a6f796a97):
+  (A) head-scaled per-function budget (r67 mechanism) or beyond-double
+  approval, (B) continue perf into angr CORE + final-validation rounds,
+  or (C) both. Suite cannot pass until decided — main exceeds 120s on
+  every observed run (host under sustained external load 12-30).
+
 ## Compiler coverage — r85 cache verdict (2026-11-20)
 
 - Incremental (block,register) cache CONFIRMED: bind-filter 65.5 → 30.8s
