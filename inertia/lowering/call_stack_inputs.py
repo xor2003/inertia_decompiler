@@ -834,6 +834,17 @@ def lower_call_stack_inputs_8616(
                     break
                 unwrap[id(wrapper)] = layout.call
             if unwrap:
+                import os as _uw_os
+
+                if _uw_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                    with open(_uw_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _uw_f:
+                        for _uw_id, _uw_call in builtins.iter(unwrap.items()):
+                            _uw_args = tuple(_uw_call.args or ())
+                            _uw_f.write(
+                                "[pass] UW call=0x%x nargs=%d shapes=%s\n"
+                                % (getattr(_uw_call, "addr", lambda: 0)() if callable(getattr(_uw_call, "addr", None)) else 0,
+                                   len(_uw_args),
+                                   tuple(type(a).__name__ for a in _uw_args[:4])))
                 _replace_c_children_8616(
                     function.statements,
                     lambda node: unwrap.get(id(node), node))
@@ -859,6 +870,17 @@ def lower_call_stack_inputs_8616(
             if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)]
     used.extend(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
     locals_ = _Locals8616(codegen, function, max(used, default=-1) + 1)
+    import os as _mt_os
+
+    if _mt_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_mt_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _mt_f:
+            for _mt_plan in iter(plans):
+                _mt_f.write(
+                    "[pass] MT plan site=%r argc=%d call-nargs=%d\n"
+                    % (call_stack_authority_position_8616(_mt_plan.authority).callsite_addr
+                       if call_stack_authority_position_8616(_mt_plan.authority) is not None else -1,
+                       len(tuple(_mt_plan.arguments or ())),
+                       len(tuple(_mt_plan.call.args or ()))))
     replacements = {id(plan.call): _materialize_context(codegen, function, plan, captured.value, locals_) for plan in iter(plans)}
     opaque_ids = {id(value) for value in builtins.iter(replacements.values())}
     _replace_c_children_8616(function.statements, lambda node: replacements.get(id(node), node),
