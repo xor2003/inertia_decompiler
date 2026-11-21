@@ -263,6 +263,7 @@ def _has_unowned_sp(
     observation still requires its own owner.
     """
     allowed_ids = {id(node) for item in iter(allowed) for node in builtins.iter(_iter_c_nodes_deep_8616(item))}
+    _usp_unowned: list[object] = []
     for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
         if id(node) in allowed_ids or not isinstance(node, c.CVariable):
             continue
@@ -273,8 +274,50 @@ def _has_unowned_sp(
             and _is_capture_backed_esp_lane_8616(node, esp_lane_addr, esp_lane_region)
         ):
             continue
+        _usp_unowned.append(node)
+        if len(_usp_unowned) >= 8:
+            break
+    if _usp_unowned:
+        import os as _usp_os
+        if _usp_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            _usp_owner = _usp_containing_statement_8616(root, _usp_unowned[0])
+            with open(_usp_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _usp_f:
+                for _usp_node in _usp_unowned[:8]:
+                    variable = getattr(_usp_node, "variable", None)
+                    _usp_f.write(
+                        "[pass] USP unowned var=%r category=%r addr=%r off=%r size=%r lane=%d\n"
+                        % (variable, getattr(variable, "category", None),
+                           getattr(variable, "addr", None), getattr(variable, "offset", None),
+                           getattr(variable, "size", None), esp_lane_addr))
+                try:
+                    _usp_f.write("[pass] USP owner-stmt %s\n"
+                                 % (_usp_statement_outline_8616(_usp_owner),))
+                except Exception as _usp_exc:
+                    _usp_f.write("[pass] USP owner-stmt ERR %s\n" % (type(_usp_exc).__name__,))
         return True
     return False
+
+
+def _usp_containing_statement_8616(root: object, target: object) -> object:
+    """Return the nearest statements-list member containing one node (diag)."""
+    for _usp_stmt in builtins.iter(getattr(root, "statements", ()) or ()):
+        for _usp_inner in _iter_c_nodes_deep_8616(_usp_stmt):
+            if _usp_inner is target:
+                return _usp_stmt
+    return None
+
+
+def _usp_statement_outline_8616(statement: object) -> object:
+    """Render a short structural outline of one statement (diagnostics)."""
+    parts = []
+    for _usp_child in builtins.iter(getattr(statement, "statements", ()) or ()):
+        _usp_kind = type(_usp_child).__name__
+        if _usp_kind == "CAssignment":
+            parts.append("CAssignment(%s = %s)" % (
+                type(_usp_child.lhs).__name__, type(_usp_child.rhs).__name__))
+        else:
+            parts.append(_usp_kind)
+    return "CStatements[%s]" % (", ".join(parts)[:180],)
 
 
 @cython.ccall

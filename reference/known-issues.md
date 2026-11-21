@@ -1,0 +1,242 @@
+# Known issues and acceptance blockers
+
+<!-- r199-current -->
+### Current structured failure visibility and SIMPLE identity
+
+POINT's unsupported address tag was an `IRAddress`. The encoder now observes
+its canonical typed payload, including the segment and accessed width. An
+isolated frozen-input run with the same encoding crossed AST publication and
+reached final emission. The rebuilt native module passes the 46 focused tests
+on ordinary import. The full POINT acceptance gate remains open at final
+emission on the segmented address expression. See
+`.cache/devin-r199/ast-native/activation.json` and
+`.cache/devin-r188/point-structuring/HANDOFF.md`.
+
+The exact AST field path formerly disappeared from the generic readiness
+error. A diagnostic-only private candidate retains the actual blocked
+publication observation in the CLI worker JSON, with scoped controls for
+known, missing and resolved causes.
+See .cache/devin-r194/ast-failure-visibility/HANDOFF.md.
+
+SIMPLE's earlier slot-width failure traces to a collision between raw
+entry-SP and BP coordinate identities in angr. The evidence owner
+must distinguish the domains or convert with a proven frame mapping.
+The subsequent validator refusal remains enabled.
+See .cache/devin-r189/simple-stack-slots/HANDOFF.md.
+
+<!-- r192-current -->
+### POINT AST boundary and SIMPLE width controls
+
+The original POINT main observer reproduced field_unsupported with a full
+67-field path ending in lhs.tags.value, agreeing with the parallel Devin
+diagnostic. The typed refusal stays enabled until the runtime value and
+its effect-preserving representation are identified.
+
+The POINT original encodes 13 CALLs. All 12 recorded unknown calling
+convention warnings belong to straight-line blocks containing valid direct
+calls to declared functions. Preserve block/call/continuation coordinates
+and proved ABI facts separately. See .cache/devin-r192/POINT-CALLS.md.
+
+SIMPLE has a direct kvikdos high-byte comparison control: full-word
+0x0103 mismatches original 0x0003 and returns 4, whereas low-byte matching
+returns 255. See .cache/devin-r192/simple-width/HANDOFF.md.
+
+<!-- r189-current -->
+### POINT guard and the cost of losing clean-worker context
+
+The shared diagnostic mode completes without the isolated worker's repeated
+discovery loop. It changes the emitted interfaces of two leaf functions and
+drops the live SS:BP-0xe comparison in the original POINT main, so it cannot
+serve as an acceptance route. The actual kvikdos guard control returns 11
+when only the stored value changes from 15 to 14, and 255 when the
+comparison changes with it. See .cache/devin-r189/point-guard/HANDOFF.md.
+
+The ordinary worker context handoff and the independent SIMPLE SS:BP slot
+width mismatch now have separate ownership. Current coverage remains 0/118.
+
+Storage dropped again after the first reclaimed duplicate. The verified
+older signature cache payload is now preserved as a 29.2 MB XZ archive,
+with both obsolete cache keys and the decompressed SHA-256 recorded. The
+active catalog key was preserved. See
+.cache/devin-r189/archived-signature-cache/receipt.json.
+
+<!-- r188-current -->
+### POINT actual semantic failure and disk pressure
+
+The ordinary kvikdos-only POINT sweep reached all six bodies. The five
+helpers are conditional and pass GCC syntax-only. The original main
+0x120d took 345.748 s and failed with Structuring evidence
+unknown_refuse / evidence_not_representable. Whole-program coverage
+remains 0/118. See .cache/devin-r184/point-kvikdos-profile/HANDOFF.md.
+
+The separate ordinary timing run located the 87.263 s child timeout
+inside Clinic. Discovery consumed 39.935 s, including 33.738 s inclusive
+in four CFGFast invocations. See .cache/devin-r188/analysis-audit/FINDINGS.md.
+
+The home filesystem reached ENOSPC. One older, byte-identical stale
+signature cache duplicate was removed after checking the current key
+and visible handles. The identical restore source is retained. See
+.cache/devin-r188/reclaim-duplicate-cache.json.
+
+
+<!-- r185-current -->
+### POINT timing and helper alias proof
+
+The old full declared POINT sweep timed out after 900.43 seconds with five
+conditional bodies, before the original main. The new six-entry kvikdos
+manifest has been consumed by the ordinary runner and its early results
+remain conditional. Source-bound state is available; unconditional
+composition and the real rebuild are outstanding.
+
+The helper V2 failure-tail proof still omits predecessor register-indirect
+and string writes. A parent control changed the dispatch cell through BX.
+Unicorn returned to the caller with DS changed while the proof returned
+nonreturn_proven. Keep V2 isolated. Evidence:
+`.cache/devin-r185/HELPER-V2-REVIEW.md`.
+
+
+<!-- r182-current -->
+### Compiler coverage and quality gate (2026-11-18)
+
+- Whole-program coverage remains **0/118**. The scope-verdict regression suite
+  passed 49 tests, including the helper-only POINT rejection. It did not run the
+  original POINT application. POINT now has a separate binary-first run to
+  recover its actual entry and required bodies.
+- The helper proof must account for returning failure paths, the call-argument
+  pass needs a complete incoming stack-read census, and the ordinary
+  chained-entry route still reports `application_empty`. These are open
+  semantic blockers. Prototype patches remain isolated.
+- Ruff quality checks now run read-only by default. The direct gate still exits
+  2 (Ruff exit 1) with 4,729 findings. The before/after hashes for 4,565 tracked
+  files match. Full output and manifests are in
+  `.cache/agent-tool-output/r181-ruff-readonly-gate.log` and
+  `.cache/devin-r181/readonly-gate/`. Explicit fixer targets and scoped
+  `lint-iteration` can still edit candidates.
+
+
+<!-- r181-recovery -->
+## Current verified state after gate recovery
+
+- **Parent-caused gate incident recovered:** `quality-hard` invoked Ruff `--fix` and modified1260files. All1260 restored; the1032-module pre-gate source audit matches again. Exact recovery evidence and preserved originals: `.cache/devin-r180/recovery/completion-audit.json`. The earlier1434diagnostics came after auto-fixing and are not a current read-only baseline. Worker29691 is making the gate source-read-only.
+- **Installed native test compatibility:** the unchanged153-node cohort passes in both native and source modes; reviewed4-file test patch is installed. Selected native cohort provenance is now verified60/60; stage.so rebuild matched installed bytes without deployment.
+- **New reproduced semantic blocker:** prefix-only helper evidence incorrectly claims segment preservation when a returning failure tail changes DS256→12. Native counterexample `.cache/devin-r180/helper_failure_probe.py`, log `r180-helper-failure-counterexample.log`. This shares the unproved failure-path issue with the stack-delta counterexample. Both candidates remain isolated and rejected pending proof.
+- **Active work:** helper semantic qualification46943; stack-effect consumption and early argument projection23617; canonical chained-premise revalidation9034. No new full-function acceptance; matrix0/118.
+
+
+<!-- r168-parent-review -->
+<!-- r171-helper-review -->
+### Nested-helper candidate review (isolated)
+
+Worker seal testing found the helper-evidence tuple used an object identity where the consumer also expects a trailing work-unit count. This can produce false budget exhaustion; the consumer sums `item[-1][-1]`. The candidate now includes live certificate facts and an explicit bounded cost. Parent independently ran14 focused tests successfully (7.76s), with all4 executed module hashes verified and no source-loader violations; evidence is in `.cache/devin-r172/helper-review/`. This is a candidate defect, not a confirmed explanation of production CMP16 timing. Parent real CMP16 probe completed in47.8s: `0x23f9` has helper proof, but `0x23fe` still reports `entry_domain_call_dependency_unproven` (r172-parent-real-cmp16-probe.log). No function acceptance or speedup established. Direct seal tests manually construct prepared records; normal-consumer admission and before/after real-function evidence remain required before acceptance. Worker25288 finished; worker76167 now traces target binding. Parent observational run (41.4s, clean exit) records target_mismatch at `0x2130/0x214a/0x2166` and `0x2960`, plus dependency_missing at `0x26db/0x26ed`. Full113 records: `.cache/devin-r172/helper-review/verdict-records.json`.
+
+## Current review: native tests, disk pressure, and proof limits
+
+- **Acceptance remains 0/118.** Cython 3.3.1 is installed and declared in dependencies; parent artifact audit verifies 59/60 native bindings. One canonical build artifact is missing; full provenance remains incomplete (`.cache/devin-r167/native-binding-audit.json`).
+- **Native test compatibility repaired:** reviewed4-file patch is installed and parent verified all installed hashes against the reviewed overlay. The unchanged153-node cohort passes native (78.39s) and byte-exact source (90.10s); source audit1032modules/0violations. Scoped lint passes. Parent `quality-hard` still fails at Ruff (rc2):1434diagnostic lines outside the4changed test files; later gates did not run. Evidence: `r179-installed-test-verify.log`, `r179-quality-hard.log`.
+
+- **Disk pressure:** observed root free space 85 MiB and home free space 1.1 GiB. An interface experiment hit ENOSPC; its retry still lacks the proof required to remove extra arguments. Infrastructure failure and semantic refusal are separate.
+- **Reproduced certificate binding defect:** moving helper bytes from `0x232c` to `0x232d` leaves the candidate verifier accepting the old certificate. Its hash omits region addresses. Independent reproducer: `.cache/devin-r169/verify_layout_negative.py`; results: `.cache/agent-tool-output/r169-certificate-layout-negative.json`. V2 now rejects this relocation: parent reran the regression successfully (r174-parametric-parent-regression.log). Certificate remains conditional, promotableFalse, with4open obligations; normal pipeline integration is still absent.
+- **Parametric proof candidate is not accepted:** environment endpoint checks plus a sampled threshold do not establish whole-domain equivalence. Require CFG/dataflow evidence or retain undischarged obligations. Full review: `.cache/devin-r166/parametric-proof/PARENT_REVIEW.md`. Fixed segments/registers, observable stack writes, and caller clobber contracts remain explicit obligations.
+- **Reproduced unsound stack effect (isolated candidate):** the recognized stack-probe prefix followed by a returning failure tail produces native netSPdelta0, but the candidate reports complete=True/delta−12 with failure_exit_proven=False. Parent executed the16bit counterexample; log `.cache/agent-tool-output/r177-failure-return-probe.log`, reproducer `.cache/devin-r177/failure_return_probe.py`. Integration rejected until failure-path nonreturn or guard infeasibility is proved from authoritative evidence.
+- **Current integration blockers:** SIMPLE V3 still needs the real call-stack effect at `0x2050` and moves semantic argument repair into postprocess, forbidden by the rewrite boundary; correction belongs in early lowering. Worker28231 owns the isolated IR-effect candidate. Caller-composition worker36614 finished with stubbed-DOS path observations; parent rejected them as semantic discharge. Worker17714 now traces canonical producer/consumer evidence only. Helper target-mismatch worker76167 and original153-test patch worker79114 are also live. No semantic candidate is integrated. References: each candidate's `PARENT_REVIEW.md` and `HANDOFF.md`.
+
+
+
+**Current status (r166):** corrective28-module installation and11builder regression tests were parent-verified. Final60-module provenance and22native test failures remain under controlled source/native review; “pre-existing” and ENOSPC-corruption attributions are not established.
+
+SIMPLE still fails full acceptance. Native main has emitted-C arity/declaration errors; source main timed out. Functions1f60/1fee are correctly conditional because their entry state came from a fixture, not binary-derived proof. A new isolated parametric-validation task must prove the whole admitted input domain before any promotion. Function1fa4's binary-evidence recovery path is distinct from ordinary tail proof; its ok status alone is no full-program acceptance.
+
+Interface candidate v1 is REJECTED: prototype-only argument deletion and name-only ctermsub declaration lacked required semantic authority. Nothing from that candidate was integrated. V2 must repair typed input/ABI evidence. Helper v2 now reaches some scoped nested proofs, but complete before/after validation is still pending.
+
+Active jobs: main28679(provenance/test attribution), hammerhead47857(helper), easy-summer93784(interfaceV2), polite67276(parametric proof). All implementation candidates remain isolated. Full16starters/118cells/Watcom scope unchanged; no new acceptance.
+
+Updated: 2026-11-17. This is the current issue index, not an acceptance report.
+A worker's report alone does not close an issue. Each closure needs retained
+before/after evidence at the affected execution boundary.
+
+See [failure diagnostics](failure-diagnostics.md) for per-run reports and
+[execution rules](agent-execution.md#failure-visibility) for mandatory visibility.
+Full command output remains in ignored `.cache/agent-tool-output/`; those local
+links are unavailable in a fresh clone unless the evidence is transferred.
+
+| ID | Status | Problem and user impact | Owner / closure evidence |
+| --- | --- | --- | --- |
+| CMP-01 | Open; fix in progress | CMP16 call proof can produce a helper-only segment-preservation certificate, while later prefix consumers require authenticated callee effects. First-call isolated success does not establish full function closure. | IR invocation/call-preservation owners. Prove first and dependent calls, then validate the original 565-byte main. |
+| CMP-02 | Open; diagnosis in progress | Scoped callee closure leaves selector/continuation obligations unresolved. Offered invocation-scope forwarding is a suspected missing link, not an accepted root cause. | IR scope consumers. Show consumed scope, discharged obligations and a complete caller result. |
+| PERF-01 | Open | Ordinary CMP16 runs still time out at 120 seconds in the latest retained work. Instrumented source microbenchmarks do not prove a normal CLI speedup. | Recovery/proof owners. Same binary, settings and coherent build; record stage timing, deadline cause and validation. |
+| CACHE-01 | Confirmed defect; removal/fix in progress | Speculative request census-artifact reuse returns the same mutable artifact. Mutation of summary materialized_count survives the next import. | Native import cache. Remove unsafe sharing or demonstrate isolation and current evidence; rerun the mutation oracle. |
+| CACHE-02 | Fix reported; acceptance pending | Verdict recall after deadline previously survived a live executable-byte mutation for a declared scope with no coverage object. | Invocation-domain owner. Keep the byte-mutation regression and verify the final deployed cohort. |
+| BUILD-01 | Bindings verified; behavior checks open | Parent matched all 51 semantic binaries to current source/config cache identities, and all three CLI binaries to their deployment manifest. These checks establish file correspondence, not semantic equivalence. | Native/CLI owners. Run actual workflows and retain their loaded identities; see r157-binding-audit.log and r157-cli-binding-verify.log. |
+| BUILD-02 | Native test crash under investigation | Earlier CLI call-inventory crashes remain unattributed. After deployment, a new helper-consumption test also SIGSEGVs in native mode while passing from source. Untouched crash-site lines do not establish that the failure predates this work. | IR/native owner. Compare real-byte controls and exact failing cases; do not equate a mocked-test crash with ordinary CLI failure. |
+| BUILD-03 | Deployment preflight review open | Current batch deployment helper overwrites native artifacts sequentially without rechecking source hashes or retaining rollback backups; its atomic-deployment claim is unsupported. Builder defaults also differ from the previously pinned directive description, requiring effective-flag verification. | Native deployment owner. Validate source/artifact/build receipts, preserve prior cohort and rollback, then run controlled source/native regressions. See current parent review before deployment. |
+| BUILD-04 | Semantic batch completed; disk still constrained | GCC exhausted disk while writing temporary assembly. Retried semantic artifacts now cover all 51 targets and passed source/config binding checks; low free space still affects further work. | Build owner. Use supported -pipe for subsequent jobs, retain receipts/backups, and reclaim only completed own intermediates. Evidence: r157-enospc-cause.log and r157-gcc-pipe-support.log. |
+| DIAG-01 | CLI group deployed (Cython 3.3.1); end-to-end run pending | Three CLI binaries rebuilt with Cython 3.3.1 and their backups match pinned per-module receipts (`.cache/devin-r156/cli-native/manifest.json`); the diagnostics helper remains interpreted. Native parser/class/helper checks passed, and 22 focused tests passed on the deployed cohort, with source-loader boundary fixtures. Actual ordinary CLI reporting is being verified through the full SIMPLE run after the semantic 3.3.1 cohort deploys. | CLI/full-case verifier. Keep missing producer fields explicit; helper calls and source-loaded fixtures alone do not prove native end-to-end reporting. |
+| ACCEPT-01 | Fixed in toolchain; parent probes green | `full_program_accepted` now requires PASSED + FULL_PROGRAM scope + `ProofDischarge.UNCONDITIONAL`. Conditional/missing discharge keeps true scope but rejects acceptance (`proof_discharge` recorded). | Compiler toolchain acceptance. `test_complete_inventory_does_not_discharge_conditional_proof`, `test_missing_discharge_state_rejects_acceptance`; parent `test_parent_conditional_acceptance.py` green. |
+| ACCEPT-02 | Fixed in toolchain; parent probe green | `run_suite`, runner and csmith exit codes, and rerun selection now require `full_program_accepted`, not outcome PASSED alone. | Compiler toolchain suite. `test_program_suite_rejects_successful_function_fixture`, `test_rerun_reexecutes_passed_but_unaccepted_rows`; parent `test_parent_program_suite_gate.py` green. |
+| VALID-01 | Review needed | Existing helper-model validation compares normalized generated C against a name-selected model. That is not by itself binary semantic equivalence. | Validation owner. Audit provenance and mark conditional/model evidence explicitly; do not inflate coverage. |
+| COV-01 | Not accepted | Historical 2/16 starter claims were withdrawn; no newly established full-program accepted count. Matrix remains 0/118 in current handoff. Split CMP16 is a diagnostic, not replacement acceptance. | Coverage plan. Complete all 16 starters, 118 case/profile pairs and final Watcom with full-program semantic evidence. |
+| CMP-03 | Historical blocker; current status unverified | Round 75 reported return constants lost at collapsed goto labels. Later call-proof work does not establish that return preservation is fixed. | Structuring/return-chain owner. Recheck original function, required returns/calls and validation after recovery succeeds. |
+
+## Evidence entry points
+
+- Current semantic review and unresolved obligations:
+  [parent review](../.cache/devin-r92/recovery/PARENT_REVIEW.md),
+  [active semantic work log](../.cache/agent-tool-output/r150-first-call-fix.log).
+- Mutable cache reproduction:
+  [retained failing result](../.cache/agent-tool-output/r150-cache-mutation-result.log).
+- Deadline/byte mutation:
+  [failing probe](../.cache/agent-tool-output/r141-declared-byte-probe.log),
+  [old-native control](../.cache/agent-tool-output/r141-old-native-counterexample.log),
+  permanent test `tests/ir/test_invocation_domain_verdict_recall.py`.
+- Conditional and scope acceptance:
+  [conditional oracle](../.cache/devin-r91/coverage-scope/test_parent_conditional_acceptance.py),
+  [suite-scope oracle](../.cache/devin-r91/coverage-scope/test_parent_program_suite_gate.py).
+- Diagnostics implementation, focused test claims and broader native failures:
+  [implementation log](../.cache/agent-tool-output/r153-diagnostics.log),
+  [follow-up log](../.cache/agent-tool-output/r154-diagnostics-followup.log),
+  [parent source regression, 22 passed](../.cache/agent-tool-output/r155-diagnostics-parent-test.log),
+  [retained exit status](../.cache/agent-tool-output/r155-diagnostics-parent-test.exit),
+  [integration review](../.cache/devin-r153/diagnostics/PARENT_REVIEW.md).
+
+## Maintenance rule
+
+When a new blocker, recurring failure or invalid acceptance claim is discovered,
+add or update its row with observed behavior, confidence, owner and closure
+evidence. Keep suspected causes separate from observed failures. Do not silently
+erase resolved issues: record the fixing change and passing evidence, then archive
+them when this index becomes unwieldy. A missing diagnostic field is itself visible
+as missing; it is never inferred from a log substring or reported as success.
+
+Parent evidence: [51 semantic bindings](../.cache/devin-r157/native-binding-audit.json), [CLI bindings](../.cache/agent-tool-output/r157-cli-binding-verify.log), [CLI backups](../.cache/agent-tool-output/r157-cli-backup-verified.log), [32 cache tests from source](../.cache/agent-tool-output/r157-cache-source-control.log). These do not establish a completed program round trip.
+
+### Cython 3.3.0 miscompilation — upgrade in progress
+
+Actual generated C omitted required attribute loads in native import-surface cache and replay code, passing NULL to iteration helpers. The full SIMPLE roundtrip also crashed with SIGSEGV; this is not limited to synthetic tests. Regenerating the inspected module with Cython 3.3.1 restored the missing load. The installed environment and `uv.lock` now use 3.3.1; all three dependency declarations require `Cython>=3.3.1,<4`.
+
+The known 51-module semantic cohort and three CLI modules are being rebuilt. Closure requires deployment receipts, native regressions and a fresh full SIMPLE run; the compiler update alone is not semantic acceptance. The previous SIMPLE result remains `decompile_failed`, scope `unproven`, proof discharge `missing`. Evidence: `.cache/agent-tool-output/cython-verify-version.log`, `.cache/devin-r91/coverage-scope/native/roundtrip-v2/coverage-result.json`. Owners: main Devin `unmarred-bathroom` (semantic cohort), `polite-coyote` (dependency pin and CLI cohort).
+
+Cython upgrade checkpoint: CLI3 source hashes, deployed binary hashes and 3.3.1 receipts independently matched (`r158-cli-binding-check.log`). Semantic batch built 50/51 but refused deployment after `decompiler_postprocess_stage` exhausted disk writing GCC assembly scratch; `-pipe` was absent in that batch. Main worker is retrying only the failed target using a separate temporary build location. Prior native files remain until verified deployment. Full SIMPLE rerun is queued with `easy-summer`, supervisor 91413; no new acceptance yet.
+
+Post-upgrade control: native real-byte probe still crashes after the new deployment (exact affected cohort review remains open). Parent ran `probe_23f9` through the byte-exact source runner: rc0, first-callsite analysis1.5s,263 owned modules, zero native-shadow violations. This establishes source execution of that probe, not full closure: callee absent and invocation scope absent. Evidence: `.cache/agent-tool-output/r159-source-probe.log`, `.cache/devin-r158/source-probe-audit.json`. A same-probe native comparison is required before attributing the remaining crash.
+
+**Deployment regression, parent verified:** the reported 60-module Cython3.3.1 installation is mixed. Canonical source/config audit found29 verified,30 mismatches and1 artifact outside the standard cache;29 mismatched deployed hashes exactly match the previously audited3.3.0 cohort. Thus remaining crashes cannot yet be attributed to3.3.1. Evidence: `.cache/devin-r158/native-binding-audit-331.json`, `r159-binding-diagnosis.log`. Fix selection by exact cache identity, not glob/mtime, before new compiler debugging. Separately, source full collection completed in48.6s with267 source modules: helper accepted, next call dependency_unproven, seven later callees incomplete; still no full-function acceptance.
+
+**CMP16 producer evidence (r161):** source instrumentation found nonempty nested callsite sets and successful coverage gates, but zero produced proofs. Seven effect-closure observations all returned empty proof tuples; the rejected callee0x211d has four nested sites both with and without invocation scope. This locates the next investigation inside `_nested_callsite_proof_8616`, not after tuple attachment. Evidence `.cache/devin-r161/SEMANTIC-FINDING.md`; full logs/typed records alongside. No refusal was weakened and no semantic fix claimed.
+
+**CMP16 nested helper gap (r162):** real-byte windows bind unresolved nested calls0x2123 and0x1f66 to helper0x26fa, already handled at top-level0x23f9. Other nested proof attempts return typed `dependency_missing`;0x2960 independently returns `target_mismatch`. See `.cache/devin-r162/SEMANTIC-FINDING.md`. The next repair must bind authenticated helper effects into nested proof contracts, not weaken dependency checks.
+
+**Builder receipt fix verified (r162):** parent independently ran all11focused receipt/flag tests in private fixture directories:11passed19.36s,rc0. Executed builder hash matches current source. Evidence `r162-builder-isolated-tests.log`, `.cache/devin-r162/builder-tests-source-audit.json`. This closes the tested receipt identity/path/active-manifest regressions, not production cohort deployment or whole-program acceptance.
+
+**Workaround for build queue (r163):** isolated worker `hammerhead-cupboard` (23284) is implementing the nested-helper proof fix in `.cache/devin-r163/nested-helper/`; production sources remain under main ownership. FullSIMPLEv3 result file is still absent; latest faulthandler log does not establish lock acquisition. Main build log currently shows the618738-line generated postprocess_calls C file, so build time must not be reported as decompilation time.
+
+**Whole-SIMPLE source control (r164):** parent runs the unchanged acceptance path using private output and process-local source imports to bypass the production build queue. Original artifact/source hashes verified. Completed serial-worker audits show1226/1227owned source modules with zero shadows; first function is conditional, so no whole-program acceptance. Source bootstrap initially treated a script file as an import directory; its private hook now rejects non-directories. Audit filenames gained unique boot IDs to avoid PID-namespace collisions; earlier audits were preserved by content hash. Evidence `.cache/devin-r164/source-simple/`, `r164-source-simple-retry.log`.
+
+### CMP16 call-input gate chain (r98, 2026-11-21)
+
+**Position refusal eliminated:** the MSC 5.1 stack-probe prologue (`mov ax,0; call aNchkstk`, helper byte-pattern matched at 0x259a) refused every CALL position proof because the probe-consumption owner only ran in postprocess — after call-input lowering had already demanded one structured call per source CALL site. Fixed in commit 72be8d279: the structuring lowering sequence now ensures the callsite summary inventory and runs the probe lowerer before the CSI gate; the probe summary map backfills from the authoritative addr-keyed inventory via `ins_addr` tags. Evidence: PSP probe `inventory=21 consumed=['0x2123']` on main attempt 2; `position_unproven` gone for all 7 CMP16 functions (tests/lowering -k stack_probe: one pre-existing traversal-contract failure fixed by the zero-fact short-circuit; 3 remaining failures confirmed pre-existing via stash baseline).
+
+**Remaining gate — unowned-sp (next frontier):** after the position gate passes, CSI refuses at `_has_unowned_sp`: exactly ONE unowned esp-lane reference per function (`inertia_esp` @ 0x10018, region=fn, category inertia_gp_register_state) inside the prologue push write pattern `CStatements[CAssignment(CVariable = CBinaryOp) ×3-4]` (rendered: `inertia_esp = (inertia_esp & 0xffff0000) | ((inertia_ebp & 0xffff) - 2) & 0xffff` = `push bp`). The esp-lane exemption needs an entry-SP capture, which is use-driven (observe requires len(captures)==1 AND uses) and never publishes for functions without entry-SP-projection returns — a designed deadlock for raw prologue pushes. POINT main passes this gate, so its pre-CSI lowering of `push bp` is the answer key for the next repair. Do not weaken the exemption; the fix belongs in the pass that owns prologue-push esp-lane writes (GP/stack materialization order before CSI).
+
+**r96-98 salvage skip guards are moot:** `_collect_discard_salvages_8616` returns early under the (now dead) call-position refusal ("architectural call positions remain unproven"), so the typed discard-family skip infrastructure never executed for main. Keep the recording; the guards become reachable only when a discard survives with positions proven.
+
+**Measurement notes:** BIND internals probe live (main bind 15.2-17.9s: 19 memo-miss reaching calls ~7.9s + remainder in zero-extension storage path); recover exact-source memo landed (`_RECOVER_BEFORE_MEMO_8616`). Suite lane main still ~130s and killed at the 120s budget mid-fallback; with the unowned-sp gate open, the first-validation failure family (call_interfaces ×21) collapses and the discard/fallback cycle should disappear with it.
