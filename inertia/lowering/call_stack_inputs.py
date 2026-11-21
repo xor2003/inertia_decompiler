@@ -288,14 +288,12 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     if position is None:
         _csi_binding_probe_8616("position-none")
         return False
-    if not isinstance(entry.variable, SimTemporaryVariable):
-        _csi_binding_probe_8616("entry-not-temporary")
+    if not isinstance(entry.variable, SimTemporaryVariable) or operator.ne(layout.marker.entry_tmp_id, entry.variable.tmp_id):
+        _csi_binding_probe_8616("entry-tmp-neq marker=%r current=%r"
+                                % (layout.marker.entry_tmp_id,
+                                   entry.variable.tmp_id
+                                   if isinstance(entry.variable, SimTemporaryVariable) else None))
         return False
-    # The wrapper's recorded entry_tmp_id can differ after a capture
-    # republish renumbers temporaries; the structural comparison of the
-    # wrapper's own pre/post SP writes against freshly built writes over the
-    # CURRENT entry is the binding's currency proof, so a recorded id alone
-    # must not veto it.
     pairs = ((layout.pre_write, position.callee_entry_offset), (layout.post_write, position.caller_after_offset))
     for actual, offset in iter(pairs):
         expected = _sp_write(codegen, function, entry, offset)
