@@ -294,3 +294,7 @@ Landed (committed): owner-consumed probe sites in collect (registered probe targ
 ### R110: two fixes landed; two refined sub-refusals (2026-11-21)
 
 Landed: the probe-allocation window scan (same-address IR rows skipped, mov ax,N accepted at call_addr-3) and binding currency by structure (tmp-identity veto relaxed; the sp-write structural comparison over the current entry is the proof). Remaining, with dumps: (1) sp-write-neq offset=-4 lhs=True rhs=False — one wrapper's pre-write RHS differs structurally after regeneration; next dump both expression shapes; (2) authority-neq — the probe-site plan is still built: the guard reads instruction.args[0] as CONST, but that call's target is proven through the direct-target binding path (non-constant operand); next dump args[0] plus the prior-row addresses at the guard, then read the target from the position proof instead of the operand.
+
+### R111: unwrap and tmp-relax reverted by guard contracts (2026-11-21)
+
+Both drift normalizations (unwrap-and-rematerialize; tmp-veto relaxation) broke the documented guard: a stale/forged wrapper capture identity must refuse (test_corrupted_context_refuses_before_consumer). Reverted (commits + revert); window-scan stays. Path forward: make the republished capture actually reuse the wrappers' recorded tmp id — probe which node/variable occupies temp 0 at the fresh publication (free the dead stale binding, or find why the regenerated tree binds temp 0). Evidence chain preserved: sp-write rhs shapes matched exactly except SimTemporaryVariable#0 vs #66.
