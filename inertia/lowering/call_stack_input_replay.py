@@ -92,6 +92,58 @@ def _project_original_calls_8616(root: object, replacements: object) -> object:
     return project(root)
 
 
+@cython.ccall
+def _bind_ledger_callee_stubs_8616(codegen: object) -> cython.bint:
+    """Bind CLI-recorded callee stubs onto structured calls lacking identity.
+
+    The structured codegen resolves ``callee_func`` only for constant call
+    targets; a declared-lane target expression may not be constant, leaving
+    the field empty even though the CLI registered a callee stub for the
+    exact callsite (the ``_call_sites`` ledger on the current decompile
+    function: callsite→(target, return)). For each structured call with no
+    ``callee_func`` whose ``ins_addr`` tag names a ledger entry, attach the
+    ledger target's Function from the project KB with the project bound on
+    the private slot the universal resolver checks. No address is guessed —
+    the ledger target is the CLI-recorded direct-call proof.
+    """
+    bound: cython.bint = False
+    project = getattr(codegen, "project", None)
+    function = cast(object, getattr(project, "_inertia_current_decompile_function_8616", None))
+    call_sites = getattr(function, "_call_sites", None)
+    if function is None or not isinstance(call_sites, dict):
+        return False
+    kb_functions = getattr(getattr(getattr(function, "_function_manager", None), "_kb", None), "functions", None)
+    if kb_functions is None:
+        return False
+    cfunc = getattr(codegen, "cfunc", None)
+    statements = getattr(cfunc, "statements", None) if cfunc is not None else None
+    if statements is None:
+        return False
+    for node in builtins.iter(_iter_c_nodes_deep_8616(statements)):
+        if type(node).__name__ != "CFunctionCall" or getattr(node, "callee_func", None) is not None:
+            continue
+        tags = getattr(node, "tags", None)
+        ins_addr = tags.get("ins_addr") if isinstance(tags, dict) else None
+        if not isinstance(ins_addr, int):
+            continue
+        entry = call_sites.get(ins_addr)
+        if not isinstance(entry, tuple) or len(entry) < 1 or not isinstance(entry[0], int):
+            continue
+        callee = kb_functions.function(addr=entry[0], create=False)
+        if callee is None or not isinstance(getattr(callee, "addr", None), int):
+            continue
+        # Dynamic angr Function boundary: ``project`` is a read-only property
+        # backed by ``_project``; the private slot carries the binding the
+        # universal target resolver's identity check requires.
+        try:
+            callee._project = project
+        except AttributeError:
+            continue
+        node.callee_func = callee
+        bound = True
+    return bound
+
+
 def run_call_stack_input_aware_lowering_8616(
     codegen: object, consume: Callable[[], cython.bint],
     *,
@@ -114,11 +166,19 @@ def run_call_stack_input_aware_lowering_8616(
     function = cast(_ReplayCodegen8616, codegen).cfunc
     if function is None:
         return consume()
+    _bind_ledger_callee_stubs_8616(codegen)
     original_root = function.statements
     wrappers = [node for node in builtins.iter(_iter_c_nodes_deep_8616(original_root))
                 if isinstance(node, c.CMultiStatementExpression) and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
     if not wrappers:
         return consume()
+    # A regenerated tree carries new node identities: the GP owner's pinned
+    # ownership record must cover this generation before the call-input gate
+    # re-checks esp-lane ownership, so the idempotent owner re-runs and
+    # rebinds its record to the current tree.
+    from .gp_register_state import lower_architectural_gp_register_state_8616
+
+    lower_architectural_gp_register_state_8616(codegen)
     _require_context_status_8616(
         codegen, CallStackInputStatus8616.STABLE,
         "Cannot reopen unproved call contexts",

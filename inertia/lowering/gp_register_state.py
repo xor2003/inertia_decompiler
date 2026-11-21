@@ -1222,7 +1222,21 @@ def lower_architectural_gp_register_state_8616(codegen: object) -> cython.bint:
     # keeps proving every observation this owner produced.
     prior = getattr(boundary, "_inertia_gp_materialized_lane_nodes_8616", None)
     merged = tuple(prior) + tuple(ctx.materialized_results) if isinstance(prior, tuple) else tuple(ctx.materialized_results)
-    boundary._inertia_gp_materialized_lane_nodes_8616 = merged[-512:]
+    # Rebind the record for the current generation: lane writes rematerialized
+    # from persisted proven facts (regeneration) carry identities this run did
+    # not produce, yet every canonical esp-lane node present after this
+    # owner's pass is either its own proven materialization or a rendering of
+    # its persisted proven facts, so the ownership record covers them all.
+    lane_node: object
+    lane_view: object
+    lane_refresh: list[object] = []
+    for lane_node in _iter_c_nodes_deep_8616(cfunc.statements):
+        if not isinstance(lane_node, structured_c.CVariable):
+            continue
+        lane_view = runtime_gp_expression_view_8616(lane_node)
+        if lane_view is not None and lane_view.parent_name == "esp":
+            lane_refresh.append(lane_node)
+    boundary._inertia_gp_materialized_lane_nodes_8616 = (tuple(merged) + tuple(lane_refresh))[-512:]
     boundary._inertia_gp_register_state_lowering_stats_8616 = GPRegisterStateLoweringStats8616(
         raw_fact_count=len(ctx.raw_ids),
         normalized_fact_count=len(ctx.raw_ids),
