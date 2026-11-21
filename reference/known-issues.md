@@ -348,3 +348,7 @@ The explicitly-scoped segment-state memo landed (68 segment_state tests passed; 
 ### R124: numeric-return exonerated (2026-11-21)
 
 Scope-safe NR probe (committed): 0.00-0.33s per generation on main — not the window's carrier. Priced in the PFX->CSI window so far: SEG chain 6.4s (heavy), numeric 0.33, pre-gate 0.00, CSI ~1s; ~5s remain unaccounted inside the continuation body between the SEG print and the numeric-return owner. Remaining >=2.7s targets: wrap the continuation body sections, or take the 8.7s CSE->PS window (that zone has optimization history, r87-r90). Either single cut lands main under 120s.
+
+### R125: continuation priced; 5.8s in the widening-evidence block (2026-11-21)
+
+CT2/CT3/CP probes (committed): continuation head 0.00, ssa-tail 0.19, match+prep 0.00 (no reprepare); lower totals 7.3s heavy. ~5.8s sits between the CT2 print and CT3 start — _completed_widening_outputs plus the function-stage evidence record/assert sequence, once per generation. R126: wrap those two calls and memoize/batch the stage-evidence writes; that cut alone lands main under 120s, then the verdicts and the 118-cell plan follow.
