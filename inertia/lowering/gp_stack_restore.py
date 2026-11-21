@@ -534,6 +534,52 @@ def _materialize_fact_8616(
     return True
 
 
+@cython.ccall
+def _restore_reload_is_dead_8616(containers: object, fact: object) -> cython.bint:
+    """Prove no read consumes the fact's stack bytes anywhere in the tree.
+
+    The restore's reload is the only carrier of the saved value into the
+    function's live dataflow; the lowering materializes such reads as stack
+    locals at the Alias-proven offsets. When every node referencing those
+    exact byte offsets is an assignment destination (the save side), the
+    reload was eliminated as dead and the restore has nothing to rebind.
+    """
+    statement: object
+    node: object
+    variable: object
+    write: object
+    wanted = frozenset(fact.stack_offsets)
+    for container in iter(containers):
+        for statement in builtins.iter(tuple(container.statements)):
+            write_nodes = _assignment_lhs_nodes_8616(statement)
+            for node in _iter_c_nodes_deep_8616(statement):
+                if not isinstance(node, structured_c.CVariable):
+                    continue
+                variable = node.variable
+                if not (isinstance(variable, SimStackVariable)
+                        and variable.base == ("bp",)
+                        and variable.offset in wanted):
+                    continue
+                is_write = False
+                for write in iter(write_nodes):
+                    if write is node:
+                        is_write = True
+                        break
+                if not is_write:
+                    return False
+    return True
+
+
+@cython.ccall
+def _assignment_lhs_nodes_8616(statement: object) -> object:
+    """Collect every assignment destination node in one statement subtree."""
+    lhs_nodes: list[object] = []
+    for node in _iter_c_nodes_deep_8616(statement):
+        if isinstance(node, structured_c.CAssignment):
+            lhs_nodes.append(node.lhs)
+    return tuple(lhs_nodes)
+
+
 def materialize_gp_stack_restores_8616(codegen: object) -> cython.bint:
     """Materialize every Alias-proven 16-bit GP stack restoration fact."""
     cfunc: object
@@ -596,6 +642,14 @@ def materialize_gp_stack_restores_8616(codegen: object) -> cython.bint:
         if (has_materialized_gp_stack_bytes_8616(codegen, containers, fact)
                 or has_materialized_gp_local_reload_8616(codegen, containers, fact)
                 or has_materialized_gp_local_return_8616(codegen, containers, fact)):
+            completed_pairs.add(key)
+            continue
+        if _restore_reload_is_dead_8616(containers, fact):
+            # The proven restore reload was legitimately eliminated as dead:
+            # the saved register is never read after the restore point, so no
+            # statement consumes the fact's stack bytes in a read anywhere in
+            # the current tree (writes alone prove the save side). Nothing
+            # remains to give a snapshot identity, and the pair is satisfied.
             completed_pairs.add(key)
             continue
         if _materialize_fact_8616(
