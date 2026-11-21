@@ -372,3 +372,7 @@ Landed (committed): structural digest codec (9.1s pickle window removed — no l
 ### R129: census cache landed; assert=9.8s is SSA resolution (2026-11-21)
 
 Landed (committed): content-keyed exact-range census cache (bytes-hash key; manager boundaries re-derive; revision results never cached). The WE split probe re-pins the evidence cost: drop 0.00, record 1.19, assert 9.79 — the native admission re-resolves the SSA artifact per prerequisite stage (five per assert). R130: profile registered_function_ssa_artifact_8616 (likely a full SSA digest/comparison per resolution) and memoize it on the SSA artifact object exactly like the r90 IR-digest memo — that ~10s cut lands main under 120s several times over; then the verdicts and the 118-cell plan.
+
+### R130: body-digest memo landed; assert 9.8 -> 4.1s (2026-11-21)
+
+Landed (committed): the pinned body-digest memo collapses the native admission's five per-stage SSA re-resolutions to one digest per registered object (WE assert block 9.79s -> 4.10s on heavy generations; drop 0.00, record 0.60). The suite run still reaches the 122s timeout: with the CSE window gone and assert halved, the remaining carriers are CORE ~30s, the PFX->CSI window (SEG chain + the residual 4s admission), the materialized->binding unwrap cycle (~17s), and the regeneration rounds themselves. Any further single cut (unwrap-cycle memoization per generation, or CSE internals) lands main under 120s; then the verdicts and the 118-cell plan.
