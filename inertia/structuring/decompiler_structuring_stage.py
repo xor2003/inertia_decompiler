@@ -3100,9 +3100,20 @@ def _continue_structuring_stack_semantics_8616(
     prepared: object,
 ) -> cython.bint:
     """Continue this baseline, repreparing if intervening owners changed input."""
-    if prepared is None or not prepared.matches(project, codegen):
+    import time as _cp_time
+
+    _cp_t = _cp_time.perf_counter()
+    _cp_reprepared = prepared is None or not prepared.matches(project, codegen)
+    if _cp_reprepared:
         _prepare_structuring_stack_semantics_8616(project, codegen)
-    return _lower_prepared_structuring_stack_semantics_8616(project, codegen)
+    _cp_low_t = _cp_time.perf_counter()
+    _cp_result = _lower_prepared_structuring_stack_semantics_8616(project, codegen)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cp_f:
+            _cp_f.write("[pass] CP match+prep=%.2f rep=%s lower=%.2f\n"
+                        % (_cp_low_t - _cp_t, _cp_reprepared,
+                           _cp_time.perf_counter() - _cp_low_t))
+    return _cp_result
 
 
 def _lower_prepared_structuring_stack_semantics_8616(
@@ -3133,12 +3144,25 @@ def _lower_prepared_structuring_stack_semantics_8616(
             layer="structuring_lowering",
         )
     changed = False
+    import time as _ct_time
+
+    _ct_marks: list = []
+    _ct_t = _ct_time.perf_counter()
     with _timed_owner("carry_borrow_widening"):
         apply_carry_borrow_widening_pipeline_8616(project, codegen)
+    _ct_marks.append(("carry-borrow", _ct_time.perf_counter() - _ct_t)); _ct_t = _ct_time.perf_counter()
     with _timed_owner("cfg_execution_ownership"):
         codegen._inertia_cfg_execution_ownership_8616 = _cfg_ownership.build_cfg_ownership_artifact(codegen)
+    _ct_marks.append(("cfg-own", _ct_time.perf_counter() - _ct_t)); _ct_t = _ct_time.perf_counter()
     with _timed_owner("stack_memory_object_widening"):
         apply_x86_16_stack_memory_object_widening_8616(project, codegen)
+    _ct_marks.append(("smem-widen", _ct_time.perf_counter() - _ct_t)); _ct_t = _ct_time.perf_counter()
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        _ct_parts: list = []
+        for _ct_name, _ct_dt in _ct_marks:
+            _ct_parts.append("%s=%.2f" % (_ct_name, _ct_dt))
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _ct_f:
+            _ct_f.write("[pass] CT2 %s\n" % (" ".join(_ct_parts),))
     widening_outputs = _completed_widening_outputs_8616(codegen)
     if isinstance(function_addr, int):
         drop_function_stage_evidence_8616(project, function_addr, FunctionLifecycleStage8616.WIDENING)
@@ -3156,6 +3180,9 @@ def _lower_prepared_structuring_stack_semantics_8616(
             layer="structuring_lowering",
         )
     before_materialized = int(getattr(codegen, "_inertia_semantic_stack_materialized_count", 0) or 0)
+    import time as _ct3_time
+
+    _ct3_t = _ct3_time.perf_counter()
     with _timed_owner("stack_memory_ssa_lowering"):
         memory_ssa_lowering = lower_x86_16_stack_memory_ssa_alias_artifact(codegen)
     with _timed_owner("wide_call_output_lowering"):
@@ -3184,6 +3211,10 @@ def _lower_prepared_structuring_stack_semantics_8616(
         changed = bool(lower_runtime_ss_segment_helpers_to_stack_8616(codegen, project=project)) or changed
     with _timed_owner("stable_ss_linear_lowering"):
         changed = bool(lower_stable_ss_linear_stack_dereferences_8616(codegen, project=project)) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _ct3_f:
+            _ct3_f.write("[pass] CT3 ssa-tail=%.2f\n"
+                         % (_ct3_time.perf_counter() - _ct3_t,))
     with _timed_owner("numeric_stack_pointer_return_lowering"):
         import time as _nr_time
 
