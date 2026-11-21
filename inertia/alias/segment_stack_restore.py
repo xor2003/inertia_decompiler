@@ -12,18 +12,21 @@ names, rendered assembly, or C shape.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
 from typing import Final, Protocol, cast
 
+import cython
+
 from inertia.ir.constant_flow import IRConstantFlow8616
-from inertia.ir.core import IRAddress, IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
+from inertia.ir.core import IRAddress, IRFunctionArtifact, IRInstr, IRValue, MemSpace
 from inertia.ir.segment_state_transfer import SEGMENT_REGISTER_SET, SegmentRestoreSource
 
 from .segment_stack_fragments import (
@@ -46,9 +49,6 @@ from .stack_restore_state import (
 from .stack_restore_state import (
     stack_restore_state_8616 as _stack_state,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "SegmentStackRestoreArtifact8616",
@@ -287,6 +287,69 @@ def _restore_fact_for_write_8616(
 
 
 @cython.ccall
+def _authenticated_call_effect_delta_8616(instruction: IRInstr, effect: object) -> int | None:
+    """Authenticate one per-call effect record against its CALL instruction.
+
+    A present coordinate record must authenticate its source CALL: callsite
+    identity, the bound target, and a proven delta consistent with the owned
+    net projection. Without coordinates, only a complete effect's owned net
+    delta applies. An unauthenticated record yields ``None`` — never a
+    fallback guess.
+    """
+    target: object
+    target_bound: object
+    coordinates: object
+    if effect is None:
+        return None
+    coordinates = effect.stack_coordinates
+    if coordinates is not None:
+        target = instruction.args[0] if instruction.args else None
+        target_bound = coordinates.source is not None and coordinates.source.matches_call(instruction)
+        if isinstance(target, IRValue) and target.space is MemSpace.CONST and type(target.const) is int:
+            target_bound = target_bound and operator.eq(coordinates.target_addr, target.const)
+        if (
+            operator.eq(coordinates.callsite_addr, instruction.addr)
+            and coordinates.net_sp_delta is not None
+            and operator.eq(coordinates.net_sp_delta, effect.net_stack_delta)
+            and target_bound
+            and coordinates.has_proven_sp_delta
+        ):
+            return coordinates.net_sp_delta
+        return None
+    if effect.complete and effect.net_stack_delta is not None:
+        return effect.net_stack_delta
+    return None
+
+
+@cython.ccall
+def authenticated_call_sp_coordinate_delta_8616(instruction: IRInstr) -> int | None:
+    """Return the per-CALL machine SP delta admitted by retained evidence.
+
+    The CALL's own attached ``call_stack_effect`` is authenticated end to
+    end; consumers solving whole bodies use this to admit a CALL as a
+    transfer boundary rather than an opaque external effect.
+    """
+    return _authenticated_call_effect_delta_8616(instruction, instruction.call_stack_effect)
+
+
+@cython.ccall
+def authenticated_call_evidence_delta_8616(instruction: IRInstr, evidence: object) -> int | None:
+    """Authenticate a detached per-call effect offered for one CALL.
+
+    Scoped compositions may carry a per-callsite proven effect beside the
+    artifact instead of rewriting instruction records. A detached record must
+    carry its own coordinate proof: without ``stack_coordinates`` nothing
+    binds the record to this instruction or its target, so a bare ``complete``
+    flag cannot substitute for the callsite authentication an attached record
+    gets from physical attachment. Its own liveness checks still re-run on
+    every consumption.
+    """
+    if evidence is None or evidence.stack_coordinates is None:
+        return None
+    return _authenticated_call_effect_delta_8616(instruction, evidence)
+
+
+@cython.ccall
 def _call_effect_stack_state_8616(
     instruction: IRInstr,
     instruction_entry_state: _SegmentStackAliasState8616,
@@ -294,7 +357,6 @@ def _call_effect_stack_state_8616(
     """Return (sp_delta, stack_bytes, bp_delta) after one CALL boundary."""
     call_entry_sp: object
     coordinate_delta: object
-    coordinates: object
     effect: object
     effect = instruction.call_stack_effect
     bp_delta = (
@@ -304,28 +366,7 @@ def _call_effect_stack_state_8616(
     )
     if effect is None:
         return None, {}, bp_delta
-    coordinates = effect.stack_coordinates
-    if coordinates is not None:
-        # A present coordinate record must authenticate its source CALL:
-        # callsite identity, the bound target, and a proven delta consistent
-        # with the owned net projection. No legacy fallback applies.
-        target = instruction.args[0] if instruction.args else None
-        target_bound = coordinates.source is not None and coordinates.source.matches_call(instruction)
-        if isinstance(target, IRValue) and target.space is MemSpace.CONST and type(target.const) is int:
-            target_bound = target_bound and operator.eq(coordinates.target_addr, target.const)
-        coordinate_delta = (
-            coordinates.net_sp_delta
-            if operator.eq(coordinates.callsite_addr, instruction.addr)
-            and coordinates.net_sp_delta is not None
-            and operator.eq(coordinates.net_sp_delta, effect.net_stack_delta)
-            and target_bound
-            and coordinates.has_proven_sp_delta
-            else None
-        )
-        if coordinate_delta is None:
-            return None, {}, bp_delta
-    else:
-        coordinate_delta = None
+    coordinate_delta = authenticated_call_sp_coordinate_delta_8616(instruction)
     if coordinate_delta is not None:
         # A proven per-call SP coordinate survives uncertain memory effects:
         # the machine delta applies even when the preservation census refused.
@@ -339,6 +380,10 @@ def _call_effect_stack_state_8616(
             else {}
         )
         return sp_delta, stack_bytes, bp_delta
+    if effect.stack_coordinates is not None:
+        # A present but unauthenticated coordinate record cannot fall back to
+        # the conflated owned projection.
+        return None, {}, bp_delta
     if effect.complete and effect.net_stack_delta is not None:
         call_entry_sp = instruction_entry_state.sp_delta
         sp_delta = None if call_entry_sp is None else call_entry_sp + effect.net_stack_delta
@@ -381,11 +426,15 @@ def _call_exit_state_8616(
     instruction: IRInstr,
     instruction_entry_state: _SegmentStackAliasState8616,
     call_deltas: object,
+    bp_preserving_calls: object = frozenset(),
 ) -> object:
     """Apply one CALL's callee effect: scoped overlay or universal fields.
 
     A scoped caller-visible delta applies only to SP: the callee body's byte
     identities and BP coordinate stay unproven under scoped-only evidence.
+    When the same admitted effect record proves the incoming BP word survives
+    this exact call, the caller's BP coordinate stays proven across the
+    boundary instead of being conservatively dropped.
     """
     entry_sp: object
     overlay: object
@@ -396,7 +445,13 @@ def _call_exit_state_8616(
     )
     if overlay is not None:
         entry_sp = instruction_entry_state.sp_delta
-        return (None if entry_sp is None else entry_sp + overlay), {}, None
+        preserved_bp = (
+            instruction_entry_state.bp_delta
+            if isinstance(instruction.addr, int)
+            and instruction.addr in bp_preserving_calls
+            else None
+        )
+        return (None if entry_sp is None else entry_sp + overlay), {}, preserved_bp
     return _call_effect_stack_state_8616(instruction, instruction_entry_state)
 
 
@@ -410,6 +465,7 @@ def _transfer_block(
     allow_constant_values: cython.bint = False,
     persistent_constants: cython.bint = False,
     call_deltas: Mapping[int, int] | None = None,
+    bp_preserving_calls: object = frozenset(),
     value_observer: Callable[[IRInstr, StackPointerSnapshots8616, int | None, int | None], None] | None = None,
     call_observer: Callable[[IRInstr, int | None, int | None], None] = _ignore_call_positions,
 ) -> tuple[list[SegmentStackRestoreFact8616], _SegmentStackAliasState8616]:
@@ -487,6 +543,7 @@ def _transfer_block(
             call_observer(instruction, instruction_entry_state.sp_delta, sp_delta)
             sp_delta, stack_bytes, bp_delta = _call_exit_state_8616(
                 instruction, instruction_entry_state, call_deltas,
+                bp_preserving_calls,
             )
     return facts, _block_exit_state_8616(
         sp_delta, stack_bytes, bp_delta, stack_pointers, constants, persistent_constants,
@@ -536,6 +593,7 @@ def _solve_stack_states(
     scoped_blocks: object = None,
     scoped_successors: Mapping[int, Sequence[int]] | None = None,
     call_deltas: Mapping[int, int] | None = None,
+    bp_preserving_calls: object = frozenset(),
 ) -> dict[cython.longlong, _SegmentStackAliasState8616]:
     """Reach a deterministic must-state fixed point across typed IR edges.
 
@@ -579,6 +637,7 @@ def _solve_stack_states(
                 allow_constant_values=complete_ir,
                 persistent_constants=persistent,
                 call_deltas=call_deltas,
+                bp_preserving_calls=bp_preserving_calls,
             )[1]
             if operator.ne(new_exit, exit_states.get(block_addr)):
                 exit_states[block_addr] = new_exit

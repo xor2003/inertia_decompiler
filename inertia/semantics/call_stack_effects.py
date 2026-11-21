@@ -36,6 +36,10 @@ from inertia.semantics.callsite_summary import (
 )
 
 from .bp_call_preservation import BPCallPreservationResult8616, prove_direct_bp_call_preservation_8616
+from .compiler_helpers import (
+    identify_x86_16_compiler_helper_at_8616,
+    is_x86_16_stack_probe_evidence_kind_8616,
+)
 from .call_register_effects import (
     SyntheticCallRegisterEffectVerdict8616,
     classify_synthetic_call_register_effect_8616,
@@ -317,6 +321,14 @@ def _with_proven_bp_effect_8616(
         return effect, None, None
     if summary.target_addr is None:
         return effect, None, None
+    if summary.stack_probe_helper:
+        # The registered stack-probe patterns (both near and far) transfer only
+        # sp/bx/cx (and dx on the far form) plus flags: the incoming BP word
+        # provably survives. Re-verify the pattern on live bytes so a changed
+        # helper body revokes the preservation instead of borrowing the label.
+        evidence = identify_x86_16_compiler_helper_at_8616(project, summary.target_addr)
+        if evidence is not None and is_x86_16_stack_probe_evidence_kind_8616(evidence.kind):
+            return replace(effect, bp_preserved=True), None, None
     bound, binding = _bound_call_target_8616(project, block, summary, instruction)
     if not bound:
         return effect, None, binding
