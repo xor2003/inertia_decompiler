@@ -192,12 +192,30 @@ def _csi_binding_probe_8616(reason: object) -> None:
         pass
 
 
-@cython.ccall
-def _csi_probe_allocation_before_8616(prior: IRInstr) -> object:
-    """Accept one complete direct AX constant assignment, not partial arithmetic."""
+def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlong,
+                                      call_addr: object) -> object:
+    """Measure the probe allocation from the machine instruction before CALL.
+
+    The lifter expands one machine instruction into several IR rows sharing
+    its address, and ``mov ax, N`` sits exactly three bytes before the E8
+    CALL, so the scan skips same-address rows and accepts a complete direct
+    AX constant assignment at ``call_addr - 3``.
+    """
     from .call_stack_allocation import _constant_ax_write
 
-    return _constant_ax_write(prior)
+    prior_index = index - 1
+    while prior_index >= 0:
+        prior = block_instrs[prior_index]
+        if prior.addr is not None and call_addr is not None and operator.eq(prior.addr, call_addr):
+            prior_index -= 1
+            continue
+        if (prior.addr is not None and call_addr is not None
+                and operator.eq(prior.addr, call_addr - 3)):
+            value = _constant_ax_write(prior)
+            if value is not None:
+                return value
+        return None
+    return None
 
 
 def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallStackInputFailure8616 | None = None,
@@ -270,12 +288,14 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     if position is None:
         _csi_binding_probe_8616("position-none")
         return False
-    if not isinstance(entry.variable, SimTemporaryVariable) or operator.ne(layout.marker.entry_tmp_id, entry.variable.tmp_id):
-        _csi_binding_probe_8616("entry-tmp-neq marker=%r current=%r"
-                                % (layout.marker.entry_tmp_id,
-                                   entry.variable.tmp_id
-                                   if isinstance(entry.variable, SimTemporaryVariable) else None))
+    if not isinstance(entry.variable, SimTemporaryVariable):
+        _csi_binding_probe_8616("entry-not-temporary")
         return False
+    # The wrapper's recorded entry_tmp_id can differ after a capture
+    # republish renumbers temporaries; the structural comparison of the
+    # wrapper's own pre/post SP writes against freshly built writes over the
+    # CURRENT entry is the binding's currency proof, so a recorded id alone
+    # must not veto it.
     pairs = ((layout.pre_write, position.callee_entry_offset), (layout.post_write, position.caller_after_offset))
     for actual, offset in iter(pairs):
         expected = _sp_write(codegen, function, entry, offset)
@@ -605,7 +625,8 @@ def _collect_plans_8616(
         if (
             probe_target_addr is not None
             and index > 0
-            and _csi_probe_allocation_before_8616(block.instrs[index - 1]) is not None
+            and _csi_probe_allocation_before_8616(
+                block.instrs, index, instruction.addr) is not None
             and is_x86_16_registered_stack_probe_target_8616(
                 getattr(getattr(codegen, "project", None), "arch", None),
                 probe_target_addr)
