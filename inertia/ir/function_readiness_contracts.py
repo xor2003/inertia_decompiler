@@ -901,10 +901,22 @@ def requires_function_source_observation_8616(project: object) -> cython.bint:
     return True
 
 
+#: Pinned body-digest memo: the digest is a pure function of the immutable
+#: frozen artifact content, so one computation serves every re-resolution of
+#: the same registered object (the native stage admission resolves the SSA
+#: artifact once per prerequisite stage — five digests collapse to one).
+_ARTIFACT_BODY_DIGEST_MEMO_8616: dict[object, object] = {}
+
+
 @cython.ccall
 def function_artifact_body_digest_8616(artifact: object) -> object:
     """Digest current owned bodies as finite DAGs, excluding lifecycle authority."""
     from .function_artifact import IRFunctionArtifact
+
+    identity = id(artifact)
+    cached = _ARTIFACT_BODY_DIGEST_MEMO_8616.get(identity)
+    if cached is not None and cached[0] is artifact:
+        return cached[1]
     from .source_graph_binding import SourceGraphSerializationError8616, canonical_source_graph_8616
     from .ssa_function import SSAFunctionArtifact
 
@@ -932,7 +944,11 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
         encoded = json.dumps(payload, sort_keys=True, allow_nan=False)
     except (TypeError, ValueError):
         return None
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    if len(_ARTIFACT_BODY_DIGEST_MEMO_8616) > 32:
+        _ARTIFACT_BODY_DIGEST_MEMO_8616.clear()
+    _ARTIFACT_BODY_DIGEST_MEMO_8616[identity] = (artifact, digest)
+    return digest
 
 
 class _BuildAttestationSurface8616(Protocol):
