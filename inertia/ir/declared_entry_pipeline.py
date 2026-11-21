@@ -318,6 +318,19 @@ def _prepare_pending_native_entry_8616(
             return None
         result = prepare_near_call_entry_pipeline_8616(project, boundary, bundle=bundle)
         if result.entry is None:
+            import os as _ne_os
+
+            if _ne_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                with open(_ne_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _ne_f:
+                    _ne_f.write("[pass] NE fn=0x%x failure=%s terminals=%s boundary_size=%s rows=%d\n"
+                                % (function_addr,
+                                   getattr(getattr(result, "failure", None), "value", None),
+                                   {hex(k): (str(getattr(v, "failure", None)),
+                                             hex(getattr(getattr(v, "decoded", None), "head", 0) or 0),
+                                             str(getattr(getattr(v, "decoded", None), "mnemonic", None)))
+                                    for k, v in list(bundle.terminal_evidence.items())[:6]},
+                                   getattr(boundary, "size", None),
+                                   len(tuple(bundle.artifact.blocks))))
             raise PipelineHardError("native entry scoped CFG is unproved", layer="ir",
                                     function_addr=function_addr, details=result.to_dict())
         return result.entry
