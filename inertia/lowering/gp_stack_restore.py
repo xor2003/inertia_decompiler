@@ -272,17 +272,23 @@ def _log_restore_refusal_8616(
     """Log a refused snapshot placement when debug output is enabled."""
     if not os.environ.get("INERTIA_DEBUG_GP_STACK_RESTORE"):
         return
+    pass_times = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if pass_times:
+        with open(pass_times, "a") as _gpr_f:
+            _gpr_f.write(
+                "[pass] GPR-refusal save=%#x restore=%#x reg=%s insertion=%s source=%s\n"
+                % (fact.saved_instruction_addr or 0,
+                   fact.restore_instruction_addr or 0,
+                   fact.restore_register,
+                   insertion is not None, source is not None))
+            for container in iter(containers):
+                for statement in iter(container.statements):
+                    _gpr_f.write(
+                        "[pass] GPR-stmt %s addrs=%s\n"
+                        % (type(statement).__name__,
+                           tuple(sorted(tuple(instruction_addrs_from_node_8616(statement))))))
     logging.getLogger(__name__).warning(
-        "[gp-stack-restore-refusal] save=%#x restore=%#x insertion=%s source=%s statement_addrs=%s",
-        fact.saved_instruction_addr,
-        fact.restore_instruction_addr,
-        insertion,
-        source,
-        tuple(
-            tuple(sorted(tuple(instruction_addrs_from_node_8616(statement))))
-            for container in iter(containers)
-            for statement in iter(container.statements)
-        ),
+        '[gp-stack-restore-refusal] pass-times dump written',
     )
 
 
@@ -309,13 +315,25 @@ def _log_no_replacement_refusal_8616(
         if isinstance(statement, (structured_c.CAssignment, structured_c.CReturn))
         and fact.restore_instruction_addr in instruction_addrs_from_node_8616(statement)
     )
+    pass_times = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if pass_times:
+        with open(pass_times, "a") as _gnr_f:
+            _gnr_f.write(
+                "[pass] GPR-no-replace restore=%#x count=%d expected=%r observed=%r\n"
+                % (fact.restore_instruction_addr or 0, replacement_count,
+                   fact.stack_offsets, byte_offsets))
+            for container in iter(containers):
+                for statement in tuple(container.statements)[:60]:
+                    _gnr_f.write(
+                        "[pass] GPR-tree %s addrs=%s tags=%s\n"
+                        % (type(statement).__name__,
+                           tuple(sorted(tuple(instruction_addrs_from_node_8616(statement))))[:6],
+                           tuple(sorted((statement.tags or {}).keys()))[:6]
+                           if isinstance(getattr(statement, "tags", None), dict) else None))
     logging.getLogger(__name__).warning(
-        "[gp-stack-restore-refusal] restore=%#x replacement_count=%d "
-        "expected_offsets=%r observed_byte_offsets=%r",
+        "[gp-stack-restore-refusal] restore=%#x replacement_count=%d",
         fact.restore_instruction_addr,
         replacement_count,
-        fact.stack_offsets,
-        byte_offsets,
     )
 
 
