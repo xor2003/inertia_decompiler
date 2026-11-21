@@ -207,6 +207,14 @@ def run_call_stack_input_aware_lowering_8616(
             message="Cannot reopen unproved call contexts",
             details=_observed_contexts.to_dict() if _observed_contexts is not None else {},
         )
+    if _observed_contexts is not None and _observed_contexts.status is CallStackInputStatus8616.MATERIALIZED:
+        # The status check may have rematerialized the contexts (authentic
+        # drift unwrap): the wrapper nodes collected before it are detached
+        # now, so re-collect them from the live tree before laying out.
+        wrappers = [node for node in builtins.iter(_iter_c_nodes_deep_8616(function.statements))
+                    if isinstance(node, c.CMultiStatementExpression) and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
+        if not wrappers:
+            return consume()
     layouts = _context_layouts_8616(wrappers)
     saved_arguments = [(layout.call, layout.call.args) for layout in iter(layouts)]
     replacements = {id(wrapper): layout.call for wrapper, layout in builtins.iter(zip(wrappers, layouts, strict=True))}
