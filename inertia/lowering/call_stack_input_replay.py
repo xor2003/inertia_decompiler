@@ -195,10 +195,18 @@ def run_call_stack_input_aware_lowering_8616(
         if marker_uses:
             setattr(codegen, "_inertia_last_entry_capture_marker_8616",
                     EntryStackPointerCapture8616(function.addr, marker_uses))
-    _require_context_status_8616(
-        codegen, CallStackInputStatus8616.STABLE,
-        "Cannot reopen unproved call contexts",
-        scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+    _observed_contexts = apply_call_stack_input_lowering_8616(
+        codegen, scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+    if _observed_contexts is None or _observed_contexts.status not in (
+            CallStackInputStatus8616.STABLE, CallStackInputStatus8616.MATERIALIZED):
+        # Stable retained contexts or a fresh authenticated rematerialization
+        # over the current capture both prove the call contexts; anything
+        # else cannot reopen them.
+        raise PipelineHardError(
+            layer="types:call_stack_inputs",
+            message="Cannot reopen unproved call contexts",
+            details=_observed_contexts.to_dict() if _observed_contexts is not None else {},
+        )
     layouts = _context_layouts_8616(wrappers)
     saved_arguments = [(layout.call, layout.call.args) for layout in iter(layouts)]
     replacements = {id(wrapper): layout.call for wrapper, layout in builtins.iter(zip(wrappers, layouts, strict=True))}

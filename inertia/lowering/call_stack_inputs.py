@@ -192,6 +192,40 @@ def _csi_binding_probe_8616(reason: object) -> None:
         pass
 
 
+def _csi_publish_context_record_8616(codegen: object, wrappers: object) -> None:
+    """Record the markers of this owner's own published call contexts.
+
+    A wrapper whose binding marker equals a recorded publication is this
+    owner's authentic output (drift across regeneration included); a marker
+    changed after publication mismatches every record and is never
+    normalized into a fresh context.
+    """
+    boundary = cast(typing.Any, codegen)
+    prior = getattr(boundary, "_inertia_call_context_publications_8616", None)
+    markers = tuple(
+        wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616]
+        for wrapper in iter(wrappers)
+        if isinstance(getattr(wrapper, "tags", None), dict)
+        and isinstance(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), object)
+    )
+    merged = tuple(prior) + markers if isinstance(prior, tuple) else markers
+    boundary._inertia_call_context_publications_8616 = merged[-256:]
+
+
+def _csi_contexts_are_authentic_8616(codegen: object, wrappers: object) -> cython.bint:
+    """Return whether every wrapper marker equals a recorded publication."""
+    prior = getattr(cast(typing.Any, codegen), "_inertia_call_context_publications_8616", None)
+    if not isinstance(prior, tuple) or not prior:
+        return False
+    published = set(prior)
+    for wrapper in iter(wrappers):
+        marker = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616) if isinstance(
+            getattr(wrapper, "tags", None), dict) else None
+        if marker not in published:
+            return False
+    return True
+
+
 def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlong,
                                       call_addr: object) -> object:
     """Measure the probe allocation from the machine instruction before CALL.
@@ -277,12 +311,22 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     position: object
     layout = call_stack_context_layout_8616(wrapper, value_use=value_use)
     if layout is None or operator.ne(layout.marker.authority, authority):
-        _csi_binding_probe_8616(
-            "layout-none" if layout is None else
-            "authority-neq marker=%s:%r fresh=%s:%r"
-            % (type(layout.marker.authority).__name__,
-               layout.marker.authority,
-               type(authority).__name__, authority))
+        if layout is None:
+            stmts = getattr(wrapper, "stmts", None)
+            inner = list(getattr(stmts, "statements", ()) or ()) if stmts is not None else []
+            marker_dump = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616) if isinstance(
+                getattr(wrapper, "tags", None), dict) else None
+            _csi_binding_probe_8616(
+                "layout-none stmts=%d shapes=%s argc=%d result=%r"
+                % (len(inner), tuple(type(s).__name__ for s in inner[:7]),
+                   len(getattr(marker_dump, "argument_tmp_ids", ()) or ()),
+                   getattr(marker_dump, "result_tmp_id", "?")))
+        else:
+            _csi_binding_probe_8616(
+                "authority-neq marker=%s:%r fresh=%s:%r"
+                % (type(layout.marker.authority).__name__,
+                   layout.marker.authority,
+                   type(authority).__name__, authority))
         return False
     position = call_stack_authority_position_8616(authority)
     if position is None:
@@ -742,8 +786,44 @@ def lower_call_stack_inputs_8616(
                                                          value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
                             for wrapper in iter(wrappers)) for plan in iter(plans))
         _csi_log_8616("binding-valid=%s" % valid, len(sites), len(plans))
-        return _outcome(len(sites), len(plans) + probe_consumed, None if valid else CallStackInputFailure8616.INVALID_BINDING,
-                        classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
+        if valid:
+            return _outcome(len(sites), len(plans) + probe_consumed, None,
+                            classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
+        if (
+            capture is not None
+            and operator.eq(len(wrappers), len(plans))
+            and _csi_contexts_are_authentic_8616(codegen, wrappers)
+        ):
+            # Every wrapper is this owner's recorded publication whose entry
+            # identity drifted when a regeneration renumbered temporaries;
+            # these are the owner's own stale publications, so each is
+            # unwrapped to its retained call node (the projection the replay
+            # uses) and fresh contexts are materialized over the current
+            # capture below, re-proving every plan. A marker that matches no
+            # recorded publication is refused above instead.
+            unwrap: dict = {}
+            for wrapper in iter(wrappers):
+                layout = call_stack_context_layout_8616(
+                    wrapper,
+                    value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
+                if layout is None:
+                    unwrap = {}
+                    break
+                unwrap[id(wrapper)] = layout.call
+            if unwrap:
+                _replace_c_children_8616(
+                    function.statements,
+                    lambda node: unwrap.get(id(node), node))
+                function.refresh()
+                wrappers = []
+                nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
+                value_uses = call_stack_value_uses_8616(function.statements)
+                plans = [plan for plan in iter(plans)
+                         if any(node is plan.call for node in iter(nodes))]
+        if wrappers:
+            return _outcome(len(sites), len(plans) + probe_consumed,
+                            CallStackInputFailure8616.INVALID_BINDING,
+                            classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
     captured = prepare_entry_stack_pointer_capture_8616(
         codegen, source, tuple(plan.authority for plan in iter(plans)),
         scoped_context=scoped_context,
@@ -761,6 +841,7 @@ def lower_call_stack_inputs_8616(
     _replace_c_children_8616(function.statements, lambda node: replacements.get(id(node), node),
                            should_process_child=lambda node, _field: id(node) not in opaque_ids)
     function.refresh()
+    _csi_publish_context_record_8616(codegen, tuple(replacements.values()))
     _csi_log_8616("materialized", len(sites), len(plans))
     return _outcome(len(sites), len(plans) + probe_consumed,
                     changed=len(plans) + probe_consumed + captured.changed_count,
