@@ -340,3 +340,7 @@ PG probe: ensure 0.00 (inventory hits the published record), probe lowerer 0.00 
 ### R122: per-pass segment timings (2026-11-21)
 
 SEG probe (committed): for main's heavy generation — restore-art 0.52, reg-restore 0.71, carrier-prune 0.00, seg-state 5.42, fn-contract 0.04, fn-summary 0.23. apply_pipeline_segment_state is the dominant single pass (5.4s, a whole-tree state projection), reg-restore artifact second (0.7s); the numeric-return pass (unprobed due to a scope slip in the probe — the LIN/NR lines did not emit) likely carries the remaining ~6s of the 13.2s window. R123: memoize/skip apply_pipeline_segment_state on unchanged trees (largest, lowest-risk single cut); then re-measure main against the 120s bar and take the verdicts.
+
+### R123: scoped segment-state memo safe but not the cut (2026-11-21)
+
+The explicitly-scoped segment-state memo landed (68 segment_state tests passed; the default retained refresh keeps its fresh-attach contract via an explicit-scope flag). It does not cut the 5.4s heavy pass: that generation solves unique inputs (fresh artifact per regeneration), so the first solve is irreducible through this memo and the suite timeout stays 122s. Remaining >=2.7s targets: the numeric-return pass inside the continuation (still unprobed — the earlier probe slipped scope) and the 8.7s CSE->PS window; also consider skipping redundant seg-state applies when the codegen's retained artifact already matches the current inputs.
