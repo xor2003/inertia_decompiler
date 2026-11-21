@@ -22,7 +22,7 @@ from angr.sim_variable import SimTemporaryVariable
 from inertia.alias.call_stack_positions import CallStackPosition8616, prove_call_stack_position_8616
 from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
 from inertia.alias.scoped_call_stack_positions import prove_scoped_call_stack_position_8616
-from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
+from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
 from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputFailure8616,
@@ -31,6 +31,7 @@ from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputStatus8616,
 )
 from inertia.pipeline.errors import PipelineHardError
+from inertia.semantics.compiler_helpers import is_x86_16_registered_stack_probe_target_8616
 from inertia.semantics.callsite_summary import CallsiteMachineFrameKind8616, structured_callsite_addr_8616
 
 from .c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616, _same_c_expression_8616
@@ -189,6 +190,14 @@ def _csi_binding_probe_8616(reason: object) -> None:
             _bv_f.write("[pass] BV %s\n" % (reason,))
     except OSError:
         pass
+
+
+@cython.ccall
+def _csi_probe_allocation_before_8616(prior: IRInstr) -> object:
+    """Accept one complete direct AX constant assignment, not partial arithmetic."""
+    from .call_stack_allocation import _constant_ax_write
+
+    return _constant_ax_write(prior)
 
 
 def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallStackInputFailure8616 | None = None,
@@ -583,6 +592,26 @@ def _collect_plans_8616(
                 source, instruction.addr, scoped_context,
                 scoped_caller_scope, block, index, authority, codegen)
             return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
+        # A regenerated tree restores the probe call from lifted facts while
+        # the fresh codegen lost the probe owner's consumed record; the site's
+        # target is a registered stack-probe helper with the caller-measured
+        # constant allocation, so the probe lowerer's removal contract owns
+        # this call and no wrapper may ever claim it.
+        probe_target = instruction.args[0] if instruction.args else None
+        probe_target_addr = (
+            probe_target.const
+            if isinstance(probe_target, IRValue) and probe_target.space is MemSpace.CONST
+            and type(probe_target.const) is int else None)
+        if (
+            probe_target_addr is not None
+            and index > 0
+            and _csi_probe_allocation_before_8616(block.instrs[index - 1]) is not None
+            and is_x86_16_registered_stack_probe_target_8616(
+                getattr(getattr(codegen, "project", None), "arch", None),
+                probe_target_addr)
+        ):
+            probe_consumed += 1
+            continue
         call = matches[0]
         if call.callee_func is None:
             _bind_site_callee_from_ledger_8616(codegen, call, instruction.addr)
@@ -647,9 +676,15 @@ def lower_call_stack_inputs_8616(
         if marker_uses:
             cast(typing.Any, codegen)._inertia_last_entry_capture_marker_8616 = (
                 EntryStackPointerCapture8616(function.addr, marker_uses))
+    wrapper_entry_tmp = min(
+        (wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616].entry_tmp_id
+         for wrapper in iter(wrappers)
+         if getattr(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), "entry_tmp_id", None) is not None),
+        default=-1)
     capture = revalidate_entry_stack_pointer_capture_8616(
         codegen, source, scoped_context=scoped_context,
-        scoped_caller_scope=scoped_caller_scope)
+        scoped_caller_scope=scoped_caller_scope,
+        preferred_tmp_id=wrapper_entry_tmp)
     allowed = (tuple((capture.assignment,)) if capture is not None else tuple(())) + tuple(wrappers)
     esp_lane_addr = _ESP_RUNTIME_STATE_SLOT_8616 if capture is not None else -1
     esp_lane_region = function.addr if capture is not None else -1

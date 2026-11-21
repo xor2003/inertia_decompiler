@@ -311,6 +311,7 @@ def _existing_capture_value_8616(
 def _prepare_entry_capture(
     codegen: object, function: StackPointerCaptureFunction8616, nodes: object,
     captures: object, ordered_proofs: object,
+    preferred_tmp_id: cython.longlong = -1,
 ) -> tuple[c.CVariable | None, cython.longlong, EntryStackPointerCaptureFailure8616 | None]:
     """Verify an existing entry capture or publish one fresh scalar local."""
     expected: object
@@ -340,7 +341,13 @@ def _prepare_entry_capture(
         used = {node.variable.tmp_id for node in iter(nodes)
                 if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)}
         used.update(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
-        temporary = SimTemporaryVariable(max(used, default=-1) + 1, 2)
+        fresh_id = max(used, default=-1) + 1
+        if preferred_tmp_id >= 0 and preferred_tmp_id not in used and fresh_id != preferred_tmp_id:
+            # Wrapper markers retain the capture identity across regenerations;
+            # reusing their recorded temporary id keeps every existing binding
+            # current instead of renumbering the capture out from under them.
+            fresh_id = preferred_tmp_id
+        temporary = SimTemporaryVariable(fresh_id, 2)
         word_type = SimTypeShort(False)
         value = c.CVariable(temporary, variable_type=word_type, codegen=codegen)
         assignment = c.CAssignment(value, expected, codegen=codegen,
@@ -438,7 +445,7 @@ def _retained_uses(captures: object) -> object:
 
 def prepare_entry_stack_pointer_capture_8616(
     codegen: object, source: IRFunctionArtifact, uses: object,
-    *,
+    *, preferred_tmp_id: cython.longlong = -1,
     scoped_context: ScopedCallStackContext8616 | None = None,
     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
 ) -> EntryStackPointerCaptureResult8616 | None:
@@ -475,7 +482,8 @@ def prepare_entry_stack_pointer_capture_8616(
             _use_is_current(source, use, scoped_context, scoped_caller_scope) for use in iter(combined_uses)):
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.SOURCE_CHANGED)
     combined = tuple(sorted(combined_uses, key=_use_order))
-    value, changed, failure = _prepare_entry_capture(codegen, function, nodes, captures, combined)
+    value, changed, failure = _prepare_entry_capture(
+        codegen, function, nodes, captures, combined, preferred_tmp_id)
     if value is not None and changed:
         function.refresh()
     carrier = cast(typing.Any, codegen)
@@ -507,6 +515,7 @@ def revalidate_entry_stack_pointer_capture_8616(
     *,
     scoped_context: ScopedCallStackContext8616 | None = None,
     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
+    preferred_tmp_id: cython.longlong = -1,
 ) -> "EntryStackPointerCaptureObservation8616 | None":
     """Observe the capture, or re-publish it from this owner's own record.
 
@@ -535,7 +544,8 @@ def revalidate_entry_stack_pointer_capture_8616(
         return None
     republished = prepare_entry_stack_pointer_capture_8616(
         codegen, source, marker.uses,
-        scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+        scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope,
+        preferred_tmp_id=preferred_tmp_id)
     _esp_revalidate_probe_8616("republish failure=%s value=%s"
                                % (getattr(getattr(republished, "failure", None), "value", None),
                                   getattr(republished, "value", None) is not None))
