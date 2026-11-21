@@ -324,6 +324,18 @@ def _log_no_replacement_refusal_8616(
                    fact.stack_offsets, byte_offsets))
             for container in iter(containers):
                 for statement in tuple(container.statements)[:60]:
+                    _offset_hits = tuple(
+                        (node.variable.base, node.variable.offset, node.variable.size)
+                        for node in builtins.iter(_iter_c_nodes_deep_8616(statement))
+                        if isinstance(node, structured_c.CVariable)
+                        and isinstance(node.variable, SimStackVariable)
+                        and fact.stack_offsets[0] in (node.variable.offset,
+                                                      node.variable.offset - 1))
+                    if _offset_hits:
+                        _gnr_f.write("[pass] GPR-offset-hit stmt=%s addrs=%s vars=%s\n"
+                                     % (type(statement).__name__,
+                                        tuple(sorted(tuple(instruction_addrs_from_node_8616(statement))))[:4],
+                                        _offset_hits))
                     _gnr_f.write(
                         "[pass] GPR-tree %s addrs=%s tags=%s\n"
                         % (type(statement).__name__,
