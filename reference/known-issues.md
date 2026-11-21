@@ -344,3 +344,7 @@ SEG probe (committed): for main's heavy generation — restore-art 0.52, reg-res
 ### R123: scoped segment-state memo safe but not the cut (2026-11-21)
 
 The explicitly-scoped segment-state memo landed (68 segment_state tests passed; the default retained refresh keeps its fresh-attach contract via an explicit-scope flag). It does not cut the 5.4s heavy pass: that generation solves unique inputs (fresh artifact per regeneration), so the first solve is irreducible through this memo and the suite timeout stays 122s. Remaining >=2.7s targets: the numeric-return pass inside the continuation (still unprobed — the earlier probe slipped scope) and the 8.7s CSE->PS window; also consider skipping redundant seg-state applies when the codegen's retained artifact already matches the current inputs.
+
+### R124: numeric-return exonerated (2026-11-21)
+
+Scope-safe NR probe (committed): 0.00-0.33s per generation on main — not the window's carrier. Priced in the PFX->CSI window so far: SEG chain 6.4s (heavy), numeric 0.33, pre-gate 0.00, CSI ~1s; ~5s remain unaccounted inside the continuation body between the SEG print and the numeric-return owner. Remaining >=2.7s targets: wrap the continuation body sections, or take the 8.7s CSE->PS window (that zone has optimization history, r87-r90). Either single cut lands main under 120s.
