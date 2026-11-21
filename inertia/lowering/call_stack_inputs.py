@@ -10,6 +10,7 @@ Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
 import typing
+import os
 import cython
 
 from dataclasses import dataclass
@@ -733,10 +734,14 @@ def lower_call_stack_inputs_8616(
     failure: object
     function: object
     source: object
+    import time as _en_time
+
+    _en_t0 = _en_time.perf_counter()
     function = cast(_CodegenBindings8616, codegen).cfunc
     source = current_call_stack_source_8616(codegen)
     if function is None or source is None:
         return None
+    _en_source_t = _en_time.perf_counter()
     sites = [(block, index, instruction) for block in iter(source.blocks) for index, instruction in builtins.iter(enumerate(block.instrs))
              if instruction.op == "CALL"]
     if not sites:
@@ -785,9 +790,20 @@ def lower_call_stack_inputs_8616(
     ):
         _csi_log_8616("unowned-sp", len(sites), 0)
         return _outcome(len(sites), 0, CallStackInputFailure8616.UNOWNED_SP_USE)
+    import time as _ph_time
+
+    _ph_t0 = _ph_time.perf_counter()
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _en_f:
+            _en_f.write("[pass] EN entry=%.2f sites-scan=%.2f\n"
+                        % (_en_source_t - _en_t0, _ph_t0 - _en_source_t))
+    _ph_collect = 0.0
+    _ph_capture = 0.0
+    _ph_material = 0.0
     value_uses = call_stack_value_uses_8616(function.statements)
     plans, failure, probe_consumed = _collect_plans_8616(
         codegen, source, nodes, sites, value_uses, scoped_context, scoped_caller_scope)
+    _ph_collect = _ph_time.perf_counter() - _ph_t0
     if failure is not None:
         _csi_log_8616("collect-failure:%s" % failure, len(sites), len(plans))
         return _outcome(len(sites), len(plans) + probe_consumed, failure)
@@ -858,10 +874,12 @@ def lower_call_stack_inputs_8616(
             return _outcome(len(sites), len(plans) + probe_consumed,
                             CallStackInputFailure8616.INVALID_BINDING,
                             classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
+    _ph_cap_t = _ph_time.perf_counter()
     captured = prepare_entry_stack_pointer_capture_8616(
         codegen, source, tuple(plan.authority for plan in iter(plans)),
         scoped_context=scoped_context,
         scoped_caller_scope=scoped_caller_scope)
+    _ph_capture = _ph_time.perf_counter() - _ph_cap_t
     if captured is None or captured.failure is not None or captured.value is None:
         _csi_log_8616("entry-capture-fail", len(sites), len(plans))
         return _outcome(len(sites), len(plans) + probe_consumed, CallStackInputFailure8616.ENTRY_CAPTURE,
@@ -886,6 +904,11 @@ def lower_call_stack_inputs_8616(
     _replace_c_children_8616(function.statements, lambda node: replacements.get(id(node), node),
                            should_process_child=lambda node, _field: id(node) not in opaque_ids)
     function.refresh()
+    _ph_material = _ph_time.perf_counter() - _ph_cap_t - _ph_capture
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _ph_f:
+            _ph_f.write("[pass] PH sites=%d collect=%.2f capture=%.2f post=%.2f\n"
+                        % (len(sites), _ph_collect, _ph_capture, _ph_material))
     _csi_publish_context_record_8616(codegen, tuple(replacements.values()))
     _csi_log_8616("materialized", len(sites), len(plans))
     return _outcome(len(sites), len(plans) + probe_consumed,
