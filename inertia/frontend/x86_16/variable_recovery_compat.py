@@ -26,10 +26,16 @@ from inertia.alias.stack_reference_offsets import (
 @cython.ccall
 def _checked_offset_8616(
     manager: VariableManagerInternal, location: CodeLocation,
-    variable: SimVariable, offset: int | None, atom: Atom | None,
-) -> int | None:
+    variable: SimVariable, offset: object, atom: Atom | None,
+) -> object:
     """Validate before publication and report the responsible function/access."""
     kb: object
+    # Angr's variable manager passes composite (tuple) offsets for
+    # multi-dimensional element accesses; only scalar displacements have an
+    # Alias-owned stack-reference projection, so composite offsets delegate
+    # to the original publication unchanged.
+    if not isinstance(offset, int) or isinstance(offset, bool):
+        return offset
     kb = manager.manager._kb
     if kb is None or kb._project is None or kb._project.arch.name != "86_16":
         return offset
@@ -52,7 +58,7 @@ def apply_stack_reference_compatibility_8616() -> None:
         self: VariableManagerInternal,
         location: CodeLocation,
         variable: SimVariable,
-        offset: int | None,
+        offset: object,
         overwrite: cython.bint = False,
         atom: Atom | None = None,
     ) -> None:
@@ -67,7 +73,7 @@ def apply_stack_reference_compatibility_8616() -> None:
         self: VariableManagerInternal,
         sort: cython.longlong,
         variable: SimVariable,
-        offset: int | None,
+        offset: object,
         location: CodeLocation,
         overwrite: cython.bint = False,
         atom: Atom | None = None,
