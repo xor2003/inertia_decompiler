@@ -286,8 +286,20 @@ def _existing_capture_value_8616(
     """Authenticate the initializer and storage without changing native state."""
     root = function.statements
     marker = assignment.tags[_CAPTURE_TAG]
-    if (not isinstance(root, c.CStatements) or not root.statements
-            or root.statements[0] is not assignment):
+    if not isinstance(root, c.CStatements) or not root.statements:
+        return None
+    # The capture must remain a top-level entry-block statement. Sibling
+    # lowerings legitimately prepend their own entry-block statements
+    # (packed-flags initializers, GP-lane publications) AFTER the capture
+    # was published, displacing it off position zero; a capture displaced
+    # into a nested body (loop, branch) is conditional evidence and still
+    # refuses.
+    entry_position = False
+    for statement in iter(root.statements):
+        if statement is assignment:
+            entry_position = True
+            break
+    if not entry_position:
         return None
     if (not isinstance(marker, EntryStackPointerCapture8616)
             or operator.ne(marker.function_addr, function.addr) or not _same_runtime_read(assignment.rhs, expected)
@@ -456,7 +468,68 @@ def prepare_entry_stack_pointer_capture_8616(
     value, changed, failure = _prepare_entry_capture(codegen, function, nodes, captures, combined)
     if value is not None and changed:
         function.refresh()
+    carrier = cast(typing.Any, codegen)
+    if value is not None and failure is None:
+        for node in builtins.iter(nodes):
+            if isinstance(node, c.CAssignment) and _CAPTURE_TAG in node.tags:
+                marker = node.tags[_CAPTURE_TAG]
+                if isinstance(marker, EntryStackPointerCapture8616):
+                    carrier._inertia_last_entry_capture_marker_8616 = marker
+                break
     return EntryStackPointerCaptureResult8616(value, changed, True, failure)
+
+
+def _esp_revalidate_probe_8616(reason: object) -> None:
+    """Dump one capture-revalidation refusal cause when diagnostics are on."""
+    import os as _esp_os
+
+    if not _esp_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        return
+    try:
+        with open(_esp_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _esp_f:
+            _esp_f.write("[pass] ESP %s\n" % (reason,))
+    except OSError:
+        pass
+
+
+def revalidate_entry_stack_pointer_capture_8616(
+    codegen: object, source: IRFunctionArtifact,
+    *,
+    scoped_context: ScopedCallStackContext8616 | None = None,
+    scoped_caller_scope: Real16InvocationDomain8616 | None = None,
+) -> "EntryStackPointerCaptureObservation8616 | None":
+    """Observe the capture, or re-publish it from this owner's own record.
+
+    Regeneration rebuilds the structured tree and drops the published capture
+    assignment together with its tag; the pure observer then reports None and
+    the unowned-SP gate refuses reads the capture actually owns. When this
+    owner previously published a capture for the identical function and the
+    current source is unchanged, the retained marker (function + ordered
+    proof uses) re-authorizes one fresh publication through the same
+    ``prepare`` contract — never a new proof, never a guess.
+    """
+    observed = observe_entry_stack_pointer_capture_8616(
+        codegen, source, scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+    if observed is not None:
+        return observed
+    _esp_revalidate_probe_8616("observe-none")
+    function = cast(_CodegenCapture8616, codegen).cfunc
+    if function is None or operator.ne(function.addr, source.function_addr):
+        return None
+    marker = getattr(cast(typing.Any, codegen), "_inertia_last_entry_capture_marker_8616", None)
+    if not isinstance(marker, EntryStackPointerCapture8616) or operator.ne(marker.function_addr, function.addr):
+        _esp_revalidate_probe_8616("marker-missing")
+        return None
+    if not _published_source_is_current_8616(codegen, source):
+        _esp_revalidate_probe_8616("source-not-current")
+        return None
+    republished = prepare_entry_stack_pointer_capture_8616(
+        codegen, source, marker.uses,
+        scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+    if republished is None or republished.failure is not None or republished.value is None:
+        return None
+    return observe_entry_stack_pointer_capture_8616(
+        codegen, source, scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -496,4 +569,6 @@ def observe_entry_stack_pointer_capture_8616(
     if expected is None:
         return None
     value = _existing_capture_value_8616(function, captures[0], expected)
-    return None if value is None else EntryStackPointerCaptureObservation8616(captures[0], value, uses)
+    if value is None:
+        return None
+    return EntryStackPointerCaptureObservation8616(captures[0], value, uses)

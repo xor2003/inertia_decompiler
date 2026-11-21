@@ -179,6 +179,22 @@ def run_call_stack_input_aware_lowering_8616(
     from .gp_register_state import lower_architectural_gp_register_state_8616
 
     lower_architectural_gp_register_state_8616(codegen)
+    # A fresh codegen loses the capture marker attr; the wrappers carry the
+    # retained authorities, so the marker is reconstructed from them and the
+    # republish re-proves every use against the current source.
+    from .entry_stack_pointer_capture import EntryStackPointerCapture8616
+
+    if getattr(codegen, "_inertia_last_entry_capture_marker_8616", None) is None:
+        marker_uses = tuple(
+            wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616].authority
+            for wrapper in builtins.iter(wrappers)
+            if isinstance(getattr(wrapper, "tags", None), dict)
+            and isinstance(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), object)
+            and getattr(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), "authority", None) is not None
+        )
+        if marker_uses:
+            setattr(codegen, "_inertia_last_entry_capture_marker_8616",
+                    EntryStackPointerCapture8616(function.addr, marker_uses))
     _require_context_status_8616(
         codegen, CallStackInputStatus8616.STABLE,
         "Cannot reopen unproved call contexts",

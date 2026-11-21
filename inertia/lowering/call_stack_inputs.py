@@ -49,6 +49,7 @@ from .call_stack_input_contracts import (
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
 from .entry_stack_pointer_capture import (
+    EntryStackPointerCapture8616,
     revalidate_entry_stack_pointer_capture_8616,
     ScopedCallPositionAuthority8616,
     StackPointerCaptureFunction8616,
@@ -177,6 +178,19 @@ def _csi_refusal_detail_8616(
                 % (site_addr, len(matches), helper_flags, alloc_sizes))
 
 
+def _csi_binding_probe_8616(reason: object) -> None:
+    """Dump one binding-check refusal cause when pass-time diagnostics are on."""
+    import os as _bv_os
+
+    if not _bv_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        return
+    try:
+        with open(_bv_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _bv_f:
+            _bv_f.write("[pass] BV %s\n" % (reason,))
+    except OSError:
+        pass
+
+
 def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallStackInputFailure8616 | None = None,
              *, changed: cython.longlong = 0, classified: int | None = None,
              probe_consumed: cython.longlong = 0) -> CallStackInputResult8616:
@@ -236,15 +250,31 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     position: object
     layout = call_stack_context_layout_8616(wrapper, value_use=value_use)
     if layout is None or operator.ne(layout.marker.authority, authority):
+        _csi_binding_probe_8616("layout-none" if layout is None else "authority-neq")
         return False
     position = call_stack_authority_position_8616(authority)
     if position is None:
+        _csi_binding_probe_8616("position-none")
         return False
     if not isinstance(entry.variable, SimTemporaryVariable) or operator.ne(layout.marker.entry_tmp_id, entry.variable.tmp_id):
+        _csi_binding_probe_8616("entry-tmp-neq marker=%r current=%r"
+                                % (layout.marker.entry_tmp_id,
+                                   entry.variable.tmp_id
+                                   if isinstance(entry.variable, SimTemporaryVariable) else None))
         return False
     pairs = ((layout.pre_write, position.callee_entry_offset), (layout.post_write, position.caller_after_offset))
-    return all(_same_c_expression_8616(actual.lhs, expected.lhs) and _same_c_expression_8616(actual.rhs, expected.rhs)
-               for actual, offset in iter(pairs) if (expected := _sp_write(codegen, function, entry, offset)) is not None)
+    for actual, offset in iter(pairs):
+        expected = _sp_write(codegen, function, entry, offset)
+        if expected is None:
+            continue
+        if not (_same_c_expression_8616(actual.lhs, expected.lhs)
+                and _same_c_expression_8616(actual.rhs, expected.rhs)):
+            _csi_binding_probe_8616("sp-write-neq offset=%r lhs=%s rhs=%s"
+                                    % (offset,
+                                       _same_c_expression_8616(actual.lhs, expected.lhs),
+                                       _same_c_expression_8616(actual.rhs, expected.rhs)))
+            return False
+    return True
 
 
 _ESP_RUNTIME_STATE_SLOT_8616 = 0x1_0018
@@ -598,6 +628,20 @@ def lower_call_stack_inputs_8616(
     nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
     wrappers = [node for node in iter(nodes) if isinstance(node, c.CMultiStatementExpression)
                 and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
+    if wrappers and getattr(cast(typing.Any, codegen),
+                            "_inertia_last_entry_capture_marker_8616", None) is None:
+        # A fresh codegen loses the capture marker attr; the wrappers retain
+        # their proven authorities, so the marker is reconstructed from them
+        # and the revalidate republish re-proves every use against the
+        # current source before the capture counts.
+        marker_uses = tuple(
+            wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616].authority
+            for wrapper in iter(wrappers)
+            if getattr(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), "authority", None) is not None
+        )
+        if marker_uses:
+            cast(typing.Any, codegen)._inertia_last_entry_capture_marker_8616 = (
+                EntryStackPointerCapture8616(function.addr, marker_uses))
     capture = revalidate_entry_stack_pointer_capture_8616(
         codegen, source, scoped_context=scoped_context,
         scoped_caller_scope=scoped_caller_scope)
@@ -632,6 +676,8 @@ def lower_call_stack_inputs_8616(
                         probe_consumed=probe_consumed)
     if wrappers:
         valid = capture is not None and operator.eq(len(wrappers), len(plans))
+        _csi_binding_probe_8616("pre-condition capture=%s wrappers=%d plans=%d"
+                                % (capture is not None, len(wrappers), len(plans)))
         if valid and capture is not None:
             valid = all(any(_existing_binding_is_current(codegen, function, wrapper, capture.value, plan.authority,
                                                          value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
