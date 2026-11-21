@@ -332,3 +332,7 @@ Per-generation probe deltas for main@0x211d (r118 run, .cache/sg-probe-times.txt
 ### R120: CSI exonerated; the 12.7s window is the pre-gate block (2026-11-21)
 
 Phase probes (committed): CSI entry 0.00s, sites scan 0.00s, materialization collect 0.33/capture 0.32/post 0.01 — the gate costs ~1s per generation. The 12.7s PFX->CSI window belongs to the R98 pre-gate block (ensure_callsite_summary_inventory ×21 summaries + the fixed stack-probe lowerer walk). R121: time the block directly; suspect the summary inventory rebuild per attempt (verify the codegen-published inventory is being hit) and the probe lowerer's AST surface walk when nothing remains to consume. Any >=2.7s cut here lands main under 120s; verdicts follow.
+
+### R121: pre-gate exonerated; segment-restore pass chain carries the 13s (2026-11-21)
+
+PG probe: ensure 0.00 (inventory hits the published record), probe lowerer 0.00 — the R98 block is not the cost. Clean gap ranking with the noisy probes removed pins the 13.2s window on the seven segment passes between 'PFX prepare-stack' and the CSI gate (segment_stack_restore artifact, stack_register_restore artifact, carrier prune, pipeline segment state, function contract, function summary, stable ds/es linear dereferences). R122: wrap each in _timed_owner (they already sit in one sequence in the stage), then memoize/skip the heaviest on unchanged trees; any single >=2.7s cut lands main under the user's 120s bar and the verdicts follow.
