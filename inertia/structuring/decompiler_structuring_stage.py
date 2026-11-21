@@ -3185,7 +3185,12 @@ def _lower_prepared_structuring_stack_semantics_8616(
     with _timed_owner("stable_ss_linear_lowering"):
         changed = bool(lower_stable_ss_linear_stack_dereferences_8616(codegen, project=project)) or changed
     with _timed_owner("numeric_stack_pointer_return_lowering"):
+        _nr_t = _seg_time.perf_counter()
         numeric_return_lowering = apply_numeric_stack_pointer_return_lowering_8616(codegen)
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _nr_f:
+                _nr_f.write("[pass] NR numeric-return=%.2f\n"
+                            % (_seg_time.perf_counter() - _nr_t,))
     if numeric_return_lowering is not None:
         changed = numeric_return_lowering.changed or changed
     with _timed_owner("dead_register_carrier_prune"):
@@ -3303,19 +3308,35 @@ def _prime_validation_pipeline_prefix_8616(
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
             _pt_file.write("[pass] PFX prepare-stack wall=%.2f\n" % time.perf_counter())
+    import time as _seg_time
+
+    _seg_marks: list = []
+    _seg_t = _seg_time.perf_counter()
     _segment_stack_restore.apply_x86_16_segment_stack_restore_artifact(project, codegen)
+    _seg_marks.append(("restore-art", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     _segment_stack_restore.apply_x86_16_stack_register_restore_artifact_8616(
         project,
         codegen,
     )
+    _seg_marks.append(("reg-restore", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     changed = bool(prune_proven_segment_stack_restore_carriers_8616(project, codegen)) or changed
+    _seg_marks.append(("carrier-prune", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     apply_pipeline_segment_state_8616(project, codegen)
+    _seg_marks.append(("seg-state", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     _segment_contract.apply_x86_16_segment_function_contract(project, codegen)
+    _seg_marks.append(("fn-contract", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     _segment_function_summary.apply_x86_16_segment_function_summary(project, codegen)
+    _seg_marks.append(("fn-summary", _seg_time.perf_counter() - _seg_t)); _seg_t = _seg_time.perf_counter()
     from inertia.lowering.real_mode_linear import (
         lower_stable_ds_es_linear_global_dereferences_8616,
     )
 
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        _seg_parts: list = []
+        for _seg_name, _seg_dt in _seg_marks:
+            _seg_parts.append("%s=%.2f" % (_seg_name, _seg_dt))
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _seg_f:
+            _seg_f.write("[pass] SEG %s\n" % (" ".join(_seg_parts),))
     changed = bool(_continue_structuring_stack_semantics_8616(project, codegen, prepared)) or changed
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
@@ -3330,7 +3351,12 @@ def _prime_validation_pipeline_prefix_8616(
             _pt_file.write("[pass] P8 seeglob wall=%.2f\n" % time.perf_counter())
     if changed:
         codegen._inertia_codegen_decl_refresh_required_8616 = True
+    _lin_t = _seg_time.perf_counter()
     lower_stable_ds_es_linear_global_dereferences_8616(codegen, project=project)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _lin_f:
+            _lin_f.write("[pass] LIN linear-derefs=%.2f\n"
+                         % (_seg_time.perf_counter() - _lin_t,))
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
             _pt_file.write("[pass] P8 linear-deref wall=%.2f\n" % time.perf_counter())
