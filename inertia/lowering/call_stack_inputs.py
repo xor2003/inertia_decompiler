@@ -31,7 +31,7 @@ from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputStatus8616,
 )
 from inertia.pipeline.errors import PipelineHardError
-from inertia.semantics.callsite_summary import structured_callsite_addr_8616
+from inertia.semantics.callsite_summary import CallsiteMachineFrameKind8616, structured_callsite_addr_8616
 
 from .c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616, _same_c_expression_8616
 from .call_stack_input_contracts import (
@@ -131,6 +131,7 @@ def _csi_refusal_detail_8616(
                     cause += " [sp-delta-unproven refusals=%s]" % (
                         ",".join(item.value for item in iter(coords.refusals))
                         or "none",)
+
                 elif coords.net_sp_delta is None or effect.net_stack_delta != coords.net_sp_delta:
                     cause += " [delta-conflict]"
                 elif coords.target_addr is None or type(coords.target_addr) is not int:
@@ -251,7 +252,7 @@ _ESP_RUNTIME_STATE_SLOT_8616 = 0x1_0018
 
 def _has_unowned_sp(
     root: object, allowed: object, *, esp_lane_addr: cython.longlong = -1,
-    esp_lane_region: cython.longlong = -1,
+    esp_lane_region: cython.longlong = -1, gp_owned_nodes: object = (),
 ) -> cython.bint:
     """Require all remaining runtime-SP observations to have a proved owner.
 
@@ -259,10 +260,19 @@ def _has_unowned_sp(
     canonical slot), esp-lane runtime-state CVariables at that exact slot,
     region and category are projections of the captured entry value — the
     GP-lowering materializes them from the live-in version before the
-    capture publishes its owner — and count as owned. Any other SP
-    observation still requires its own owner.
+    capture publishes its owner — and count as owned. Independently, a
+    runtime-SP observation inside a node the GP-lowering owner materialized
+    (its pinned, typed record of safe live-in reads and subview lane writes)
+    is proven to be exactly that observation; unsafe current-state reads are
+    refused by that owner and never appear here. Any other SP observation
+    still requires its own owner.
     """
     allowed_ids = {id(node) for item in iter(allowed) for node in builtins.iter(_iter_c_nodes_deep_8616(item))}
+    gp_owned_ids: set[cython.longlong] = set()
+    for pinned in iter(gp_owned_nodes):
+        gp_owned_ids.add(id(pinned))
+        for inner in _iter_c_nodes_deep_8616(pinned):
+            gp_owned_ids.add(id(inner))
     _usp_unowned: list[object] = []
     for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
         if id(node) in allowed_ids or not isinstance(node, c.CVariable):
@@ -273,6 +283,8 @@ def _has_unowned_sp(
             esp_lane_addr >= 0
             and _is_capture_backed_esp_lane_8616(node, esp_lane_addr, esp_lane_region)
         ):
+            continue
+        if id(node) in gp_owned_ids:
             continue
         _usp_unowned.append(node)
         if len(_usp_unowned) >= 8:
@@ -285,10 +297,11 @@ def _has_unowned_sp(
                 for _usp_node in _usp_unowned[:8]:
                     variable = getattr(_usp_node, "variable", None)
                     _usp_f.write(
-                        "[pass] USP unowned var=%r category=%r addr=%r off=%r size=%r lane=%d\n"
+                        "[pass] USP unowned var=%r category=%r addr=%r off=%r size=%r lane=%d gp-rec=%d gp-hit=%s\n"
                         % (variable, getattr(variable, "category", None),
                            getattr(variable, "addr", None), getattr(variable, "offset", None),
-                           getattr(variable, "size", None), esp_lane_addr))
+                           getattr(variable, "size", None), esp_lane_addr, len(gp_owned_ids),
+                           id(_usp_node) in gp_owned_ids))
                 try:
                     _usp_f.write("[pass] USP owner-stmt %s\n"
                                  % (_usp_statement_outline_8616(_usp_owner),))
@@ -591,9 +604,14 @@ def lower_call_stack_inputs_8616(
     allowed = (tuple((capture.assignment,)) if capture is not None else tuple(())) + tuple(wrappers)
     esp_lane_addr = _ESP_RUNTIME_STATE_SLOT_8616 if capture is not None else -1
     esp_lane_region = function.addr if capture is not None else -1
+    gp_owned_nodes = getattr(
+        cast(typing.Any, codegen), "_inertia_gp_materialized_lane_nodes_8616", ())
+    if not isinstance(gp_owned_nodes, (tuple, frozenset)):
+        gp_owned_nodes = ()
     if _has_unowned_sp(
         function.statements, allowed,
         esp_lane_addr=esp_lane_addr, esp_lane_region=esp_lane_region,
+        gp_owned_nodes=gp_owned_nodes,
     ):
         _csi_log_8616("unowned-sp", len(sites), 0)
         return _outcome(len(sites), 0, CallStackInputFailure8616.UNOWNED_SP_USE)
@@ -603,6 +621,15 @@ def lower_call_stack_inputs_8616(
     if failure is not None:
         _csi_log_8616("collect-failure:%s" % failure, len(sites), len(plans))
         return _outcome(len(sites), len(plans) + probe_consumed, failure)
+    if not plans and probe_consumed == len(sites):
+        # Every source CALL site was consumed by the fixed stack-probe owner
+        # under its closed typed census: nothing remains to wrap and no entry
+        # capture is needed, so the census verifies as materialized without
+        # attempting (and failing) a capture that has no uses.
+        _csi_log_8616("all-consumed", len(sites), 0)
+        return _outcome(len(sites), probe_consumed, None,
+                        changed=probe_consumed, classified=probe_consumed,
+                        probe_consumed=probe_consumed)
     if wrappers:
         valid = capture is not None and operator.eq(len(wrappers), len(plans))
         if valid and capture is not None:

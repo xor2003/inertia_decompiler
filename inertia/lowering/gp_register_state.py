@@ -234,6 +234,7 @@ def runtime_gp_state_expr_8616(
 ) -> structured_c.CExpression | None:
     """Materialize one supported GP view from explicit architectural runtime state."""
     view: object
+    _normalized = register_name.strip().lower() if isinstance(register_name, str) else register_name
     view = _GP_REGISTER_VIEWS_8616.get(register_name.strip().lower())
     if view is None:
         return None
@@ -282,6 +283,7 @@ def runtime_gp_state_assignment_8616(
     """Materialize one proven architectural GP write into coherent runtime state."""
     projected: object
     view: object
+    _normalized = register_name.strip().lower() if isinstance(register_name, str) else register_name
     view = _GP_REGISTER_VIEWS_8616.get(register_name.strip().lower())
     if view is None:
         return None
@@ -337,6 +339,7 @@ class _CodegenGPRegisters8616(Protocol):
     project: _ProjectGPRegisters8616 | None
     _inertia_gp_register_state_lowering_stats_8616: GPRegisterStateLoweringStats8616
     _inertia_gp_state_ssa_readiness_8616: FunctionSSAArtifactResolution8616
+    _inertia_gp_materialized_lane_nodes_8616: object
 
 
 @cython.ccall
@@ -846,6 +849,7 @@ class _GpStateLoweringContext8616:
     state_owned_names: object
     raw_ids: object
     materialized_ids: object
+    materialized_results: list
     undefined_entry_identities: object
     first_lane_write_index: Mapping[str, cython.longlong]
     entry_read_index: Mapping[cython.longlong, cython.longlong]
@@ -1111,11 +1115,18 @@ def _transform_gp_state_node_8616(ctx: _GpStateLoweringContext8616, node: object
     result: object
     result = _transform_high_byte_view_8616(ctx, node)
     if result is not None:
+        if result is not node:
+            ctx.materialized_results.append(result)
         return result
     result = _transform_assignment_lhs_8616(ctx, node)
     if result is not None:
+        if result is not node:
+            ctx.materialized_results.append(result)
         return result
-    return _transform_node_projection_8616(ctx, node)
+    result = _transform_node_projection_8616(ctx, node)
+    if result is not node:
+        ctx.materialized_results.append(result)
+    return result
 
 
 @cython.ccall
@@ -1157,6 +1168,7 @@ def lower_architectural_gp_register_state_8616(codegen: object) -> cython.bint:
     project = boundary.project
     if cfunc is None or project is None:
         boundary._inertia_gp_register_state_lowering_stats_8616 = GPRegisterStateLoweringStats8616(0, 0, 0, 0, 0)
+        boundary._inertia_gp_materialized_lane_nodes_8616 = ()
         return False
     state_owned_names = runtime_gp_state_names_8616(codegen)
     captured = capture_gp_register_versions_8616(
@@ -1180,6 +1192,7 @@ def lower_architectural_gp_register_state_8616(codegen: object) -> cython.bint:
         state_owned_names,
         set(),
         set(),
+        [],
         frozenset(key for key in iter(dirty_observed) if key not in dirty_defined),
         first_lane_write_index,
         entry_read_index,
@@ -1199,6 +1212,17 @@ def lower_architectural_gp_register_state_8616(codegen: object) -> cython.bint:
     if _drop_shadowed_unified_locals_8616(cfunc, project, state_owned_names):
         changed = True
     classified = len(ctx.materialized_ids)
+    # Typed ownership record for downstream gates: exactly the replacement
+    # nodes this owner materialized (safe pre-first-write live-in reads and
+    # subview lane writes; unsafe current-state reads are refused above and
+    # never appear). Regenerations can rebuild the tree with the lowered lane
+    # writes already persisted in the lifted facts, so a later run may
+    # materialize nothing new; earlier results stay pinned (their ids cannot
+    # be reused while referenced) and are unioned, bounded, so the record
+    # keeps proving every observation this owner produced.
+    prior = getattr(boundary, "_inertia_gp_materialized_lane_nodes_8616", None)
+    merged = tuple(prior) + tuple(ctx.materialized_results) if isinstance(prior, tuple) else tuple(ctx.materialized_results)
+    boundary._inertia_gp_materialized_lane_nodes_8616 = merged[-512:]
     boundary._inertia_gp_register_state_lowering_stats_8616 = GPRegisterStateLoweringStats8616(
         raw_fact_count=len(ctx.raw_ids),
         normalized_fact_count=len(ctx.raw_ids),
