@@ -192,29 +192,6 @@ def _csi_binding_probe_8616(reason: object) -> None:
         pass
 
 
-def _csi_expr_outline_8616(node: object, depth: cython.longlong = 0) -> object:
-    """Render a short structural outline of one C expression (diagnostics)."""
-    if depth > 4 or node is None:
-        return "..."
-    kind = type(node).__name__
-    if isinstance(node, c.CBinaryOp):
-        return "%s(%s,%s)" % (kind, _csi_expr_outline_8616(node.lhs, depth + 1),
-                              _csi_expr_outline_8616(node.rhs, depth + 1))
-    if isinstance(node, c.CVariable):
-        variable = node.variable
-        from angr.sim_variable import SimTemporaryVariable as _STV
-
-        return "%s:%s%s%s" % (kind, getattr(variable, "name", None) or type(variable).__name__,
-                              getattr(variable, "offset", "") if getattr(variable, "offset", None) is not None else "",
-                              "#%s" % variable.tmp_id if isinstance(variable, _STV) else "")
-    if isinstance(node, c.CConstant):
-        return "%s:%r/%s" % (kind, node.value, getattr(getattr(node, "type", None), "name", None)
-                             or type(getattr(node, "type", None)).__name__)
-    if isinstance(node, c.CTypeCast):
-        return "%s(%s)" % (kind, _csi_expr_outline_8616(node.expr if hasattr(node, "expr") else node.operand, depth + 1))
-    return kind
-
-
 def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlong,
                                       call_addr: object) -> object:
     """Measure the probe allocation from the machine instruction before CALL.
@@ -224,7 +201,7 @@ def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlo
     CALL, so the scan skips same-address rows and accepts a complete direct
     AX constant assignment at ``call_addr - 3``.
     """
-    from inertia.semantics.call_stack_allocation import _constant_ax_write
+    from .call_stack_allocation import _constant_ax_write
 
     prior_index = index - 1
     while prior_index >= 0:
@@ -326,12 +303,10 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
             continue
         if not (_same_c_expression_8616(actual.lhs, expected.lhs)
                 and _same_c_expression_8616(actual.rhs, expected.rhs)):
-            _csi_binding_probe_8616("sp-write-neq offset=%r lhs=%s rhs=%s actual-rhs=%s expected-rhs=%s"
+            _csi_binding_probe_8616("sp-write-neq offset=%r lhs=%s rhs=%s"
                                     % (offset,
                                        _same_c_expression_8616(actual.lhs, expected.lhs),
-                                       _same_c_expression_8616(actual.rhs, expected.rhs),
-                                       _csi_expr_outline_8616(actual.rhs),
-                                       _csi_expr_outline_8616(expected.rhs)))
+                                       _same_c_expression_8616(actual.rhs, expected.rhs)))
             return False
     return True
 
@@ -632,27 +607,32 @@ def _collect_plans_8616(
         authority = _site_authority_8616(
             source, block, index, scoped_context, scoped_caller_scope)
         position = None if authority is None else call_stack_authority_position_8616(authority)
-        if (
-            position is not None
-            and index > 0
-            and _csi_probe_allocation_before_8616(
-                block.instrs, index, instruction.addr) is not None
-            and is_x86_16_registered_stack_probe_target_8616(
-                getattr(getattr(codegen, "project", None), "arch", None),
-                position.target_addr)
-        ):
-            # A regenerated tree restores the probe call from lifted facts
-            # while the fresh codegen lost the probe owner's consumed record;
-            # the proven target is a registered stack-probe helper with the
-            # caller-measured constant allocation, so the probe lowerer's
-            # removal contract owns this call and no wrapper may claim it.
-            probe_consumed += 1
-            continue
         if authority is None or position is None:
             _csi_refusal_detail_8616(
                 source, instruction.addr, scoped_context,
                 scoped_caller_scope, block, index, authority, codegen)
             return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
+        # A regenerated tree restores the probe call from lifted facts while
+        # the fresh codegen lost the probe owner's consumed record; the site's
+        # target is a registered stack-probe helper with the caller-measured
+        # constant allocation, so the probe lowerer's removal contract owns
+        # this call and no wrapper may ever claim it.
+        probe_target = instruction.args[0] if instruction.args else None
+        probe_target_addr = (
+            probe_target.const
+            if isinstance(probe_target, IRValue) and probe_target.space is MemSpace.CONST
+            and type(probe_target.const) is int else None)
+        if (
+            probe_target_addr is not None
+            and index > 0
+            and _csi_probe_allocation_before_8616(
+                block.instrs, index, instruction.addr) is not None
+            and is_x86_16_registered_stack_probe_target_8616(
+                getattr(getattr(codegen, "project", None), "arch", None),
+                probe_target_addr)
+        ):
+            probe_consumed += 1
+            continue
         call = matches[0]
         if call.callee_func is None:
             _bind_site_callee_from_ledger_8616(codegen, call, instruction.addr)
@@ -764,38 +744,8 @@ def lower_call_stack_inputs_8616(
                                                          value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
                             for wrapper in iter(wrappers)) for plan in iter(plans))
         _csi_log_8616("binding-valid=%s" % valid, len(sites), len(plans))
-        if valid:
-            return _outcome(len(sites), len(plans) + probe_consumed, None,
-                            classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
-        if capture is not None and operator.eq(len(wrappers), len(plans)):
-            # A capture republish renumbered temporaries under wrappers that
-            # retain the old entry identity. The wrappers are this owner's own
-            # published contexts: unwrap each to its retained call node (the
-            # same projection the replay uses) and materialize fresh contexts
-            # over the current capture below, re-proving every plan.
-            unwrap: dict = {}
-            for wrapper in iter(wrappers):
-                layout = call_stack_context_layout_8616(
-                    wrapper,
-                    value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
-                if layout is None:
-                    unwrap = {}
-                    break
-                unwrap[id(wrapper)] = layout.call
-            if unwrap:
-                _replace_c_children_8616(
-                    function.statements,
-                    lambda node: unwrap.get(id(node), node))
-                function.refresh()
-                wrappers = []
-                nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
-                value_uses = call_stack_value_uses_8616(function.statements)
-                plans = [plan for plan in iter(plans)
-                         if any(node is plan.call for node in iter(nodes))]
-        if wrappers:
-            return _outcome(len(sites), len(plans) + probe_consumed,
-                            CallStackInputFailure8616.INVALID_BINDING,
-                            classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
+        return _outcome(len(sites), len(plans) + probe_consumed, None if valid else CallStackInputFailure8616.INVALID_BINDING,
+                        classified=len(plans) + probe_consumed, probe_consumed=probe_consumed)
     captured = prepare_entry_stack_pointer_capture_8616(
         codegen, source, tuple(plan.authority for plan in iter(plans)),
         scoped_context=scoped_context,
