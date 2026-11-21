@@ -3195,11 +3195,22 @@ def _lower_prepared_structuring_stack_semantics_8616(
     # per source CALL site: a removed probe call legitimately has none, and
     # the Types gate reads exactly that record. Without this, every function
     # carrying a compiler stack-probe prologue refuses all call positions.
+    import time as _pg_time
+
+    _pg_t0 = _pg_time.perf_counter()
+    _pg_had_inventory = getattr(codegen, "_inertia_callsite_summary_inventory_8616", None)
     ensure_callsite_summary_inventory_8616(codegen)
+    _pg_ensure = _pg_time.perf_counter()
     with _timed_owner("fixed_stack_probe_callsite_lowering"):
         changed = bool(
             lower_fixed_stack_probe_callsite_artifacts_8616(project, codegen)
         ) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pg_f:
+            _pg_f.write("[pass] PG pre-had=%s ensure=%.2f probe=%.2f fn=0x%x\n"
+                        % (isinstance(_pg_had_inventory, dict) and len(_pg_had_inventory),
+                           _pg_ensure - _pg_t0, _pg_time.perf_counter() - _pg_ensure,
+                           int(function_addr or 0)))
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         _inventory = getattr(
             codegen, "_inertia_callsite_summary_inventory_8616", None)

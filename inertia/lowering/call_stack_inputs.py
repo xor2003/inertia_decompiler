@@ -734,14 +734,10 @@ def lower_call_stack_inputs_8616(
     failure: object
     function: object
     source: object
-    import time as _en_time
-
-    _en_t0 = _en_time.perf_counter()
     function = cast(_CodegenBindings8616, codegen).cfunc
     source = current_call_stack_source_8616(codegen)
     if function is None or source is None:
         return None
-    _en_source_t = _en_time.perf_counter()
     sites = [(block, index, instruction) for block in iter(source.blocks) for index, instruction in builtins.iter(enumerate(block.instrs))
              if instruction.op == "CALL"]
     if not sites:
@@ -793,10 +789,6 @@ def lower_call_stack_inputs_8616(
     import time as _ph_time
 
     _ph_t0 = _ph_time.perf_counter()
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _en_f:
-            _en_f.write("[pass] EN entry=%.2f sites-scan=%.2f\n"
-                        % (_en_source_t - _en_t0, _ph_t0 - _en_source_t))
     _ph_collect = 0.0
     _ph_capture = 0.0
     _ph_material = 0.0
@@ -888,17 +880,6 @@ def lower_call_stack_inputs_8616(
             if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)]
     used.extend(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
     locals_ = _Locals8616(codegen, function, max(used, default=-1) + 1)
-    import os as _mt_os
-
-    if _mt_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(_mt_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _mt_f:
-            for _mt_plan in iter(plans):
-                _mt_f.write(
-                    "[pass] MT plan site=%r argc=%d call-nargs=%d\n"
-                    % (call_stack_authority_position_8616(_mt_plan.authority).callsite_addr
-                       if call_stack_authority_position_8616(_mt_plan.authority) is not None else -1,
-                       len(tuple(_mt_plan.arguments or ())),
-                       len(tuple(_mt_plan.call.args or ()))))
     replacements = {id(plan.call): _materialize_context(codegen, function, plan, captured.value, locals_) for plan in iter(plans)}
     opaque_ids = {id(value) for value in builtins.iter(replacements.values())}
     _replace_c_children_8616(function.statements, lambda node: replacements.get(id(node), node),
