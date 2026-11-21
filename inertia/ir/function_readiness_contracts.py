@@ -16,28 +16,28 @@ text.
 """
 
 from __future__ import annotations
-import typing
-import cython
+import os
 
+import dataclasses
 import hashlib
 import inspect
 import json
+import operator
 import struct
+import sys
 from collections.abc import Iterable
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from types import CodeType, FunctionType
 from typing import Protocol, cast
 
+import cython
 from archinfo import Arch
 
 from inertia.frontend.x86_16.frontend_function_boundary import (
     ExactFunctionRangeBoundary8616,
     exact_function_range_boundary_8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "FUNCTION_LIFECYCLE_STAGES_8616",
@@ -394,6 +394,54 @@ def _boundary_block_edges_8616(
     return _range_block_edges_8616(boundary)
 
 
+#: Per-project boundary-inventory memo: the decoded coordinate/edge census of
+#: one boundary object is deterministic in that object, and the loader bytes
+#: are still re-read and re-hashed on every observation (the revision result
+#: is never cached). Entries pin the boundary object; a changed cheap
+#: inventory token (block count / range size) misses and re-derives.
+_BOUNDARY_EDGES_MEMO_ATTR_8616 = "_inertia_boundary_edges_memo_8616"
+
+
+def _boundary_edges_cached_8616(project: object, boundary: object) -> object:
+    """Reuse an exact-range boundary's decoded census while its bytes hash equal.
+
+    Only explicit exact ranges cache: their census is deterministic in the
+    range's own bytes, and the key carries those bytes' digest so any change
+    misses and re-derives (the revision's per-block hashes are still computed
+    fresh every observation — the revision result is never cached). Manager
+    boundaries re-derive on every call.
+    """
+    memo = getattr(project, _BOUNDARY_EDGES_MEMO_ATTR_8616, None)
+    if not isinstance(memo, dict):
+        memo = {}
+    range_addr = getattr(boundary, "addr", None)
+    range_size = getattr(boundary, "size", None)
+    if not isinstance(range_addr, int) or not isinstance(range_size, int) or range_size <= 0:
+        return _boundary_block_edges_8616(boundary)
+    loader = getattr(getattr(project, "loader", None), "memory", None)
+    load = getattr(loader, "load", None)
+    if not callable(load):
+        return _boundary_block_edges_8616(boundary)
+    try:
+        span = load(range_addr, range_size)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return _boundary_block_edges_8616(boundary)
+    if not isinstance(span, bytes) or len(span) != range_size:
+        return _boundary_block_edges_8616(boundary)
+    key = ("exact", range_addr, range_size, hashlib.sha256(span).hexdigest())
+    if key in memo:
+        return memo[key]
+    extracted = _boundary_block_edges_8616(boundary)
+    if len(memo) > 32:
+        memo.clear()
+    memo[key] = extracted
+    try:
+        setattr(project, _BOUNDARY_EDGES_MEMO_ATTR_8616, memo)
+    except AttributeError:
+        return extracted
+    return extracted
+
+
 @cython.ccall
 def observed_function_source_revision_8616(
     project: object,
@@ -415,7 +463,7 @@ def observed_function_source_revision_8616(
         boundary = function_source_boundary_8616(project, function_addr)
     if boundary is None:
         return None
-    extracted = _boundary_block_edges_8616(boundary)
+    extracted = _boundary_edges_cached_8616(project, boundary)
     if extracted is None:
         return None
     coords, edges = extracted
@@ -586,6 +634,13 @@ def _implementation_constant_8616(value: object, depth: cython.longlong = 0) -> 
         return _implementation_code_constant_8616(value, depth)
     if isinstance(value, FunctionType):
         return _function_implementation_constant_8616(value, depth + 1)
+    if callable(value) and not isinstance(value, type):
+        # Compiled extension callables (Cython/mypyc) carry no code object;
+        # closure cells over them bind through the implementation digest.
+        encoded = _implementation_digest_8616(value)
+        if isinstance(encoded, str):
+            return "impl:" + encoded
+        return None
     if value is None:
         return "none"
     if value is Ellipsis:
@@ -662,7 +717,14 @@ def _implementation_collection_8616(value: object, depth: cython.longlong) -> ob
 
 @cython.ccall
 def _implementation_digest_8616(producer: object) -> object:
-    """Bind Python code/defaults or a defining module; unknown is not proof."""
+    """Bind Python code/defaults or a defining module; unknown is not proof.
+
+    Compiled extension callables (Cython ``ccall``/``cpdef`` and mypyc
+    builders) have no Python code object; their identity binds the defining
+    module's loaded file bytes — the exact unit that executes — together
+    with the qualified name, exactly as the class digest already binds a
+    class through its module file.
+    """
     payload: object
     if isinstance(producer, FunctionType):
         payload = _implementation_constant_8616(producer)
@@ -671,7 +733,44 @@ def _implementation_digest_8616(producer: object) -> object:
         return "code:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
     if isinstance(producer, type):
         return _class_implementation_digest_8616(producer)
-    return None
+    if not callable(producer):
+        return None
+    return _compiled_callable_digest_8616(producer)
+
+
+@cython.ccall
+def _compiled_callable_digest_8616(producer: object) -> object:
+    """Bind a compiled extension callable through its defining module file.
+
+    The loaded ``module.__file__`` bytes are the exact unit that executes;
+    the qualified name separates same-module producers. Instances do not
+    inherit the metaclass-managed ``__qualname__``, so their type supplies it.
+    """
+    module: object
+    module_file: object
+    qualname: object
+    module = inspect.getmodule(producer)
+    if module is None:
+        try:
+            module = sys.modules[producer.__module__]
+        except (AttributeError, KeyError):
+            return None
+    try:
+        module_file = module.__file__
+    except AttributeError:
+        return None
+    qualname = getattr(producer, "__qualname__", None)
+    if qualname is None:
+        qualname = getattr(type(producer), "__qualname__", None)
+    if not isinstance(module_file, str) or not isinstance(qualname, str):
+        return None
+    try:
+        with Path(module_file).open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256")
+    except OSError:
+        return None
+    digest.update(f"{producer.__module__}\x00{qualname}".encode())
+    return "compiled:" + digest.hexdigest()
 
 
 @cython.ccall
@@ -695,11 +794,6 @@ def _class_implementation_digest_8616(producer: type[object]) -> object:
         return None
     if not isinstance(module_file, str):
         return None
-    try:
-        with Path(module_file).open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256")
-    except OSError:
-        return None
     methods: list[tuple[str, str]] = []
     for name, member in vars(producer).items():
         if isinstance(member, FunctionType):
@@ -710,8 +804,16 @@ def _class_implementation_digest_8616(producer: type[object]) -> object:
                 return None
             methods.append((name, encoded))
     identity = (producer.__module__, producer.__qualname__, sorted(methods))
+    try:
+        with Path(module_file).open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256")
+    except OSError:
+        return None
     digest.update(json.dumps(identity, ensure_ascii=True).encode("utf-8"))
     return "module:" + digest.hexdigest()
+
+
+_SOURCE_IDENTITY_CACHE_8616: dict[tuple[str, int, int, int], tuple[object, object, tuple[object, ...]]] = {}
 
 
 @cython.ccall
@@ -723,7 +825,13 @@ def _source_identity_keys_8616(project: object) -> object:
     key binds the actual implementation of the lifter/builder callables
     resolved at observation time, so replacing one — even while preserving
     its module and qualified name — invalidates every revision built under
-    it.
+    it. The computed pair is memoized per exact producer-object triple and
+    architecture key: the arch key is recomputed on every call (cheap, no
+    file access) so in-place architecture mutations still invalidate, and
+    the pinned producer tuple keeps ``id`` slots from being recycled — a
+    replacement callable is always a different object, hence a cache miss.
+    Only the per-observation identity pair is memoized here; the underlying
+    implementation digests keep their own per-call file freshness contract.
     """
     digest: object
     producer: object
@@ -744,18 +852,22 @@ def _source_identity_keys_8616(project: object) -> object:
         vex_import.build_x86_16_ir_function_artifact,
         Lifter86_16,
     )
+    cache_key = (arch_key, id(producers[0]), id(producers[1]), id(producers[2]))
+    cached = _SOURCE_IDENTITY_CACHE_8616.get(cache_key)
+    if cached is not None:
+        return cached[0], cached[1]
     names: list[str] = []
     for producer in producers:
-        if not isinstance(producer, (FunctionType, type)):
-            return None
-        module = producer.__module__
-        qualname = producer.__qualname__
         digest = _implementation_digest_8616(producer)
-        if digest is None:
+        module_name = getattr(producer, "__module__", None)
+        qualname = getattr(producer, "__qualname__", None)
+        if digest is None or not isinstance(module_name, str) or not isinstance(qualname, str):
             return None
-        names.append(f"{module}.{qualname}:{digest}")
+        names.append(f"{module_name}.{qualname}:{digest}")
     producer_key = hashlib.sha256("\x00".join(names).encode("utf-8")).hexdigest()
-    return arch_key, producer_key
+    result = (arch_key, producer_key)
+    _SOURCE_IDENTITY_CACHE_8616[cache_key] = (result[0], result[1], producers)
+    return result
 
 
 class _OriginalSourceProject8616(Protocol):

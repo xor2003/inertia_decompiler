@@ -3173,6 +3173,7 @@ def _lower_prepared_structuring_stack_semantics_8616(
         drop_function_stage_evidence_8616(project, function_addr, FunctionLifecycleStage8616.WIDENING)
         drop_function_stage_evidence_8616(project, function_addr, FunctionLifecycleStage8616.TYPES)
         drop_function_stage_evidence_8616(project, function_addr, FunctionLifecycleStage8616.STRUCTURING)
+        _we_drop_t = _we_time.perf_counter()
         if widening_outputs is not None:
             record_function_stage_evidence_8616(
                 project, function_addr, FunctionLifecycleStage8616.WIDENING,
@@ -3180,15 +3181,20 @@ def _lower_prepared_structuring_stack_semantics_8616(
                 upstream=((FunctionLifecycleStage8616.ALIAS, widening_outputs[1].source_alias),),
                 outputs=widening_outputs,
             )
+        _we_record_t = _we_time.perf_counter()
         assert_function_stage_ready_8616(
             project, function_addr, FunctionLifecycleStage8616.WIDENING,
             layer="structuring_lowering",
         )
+        _we_assert_t = _we_time.perf_counter()
+    else:
+        _we_drop_t = _we_record_t = _we_assert_t = _we_time.perf_counter()
     _we_evidence = _we_time.perf_counter() - _we_t
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _we_f:
-            _we_f.write("[pass] WE widening=%.2f evidence=%.2f\n"
-                        % (_we_widening, _we_evidence))
+            _we_f.write("[pass] WE widening=%.2f drop=%.2f record=%.2f assert=%.2f\n"
+                        % (_we_widening, _we_drop_t - _we_t,
+                           _we_record_t - _we_drop_t, _we_assert_t - _we_record_t))
     before_materialized = int(getattr(codegen, "_inertia_semantic_stack_materialized_count", 0) or 0)
     import time as _ct3_time
 
