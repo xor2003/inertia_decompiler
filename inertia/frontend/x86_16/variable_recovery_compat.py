@@ -31,10 +31,11 @@ def _checked_offset_8616(
     """Validate before publication and report the responsible function/access."""
     kb: object
     # Angr's variable manager passes composite (tuple) offsets for
-    # multi-dimensional element accesses; only scalar displacements have an
-    # Alias-owned stack-reference projection, so composite offsets delegate
-    # to the original publication unchanged.
-    if not isinstance(offset, int) or isinstance(offset, bool):
+    # multi-dimensional element accesses; only scalar displacements (and
+    # the None-with-identity stack case the invariant guards) have an
+    # Alias-owned projection, so composite offsets delegate to the original
+    # publication unchanged.
+    if isinstance(offset, tuple):
         return offset
     kb = manager.manager._kb
     if kb is None or kb._project is None or kb._project.arch.name != "86_16":
