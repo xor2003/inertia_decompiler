@@ -321,6 +321,34 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
                 % (len(inner), tuple(type(s).__name__ for s in inner[:7]),
                    len(getattr(marker_dump, "argument_tmp_ids", ()) or ()),
                    getattr(marker_dump, "result_tmp_id", "?")))
+            count = len(getattr(marker_dump, "argument_tmp_ids", ()) or ())
+            checklist = []
+            checklist.append(("count", len(inner) == count + 3))
+            identities = (getattr(marker_dump, "entry_tmp_id", None),
+                          *tuple(getattr(marker_dump, "argument_tmp_ids", ()) or ()))
+            if getattr(marker_dump, "result_tmp_id", None) is not None:
+                identities = identities + (marker_dump.result_tmp_id,)
+            checklist.append(("unique", len(set(identities)) == len(identities)))
+            pre_ok = count < len(inner) and isinstance(inner[count], c.CAssignment)
+            post_ok = len(inner) > 0 and isinstance(inner[-1], c.CAssignment)
+            checklist.append(("prepost", pre_ok and post_ok))
+            invoked = inner[count + 1] if count + 1 < len(inner) else None
+            if getattr(marker_dump, "result_tmp_id", None) is not None:
+                is_cas = isinstance(invoked, c.CAssignment) and isinstance(
+                    getattr(invoked, "rhs", None), c.CFunctionCall)
+                checklist.append(("callincas", is_cas))
+                if is_cas:
+                    call_node = invoked.rhs
+                    checklist.append(("call-args", len(tuple(call_node.args or ()))))
+                    lhs_tmp = getattr(getattr(invoked, "lhs", None), "variable", None)
+                    expr_tmp = getattr(getattr(wrapper, "expr", None), "variable", None)
+                    checklist.append(("lhs-tmp", getattr(lhs_tmp, "tmp_id", None) == marker_dump.result_tmp_id))
+                    checklist.append(("expr-tmp", getattr(expr_tmp, "tmp_id", None) == marker_dump.result_tmp_id))
+                    checklist.append(("type-eq", operator.eq(
+                        getattr(getattr(invoked, "lhs", None), "type", None),
+                        getattr(call_node, "type", None))))
+            checklist.append(("vuse", value_use is not CallStackValueUse8616.UNKNOWN))
+            _csi_binding_probe_8616("layout-checklist %r" % (tuple(checklist),))
         else:
             _csi_binding_probe_8616(
                 "authority-neq marker=%s:%r fresh=%s:%r"
