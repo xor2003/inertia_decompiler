@@ -342,6 +342,22 @@ def _prepare_entry_capture(
                 if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)}
         used.update(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
         fresh_id = max(used, default=-1) + 1
+        if preferred_tmp_id >= 0 and preferred_tmp_id in used:
+            import os as _pt_os
+
+            if _pt_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                holders = [
+                    node for node in iter(nodes)
+                    if isinstance(node, c.CVariable)
+                    and isinstance(node.variable, SimTemporaryVariable)
+                    and operator.eq(node.variable.tmp_id, preferred_tmp_id)
+                ]
+                with open(_pt_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_f:
+                    _pt_f.write(
+                        "[pass] PT preferred=%d occupied holders=%d shapes=%s used=%s\n"
+                        % (preferred_tmp_id, len(holders),
+                           tuple(type(h).__name__ for h in holders[:4]),
+                           tuple(sorted(used))[:12]))
         if preferred_tmp_id >= 0 and preferred_tmp_id not in used and fresh_id != preferred_tmp_id:
             # Wrapper markers retain the capture identity across regenerations;
             # reusing their recorded temporary id keeps every existing binding
