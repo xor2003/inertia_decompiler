@@ -336,3 +336,7 @@ Phase probes (committed): CSI entry 0.00s, sites scan 0.00s, materialization col
 ### R121: pre-gate exonerated; segment-restore pass chain carries the 13s (2026-11-21)
 
 PG probe: ensure 0.00 (inventory hits the published record), probe lowerer 0.00 — the R98 block is not the cost. Clean gap ranking with the noisy probes removed pins the 13.2s window on the seven segment passes between 'PFX prepare-stack' and the CSI gate (segment_stack_restore artifact, stack_register_restore artifact, carrier prune, pipeline segment state, function contract, function summary, stable ds/es linear dereferences). R122: wrap each in _timed_owner (they already sit in one sequence in the stage), then memoize/skip the heaviest on unchanged trees; any single >=2.7s cut lands main under the user's 120s bar and the verdicts follow.
+
+### R122: per-pass segment timings (2026-11-21)
+
+SEG probe (committed): for main's heavy generation — restore-art 0.52, reg-restore 0.71, carrier-prune 0.00, seg-state 5.42, fn-contract 0.04, fn-summary 0.23. apply_pipeline_segment_state is the dominant single pass (5.4s, a whole-tree state projection), reg-restore artifact second (0.7s); the numeric-return pass (unprobed due to a scope slip in the probe — the LIN/NR lines did not emit) likely carries the remaining ~6s of the 13.2s window. R123: memoize/skip apply_pipeline_segment_state on unchanged trees (largest, lowest-risk single cut); then re-measure main against the 120s bar and take the verdicts.
