@@ -84,6 +84,7 @@ from inertia.lowering.call_return_frame_arguments import prune_exact_call_return
 from inertia.lowering.call_return_selectors import replay_call_return_switch_selectors_8616
 from inertia.lowering.call_stack_input_replay import run_call_stack_input_aware_lowering_8616
 from inertia.lowering.call_stack_inputs import apply_call_stack_input_lowering_8616
+from inertia.lowering.callsite_inventory import ensure_callsite_summary_inventory_8616
 from inertia.lowering.callee_pointer_evidence import (
     callee_pointer_argument_is_proven_8616,
 )
@@ -168,7 +169,10 @@ from inertia.lowering.software_interrupt_status_outputs import (
 )
 from inertia.lowering.stack_lowering_from_facts import lower_stack_accesses_from_alias_facts_8616
 from inertia.lowering.stack_memory_ssa import lower_x86_16_stack_memory_ssa_alias_artifact
-from inertia.lowering.stack_probe_callsite_lowering import replay_fixed_stack_probe_callsite_artifacts_8616
+from inertia.lowering.stack_probe_callsite_lowering import (
+    lower_fixed_stack_probe_callsite_artifacts_8616,
+    replay_fixed_stack_probe_callsite_artifacts_8616,
+)
 from inertia.lowering.stack_prototype_materialization import (
     materialize_annotated_stack_prototype_8616,
     reconcile_callsite_interface_declarations_8616,
@@ -3186,6 +3190,31 @@ def _lower_prepared_structuring_stack_semantics_8616(
         changed = numeric_return_lowering.changed or changed
     with _timed_owner("dead_register_carrier_prune"):
         changed = bool(prune_unread_stack_lowered_register_carriers_8616(codegen)) or changed
+    # Consume binary-proven fixed stack probes (and publish their consumed
+    # callsite record) before the call-input gate demands one structured call
+    # per source CALL site: a removed probe call legitimately has none, and
+    # the Types gate reads exactly that record. Without this, every function
+    # carrying a compiler stack-probe prologue refuses all call positions.
+    ensure_callsite_summary_inventory_8616(codegen)
+    with _timed_owner("fixed_stack_probe_callsite_lowering"):
+        changed = bool(
+            lower_fixed_stack_probe_callsite_artifacts_8616(project, codegen)
+        ) or changed
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        _inventory = getattr(
+            codegen, "_inertia_callsite_summary_inventory_8616", None)
+        _consumed = getattr(
+            codegen, "_inertia_probe_consumed_callsites_8616", None)
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+            _pt_file.write(
+                "[pass] PSP inventory=%d probe-helper=%d consumed=%s fn=0x%x\n"
+                % (len(_inventory) if isinstance(_inventory, dict) else -1,
+                   sum(1 for _s in iter((_inventory or {}).values())
+                       if getattr(_s, "stack_probe_helper", None))
+                   if isinstance(_inventory, dict) else -1,
+                   sorted(hex(_a) for _a in iter(_consumed))
+                   if isinstance(_consumed, frozenset) else "missing",
+                   int(function_addr or 0)))
     with _timed_owner("call_stack_input_lowering"):
         call_stack_input_lowering = apply_call_stack_input_lowering_8616(codegen)
     changed = bool(call_stack_input_lowering is not None and call_stack_input_lowering.changed) or changed

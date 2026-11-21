@@ -100,6 +100,82 @@ def _csi_log_8616(label: object, sites: cython.longlong, plans: cython.longlong)
                          % (label, sites, plans, _csi_time.perf_counter()))
 
 
+def _csi_refusal_detail_8616(
+    source: IRFunctionArtifact, site_addr: cython.longlong,
+    scoped_context: object, scoped_caller_scope: object,
+    block: IRBlock, index: cython.longlong, authority: object,
+    codegen: object = None,
+) -> None:
+    """Dump the exact position-refusal cause for one CALL site (diagnostics)."""
+    import os as _csi_os
+
+    if not _csi_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        return
+    if scoped_context is None:
+        universal = prove_call_stack_position_8616(source, block.addr, index)
+        refusal = universal.refusal
+        cause = "universal refusal=%s" % (
+            refusal.value if refusal is not None else "none")
+        if refusal is not None and refusal.value == "unproven_effect":
+            call_instr = block.instrs[index]
+            effect = call_instr.call_stack_effect
+            if effect is None:
+                cause += " [no-effect]"
+            else:
+                coords = effect.stack_coordinates
+                if coords is None:
+                    cause += " [no-coords]"
+                elif coords.source is None or coords.return_addr is None or coords.return_frame_bytes is None:
+                    cause += " [coords-incomplete]"
+                elif not coords.has_proven_sp_delta:
+                    cause += " [sp-delta-unproven refusals=%s]" % (
+                        ",".join(item.value for item in iter(coords.refusals))
+                        or "none",)
+                elif coords.net_sp_delta is None or effect.net_stack_delta != coords.net_sp_delta:
+                    cause += " [delta-conflict]"
+                elif coords.target_addr is None or type(coords.target_addr) is not int:
+                    cause += " [target-untyped]"
+                else:
+                    cause += " [matches-false]"
+    else:
+        call = block.instrs[index]
+        binding = scoped_context.for_callsite(call.addr)
+        if binding is None:
+            cause = "scoped-binding-none"
+        else:
+            result = prove_scoped_call_stack_position_8616(
+                source, block.addr, index, scoped_caller_scope,
+                binding.callee_scope, context=scoped_context,
+            )
+            failure = result.failure
+            cause = "scoped-prove-failed failure=%s" % (
+                failure.value if failure is not None else "none-proof-none")
+    with open(_csi_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _csi_f:
+        _csi_f.write("[pass] CSI refusal site=0x%x cause=%s authority=%s\n"
+                     % (site_addr, cause, type(authority).__name__))
+        if codegen is not None:
+            consumed = getattr(
+                codegen, "_inertia_probe_consumed_callsites_8616", None)
+            _csi_f.write("[pass] CSI probe-state site=0x%x consumed=%s\n" % (
+                site_addr,
+                "yes" if isinstance(consumed, frozenset) and site_addr in consumed
+                else ("no record=%d" % len(consumed)) if isinstance(consumed, frozenset)
+                else "missing"))
+            summaries = getattr(
+                codegen, "_inertia_callsite_summary_inventory_8616", None)
+            if not isinstance(summaries, dict):
+                summaries = getattr(codegen, "_inertia_callsite_summaries", None)
+            matches = ([
+                summary for summary in builtins.iter(summaries.values())
+                if getattr(summary, "callsite_addr", None) == site_addr
+            ] if isinstance(summaries, dict) else [])
+            helper_flags = [bool(getattr(m, "stack_probe_helper", None)) for m in matches]
+            alloc_sizes = [getattr(m, "stack_probe_allocation_size", "?") for m in matches]
+            _csi_f.write(
+                "[pass] CSI summary-state site=0x%x entries=%d helper=%r alloc=%r\n"
+                % (site_addr, len(matches), helper_flags, alloc_sizes))
+
+
 def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallStackInputFailure8616 | None = None,
              *, changed: cython.longlong = 0, classified: int | None = None,
              probe_consumed: cython.longlong = 0) -> CallStackInputResult8616:
@@ -412,6 +488,9 @@ def _collect_plans_8616(
             source, block, index, scoped_context, scoped_caller_scope)
         position = None if authority is None else call_stack_authority_position_8616(authority)
         if authority is None or position is None:
+            _csi_refusal_detail_8616(
+                source, instruction.addr, scoped_context,
+                scoped_caller_scope, block, index, authority, codegen)
             return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
         call = matches[0]
         if call.callee_func is None:

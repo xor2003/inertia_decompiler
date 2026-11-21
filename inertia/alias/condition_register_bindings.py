@@ -38,6 +38,11 @@ from .register_reaching_source import RegisterReachingSourceVerdict8616
 import dataclasses
 import operator
 import builtins
+import os as _crb_os
+import time as _crb_time
+
+#: Env-gated file-append probe for binding internals (diagnostics only).
+_crb_probe: object = _crb_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
 
 __all__ = (
     "ConditionRegisterSourceBindingResult8616",
@@ -301,6 +306,9 @@ def bind_condition_register_sources_8616(
     # per-call memo removes the repeated whole-inventory re-analysis
     # (CMP16 main: hundreds of operands over one function; 67s -> seconds).
     reaching_memo: dict[tuple[cython.longlong, object], object] = {}
+    _crb_t0 = _crb_time.perf_counter()
+    _crb_reaching_calls = 0
+    _crb_reaching_seconds = 0.0
     for condition in ordered:
         current = condition
         for register_name, operand in condition_semantic_register_operands_8616(condition):
@@ -314,11 +322,14 @@ def bind_condition_register_sources_8616(
             memo_key = (condition.producer_insn, register_name)
             reaching = reaching_memo.get(memo_key)
             if reaching is None:
+                _crb_rt0 = _crb_time.perf_counter()
                 reaching = recover_register_source_before_instruction_8616(
                     function,
                     instruction_addr=condition.producer_insn,
                     register=register_name,
                 )
+                _crb_reaching_calls += 1
+                _crb_reaching_seconds += _crb_time.perf_counter() - _crb_rt0
                 reaching_memo[memo_key] = reaching
             source = reaching.source if reaching.verdict is RegisterReachingSourceVerdict8616.PROVEN else None
             update_binding = _register_update_binding_from_reaching_source_8616(
@@ -371,4 +382,9 @@ def bind_condition_register_sources_8616(
         if normalized
         else ConditionRegisterSourceBindingVerdict8616.NO_CANDIDATE
     )
+    if _crb_probe:
+        with open(_crb_probe, "a") as _crb_f:
+            _crb_f.write("[pass] BIND internals wall=%.2f elapsed=%.2f reaching-calls=%d reaching-sec=%.2f conditions=%d\n"
+                         % (_crb_time.perf_counter(), _crb_time.perf_counter() - _crb_t0,
+                            _crb_reaching_calls, _crb_reaching_seconds, len(ordered)))
     return ConditionRegisterSourceBindingResult8616(tuple(bound), verdict, stats)

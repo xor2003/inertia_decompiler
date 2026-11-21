@@ -20261,22 +20261,46 @@ def _salvage_callsite_stack_args_after_discard_8616(
 
 
 
+_ABSOLUTE_GUARD_FAMILY_TOKENS_8616: tuple[str, ...] = (
+    "call_interfaces",
+    "call_argument_classes",
+    "callsite_multiplicity",
+    "control_flow",
+    "def_use",
+    "function_parameters",
+    "function_return_class",
+    "missing_required_calls",
+    "pointer_parameter_outputs",
+    "required_memory_effects",
+    "software_interrupt_inputs",
+    "storage_identities",
+)
+
+
 def _discard_semantic_failure_families_8616(validation: object) -> set[str]:
     """Return the semantic-guard failure families named by one validation.
 
-    Guard refusals (``call_interfaces``, ``control_flow``, ...) live in the
-    validation's semantic-failure mapping, not its delta. Recording them
-    lets retry families compare their influence against the guard surface
-    that actually refused.
+    Guard refusals (``call_interfaces``, ``control_flow``, ...) reach the
+    discard site inside the verdict ``summary_text`` the absolute final
+    semantic guard formats (``family=count`` prefix tokens); the guard's
+    own ``semantic_failures`` mapping attaches only to its snapshot entry.
+    Families are matched against the guard's known family names, never
+    free-form parsed from rendered C.
     """
     families: set[str] = set()
-    failures = None
-    if isinstance(validation, dict):
-        failures = validation.get("semantic_failures")
-    if not isinstance(failures, dict):
+    if not isinstance(validation, dict):
         return families
-    for family in iter(failures):
-        if isinstance(family, str) and family:
+    failures = validation.get("semantic_failures")
+    if isinstance(failures, dict):
+        for family in iter(failures):
+            if isinstance(family, str) and family:
+                families.add(family)
+    summary_text = validation.get("summary_text")
+    if not isinstance(summary_text, str):
+        return families
+    prefix = summary_text.split(";", 1)[0]
+    for family in iter(_ABSOLUTE_GUARD_FAMILY_TOKENS_8616):
+        if family + "=" in prefix:
             families.add(family)
     return families
 
@@ -20296,7 +20320,17 @@ def _salvage_family_cannot_fix_discard_8616(
     """
     failing = getattr(codegen, "_inertia_postprocess_discard_failure_fields_8616", None)
     if not isinstance(failing, tuple) or not failing:
+        import os as _sg_os
+        if _sg_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(_sg_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _sg_f:
+                _sg_f.write("[pass] SG no-record\n")
         return False
+    import os as _sg_os
+    if _sg_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_sg_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _sg_f:
+            _sg_f.write("[pass] SG failing=%r influenced=%r -> %s\n"
+                        % (failing, influenced_fields,
+                           all(field not in influenced_fields for field in failing)))
     return all(field not in influenced_fields for field in failing)
 
 
@@ -20636,6 +20670,13 @@ def _discard_failed_postprocess_result_8616(
             getattr(self.codegen, "_inertia_postprocess_validation_failure_pass", None),
         )
         return
+    import os as _dr_os
+    if _dr_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_dr_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _dr_f:
+            _dr_f.write("[pass] DR keys=%r sem=%r st=%r\n"
+                        % (tuple(sorted(validation.keys())) if isinstance(validation, dict) else type(validation).__name__,
+                           tuple(sorted((validation.get("semantic_failures") or {}).keys())) if isinstance(validation, dict) else None,
+                           (validation.get("summary_text") or "")[:60] if isinstance(validation, dict) else None))
     _delta_fields = tuple(sorted((validation.get("delta") or {}).keys()))
     _semantic_families = tuple(sorted(_discard_semantic_failure_families_8616(validation)))
     cast(Any, self.codegen)._inertia_postprocess_discard_failure_fields_8616 = (

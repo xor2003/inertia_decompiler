@@ -49,6 +49,7 @@ from .register_source_block_inventory import (
     collect_register_source_block_inventory_8616,
 )
 import operator
+import os
 
 __all__ = (
     "recover_callsite_register_source_8616",
@@ -161,6 +162,17 @@ def _block_transfer_8616(
 #: Full-block transfer cache keyed by inventory identity; each entry
 #: pins its inventory so the id stays unique while entries live.
 _FULL_BLOCK_TRANSFER_CACHE_8616: dict[cython.longlong, tuple[object, dict[tuple[object, object], tuple[object, object, cython.bint]]]] = {}
+#: Diagnostic counters for the full-block transfer cache (env-gated reads).
+_REACHING_CACHE_STATS_8616 = {"calls": 0, "hits": 0, "cold": 0, "sink_computes": 0, "seconds": 0.0}
+
+
+#: Exact-source memo keyed by (id(function), instruction_addr, register); each
+#: entry pins the function object so the id stays unique while entries live.
+#: Recovery is pure in these inputs (decoded facts and CFG topology are
+#: immutable during one decompile), so repeated requests for one producer
+#: collapse — the binding layer's update/zero-extension paths re-recover keys
+#: the primary path already proved (CMP16 main: bind 17.9s -> single pass).
+_RECOVER_BEFORE_MEMO_8616: dict[object, object] = {}
 
 
 @cython.ccall
@@ -171,6 +183,29 @@ def recover_register_source_before_instruction_8616(
     register: object,
 ) -> RegisterReachingSourceResult8616:
     """Prove one register source reaches an exact instruction on every path."""
+    memo_key = (id(function), instruction_addr, register)
+    memo_entry = _RECOVER_BEFORE_MEMO_8616.get(memo_key)
+    if memo_entry is not None and memo_entry[0] is function and memo_entry[1] is register:
+        return memo_entry[2]
+    result = _recover_register_source_before_instruction_uncached_8616(
+        function,
+        instruction_addr=instruction_addr,
+        register=register,
+    )
+    if len(_RECOVER_BEFORE_MEMO_8616) > 1024:
+        _RECOVER_BEFORE_MEMO_8616.clear()
+    _RECOVER_BEFORE_MEMO_8616[memo_key] = (function, register, result)
+    return result
+
+
+@cython.ccall
+def _recover_register_source_before_instruction_uncached_8616(
+    function: object,
+    *,
+    instruction_addr: cython.longlong,
+    register: object,
+) -> RegisterReachingSourceResult8616:
+    """Compute one register-source proof without the exact-source memo."""
     sink_addr: object
     block: object
     instruction: object
@@ -196,6 +231,9 @@ def recover_register_source_before_instruction_8616(
     # pins the inventory object, so its id cannot be reused while entries
     # are live; a changed function graph mints a new inventory object and
     # therefore a fresh cache.
+    import time as _rp_time
+    _rp_t0 = _rp_time.perf_counter()
+    _REACHING_CACHE_STATS_8616["calls"] += 1
     cache_entry = _FULL_BLOCK_TRANSFER_CACHE_8616.get(id(inventory))
     if cache_entry is None or cache_entry[0] is not inventory:
         cache_entry = (inventory, {})
@@ -220,6 +258,7 @@ def recover_register_source_before_instruction_8616(
                 break
             prefix.append(instruction)
         if sink_addr == block.block_addr or sink_addr is None:
+            _REACHING_CACHE_STATS_8616["sink_computes"] += 1
             kind, source, clobbers_memory_sources = _block_transfer_8616(
                 project,
                 tuple(prefix),
@@ -236,8 +275,10 @@ def recover_register_source_before_instruction_8616(
         else:
             cached_transfer = full_block_transfers.get((block.block_addr, register))
             if cached_transfer is not None:
+                _REACHING_CACHE_STATS_8616["hits"] += 1
                 kind, source, clobbers_memory_sources = cached_transfer
             else:
+                _REACHING_CACHE_STATS_8616["cold"] += 1
                 kind, source, clobbers_memory_sources = _block_transfer_8616(
                     project,
                     tuple(prefix),
@@ -258,6 +299,10 @@ def recover_register_source_before_instruction_8616(
                 clobbers_memory_sources,
             )
         )
+    _REACHING_CACHE_STATS_8616["seconds"] += _rp_time.perf_counter() - _rp_t0
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES") and _REACHING_CACHE_STATS_8616["calls"] % 50 == 0:
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+            _rp_f.write("[pass] REACH stats %r\n" % (dict(_REACHING_CACHE_STATS_8616),))
     if sink_addr is None:
         return resolve_register_reaching_source_8616((), entry_addr=entry_addr, sink_addr=0)
     return resolve_register_reaching_source_8616(
