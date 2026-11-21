@@ -352,3 +352,7 @@ Scope-safe NR probe (committed): 0.00-0.33s per generation on main — not the w
 ### R125: continuation priced; 5.8s in the widening-evidence block (2026-11-21)
 
 CT2/CT3/CP probes (committed): continuation head 0.00, ssa-tail 0.19, match+prep 0.00 (no reprepare); lower totals 7.3s heavy. ~5.8s sits between the CT2 print and CT3 start — _completed_widening_outputs plus the function-stage evidence record/assert sequence, once per generation. R126: wrap those two calls and memoize/batch the stage-evidence writes; that cut alone lands main under 120s, then the verdicts and the 118-cell plan follow.
+
+### R126: evidence writes are the 7.5s (2026-11-21)
+
+WE probe (committed): _completed_widening_outputs 0.00s; the stage-evidence sequence (drop x3 + record + assert) costs 3.79s per heavy generation, twice per run (~7.5s on main). The assert path re-observes source revisions through _registered_bodies_source_revision -> reobserve_function_source_revision (reconstructing exact-range boundaries / native inventories per call). R127: share/cache the reobserved revision inside one admission observation (fingerprints are already shared there) or cache the exact-range boundary per (addr, end) on the project — a single cut clears the 2.7s deficit several times over, landing main under 120s and opening the verdicts.
