@@ -16,12 +16,29 @@ Forbidden: source/COD/name evidence, rendered-text recovery, or prototype repair
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
+from itertools import pairwise
 from typing import Any, cast
 
+import cython
 from angr.errors import SimEngineError, SimTranslationError
+from capstone import CsInsn
+from capstone.x86 import X86Op
+from capstone.x86_const import (
+    X86_INS_LEA,
+    X86_INS_MOV,
+    X86_OP_IMM,
+    X86_OP_MEM,
+    X86_OP_REG,
+    X86_REG_AX,
+    X86_REG_BX,
+    X86_REG_CX,
+    X86_REG_DI,
+    X86_REG_DX,
+    X86_REG_SI,
+)
 
 from inertia.frontend.x86_16.frontend_block_inventory import (
     decoded_block_instructions_8616,
@@ -40,7 +57,11 @@ from inertia.ir.core import IRBlock, IRInstr, IRValue, MemSpace
 
 from .call_return_segment import ReturnSegmentFrame8616
 from .call_stack_coordinate_source import CallStackCoordinateSource8616
-from .callee_stack_effects import CalleeStackCallResult8616, prove_direct_callee_stack_effect_8616
+from .callee_stack_effects import (
+    CalleeStackCallResult8616,
+    prove_direct_callee_stack_effect_8616,
+    stack_probe_trampoline_proof_8616,
+)
 from .callsite_summary import (
     CallsiteMachineFrameKind8616,
     CallsiteSummary8616,
@@ -52,11 +73,8 @@ from .terminal_return_contract import (
     decoded_return_operand_bits_8616,
 )
 from .terminal_stack_cleanup import (
-    TerminalStackCleanupEvidence8616,
     terminal_stack_cleanup_at_address_8616,
 )
-import operator
-import builtins
 
 __all__ = ["prove_call_stack_coordinates_8616"]
 
@@ -395,10 +413,10 @@ def _argument_top_8616(
     """Prove the contiguous argument-region top above caller-entry SP.
 
     The region is proven only against the caller block's real head inventory:
-    every decoded head between the earliest recorded PUSH and the CALL must
-    itself be a recorded argument PUSH head whose decoded operand width agrees
-    with the summary width, in execution order. Operand-interior addresses,
-    group pushes, and hints without head evidence stay unknown.
+    the recorded PUSH heads and their operand widths must agree in execution
+    order. An intervening head is allowed only when it is a proven register-only
+    preparation instruction in the contiguous native window. Operand-interior
+    addresses, group pushes, and hints without head evidence stay unknown.
     """
     arg_count: object
     call_index: object
@@ -432,7 +450,15 @@ def _argument_top_8616(
     ):
         refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_SETUP_INCOMPLETE)
         return None
-    window = heads[call_index - arg_count:call_index]
+    start = next((i for i, insn in enumerate(heads[:call_index])
+                  if operator.eq(_instruction_addr_8616(insn), push_addrs[0])), None)
+    if start is None:
+        refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS)
+        return None
+    window = heads[start:call_index]
+    if len(window) != arg_count and not _contiguous_argument_heads_8616(heads[start:call_index + 1]):
+        refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS)
+        return None
     extent = _proven_window_extent_8616(window, push_addrs, widths, refusals)
     if extent is None:
         return None
@@ -445,6 +471,41 @@ def _argument_top_8616(
     )
 
 
+def _contiguous_argument_heads_8616(heads: object) -> cython.bint:
+    """Require a gap-free decoded span through the CALL for interleaved setup."""
+    for insn, following in pairwise(heads):
+        addr = _instruction_addr_8616(insn)
+        native = _inner_instruction_8616(insn)
+        if type(addr) is not int or not isinstance(native, CsInsn) or native.size <= 0:
+            return False
+        if operator.ne(addr + native.size, _instruction_addr_8616(following)):
+            return False
+    return True
+
+
+_ARG_PREP_SOURCE_KIND_8616: dict[int, int] = {X86_INS_MOV: X86_OP_IMM, X86_INS_LEA: X86_OP_MEM}
+_ARG_PREP_DESTINATIONS_8616: frozenset[int] = frozenset({
+    X86_REG_AX, X86_REG_BX, X86_REG_CX, X86_REG_DX, X86_REG_SI, X86_REG_DI,
+})
+
+
+def _argument_preparation_preserves_window_8616(insn: object) -> cython.bint:
+    """Admit native immediate MOV or LEA into a non-frame word register."""
+    native = _inner_instruction_8616(insn)
+    if not isinstance(native, CsInsn):
+        return False
+    source_kind = _ARG_PREP_SOURCE_KIND_8616.get(native.id)
+    operands = _operands_8616(insn)
+    if source_kind is None or len(operands) != 2:
+        return False
+    destination, source = cast(X86Op, operands[0]), cast(X86Op, operands[1])
+    return (
+        destination.type == X86_OP_REG
+        and destination.reg in _ARG_PREP_DESTINATIONS_8616
+        and source.type == source_kind
+    )
+
+
 @cython.ccall
 def _proven_window_extent_8616(
     window: object,
@@ -452,13 +513,16 @@ def _proven_window_extent_8616(
     widths: object,
     refusals: object,
 ) -> int | None:
-    """Verify the head window is exactly the recorded contiguous PUSH run."""
+    """Verify the recorded PUSH run and the intervening native preparation."""
     push_width: object
     index: object
     insn: object
     extent = 0
-    for index, insn in enumerate(window):
-        if operator.ne(_instruction_addr_8616(insn), push_addrs[index]):
+    index = 0
+    for insn in window:
+        if index >= len(push_addrs) or operator.ne(_instruction_addr_8616(insn), push_addrs[index]):
+            if _argument_preparation_preserves_window_8616(insn):
+                continue
             refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS)
             return None
         push_width = _argument_window_push_width_8616(insn)
@@ -469,10 +533,87 @@ def _proven_window_extent_8616(
             refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS)
             return None
         extent += push_width
+        index += 1
+    if operator.ne(index, len(push_addrs)):
+        refusals.append(CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS)
+        return None
     return extent
 
 
 @cython.ccall
+@cython.ccall
+def _measured_probe_allocation_8616(
+    summary: object, instruction: object, block: object,
+) -> object:
+    """Measure the probe allocation from the exact IR sequence before CALL.
+
+    A boundary-surface summary carries no decoded caller heads, so the helper
+    measurement is absent; the artifact's own IR still holds the exact
+    ``mov ax, N`` immediately before this CALL. The measurement is a pure
+    function of (instruction, block), so every re-proof reproduces it.
+    """
+    from .call_stack_allocation import _constant_ax_write
+
+    if instruction is None or block is None:
+        return None
+    for index, row in enumerate(block.instrs):
+        if row is instruction:
+            if index == 0:
+                return None
+            return _constant_ax_write(block.instrs[index - 1])
+    return None
+
+
+def _stack_probe_contract_coordinates_8616(
+    project: object, summary: object, allocation: cython.longlong,
+    instruction: object, block: object, return_frame: object,
+    retained: object, recheck_retained: cython.bint,
+) -> object:
+    """Prove the near stack-probe trampoline coordinates from live bytes.
+
+    The byte-pattern owner publishes the whole-callee transfer (popped return
+    address minus the measured allocation), so the coordinate decomposition is
+    the same near-frame census with the purge set to the allocation and no
+    separately decoded caller cleanup. A retained proof re-enters this
+    discharge by its identity quad, keeping ``source.matches`` re-authentication
+    exact; anything else falls back to the generic (refusing) chain.
+    """
+    known = 5
+    if recheck_retained:
+        if retained is None or retained.project is not project:
+            return None
+        if (retained.callsite_addr, retained.return_addr, retained.target_addr,
+                retained.frame_kind) != (
+                summary.callsite_addr, summary.return_addr, summary.target_addr,
+                CallsiteMachineFrameKind8616.NEAR):
+            return None
+        proof = retained
+    else:
+        proof = stack_probe_trampoline_proof_8616(project, summary, allocation)
+        if proof is None:
+            return None
+    return IRCallStackCoordinates8616(
+        callsite_addr=summary.callsite_addr,
+        target_addr=summary.target_addr,
+        return_addr=summary.return_addr,
+        return_frame_bytes=2,
+        callee_purged_bytes=allocation,
+        caller_cleanup_bytes=None,
+        caller_cleanup_instruction_addr=None,
+        additional_return_bytes=0,
+        net_sp_delta=-allocation,
+        argument_top=None,
+        callee_sp_proof=proof,
+        source=CallStackCoordinateSource8616(project, summary, instruction, block, return_frame),
+        refusals=(),
+        raw_fact_count=CALL_STACK_COORDINATE_SLOTS_8616,
+        normalized_fact_count=CALL_STACK_COORDINATE_SLOTS_8616,
+        classified_fact_count=known,
+        materialized_count=known,
+        failure_count=CALL_STACK_COORDINATE_SLOTS_8616 - known,
+    )
+
+
 def _admitted_body_sp_proof_8616(
     project: object, summary: CallsiteSummary8616,
     frame_kind: CallsiteMachineFrameKind8616 | None, target_bound: cython.bint,
@@ -523,6 +664,27 @@ def prove_call_stack_coordinates_8616(
     refusals: list[CallStackCoordinateRefusal8616] = []
 
     frame_kind = callsite_machine_frame_kind_8616(summary)
+
+    allocation = summary.stack_probe_allocation_size
+    if allocation is None and summary.stack_probe_helper:
+        allocation = _measured_probe_allocation_8616(summary, instruction, block)
+    if (
+        summary.stack_probe_helper
+        and isinstance(allocation, int) and not isinstance(allocation, bool)
+        and 0 <= allocation < 0x8000
+    ):
+        # The registered near stack-probe trampoline (pop cx; sp -= ax; jmp cx)
+        # has no RET for the terminal census and a register-parametric SP
+        # write, so the generic body solver must refuse it; its byte pattern
+        # plus the caller-measured constant AX prove the whole per-site
+        # contract instead. Retained-proof rechecks re-enter this same
+        # discharge so the coordinate source stays re-authenticating.
+        contract = _stack_probe_contract_coordinates_8616(
+            project, summary, allocation, instruction, block, return_frame,
+            _retained_body_sp_proof, _recheck_retained_body,
+        )
+        if contract is not None:
+            return contract
 
     heads = None
     call_bound = False

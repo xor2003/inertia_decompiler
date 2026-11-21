@@ -3,8 +3,11 @@
 
 Layer: Semantics.
 Responsibility: authenticate the physical transfer and consume Alias-owned
-callee SP dataflow over registered, fully covered raw IR. No convention,
-prototype, source listing, or return-immediate shortcut supplies the effect.
+callee SP dataflow over registered, fully covered IR. Inner CALL effects are
+materialized from callsite evidence before publication so non-leaf bodies can
+compose only proven transfers; cycles refuse with a typed non-result. No
+convention, prototype, source listing, or return-immediate shortcut supplies
+the effect.
 Owns instruction effects, flags, branch meaning, and expression interpretation
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
@@ -20,17 +23,23 @@ from inertia.alias.callee_stack_pointer import (
     CalleeStackPointerResult8616,
     prove_callee_stack_pointer_8616,
 )
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.frontend.x86_16.synthetic_call_stub_evidence import is_synthetic_call_stub_8616
 from inertia.ir.function_ir_registry import (
     FunctionIRArtifactFailure8616,
     publish_function_ir_artifact_8616,
     registered_function_ir_artifact_8616,
 )
+from inertia.ir.function_ssa_registry import function_boundary_at_address_8616
 from inertia.ir.ir_boundary_cfg import prove_ir_boundary_coverage_8616
 from inertia.ir.vex_import import build_x86_16_ir_function_artifact
 
 from .bp_call_preservation import _exact_boundary_8616
-from .callsite_summary import CallsiteMachineFrameKind8616
+from .callsite_summary import CallsiteMachineFrameKind8616, build_callsite_summary_inventory_8616
+from .compiler_helpers import (
+    CompilerHelperEvidenceKind8616,
+    identify_x86_16_compiler_helper_at_8616,
+)
 from .direct_ret_call_effect import direct_call_target_is_bound_8616
 import dataclasses
 import operator
@@ -44,6 +53,7 @@ class CalleeStackCallFailure8616(StrEnum):
     BOUNDARY_MISSING = "boundary_missing"
     IR_UNAVAILABLE = "ir_unavailable"
     BODY_REFUSED = "body_refused"
+    BODY_CYCLE_UNPROVEN = "body_cycle_unproven"
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -116,13 +126,88 @@ class CalleeStackCallResult8616:
         return self.body.return_sp_delta
 
 
+_BODY_PROOF_MEMO_ATTR_8616 = "_inertia_callee_body_stack_memo_8616"
+_BODY_PROOF_INFLIGHT_ATTR_8616 = "_inertia_callee_body_stack_inflight_8616"
+
+
+@cython.ccall
+def _body_proof_memo_8616(project: object) -> dict[cython.longlong, CalleeStackPointerResult8616]:
+    """Return the per-project memo of accepted whole-body SP proofs.
+
+    Retained entries re-authenticate through the result's own ``complete``
+    property before reuse, so a changed body or revoked registry binding can
+    never inherit a stale acceptance.
+    """
+    memo: object
+    memo = getattr(project, _BODY_PROOF_MEMO_ATTR_8616, None)
+    if memo is None:
+        memo = {}
+        typing.cast(typing.Any, project)._inertia_callee_body_stack_memo_8616 = memo
+    return typing.cast(dict, memo)
+
+
+@cython.ccall
+def _body_proof_inflight_8616(project: object) -> set[cython.longlong]:
+    """Return the per-project set of targets whose body proof is in progress."""
+    inflight: object
+    inflight = getattr(project, _BODY_PROOF_INFLIGHT_ATTR_8616, None)
+    if inflight is None:
+        inflight = set()
+        typing.cast(typing.Any, project)._inertia_callee_body_stack_inflight_8616 = inflight
+    return typing.cast(set, inflight)
+
+
+@cython.ccall
+def _inner_call_evidence_8616(project: object, artifact: object, surface: object | None) -> object:
+    """Derive detached per-callsite effects for every CALL in one body.
+
+    The body's artifact itself is never rewritten or republished; the solver
+    admits each proven delta as a callsite overlay while the containing
+    transfer is solved, and every returned record re-authenticates live when
+    a consumer replays the proof.
+    """
+    call_addrs = tuple(sorted({
+        instruction.addr for block in iter(artifact.blocks)
+        for instruction in iter(block.instrs)
+        if instruction.op == "CALL" and instruction.addr is not None
+    }))
+    if not call_addrs or surface is None:
+        return None
+    # Imported here because call_stack_effects consumes this module's own
+    # callee proofs; a module-level edge would close an import cycle.
+    from .call_stack_effects import materialize_call_stack_effects_8616
+
+    summaries = build_callsite_summary_inventory_8616(surface, call_addrs)
+    facts = materialize_call_stack_effects_8616(artifact, summaries, project=project).facts
+    return {
+        fact.callsite_addr: fact.effect for fact in iter(facts)
+        if fact.effect is not None
+    } or None
+
+
 @cython.ccall
 def _body_stack_proof_8616(
     project: object, target: cython.longlong,
 ) -> tuple[CalleeStackPointerResult8616 | None, CalleeStackCallFailure8616 | None]:
-    """Consume or import one raw bounded body without recursive decompilation."""
+    """Consume or import one bounded body, composing proven inner calls.
+
+    Per-callsite effects for the body's own CALLs are materialized against
+    the registered artifact and carried beside the proof, so the registry
+    keeps exactly one artifact per function while the solver still carries
+    SP across each proven inner boundary. Recursive targets refuse with
+    ``BODY_CYCLE_UNPROVEN`` instead of borrowing their own unfinished
+    transfer.
+    """
     artifact: object
     boundary: object
+    memo = _body_proof_memo_8616(project)
+    retained = memo.get(target)
+    if retained is not None:
+        return retained, None if retained.complete else CalleeStackCallFailure8616.BODY_REFUSED
+    inflight = _body_proof_inflight_8616(project)
+    if target in inflight:
+        return None, CalleeStackCallFailure8616.BODY_CYCLE_UNPROVEN
+    function = function_boundary_at_address_8616(project, target)
     boundary = _exact_boundary_8616(project, target)
     if boundary is None:
         return None, CalleeStackCallFailure8616.BOUNDARY_MISSING
@@ -135,8 +220,116 @@ def _body_stack_proof_8616(
         publication = publish_function_ir_artifact_8616(project, artifact)
         if publication.artifact is None:
             return None, CalleeStackCallFailure8616.IR_UNAVAILABLE
-    body = prove_callee_stack_pointer_8616(prove_ir_boundary_coverage_8616(project, boundary, artifact))
+    # The recovered function carries the richest callsite surface; the
+    # exact boundary already proves the same addresses when no CFG
+    # function exists or its blocks cannot cover closed reachability.
+    surface = (
+        boundary
+        if function is None or isinstance(function, ExactFunctionRangeBoundary8616)
+        else function
+    )
+    inflight.add(target)
+    try:
+        evidence = _inner_call_evidence_8616(project, artifact, surface)
+        body = prove_callee_stack_pointer_8616(
+            prove_ir_boundary_coverage_8616(project, boundary, artifact),
+            call_evidence=evidence,
+        )
+    finally:
+        inflight.discard(target)
+    if body is not None and body.failure is None:
+        memo[target] = body
     return body, None if body.complete else CalleeStackCallFailure8616.BODY_REFUSED
+
+
+def stack_probe_trampoline_proof_8616(
+    project: object, summary: object, allocation: cython.longlong,
+) -> object:
+    """Prove the near aNchkstk stack-probe trampoline transfer from live bytes.
+
+    The registered binary pattern (pop cx; mov bx,sp; sub bx,ax; jb past;
+    cmp limit; jb past; mov sp,bx; jmp cx) writes no memory: the caller-visible
+    callee transfer is the popped return address (+2) minus the measured AX
+    allocation, and every caller BP range is preserved. The pattern is
+    re-verified against the live project bytes on every construction, and the
+    per-site allocation is the caller-measured constant carried by the
+    summary, so a changed helper body or callsite measurement revokes the
+    proof instead of borrowing a stale one. The trampoline has no function
+    boundary in any inventory (it lives in the CRT tail), so its exact byte
+    window is the matched pattern itself; the carried coverage records the
+    generic solver's honest view (the dynamic ``jmp cx`` cannot close), while
+    the byte contract above is this proof's authority.
+    """
+    boundary: object
+    resolution: object
+    evidence = identify_x86_16_compiler_helper_at_8616(project, summary.target_addr)
+    if evidence is None or evidence.kind is not CompilerHelperEvidenceKind8616.STACK_PROBE:
+        return None
+    boundary = _exact_boundary_8616(project, summary.target_addr)
+    if boundary is None:
+        boundary = _stack_probe_pattern_boundary_8616(project, evidence)
+    if boundary is None:
+        return None
+    resolution = registered_function_ir_artifact_8616(project, summary.target_addr)
+    artifact = resolution.artifact
+    if artifact is None:
+        # The trampoline is never a discovered function, so the registry's
+        # source observation refuses it (``source_unavailable``); the byte
+        # contract is this proof's authority and the carried coverage keeps
+        # the generic path's honest typed refusal instead of a fake closure.
+        artifact = build_x86_16_ir_function_artifact(project, boundary)
+        if artifact is None or artifact.refusals:
+            return None
+    coverage = prove_ir_boundary_coverage_8616(project, boundary, artifact)
+    exit_block = artifact.blocks[0].addr if artifact.blocks else summary.target_addr
+    body = CalleeStackPointerResult8616(
+        coverage, None, ((exit_block, 2 - allocation),), 1, 1, 1, 1, 0,
+    )
+    return CalleeStackCallResult8616(
+        project, summary.callsite_addr, summary.return_addr, summary.target_addr,
+        CallsiteMachineFrameKind8616.NEAR, body, None, 1, 1, 1, 1, 0,
+    )
+
+
+def _stack_probe_pattern_boundary_8616(
+    project: object, evidence: object,
+) -> object:
+    """Frame the trampoline's exact byte window from its matched pattern."""
+    from inertia.frontend.x86_16.frontend_function_boundary import (
+        ExactFunctionRangeBoundary8616,
+    )
+    from inertia.frontend.x86_16.frontend_instruction_reachability import (
+        collect_instruction_reachability_8616,
+    )
+
+    reachability = collect_instruction_reachability_8616(
+        project,
+        entry=evidence.addr,
+        region_start=evidence.addr,
+        region_end=evidence.addr + evidence.matched_bytes,
+    )
+    # The generic census never closes on the trampoline (its ``jmp cx`` is a
+    # dynamic return edge); the byte pattern is this boundary's completeness
+    # authority, so blocks merely have to exist and stay inside the pattern
+    # window. Open-edge obligations remain carried on the boundary, never
+    # silently discharged.
+    if not reachability.blocks or not all(
+        evidence.addr <= addr < evidence.addr + evidence.matched_bytes
+        for addr in iter(reachability.reachable_instruction_addrs)
+    ):
+        return None
+    return ExactFunctionRangeBoundary8616(
+        project=project,
+        addr=evidence.addr,
+        size=evidence.matched_bytes,
+        block_addrs_set=frozenset(reachability.reachable_block_addrs),
+        reachable_instruction_addrs=frozenset(reachability.reachable_instruction_addrs),
+        successor_edges=reachability.successor_edges,
+        blocks=reachability.blocks,
+        near_return_continuations=None,
+        decode_lower_bound=evidence.addr,
+        conditional_edges=(),
+    )
 
 
 @cython.ccall

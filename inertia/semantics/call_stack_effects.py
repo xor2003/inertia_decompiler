@@ -176,11 +176,37 @@ def _effect_from_summary_8616(
     summary: CallsiteSummary8616,
     ranges: object,
     allocation: CallStackAllocationCandidate8616 | None = None,
+    *,
+    instruction: object = None,
+    block: object = None,
 ) -> object:
     """Classify caller-frame preservation from one authoritative summary."""
     allocation_effect: object
     source_failure: object
     stack_cleanup: object
+    allocation_size = summary.stack_probe_allocation_size
+    if allocation_size is None and summary.stack_probe_helper:
+        from .call_stack_coordinates import _measured_probe_allocation_8616
+
+        allocation_size = _measured_probe_allocation_8616(summary, instruction, block)
+    if (
+        summary.stack_probe_helper
+        and isinstance(allocation_size, int) and not isinstance(allocation_size, bool)
+        and 0 <= allocation_size < 0x8000
+    ):
+        # The registered near stack-probe pattern writes no memory: the whole
+        # caller-visible effect is the measured allocation release and every
+        # BP range is preserved. The coordinate proof for the same site is
+        # attached by the owning pass below, re-verified against live bytes.
+        return (
+            IRCallStackEffect8616(
+                net_stack_delta=-allocation_size,
+                preserved_ranges=tuple(ranges),
+                escaped_ranges=(),
+                complete=True,
+            ),
+            None,
+        )
     allocation_effect = (
         resolve_call_stack_allocation_8616(summary, allocation)
     )
@@ -401,7 +427,9 @@ def materialize_call_stack_effects_8616(
                 )
             else:
                 allocation = allocation_candidates.get(instruction.addr) if allocation_candidates is not None else None
-                effect, failure = _effect_from_summary_8616(summary, ranges, allocation)
+                effect, failure = _effect_from_summary_8616(
+                    summary, ranges, allocation, instruction=instruction, block=block,
+                )
                 effect, bp_preservation, target_binding = _with_proven_bp_effect_8616(
                     effect, project, summary, instruction, block,
                 )
