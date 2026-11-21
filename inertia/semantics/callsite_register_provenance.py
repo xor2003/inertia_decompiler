@@ -175,6 +175,13 @@ _REACHING_CACHE_STATS_8616 = {"calls": 0, "hits": 0, "cold": 0, "sink_computes":
 _RECOVER_BEFORE_MEMO_8616: dict[object, object] = {}
 
 
+#: Content-identity memo keyed by (function addr, instruction, register);
+#: entries pin the sampled function and its block-address set, so a hit
+#: requires the same block surface (regenerated function objects of one
+#: generation share decoded content while scoped views differ).
+_RECOVER_ADDR_MEMO_8616: dict[object, object] = {}
+
+
 @cython.ccall
 def recover_register_source_before_instruction_8616(
     function: object,
@@ -215,6 +222,21 @@ def _recover_register_source_before_instruction_uncached_8616(
         entry_addr = boundary.addr
     except (AttributeError, TypeError):
         return resolve_register_reaching_source_8616((), entry_addr=0, sink_addr=0)
+    addr_memo_key = (entry_addr, instruction_addr, register)
+    addr_memo = _RECOVER_ADDR_MEMO_8616.get(addr_memo_key)
+    if addr_memo is not None:
+        pinned_function, pinned_blocks, pinned_result = addr_memo
+        inventory = collect_register_source_block_inventory_8616(function)
+        current_blocks: object = None
+        if inventory.complete:
+            current_addr_set: set = set()
+            for block in inventory.blocks:
+                current_addr_set.add(block.block_addr)
+            current_blocks = frozenset(current_addr_set)
+        if (current_blocks is not None
+                and pinned_function.addr == entry_addr
+                and current_blocks == pinned_blocks):
+            return pinned_result
     inventory = collect_register_source_block_inventory_8616(function)
     if not inventory.complete or operator.ne(inventory.function_addr, entry_addr):
         return resolve_register_reaching_source_8616(
@@ -304,12 +326,24 @@ def _recover_register_source_before_instruction_uncached_8616(
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
             _rp_f.write("[pass] REACH stats %r\n" % (dict(_REACHING_CACHE_STATS_8616),))
     if sink_addr is None:
-        return resolve_register_reaching_source_8616((), entry_addr=entry_addr, sink_addr=0)
-    return resolve_register_reaching_source_8616(
-        tuple(transfers),
-        entry_addr=entry_addr,
-        sink_addr=sink_addr,
+        result = resolve_register_reaching_source_8616((), entry_addr=entry_addr, sink_addr=0)
+    else:
+        result = resolve_register_reaching_source_8616(
+            tuple(transfers),
+            entry_addr=entry_addr,
+            sink_addr=sink_addr,
+        )
+    if len(_RECOVER_ADDR_MEMO_8616) > 1024:
+        _RECOVER_ADDR_MEMO_8616.clear()
+    pinned_addr_set: set = set()
+    for block in inventory.blocks:
+        pinned_addr_set.add(block.block_addr)
+    _RECOVER_ADDR_MEMO_8616[addr_memo_key] = (
+        function,
+        frozenset(pinned_addr_set),
+        result,
     )
+    return result
 
 
 @cython.ccall
