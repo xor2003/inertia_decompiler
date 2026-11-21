@@ -235,7 +235,7 @@ def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlo
     CALL, so the scan skips same-address rows and accepts a complete direct
     AX constant assignment at ``call_addr - 3``.
     """
-    from .call_stack_allocation import _constant_ax_write
+    from inertia.semantics.call_stack_allocation import _constant_ax_write
 
     prior_index = index - 1
     while prior_index >= 0:
@@ -649,32 +649,27 @@ def _collect_plans_8616(
         authority = _site_authority_8616(
             source, block, index, scoped_context, scoped_caller_scope)
         position = None if authority is None else call_stack_authority_position_8616(authority)
-        if authority is None or position is None:
-            _csi_refusal_detail_8616(
-                source, instruction.addr, scoped_context,
-                scoped_caller_scope, block, index, authority, codegen)
-            return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
-        # A regenerated tree restores the probe call from lifted facts while
-        # the fresh codegen lost the probe owner's consumed record; the site's
-        # target is a registered stack-probe helper with the caller-measured
-        # constant allocation, so the probe lowerer's removal contract owns
-        # this call and no wrapper may ever claim it.
-        probe_target = instruction.args[0] if instruction.args else None
-        probe_target_addr = (
-            probe_target.const
-            if isinstance(probe_target, IRValue) and probe_target.space is MemSpace.CONST
-            and type(probe_target.const) is int else None)
         if (
-            probe_target_addr is not None
+            position is not None
             and index > 0
             and _csi_probe_allocation_before_8616(
                 block.instrs, index, instruction.addr) is not None
             and is_x86_16_registered_stack_probe_target_8616(
                 getattr(getattr(codegen, "project", None), "arch", None),
-                probe_target_addr)
+                position.target_addr)
         ):
+            # A regenerated tree restores the probe call from lifted facts
+            # while the fresh codegen lost the probe owner's consumed record;
+            # the proven target is a registered stack-probe helper with the
+            # caller-measured constant allocation, so the probe lowerer's
+            # removal contract owns this call and no wrapper may claim it.
             probe_consumed += 1
             continue
+        if authority is None or position is None:
+            _csi_refusal_detail_8616(
+                source, instruction.addr, scoped_context,
+                scoped_caller_scope, block, index, authority, codegen)
+            return tuple(plans), CallStackInputFailure8616.POSITION_UNPROVEN, probe_consumed
         call = matches[0]
         if call.callee_func is None:
             _bind_site_callee_from_ledger_8616(codegen, call, instruction.addr)
