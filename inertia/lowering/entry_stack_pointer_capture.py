@@ -324,11 +324,17 @@ def _prepare_entry_capture(
         marker = assignment.tags[_CAPTURE_TAG]
         value = _existing_capture_value_8616(function, assignment, expected)
         if value is None or not isinstance(marker, EntryStackPointerCapture8616):
-            return None, 0, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
-        changed = int(operator.ne(marker.uses, ordered_proofs))
-        if changed:
-            assignment.tags[_CAPTURE_TAG] = EntryStackPointerCapture8616(function.addr, ordered_proofs)
-    else:
+            # A regeneration can leave a stale capture node whose initializer
+            # no longer authenticates; that is this owner's own dead
+            # publication, so it is removed and a fresh authenticated capture
+            # is published in its place instead of refusing forever.
+            if not isinstance(root, c.CStatements):
+                return None, 0, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
+            stale = set(id(node) for node in iter(captures))
+            root.statements = [node for node in iter(root.statements)
+                               if id(node) not in stale]
+            captures = ()
+    if not captures:
         if not isinstance(root, c.CStatement):
             return None, 0, EntryStackPointerCaptureFailure8616.NO_ENTRY_SEQUENCE
         used = {node.variable.tmp_id for node in iter(nodes)
@@ -348,6 +354,10 @@ def _prepare_entry_capture(
         function.variable_manager.set_variable_type(temporary, value.variable_type)
         _record_runtime_gp_global_8616(codegen, "esp")
         changed = 1
+    else:
+        changed = int(operator.ne(marker.uses, ordered_proofs))
+        if changed:
+            assignment.tags[_CAPTURE_TAG] = EntryStackPointerCapture8616(function.addr, ordered_proofs)
     return value, changed, None
 
 
@@ -526,6 +536,9 @@ def revalidate_entry_stack_pointer_capture_8616(
     republished = prepare_entry_stack_pointer_capture_8616(
         codegen, source, marker.uses,
         scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
+    _esp_revalidate_probe_8616("republish failure=%s value=%s"
+                               % (getattr(getattr(republished, "failure", None), "value", None),
+                                  getattr(republished, "value", None) is not None))
     if republished is None or republished.failure is not None or republished.value is None:
         return None
     return observe_entry_stack_pointer_capture_8616(

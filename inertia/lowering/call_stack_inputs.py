@@ -250,7 +250,12 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     position: object
     layout = call_stack_context_layout_8616(wrapper, value_use=value_use)
     if layout is None or operator.ne(layout.marker.authority, authority):
-        _csi_binding_probe_8616("layout-none" if layout is None else "authority-neq")
+        _csi_binding_probe_8616(
+            "layout-none" if layout is None else
+            "authority-neq marker=%s:%r fresh=%s:%r"
+            % (type(layout.marker.authority).__name__,
+               layout.marker.authority,
+               type(authority).__name__, authority))
         return False
     position = call_stack_authority_position_8616(authority)
     if position is None:
