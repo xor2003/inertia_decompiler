@@ -19,13 +19,18 @@ from unicorn.x86_const import (
     UC_X86_REG_SS,
 )
 
+from inertia.alias.call_stack_positions import CallStackPositionRefusal8616, prove_call_stack_position_8616
+from inertia.cli.project_loading import _build_project_from_bytes
 from inertia.ir import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
+from inertia.ir.vex_import import build_x86_16_ir_function_artifact
+from inertia.semantics.call_return_segment import collect_return_segment_frames_8616
 from inertia.semantics.call_stack_allocation import (
     CallStackAllocationCandidate8616,
     collect_call_stack_allocation_candidates_8616,
     resolve_call_stack_allocation_8616,
 )
 from inertia.semantics.call_stack_effect_contracts import CallStackEffectFailure8616
+from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.compiler_helpers import (
     CompilerHelperEvidenceKind8616,
@@ -163,6 +168,53 @@ def test_unknown_or_clobbered_allocation_size_still_refuses(marked: bool) -> Non
 
     assert not effect.complete
     assert failure is CallStackEffectFailure8616.STACK_ALLOCATION_UNPROVEN
+
+
+@pytest.mark.parametrize(
+    "helper,expected_proof",
+    [
+        (NATIVE_BYTES, True),
+        (RETURNING_TAIL_BYTES, True),
+        (b"\x90" * 0x11, False),
+    ],
+    ids=["probe-trampoline", "probe-trampoline-tail", "unrecognized-helper"],
+)
+def test_guarded_helper_position_requires_pattern_authority(helper: bytes, expected_proof: bool) -> None:
+    """A registered probe pattern with a measured allocation publishes the position.
+
+    The R100-R104 byte-pattern contract supersedes the return-effect-only
+    authority: a registered aNchkstk trampoline (no RET, sp -= ax) with the
+    caller-measured allocation proves the whole per-site effect. A marked
+    summary whose target matches no registered pattern still refuses — the
+    label alone was never authority.
+    """
+    base = SITE - 3
+    continuation = SITE + 3
+    caller = b"\xb8\x12\x00\xe8" + (HELPER - continuation).to_bytes(2, "little", signed=True) + b"\xc3"
+    binary = caller + bytes(HELPER - base - len(caller)) + helper
+    project = _build_project_from_bytes(binary, base_addr=base, entry_point=base)
+    function = project.analyses.CFGFast(normalize=True).functions[base]
+    artifact = build_x86_16_ir_function_artifact(project, function)
+    frames = collect_return_segment_frames_8616(project, function, {SITE: continuation})
+    assert frames
+    effects = materialize_call_stack_effects_8616(
+        artifact, {SITE: _summary(marked=True, allocation_size=18)}, project=project,
+        return_segment_frames={frame.callsite_addr: frame for frame in frames},
+    )
+    block, index = next(
+        (block, index) for block in effects.function.blocks
+        for index, instruction in enumerate(block.instrs)
+        if instruction.addr == SITE and instruction.op == "CALL"
+    )
+
+    position = prove_call_stack_position_8616(effects.function, block.addr, index)
+
+    if expected_proof:
+        assert position.proof is not None
+        assert position.refusal is None
+    else:
+        assert position.proof is None
+        assert position.refusal is CallStackPositionRefusal8616.UNPROVEN_EFFECT
 
 
 def test_mutated_returning_tail_keeps_identity_without_effect() -> None:

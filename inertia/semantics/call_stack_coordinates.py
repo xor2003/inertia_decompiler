@@ -668,8 +668,21 @@ def prove_call_stack_coordinates_8616(
     allocation = summary.stack_probe_allocation_size
     if allocation is None and summary.stack_probe_helper:
         allocation = _measured_probe_allocation_8616(summary, instruction, block)
+    pattern_verified = True
+    if summary.stack_probe_helper and project is not None:
+        from .compiler_helpers import (
+            identify_x86_16_compiler_helper_at_8616,
+            is_x86_16_stack_probe_evidence_kind_8616,
+        )
+
+        helper_evidence = identify_x86_16_compiler_helper_at_8616(project, summary.target_addr)
+        pattern_verified = (
+            helper_evidence is not None
+            and is_x86_16_stack_probe_evidence_kind_8616(helper_evidence.kind)
+        )
     if (
         summary.stack_probe_helper
+        and pattern_verified
         and isinstance(allocation, int) and not isinstance(allocation, bool)
         and 0 <= allocation < 0x8000
     ):

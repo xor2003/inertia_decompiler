@@ -766,26 +766,62 @@ def _store_projection_on_project_8616(
 def _ir_artifact_digest_8616(artifact: IRFunctionArtifact) -> str | None:
     """Return one deterministic content digest for an IR artifact, or None.
 
-    Pickle of the frozen dataclass tree is value-deterministic for equal
-    artifacts built separately (the SSA cache codec relies on the same
-    property). The memo pins the artifact so its id cannot be reused while
-    the entry lives; unpicklable content returns None so callers fall back
-    to the identity comparison instead of guessing.
+    A structural hash over the frozen dataclass tree is value-deterministic
+    for equal artifacts built separately (the same property the pickle codec
+    relied on, without serializing the 79-block CMP16 main artifact — the
+    pickle digest alone cost 9.1s per regeneration). Unknown node kinds
+    return None so callers fall back to the identity comparison instead of
+    guessing. The memo pins the artifact so its id cannot be reused while
+    the entry lives.
     """
-    import pickle as _cse_pickle
-
     identity = id(artifact)
     cached = _IR_ARTIFACT_DIGEST_MEMO_8616.get(identity)
     if cached is not None and cached[0] is artifact:
         return cached[1]
-    try:
-        digest = hashlib.sha256(_cse_pickle.dumps(artifact, protocol=5)).hexdigest()
-    except (_cse_pickle.PicklingError, TypeError, AttributeError, RecursionError):
+    hasher = hashlib.sha256()
+    if not _structural_digest_feed_8616(artifact, hasher, 0):
         return None
+    digest = hasher.hexdigest()
     if len(_IR_ARTIFACT_DIGEST_MEMO_8616) > 16:
         _IR_ARTIFACT_DIGEST_MEMO_8616.clear()
     _IR_ARTIFACT_DIGEST_MEMO_8616[identity] = (artifact, digest)
     return digest
+
+
+def _structural_digest_feed_8616(node: object, hasher: object, depth: cython.longlong) -> cython.bint:
+    """Feed one node's structural identity into a hasher; False on unknown kind."""
+    item: object
+    if depth > 64:
+        return False
+    if node is None or node is True or node is False:
+        hasher.update(b"!" + repr(node).encode())
+        return True
+    if isinstance(node, (int, float, str, bytes, bytearray)):
+        hasher.update(b"@" + type(node).__name__.encode() + b":")
+        hasher.update(repr(node).encode() if not isinstance(node, (bytes, bytearray)) else bytes(node))
+        return True
+    if isinstance(node, (tuple, list, frozenset, set)):
+        hasher.update(b"[" + type(node).__name__.encode() + b":" + str(len(node)).encode() + b"]")
+        for item in iter(node):
+            if not _structural_digest_feed_8616(item, hasher, depth + 1):
+                return False
+        return True
+    if isinstance(node, dict):
+        hasher.update(b"{" + str(len(node)).encode() + b"}")
+        for key in sorted(node, key=repr):
+            if not _structural_digest_feed_8616(key, hasher, depth + 1):
+                return False
+            if not _structural_digest_feed_8616(node[key], hasher, depth + 1):
+                return False
+        return True
+    fields = getattr(node, "__dataclass_fields__", None)
+    if isinstance(fields, dict) and node.__class__.__name__.endswith("8616"):
+        hasher.update(b"<" + node.__class__.__name__.encode() + b">")
+        for name in sorted(fields):
+            if not _structural_digest_feed_8616(getattr(node, name), hasher, depth + 1):
+                return False
+        return True
+    return False
 
 
 @cython.ccall

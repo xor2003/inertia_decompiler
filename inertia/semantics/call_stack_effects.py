@@ -183,6 +183,7 @@ def _effect_from_summary_8616(
     *,
     instruction: object = None,
     block: object = None,
+    project: object = None,
 ) -> object:
     """Classify caller-frame preservation from one authoritative summary."""
     allocation_effect: object
@@ -193,6 +194,15 @@ def _effect_from_summary_8616(
         from .call_stack_coordinates import _measured_probe_allocation_8616
 
         allocation_size = _measured_probe_allocation_8616(summary, instruction, block)
+    if summary.stack_probe_helper and project is not None:
+        from .compiler_helpers import (
+            identify_x86_16_compiler_helper_at_8616,
+            is_x86_16_stack_probe_evidence_kind_8616,
+        )
+
+        helper_evidence = identify_x86_16_compiler_helper_at_8616(project, summary.target_addr)
+        if helper_evidence is None or not is_x86_16_stack_probe_evidence_kind_8616(helper_evidence.kind):
+            allocation_size = None
     if (
         summary.stack_probe_helper
         and isinstance(allocation_size, int) and not isinstance(allocation_size, bool)
@@ -440,7 +450,7 @@ def materialize_call_stack_effects_8616(
             else:
                 allocation = allocation_candidates.get(instruction.addr) if allocation_candidates is not None else None
                 effect, failure = _effect_from_summary_8616(
-                    summary, ranges, allocation, instruction=instruction, block=block,
+                    summary, ranges, allocation, instruction=instruction, block=block, project=project,
                 )
                 effect, bp_preservation, target_binding = _with_proven_bp_effect_8616(
                     effect, project, summary, instruction, block,
