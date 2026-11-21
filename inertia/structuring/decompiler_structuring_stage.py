@@ -3185,12 +3185,14 @@ def _lower_prepared_structuring_stack_semantics_8616(
     with _timed_owner("stable_ss_linear_lowering"):
         changed = bool(lower_stable_ss_linear_stack_dereferences_8616(codegen, project=project)) or changed
     with _timed_owner("numeric_stack_pointer_return_lowering"):
-        _nr_t = _seg_time.perf_counter()
+        import time as _nr_time
+
+        _nr_t = _nr_time.perf_counter()
         numeric_return_lowering = apply_numeric_stack_pointer_return_lowering_8616(codegen)
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _nr_f:
                 _nr_f.write("[pass] NR numeric-return=%.2f\n"
-                            % (_seg_time.perf_counter() - _nr_t,))
+                            % (_nr_time.perf_counter() - _nr_t,))
     if numeric_return_lowering is not None:
         changed = numeric_return_lowering.changed or changed
     with _timed_owner("dead_register_carrier_prune"):
