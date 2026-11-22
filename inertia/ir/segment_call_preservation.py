@@ -133,6 +133,10 @@ class SegmentCallDependencyTraversal8616:
     #: Local selector-batch allowance, inherited without nested renewal.
     selector_batch_work_limit: cython.longlong = 20000
     census_work_units: cython.longlong = 0
+    #: Boundaries whose synchronous census snapshot already charged this
+    #: traversal; re-validating the identical boundary re-derives no new
+    #: snapshot work, so its units are charged once per traversal.
+    census_charged_boundaries: object = field(default_factory=set)
     census_deadline: float | None = None
     #: Temporary operation cap; never replaces or renews the request deadline.
     census_local_deadline: float | None = None

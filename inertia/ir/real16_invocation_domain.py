@@ -9455,11 +9455,24 @@ def _nested_chain_inputs_8616(chain: Real16CallChainLink8616) -> object:
 
 
 @cython.ccall
-def _nested_capture_admitted_8616(units: cython.longlong) -> cython.bint:
-    """Charge synchronous identity snapshots to the unchanged ambient allowance."""
+def _nested_capture_admitted_8616(
+    units: cython.longlong, boundary_key: object = None,
+) -> cython.bint:
+    """Charge synchronous identity snapshots to the unchanged ambient allowance.
+
+    ``boundary_key`` marks the charge as one boundary snapshot's synchronous
+    work: the identical boundary re-validated inside this one traversal
+    re-derives no new snapshot, so its units charge once. ``None`` keeps the
+    ordinary additive charge for per-callsite captures that are genuinely
+    distinct work each time.
+    """
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
     with segment_call_dependency_traversal_scope_8616() as traversal:
+        if boundary_key is not None:
+            if boundary_key in traversal.census_charged_boundaries:
+                return time.monotonic() <= _census_deadline_8616()
+            traversal.census_charged_boundaries.add(boundary_key)
         traversal.census_work_units += units
         return (traversal.census_work_units <= traversal.census_work_limit
                 and time.monotonic() <= _census_deadline_8616())

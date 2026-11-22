@@ -361,7 +361,11 @@ def _universal_native_census_failure_8616(
     from .real16_invocation_domain import _nested_capture_admitted_8616
 
     units = len(boundary.block_addrs_set) + len(boundary.reachable_instruction_addrs)
-    if not _nested_capture_admitted_8616(units):
+    # Key the once-per-traversal charge by the surface identity (project,
+    # function address): per-callsite constructions may mint fresh boundary
+    # objects for the same function, but their synchronous census derives
+    # the identical current-byte snapshot, so its units charge once.
+    if not _nested_capture_admitted_8616(units, (id(boundary.project), boundary.addr)):
         return IRBoundaryCoverageFailure8616.CENSUS_BUDGET_EXHAUSTED
     for block_addr in boundary.block_addrs_set:
         if bound_no_effect_block_8616(boundary, block_addr) is None:
