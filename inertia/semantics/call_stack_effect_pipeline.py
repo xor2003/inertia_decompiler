@@ -12,6 +12,7 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
+import enum
 
 import builtins
 import dataclasses
@@ -800,6 +801,13 @@ def _structural_digest_feed_8616(node: object, hasher: object, depth: cython.lon
         hasher.update(b"@" + type(node).__name__.encode() + b":")
         hasher.update(repr(node).encode() if not isinstance(node, (bytes, bytearray)) else bytes(node))
         return True
+    if isinstance(node, enum.Enum):
+        # Enums are immutable named identities; module-qualified name is
+        # their exact structural content.
+        hasher.update(b"#" + type(node).__module__.encode() + b"."
+                      + type(node).__name__.encode() + b":"
+                      + node.name.encode())
+        return True
     if isinstance(node, (tuple, list, frozenset, set)):
         hasher.update(b"[" + type(node).__name__.encode() + b":" + str(len(node)).encode() + b"]")
         for item in iter(node):
@@ -1053,15 +1061,29 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
     resolved: object
     scoped_input: object
     boundary = cast(_CodegenBoundary8616, codegen)
+    import os as _cse2_os
+    _cse2_dbg = _cse2_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     proven = _proven_source_ir_8616(boundary)
     if proven is None:
+        if _cse2_dbg:
+            with open(_cse2_dbg, "a") as _cse2_f:
+                _cse2_f.write("[pass] CSE-entry fn=%s early=no-proven-source\n" % (
+                    hex(getattr(getattr(boundary, "cfunc", None), "addr", 0) or 0),))
         return False
     cfunc, raw_ir, source_ir = proven
     resolved = codegen_function_8616(project, codegen)
     if resolved is None:
+        if _cse2_dbg:
+            with open(_cse2_dbg, "a") as _cse2_f:
+                _cse2_f.write("[pass] CSE-entry fn=%#x early=no-function\n" % cfunc.addr)
         return False
     function, _function_addr = resolved
     entry = _retained_input_8616(codegen)
+    if _cse2_dbg:
+        with open(_cse2_dbg, "a") as _cse2_f:
+            _cse2_f.write("[pass] CSE-entry fn=%#x entry=%s proj-attached=%s\n" % (
+                cfunc.addr, type(entry).__name__,
+                getattr(boundary, "_inertia_call_semantic_projection_8616", None) is not None))
     if type(entry) is UnprovedDeclaredEntry8616:
         if (
             entry.bundle.artifact is not source_ir

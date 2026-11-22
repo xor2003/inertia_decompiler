@@ -5170,9 +5170,20 @@ class _StructuringCodegenRun8616:
         pass_specs = _decompiler_structuring_passes_for_function(self.project, codegen)
         codegen._inertia_structuring_passes = tuple(spec.name for spec in iter(pass_specs))
         structuring_start = time.perf_counter()
+        _all_pass_probe = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
         for spec in pass_specs:
+            _spec_t0 = time.perf_counter() if _all_pass_probe else 0.0
             if not self._run_one_pass(spec, structuring_start):
+                if _all_pass_probe:
+                    with open(_all_pass_probe, "a") as _sp_f:
+                        _sp_f.write("[pass] SPEC %s elapsed=%.2f (stopped)\n" % (
+                            spec.name, time.perf_counter() - _spec_t0))
                 break
+            if _all_pass_probe and time.perf_counter() - _spec_t0 > 0.2:
+                with open(_all_pass_probe, "a") as _sp_f:
+                    _sp_f.write("[pass] SPEC %s elapsed=%.2f changed=%s pid=%d fn=%s\n" % (
+                        spec.name, time.perf_counter() - _spec_t0, bool(self.last_spec_changed),
+                        os.getpid(), hex(self.func_addr if isinstance(self.func_addr, int) else 0)))
             if self.last_spec_changed:
                 self.changed = True
                 self.last_changed_pass = spec.name
