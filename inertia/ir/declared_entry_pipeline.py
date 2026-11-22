@@ -388,6 +388,21 @@ def _prepare_native_entry_8616(
     if boundary is None or artifact is None:
         raise PipelineHardError("declared entry native surface is incomplete", layer="ir", function_addr=spec.range_start)
     link = DeclaredFunctionEntryLink8616(admission, artifact, boundary)
+    # The byte-bound raw artifact is proven authority for the function's IR
+    # surface: publish it so stage readiness (alias consumers) sees the IR
+    # stage instead of an untracked refusal. Conditional scoped evidence
+    # stays separate on the view; nothing conditional is published here.
+    # The premise-import route publishes callee surfaces the same way.
+    from .function_ir_registry import (
+        FunctionIRArtifactVerdict8616,
+        publish_function_ir_artifact_8616,
+    )
+
+    publication = publish_function_ir_artifact_8616(project, artifact)
+    if (publication.verdict is FunctionIRArtifactVerdict8616.PROVEN
+            and publication.artifact is not artifact):
+        raise PipelineHardError("declared entry IR publication replaced the surface", layer="ir",
+                                function_addr=spec.range_start)
     selector_scope = None
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
     needs_call_targets = any(
@@ -405,7 +420,7 @@ def _prepare_native_entry_8616(
         # collection (probe callsites are classified by their byte-proven
         # template and never enter the nested-proof loop).
         selector_scope = prove_declared_selector_invariant_8616(
-            project, source, link, deadline_seconds=35.0)
+            project, source, link, deadline_seconds=45.0)
         records = (collect_declared_selector_call_preservations_8616(project, selector_scope)
                    if selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else ())
     scope = prove_fresh_real16_declared_function_entry_domain_8616(
