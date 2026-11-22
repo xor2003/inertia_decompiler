@@ -2717,7 +2717,7 @@ def _build_from_function_decompiles(
         map_name=decompile_map_name,
         cod_name=Path(decompile_c_name).with_suffix(".COD").name,
         runtime_support=True,
-        stage_timeout=min(120, decompile_run_timeout),
+        stage_timeout=min(140, decompile_run_timeout),
         memory_model=memory_model,
         toolchain=toolchain,
     )
@@ -4998,7 +4998,7 @@ def _rebuild_and_run(
         cod_name=Path(decomp_name).with_suffix(".COD").name,
         runtime_support=True,
         extra_source_names=options.runtime_source_names,
-        stage_timeout=min(120, options.decompile_run_timeout),
+        stage_timeout=min(140, options.decompile_run_timeout),
         memory_model=options.memory_model,
         toolchain=options.toolchain,
     )
