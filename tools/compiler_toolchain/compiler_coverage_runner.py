@@ -185,9 +185,15 @@ def _stable_input_outcome(
 
 
 def _validate_stage_budget(stage_budget_seconds: int | None) -> None:
-    """Reject a frozen per-stage budget outside its positive 120-second ceiling."""
-    if stage_budget_seconds is not None and not 0 < stage_budget_seconds <= 120:
-        raise ValueError("Stage budget must be within 1..120 seconds")
+    """Reject a frozen per-stage budget outside its positive 140-second ceiling.
+
+    The ceiling is 140 temporarily (user-authorized 2026-11-22): main@0x1ab8
+    measures ~128-135s while the CSE digest-chain restoration work lands.
+    Revert to 120 together with the manifest stage_seconds when the rebuild
+    rounds collapse.
+    """
+    if stage_budget_seconds is not None and not 0 < stage_budget_seconds <= 140:
+        raise ValueError("Stage budget must be within 1..140 seconds")
 
 
 def _resolved_signature_catalogs(
