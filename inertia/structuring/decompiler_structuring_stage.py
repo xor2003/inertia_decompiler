@@ -5465,7 +5465,9 @@ def _run_angr_core_decompile_8616(self: AngrDecompilerSurface) -> cython.double:
     structuring_started = time.perf_counter()
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
-            _pt_file.write("[pass] CORE begin wall=%.2f\n" % structuring_started)
+            _pt_file.write("[pass] CORE begin wall=%.2f pid=%d func=%s\n" % (
+                structuring_started, os.getpid(),
+                hex(getattr(getattr(self, "function", None) or getattr(self, "func", None), "addr", 0) or 0)))
     self.project._inertia_decompiler_stage = "core"
     _ensure_decompiler_prototype_8616(self)
     with span(
@@ -5476,8 +5478,9 @@ def _run_angr_core_decompile_8616(self: AngrDecompilerSurface) -> cython.double:
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
             _pt_file.write(
-                "[pass] CORE end wall=%.2f elapsed=%.2f\n"
-                % (time.perf_counter(), time.perf_counter() - structuring_started)
+                "[pass] CORE end wall=%.2f elapsed=%.2f pid=%d func=%s\n"
+                % (time.perf_counter(), time.perf_counter() - structuring_started, os.getpid(),
+                   hex(getattr(getattr(self, "function", None) or getattr(self, "func", None), "addr", 0) or 0))
             )
     return time.perf_counter() - structuring_started
 
