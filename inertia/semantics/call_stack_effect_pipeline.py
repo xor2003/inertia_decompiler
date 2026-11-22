@@ -1113,14 +1113,21 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
             _cse_f.write("[pass] CSE post-build wall=%.2f\n" % time.perf_counter())
     if scoped_input is None:
         function_ssa = _published_function_ssa_8616(project, function_ssa, outputs, cfunc.addr)
+    _cse_t0 = time.perf_counter()
     _publish_semantic_artifacts_8616(
         project, boundary, source_ir, effects, outputs, function_ssa, scoped_input=scoped_input,
     )
+    _cse_t1 = time.perf_counter()
     _store_projection_on_project_8616(
         project, source_ir,
         cast(_CodegenBoundary8616, boundary)._inertia_call_semantic_projection_8616,
     )
+    _cse_t2 = time.perf_counter()
     _record_function_info_8616(function, outputs, effects, function_ssa)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cse_f:
+            _cse_f.write("[pass] CSE publish=%.2f store=%.2f record=%.2f\n" % (
+                _cse_t1 - _cse_t0, _cse_t2 - _cse_t1, time.perf_counter() - _cse_t2))
     return False
 
 
