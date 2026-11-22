@@ -30,6 +30,11 @@ def _worker_profile_path_8616(raw_path: object) -> Path:
 @cython.ccall
 def main(argv: object = None) -> cython.longlong:
     """Run one clean worker, optionally recording opt-in cProfile evidence."""
+    _pass_times = os.environ.get("INERTIA_DEBUG_PASS_TIMES", "").strip()
+    if _pass_times and "{pid}" not in _pass_times:
+        # Per-process pass-time files: every worker appends to its own file,
+        # so cross-process attribution never mixes.
+        os.environ["INERTIA_DEBUG_PASS_TIMES"] = _pass_times + f".{os.getpid()}"
     raw_profile_path = os.environ.get(WORKER_CPROFILE_ENV_8616, "").strip()
     if not raw_profile_path:
         return int(_core_main(argv))
