@@ -64,6 +64,26 @@ class _Function8616(Protocol):
     project: object
 
 
+#: Preservation memo keyed by (project, callsite, register, inventory)
+#: identities; each entry pins the project and inventory objects so the ids
+#: stay unique while entries live. One binding pass asks the same call's
+#: preservation repeatedly — every analyzed sink prefix re-asks each earlier
+#: call — and the role fact is pure in these inputs with conservative
+#: monotone verdicts (an early unknown stays a kill; proven preservation is
+#: byte-bound and never revoked), so the repeat collapses.
+_CALL_PRESERVES_MEMO_8616: dict[object, object] = {}
+
+
+def reset_call_preservation_memo_8616() -> None:
+    """Clear the call-preservation memo at one binding pass's start.
+
+    The memo is valid for the synchronous duration of one alias binding
+    pass, where the project's KB state is stable; a pass boundary may
+    enrich callee evidence, so each pass re-derives fresh verdicts.
+    """
+    _CALL_PRESERVES_MEMO_8616.clear()
+
+
 @cython.ccall
 def _call_instruction_preserves_register_8616(
     project: object,
@@ -84,6 +104,11 @@ def _call_instruction_preserves_register_8616(
         callsite_addr = None
     if not isinstance(callsite_addr, int) or isinstance(callsite_addr, bool):
         callsite_addr = None
+    memo_key = (id(project), callsite_addr, register, id(caller_inventory))
+    memo_entry = _CALL_PRESERVES_MEMO_8616.get(memo_key)
+    if (memo_entry is not None and memo_entry[0] is project
+            and memo_entry[1] is caller_inventory):
+        return memo_entry[2]
     target = resolve_direct_call_target_from_instruction_8616(
         project,
         instruction,
@@ -94,7 +119,11 @@ def _call_instruction_preserves_register_8616(
         target_addr=target,
         caller_inventory=caller_inventory,
     )
-    return call_role_preserves_register_8616(fact, register)
+    verdict = call_role_preserves_register_8616(fact, register)
+    if len(_CALL_PRESERVES_MEMO_8616) > 4096:
+        _CALL_PRESERVES_MEMO_8616.clear()
+    _CALL_PRESERVES_MEMO_8616[memo_key] = (project, caller_inventory, verdict)
+    return verdict
 
 
 @cython.ccall

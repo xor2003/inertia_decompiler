@@ -306,6 +306,11 @@ def bind_condition_register_sources_8616(
     # per-call memo removes the repeated whole-inventory re-analysis
     # (CMP16 main: hundreds of operands over one function; 67s -> seconds).
     reaching_memo: dict[tuple[cython.longlong, object], object] = {}
+    from inertia.semantics.callsite_register_provenance import (
+        reset_call_preservation_memo_8616,
+    )
+
+    reset_call_preservation_memo_8616()
     _crb_t0 = _crb_time.perf_counter()
     _crb_reaching_calls = 0
     _crb_reaching_seconds = 0.0
@@ -328,8 +333,13 @@ def bind_condition_register_sources_8616(
                     instruction_addr=condition.producer_insn,
                     register=register_name,
                 )
+                _crb_dt = _crb_time.perf_counter() - _crb_rt0
                 _crb_reaching_calls += 1
-                _crb_reaching_seconds += _crb_time.perf_counter() - _crb_rt0
+                _crb_reaching_seconds += _crb_dt
+                if _crb_probe and _crb_dt > 0.05:
+                    with open(_crb_probe, "a") as _crb_slow:
+                        _crb_slow.write("[pass] BIND slow-reach insn=%#x reg=%s dt=%.2f\n" % (
+                            condition.producer_insn, register_name, _crb_dt))
                 reaching_memo[memo_key] = reaching
             source = reaching.source if reaching.verdict is RegisterReachingSourceVerdict8616.PROVEN else None
             update_binding = _register_update_binding_from_reaching_source_8616(
