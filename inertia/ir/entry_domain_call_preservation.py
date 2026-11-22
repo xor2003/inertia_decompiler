@@ -2034,6 +2034,12 @@ def _callee_dependency_failure_8616(
         by_site.setdefault(proof.callsite_addr, []).append(proof)
     for site in census:
         bound = by_site.get(site)
+        if bound is None and site in callee.state.probe_call_retentions:
+            # A byte-proven stack-probe callsite is classified by its
+            # template certificate (no RET-based closure can exist for its
+            # ``jmp cx`` tail); the retention on the state is that
+            # certificate's retained form.
+            continue
         if bound is None or len(bound) != 1:
             return EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN
         if not bound[0].complete_for(callee.state.invocation_scope):
@@ -4283,7 +4289,37 @@ def _bind_direct_call_target_8616(
     if direct_evidence_deadline_expired_8616(project):
         return None, True
     if premise is None:
-        return binding, False
+        # The caller's own premise cannot be derived here (a root declared
+        # caller's construction is exactly what this collection serves).
+        # Its declared admission still carries the byte-verified runtime
+        # entry selectors: offer the seed window — a selector-window
+        # discharge only, authenticated by the binding producer against
+        # this exact block, instruction, and coordinates.
+        source = _invocation_premise_source_8616(project)
+        admission = (None if source is None
+                     else _function_entry_for_head_8616(source, artifact.function_addr))
+        if admission is None:
+            return binding, False
+        from .declared_selector_invariant import declared_seed_selector_window_8616
+
+        seed_window = declared_seed_selector_window_8616(
+            admission, block, instruction,
+            coordinates.callsite_addr, coordinates.target_addr, coordinates.next_addr,
+        )
+        if seed_window is None:
+            return binding, False
+        binding = prove_direct_near_call_target_binding_at_coordinates_8616(
+            project,
+            block=block,
+            instruction=instruction,
+            coordinates=coordinates,
+            seed_window=seed_window,
+        )
+        return (
+            (None, True)
+            if direct_evidence_deadline_expired_8616(project)
+            else (binding, False)
+        )
     binding = prove_direct_near_call_target_binding_at_coordinates_8616(
         project,
         block=block,

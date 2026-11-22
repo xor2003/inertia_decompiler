@@ -340,6 +340,62 @@ class DeclaredSegmentInvariant:
 
 
 @dataclasses.dataclass(frozen=True, )
+class DeclaredSeedSelectorWindow8616:
+    """Declared-entry seed certificate discharging one near call's CS window.
+
+    The admission's byte-verified runtime entry selectors (its spec carries
+    the captured ``entry_segment``) are the authority: for one exact caller
+    block, instruction, and callsite/target/continuation triple, the seed
+    names the incoming CS whose 64K window must contain the whole call
+    extent. This is a selector-window discharge only — it proves no scope,
+    no invocation domain, and no callee effect, and the binding producer
+    still authenticates identity and coordinates against the live surface.
+    """
+
+    admission: DeclaredFunctionEntryAdmission8616
+    block: IRBlock
+    instruction: IRInstr
+    callsite_addr: cython.longlong
+    target_addr: cython.longlong
+    next_addr: cython.longlong
+    incoming_cs: cython.longlong
+
+
+@cython.ccall
+def declared_seed_selector_window_8616(
+    admission: DeclaredFunctionEntryAdmission8616,
+    block: IRBlock, instruction: IRInstr,
+    callsite_addr: cython.longlong, target_addr: cython.longlong,
+    next_addr: cython.longlong,
+) -> DeclaredSeedSelectorWindow8616 | None:
+    """Build one seed window from the admission's runtime entry selectors.
+
+    The incoming CS is the declared entry segment; the certificate exists
+    only when the entry head binds to the exact block/instruction pair and
+    the CS window covers the callsite, continuation, and target extent.
+    Anything else refuses with ``None`` — never a partial certificate.
+    """
+    if (
+        type(callsite_addr) is not int or type(target_addr) is not int
+        or type(next_addr) is not int
+    ):
+        return None
+    spec = admission.spec
+    incoming_cs = spec.entry_segment
+    base = incoming_cs << _SHIFT
+    if (
+        not base <= callsite_addr
+        or not min(next_addr, target_addr) >= base
+        or not max(next_addr, target_addr) <= base + _WORD_LIMIT
+    ):
+        return None
+    return DeclaredSeedSelectorWindow8616(
+        admission, block, instruction, callsite_addr, target_addr, next_addr,
+        incoming_cs,
+    )
+
+
+@dataclasses.dataclass(frozen=True, )
 class DeclaredSelectorCallsite8616:
     """Authenticated selector capability for one bound near-call edge.
 

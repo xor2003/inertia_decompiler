@@ -125,6 +125,12 @@ class SegmentStateArtifact:
     call_preservations: tuple[SegmentCallPreservationResult8616, ...] = ()
     declared_call_consumptions: tuple[DeclaredCallEffectConsumption8616, ...] = ()
     entry_context: SegmentEntryContext8616 | None = field(default=None, repr=False, compare=False)
+    #: Byte-proven stack-probe retentions keyed by instruction address; a
+    #: retained callsite is classified by its template certificate and needs
+    #: no nested preservation proof.
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] = field(
+        default_factory=dict, repr=False, compare=False,
+    )
     near_call_scope: NearCallJumpScope8616 | None = field(default=None, repr=False, compare=False)
     invocation_scope: Real16InvocationDomain8616 | None = field(default=None, repr=False, compare=False)
     scoped_view: (
@@ -322,7 +328,8 @@ def build_x86_16_segment_state_artifact(
     return _assemble_segment_state_8616(
         artifact, solution, explicit_write_count, call_boundary_count,
         classified_write_count, classified_call_count, declared_consumptions,
-        call_preservations, entry_context, invocation_scope, near_call_scope, scoped_view)
+        call_preservations, entry_context, invocation_scope, near_call_scope, scoped_view,
+        probe_call_retentions)
 
 
 def _assemble_segment_state_8616(
@@ -335,6 +342,7 @@ def _assemble_segment_state_8616(
     invocation_scope: Real16InvocationDomain8616 | None,
     near_call_scope: NearCallJumpScope8616 | None,
     scoped_view: object,
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateArtifact:
     """Assemble one authoritative summary from a solved state and classified counts."""
     scoped_projection: object
@@ -390,6 +398,7 @@ def _assemble_segment_state_8616(
         declared_call_consumptions=tuple(declared_consumptions),
         entry_context=entry_context, invocation_scope=invocation_scope,
         scoped_view=scoped_view, near_call_scope=near_call_scope,
+        probe_call_retentions=(probe_call_retentions if probe_call_retentions is not None else {}),
     )
 
 
