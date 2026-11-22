@@ -36,7 +36,17 @@ def test_scoped_collection_inherits_deadline_and_restores_parent(monkeypatch, pa
     monkeypatch.setattr(owner, "_caller_premise_surface_8616", lambda *_args: None)
 
     class Collection:
+        def __init__(self):
+            self.records = ()
+            self.attempted = False
+
+        def declares_target(self, _target):
+            return True
+
         def collect(self):
+            if self.attempted:
+                return
+            self.attempted = True
             observed.append((active_direct_evidence_deadline_8616(project),
                              census._census_deadline_8616(), traversal.census_deadline))
             if outcome == "exception":

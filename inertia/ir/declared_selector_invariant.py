@@ -1084,9 +1084,11 @@ def _prepare_machine(
         for addr, (_size, encoded) in builtins.iter(machine.items())
     }
     resolved: dict[cython.longlong, tuple[cython.longlong, frozenset[str]]] = {}
-    # Only universal selector effects can be shared across caller states.
-    # This table dies with this preparation; the final native seal retains
-    # each first consumed surface even if a later callback changes it.
+    # Per-callee preserved-selector summaries shared inside this one caller
+    # state's preparation: universal effects by construction, and scoped
+    # summaries revalidated through their owning record. This table dies with
+    # this preparation; the final native seal retains each first consumed
+    # surface even if a later callback changes it.
     universal: dict[cython.longlong, frozenset[str]] = {}
     for block in artifact.blocks:
         if active_blocks is not None and block.addr not in active_blocks:
@@ -1707,26 +1709,87 @@ def _resolve_callsite(
             return target, frozenset()
         if universal is not None and snapshots is not None and target in universal:
             return target, universal[target]
+        if scoped_calls is not None and scoped_calls.declares_target(target):
+            # A declared callee's only honest preservation evidence is
+            # invocation-scoped — a scope-free universal closure cannot prove
+            # entry provenance — so its caller-scoped record is consulted
+            # before the universal surface. Non-declared targets keep the
+            # original surface-first ordering exactly.
+            resolved = _consume_scoped_record_8616(
+                project, head, target, callsite, scoped_calls, universal, snapshots,
+                consumed, budget)
+            if resolved is not None:
+                return resolved
         surface = _caller_premise_surface_8616(project, target)
         if not budget.charge(0, head):
             return target, frozenset()
         if surface is None and scoped_calls is not None:
-            scoped_calls.collect()
-            if not budget.charge(0, head):
-                return target, frozenset()
-            record = scoped_calls.record(head, callsite)
-            if record is not None and operator.eq(record.target_addr, target) and record.callee is not None:
-                callee = record.callee
-                consumed[id(callee.coverage.boundary), id(callee.coverage.artifact)] = (
-                    callee.coverage.boundary, callee.coverage.artifact)
-                return target, frozenset(record.preserved_registers_for(record.required_scope))
+            resolved = _consume_scoped_record_8616(
+                project, head, target, callsite, scoped_calls, universal, snapshots,
+                consumed, budget)
+            if resolved is not None:
+                return resolved
         if surface is None:
             obligations.append(Obligation(
                 ObligationKind.CALLEE_MISSING, head, callsite, hex(target)))
             return (target, frozenset())
-        return _resolve_universal_callee_8616(
+        resolved_pair = _resolve_universal_callee_8616(
             project, head, callsite, target, surface, budget, obligations,
             consumed, universal, snapshots)
+        if not resolved_pair[1] and scoped_calls is not None:
+            # A universal closure with an empty preserved set cannot carry the
+            # induction past this call; the caller-scoped record, when one can
+            # be collected, is the strictly stronger evidence for it.
+            resolved = _consume_scoped_record_8616(
+                project, head, target, callsite, scoped_calls, universal, snapshots,
+                consumed, budget)
+            if resolved is not None and resolved[1]:
+                return resolved
+        return resolved_pair
+
+
+def _consume_scoped_record_8616(
+    project: object, head: cython.longlong, target: cython.longlong,
+    callsite: cython.longlong, scoped_calls: ScopedSelectorCollection8616,
+    universal: object, snapshots: object, consumed: object, budget: _Budget,
+) -> tuple[cython.longlong, frozenset[str]] | None:
+    """Resolve one callsite from its caller-scoped preservation record.
+
+    Returns ``None`` when no complete record covers this exact target. The
+    callee's preserved-selector summary is a property of the callee, so it is
+    computed once from the first complete record and shared with the sibling
+    callsites of this same caller state through the per-proof table (which
+    dies with this preparation). A byte-proven stack-probe helper record has
+    no RET-based closure by construction (its returning tail is ``jmp cx``);
+    its template identity certifies segment preservation on the only
+    returning path, discharging the callsite's selector obligation without a
+    callee surface — the caller-visible stack effect stays owned by the
+    call-stack position proof, and nothing here transports GP or SP state.
+    """
+    scoped_calls.collect()
+    if not budget.charge(0, head):
+        return target, frozenset()
+    if universal is not None and snapshots is not None and target not in universal:
+        for collected in iter(scoped_calls.records):
+            if (operator.eq(collected.artifact.function_addr, head)
+                    and collected.target_addr is not None
+                    and collected.target_addr not in universal):
+                shared = frozenset(collected.preserved_registers_for(collected.required_scope))
+                if shared:
+                    universal[collected.target_addr] = shared
+    if universal is not None and snapshots is not None and target in universal:
+        return target, universal[target]
+    record = scoped_calls.record(head, callsite)
+    if record is None or not operator.eq(record.target_addr, target):
+        return None
+    if record.callee is not None:
+        callee = record.callee
+        consumed[id(callee.coverage.boundary), id(callee.coverage.artifact)] = (
+            callee.coverage.boundary, callee.coverage.artifact)
+        return target, frozenset(record.preserved_registers_for(record.required_scope))
+    if record.helper_evidence is not None:
+        return target, frozenset(record.preserved_registers_for(record.required_scope))
+    return None
 
 
 def _fresh_universal_closure_complete_8616(

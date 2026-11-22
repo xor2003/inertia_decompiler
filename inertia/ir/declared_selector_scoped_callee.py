@@ -28,6 +28,7 @@ from .entry_domain_call_preservation import (
     EntryDomainCallPreservation8616,
     Real16InvocationSource8616,
     _exact_boundary_for_8616,
+    _function_entry_for_head_8616,
     _premise_target_resolver_8616,
     collect_entry_domain_call_preservations_8616,
 )
@@ -249,10 +250,30 @@ class ScopedSelectorCollection8616:
         self.attempted = True
         root = self.root
         calls = {row.addr for block in iter(root.artifact.blocks) for row in iter(block.instrs) if row.op == "CALL"}
-        selected = frozenset(row.callsite_addr for rows in builtins.iter(self.source.callsite_index._entries_by_normalized_target.values()) for row in iter(rows)
-                             if operator.eq(row.caller_start, root.artifact.function_addr)
-                             and row.callsite_addr in calls
-                             and _exact_boundary_for_8616(self.project, row.target_addr) is None)
+        index_rows = [
+            row
+            for rows in builtins.iter(self.source.callsite_index._entries_by_normalized_target.values())
+            for row in iter(rows)
+            if operator.eq(row.caller_start, root.artifact.function_addr)
+        ]
+        # Selection keeps two families: targets with no closed boundary (the
+        # byte-probe helpers) and declared entries. A declared callee's only
+        # honest preservation evidence is invocation-scoped — a scope-free
+        # universal closure cannot prove entry provenance — so its callsite
+        # must be collected here for the caller-scoped record to exist. The
+        # preserved-selector summary is a property of the callee, not of the
+        # callsite, so one representative callsite per distinct target is
+        # collected and sibling callsites consume the shared summary.
+        selected_by_target: dict[cython.longlong, cython.longlong] = {}
+        for row in iter(index_rows):
+            if row.callsite_addr not in calls:
+                continue
+            if (_exact_boundary_for_8616(self.project, row.target_addr) is None
+                    or _function_entry_for_head_8616(self.source, row.target_addr) is not None):
+                current = selected_by_target.get(row.target_addr)
+                if current is None or row.callsite_addr < current:
+                    selected_by_target[row.target_addr] = row.callsite_addr
+        selected = frozenset(selected_by_target.values())
         if not selected:
             return
         selected = _prerequisite_callsites_8616(root.artifact, selected)
@@ -264,7 +285,18 @@ class ScopedSelectorCollection8616:
         accepted = []
         for record in records:
             required = record.required_scope
-            if record.artifact is not root.artifact or required is None:
+            if record.artifact is not root.artifact:
+                continue
+            if required is None:
+                # A byte-proven stack-probe helper record has no RET-based
+                # callee closure, so no invocation-scoped chain can name it;
+                # its template identity is the whole certificate. Accept it as
+                # the universal evidence its record contract already defines
+                # (``required_scope`` and ``selector_projection`` both absent),
+                # revalidated through the ordinary complete traversal.
+                if (record.callee is None and record.helper_evidence is not None
+                        and record.selector_projection is None and record.complete):
+                    accepted.append(record)
                 continue
             if (type(required.chain) is not DeclaredFunctionEntryLink8616
                     or required.chain.admission is not root.admission
@@ -280,6 +312,13 @@ class ScopedSelectorCollection8616:
         """Select one original call record without merging sibling invocations."""
         return next((record for record in iter(self.records) if operator.eq(record.artifact.function_addr, head)
                      and operator.eq(record.callsite_addr, callsite)), None)
+
+    def declares_target(self, target: cython.longlong) -> cython.bint:
+        """Whether the premise source declares this head as a function entry."""
+        return (
+            self.source is not None
+            and _function_entry_for_head_8616(self.source, target) is not None
+        )
 
 
 def scoped_selector_facts_work_8616(facts: object) -> cython.longlong:

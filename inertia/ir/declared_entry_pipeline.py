@@ -397,7 +397,13 @@ def _prepare_native_entry_8616(
         # A raw CALL can retain a symbolic CS-relative target without an IR
         # refusal. Request its existing bounded selector authority explicitly;
         # instruction presence alone never admits a target or callee effect.
-        selector_scope = prove_declared_selector_invariant_8616(project, source, link)
+        # The declared-lane proof collects caller-scoped preservation records
+        # for every distinct callee target before induction; each record runs
+        # its own entry-domain proof. The function budget is 120s, so the
+        # invariant gets a proportionate share instead of the 25s legacy
+        # default that predated per-callee record collection.
+        selector_scope = prove_declared_selector_invariant_8616(
+            project, source, link, deadline_seconds=60.0)
         records = (collect_declared_selector_call_preservations_8616(project, selector_scope)
                    if selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else ())
     scope = prove_fresh_real16_declared_function_entry_domain_8616(
@@ -454,7 +460,8 @@ def _prepare_native_entry_8616(
                 # empty scoped CFG.
                 "selector_obligations": (
                     () if selector_scope is None else tuple(
-                        {"kind": obligation.kind.value, "instruction_addr": obligation.instruction_addr,
+                        {"kind": obligation.kind.value, "function_addr": obligation.function_addr,
+                         "instruction_addr": obligation.instruction_addr,
                          "detail": obligation.detail}
                         for obligation in iter(selector_scope.obligations)
                     )
