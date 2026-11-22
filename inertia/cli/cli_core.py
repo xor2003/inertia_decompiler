@@ -3838,7 +3838,12 @@ def _collect_recompilation_payloads_8616(accepted_payload: object) -> object:
             with _RECOMPILE_RESULT_CACHE_LOCK_8616:
                 recompilation = _RECOMPILE_RESULT_CACHE_8616.get(cache_key) if identity.reusable else None
             if recompilation is None:
+                _rc_t0 = time.perf_counter()
                 recompilation = check_c_recompiles_8616(accepted_payload, target=recomp_target)
+                if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                    with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rc_f:
+                        _rc_f.write("[pass] RECOMPILE elapsed=%.2f target=%s passed=%s\n" % (
+                            time.perf_counter() - _rc_t0, recomp_target, recompilation.passed))
                 current_identity = tail_compiler_cache_identity_8616()
                 if not recompilation.toolchain_unavailable and current_identity.reusable and current_identity == identity:
                     with _RECOMPILE_RESULT_CACHE_LOCK_8616:
@@ -8295,6 +8300,9 @@ class _DirectAddrCliRun8616:
     def run_8616_part5_8616_b0(self) -> int | None:
         """Run an extracted zone sub-phase; return an exit code to abort."""
         _rc: object
+        import os as _b0_os, time as _b0_time
+        _b0_dbg = _b0_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+        _b0_t0 = _b0_time.perf_counter() if _b0_dbg else 0.0
         self.direct_item = FunctionWorkItem(index=1, function_cfg=self.cfg, function=self.func)
         self.direct_result = FunctionWorkResult(
             index=1,
@@ -8359,6 +8367,10 @@ class _DirectAddrCliRun8616:
         )
         if self.direct_status == "validation_failed" and isinstance(self.direct_result.tail_validation, dict):
             typing.cast(typing.Any, self.direct_project)._inertia_forced_tail_validation_snapshot = dict(self.direct_result.tail_validation)
+        if _b0_dbg:
+            with open(_b0_dbg, "a") as _b0_f:
+                _b0_f.write("[pass] PHASE b0-total elapsed=%.2f status=%s\n" % (
+                    _b0_time.perf_counter() - _b0_t0, self.direct_status))
         return None
     @cython.ccall
     def run_8616_part5_8616_b1(self) -> int | None:

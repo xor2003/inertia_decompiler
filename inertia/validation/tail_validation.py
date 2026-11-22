@@ -3937,6 +3937,7 @@ def fingerprint_x86_16_tail_validation_boundary(
     with contextlib.suppress(Exception):
         codegen._inertia_jcc_register_exprs_by_ins_addr_8616 = None
     root = _codegen_root(codegen)
+    _fp_elapsed_total = time.perf_counter()
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
             _fp_probe.write("[pass] FP start wall=%.2f\n" % time.perf_counter())
@@ -4021,7 +4022,8 @@ def fingerprint_x86_16_tail_validation_boundary(
         )
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-                _fp_probe.write("[pass] FP end wall=%.2f\n" % time.perf_counter())
+                _fp_probe.write("[pass] FP end wall=%.2f elapsed=%.2f\n" % (
+                    time.perf_counter(), time.perf_counter() - _fp_elapsed_total))
     finally:
         if previous_condition_fingerprints is None:
             with contextlib.suppress(Exception):

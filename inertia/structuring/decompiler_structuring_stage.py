@@ -2900,10 +2900,16 @@ def _timed_owner(owner: object) -> Iterator[None]:
     try:
         yield
     finally:
+        elapsed = time.perf_counter() - started
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            # The durable per-process file survives the worker's tempdir
+            # cleanup; stderr owner lines do not.
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _to_f:
+                _to_f.write("[pass] OWNER %s elapsed=%.2f\n" % (owner, elapsed))
         if timing_output_enabled() and os.environ.get("INERTIA_TAIL_VALIDATION_STDERR_JSON") != "1":
             print(
                 f"[{time.strftime('%H:%M:%S')}] structuring semantic owner: {owner} "
-                f"({time.perf_counter() - started:.3f}s)",
+                f"({elapsed:.3f}s)",
                 file=sys.stderr,
                 flush=True,
             )
