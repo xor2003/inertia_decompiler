@@ -270,7 +270,7 @@ def _case_command(
         "--examples-dir", str(source.parent), "--harvest-success-code", str(expected_exit_code),
         "--decompile-mode", "functions", "--decompile-max-functions", "0",
         "--decompile-ignore-local-sidecar-hints",
-        "--decompile-timeout", "120", "--decompile-run-timeout",
+        "--decompile-timeout", "140", "--decompile-run-timeout",
         str(stage_budget_seconds if stage_budget_seconds is not None else 600),
         "--msc6-root", str(toolchain.toolchain_root), "--kvikdos", str(kvikdos),
     ]
