@@ -268,6 +268,7 @@ def _solve_once(
     invocation_scope: Real16InvocationDomain8616 | None,
     declared_call_effects: object = (),
     near_call_effects: Mapping[int, frozenset[str]] | None = None,
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateSolution8616:
     """Solve one CFG fixed point using the prior restore-source state surface."""
     block_addr: object
@@ -303,6 +304,7 @@ def _solve_once(
                 source_artifact=artifact, invocation_scope=invocation_scope,
                 declared_call_effects=declared_call_effects,
                 near_call_effects=near_call_effects,
+                probe_call_retentions=probe_call_retentions,
             )
             sweep_entries.update(block_entries)
             sweep_exits.update(block_exits)
@@ -331,6 +333,7 @@ def _solve_once(
                 source_artifact=artifact, invocation_scope=invocation_scope,
                 declared_call_effects=declared_call_effects,
                 near_call_effects=near_call_effects,
+                probe_call_retentions=probe_call_retentions,
             )
             instruction_entries.update(block_entries)
             instruction_exits.update(block_exits)
@@ -394,6 +397,7 @@ def _restore_chain_fixed_point_8616(
     invocation_scope: Real16InvocationDomain8616 | None,
     declared_call_effects: object,
     near_call_effects: Mapping[int, frozenset[str]] | None,
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateSolution8616:
     """Re-solve while prior instruction entries still feed restore chains.
 
@@ -407,7 +411,7 @@ def _restore_chain_fixed_point_8616(
     solution = _solve_once(
         artifact, predecessor_map, restore_sources, saved_entries,
         call_preservations, entry_context, invocation_scope,
-        declared_call_effects, near_call_effects,
+        declared_call_effects, near_call_effects, probe_call_retentions,
     )
     if restore_sources or call_preservations or declared_call_effects:
         for _ in range(len(restore_sources) + 2):
@@ -417,7 +421,7 @@ def _restore_chain_fixed_point_8616(
             solution = _solve_once(
                 artifact, predecessor_map, restore_sources, saved_entries,
                 call_preservations, entry_context, invocation_scope,
-                declared_call_effects, near_call_effects,
+                declared_call_effects, near_call_effects, probe_call_retentions,
             )
     return solution
 
@@ -469,6 +473,7 @@ def solve_segment_state_8616(
         ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
     ) = None,
     declared_call_effects: object = (),
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateSolution8616:
     """Solve local restore chains with an optional exact-callsite entry relation.
 
@@ -531,6 +536,7 @@ def solve_segment_state_8616(
     solution = _restore_chain_fixed_point_8616(
         artifact, predecessor_map, restore_sources, call_preservations,
         entry_context, invocation_scope, declared_call_effects, near_call_effects,
+        probe_call_retentions,
     )
     _reconcile_near_call_effects(artifact, near_call_scope, source_before, dependencies_before)
     if scoped_projection is not None:

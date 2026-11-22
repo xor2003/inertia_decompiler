@@ -2340,11 +2340,32 @@ def _callee_complete_in_scope_8616(
 
 
 @cython.ccall
+def _byte_proven_probe_target_8616(project: object, target: object) -> cython.bint:
+    """Whether the live bytes at ``target`` prove a stack-probe helper template.
+
+    Re-verified against current project bytes on every call — the same
+    authority the entry-domain helper certificate uses — so a changed helper
+    body revokes this classification instead of borrowing a stale one.
+    """
+    from inertia.semantics.compiler_helpers import (
+        CompilerHelperEvidenceKind8616,
+        identify_x86_16_compiler_helper_at_8616,
+    )
+
+    if type(target) is not int:
+        return False
+    evidence = identify_x86_16_compiler_helper_at_8616(project, target)
+    return evidence is not None and operator.ne(evidence.addr, target) is False and evidence.kind in (
+        CompilerHelperEvidenceKind8616.STACK_PROBE,
+        CompilerHelperEvidenceKind8616.STACK_PROBE_FAR,
+    )
+
+
+@cython.ccall
 def _stack_probe_helper_evidence_8616(
     project: object, result: EntryDomainCallPreservation8616,
 ) -> CompilerHelperEvidence8616 | None:
     """Re-verify byte-proven stack-probe identity for a callee-less callsite.
-
     The matched template's literal guarded-branch displacement bytes certify
     that its failure exits bypass the returning ``mov sp, bx; jmp cx`` /
     far-return tail, and the body writes no segment register, so every
@@ -3939,27 +3960,45 @@ def _callee_effect_closure_8616(
     consuming entry, the common scope flows unchanged into every nested
     CALL proof, and the retained view rides the state as conditional
     evidence — never a published artifact.
+
+    A nested CALL whose decoded target is a byte-proven stack-probe helper
+    is classified by its template identity instead of a nested closure
+    proof: the probe template writes no segment register, so its callsite
+    carries the full segment-retention certificate and the nested-proof
+    loop (which cannot close a ``jmp cx`` tail) skips it.
     """
+    entry_row: object
     proof: object
     site: object
     if _resolution_deadline_expired_8616(project, resolution.deadline):
         return None, ()
     candidate_blocks = _callee_candidate_blocks_8616(coverage)
-    nested_sites = sorted({
+    call_sites = sorted({
         instruction.addr
         for block in iter(artifact.blocks)
         if block.addr in candidate_blocks
         for instruction in iter(block.instrs)
         if instruction.op == "CALL" and type(instruction.addr) is int
     })
+    probe_retentions: dict[cython.longlong, frozenset[str]] = {}
+    nested_sites: list[cython.longlong] = []
     nested_proofs: list[SegmentCallPreservationResult8616] = []
-    if nested_sites and coverage.complete_for(invocation_scope):
+    if call_sites and coverage.complete_for(invocation_scope):
         index = decoded_callsite_index_for_boundary_8616(
             project, boundary, direct_target_resolver=resolution.resolver,
         ).index
         decoded_by_addr = _decoded_instruction_map_8616(boundary)
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, ()
+        for site in call_sites:
+            entry_row = _decoded_entry_for_callsite_8616(
+                index, boundary, decoded_by_addr, site, resolution.resolver,
+            )
+            if (entry_row is not None
+                    and _byte_proven_probe_target_8616(project, entry_row.target_addr)):
+                probe_retentions[site] = frozenset(SEGMENT_REGISTERS)
+            else:
+                nested_sites.append(site)
         prior_in_flight = resolution.in_flight
         resolution.in_flight = prior_in_flight | {callee_addr}
         try:
@@ -3982,6 +4021,7 @@ def _callee_effect_closure_8616(
         call_preservations=tuple(nested_proofs),
         invocation_scope=invocation_scope,
         scoped_view=coverage.scoped_view,
+        probe_call_retentions=probe_retentions,
     )
     return prove_segment_effect_closure_8616(coverage, state), tuple(nested_proofs)
 

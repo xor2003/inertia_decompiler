@@ -91,6 +91,7 @@ from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_expired
 from inertia.ir.entry_domain_call_preservation import (
     EntryDomainCallPreservation8616,
     Real16InvocationSource8616,
+    _byte_proven_probe_target_8616,
     _callee_preserved_registers_8616,
     _caller_premise_surface_8616,
     _exact_boundary_for_8616,
@@ -1977,6 +1978,15 @@ def _walk_surfaces(
             failed += 1
             break
         target, entry, depth, scoped = queue.pop()
+        if (scoped is None and depth > 0
+                and _exact_boundary_for_8616(project, target) is None
+                and _byte_proven_probe_target_8616(project, target)):
+            # A byte-proven stack-probe helper discharged its caller's call
+            # edge by template identity; it is never a function (no closed
+            # boundary, ``jmp cx`` tail), so inducing its body is neither
+            # possible nor required. Skip it instead of recording a
+            # callee-missing obligation for code the contract already owns.
+            continue
         key = (target, frozenset(entry.items()), id(scoped))
         if key in seen or depth > _MAX_DEPTH:
             if depth > _MAX_DEPTH and key not in seen:

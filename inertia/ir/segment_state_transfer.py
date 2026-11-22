@@ -490,6 +490,7 @@ def transfer_block_with_instruction_states(
     invocation_scope: Real16InvocationDomain8616 | None = None,
     declared_call_effects: object = (),
     near_call_effects: Mapping[int, frozenset[str]] | None = None,
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> tuple[
     dict[str, SegmentRegisterState],
     dict[InstructionStateKey, dict[str, SegmentRegisterState]],
@@ -508,6 +509,10 @@ def transfer_block_with_instruction_states(
     synthetic-stub target, and call distance. A bound admission retains its
     enumerated segment registers across that one CALL boundary; it never
     substitutes for a real callee proof and grants nothing else.
+    ``probe_call_retentions`` carries instruction-address-keyed segment sets
+    already certified by the byte-proven stack-probe template owner; a
+    retained callsite keeps its enumerated registers across that one CALL
+    boundary and grants nothing else.
     """
     declared: object
     proof: object
@@ -544,6 +549,13 @@ def transfer_block_with_instruction_states(
             )
             if declared is not None:
                 preserved |= frozenset(declared.retained_registers)
+            if (probe_call_retentions is not None
+                    and isinstance(instr.addr, int)
+                    and instr.addr in probe_call_retentions):
+                # The byte-proven stack-probe template writes no segment
+                # register on its only returning path; its certificate
+                # retains exactly these registers across this one boundary.
+                preserved |= frozenset(probe_call_retentions[instr.addr])
             # This operation-local map is prepared by the authenticated solver.
             # Apply the conditional step only under the inductive CS identity.
             if near_call_effects is not None and operator.eq(state.get("cs"), architectural_live_in_state("cs")):

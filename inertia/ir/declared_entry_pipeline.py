@@ -399,11 +399,13 @@ def _prepare_native_entry_8616(
         # instruction presence alone never admits a target or callee effect.
         # The declared-lane proof collects caller-scoped preservation records
         # for every distinct callee target before induction; each record runs
-        # its own entry-domain proof. The function budget is 120s, so the
-        # invariant gets a proportionate share instead of the 25s legacy
-        # default that predated per-callee record collection.
+        # its own entry-domain proof. The function budget is 120s and the
+        # downstream structuring/validation stages need most of it, so the
+        # invariant gets a bounded share — enough for the per-target record
+        # collection (probe callsites are classified by their byte-proven
+        # template and never enter the nested-proof loop).
         selector_scope = prove_declared_selector_invariant_8616(
-            project, source, link, deadline_seconds=60.0)
+            project, source, link, deadline_seconds=35.0)
         records = (collect_declared_selector_call_preservations_8616(project, selector_scope)
                    if selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else ())
     scope = prove_fresh_real16_declared_function_entry_domain_8616(

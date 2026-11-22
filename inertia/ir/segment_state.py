@@ -12,6 +12,7 @@ from __future__ import annotations
 import typing
 import cython
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, cast
 import dataclasses
@@ -216,13 +217,15 @@ def build_x86_16_segment_state_artifact(
         ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
     ) = None,
     declared_call_effects: object = (),
+    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateArtifact:
     """Build forward segment-register state from typed IR and SSA predecessors.
 
     Closed evidence accounting counts one raw fact per explicit segment write
-    and one raw fact per CALL boundary. A write is classified when its exit
-    state is proven. A CALL is classified only by one complete, bound leaf
-    preservation proof; unsupported and ambiguous calls remain counted
+    and one raw CALL boundary. A write is classified when its exit
+    state is proven. A CALL is classified by one complete, bound leaf
+    preservation proof, an admitted declared effect, or a byte-proven
+    stack-probe retention; unsupported and ambiguous calls remain counted
     refusals. GP proxy identities never survive on that segment evidence.
     An optional entry context remains callsite-local and contributes one
     retained proof fact; it must never become a universal callee summary.
@@ -238,7 +241,13 @@ def build_x86_16_segment_state_artifact(
     declarations bound to this identical artifact's function address; each
     consumed declaration contributes one classified CALL-boundary fact and
     one retained immutable consumption receipt, never a universal callee
-    summary.
+    summary. ``probe_call_retentions`` carries per-instruction-address
+    segment sets already certified by the byte-proven stack-probe template
+    owner (the stack-probe helper writes no segment register on its only
+    returning path); each retained callsite contributes one classified
+    CALL-boundary fact and retains its enumerated registers across that one
+    CALL boundary, granting nothing else — the caller-visible stack effect
+    stays owned by the call-stack position proof.
     """
     admission: object
     block: object
@@ -260,6 +269,7 @@ def build_x86_16_segment_state_artifact(
                     )
     solution = solve_segment_state_8616(
         artifact, function_ssa, restore_sources, call_preservations, entry_context=entry_context, invocation_scope=invocation_scope, near_call_scope=near_call_scope, scoped_view=scoped_view, declared_call_effects=declared_call_effects,
+        probe_call_retentions=probe_call_retentions,
     )
     call_boundary_count = sum(
         1
@@ -289,14 +299,26 @@ def build_x86_16_segment_state_artifact(
         ][instruction.dst.name].origin
         is SegmentOrigin.PROVEN
     )
-    classified_call_count = sum(
-        call_preservation_at_instruction_8616(artifact, block, instruction, call_preservations, invocation_scope) is not None
-        or declared_call_effect_at_instruction_8616(artifact, block, instruction, declared_call_effects) is not None
-        or (near_call_scope is not None
-            and isinstance(instruction.addr, int)
-            and operator.eq(solution.instruction_entry_states.get(instruction.addr, {}).get("cs"), architectural_live_in_state("cs")))
-        for block in iter(artifact.blocks) for instruction in iter(block.instrs) if instruction.op == "CALL"
+    probe_retained_addrs = (
+        frozenset(probe_call_retentions) if probe_call_retentions is not None else frozenset()
     )
+    classified_call_count = 0
+    for block in iter(artifact.blocks):
+        for instruction in iter(block.instrs):
+            if instruction.op != "CALL":
+                continue
+            if (call_preservation_at_instruction_8616(
+                    artifact, block, instruction, call_preservations, invocation_scope) is not None
+                    or declared_call_effect_at_instruction_8616(
+                        artifact, block, instruction, declared_call_effects) is not None
+                    or (isinstance(instruction.addr, int)
+                        and instruction.addr in probe_retained_addrs)
+                    or (near_call_scope is not None
+                        and isinstance(instruction.addr, int)
+                        and operator.eq(
+                            solution.instruction_entry_states.get(instruction.addr, {}).get("cs"),
+                            architectural_live_in_state("cs")))):
+                classified_call_count += 1
     return _assemble_segment_state_8616(
         artifact, solution, explicit_write_count, call_boundary_count,
         classified_write_count, classified_call_count, declared_consumptions,
