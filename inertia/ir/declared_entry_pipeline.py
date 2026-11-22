@@ -9,6 +9,7 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
+import os
 import typing
 import cython
 
@@ -271,11 +272,15 @@ def prepare_declared_entry_pipeline_8616(
     if retained is not None:
         if retained.source is not source or retained.admission is not admission:
             raise PipelineHardError("consumed function entry declaration changed", layer="ir", function_addr=function_addr)
+        retain_declared_entry_intake_8616(project, function_addr, retained)
         return retained
     if admission is None or source is None:
         return _prepare_pending_native_entry_8616(project, source, function_addr)
     with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
-        return _prepare_native_entry_8616(project, source, admission)
+        prepared = _prepare_native_entry_8616(project, source, admission)
+    if prepared is not None and os.environ.get("INERTIA_DISABLE_INTAKE_RETENTION") != "1":
+        retain_declared_entry_intake_8616(project, function_addr, prepared)
+    return prepared
 
 
 def _prepare_pending_native_entry_8616(
@@ -535,6 +540,26 @@ def retain_declared_entry_pipeline_8616(codegen: object, entry: DeclaredEntryInp
     retaining the pointer neither installs IR nor authenticates native bytes.
     """
     cast(_CodegenEntryBoundary8616, codegen)._inertia_declared_entry_pipeline_8616 = entry
+
+
+def retain_declared_entry_intake_8616(project: object, function_addr: cython.longlong,
+                                      entry: DeclaredEntryInput8616) -> None:
+    """Retain the prepared declared intake on the project for stage readiness.
+
+    The registry stays untouched (publication is a separate, forbidden route
+    for this lane); this process-local typed slot lets the IR-stage readiness
+    owner recognize the retained proven pipeline as the function's IR
+    authority — the same byte-bound raw artifact the scoped view retains.
+    Only :class:`DeclaredEntryPipeline8616` inputs (scope proved, exact
+    authenticated bundle) are retained; unproved entries grant nothing.
+    """
+    if type(entry) is not DeclaredEntryPipeline8616:
+        return
+    intake = getattr(project, "_inertia_declared_entry_intake_8616", None)
+    if type(intake) is not dict:
+        intake = {}
+        setattr(project, "_inertia_declared_entry_intake_8616", intake)
+    intake[function_addr] = entry
 
 
 @cython.ccall

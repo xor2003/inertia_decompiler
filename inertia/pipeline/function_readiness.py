@@ -643,22 +643,60 @@ def _prior_evidence_block_8616(
 
 
 def _unrecorded_stage_readiness_8616(
+    project: object,
     function_addr: cython.longlong,
     stage: FunctionLifecycleStage8616,
     current: object,
     bodies: object,
 ) -> FunctionStageReadiness8616:
-    """Recognize the actual IR registries without inventing later producers."""
-    if (
-        stage is FunctionLifecycleStage8616.IR
-        and current is not None
-        and any(artifact is not None for artifact in iter(bodies))
-    ):
+    """Recognize actual IR authorities without inventing later producers.
+
+    Two honest IR authorities exist for an unrecorded stage: the published
+    registry artifacts, and the declared-entry lane's retained proven
+    pipeline — the byte-bound raw bundle of a scope-proved declared entry,
+    retained on the project without publication (the registry stays
+    untouched for that lane by pinned contract). An unproved declared entry
+    retains nothing and grants nothing here.
+    """
+    if stage is not FunctionLifecycleStage8616.IR:
+        return FunctionStageReadiness8616(
+            function_addr, stage, FunctionStageVerdict8616.UNTRACKED,
+        )
+    if current is not None and any(artifact is not None for artifact in iter(bodies)):
+        return FunctionStageReadiness8616(
+            function_addr, stage, FunctionStageVerdict8616.CURRENT,
+        )
+    if _declared_intake_ir_authority_8616(project, function_addr):
         return FunctionStageReadiness8616(
             function_addr, stage, FunctionStageVerdict8616.CURRENT,
         )
     return FunctionStageReadiness8616(
         function_addr, stage, FunctionStageVerdict8616.UNTRACKED,
+    )
+
+
+def _declared_intake_ir_authority_8616(project: object, function_addr: cython.longlong) -> bool:
+    """Whether a retained proven declared pipeline owns this function's IR.
+
+    The retained intake is process-local typed state set by the declared
+    entry pipeline owner at preparation time; only the proven variant is
+    retained, and its bundle must bind the exact function address through
+    the authenticated raw artifact. This is recognition of retained
+    authority, never a publication or a minted scope.
+    """
+    intake = getattr(project, "_inertia_declared_entry_intake_8616", None)
+    if type(intake) is not dict:
+        return False
+    entry = intake.get(function_addr)
+    if entry is None:
+        return False
+    from inertia.ir.declared_entry_pipeline import DeclaredEntryPipeline8616
+
+    bundle = getattr(entry, "bundle", None)
+    artifact = getattr(bundle, "artifact", None)
+    return (
+        type(entry) is DeclaredEntryPipeline8616
+        and getattr(artifact, "function_addr", None) == function_addr
     )
 
 
@@ -737,7 +775,7 @@ def _evaluate_function_stage_readiness_8616(
             )
     own = evidence_map.get(stage)
     if own is None:
-        return _unrecorded_stage_readiness_8616(function_addr, stage, current, bodies)
+        return _unrecorded_stage_readiness_8616(project, function_addr, stage, current, bodies)
     return FunctionStageReadiness8616(
         function_addr,
         stage,

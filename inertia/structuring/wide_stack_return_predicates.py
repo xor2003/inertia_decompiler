@@ -23,6 +23,7 @@ from typing import Any, Protocol, cast
 
 from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
+    CConstant,
     CExpression,
     CIfElse,
     CReturn,
@@ -152,6 +153,21 @@ def _refused_8616(
 
 
 @cython.ccall
+def _boolean_shaped_predicate_operand_8616(operand: object) -> cython.bint:
+    """Whether an expression is already boolean-shaped for logical negation.
+
+    Only comparisons and logical operators are boolean-shaped; any other
+    operand is a value whose negation would be a zero-test rather than a
+    logical complement.
+    """
+    if isinstance(operand, CUnaryOp):
+        return operand.op == "Not"
+    if isinstance(operand, CBinaryOp):
+        return str(operand.op).startswith("Cmp") or str(operand.op).startswith("Logical")
+    return False
+
+
+@cython.ccall
 def _materialize_predicate_8616(
     expression: WidePredicateExpr8616,
     materialize_condition: WideConditionMaterializer8616,
@@ -169,7 +185,17 @@ def _materialize_predicate_8616(
             materialize_condition,
             codegen,
         )
-        return CUnaryOp("Not", operand, codegen=codegen) if operand is not None else None
+        if operand is None:
+            return None
+        if _boolean_shaped_predicate_operand_8616(operand):
+            return CUnaryOp("Not", operand, codegen=codegen)
+        # A value-typed operand under logical negation is a zero-test. The
+        # explicit comparison keeps the rendered condition honest (and gcc's
+        # -Werror=int-in-bool-context clean) instead of `!value`.
+        return CBinaryOp(
+            "CmpEQ", operand, CConstant(0, operand.type, codegen=codegen),
+            codegen=codegen,
+        )
     lhs = _materialize_predicate_8616(expression.lhs, materialize_condition, codegen)
     rhs = _materialize_predicate_8616(expression.rhs, materialize_condition, codegen)
     if lhs is None or rhs is None:

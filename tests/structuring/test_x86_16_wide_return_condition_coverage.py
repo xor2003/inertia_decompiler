@@ -67,3 +67,37 @@ def test_wide_predicate_refuses_incomplete_identity_before_replacing_body(corrup
     assert result.stats.materialized_count == 0
     assert result.stats.failure_count == 1
     assert codegen.cfunc.statements is root
+
+
+def test_wide_predicate_not_of_value_renders_explicit_zero_comparison():
+    """Logical negation of a value operand must not render as `!value`.
+
+    A value-typed operand (e.g. a shift) under logical negation is a
+    zero-test; the materialized predicate keeps the explicit comparison so
+    the rendered C stays honest (and gcc's -Werror=int-in-bool-context
+    clean) instead of `!(value)`.
+    """
+    from angr.sim_type import SimTypeShort
+    from inertia.structuring.wide_stack_predicate_graphs import (
+        WidePredicateLeaf8616,
+        WidePredicateNot8616,
+    )
+    from inertia.structuring.wide_stack_return_predicates import _materialize_predicate_8616
+
+    codegen = _Codegen()
+    value_type = SimTypeShort(False)
+    operand = CBinaryOp(
+        "Shl",
+        CConstant(5, value_type, codegen=codegen),
+        CConstant(3, value_type, codegen=codegen),
+        codegen=codegen,
+    )
+    materialized = _materialize_predicate_8616(
+        WidePredicateNot8616(WidePredicateLeaf8616(None)),
+        lambda _condition: operand,
+        codegen,
+    )
+    assert isinstance(materialized, CBinaryOp)
+    assert materialized.op == "CmpEQ"
+    assert materialized.lhs is operand
+    assert isinstance(materialized.rhs, CConstant) and materialized.rhs.value == 0
