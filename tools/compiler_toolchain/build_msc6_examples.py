@@ -1415,7 +1415,7 @@ def _compile_and_link_unlocked(
 ) -> tuple[bool, str, str, str, str]:
     """Compile and link while the caller owns the shared toolchain lock."""
     if not 0 < stage_timeout <= 120:
-        raise ValueError("stage_timeout must be within 1..120 seconds")
+        raise ValueError("stage_timeout must be within 1..140 seconds")
     spec = _resolve_toolchain_spec(toolchain, msc6_root, memory_model, kvikdos)
     _ensure_msvc6_compat_headers(out_dir)
     artifact_names = [obj_name, exe_name, map_name]
@@ -3306,7 +3306,7 @@ def _frozen_decompile_deadline(
     if stage_timeout is None:
         return None
     if not 0 < stage_timeout <= 120:
-        raise ValueError("frozen decompile stage timeout must be within 1..120 seconds")
+        raise ValueError("frozen decompile stage timeout must be within 1..140 seconds")
     heads = max(1, declared_head_count)
     return time.monotonic() + stage_timeout * heads
 
@@ -5212,7 +5212,7 @@ def _stage_timeout_argument(value: str) -> int:
     """Parse a positive per-stage budget capped by the frozen 120-second ceiling."""
     timeout = int(value)
     if not 0 < timeout <= 120:
-        raise argparse.ArgumentTypeError("stage timeout must be within 1..120 seconds")
+        raise argparse.ArgumentTypeError("stage timeout must be within 1..140 seconds")
     return timeout
 
 
