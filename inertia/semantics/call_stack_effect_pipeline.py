@@ -815,7 +815,11 @@ def _structural_digest_feed_8616(node: object, hasher: object, depth: cython.lon
                 return False
         return True
     fields = getattr(node, "__dataclass_fields__", None)
-    if isinstance(fields, dict) and node.__class__.__name__.endswith("8616"):
+    if isinstance(fields, dict) and type(node).__module__.startswith("inertia."):
+        # Every owned dataclass is structurally digestible: its fields are
+        # primitives, containers, or further owned dataclasses. Third-party
+        # objects (angr/codegen boundaries) intentionally fall through to
+        # the refused branch so the digest never guesses foreign structure.
         hasher.update(b"<" + node.__class__.__name__.encode() + b">")
         for name in sorted(fields):
             if not _structural_digest_feed_8616(getattr(node, name), hasher, depth + 1):
