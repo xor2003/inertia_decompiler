@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from dataclasses import fields
 from types import SimpleNamespace
 
 from inertia.cli.codeview_nb00 import CodeViewNB00Info
-from inertia.cli.codeview_nb02_nb04 import CodeViewNB0204Info
+from inertia.cli.codeview_nb02_nb04 import CodeViewNB0204Info, CodeViewSegment
 from inertia.cli.turbo_debug_tdinfo import TDInfoEXEInfo, TDInfoHeader
 from tools.compiler_toolchain.dump_debug_info import _nb00, _nb0204, _tdinfo
 
@@ -42,6 +43,7 @@ def _empty_nb0204_info() -> SimpleNamespace:
         type_record_names=(),
         type_members=(),
         debug_identifiers=(),
+        segments=(),
     )
 
 
@@ -124,6 +126,24 @@ def test_dump_debug_info_nb0204_schema_matches_parser_result_fields():
 
     assert payload is not None
     assert set(payload) == {field.name for field in fields(CodeViewNB0204Info)}
+
+
+def test_dump_debug_info_nb0204_preserves_segment_locations_in_json():
+    info = CodeViewNB0204Info(
+        version="NB09",
+        debug_base=0x200,
+        segments=(
+            CodeViewSegment(index=1, frame=0x1234, offset=0x56, size=0x10000),
+            CodeViewSegment(index=2, frame=0, offset=0, size=0),
+        ),
+    )
+
+    payload = json.loads(json.dumps(_nb0204(info)))
+
+    assert payload["segments"] == [
+        {"index": 1, "frame": 0x1234, "offset": 0x56, "size": 0x10000},
+        {"index": 2, "frame": 0, "offset": 0, "size": 0},
+    ]
 
 
 def test_dump_debug_info_tdinfo_schema_matches_parser_result_fields():

@@ -60,6 +60,7 @@ class CallStackInputStats8616:
     failure_count: cython.longlong
     changed_count: cython.longlong = 0
     refusal_count: cython.longlong = 0
+    probe_consumed_count: cython.longlong = 0
 
 
 

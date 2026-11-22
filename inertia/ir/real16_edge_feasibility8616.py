@@ -417,7 +417,7 @@ def _kb_width_mask_8616(size: object) -> int | None:
 
 
 @cython.ccall
-def _kb_lowest_unknown_8616(mask: cython.longlong, width_mask: cython.longlong) -> cython.longlong:
+def _kb_lowest_unknown_8616(mask: object, width_mask: object) -> cython.longlong:
     """Return the count of contiguous known low bits inside ``width_mask``."""
     unknown = (~mask) & width_mask
     if unknown == 0:
@@ -426,7 +426,7 @@ def _kb_lowest_unknown_8616(mask: cython.longlong, width_mask: cython.longlong) 
 
 
 @cython.ccall
-def _kb_add_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_add_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Add two known-bits values: result bits stay known below the lowest
     unknown operand bit because carries only ripple upward."""
     boundary = min(
@@ -438,7 +438,7 @@ def _kb_add_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616
 
 
 @cython.ccall
-def _kb_sub_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_sub_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Subtract with the same upward-ripple known-bit bound as addition."""
     boundary = min(
         _kb_lowest_unknown_8616(a[0], width_mask),
@@ -449,7 +449,7 @@ def _kb_sub_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616
 
 
 @cython.ccall
-def _kb_and_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_and_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Bitwise AND: a bit is known when either side is known-zero or both
     sides are known."""
     mask = (((~a[1]) & a[0]) | ((~b[1]) & b[0]) | (a[0] & b[0])) & width_mask
@@ -457,7 +457,7 @@ def _kb_and_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616
 
 
 @cython.ccall
-def _kb_or_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_or_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Bitwise OR: a bit is known when either side is known-one or both
     sides are known."""
     mask = ((a[1] & a[0]) | (b[1] & b[0]) | (a[0] & b[0])) & width_mask
@@ -465,21 +465,21 @@ def _kb_or_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
 
 
 @cython.ccall
-def _kb_xor_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_xor_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Bitwise XOR: a bit is known only when both sides are known."""
     mask = (a[0] & b[0]) & width_mask
     return (mask, (a[1] ^ b[1]) & mask)
 
 
 @cython.ccall
-def _kb_not_8616(a: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_not_8616(a: _Kb8616, width_mask: object) -> _Kb8616:
     """Bitwise NOT preserves exactly the known bits."""
     return (a[0] & width_mask, (~a[1]) & a[0] & width_mask)
 
 
 @cython.ccall
 def _kb_shift_8616(
-    a: _Kb8616, b: _Kb8616, width_mask: cython.longlong, left: cython.bint, count_bits: object
+    a: _Kb8616, b: _Kb8616, width_mask: object, left: cython.bint, count_bits: object
 ) -> _Kb8616:
     """Shift by a fully-known amount; unknown amounts stay unknown.
 
@@ -510,7 +510,7 @@ def _kb_shift_8616(
 
 
 @cython.ccall
-def _kb_cmp_eq_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_cmp_eq_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Equality: proven when both sides are known, disproven on any known
     bit disagreement."""
     if operator.eq(a[0], width_mask) and operator.eq(b[0], width_mask):
@@ -521,7 +521,7 @@ def _kb_cmp_eq_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8
 
 
 @cython.ccall
-def _kb_cmp_ne_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_cmp_ne_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Inequality mirrors equality with the result bit inverted."""
     equal = _kb_cmp_eq_8616(a, b, width_mask)
     return (equal[0], 1 - equal[1]) if equal[0] else equal
@@ -529,15 +529,15 @@ def _kb_cmp_ne_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8
 
 @cython.ccall
 def _kb_cmp_order_8616(
-    name: object, a: _Kb8616, b: _Kb8616, width_mask: cython.longlong, signed: cython.bint
+    name: object, a: _Kb8616, b: _Kb8616, width_mask: object, signed: cython.bint
 ) -> _Kb8616:
     """Ordered comparisons need both operands fully known."""
     result: object
     if operator.ne(a[0], width_mask) or operator.ne(b[0], width_mask):
         return (0, 0)
-    bits = width_mask.bit_length()
-    left: cython.longlong = a[1]
-    right: cython.longlong = b[1]
+    bits: object = width_mask.bit_length()
+    left: object = a[1]
+    right: object = b[1]
     if signed:
         sign = 1 << (bits - 1)
         left -= (left & sign) << 1
@@ -552,7 +552,7 @@ def _kb_cmp_order_8616(
 
 
 @cython.ccall
-def _kb_mul_8616(a: _Kb8616, b: _Kb8616, width_mask: cython.longlong) -> _Kb8616:
+def _kb_mul_8616(a: _Kb8616, b: _Kb8616, width_mask: object) -> _Kb8616:
     """Product bit i depends only on operand bits 0..i — the same upward
     dependency bound as addition, applied to the product value."""
     boundary = min(

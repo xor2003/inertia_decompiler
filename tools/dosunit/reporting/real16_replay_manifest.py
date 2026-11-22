@@ -27,7 +27,9 @@ from tools.dosunit.runtime.real16_replay_model import (
     CallerFrame,
     FrameKind,
     LinearRange,
+    Real16MemoryPatch,
     Real16Vector,
+    ReplaySide,
     SegOffset,
 )
 
@@ -40,6 +42,10 @@ class Real16ManifestVector:
 
     ``observables`` is the declared narrowing set for comparison, or ``None``
     when the vector does not declare one and the default contract applies.
+    ``oracle_frame``/``candidate_frame`` override ``vector.frame`` for one
+    side only: two binaries can export the same routine under different
+    calling conventions (a near oracle routine rebuilt as a far function),
+    and a single shared frame cannot express both stack layouts.
     """
 
     vector_id: str
@@ -47,6 +53,8 @@ class Real16ManifestVector:
     candidate_entry: SegOffset
     vector: Real16Vector
     observables: tuple[str, ...] | None
+    oracle_frame: CallerFrame | None = None
+    candidate_frame: CallerFrame | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,11 +149,11 @@ def _name_map(raw: object, field: str, allowed: set[str]) -> tuple[tuple[str, in
     )
 
 
-def _memory_patches(raw: object, field: str) -> tuple[tuple[SegOffset, bytes], ...]:
-    """Read explicit concrete segmented patch bytes; empty payloads refuse."""
+def _memory_patches(raw: object, field: str) -> tuple[Real16MemoryPatch, ...]:
+    """Read concrete segmented patches; optional ``side`` scopes to one run."""
     if not isinstance(raw, list):
         raise DosUnitError(f"{field}: expected a list of memory patches")
-    patches: list[tuple[SegOffset, bytes]] = []
+    patches: list[Real16MemoryPatch] = []
     for index, item in enumerate(raw):
         item_field = f"{field}[{index}]"
         if not isinstance(item, dict):
@@ -158,8 +166,22 @@ def _memory_patches(raw: object, field: str) -> tuple[tuple[SegOffset, bytes], .
         except ValueError as error:
             raise DosUnitError(f"{item_field}.bytes: invalid hexadecimal bytes") from error
         if not data:
-            raise DosUnitError(f"{item_field}.bytes: patch bytes cannot be empty")
-        patches.append((_seg_offset(item, item_field), data))
+            raise DosUnitError(f"{item_field}: patch bytes cannot be empty")
+        side_raw = item.get("side")
+        if side_raw is None:
+            side = None
+        elif side_raw in set(ReplaySide):
+            side = ReplaySide(side_raw)
+        else:
+            raise DosUnitError(
+                f"{item_field}.side: expected one of {[s.value for s in ReplaySide]}"
+            )
+        try:
+            patches.append(
+                Real16MemoryPatch(_seg_offset(item, item_field), data, side)
+            )
+        except ValueError as error:
+            raise DosUnitError(f"{item_field}: {error}") from error
     return tuple(patches)
 
 
@@ -201,10 +223,17 @@ def _observables(raw: object, field: str) -> tuple[str, ...]:
 
 def _vector(
     item: dict[str, object], field: str,
-) -> tuple[SegOffset, SegOffset, Real16Vector, tuple[str, ...] | None]:
+) -> tuple[SegOffset, SegOffset, Real16Vector, tuple[str, ...] | None,
+           CallerFrame | None, CallerFrame | None]:
     """Convert one checked JSON vector to the owned execution contract."""
     oracle_entry = _seg_offset(item.get("oracle_entry"), f"{field}.oracle_entry")
     candidate_entry = _seg_offset(item.get("candidate_entry"), f"{field}.candidate_entry")
+    oracle_frame = None
+    if item.get("oracle_frame") is not None:
+        oracle_frame = _frame(item["oracle_frame"], f"{field}.oracle_frame")
+    candidate_frame = None
+    if item.get("candidate_frame") is not None:
+        candidate_frame = _frame(item["candidate_frame"], f"{field}.candidate_frame")
     try:
         vector = Real16Vector(
             registers=_name_map(
@@ -233,7 +262,8 @@ def _vector(
         if raw_observables is None
         else _observables(raw_observables, f"{field}.observables")
     )
-    return oracle_entry, candidate_entry, vector, observables
+    return (oracle_entry, candidate_entry, vector, observables,
+            oracle_frame, candidate_frame)
 
 
 def _checked_vector_items(document: dict[str, object]) -> list[tuple[str, dict[str, object], str]]:

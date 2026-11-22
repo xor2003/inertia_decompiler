@@ -448,6 +448,17 @@ def _prepare_native_entry_8616(
                     for refusals in iter((artifact.refusals, ) + tuple((block.refusals for block in iter(artifact.blocks))))
                     for refusal in iter(refusals)
                 ),
+                # The selector invariant's own typed obligations are the root
+                # cause whenever records stayed empty; carry them in the raise
+                # so a refused invariant never surfaces as an unexplained
+                # empty scoped CFG.
+                "selector_obligations": (
+                    () if selector_scope is None else tuple(
+                        {"kind": obligation.kind.value, "instruction_addr": obligation.instruction_addr,
+                         "detail": obligation.detail}
+                        for obligation in iter(selector_scope.obligations)
+                    )
+                ),
             },
         )
     return DeclaredEntryPipeline8616(source, admission, bundle, scope, view, selector_scope)

@@ -88,7 +88,9 @@ def prepare_conditional_case_request(
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.INPUT_REFUSED, detail=str(error))
     if not declaration.function_entries:
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.NO_FUNCTION_ENTRY)
-    if len(declaration.function_entries) != 1:
+    if len(declaration.function_entries) != 1 and not all(
+        entry.spec.version == 1 for entry in declaration.function_entries
+    ):
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.MULTIPLE_ROOTS)
     try:
         compiler_context.resolve()
@@ -104,15 +106,26 @@ def prepare_conditional_case_request(
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.INPUT_REFUSED, detail=str(error))
     if discovery is None or discovery.status is not DeclaredDiscoveryStatus8616.CLOSED:
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.CLOSURE_REFUSED)
-    spec = declaration.function_entries[0].spec
-    entry_address = (spec.entry_segment << 4) + spec.entry_offset
-    if discovery.roots != (entry_address,) or entry_address not in discovery.heads:
+    specs = tuple(declaration.function_entries)
+    declared_addresses = tuple(sorted((s.spec.entry_segment << 4) + s.spec.entry_offset for s in specs))
+    if discovery.roots != declared_addresses or any(
+        address not in discovery.heads for address in declared_addresses
+    ):
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.CLOSURE_REFUSED)
     selected = tuple(BinaryFunctionTarget(f'sub_{head:x}', head) for head in discovery.heads)
+    first_spec = specs[0].spec
+    entry_address = (first_spec.entry_segment << 4) + first_spec.entry_offset
     entry = next(target for target in selected if target.address == entry_address)
+    declarations = tuple(
+        (
+            (item.spec.entry_segment << 4) + item.spec.entry_offset,
+            json.dumps(item.spec.to_dict(), sort_keys=True, separators=(',', ':')),
+        )
+        for item in specs
+    )
     contract = FrozenCaseCompositionInput(
         selected, entry, hashlib.sha256(source).hexdigest(),
-        ((entry_address, json.dumps(spec.to_dict(), sort_keys=True, separators=(',', ':'))),),
+        declarations,
         observations, compiler_context, boot.image.load_segment << 4,
     )
     prepared = PreparedConditionalCaseRequest(project, contract, binary_path.resolve(),

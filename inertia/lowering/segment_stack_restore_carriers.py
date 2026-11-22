@@ -170,6 +170,9 @@ def _pair_refusals_8616(
         refused.update(overlapping)
 
 
+_NO_ROLES_8616: set = set()
+
+
 def prune_proven_segment_stack_restore_carriers_8616(project, codegen: object) -> cython.bint:
     """Remove exact structured carriers for alias-proven segment restores."""
     prior_pairs: object
@@ -222,7 +225,11 @@ def prune_proven_segment_stack_restore_carriers_8616(project, codegen: object) -
         kept: list[object] = []
         for statement in statements:
             instruction_addr = _statement_instruction_addr_8616(statement)
-            roles = address_roles.get(instruction_addr, ()) if instruction_addr is not None else ()
+            roles = (
+                address_roles.get(instruction_addr, _NO_ROLES_8616)
+                if instruction_addr is not None
+                else _NO_ROLES_8616
+            )
             if isinstance(statement, structured_c.CAssignment) and roles:
                 constant_restores = tuple(
                     (key, pending_pairs[key])

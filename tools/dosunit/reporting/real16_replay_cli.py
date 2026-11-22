@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -97,6 +98,7 @@ def cmd_replay_real16(args: argparse.Namespace) -> int:
             DEFAULT_OBSERVABLES,
             Real16Agreement,
             Real16ReplayPolicy,
+            ReplaySide,
         )
     except ImportError as error:
         raise DosUnitError(f"real16 execution backend unavailable: {error}") from error
@@ -119,14 +121,22 @@ def cmd_replay_real16(args: argparse.Namespace) -> int:
     rows: list[Real16ReplayRow] = []
     agreements: list[Real16Agreement] = []
     for selected in manifest.vectors:
+        oracle_vector = (
+            selected.vector if selected.oracle_frame is None
+            else replace(selected.vector, frame=selected.oracle_frame))
+        candidate_vector = (
+            selected.vector if selected.candidate_frame is None
+            else replace(selected.vector, frame=selected.candidate_frame))
         try:
             left = replay(
-                images[0], selected.oracle_entry, selected.vector,
+                images[0], selected.oracle_entry, oracle_vector,
                 policy=policy, instruction_limit=args.instruction_limit,
+                side=ReplaySide.ORACLE,
             )
             right = replay(
-                images[1], selected.candidate_entry, selected.vector,
+                images[1], selected.candidate_entry, candidate_vector,
                 policy=policy, instruction_limit=args.instruction_limit,
+                side=ReplaySide.CANDIDATE,
             )
             comparison = compare_executions(
                 left, right,
@@ -143,6 +153,8 @@ def cmd_replay_real16(args: argparse.Namespace) -> int:
             selected.vector_id, comparison, left, right,
             selected.vector, selected.oracle_entry, selected.candidate_entry,
             declared_observables=selected.observables is not None,
+            oracle_frame=selected.oracle_frame,
+            candidate_frame=selected.candidate_frame,
         ))
     if any(
         hashlib.sha256(_read_bytes(path, "binary")).hexdigest() != digest

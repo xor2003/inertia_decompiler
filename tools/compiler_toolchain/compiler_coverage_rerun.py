@@ -40,7 +40,7 @@ def failed_cases(path: Path, manifest: CoverageManifest, digest: str) -> tuple[C
         if candidate.identifier in seen:
             raise ValueError("Rerun report: duplicate case")
         seen.add(candidate.identifier)
-        if outcome is not CoverageOutcome.PASSED:
+        if outcome is not CoverageOutcome.PASSED or row.get("full_program_accepted") is not True:
             failed.append(candidate)
     if not failed:
         raise ValueError("Rerun report: no failed cases")

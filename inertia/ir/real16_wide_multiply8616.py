@@ -29,10 +29,13 @@ def wide_multiply_shape_8616(op: object) -> object:
 
 @cython.ccall
 def wide_multiply_value_8616(
-    op: object, left: cython.longlong, right: cython.longlong,
+    op: object, left: object, right: object,
     operands: object, result_size: int | None,
 ) -> int | None:
     """Multiply two exact typed lanes into their double-width bitvector.
+
+    Operands stay ``object`` so full-width unsigned 64-bit lanes reach the
+    arithmetic without a C longlong coercion.
 
     Both operand declarations must match the operation's source width and the
     result declaration must match twice that width. Signed inputs are decoded

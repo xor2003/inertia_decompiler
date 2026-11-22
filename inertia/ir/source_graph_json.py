@@ -11,11 +11,12 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import cython
 
 import json
 from collections.abc import Callable
 from typing import cast
+
+import cython
 
 
 @cython.ccall
@@ -55,3 +56,34 @@ def canonical_json_dumps_8616(payload: object) -> object:
             if raw.isascii() and b"\x7f" not in raw:
                 return raw.decode("ascii")
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+_encode_json_presorted = None
+if _load_encoder_8616() is not None:
+    from msgspec.json import Encoder as _PresortedEncoder
+
+    _encode_json_presorted = cast(
+        Callable[[object], bytes], _PresortedEncoder().encode
+    )
+
+
+@cython.ccall
+def canonical_json_dumps_presorted_8616(payload: object) -> object:
+    """Emit identical bytes when every contained dict is already sorted.
+
+    ``canonical_json_dumps_8616`` re-sorts every record in C on each call;
+    owned payload builders now insert fields in sorted order, so the plain
+    accelerator produces the same canonical bytes without re-sorting. The
+    UTF-8/DEL escape fallback is preserved for byte and exception parity;
+    callers without a sorted-insertion guarantee must keep the sorted
+    variant.
+    """
+    if _encode_json_presorted is not None:
+        try:
+            raw = _encode_json_presorted(payload)
+        except (TypeError, UnicodeEncodeError, RecursionError):
+            pass
+        else:
+            if raw.isascii() and b"\x7f" not in raw:
+                return raw.decode("ascii")
+    return json.dumps(payload, separators=(",", ":"))

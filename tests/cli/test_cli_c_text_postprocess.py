@@ -1833,3 +1833,47 @@ int select_and_apply(int which, int value)
 
     assert "int apply_twice();" in rewritten
     assert "return apply_twice(fn, value);" in rewritten
+
+
+def test_normalize_pointer_param_numeric_view_text_routes_ptr_u32():
+    """Numeric uses of pointer parameters route through the PTR_U32 macro.
+
+    A near-pointer parameter keeps machine numeric views (word casts, shift
+    operands) in the body; portable hosts reject those under
+    ``-Werror=pointer-to-int-cast``. The render-boundary pass wraps exactly
+    the scalar-cast and shift-left contexts with the runtime header's own
+    pointer-view macro, leaves pointer-context uses (deref, indexing,
+    declaration) untouched, and is idempotent.
+    """
+    from inertia.cli.cli_c_text_postprocess import _normalize_pointer_param_numeric_view_text
+
+    c_text = """void sub_1f60(unsigned char *arg_4, unsigned short arg_6, short arg_8)
+{
+    *arg_4 = (unsigned char)arg_6;
+    inertia_si = (unsigned short)arg_4 | (uint16_t)((uint8_t)(arg_4 >> 8) << 8);
+    other = arg_4[local_2] + arg_8;
+    return;
+}
+"""
+    rewritten = _normalize_pointer_param_numeric_view_text(c_text)
+    assert "(unsigned short)PTR_U32(arg_4)" in rewritten
+    assert "(uint8_t)(PTR_U32(arg_4) >> 8)" in rewritten
+    # Pointer contexts stay untouched.
+    assert "*arg_4 = (unsigned char)arg_6;" in rewritten
+    assert "arg_4[local_2]" in rewritten
+    # Non-pointer parameters are never rewritten.
+    assert "(unsigned char)arg_6" in rewritten
+    # Idempotent.
+    assert _normalize_pointer_param_numeric_view_text(rewritten) == rewritten
+
+
+def test_normalize_pointer_param_numeric_view_text_no_pointer_params_noop():
+    """Payloads without pointer parameters pass through unchanged."""
+    from inertia.cli.cli_c_text_postprocess import _normalize_pointer_param_numeric_view_text
+
+    c_text = """void sub(void)
+{
+    x = (unsigned short)y;
+}
+"""
+    assert _normalize_pointer_param_numeric_view_text(c_text) == c_text

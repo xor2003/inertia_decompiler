@@ -21,6 +21,7 @@ from tools.dosunit.runtime.real16_replay_model import (
     Real16Image,
     Real16ReplayPolicy,
     Real16Vector,
+    ReplaySide,
     SegOffset,
 )
 from tools.dosunit.runtime.unicorn_engine import make_guest
@@ -115,12 +116,12 @@ def _checked_regions(
     image: Real16Image, entry: SegOffset, vector: Real16Vector, policy: Real16ReplayPolicy,
 ) -> None:
     """Validate declared byte regions against code ranges and the A20 policy."""
-    if sum(len(data) for _, data in vector.memory) > policy.max_patch_bytes:
+    if sum(len(patch.data) for patch in vector.memory) > policy.max_patch_bytes:
         raise ValueError("memory patches exceed the declared patch budget")
     if sum(size for _, size in vector.observations) > policy.max_observation_bytes:
         raise ValueError("observations exceed the declared observation budget")
     for address, size in (
-        *((patch.segment * 16 + patch.offset, len(data)) for patch, data in vector.memory),
+        *((patch.at.linear(), len(patch.data)) for patch in vector.memory),
         *((obs.segment * 16 + obs.offset, size) for obs, size in vector.observations),
     ):
         if policy.a20 is A20Policy.DISABLED_REFUSE and address + size > ONE_MIB:
@@ -173,8 +174,8 @@ def _map_guest(
     if image.bss_size:
         base = image.chunks[0][0] + image.image_size
         declared.append(LinearRange(base, image.bss_size))
-    for patch, data in vector.memory:
-        declared.extend(_declared_segment_range(patch, len(data)))
+    for patch in vector.memory:
+        declared.extend(_declared_segment_range(patch.at, len(patch.data)))
     for obs, size in vector.observations:
         declared.extend(_declared_segment_range(obs, size))
     pages: set[int] = set()
@@ -191,7 +192,7 @@ def _map_guest(
 
 def _segment_pages(vector: Real16Vector, segments: dict[str, int], limit: int | None) -> set[int]:
     """Map addressable segment pages, leaving out-of-policy accesses explicit."""
-    bases = {patch.segment for patch, _ in vector.memory}
+    bases = {patch.at.segment for patch in vector.memory}
     bases.update(obs.segment for obs, _ in vector.observations)
     # Omitted segments are initialized to zero, so that segment's addressable
     # pages must exist just as if the manifest explicitly supplied zero.
@@ -207,16 +208,22 @@ def _segment_pages(vector: Real16Vector, segments: dict[str, int], limit: int | 
 
 def _initialize_guest(
     image: Real16Image, entry: SegOffset, vector: Real16Vector,
-    policy: Real16ReplayPolicy,
+    policy: Real16ReplayPolicy, side: ReplaySide | None = None,
 ) -> Uc:
-    """Create a fresh guest seeded with the relocated image and contract."""
+    """Create a fresh guest seeded with the relocated image and contract.
+
+    ``side`` names which differential run is being initialized: shared
+    patches plus that side's scoped patches are applied. ``None`` applies
+    every declared patch — the historical single-run behaviour.
+    """
     regs, segments, highs = _checked_vector(image, entry, vector, policy)
     guest = make_guest(unicorn.UC_ARCH_X86, unicorn.UC_MODE_16)
     _map_guest(guest, image, vector, policy)
     for address, data in image.chunks:
         guest.mem_write(address, data)
-    for patch, data in vector.memory:
-        _seg_write(guest, patch, data)
+    for patch in vector.memory:
+        if side is None or patch.side is None or patch.side == side:
+            _seg_write(guest, patch.at, patch.data)
     _seg_write(
         guest,
         SegOffset(segments.get("ss", 0), regs["sp"]),

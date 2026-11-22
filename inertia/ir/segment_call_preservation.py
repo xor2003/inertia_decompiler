@@ -25,28 +25,30 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 import time
+import typing
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, TypeGuard, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
     DecodedDirectCallsiteIndex8616,
 )
 
-from .core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace, SegmentOrigin
+from .core import IRFunctionArtifact, IRValue, MemSpace, SegmentOrigin
 from .ir_boundary_cfg import IRBoundaryCoverageResult8616
 from .segment_state_transfer import SEGMENT_REGISTERS
-import dataclasses
-import operator
-import builtins
+
 Real16CallInvocation8616 = typing.TypeVar("Real16CallInvocation8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 SegmentEffectClosureResult8616 = typing.TypeVar("SegmentEffectClosureResult8616")
@@ -56,7 +58,6 @@ if TYPE_CHECKING:
     from .real16_invocation_domain import (
         Real16CallInvocation8616,
         Real16InvocationDomain8616,
-        _OwnedPrefixCensus8616,
     )
     from .segment_effect_closure import SegmentEffectClosureResult8616
 
@@ -145,6 +146,12 @@ class SegmentCallDependencyTraversal8616:
     #: unsuccessful optional ordering attempt. No graph, state or verdict is
     #: retained; even changed geometry remains safe on the ordinary path.
     callee_default_order: object = field(default_factory=set)
+    #: Settled ``complete`` revalidations of frozen proof/projection results,
+    #: keyed by ``id()`` with the object retained beside the verdict so its
+    #: identifier cannot be recycled while the request lives. Only proven
+    #: ``True`` verdicts are recorded; an early refusal is always re-derived
+    #: so a later admission inside the same request can still settle it.
+    complete_revalidations: object = field(default_factory=dict)
 
 
     @property
@@ -160,6 +167,55 @@ class SegmentCallDependencyTraversal8616:
 _AMBIENT_DEPENDENCY_TRAVERSAL_8616: ContextVar[SegmentCallDependencyTraversal8616 | None] = ContextVar(
     "x86_16_segment_call_dependency_traversal_8616", default=None,
 )
+
+
+def _ambient_complete_revalidation_store_8616() -> object:
+    """Return the live request-local verdict map, or ``None`` outside a request.
+
+    An ambient dependency traversal is the innermost request authority and
+    wins when present. Otherwise the ambient native import session owns the
+    same request-local contract for call paths — such as native census and
+    scoped-output authentication — that run under ``native_import_request``
+    without opening a dependency traversal. Either way the map dies with the
+    request that produced it.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is not None:
+        return traversal.complete_revalidations
+    from .native_import_surface_cache import _ACTIVE
+    session = _ACTIVE.get()
+    return None if session is None else session.complete_revalidations
+
+
+@cython.ccall
+def ambient_complete_revalidation_8616(result: object) -> cython.bint:
+    """Return whether ``result`` already revalidated complete in this request.
+
+    A settled verdict means the frozen proof or projection result was fully
+    rederived under the ambient request; only proven ``True`` verdicts are
+    recorded, so a cached answer can never survive an admission that would
+    change it. Outside an ambient request this is always ``False`` and every
+    ``complete`` re-derives as before.
+    """
+    store = _ambient_complete_revalidation_store_8616()
+    if store is None:
+        return False
+    entry = store.get(id(result))
+    return bool(entry is not None and entry[0] is result and entry[1] is True)
+
+
+@cython.ccall
+def settle_complete_revalidation_8616(result: object) -> None:
+    """Record that a frozen result revalidated complete under the ambient request.
+
+    The retained object pins its own ``id()`` for the request lifetime, so no
+    recycled identifier can inherit the settled verdict. A refusal is never
+    recorded: the next ``complete`` re-derives and can still settle once the
+    missing evidence is admitted inside the same request.
+    """
+    store = _ambient_complete_revalidation_store_8616()
+    if store is not None:
+        store[id(result)] = (result, True)
 
 
 @cython.ccall

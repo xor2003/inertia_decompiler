@@ -69,6 +69,27 @@ class _InstanceFieldsRow:
     b: int
 
 
+@dataclasses.dataclass
+class _DynamicFieldsRow:
+    """Dataclass whose ``__getattribute__`` serves per-instance field metadata.
+
+    ``vars(instance)`` and the raw class dict show the @dataclass schema, but
+    ``getattr(instance, "__dataclass_fields__")`` — what ``fields()`` reads —
+    resolves through the override and can differ per instance.
+    """
+
+    a: int
+    b: int
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "__dataclass_fields__" and object.__getattribute__(self, "b") == 7:
+            fields_map = object.__getattribute__(type(self), "__dict__")[
+                "__dataclass_fields__"
+            ]
+            return {"a": fields_map["a"]}
+        return object.__getattribute__(self, name)
+
+
 class _AliasingMeta(type):
     """Metaclass whose hash and equality alias every class using it."""
 
@@ -140,6 +161,47 @@ def test_generation_atom_reads_dataclass_fields_per_instance() -> None:
     second_fields = before[2][1][2]
     assert ("b", 3) in second_fields
     assert before != after
+
+
+def test_generation_atom_reads_fields_through_dynamic_getattribute() -> None:
+    """__getattribute__ can serve per-instance schemas invisible to vars().
+
+    Regression: a class-level fields cache must not collapse two same-class
+    instances whose ``fields()`` results differ through dynamic lookup.
+    """
+    plain = _DynamicFieldsRow(11, 0)
+    dynamic = _DynamicFieldsRow(22, 7)
+
+    atom = build_validation_generation_atom_8616((plain, dynamic))
+    fresh = (
+        dataclasses.fields(plain),
+        dataclasses.fields(dynamic),
+    )
+
+    assert len(fresh[0]) == 2
+    assert len(fresh[1]) == 1
+    plain_fields = atom[2][0][2]
+    dynamic_fields = atom[2][1][2]
+    assert ("a", 11) in plain_fields and ("b", 0) in plain_fields
+    assert ("a", 22) in dynamic_fields
+    assert all(name != "b" for name, _ in dynamic_fields)
+
+
+def test_generation_atom_schema_replacement_seen_within_one_builder() -> None:
+    """A replaced class schema dict between two atoms must be re-read."""
+    cls = _InstanceFieldsRow
+    saved = cls.__dict__["__dataclass_fields__"]
+    import inertia.validation.tail_validation_generation_atoms as owner
+
+    builder = owner.ValidationGenerationAtomBuilder8616()
+    first = builder.atom(cls(1, 2))
+    cls.__dataclass_fields__ = {"a": saved["a"]}
+    try:
+        second = builder.atom(cls(3, 4))
+    finally:
+        cls.__dataclass_fields__ = saved
+    assert ("b", 2) in first[2]
+    assert all(name != "b" for name, _ in second[2])
 
 
 def test_generation_atom_labels_stay_distinct_under_equal_classes() -> None:

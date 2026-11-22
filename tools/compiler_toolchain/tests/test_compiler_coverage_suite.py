@@ -7,7 +7,35 @@ from unittest.mock import Mock
 import pytest
 
 from tools.compiler_toolchain import compiler_coverage_suite as suite
-from tools.compiler_toolchain.compiler_coverage_result import CoverageOutcome
+from tools.compiler_toolchain.compiler_coverage_result import (
+    CoverageOutcome,
+    CoverageScope,
+    ProofDischarge,
+    RoundtripVerdict,
+)
+
+
+def _verdict(
+    outcome: CoverageOutcome, scope: CoverageScope | None = None,
+) -> RoundtripVerdict:
+    """Wrap a mocked outcome in the typed verdict the runner returns.
+
+    A bare passing outcome models an accepted case: program coverage exists
+    only at FULL_PROGRAM scope with unconditionally discharged proof.
+    """
+    if scope is None:
+        scope = (
+            CoverageScope.FULL_PROGRAM
+            if outcome is CoverageOutcome.PASSED
+            else CoverageScope.UNPROVEN
+        )
+    proof = (
+        ProofDischarge.UNCONDITIONAL
+        if scope is CoverageScope.FULL_PROGRAM
+        else ProofDischarge.MISSING
+    )
+    return RoundtripVerdict(outcome, scope, proof=proof)
+
 from tools.compiler_toolchain.compiler_profile import (
     MSC6_AX_PROFILE_ID,
     CompilerIdentity,
@@ -26,7 +54,7 @@ def _manifest(tmp_path, profile):
 
 
 def test_obligation_selects_only_its_candidates(tmp_path, monkeypatch):
-    execute = Mock(return_value=CoverageOutcome.PASSED)
+    execute = Mock(return_value=_verdict(CoverageOutcome.PASSED))
     monkeypatch.setattr(suite, "run_existing_case", execute)
     output = tmp_path / "run"
     assert suite.run_suite(MANIFEST, output, obligation="calls.indirect")
@@ -44,9 +72,22 @@ def test_obligation_selects_only_its_candidates(tmp_path, monkeypatch):
     assert summary["compiler_profile"]["evidence_path"] is None
 
 
+def test_program_suite_rejects_successful_function_fixture(tmp_path, monkeypatch):
+    """A passed declared-function fixture is not program-coverage acceptance."""
+    execute = Mock(
+        return_value=_verdict(CoverageOutcome.PASSED, CoverageScope.DECLARED_FUNCTION)
+    )
+    monkeypatch.setattr(suite, "run_existing_case", execute)
+    output = tmp_path / "run"
+    assert not suite.run_suite(MANIFEST, output, obligation="calls.indirect")
+    summary = json.loads((output / "summary.json").read_text())
+    assert summary["roundtrips_passed"] is True
+    assert summary["full_program_passed"] is False
+
+
 def test_failures_do_not_disappear_or_prevent_other_cases(tmp_path, monkeypatch):
-    execute = Mock(side_effect=[CoverageOutcome.TIMED_OUT, OSError("launch"),
-                               CoverageOutcome.PASSED, CoverageOutcome.VALIDATION_FAILED])
+    execute = Mock(side_effect=[_verdict(CoverageOutcome.TIMED_OUT), OSError("launch"),
+                               _verdict(CoverageOutcome.PASSED), _verdict(CoverageOutcome.VALIDATION_FAILED)])
     monkeypatch.setattr(suite, "run_existing_case", execute)
     output = tmp_path / "run"
     assert not suite.run_suite(MANIFEST, output)
@@ -159,7 +200,7 @@ def test_probe_evidence_profile_routes_to_the_same_case_owner(tmp_path, monkeypa
         {"id": "p", "compiler": "Borland C++ 3.1", "flags": ["-Od", "-ms"], "memory_model": "small"},
     )
     evidence = _bc31_registry(tmp_path)
-    execute = Mock(return_value=CoverageOutcome.PASSED)
+    execute = Mock(return_value=_verdict(CoverageOutcome.PASSED))
     monkeypatch.setattr(suite, "run_existing_case", execute)
     output = tmp_path / "run"
     assert suite.run_suite(
@@ -177,15 +218,31 @@ def test_probe_evidence_profile_routes_to_the_same_case_owner(tmp_path, monkeypa
 
 
 def test_rerun_only_reexecutes_failures(tmp_path, monkeypatch):
-    execute = Mock(side_effect=[CoverageOutcome.PASSED, CoverageOutcome.TIMED_OUT,
-                               CoverageOutcome.PASSED, CoverageOutcome.BEHAVIOR_FAILED])
+    execute = Mock(side_effect=[_verdict(CoverageOutcome.PASSED), _verdict(CoverageOutcome.TIMED_OUT),
+                               _verdict(CoverageOutcome.PASSED), _verdict(CoverageOutcome.BEHAVIOR_FAILED)])
     monkeypatch.setattr(suite, "run_existing_case", execute)
     first = tmp_path / "first"
     assert not suite.run_suite(MANIFEST, first)
     execute.reset_mock(side_effect=True)
-    execute.return_value = CoverageOutcome.PASSED
+    execute.return_value = _verdict(CoverageOutcome.PASSED)
     assert suite.run_suite(MANIFEST, tmp_path / "second", rerun_failed=first / "summary.json")
     assert [call.args[0] for call in execute.call_args_list] == ["pointer_memory", "function_pointers"]
+
+
+def test_rerun_reexecutes_passed_but_unaccepted_rows(tmp_path, monkeypatch):
+    """A passed declared-function row is a suite failure and must rerun."""
+    execute = Mock(
+        return_value=_verdict(CoverageOutcome.PASSED, CoverageScope.DECLARED_FUNCTION)
+    )
+    monkeypatch.setattr(suite, "run_existing_case", execute)
+    first = tmp_path / "first"
+    assert not suite.run_suite(MANIFEST, first, obligation="calls.indirect")
+    execute.reset_mock()
+    execute.return_value = _verdict(CoverageOutcome.PASSED)
+    assert suite.run_suite(
+        MANIFEST, tmp_path / "second", rerun_failed=first / "summary.json",
+    )
+    assert [call.args[0] for call in execute.call_args_list] == ["function_pointers"]
 
 
 def _frozen_manifest(tmp_path, cases):
@@ -275,7 +332,7 @@ def test_frozen_manifest_dispatches_each_row_with_its_pinned_profile(tmp_path, m
     ])
     resolve = Mock(side_effect=lambda **kwargs: _fake_toolchain(kwargs["profile_id"]))
     monkeypatch.setattr(suite, "resolve_case_toolchain", resolve)
-    execute = Mock(return_value=CoverageOutcome.PASSED)
+    execute = Mock(return_value=_verdict(CoverageOutcome.PASSED))
     monkeypatch.setattr(suite, "run_source_case", execute)
     output = tmp_path / "run"
     assert suite.run_suite(manifest, output)
@@ -311,7 +368,7 @@ def test_frozen_manifest_preserves_blocked_rows_in_the_denominator(tmp_path, mon
     payload["cases"][1]["source"]["sha256"] = "0" * 64
     manifest.write_text(json.dumps(payload))
     monkeypatch.setattr(suite, "resolve_case_toolchain", Mock(side_effect=lambda **kwargs: _fake_toolchain(kwargs["profile_id"])))
-    execute = Mock(return_value=CoverageOutcome.PASSED)
+    execute = Mock(return_value=_verdict(CoverageOutcome.PASSED))
     monkeypatch.setattr(suite, "run_source_case", execute)
     output = tmp_path / "run"
     assert not suite.run_suite(manifest, output)
@@ -332,7 +389,7 @@ def test_frozen_timeout_preserves_pending_denominator_rows(tmp_path, monkeypatch
     monkeypatch.setattr(
         suite, "resolve_case_toolchain", Mock(side_effect=lambda **kwargs: _fake_toolchain(kwargs["profile_id"])),
     )
-    monkeypatch.setattr(suite, "run_source_case", Mock(return_value=CoverageOutcome.TIMED_OUT))
+    monkeypatch.setattr(suite, "run_source_case", Mock(return_value=_verdict(CoverageOutcome.TIMED_OUT)))
     output = tmp_path / "run"
     assert not suite.run_suite(manifest, output)
     summary = json.loads((output / "summary.json").read_text())
@@ -354,7 +411,7 @@ def test_frozen_manifest_rejects_missing_pinned_input_as_row_failure(tmp_path, m
     payload = json.loads(manifest.read_text())
     payload["cases"][0]["runtime_sources"][0]["path"] = ".cache/pytest-absent/absent.c"
     manifest.write_text(json.dumps(payload))
-    execute = Mock(return_value=CoverageOutcome.PASSED)
+    execute = Mock(return_value=_verdict(CoverageOutcome.PASSED))
     monkeypatch.setattr(suite, "run_source_case", execute)
     output = tmp_path / "run"
     assert not suite.run_suite(manifest, output)
@@ -366,7 +423,7 @@ def test_frozen_manifest_rejects_missing_pinned_input_as_row_failure(tmp_path, m
 
 @pytest.mark.parametrize("fault", ["hash", "duplicate", "incomplete", "unknown", "outcome", "definition", "all_passed"])
 def test_invalid_rerun_refused_before_execution(tmp_path, monkeypatch, fault):
-    execute = Mock(return_value=CoverageOutcome.TIMED_OUT)
+    execute = Mock(return_value=_verdict(CoverageOutcome.TIMED_OUT))
     monkeypatch.setattr(suite, "run_existing_case", execute)
     first = tmp_path / "first"
     suite.run_suite(MANIFEST, first)
@@ -387,6 +444,7 @@ def test_invalid_rerun_refused_before_execution(tmp_path, monkeypatch, fault):
     else:
         for row in payload["cases"]:
             row["outcome"] = "passed"
+            row["full_program_accepted"] = True
     report.write_text(json.dumps(payload))
     execute.reset_mock()
     with pytest.raises(ValueError):

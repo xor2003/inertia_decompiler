@@ -190,3 +190,38 @@ def test_native_return_snapshot_detaches_facts_without_copying_decoder_handles(c
     assert captured == _native_boundary_facts_8616(callee)
     object.__setattr__(continuation,'raw_fact_count',continuation.raw_fact_count+1)
     assert captured != _native_boundary_facts_8616(callee)
+
+
+def test_resolution_scope_holds_session_across_collections() -> None:
+    """Parent red: one session (and its retained closures) per preparation.
+
+    Each root collection drops its resolution session in a ``finally``, so
+    the preparation's second round re-proved every shared callee closure
+    from a fresh budget. Inside the scope the first root session stays
+    installed; nested scopes are reentrant; the session and hold flag are
+    dropped at scope exit.
+    """
+    from types import SimpleNamespace
+
+    from inertia.ir.entry_domain_call_preservation import (
+        _active_resolution_8616,
+        _CalleeResolution8616,
+        entry_domain_call_resolution_scope_8616,
+    )
+
+    project = SimpleNamespace()
+    assert _active_resolution_8616(project) is None
+
+    with entry_domain_call_resolution_scope_8616(project):
+        # Simulate the first root collection installing its session.
+        project._inertia_entry_domain_call_resolution_8616 = _CalleeResolution8616(
+            resolver=None,
+        )
+        first = _active_resolution_8616(project)
+        assert first is not None
+        with entry_domain_call_resolution_scope_8616(project):
+            assert _active_resolution_8616(project) is first
+        assert _active_resolution_8616(project) is first
+
+    assert _active_resolution_8616(project) is None
+    assert project._inertia_entry_domain_resolution_hold_8616 == 0

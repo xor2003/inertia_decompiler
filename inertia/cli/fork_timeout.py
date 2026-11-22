@@ -237,6 +237,11 @@ def _run_child(func: Callable[[], ResultT], write_fd: cython.longlong, read_fd: 
             _ROOT_PROCESS_GROUP = os.getpid()
         os.close(read_fd)
         _configure_child_stack_dump()
+        _prof = None
+        if os.environ.get("INERTIA_CHILD_CPROFILE"):
+            import cProfile
+            _prof = cProfile.Profile()
+            _prof.enable()
         try:
             result = _ForkResult(kind=_ForkResultKind.OK, value=func())
         except BaseException as ex:
@@ -255,6 +260,12 @@ def _run_child(func: Callable[[], ResultT], write_fd: cython.longlong, read_fd: 
             )
             _write_result(write_fd, fallback)
     finally:
+        if _prof is not None:
+            _prof.disable()
+            try:
+                _prof.dump_stats(os.environ["INERTIA_CHILD_CPROFILE"])
+            except Exception as _prof_exc:  # profiling-only; never block the result
+                print(f"cprofile dump failed: {_prof_exc}", file=sys.stderr)
         with contextlib.suppress(OSError):
             os.close(write_fd)
         os._exit(0)

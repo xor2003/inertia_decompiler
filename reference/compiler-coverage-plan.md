@@ -2,14 +2,241 @@
 
 ## Acceptance and current work
 
-**2/16 starter round trips; 0/118 matrix cells accepted** (first starter
-closed on its declared-premise lane through the corpus harness:
-`array_pointer_writes@msc51-small` = PASSED, deterministically reproduced;
-`.cache/point-suite-r56` + `.cache/point-suite-verify`, suite exit 0.
-Second starter closed the same way: `branches_loops@msc51-small` =
-PASSED, rebuilt behavior 255==255, stdout equal — suite 24, re-verified
-by suite 25 + POINT control `.cache/point-suite-r73` after the
-switch_fold polarity repair).
+Current blockers, diagnostic gaps and closure criteria are tracked in
+[known issues](known-issues.md). A passing focused test or worker report does not
+close a whole-program acceptance item.
+
+Latest work (2026-11-17): CMP16 function splitting, returning-SP proof repair,
+and an audit of whole-program acceptance. Earlier dated status sections below
+are historical checkpoints.
+
+Latest checkpoint (2026-11-18): POINT's original startup calls user main
+at image offset `0x10d`. DOSBox entry controls establish that the original
+reaches it and all five source-defined helpers. The old helper-only rebuild
+still produces the same exit code and empty stdout as the original. Its fixed
+return demonstrates why the previous receipt cannot establish application scope.
+The scope-verdict suite passed 49 tests. Whole-program acceptance remains
+**0/118**. Evidence is in `.cache/devin-r182/POINT-parent-evidence.md`.
+POINT initial state and all six function entries have also been captured with
+the user's kvikdos at /home/xor/kvikdos/kvikdos. The recorded return addresses
+and relocated code bytes match the original.
+
+The latest isolated run on those frozen POINT bytes crossed AST publication
+with canonical `IRAddress` encoding and reached the final-emission guard
+for an `ss << 4` expression. The encoding repair is now installed through a
+scoped native rebuild. Both new regressions failed with the previous module,
+and all 46 structured AST tests passed on ordinary import after activation.
+Full POINT recompile and differential execution remain open. Evidence is in
+`.cache/devin-r188/point-structuring/HANDOFF.md` and
+`.cache/devin-r199/ast-native/activation.json`.
+
+The fresh standard `array_pointer_writes@msc51-small` round trip rebuilt the
+exact frozen original and verified its native exit. The five helpers produced
+conditional results. Genuine main `0x120d` timed out during decompilation after
+127.52 seconds, and the case ended `decompile_failed` after 470.74 seconds.
+The current native build therefore has no full POINT candidate rebuild.
+See `.cache/devin-r200/point-fresh/case-000/coverage-result.json`.
+
+Case receipts now retain separate recovery fields for the acceptance reason,
+the outer timeout flag, and the number of timed-out functions. The actual
+POINT report projects `tail_validation_failed`, outer timeout false, and one
+timed-out function. SIMPLE projects `timeout`, outer timeout true, and zero
+recorded function timeouts. The retained replay of both reports is
+`.cache/devin-r201/recovery-diagnostics.json`; all 128 compiler coverage
+result, scope, and matrix tests passed.
+
+Use `tools.dev.repro_near_call_stack_effect` for the POINT fix loop. On the
+frozen executable the two caller sites reproduced `external_effect` in
+9.30 seconds wall time. Following the retained call dependency to `0x1116`
+→ `0x165c` reproduced `boundary_missing` in 4.39 seconds. The wrong-target
+control returned `call_target_unproven`, and the one-second probe deadline
+returned exit 124 with typed status `timeout`. Receipts are under
+`.cache/devin-r202/point-final-*.json` and `.cache/devin-r202/point-inner-proof.json`.
+
+An independent source-mode replay of the frozen POINT stack-probe candidate
+changed both `0x1110` call effects from `external_effect` to a proved return
+SP transfer of 2. Baseline and candidate took 8.55 and 8.94 seconds wall.
+The wrong-target and wrong-continuation controls still report
+`call_target_unproven`, and nine focused stack-effect contract tests passed
+in 17.17 seconds wall. A separate 28.98-second replay of the caller
+coordinates proves net SP delta zero at both calls and isolates the next
+refusal to `argument_region_ambiguous`. The candidate is a private snapshot
+pending source review and the caller argument proof. Receipts are under
+`.cache/devin-r203/point-short-*.json` and
+`.cache/devin-r203/point-caller-position.json`.
+
+The native argument-window matcher now accepts the actual interleaved `MOV`
+and `LEA` heads when they write only a non-frame word register and all heads
+form a contiguous native span. It verifies every recorded PUSH and its
+width. A four-variant focused fixture ran red in 12.60 seconds wall on the
+old module. The rebuilt Cython 3.3.1 extension passed all 18 coordinate tests
+on ordinary import in 19.70 seconds wall, including SP writes and a memory
+store as refusal controls. The real POINT combined probe loaded this native
+fix and the private callee SP candidate together. In 40.49 seconds wall it
+proved the argument region and zero net SP delta at `0x1224` and `0x12cb`;
+the next refusal is `unknown_position`. See
+`.cache/devin-r204/point-ordered-combined-coordinates.json` and
+`.cache/devin-r204/coordinates-native/activation.json`.
+
+The POINT prologue call `0x1213 → 0x165c` is the earliest loss of a known
+SP position. Kvikdos measured a 20-byte allocation with BP preserved at the
+real invocation. Inputs exercising the borrow and below-limit guards both
+exit before the continuation with `R6000 stack overflow`. A private candidate
+propagated positions to both downstream calls in 43.36 seconds. A returning
+failure-tail control that clobbers BP exposed a false allocation in that
+candidate and in the installed alias fallback.
+
+The alias consumer now requires an authenticated call transfer before
+publishing a stack position. Two machine-code regression controls showed a
+false −18 after-offset in the previous native extension in 14.10 seconds.
+Both return `UNPROVEN_EFFECT` with the rebuilt Cython 3.3.1 extension.
+The 39 focused tests passed on the installed native build in 16.72 seconds.
+The original POINT call returns `unproven_effect` in 34.23 seconds in the
+focused run. The later private snapshot still allows the returning failure-tail
+control. Both original guards reach `0x166d → 0x14b7`. The failure tail
+contains an indirect call at `0x14c2` through `DS:0x46`. POINT still requires
+a proved invocation guard or proof of the returning effect and of termination
+on failure. Evidence is under `.cache/devin-r205/`.
+
+Four Kvikdos controls isolate the indirect call on the failure path. At
+`0x14c2`, both guards read the live near target `CS:0x04a1` from `DS:0x46`.
+The real target ends in exit 255. A near RET control reaches a failure-only
+continuation marker and ends in 101, with the error message preserved in all
+cases. All four runs took 0.31 seconds. A decoded `SS:0x46` write at
+`0x14b0` makes segmented reaching storage an explicit target-proof obligation.
+
+The installed stack-transfer proof also refuses the two previous direct calls
+on the failure tail. The 9.36-second diagnostic isolates the missing nested
+transfer at `0x163d` and the leaf effect at `0x18db`, a native `INT 21h/AH=40h`
+represented as a synthetic CALL. Replays and structured receipts are under
+`.cache/devin-r206/`. The proved-success guard route can avoid all of these
+failure-path obligations for this specific invocation.
+
+The success-guard route first needs a startup bound over admitted process
+inputs. The MZ boot SP is `0x800` and native `0x1433` adds `0x1de`.
+Kvikdos measured zero SP change across the first two returning startup calls.
+The third call, `0x1490 → 0x1694`, consumes 18 bytes without arguments and 32
+with `ABCD EFGH`. The native subtraction is at `0x1760` in startup argument
+allocation. `SS:0xec` stayed 736 in both runs. Receipts are
+`.cache/devin-r206/startup-sp/receipt.json` and
+`.cache/devin-r206/startup-sp-arguments/receipt.json`. The installed proof
+currently refuses the startup transfers at `0x1488`, `0x148d`, and `0x1490`
+with `ir_unavailable`, `external_effect`, and `boundary_missing`.
+
+The POINT guard candidate also needs proof that the threshold word reaches
+the invocation. Native writes over the same two bytes and partial overlap
+from one byte below both escaped the initial check, because native STORE
+keeps its typed address in the operand and has an empty destination field.
+The private repair uses classified scalar effects and complete SS intervals.
+Five machine-code cases pass in 11.94 seconds. The real prologue prefix
+preserves its threshold in the explicit entry domain and refuses a stack
+alias in 17.34 seconds. Receipts and patch are under `.cache/devin-r207/`.
+The original-byte derivation of startup and threshold assumptions remains
+an independent obligation.
+
+At SIMPLE `0x2059`, the installed target proof refuses
+`selector_window_unproved`. A frozen candidate binds `0x1f60` on the same
+machine window and refuses a changed displacement paired with the stale
+lift. Cython 3.3.1 initially rejected closures in two private `ccall`
+helpers. An isolated build with those two private decorators removed passes
+the same real positive and negative controls in 45.31 seconds and all 19
+direct-call semantics tests. A changed caller entry refuses in 6.93 seconds
+on a fresh project. The positive followed by a mutation of the same cached
+project hit the 54-second diagnostic deadline. Warm provenance remains open.
+Four original sites still lack proof, and selector proof cost remains open. See
+`.cache/devin-r206/simple-site-native-candidate.json`.
+
+Fresh POINT runtime controls distinguish the memory and branch obligations.
+The six missing branch surfaces consume 16-bit comparisons at `SS:BP-18`,
+`SS:BP-16`, and `SS:BP-14`. Inverting each Jcc on its own changes the
+original's exit from 255 to 8 or 9 under Kvikdos. Independent RAM and register
+captures before and after calls `0x1224` and `0x12cb` show the same callee
+writing eight bytes at `SS:BP-12` and six at `SS:BP-11`, respectively, within
+the captured 12-byte window. These observations are for the executed startup
+context, where the captures show `DS=SS`. Use the byte-backed call argument
+and memory-effect proof to transport this evidence before final lowering.
+Receipts are `.cache/devin-r200/point-polarity/receipt.json` and
+`.cache/devin-r200/point-call-writes/write-windows.json`.
+Changing either pointer LEA displacement by one byte independently changes
+the original Kvikdos exit from 255 to 5. Both exact coordinate controls are
+in `.cache/devin-r201/point-pointer-controls/receipt.json`.
+
+The FPTR selector-window and entry-binding candidates remain private. The
+existing selector API requires invariance across the complete legal fetch
+window. With identical source-mode loading, all 44 selector tests passed on
+production and 18 failed with the narrower candidate, including 17 symbolic
+controls. The entry candidate also changes an ambiguous incoming-call control
+from `refused` to `conditional` by selecting a row. A conditional new route
+needs independently bound selector and caller premises before promotion.
+Review logs are under `.cache/agent-tool-output/r200-*source.log` and
+`.cache/agent-tool-output/r200-selector-overlay-tests.log`.
+
+All 16 frozen starter originals have also been matched to existing
+build reports and replayed in kvikdos. Their exit and expected output
+contracts hold. Hashes and raw streams are retained at
+.cache/devin-r191/frozen-originals/runtime-verified.json for future
+rebuilt comparisons.
+The current Ruff gate result and remaining semantic blockers are recorded in
+[known issues](known-issues.md).
+
+**The previous 2/16 whole-program starter count is withdrawn pending scope
+verification; 0/118 matrix cells accepted.** A fresh audit found that POINT's
+successful receipt selected only `fill_bytes` (`sub_1f60`), then discarded its
+result and returned a fixed 255 from the generated harness. That is a declared
+function experiment, not a complete application round trip.
+
+The saved SIMPLE/DSIMP01 pair has now passed an independent Kvikdos scope
+audit. The original matches the frozen `branches_loops@msc51-small` binary.
+From native startup, entry probes reached its four program bodies and the four
+corresponding rebuilt bodies plus the rebuilt startup wrapper. Changing each
+verified main body's return to `7` and `29` produced the corresponding
+process exits on both sides. The untouched pair returned `255` with empty
+stdout. The raw receipt is `.cache/devin-r196/simple-scope/receipt.json`.
+This establishes the saved pair's scope. The fresh run reproduced the exact
+original, passed its native execution, and hit the 480-second outer budget
+before publishing a result for `main` at `0x204a`. Three helper results were
+published. Fresh rebuild and runtime comparison remain open. The failure
+receipt is `.cache/devin-r196/simple-fresh/report.json`.
+
+An isolated clean-worker profile of the same SIMPLE `main` reproduced the
+120-second per-function timeout during x86-16 function recovery. The profiler
+recorded 4,405 PyVEX instruction lifts (30.56 s cumulative), 1,456 lift preambles
+(5.07 s), and 2.53 million deep-copy calls (9.92 s cumulative). Recomputing the
+declared program boot consumed 0.63 s over 65 calls. Use these instrumented
+measurements to rank recovery costs. The raw profile is
+`.cache/devin-r198/simple-main/worker.prof` and the ordinary focused deadline
+run is recorded in `.cache/agent-tool-output/r197-simple-main-profile-actual.log`.
+The five unknown-callee warnings in the same main have a common typed cause.
+The native direct-call proof identifies the decoded targets but refuses each
+with `SELECTOR_WINDOW_UNPROVED`. The focused CFG consequently records unresolved
+extern target `0x100014`. The typed proof and CFG receipts are retained in
+`.cache/devin-r198/simple-call-evidence.json` and
+`.cache/devin-r198/simple-cfg-calls.json`.
+
+The plain-char probe resolves the undecided compiler-fact cell. Both
+`msc51-small` and `bc31-small` produced 8-bit signed plain `char`. Their
+headers reported `CHAR_MIN` as `-127` and `-128`, respectively. Both accepted
+the matching compile-time assertion and rejected the contradictory assertion
+at its array bound. The matrix records these observations and the executable
+hashes. This admits the probe obligation while preserving the runtime
+round-trip denominator. Raw evidence is in
+`.cache/devin-r196/char-probes/receipt.json`.
+
+CMP16 remains unaccepted. A separate diagnostic source splits its original
+565-byte main into eight groups and a 191-byte main. The compiled DOS program
+matches the original's exit/stdout, including under kvikdos. The first ordinary
+120-second decompiler run still failed semantic validation with missing
+call-stack inputs. Non-leaf returning-SP composition and its refusal controls
+are under verification; splitting has not established a faster accepted round
+trip. The frozen original remains required. Current evidence is retained under
+`.cache/devin-r86/cmp16-split/`, `.cache/devin-r88/cmp16-split-decompile/`, and
+`.cache/devin-r90/`.
+The latest ordinary seed-0 split-main probe took 136.12 seconds, exited 3
+with a decompilation timeout, and collected no tail-validation result.
+All `inertia/` Python/native artifact hashes were stable across the run
+(`.cache/devin-r90/parent-main120/receipt.json`). This is failed acceptance,
+not a verified performance improvement.
+
 The complete
 MS C5.1/Borland3.1 corpus and final Watcom11.0b phase below remain required.
 Original-only builds, generated diagnostic C and passing unit tests do not
@@ -21,6 +248,50 @@ validation outcomes on the same inputs. Unit tests, lower work counts, fewer
 refusals and generated diagnostic C are intermediate evidence, not delivery.
 Keep a coherent repair open until it produces that increase; do not substitute
 an optimization-only milestone for the required decompiler result.
+
+### Verified checkpoint (2026-11-17)
+
+The earlier **2/16 starter** claim from this checkpoint was subsequently
+withdrawn by the whole-program scope audit above. **0/118 matrix cells**
+remain accepted; the complete MS C5.1/Borland3.1 corpus and final Watcom
+phase remain required. The component checks below do not restore the
+withdrawn whole-program count.
+
+The native census-fact authority now pins actual class descriptors instead of
+fresh Cython method wrappers. Parent independently verified stable producer
+identities, a current ownership receipt, and **27/27** focused native tests.
+This restores a required reuse precondition; its performance contribution is
+not isolated. The original-budget ordinary CMP16 attempt still failed:
+main `status=timeout`, elapsed **127.508s**, whole case **345.84s**, exit 1.
+Six helper functions emitted conditional C. The separate coherent-overlay
+attempt with the original 120-second budget also timed out. Censored timeouts do not locate the
+dominant phase or prove equal performance between the two artifact sets.
+Evidence: `.cache/devin-r86/cmp120-post-fact-fix/` and
+`.cache/agent-tool-output/r86-default-budget-parent-review.log`.
+
+The user-requested decomposition is retained as a diagnostic copy:
+`.cache/devin-r86/cmp16-split/compare16_split.c`. Original main's authenticated
+range is **565 bytes**, not 565 source lines. Eight extracted check groups
+retain all 16 conditions, 21 original calls, evaluation order, short-circuit
+expressions and failure codes; parent independently checked the source AST.
+MS C5.1 small-model compilation and DOSBox execution reproduce exit 255 and
+empty stdout. COD bounds give main **191 bytes**, groups **73–107 bytes**.
+No decompiler speedup or starter acceptance is claimed; the original frozen
+565-byte witness remains mandatory. The unchanged helper source does not imply
+identical linked executable bytes: call relocation operands differ.
+
+Seven current-source native owners have been activated at ordinary adjacent
+import paths, replacing the need for their diagnostic loader overrides.
+Parent independently checked current source/artifact pins and normal imports.
+The scoped cohort of 372 tests changed **102 failed/270 passed** to
+**100 failed/272 passed**, including four newly exposed condition-transfer
+failures requiring review. Full gates remain red. Rollback review found that
+the condition-transfer manifest referenced the live artifact instead of the
+correctly retained original backup. Parent corrected the manifest path and
+independently verified all seven original backups, ordinary native imports,
+current source/artifact pins, and the census ownership receipt.
+Evidence: `.cache/devin-r86/native-activation/activation-manifest.json` and
+`.cache/agent-tool-output/r86-parent-activated-native-final.log`.
 
 ### Current state (2026-11-16, sixty-seventh pass — SECOND STARTER
 CLOSED: branches_loops@msc51-small = PASSED, 2/16): differential
@@ -2937,13 +3208,22 @@ coverage obligation when extending beyond the current complete20target case.
 
 ## Next actions, in order
 
-1. Pinpoint MAIN's pre-decompilation recovery bottleneck from the current normal
-   sweep; remove redundant work without increasing proof budgets. Verify the
-   normal complete-case consumer/rebuild route on the resulting seven records.
-2. Resolve the ordinary resource budget and required integration gates, then
-   accept the first complete case with its exact original/rebuilt observations.
-   Preserve the working seven-body diagnostic as the regression baseline.
-3. Complete the remaining starter cases, all118 matrix cells and final Watcom
+1. Close CMP16 MAIN's lost-return blocker at its structuring owner. Round 75
+   restored all three `sub_2103` calls with arguments, but the retained diagnostic
+   still ends at an empty `LABEL_234c` and gcc reports a missing return. Preserve
+   these calls and compare the focused function before/after; require semantic
+   validation, not merely compilable output. Evidence:
+   `.cache/agent-tool-output/cmp16-main6.log`; census fix `7c98eab1a`.
+2. Profile CMP16 recovery and remove redundant work without increasing proof
+   budgets. A 480-second diagnostic is not acceptance under the ordinary suite
+   budget. Re-run the complete consumer/rebuild route and POINT control, then
+   the required integration gates before counting a third starter round trip.
+3. Separately reduce unnecessary CLI startup imports while preserving complete
+   cache dependency lists and digests. Round 76 diagnostics distinguish module
+   initialization from raw extension loading; startup improvements do not prove
+   faster recovery or increase corpus acceptance. Keep before/after timing and
+   import-origin evidence in `.cache/devin-r76/startup/`.
+4. Complete the remaining starter cases, all 118 matrix cells and final Watcom
    phase. Preserve original-only compiler obligations and corruption controls.
 
 ## Preserve established behavior
@@ -3431,3 +3711,349 @@ compile/link/run probe has yet established usability in the current environment.
 No further compiler release is added automatically. Watcom adds portability and
 ABI/code-generation diversity to the same systematic small-example corpus;
 it does not reopen whole-game repair or unrelated repository-wide gate work.
+
+
+## Round 76 compiled return recovery verification (2026-11-16)
+
+Accepted coverage remains **2/16 first16 witnesses and 0/118 matrix cells**.
+CMP16 has not satisfied the function or full-program acceptance contract.
+
+The five-module private return/census build matches current source and frozen
+binary hashes (`.cache/devin-r76/returns/parent-final-manifest-check.json`).
+The same focused scope reports source 236 passed, private compiled 212 passed
+and 24 failed. Those 24 failures exercise Python monkeypatch observation of
+internal Cython C calls; they also fail in the installed compiled baseline.
+They remain failed tests, not semantic acceptance evidence.
+
+The canonical private-extension, ordinary-budget CMP16 suite completed with
+`decompile_failed` under the independently admitted debug-DOSBox compiler
+profile (`.cache/devin-r76/returns/suite-word-msc51/summary.json`). Six helper
+functions report `conditional`; main at 0x211d reports `timeout`, decompilation
+stage, elapsed 127.234 seconds against the ordinary 120-second stage budget.
+Whole-tail validation failed; rebuild/runtime acceptance was not established.
+Startup loader receipts match all five frozen artifacts for six observed
+processes (`returns/parent-acceptance-loader-check.json`); this alone does not
+prove post-import identity. Shared production extensions for this change
+have not been activated.
+
+The source-graph optimization preserves all compared fact fields, canonical
+projection and equality verdict in the independent synthetic compiled/source
+check (`performance/evidence/parent-private-value-equivalence.json`).
+Its measured evidence is reduced operation counts, not established end-to-end
+wall-time gain. The unsafe dataclass metadata cache was removed; the atom
+builder retains baseline semantics.
+
+A separate pristine private rebuild of `real16_invocation_domain` crashes
+in generated C at `PyObject_GetIter(NULL)`. Generated-C inspection identifies
+missing attribute fetches around `iter(...)` generator inputs. A disclosed
+private `builtins.iter` diagnostic transform avoids the observed crashes.
+The working shared binary is unchanged; minimal trigger reduction is pending.
+This finding does not establish the cause of intermittent scope refusal.
+
+Next acceptance boundary: inspect the completed normal-budget CMP16 suite,
+verify actual private-module use, required calls and native behavior, and
+retain 2/16 unless the complete existing acceptance contract is met.
+
+The proposed same-seal graph snapshot reuse was rejected and removed after
+review found a dynamic project-property read after capture. An independent
+probe confirms that read can execute caller code; this is boundary evidence,
+not a complete end-to-end stale-seal exploit test. Fresh outer digest checks
+remain required. The earlier per-encode optimization remains separate.
+
+The direct 120-second profile is not a clean timing baseline: relevant source
+files changed during the run, and approximately 82% of profiler time is opaque
+in the compiled entrypoint aggregate. Absence from Python-visible leaf timings
+does not exclude a compiled owner as a hotspot. The private loader now checks
+binary hashes before execution and fails closed; a disposable corrupted-copy
+probe exited 2 without reaching the entrypoint.
+
+Current-source private Cython source-graph parity is **failed**: six equivalence
+categories completed, then the cyclic record case terminated the process with
+SIGSEGV (`.cache/devin-r76/scope-auth/sourcegraph-backend/PARITY_VERDICT.md`).
+Parent independently confirmed the rich positive case produces equal valid JSON
+for Python and Cython; that does not override the crash. No verified bundle was
+issued, no shared activation occurred, and the prepared six-module CMP16 loader
+is not authorized for acceptance execution. The production Python fallback
+remains necessary until full refusal/positive parity is established. Exact crash
+mechanism is under isolated investigation; matching source hashes alone do not
+prove it is the same Cython defect as the real16 generator crash.
+
+A durable post-capture mutation regression now covers the rejected reuse
+boundary (`tests/ir/test_final_seal_deadline_mutation.py`). The first draft
+mutated too early and was corrected to arm only after real graph capture.
+Parent independently observed the real authentication results while running
+both tests: all were true, the unchanged seal accepted, and the mutated
+post-capture surface was refused by the outer seal. Both tests passed
+(`.cache/agent-tool-output/parent-final-seal-real-auth-tests.log`, observations
+in `parent-seal-auth-observations.jsonl`). Mutation is injected at the deadline
+check seam; the separate property probe establishes why that dynamic read
+is a potential callback boundary. No production guard was relaxed.
+
+A narrow `builtins.iter` source repair now prevents the reproduced cyclic
+record SIGSEGV in a rebuilt private source-graph extension. Current source
+`a58a4bb8…` and private binary `e1134385…` passed independent hash/confinement
+checks. The 99 focused tests passed; contract-positive encodings matched,
+and cyclic input raises `RecursionError`. Deeper recursion capacity differs
+as a disclosed resource threshold; its returned structure was independently
+validated. The durable subprocess regression is in
+`tests/ir/test_source_graph_binding.py`; parent also executed its exact snippet
+with the private compiled backend and observed clean `RecursionError`, exit 0.
+The repeated synthetic benchmark improved about 26%; this is not end-to-end
+acceptance or an installed production backend speedup.
+
+The six-module main diagnostic completed in 20.6 seconds with exit 4 and
+`declared entry native surface changed` at IR for 0x211d. This is a failure,
+not successful completion within budget. The Python-backend exact-command
+control completed: exit 3, elapsed 132.9 seconds, the same ordinary 120-second
+function-recovery timeout. Fresh before/after hashes of binary, declared input,
+and relevant sources match. The private Cython route's earlier refusal is
+therefore a distinct integration failure, not successful acceleration; its exact
+cause (backend behavior versus loading/identity integration) remains unproven.
+Coverage remains 2/16 and 0/118. All three Devin sessions completed their final
+bounded jobs without extending the original four-hour deadline.
+
+Post-window parent review identified a concrete defect in the private six-module
+loader: it replaces `source_graph_binding` after its consumers import Python
+definitions. The Python control has zero mismatched bindings; the private
+Cython route has 22. Current-owner facts fail the native cache's exact type
+guard despite matching qualified class names. See
+`.cache/devin-r76/returns/PARENT_SIX_MODULE_IDENTITY_REVIEW.md` and its receipts.
+The early native-surface refusal therefore cannot establish a defect in the
+compiled encoder itself. Repair FIRST-import resolution and require zero stale
+bindings before another backend comparison; do not weaken exact type guards
+or repair consumers by ad hoc alias replacement.
+
+An isolated parent loader experiment now loads the verified sourcegraph first:
+zero stale bindings, and the durable cyclic-record pytest passes with explicitly
+requested Cython (`1 passed`). Its otherwise unchanged main120 diagnostic
+returns to the ordinary recovery timeout: exit 3, elapsed 134.5 seconds.
+No early native-surface refusal occurs. This resolves the private-loader
+comparison defect, not the performance blocker. Source/input hashes remain
+unchanged from the honestly labeled initial post-launch snapshot. Review patch
+and evidence: `.cache/devin-r76/returns/PARENT_SIX_MODULE_IDENTITY_REVIEW.md`.
+Original production/Devin loader files are unchanged; no new Devin window
+has been authorized. Accepted coverage remains 2/16 and 0/118.
+
+### Round 77: renewed window and measured CMP16 recovery cost
+
+The user subsequently authorized a new four-hour Devin window. The deadline
+is recorded in `.cache/devin-r77/window.json`; it does not extend on follow-up
+jobs. The earlier no-renewal statement describes the end of round 76 only.
+
+The private loader now uses the supported first-import sourcegraph finder
+before loading return-recovery modules. Loader controls report zero stale
+bindings and exact native-cache class identity. An uninstrumented canonical
+main120 run still times out (exit 3, about 140 seconds wall time):
+`.cache/devin-r77/returns/diag7-receipt.json`. The matching diagnostic profile
+uses the actual recovery child, not the waiting CLI parent; its 13 recovery
+samples repeatedly include function-body digests, source-revision checks and
+IR canonicalization. These are directional stack observations, not exclusive
+percentages. See `PROFILE_REPORT.md`, `diag8-receipt.json` and
+`CANONICAL_MAIN120_COMMAND.md` in that directory.
+
+A narrow candidate removes duplicate validation in the scoped callee-stack
+pointer consumer by returning the authenticated projection from the same
+operation. It does not cache mutable graph state between operations. Initial
+source/private compiled checks and independent review are recorded under
+`.cache/devin-r77/contract-review/` and
+`.cache/devin-r77/returns/ATOMIC_INDEPENDENT_REVIEW.md`. Review found a vacuous
+CALL_TARGETS test; the replacement now uses a real scoped function view and
+checks zero versus one target across the two modes. After scoped lint changed
+imports, both private extensions were rebuilt; the repeated focused runs report
+22 Python tests and 20 compiled tests passing (two source-only tests excluded
+from the compiled run). Negative-oracle and final gate review remain pending.
+Integration with the canonical main120 route is pending. Earlier diag9/diag10
+timings are invalid candidate evidence: their launchers named nonexistent
+loader directories. The corrected source-drift refusal is also not a timing
+result. Require actual process identity and loaded-extension paths for the next
+comparison. A local reduction in validation
+calls is not evidence of end-to-end acceleration or semantic acceptance.
+
+A separate default-signature-catalog rebuild was observed on a different CLI
+route. That route omitted the pinned explicit catalog and cannot explain the
+canonical recovery timeout. Its diagnostic worker manually rewrote a generated
+cache manifest without rebuilding the catalog; that assertion of freshness is
+unproven and is being restored from evidence or quarantined. Do not reuse that
+manifest as correctness evidence. Catalog contents must remain preserved.
+
+Accepted coverage remains **2/16 first witnesses and 0/118 matrix cells**.
+CMP16 still requires a complete canonical run, `validation=passed`, preserved
+calls/arguments and source-shape comparison before it can become 3/16.
+
+Round-77 integration now has a valid candidate run: `diag13-receipt.json`
+under `.cache/devin-r77/returns/` records the actual `site9v2` loader, CLI PID
+190 and both private atomic extensions in descendants 236 and 237. Parent
+review is `.cache/agent-tool-output/parent-r77-diag13-review.json`. Hashes did
+not drift. The result remains exit 3, recovery timeout, 139.3 seconds wall
+(control approximately 140 seconds). This does not establish meaningful
+end-to-end acceleration. The atomic projection removes a local duplicate but
+does not close CMP16. Accepted counts remain 2/16 and 0/118.
+
+The POINT regression control does **not** reproduce its historical acceptance
+under the eight-module `site9v2` candidate. Original binary and declared-input
+hashes match the accepted control; loaded private origins are recorded with
+zero stale bindings. Validation reports `branch-condition:conflicting-facts`
+at `jcc=0x1f7c` plus `missing-surface`, then falls back to file sweep and times
+out before rebuilding. Evidence: `.cache/devin-r77/point-control/`.
+Attribution between the atomic pair, five return modules and sourcegraph
+backend is unresolved. The installed baseline and the six-module candidate
+without the atomic pair are being compared on identical inputs. Do not adopt
+the eight-module candidate or describe its POINT regression as preserved.
+The 2/16 count records historical accepted runs, not acceptance of this
+candidate; no matrix cell has been added.
+
+POINT attribution controls now separate the installed baseline from the private
+candidate: control A passes the native round trip; control B (private
+sourcegraph plus five return modules, installed atomic pair) reproduces the
+same conflicting-facts/missing-surface failure. Thus the atomic pair is not
+necessary for the failure; this does not independently prove that pair safe.
+Input and code hashes did not drift. See
+`.cache/devin-r77/point-control/ATTRIBUTION_RECEIPT.md`. Sourcegraph-only and
+five-return-module-only controls are next. The condition-transfer admission
+change is a candidate owner, but exact contradictory typed facts still need
+to be captured before proposing a semantic fix. Do not suppress newly admitted
+facts or weaken validation to recover the baseline's pass.
+
+The POINT owner-admission correction now has a passing full native control F:
+`.cache/devin-r77/point-control/suite-F-ownerfix/`. Authenticated extra-block
+facts merge only with a uniquely proven existing owner when whole-condition
+equality holds after removing only the block-start attribution. Different
+register bindings, relative edges, producer semantics or predicates remain
+separate; fallback membership grants no merge authority. Duplicate counts are
+reported. Eight focused tests pass in source and private compiled lanes.
+Control F decompiles, recompiles and runs successfully: original and rebuilt
+exits are 255, stdout matches; decompilation takes 84.41 seconds, suite exit 0,
+source/binary snapshot drift is empty. Parent review:
+`.cache/agent-tool-output/parent-r77-point-F-review.json`. The private compiled
+route is verified; the installed condition-transfer extension has not been
+replaced. This restores a regression control, not a third accepted witness.
+Canonical CMP16 main120 under the corrected route is running as diag15.
+
+A supported default sourcegraph cache activation was rolled back after a
+clean-worker failure. Saved traceback identifies stale scalar-interface
+producer generation: condition-transfer source changed during that run.
+The binary was byte-identical to the successful private sourcegraph control;
+that failure does not by itself establish a backend defect. All application
+sources are now frozen for one fresh default-route E2 gate. Keep activation
+only if that complete gate passes without source drift; otherwise restore the
+previous pointer. The separate key-first encoder experiment is not promoted:
+matched native median improvement was only 2.3%, superseding the noisy 14%
+estimate, with no whole-CMP16 gain demonstrated.
+
+Round-77 final verified gates: CMP16 diag15 remains timeout (exit3,139.0s,
+no drift), so coverage is unchanged. Default sourcegraph native activation
+E2 passed after freezing all application sources: POINT decompiled79.8s,
+rebuilt/native exit255, suiteexit0 and unchanged full source inventory.
+Supported active cache remains enabled for sourcea58a4bb8/extensione1134385.
+The earlier E failure was a stale producer-generation refusal during concurrent
+source edits. CT owner fix is accepted by the private compiled POINT F gate;
+installed CT remains old, and broad quality/pipeline/deployment gates are
+outstanding. One native sourcegraph unit test still relies on unsupported
+instance monkeypatching and needs an explicit source-lane oracle. See the
+latest root HANDOFF.md for exact remaining scope and evidence limitations.
+
+Parent default-route verification after the native cache activation reports
+99 passed and 9 failed across the sourcegraph and new extra-owner merge test
+files. Eight failures are missing new CT helper/ownership-field APIs in the
+old installed extension; one is the Cython instance-monkeypatch oracle.
+Read-only Ruff on the changed owner surfaces reports unsorted imports and an
+unused dataclass import in condition_transfer.py (exit1). These current failures
+remain unresolved; they are not waived by the passing private POINT gate.
+Logs: `.cache/agent-tool-output/parent-r77-default-owner-tests.log` and
+`parent-r77-owned-ruff-readonly.log`. No auto-fix or new Devin task was launched
+while awaiting authorization to extend the time window.
+
+
+### Round78 verified test repair and first quantitative profile
+
+The reviewed sourcegraph test split is applied to tests/ir/test_source_graph_binding.py. Parent independently ran the full file via ordinary default imports, nice10/JIT1/4GiB and shared CPU lock:101 passed, exit0,2.69s, no deselections. Raw log/status: .cache/agent-tool-output/r78-parent-sgb-full.log/.exit. Devin integration supervisor59931 and parent test39527 are terminal0. Eight stale condition-transfer owner failures remain pending coherent deployment.
+
+First instrumented CMP16 attempt lost rows because os._exit bypassed atexit; discard it for call counts and overhead claims. Second attempt uses per-row flushing: exit3,142.9s,hash_drift[]. Parent parsed1212 rows independently: encoder.prepare470calls/30.515s inclusive; canonical_source_graph333calls/16.972s and179336755 output bytes; capture79calls/11.397s; equality22calls/2.637s; instruction graph14calls/2.144s; call effects294calls/0.046s. Nested timings must not be summed. Altered-producer run is diagnostic-only; wrapper identity/path effects and event coverage remain qualified. No end-to-end speedup or new starter acceptance. Parent summary .cache/devin-r78/parent-instrumentation-summary.json; raw .cache/devin-r78/performance/logs/instr15.jsonl.
+
+Performance supervisor71728 remains live, preparing private digest/registry callsite instrumentation because native callers did not expose Python frames. No shared inertia-source or native deployment authorized while measured runs remain active. Full goal remains2/16 starters,0/118 matrix and final Watcom still required.
+
+
+
+### Round78 diagnostic CMP16 native round trip (not accepted starter)
+
+Parent verified `suite-cmp16-480b`: all7 selected functions decompiled; original and regenerated programs built and ran; both exits255 and both stdout streams empty. Parent source audit confirms255 is the intended success return after all checks (failure returns1..16), and the original fixture source matches480c source SHA256 `d2295f9c...`; empty stdout is expected. Evidence: `.cache/devin-r78/parent-review/cmp16-source-success-oracle.json`. Case outcome passed in544.316s (decompile519.022s; main266.456s), wrapper exit0/550s, no Inertia source drift. Original EXE SHA256 matches the declared input pin `be15d9c8...`. Evidence: `.cache/devin-r78/parent-review/native480b-verification.json`, `native480b-function-times.json`, and `.cache/devin-r78/cmp16-completion/suite-cmp16-480b/case-000/report.json`.
+
+This is **diagnostic only**: per-function budget480 and private case budget1500; private native owner loaders; final tail verdicts conditional; private runner ROOT mismatch independently found. It does not satisfy the ordinary120 recovery gate or coherent default deployment. The earlier default suite failed decompilation at main's120s cap; initial480 suite hit the frozen600s case cap. The root-correct 480c baseline subsequently passed the diagnostic native round trip (wrapper exit 0, 590.0s; decompile 554.590s; main 250.013s; seven functions; no source drift). Both exits remained 255 with empty stdout. Evidence: `.cache/devin-r78/cmp16-completion/suite-cmp16-480c-receipt.json` and its case report. Enlarged budgets and conditional verdicts still prevent acceptance. Accepted counts remain **2/16 starters,0/118 matrix cells**, with the final Watcom phase still required.
+
+Unsafe frozen-object identity caching was rejected. Consumer reuse v1 and v2 were rejected by same-operation mutation/getter regressions. The no-op salvage preparation candidate was also rejected: deferring fingerprint collection exposes a stale JCC expression cache to the repair, and restoring metadata loses refusal evidence and summary entries. Its single-run salvage interval difference was only about 0.86s, not established speedup. No candidate has been applied to production. The next decision uses one completed-run profile and the largest measured controllable cost; see `.cache/devin-r78/TACTIC_RESET.md`.
+
+
+### Round 80: parent-verified performance evidence, integration pending
+
+Accepted coverage remains **2/16 starters and 0/118 matrix cells**; final
+Watcom and the ordinary CMP16 120-second recovery gate remain open.
+
+The private sourcegraph encoder revision `f0e2d349` completed the frozen
+480-second diagnostic route: wrapper exit 0, no source/candidate drift. Parent
+independently verified all seven generated C files byte-identical and all seven
+result JSONs differing only in elapsed time. Original and rebuilt programs both
+returned the source-defined success code 255. In this sequential comparison,
+decompilation was 554.590 to 499.838 seconds; main was 250.013 to 237.443 seconds.
+These measurements justify integration review, not starter acceptance. Final
+type-contract and native-spy-test repairs and repository gates are pending.
+Evidence: `.cache/devin-r78/parent-review/r79-encoder-route-parity.json`,
+`r79-encoder-roundtrip.json`, and the sourcegraph candidate run receipt. The
+receipt's actual `canddigest_before/after` identifies the measured revision;
+its separate hardcoded `candidate_source_sha256` field is stale.
+
+The global normalization memo was rejected: independent unchanged-input tests
+prove cached-output poisoning and stale canonical-pattern policy. It was also
+slower in the main-function comparison. No memo is deployed.
+
+A separate GC-observed pair preserved all seven C files and every result field
+except elapsed time: main 234.770 to 181.335 seconds, both conditional. Baseline
+direct-decomp GC occupied 36.85 seconds; the candidate performed one final
+collection of about 0.98 seconds. Observer overhead and normal run variation
+remain to be controlled; peak RSS is unmeasured. The prototype's generic timeout
+runner changes caller-owned disabled GC state (independent failing oracle), so
+process ownership, restoration, timeout behavior and memory must be repaired
+before integration. Clean timing controls are in progress. Evidence:
+`.cache/devin-r78/parent-review/r80-gc-pair.json`, `r80-gc-observer-pair.json`,
+`r80-guard-disabled-state.py`, and their retained raw logs. Neither diagnostic
+changes the conditional proof status or closes the full coverage objective.
+
+The observer-free GC control pair subsequently reproduced the gain: main
+228.984 to 177.324 seconds (22.56% in this sequential pair), both conditional.
+Parent again verified all seven C files exact and all seven result JSONs
+differing only in elapsed time. Evidence:
+`.cache/devin-r78/parent-review/r80-gc-clean-pair.json`. The generic-runner
+state-restoration defect and process/memory integration requirements remain
+open; this result does not satisfy the 120-second or proof acceptance gate.
+
+The sourcegraph slice is now applied to the two serialization owners and three
+test files. Final deployed binding source `6ba4ca55` / native `f011c73e`, JSON
+source `2a60dd94` / native `95b00a8e`; parent independently verified ordinary
+native imports and 137 focused tests (exit 0, 4.51 seconds). Required broad
+gates remain red. The preserved audit at
+`.cache/devin-r81/sourcegraph-gate-audit/` proves zero introduced mypy
+diagnostics (57 to 50, seven resolved) and identical SS-suite failures with
+original and current serializers (2 failed, 12 passed); full pipeline was
+307 passed, 2 failed. The SS test's compiled-helper monkeypatch observation is
+being checked before attributing this to storage semantics. No acceptance
+counts change; the GC process-policy candidate remains private.
+
+The SS naming failures were subsequently proved to be an unobservable
+compiled-helper monkeypatch: installed native observed zero calls and used
+its real `local_4` policy; the interpreted lane observed one call and
+published the controlled `arg_4`. The original test now checks both lanes
+honestly (18 passed). This allowed 313 decompiler contracts to pass, but
+**the complete test-pipeline gate is still failing**: later stages report
+268 failures/eight errors and 151 failures/one error, plus guardian failures.
+These expanded failures are not yet attributed. The observed invalid-float
+coordinate acceptance is being checked at the frontend/native boundary;
+no storage semantics were changed to satisfy the naming mock. Coverage
+remains 2/16 and 0/118.
+
+The relative-edge decoder now validates raw coordinate input before native
+narrowing (source `c9fb60f0`, native `1f442c6a`). Its focused suite reports
+40 passes. Parent independently verified an ordinary native import rejects
+float, bool, string, negative and arbitrarily wide coordinates with the owned
+TypeError/ValueError contract; evidence
+`.cache/devin-r78/parent-review/r82-coordinate-native-check.json`. Full
+pipeline failures remain open; this boundary repair is not a starter or
+performance acceptance claim.

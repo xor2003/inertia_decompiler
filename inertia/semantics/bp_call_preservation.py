@@ -94,7 +94,13 @@ def _exact_boundary_8616(project: object, target: cython.longlong) -> ExactFunct
     if function is None:
         return mapped_entry_function_boundary_8616(project, target)
     witness = capture_function_boundary_8616(project, function)
-    return None if witness is None else restore_function_boundary_8616(project, witness)
+    boundary = None if witness is None else restore_function_boundary_8616(project, witness)
+    if boundary is not None:
+        return boundary
+    # An unrestorable CFG witness does not waive bounds ownership: the mapped
+    # entry boundary independently closes binary reachability from this exact
+    # entry, the same evidence class already admitted when no function exists.
+    return mapped_entry_function_boundary_8616(project, target)
 
 
 @cython.ccall

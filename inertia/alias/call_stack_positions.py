@@ -11,11 +11,13 @@ Do not perform lowering, structuring, rewrite, postprocess, or CLI/reporting wor
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import asdict, dataclass, replace
+import dataclasses
+import operator
+from dataclasses import asdict
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.call_stack_coordinates import IRCallStackCoordinates8616
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
@@ -23,8 +25,6 @@ from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSp
 from .segment_stack_restore import _predecessor_map as _predecessor_map
 from .segment_stack_restore import _solve_stack_states, _transfer_block
 from .stack_restore_state import StackRestoreState8616, join_stack_restore_states_8616
-import dataclasses
-import operator
 
 
 class CallStackPositionRefusal8616(StrEnum):
@@ -144,13 +144,32 @@ def _call_coordinates(call: IRInstr) -> IRCallStackCoordinates8616 | None:
     return coordinates
 
 
+#: Pinned solve memo keyed by artifact identity; the artifact is immutable
+#: while positions are proved for it, so one fixed-point solve serves every
+#: CALL site of the same function (CMP16 main: 21 sites x full solve -> 1).
+_POSITION_SOLVE_MEMO_8616: dict[cython.longlong, tuple[object, object]] = {}
+
+
+@cython.ccall
+def _position_solve_states_8616(artifact: IRFunctionArtifact) -> object:
+    """Solve the stack states once per artifact, pinning it against id reuse."""
+    memo_entry = _POSITION_SOLVE_MEMO_8616.get(id(artifact))
+    if memo_entry is not None and memo_entry[0] is artifact:
+        return memo_entry[1]
+    states = _solve_stack_states(artifact)
+    if len(_POSITION_SOLVE_MEMO_8616) > 8:
+        _POSITION_SOLVE_MEMO_8616.clear()
+    _POSITION_SOLVE_MEMO_8616[id(artifact)] = (artifact, states)
+    return states
+
+
 def _observed_call_positions_8616(
     artifact: IRFunctionArtifact, block: IRBlock, instruction_index: cython.longlong, call: IRInstr,
 ) -> object:
     """Solve the caller's stack state through one exact CALL instruction."""
     before: object
     entry: object
-    states = _solve_stack_states(artifact)
+    states = _position_solve_states_8616(artifact)
     predecessors = _predecessor_map(artifact)
     incoming = tuple(states[pred] for pred in iter(predecessors[block.addr]))
     if operator.eq(block.addr, artifact.function_addr):
@@ -168,80 +187,6 @@ def _observed_call_positions_8616(
     return before, entry
 
 
-def _stack_probe_helper_position_8616(
-    artifact: IRFunctionArtifact, block: IRBlock, instruction_index: cython.longlong, call: IRInstr,
-) -> CallStackPosition8616 | None:
-    """Prove one CALL position against a byte-matched stack-probe helper.
-
-    The helper template certifies that its guarded failure exits branch past
-    the returning tail into the runtime's non-returning error path, so the
-    only stack pointer the caller observes at the return address is
-    ``+frame - request`` where ``request`` is the reaching constant AX write.
-    An unidentified helper, a dynamic request, or an unbound frame keeps the
-    generic refusal. Semantics imports stay function-local: the helper census
-    is needed only on the refused path.
-    """
-    candidate: object
-    coordinates: object
-    effect: object
-    evidence: object
-    expected_frame: object
-    positions: object
-    project: object
-    source: object
-    from inertia.semantics.call_stack_allocation import (
-        collect_call_stack_allocation_candidates_8616,
-    )
-    from inertia.semantics.compiler_helpers import (
-        CompilerHelperEvidenceKind8616,
-        identify_x86_16_compiler_helper_at_8616,
-    )
-
-    effect = call.call_stack_effect
-    coordinates = effect.stack_coordinates if effect is not None else None
-    source = coordinates.source if coordinates is not None else None
-    project = source.project if source is not None else None
-    if coordinates is None or project is None or operator.ne(coordinates.callsite_addr, call.addr):
-        return None
-    if (type(coordinates.return_addr) is not int
-            or type(coordinates.return_frame_bytes) is not int
-            or type(coordinates.target_addr) is not int):
-        return None
-    evidence = identify_x86_16_compiler_helper_at_8616(project, coordinates.target_addr)
-    expected_frame = (
-        {CompilerHelperEvidenceKind8616.STACK_PROBE: 2,
-         CompilerHelperEvidenceKind8616.STACK_PROBE_FAR: 4}.get(evidence.kind)
-        if evidence is not None
-        else None
-    )
-    if expected_frame is None or operator.ne(expected_frame, coordinates.return_frame_bytes):
-        return None
-    # The lifted CALL target is a TMP expression; bind the coordinate's
-    # already-authenticated target into a CONST view so the semantics census
-    # sees the same proven call it records for summary-fed consumers.
-    bound_call = replace(
-        call, args=(IRValue(MemSpace.CONST, const=coordinates.target_addr, size=4),))
-    bound_artifact = replace(artifact, blocks=(replace(
-        block, instrs=tuple(bound_call if entry is call else entry
-                            for entry in iter(block.instrs))),))
-    candidate = collect_call_stack_allocation_candidates_8616(
-        project, bound_artifact).get(call.addr)
-    allocation = candidate.allocation_size if candidate is not None else None
-    if type(allocation) is not int or not 0 <= allocation <= 0xFFFF:
-        return None
-    positions = _observed_call_positions_8616(artifact, block, instruction_index, call)
-    if positions is None:
-        return None
-    before, entry = positions
-    if operator.ne((entry - before) & 0xffff, (-coordinates.return_frame_bytes) & 0xffff):
-        return None
-    return CallStackPosition8616(
-        artifact.function_addr, block.addr, instruction_index, call.addr,
-        coordinates.target_addr, coordinates.return_addr,
-        coordinates.return_frame_bytes, before, entry, before - allocation,
-    )
-
-
 def prove_call_stack_position_8616(
     artifact: IRFunctionArtifact, block_addr: cython.longlong, instruction_index: cython.longlong,
 ) -> CallStackPositionResult8616:
@@ -255,7 +200,6 @@ def prove_call_stack_position_8616(
     """
     block: object
     coordinates: object
-    helper_position: object
     positions: object
     blocks = {block.addr: block for block in iter(artifact.blocks)}
     if (artifact.refusals or operator.ne(len(blocks), len(artifact.blocks))
@@ -273,10 +217,6 @@ def prove_call_stack_position_8616(
     if (coordinates is None or coordinates.return_addr is None
             or coordinates.return_frame_bytes is None or coordinates.net_sp_delta is None
             or coordinates.target_addr is None):
-        helper_position = _stack_probe_helper_position_8616(
-            artifact, block, instruction_index, call)
-        if helper_position is not None:
-            return CallStackPositionResult8616(helper_position, None)
         return CallStackPositionResult8616(None, CallStackPositionRefusal8616.UNPROVEN_EFFECT)
     positions = _observed_call_positions_8616(artifact, block, instruction_index, call)
     if positions is None:

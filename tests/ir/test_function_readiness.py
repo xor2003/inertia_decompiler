@@ -756,3 +756,90 @@ def test_code_encoding_cache_respects_depth_refusal() -> None:
     deep = _implementation_constant_8616((producer.__code__,), depth=63)
     shallow = _implementation_constant_8616((producer.__code__,))
     assert deep is None and shallow is not None
+
+
+def test_compiled_callable_digest_binds_defining_module_file(tmp_path, monkeypatch) -> None:
+    """Parent red: compiled (non-FunctionType) producers must still have identity.
+
+    Under the Cython-compiled tree the lifter/builder producers are extension
+    callables without Python code objects; the digest previously returned
+    None, disabling every source-revision observation (callee imports then
+    refused ``source_unavailable``, collapsing the declared-entry selector
+    chain). The compiled callable binds its defining module's loaded file
+    bytes plus its qualified name, exactly like the class digest.
+    """
+    import hashlib
+    import os
+    import sys
+    from types import ModuleType
+
+    from inertia.ir.function_readiness_contracts import _implementation_digest_8616
+
+    module = ModuleType("readiness_compiled_producer_control")
+    path = tmp_path / "compiled_producer.bin"
+    content = b"compiled implementation\x00" * 4096
+    path.write_bytes(content)
+    module.__file__ = str(path)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    class _CompiledLike:
+        """Extension-callable shape: callable, qualified, module-bound."""
+
+        __module__ = module.__name__
+        __qualname__ = "_CompiledLike"
+
+        def __call__(self) -> int:
+            return 0
+
+    producer = _CompiledLike()
+    digest = _implementation_digest_8616(producer)
+    assert digest is not None and digest.startswith("compiled:")
+    expected = hashlib.sha256(content)
+    expected.update(f"{module.__name__}\x00_CompiledLike".encode())
+    assert digest == "compiled:" + expected.hexdigest()
+
+    metadata = path.stat()
+    path.write_bytes(b"x" + content[1:])
+    os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+    assert path.stat().st_size == metadata.st_size
+    assert _implementation_digest_8616(producer) != digest
+
+
+def test_source_identity_keys_reuse_per_producer_triple(tmp_path, monkeypatch) -> None:
+    """Parent red: one identity computation per exact producer triple.
+
+    Every source observation re-streamed the multi-megabyte compiled module
+    digests (11.1 s inside one scoped publish on MAIN). The pair is now
+    memoized per exact producer-object triple plus the freshly recomputed
+    architecture key, so an in-place architecture mutation (same project and
+    arch object) still invalidates, and a replaced callable is a new object
+    and misses the cache. The direct implementation digests keep their own
+    per-call file-freshness contract (see the content-revision controls).
+    """
+    import time as _time
+
+    from inertia.cli.project_loading import _build_project_from_bytes
+    from inertia.ir import function_readiness_contracts as contracts
+
+    project = _build_project_from_bytes(bytes.fromhex("89 d8 c3"), base_addr=0x1000, entry_point=0x1000)
+    first = contracts._source_identity_keys_8616(project)
+    assert first is not None
+
+    started = _time.perf_counter()
+    for _ in range(50):
+        again = contracts._source_identity_keys_8616(project)
+    duration_repeat = _time.perf_counter() - started
+    assert again == first
+    # The memoized path never streams module files: 50 identity lookups stay
+    # in the tens of milliseconds even on a contended host.
+    assert duration_repeat < 0.5
+
+    # In-place architecture mutation invalidates through the fresh arch key.
+    old_bits = project.arch.bits
+    project.arch.bits = 16 if old_bits != 16 else 32
+    try:
+        mutated = contracts._source_identity_keys_8616(project)
+        assert mutated is not None and mutated[0] != first[0]
+    finally:
+        project.arch.bits = old_bits
+        assert contracts._source_identity_keys_8616(project) == first

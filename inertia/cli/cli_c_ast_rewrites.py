@@ -3387,31 +3387,45 @@ class _StructuredSimplifyRun8616:
         """Run the binary rewrite arms in their original order."""
         result: object
         rewritten_and: object
-        arm: object
-        for arm in (
-            self._arm_widened_byte_pair_8616,
-            self._arm_far_pointer_mkfp_8616,
-            self._arm_word_delta_8616,
-            self._arm_addsub_linear_8616,
-            self._arm_const_fold_8616,
-        ):
-            result = arm(ctx)
-            if result is not None:
-                return result
+        # Sequential explicit calls: compiled tuple-of-bound-methods loops
+        # dereference a garbage arm pointer (gdb: __Pyx_NewRef(0x0)) — the
+        # same compiled family fixed in the postprocess delta classifier.
+        result = self._arm_widened_byte_pair_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_far_pointer_mkfp_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_word_delta_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_addsub_linear_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_const_fold_8616(ctx)
+        if result is not None:
+            return result
         rewritten_and = self._rewrite_and_over_or(ctx.node)
         if rewritten_and is not None:
             return rewritten_and
-        for arm in (
-            self._arm_bitwise_terms_8616,
-            self._arm_zero_identity_8616,
-            self._arm_addsub_fold_8616,
-            self._arm_same_expr_8616,
-            self._arm_mul_8616,
-            self._arm_and_8616,
-        ):
-            result = arm(ctx)
-            if result is not None:
-                return result
+        result = self._arm_bitwise_terms_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_zero_identity_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_addsub_fold_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_same_expr_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_mul_8616(ctx)
+        if result is not None:
+            return result
+        result = self._arm_and_8616(ctx)
+        if result is not None:
+            return result
         simplified_or = _simplify_zero_mul_or_expr(ctx.node, self.codegen)
         if simplified_or is not ctx.node:
             return simplified_or

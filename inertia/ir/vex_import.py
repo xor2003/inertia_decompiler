@@ -2926,6 +2926,13 @@ def apply_x86_16_vex_ir_artifact(project: object, codegen: object) -> cython.bin
     if declared_entry is not None:
         artifact = declared_entry.bundle.artifact
         function_ssa = None
+        # The declared bundle never publishes universally, so its function
+        # must still be findable by the canonical source-boundary lookup:
+        # bind the exact codegen function manager that owns this entry,
+        # exactly as the universal builder binds its own function.
+        from .function_readiness_contracts import bind_function_source_owner_8616
+
+        bind_function_source_owner_8616(project, function)
     if artifact is None:
         artifact = build_x86_16_ir_function_artifact(project, function)
     _attach_vex_ir_surface_8616(

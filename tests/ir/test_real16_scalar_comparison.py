@@ -24,3 +24,29 @@ def test_comparison_tmp_never_invents_unknown_operand(known):
     temps={7:99}
     owner._simulate_tmp_write_8616(row,dst,{'ax':5} if known else {},temps)
     assert temps == ({7:1} if known else {})
+
+
+@pytest.mark.parametrize('op,left,right,expected', [
+    ('Iop_Add16', 512, 4, 516),
+    ('Iop_Add32', 512, 4, 516),
+    ('Iop_Add64', 512, 4, 516),
+    ('Iop_Sub32', 0x10000, 2, 0xfffe),
+    ('Iop_Mul32', 0x10000, 0x10000, 0),
+    ('Iop_And32', 0xff00, 0xf0f0, 0xf000),
+    ('Iop_Or64', 0xff, 0x10000, 0x100ff),
+    ('Iop_Xor32', 0xff, 0xff, 0),
+    ('Iop_Shl32', 512, 4, 8192),
+    ('Iop_Shl64', 1, 40, 1 << 40),
+    ('Iop_Shr32', 0x10000, 4, 0x1000),
+    ('Iop_Shl16', 0x10000, 1, 0),
+])
+def test_whitelisted_binop_masks_at_declared_bit_width(op, left, right, expected):
+    """Parent red: compiled C-int shift wrapped 32/64-bit masks to zero.
+
+    Under the Cython-compiled tree ``mask = (1 << width) - 1`` evaluated to
+    0 for width 32/64 (C undefined behavior for a 32-bit ``int`` literal
+    shifted by >= 32), so every whitelisted 32/64-bit binop returned 0 and
+    the invocation census refused ``store_address_unproven`` at the first
+    address computation (e.g. ``SS<<4 + SP-2``).
+    """
+    assert owner._eval_binary_op_8616(op, left, right) == expected

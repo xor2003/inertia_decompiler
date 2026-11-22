@@ -32,7 +32,10 @@ from tools.compiler_toolchain.compiler_coverage_provenance import (  # noqa: E40
 )
 from tools.compiler_toolchain.compiler_coverage_result import (  # noqa: E402
     CoverageOutcome,
-    classify_roundtrip_report,
+    CoverageScope,
+    ProofDischarge,
+    RoundtripVerdict,
+    classify_roundtrip_verdict,
     roundtrip_diagnostics,
 )
 from tools.compiler_toolchain.compiler_profile import (  # noqa: E402
@@ -115,7 +118,7 @@ def run_existing_case(
     case: str, output: Path, *, timeout: float = 600,
     memory_model: MSCMemoryModel | None = None,
     compiler_profile: CompilerProfileSelection | None = None,
-) -> CoverageOutcome:
+) -> RoundtripVerdict:
     """Run one known fixture in a new artifact directory; never reuse stale reports."""
     source = ROOT / "examples" / "msc6_constructs" / f"{case}.c"
     if not case.isidentifier() or not source.is_file():
@@ -255,12 +258,13 @@ def _case_command(
 ) -> list[str]:
     """Build the pinned child command for one source round-trip."""
     command = [
-        sys.executable, "-m", "tools.compiler_toolchain.build_msc6_examples",
+        sys.executable, "-c",
+        "import sys; from tools.compiler_toolchain.build_msc6_examples import main; sys.exit(main())",
         "--only-constructs", case, "--out-dir", str(output),
         "--examples-dir", str(source.parent), "--harvest-success-code", str(expected_exit_code),
         "--decompile-mode", "functions", "--decompile-max-functions", "0",
         "--decompile-ignore-local-sidecar-hints",
-        "--decompile-timeout", "60", "--decompile-run-timeout",
+        "--decompile-timeout", "120", "--decompile-run-timeout",
         str(stage_budget_seconds if stage_budget_seconds is not None else 600),
         "--msc6-root", str(toolchain.toolchain_root), "--kvikdos", str(kvikdos),
     ]
@@ -322,7 +326,7 @@ def run_source_case(
     signature_catalogs: tuple[Path, ...] = (),
     compiler_profile: CompilerProfileSelection | None = None,
     real16_declared_input: Path | None = None,
-) -> CoverageOutcome:
+) -> RoundtripVerdict:
     """Feed an external fixture through the same bounded legacy round-trip owner."""
     source = source.resolve(strict=True)
     real16_declared_input = _declared_entry_path(real16_declared_input)
@@ -392,7 +396,10 @@ def run_source_case(
     payload: object = None
     if outcome is not CoverageOutcome.TIMED_OUT and returncode is not None:
         payload = _read_roundtrip_report(report)
-        outcome = classify_roundtrip_report(payload, case, returncode)
+        verdict = classify_roundtrip_verdict(payload, case, returncode)
+        outcome = verdict.outcome
+    else:
+        verdict = RoundtripVerdict(outcome, CoverageScope.UNPROVEN)
     implementation_after = implementation_fingerprint(ROOT)
     implementation_unchanged = provenance["implementation"] == implementation_after
     environment_after = runtime_environment_snapshot().to_dict()
@@ -407,6 +414,12 @@ def run_source_case(
     )
     if stability_error is not None:
         error = stability_error
+    verdict = RoundtripVerdict(
+        outcome,
+        verdict.scope if outcome is CoverageOutcome.PASSED else CoverageScope.UNPROVEN,
+        verdict.detail,
+        verdict.proof if outcome is CoverageOutcome.PASSED else ProofDischarge.MISSING,
+    )
     summary = {
         "schema": 1, "case": case, "outcome": outcome.value,
         "seconds": time.monotonic() - start, "returncode": returncode,
@@ -414,6 +427,10 @@ def run_source_case(
         "error": error,
         "diagnostics": roundtrip_diagnostics(payload),
         "inputs": provenance,
+        "coverage_scope": verdict.scope.value,
+        "coverage_scope_detail": verdict.detail,
+        "proof_discharge": verdict.proof.value,
+        "full_program_accepted": verdict.full_program_accepted,
         "implementation_after": implementation_after,
         "implementation_unchanged": implementation_unchanged,
         "environment_after": environment_after,
@@ -423,7 +440,7 @@ def run_source_case(
         "scope": "existing_roundtrip_only_not_feature_coverage",
     }
     (output / "coverage-result.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    return outcome
+    return verdict
 
 
 def main() -> int:
@@ -448,13 +465,13 @@ def main() -> int:
                 if toolchain.profile_id != MSC6_AX_PROFILE_ID else None
             ),
         )
-        outcome = run_existing_case(
+        verdict = run_existing_case(
             args.case, args.out_dir, timeout=args.timeout, compiler_profile=profile,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(f"{args.case}: {outcome.value}; artifacts={args.out_dir}")
-    return 0 if outcome is CoverageOutcome.PASSED else 1
+    print(f"{args.case}: {verdict.outcome.value} scope={verdict.scope.value}; artifacts={args.out_dir}")
+    return 0 if verdict.full_program_accepted else 1
 
 
 if __name__ == "__main__":

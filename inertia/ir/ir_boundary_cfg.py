@@ -22,15 +22,19 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
@@ -50,9 +54,7 @@ from .source_graph_binding import (
     ImmutableSourceGraphFacts8616,
     capture_immutable_source_graph_facts_8616,
 )
-import dataclasses
-import operator
-import builtins
+
 EntryJumpConsumingScope8616 = typing.TypeVar("EntryJumpConsumingScope8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 ScopedFunctionCFGProjection8616 = typing.TypeVar("ScopedFunctionCFGProjection8616")
@@ -259,20 +261,49 @@ class IRBoundaryCoverageResult8616:
         ``_scoped_coverage_failure_8616`` — so a stale view, a foreign
         entry, or a mutated native surface revokes it.
         """
+        return self.validated_projection_for(consuming_scope)[0] is None
+
+    def validated_projection_for(
+        self, consuming_scope: EntryJumpConsumingScope8616 | None,
+        *, mode: EntryProjectionMode8616 = EntryProjectionMode8616.CONTROL_ONLY,
+    ) -> tuple[
+        IRBoundaryCoverageFailure8616 | None,
+        ScopedFunctionCFGProjection8616 | None,
+    ]:
+        """Authenticate once; return the typed verdict and its projection.
+
+        Every check ``complete_for`` performs is preserved: the universal
+        branch re-verifies the recorded failure, the closed five-counter
+        ledger, and the full coverage recheck, and never yields a
+        projection. The scoped branch returns the identical
+        ``ScopedFunctionCFGProjection8616`` instance the coverage
+        authentication itself validated, so one consumer operation may
+        consume verdict and projection without a second identical replay
+        of the retained chain. Nothing is memoized: each call re-runs the
+        complete authentication — scope identity, pending-refusal and
+        census gates, and the independent native rederivation — and a
+        caller needing only the verdict consumes the first tuple element
+        exactly as ``complete_for`` does.
+        """
         if self.scoped_view is None:
             if self.failure is not None:
-                return False
+                return self.failure, None
             counts = (
                 self.raw_fact_count, self.normalized_fact_count,
                 self.classified_fact_count, self.materialized_count,
                 self.failure_count,
             )
             if any(type(count) is not int for count in iter(counts)) or counts != (1, 1, 1, 1, 0):
-                return False
-            return _coverage_failure_8616(
-                self.boundary.project, self.boundary, self.artifact
-            ) is None
-        return _scoped_coverage_failure_8616(self, consuming_scope) is None
+                return IRBoundaryCoverageFailure8616.SCOPED_EVIDENCE_INCONSISTENT, None
+            return (
+                _coverage_failure_8616(
+                    self.boundary.project, self.boundary, self.artifact
+                ),
+                None,
+            )
+        return _scoped_coverage_projection_8616(
+            self, consuming_scope, projection_mode=mode
+        )
 
 
 @cython.ccall
@@ -757,10 +788,14 @@ def _scoped_evidence_projection_8616(
     return native_failure, projection if native_failure is None else None
 
 
-def _scoped_coverage_failure_8616(
+def _scoped_coverage_projection_8616(
     coverage: IRBoundaryCoverageResult8616,
     consuming_scope: object,
-) -> IRBoundaryCoverageFailure8616 | None:
+    *, projection_mode: EntryProjectionMode8616 = EntryProjectionMode8616.CONTROL_ONLY,
+) -> tuple[
+    IRBoundaryCoverageFailure8616 | None,
+    ScopedFunctionCFGProjection8616 | None,
+]:
     """Re-run the scoped verdict on the retained result under one entry.
 
     The recorded failure is terminal; a live result then requires the
@@ -772,17 +807,20 @@ def _scoped_coverage_failure_8616(
     invocation domain can carry that coverage back-reference, so the cycle
     check stays ``Real16InvocationDomain8616``-exact; a near-call scope
     holds conditional callee closures instead and is re-authenticated end
-    to end by its own owner below.
+    to end by its own owner below. On success the second element carries
+    the identical CFG projection the evidence authentication validated —
+    callers consuming verdict alone discard it exactly as
+    ``_scoped_evidence_failure_8616`` does.
     """
     if coverage.failure is not None:
-        return coverage.failure
+        return coverage.failure, None
     counts = (
         coverage.raw_fact_count, coverage.normalized_fact_count,
         coverage.classified_fact_count, coverage.materialized_count,
         coverage.failure_count,
     )
     if any(type(count) is not int for count in iter(counts)) or counts != (1, 1, 1, 1, 0):
-        return IRBoundaryCoverageFailure8616.SCOPED_EVIDENCE_INCONSISTENT
+        return IRBoundaryCoverageFailure8616.SCOPED_EVIDENCE_INCONSISTENT, None
     from .real16_invocation_domain import Real16InvocationDomain8616
 
     if (
@@ -790,13 +828,14 @@ def _scoped_coverage_failure_8616(
         and type(consuming_scope) is Real16InvocationDomain8616
         and consuming_scope.coverage is coverage
     ):
-        return IRBoundaryCoverageFailure8616.SCOPED_SCOPE_UNBOUND
-    return _scoped_evidence_failure_8616(
+        return IRBoundaryCoverageFailure8616.SCOPED_SCOPE_UNBOUND, None
+    return _scoped_evidence_projection_8616(
         coverage.boundary.project,
         coverage.boundary,
         coverage.artifact,
         coverage.scoped_view,
         consuming_scope,
+        projection_mode=projection_mode,
     )
 
 

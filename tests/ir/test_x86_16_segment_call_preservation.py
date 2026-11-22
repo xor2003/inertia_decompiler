@@ -67,17 +67,28 @@ def test_callee_resolution_keeps_registry_conflicts_loudly_refused(monkeypatch: 
 
 
 def test_summary_refreshes_call_preservation_before_join(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The production summary stage must consume preservation before publishing."""
+    """The production summary stage must consume preservation before publishing.
+
+    The function resolution uses authentic input the real
+    ``_function_for_contract`` consult accepts — a project exposing
+    ``_inertia_active_structuring_function_8616`` whose ``addr`` matches the
+    contract — because that ``ccall`` consult does not dispatch on module
+    attributes under compiled code. The real
+    ``build_x86_16_segment_control_transfers`` then runs on the namespace
+    function and derives zero transfer facts and zero preservation
+    requests — the same ``requests == ()`` the forced stub produced — and
+    the refresh consult (a local ``from``-import, dynamic in both modes)
+    keeps the identity assertions verbatim.
+    """
     import inertia.semantics.segment_call_preservation_stage as stage
     import inertia.semantics.segment_function_summary as summary
     from inertia.ir.segment_contract import SegmentFunctionContract
 
     local = SegmentFunctionContract(function_addr=0x1000)
     refreshed = replace(local)
-    project = SimpleNamespace()
+    function = SimpleNamespace(addr=0x1000)
+    project = SimpleNamespace(_inertia_active_structuring_function_8616=function)
     codegen = SimpleNamespace(_inertia_segment_function_contract=local)
-    monkeypatch.setattr(summary, "_function_for_contract", lambda *_: object())
-    monkeypatch.setattr(summary, "build_x86_16_segment_control_transfers", lambda *_: ())
     observed = []
 
     def refresh(project_arg, codegen_arg, caller, contracts, requests):

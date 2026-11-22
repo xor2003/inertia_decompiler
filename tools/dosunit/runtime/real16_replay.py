@@ -38,6 +38,7 @@ from tools.dosunit.runtime.real16_replay_model import (
     Real16Vector,
     ReplayEvent,
     ReplayEventKind,
+    ReplaySide,
     SegOffset,
     _RunState,
     effective_flags_mask,
@@ -561,6 +562,7 @@ def replay(
     image: Real16Image, entry: SegOffset, vector: Real16Vector, *,
     policy: Real16ReplayPolicy | None = None, instruction_limit: int = DEFAULT_INSTRUCTION_LIMIT,
     read_trace: list[tuple[int, int]] | None = None,
+    side: ReplaySide | None = None,
 ) -> Real16ReplayResult:
     """Run one vector to its return trap in a fresh segmented guest.
 
@@ -569,7 +571,8 @@ def replay(
     instruction count is a diagnostic and is never part of agreement.
     When ``read_trace`` is a list, every guest data read and write is appended
     as a ``(fetch ip, address)`` pair — evidence for pairing the memory cells
-    two binaries' identical code actually touches.
+    two binaries' identical code actually touches. ``side`` selects which
+    differential run this is: side-scoped patches seed only that run's guest.
     """
     mask = effective_flags_mask(vector.flags_mask)
     if not backend_available():
@@ -579,7 +582,7 @@ def replay(
     policy = policy or Real16ReplayPolicy()
     if instruction_limit <= 0:
         raise ValueError("instruction budget must be positive")
-    guest = _initialize_guest(image, entry, vector, policy)
+    guest = _initialize_guest(image, entry, vector, policy, side=side)
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     decoder.detail = True
     state = _RunState()
@@ -620,6 +623,7 @@ def capture(
     policy: Real16ReplayPolicy | None = None,
     instruction_limit: int = DEFAULT_INSTRUCTION_LIMIT,
     trace_limit: int = DEFAULT_TRACE_LIMIT,
+    side: ReplaySide | None = None,
 ) -> Real16CaptureResult:
     """Run one vector to a declared fetch boundary and snapshot real state.
 
@@ -650,7 +654,7 @@ def capture(
             CaptureStatus.BOUNDARY_INVALID, entry, boundary, None, (), (), (), (), 0, (),
             trap, "boundary_outside_declared_code", mask,
         )
-    guest = _initialize_guest(image, entry, vector, policy)
+    guest = _initialize_guest(image, entry, vector, policy, side=side)
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     decoder.detail = True
     state = _RunState()

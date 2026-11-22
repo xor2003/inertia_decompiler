@@ -15,8 +15,11 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
+import subprocess
 import sys
 import sysconfig
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +29,112 @@ MODULE: str = "inertia.frontend.x86_16.lift_86_16"
 CACHE: Path = ROOT / ".cache/cython-vex"
 DIRECTIVES: dict[str, int | bool] = {"language_level": 3, "annotation_typing": False, "binding": True, "infer_types": False}
 COMPILE_ARGS: tuple[str, ...] = ("-O2", "-g0")
+PIPE_FLAG: str = "-pipe"
 
 
 def _digest(path: Path) -> str:
     """Hash the exact authoritative source or built extension."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _compiler_command() -> str:
+    """Return the selected compiler command honoring ``CC`` overrides."""
+    return os.environ.get("CC", sysconfig.get_config_var("CC") or "cc")
+
+
+def _pipe_supported(command: str) -> bool:
+    """Probe ``-pipe`` on the selected compiler with an empty translation unit.
+
+    A compiler that rejects the flag, fails to run, or times out degrades to
+    the base args; portability is verified, never assumed.
+    """
+    try:
+        result = subprocess.run(
+            [*shlex.split(command), PIPE_FLAG, "-x", "c", "-c", "-o", os.devnull, "-"],
+            input=b"", capture_output=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _compile_args(command: str) -> tuple[list[str], bool]:
+    """Return effective compile args and whether ``-pipe`` was verified."""
+    supported = _pipe_supported(command)
+    args = list(COMPILE_ARGS)
+    if supported:
+        args.append(PIPE_FLAG)
+    return args, supported
+
+
+def _recorded_inside_cohort_8616(cohort: Path, recorded: Path | None) -> bool:
+    """True only when the receipt-recorded artifact resolves inside the cohort.
+
+    An absolute, ``..``-escaping, or other-cohort path is never an accepted
+    artifact and must never be unlinked by cleanup.
+    """
+    if recorded is None:
+        return False
+    try:
+        return recorded.resolve().is_relative_to(cohort.resolve())
+    except OSError:
+        return False
+
+
+def _drop_unverified_outputs_8616(cohort: Path, recorded: Path | None) -> None:
+    """Remove cohort outputs the verifier could not bind to a valid receipt.
+
+    Incremental build tools treat a fresher artifact as up-to-date and would
+    silently keep corrupted bytes; removing unverified outputs forces an
+    honest relink. Deletion is limited to files inside this cohort only —
+    a receipt-supplied path outside it is never touched.
+    """
+    if _recorded_inside_cohort_8616(cohort, recorded) and recorded.is_file():
+        recorded.unlink()
+    for candidate in cohort.glob("lib/**/*.so"):
+        candidate.unlink()
+
+
+def _verified_cache_hit_8616(
+    *, receipt_path: Path, source: Path, cache: Path, cohort: Path, identity: dict,
+) -> tuple[Path | None, Path | None]:
+    """Return ``(hit, recorded)`` binding the artifact only on full agreement.
+
+    Every authoritative identity field — module, schema, source digest, ABI,
+    cython, compiler, flags, pipe support and directives — must match before
+    the artifact is trusted, and the recorded extension must resolve inside
+    this module's own cohort. A legacy cohort without a receipt, an unreadable
+    receipt, or any mismatch yields ``(None, recorded)`` so the caller rebuilds
+    explicitly; provenance is never fabricated from the current environment.
+    """
+    try:
+        receipt = json.loads(receipt_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    recorded: Path | None = None
+    extension = receipt.get("extension")
+    if isinstance(extension, str) and extension and not Path(extension).is_absolute():
+        candidate = cache / extension
+        if _recorded_inside_cohort_8616(cohort, candidate):
+            recorded = candidate
+    valid = receipt.get("receipt_schema") == 1
+    if valid:
+        for field, expected in identity.items():
+            if receipt.get(field) != expected:
+                valid = False
+                break
+    if valid and recorded is not None:
+        valid = recorded.is_file() and _digest(recorded) == receipt.get("extension_sha256")
+    elif valid:
+        valid = False
+    return (recorded if valid else None), recorded
+
+
+def _publish_active_manifest_8616(cache: Path, identity: dict) -> None:
+    """Atomically publish the shared active manifest for existing consumers."""
+    temporary = cache / f"active.{os.getpid()}.json"
+    temporary.write_text(json.dumps(identity, indent=2) + "\n")
+    temporary.replace(cache / "active.json")
 
 
 def build(
@@ -54,23 +158,38 @@ def build(
             annotate=True, force=force,
         )
         return Path(annotated[0].sources[0]).with_suffix(".html")
+    compile_args, pipe_ok = _compile_args(_compiler_command())
     identity = {
         "schema": 1,
+        "module": module,
         "source_sha256": _digest(source),
         "cache_tag": sys.implementation.cache_tag,
         "soabi": sysconfig.get_config_var("SOABI"),
         "cython": cython_version,
-        "compiler": os.environ.get("CC", sysconfig.get_config_var("CC")),
-        "extra_compile_args": list(COMPILE_ARGS),
+        "compiler": _compiler_command(),
+        "extra_compile_args": compile_args,
+        "pipe_supported": pipe_ok,
         "directives": DIRECTIVES,
     }
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
     cohort = cache / key
+    if not force:
+        hit, recorded = _verified_cache_hit_8616(
+            receipt_path=cohort / "receipt.json", source=source, cache=cache,
+            cohort=cohort, identity=identity,
+        )
+        if hit is not None:
+            # A verified hit still publishes the active manifest for this
+            # module — consumers resolving it must find the requested module,
+            # not whichever one built most recently.
+            _publish_active_manifest_8616(cache, identity)
+            return hit
+        _drop_unverified_outputs_8616(cohort, recorded)
     cohort.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(cohort)
     # Python tracebacks and annotation HTML retain source diagnostics. Emitting
     # DWARF for this large generated C file adds build work and artifact size.
-    extension = Extension(module, [str(source)], extra_compile_args=list(COMPILE_ARGS))
+    extension = Extension(module, [str(source)], extra_compile_args=compile_args)
     modules = cythonize([extension], build_dir=str(cohort / "cgen"), compiler_directives=DIRECTIVES, force=force)
     distribution = Distribution({"ext_modules": modules})
     command: Any = distribution.get_command_obj("build_ext")  # setuptools' dynamic command API
@@ -84,9 +203,11 @@ def build(
         raise RuntimeError("Module source changed during compilation; rebuild before activation")
     identity["extension"] = str(artifact.relative_to(cache))
     identity["extension_sha256"] = _digest(artifact)
-    temporary = cache / f"active.{os.getpid()}.json"
-    temporary.write_text(json.dumps(identity, indent=2) + "\n")
-    temporary.replace(cache / "active.json")
+    receipt = {"receipt_schema": 1, "built_epoch_s": time.time(), **identity}
+    receipt_temporary = cohort / f"receipt.{os.getpid()}.json"
+    receipt_temporary.write_text(json.dumps(receipt, indent=2) + "\n")
+    receipt_temporary.replace(cohort / "receipt.json")
+    _publish_active_manifest_8616(cache, identity)
     return artifact
 
 

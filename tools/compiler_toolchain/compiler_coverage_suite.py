@@ -25,7 +25,12 @@ from tools.compiler_toolchain.compiler_coverage_manifest import (  # noqa: E402
     load_manifest,
 )
 from tools.compiler_toolchain.compiler_coverage_rerun import failed_cases  # noqa: E402
-from tools.compiler_toolchain.compiler_coverage_result import CoverageOutcome  # noqa: E402
+from tools.compiler_toolchain.compiler_coverage_result import (  # noqa: E402
+    CoverageOutcome,
+    CoverageScope,
+    ProofDischarge,
+    RoundtripVerdict,
+)
 from tools.compiler_toolchain.compiler_coverage_runner import run_existing_case, run_source_case  # noqa: E402
 from tools.compiler_toolchain.compiler_profile import (  # noqa: E402
     MSC6_AX_PROFILE_ID,
@@ -74,7 +79,7 @@ def _run_frozen_case(
     stage_budget_seconds: int,
     evidence_path: Path | None,
     real16_declared_input: Path | None = None,
-) -> CoverageOutcome:
+) -> RoundtripVerdict:
     """Verify every pin, then route one frozen row through the shared runner."""
     assert candidate.source is not None  # Guaranteed by schema-2 manifest load.
     source = _verify_pinned_input(
@@ -122,7 +127,7 @@ def _run_candidate(
     profile: CompilerProfileSelection | None,
     evidence_path: Path | None,
     real16_declared_input: Path | None = None,
-) -> CoverageOutcome:
+) -> RoundtripVerdict:
     """Dispatch one selected row through the existing runner boundary."""
     if manifest_schema == 2:
         if stage_budget_seconds is None:
@@ -161,6 +166,10 @@ def _summary_row(
         "expected_exit_code": candidate.expected_exit_code,
         "obligations": candidate.obligations,
         "outcome": CoverageOutcome.NOT_ATTEMPTED.value,
+        "coverage_scope": CoverageScope.UNPROVEN.value,
+        "coverage_scope_detail": "",
+        "proof_discharge": ProofDischarge.MISSING.value,
+        "full_program_accepted": False,
         "attempted": False,
         "artifacts": str(artifacts),
         "error": pending,
@@ -181,6 +190,9 @@ def _write_suite_summary(
     passed = completed == len(selected) and all(
         row["outcome"] == CoverageOutcome.PASSED.value for row in rows
     )
+    full_program_passed = completed == len(selected) and all(
+        row.get("full_program_accepted") is True for row in rows
+    )
     summary = {
         "schema": 1,
         "manifest": str(manifest_path.resolve()),
@@ -192,6 +204,10 @@ def _write_suite_summary(
         "denominator": len(manifest.cases),
         "completed": completed,
         "roundtrips_passed": passed,
+        "roundtrips_passed_note": (
+            "outcome-level round-trips only; not full-program acceptance"
+        ),
+        "full_program_passed": full_program_passed,
         "feature_coverage_verified": False,
         "cases": rows,
     }
@@ -233,23 +249,31 @@ def run_suite(
     for index, (candidate, artifacts) in enumerate(zip(selected, artifacts_by_index, strict=True)):
         error: str | None = None
         try:
-            outcome = _run_candidate(
+            verdict = _run_candidate(
                 manifest.schema, candidate, artifacts, timeout=timeout,
                 stage_budget_seconds=manifest.stage_budget_seconds,
                 profile=profile, evidence_path=profile_evidence,
                 real16_declared_input=real16_declared_input,
             )
         except (OSError, ValueError) as failure:
-            outcome = CoverageOutcome.HARNESS_FAILED
+            verdict = RoundtripVerdict(CoverageOutcome.HARNESS_FAILED, CoverageScope.UNPROVEN)
             error = str(failure)
+        outcome = verdict.outcome
         completed += 1
         rows[index] = {
             **_summary_row(candidate, artifacts, pending="", profile=profile),
             "outcome": outcome.value,
+            "coverage_scope": verdict.scope.value,
+            "coverage_scope_detail": verdict.detail,
+            "proof_discharge": verdict.proof.value,
+            "full_program_accepted": verdict.full_program_accepted,
             "attempted": True,
             "error": error,
         }
-        print(f"{candidate.identifier}: {outcome.value}; artifacts={artifacts}", flush=True)
+        print(
+            f"{candidate.identifier}: {outcome.value} scope={verdict.scope.value} "
+            f"proof={verdict.proof.value}; artifacts={artifacts}", flush=True,
+        )
         halt_reason = (
             f"stopped after {candidate.identifier}: {outcome.value}"
             if manifest.schema == 2 and error is None
@@ -267,7 +291,7 @@ def run_suite(
             output, manifest_path, digest, manifest, profile, selected, rows, completed,
         )
     return completed == len(selected) and all(
-        row["outcome"] == CoverageOutcome.PASSED.value for row in rows
+        row.get("full_program_accepted") is True for row in rows
     )
 
 

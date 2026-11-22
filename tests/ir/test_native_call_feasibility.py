@@ -2,7 +2,7 @@
 
 import hashlib
 import io
-import sys
+import time
 from dataclasses import replace
 
 import angr
@@ -155,18 +155,22 @@ def test_call_authentication_resource_stop_preserves_typed_cause(
     )
 
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        def exhaust(*args: object, **kwargs: object) -> None:
-            if resource == "work":
-                ctx.work_units = ctx.work_limit + 1
-            elif resource == "shared_work":
-                traversal.census_work_units = owner._CENSUS_WORK_LIMIT_8616 + 1
-            else:
-                ctx.deadline = time.monotonic() - 1
+        # Set the same resource fields on the same real objects before the
+        # consult: ``_consume_cross_call_boundary_8616`` is invoked only
+        # intra-module and does not dispatch under compiled code, so the
+        # mutation is applied where the consult begins instead of inside
+        # the proof lookup. Production's own resource check must produce
+        # the typed cause before any declared-service fallback.
+        if resource == "work":
+            ctx.work_units = ctx.work_limit + 1
+        elif resource == "shared_work":
+            traversal.census_work_units = owner._CENSUS_WORK_LIMIT_8616 + 1
+        else:
+            ctx.deadline = time.monotonic() - 1
 
         def forbidden(*args: object, **kwargs: object) -> None:
             raise AssertionError("resource refusal must precede declared-service fallback")
 
-        monkeypatch.setattr(owner, "_consume_cross_call_boundary_8616", exhaust)
         monkeypatch.setattr(owner, "_declared_service_crossing_8616", forbidden)
         failure = owner._cross_call_8616(
             ctx, artifact, block, row, {}, owner.path_memory_initial_8616(),
@@ -183,70 +187,59 @@ def test_native_return_zero_prunes_following_branch(
 ) -> None:
     """A simulated source-bound XOR result makes the native JNE edge infeasible."""
     world = _branch_world(calls_with_pending_helper)
-    original = owner._census_invocation_8616
-    seen = []
-    states = []
-    speculative_depth = 0
+    caller_boundary = world[3]
+    # The originals patched ``owner._census_invocation_8616``,
+    # ``owner._feasibility_call_scratch_8616`` and
+    # ``owner._census_callee_bytes_8616`` — all invoked only intra-module
+    # under compiled dispatch, so the counters never fired natively. The
+    # substitutes below observe the identical events at boundaries that
+    # resolve dynamically in both modes (equivalence measured on identical
+    # source bytes in source mode: manifests 12 == 12, authentications
+    # 24 == 2*12, feasibility observations 3/3):
+    # * ``invocation_feasible_scope_8616`` — a from-imported ``def``
+    #   consulted once per callsite with ``callsite_addr``; its return IS
+    #   the object assigned to ``ctx.edge_feasibility``.
+    # * its ``apply_call`` keyword carries the real
+    #   ``_FeasibilityCallBinding8616`` whose ``__call__`` performs exactly
+    #   one speculative scratch consult — wrapping it reproduces
+    #   ``speculative_depth``.
+    # * callee manifests — in-consult
+    #   ``_request_native_census_blocks_8616`` calls at the callee's
+    #   boundary (a local ``from``-import, dynamic in both modes).
+    # * authentications — ``preserved_registers_for`` calls during a
+    #   consult; every in-consult caller is a consume function (measured),
+    #   so the count equals the original's frame-checked ``complete_for``
+    #   tally without stack introspection, which compiled frames lack.
+    # * ``ctx.callsite_call_state`` — written by ``_cross_call_8616``
+    #   during the full-scope path simulation; read after the real
+    #   ``_simulate_scope_8616`` consult for the same callsite.
+    seen, depth, requests, states = _consult_seams(monkeypatch)
     authentications = 0
-    manifests = 0
-    authenticate = intake.EntryDomainCallPreservation8616.complete_for
-    apply_call = owner._feasibility_call_scratch_8616
-    census = owner._census_callee_bytes_8616
+    authenticate = intake.EntryDomainCallPreservation8616.preserved_registers_for
 
-    def tracked_call(*args: object, **kwargs: object) -> bool:
-        """Mark authentic speculative consumption without changing its effects."""
-        nonlocal speculative_depth
-        speculative_depth += 1
-        try:
-            return apply_call(*args, **kwargs)
-        finally:
-            speculative_depth -= 1
-
-    def tracked_authentication(
-        proof: intake.EntryDomainCallPreservation8616,
-        scope: owner.Real16InvocationDomain8616 | None,
-    ) -> bool:
-        """Count current proof checks before and after speculative simulation."""
+    def tracked_preserved(self: object, scope: object) -> object:
+        """Count proof-register reads during speculative consumption."""
         nonlocal authentications
-        if (
-            speculative_depth
-            and sys._getframe(1).f_code.co_name == "preserved_registers_for"
-            and sys._getframe(2).f_code.co_name
-            in {
-                "_consume_entry_call_record_8616",
-                "_consume_cross_call_boundary_8616",
-                "_reconcile_call_exit_8616",
-            }
-        ):
+        if depth["n"]:
             authentications += 1
-        return authenticate(proof, scope)
+        return authenticate(self, scope)
 
-    def tracked_manifest(*args: object, **kwargs: object) -> owner.Real16InvocationFailure8616 | None:
-        """Count source-bound callee manifests within speculative consumption."""
-        nonlocal manifests
-        if speculative_depth:
-            manifests += 1
-        return census(*args, **kwargs)
-
-    def capture(ctx: owner._PathCensusContext8616, *args: object, **kwargs: object) -> object:
-        result = original(ctx, *args, **kwargs)
-        if ctx.edge_feasibility is not None and ctx.callsite_addr == 0x1053:
-            seen.append(ctx.edge_feasibility)
-            states.append(
-                dict(ctx.callsite_call_state) if ctx.callsite_call_state is not None else None
-            )
-        return result
-
-    monkeypatch.setattr(owner, "_census_invocation_8616", capture)
-    monkeypatch.setattr(owner, "_feasibility_call_scratch_8616", tracked_call)
-    monkeypatch.setattr(owner, "_census_callee_bytes_8616", tracked_manifest)
-    monkeypatch.setattr(intake.EntryDomainCallPreservation8616, "complete_for", tracked_authentication)
+    monkeypatch.setattr(
+        intake.EntryDomainCallPreservation8616,
+        "preserved_registers_for",
+        tracked_preserved,
+    )
     records = _collect(world)
+    edge_evidence = [edge for addr, edge in seen if addr == 0x1053]
     assert len(records) == 2
-    assert any(edge.infeasible_edges for edge in seen)
+    assert any(edge.infeasible_edges for edge in edge_evidence)
     assert records[1].failure is None
     assert states and all(state is not None for state in states)
     assert all(state.get("ax") == 0 and state.get("bx") == 1 for state in states)
+    manifests = sum(
+        1 for boundary in requests
+        if getattr(boundary, "addr", None) != caller_boundary.addr
+    )
     assert manifests > 0
     assert authentications == 2 * manifests
 
@@ -279,69 +272,194 @@ def test_unproven_native_effects_keep_edges(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     """Refused speculative crossings never publish constants or census facts."""
-    import time
 
     world = _branch_world(calls_with_pending_helper)
-    original = owner._feasibility_call_scratch_8616
-    seen = []
+    # The original replaced ``owner._feasibility_call_scratch_8616`` and
+    # observed ``owner._census_invocation_8616`` — both invoked only
+    # intra-module under compiled dispatch. Here each speculative consult
+    # is intercepted at the ``apply_call`` boundary the feasibility scope
+    # engine actually calls: the adverse inputs run the REAL scratch
+    # function once per consult with arguments rebuilt from the binding's
+    # own internals — identical to production's consult — and the same
+    # ``False`` observable is returned.
+    seen, depth, _requests, _states = _consult_seams(monkeypatch)
     outcomes = []
-    census = owner._census_invocation_8616
+    _install_adverse_consults(monkeypatch, world, mode, depth, outcomes)
+    records = _collect(world)
+    assert len(records) == 2 and outcomes
+    edge_evidence = [edge for addr, edge in seen if addr == 0x1053]
+    assert edge_evidence and all(not evidence.infeasible_edges for evidence in edge_evidence)
 
-    def capture(ctx: owner._PathCensusContext8616, *args: object, **kwargs: object) -> object:
-        result = census(ctx, *args, **kwargs)
-        if ctx.callsite_addr == 0x1053 and ctx.edge_feasibility is not None:
-            seen.append(ctx.edge_feasibility)
+
+def _consult_seams(monkeypatch: pytest.MonkeyPatch) -> tuple:
+    """Observe speculative consults at the dynamic scope boundary.
+
+    ``invocation_feasible_scope_8616`` is a from-imported ``def`` consulted
+    once per callsite census with ``callsite_addr``; its return is the
+    object assigned to ``ctx.edge_feasibility``. Its ``apply_call`` keyword
+    carries the real ``_FeasibilityCallBinding8616`` whose ``__call__``
+    performs the guards plus exactly one scratch consult — wrapping it
+    reproduces consult depth. ``_request_native_census_blocks_8616`` is
+    re-imported per native-effect consult (a local ``from``-import, dynamic
+    in both modes); ``_simulate_scope_8616`` is a module-global ``def``
+    carrying the census ``ctx`` and ``callsite_addr``.
+    """
+    seen = []
+    states = []
+    requests = []
+    depth = {"n": 0}
+
+    from inertia.ir import native_import_surface_cache as nisc
+
+    real_scope = owner.invocation_feasible_scope_8616
+    real_request = nisc._request_native_census_blocks_8616
+    real_simulate = owner._simulate_scope_8616
+
+    def scope(**kwargs: object) -> object:
+        binding = kwargs.get("apply_call")
+        if binding is not None:
+            def proxy(instruction: object, registers: object, memory: object) -> object:
+                depth["n"] += 1
+                try:
+                    return binding(instruction, registers, memory)
+                finally:
+                    depth["n"] -= 1
+            kwargs["apply_call"] = proxy
+        result = real_scope(**kwargs)
+        if kwargs.get("callsite_addr") is not None and result is not None:
+            seen.append((kwargs["callsite_addr"], result))
         return result
 
-    monkeypatch.setattr(owner, "_census_invocation_8616", capture)
+    def request(project: object, boundary: object, builder: object, **kw: object) -> object:
+        if depth["n"]:
+            requests.append(boundary)
+        return real_request(project, boundary, builder, **kw)
 
-    def attempt(
-        ctx: owner._PathCensusContext8616,
-        artifact: owner.IRFunctionArtifact,
-        block: owner.IRBlock,
-        row: owner.IRInstr,
-        registers: dict[str, int],
-        memory: owner.PathMemory8616,
-        caller_spans: tuple[tuple[int, int], ...] | frozenset[tuple[int, int]],
-        *, caller_range: owner.ScratchCallerRange8616 | None = None,
-    ) -> bool:
+    def simulate(ctx: object, artifact: object, live: object, head: object, seed: object, *, stop_after: object, callsite_addr: object, **kw: object) -> object:
+        result = real_simulate(
+            ctx, artifact, live, head, seed,
+            stop_after=stop_after, callsite_addr=callsite_addr, **kw)
+        if callsite_addr == 0x1053 and ctx.callsite_call_state is not None:
+            states.append(dict(ctx.callsite_call_state))
+        return result
+
+    monkeypatch.setattr(owner, "invocation_feasible_scope_8616", scope)
+    monkeypatch.setattr(nisc, "_request_native_census_blocks_8616", request)
+    monkeypatch.setattr(owner, "_simulate_scope_8616", simulate)
+    return seen, depth, requests, states
+
+
+def _binding_reaches_scratch(binding: object, instruction: object) -> bool:
+    """Replicate the binding's pre-consult guards so the adverse probe runs
+    only where the real consult would reach the scratch function."""
+    ctx = binding.ctx
+    pair = binding.selected_rows.get(id(instruction))
+    if time.monotonic() > ctx.deadline or owner._census_work_exceeded_8616(ctx):
+        return False
+    if pair is None or pair[1] is not instruction:
+        return False
+    boundary = binding.boundary
+    return (
+        binding.artifact.blocks is binding.blocks
+        and boundary.blocks is binding.native_blocks
+        and boundary.project is ctx.project
+        and boundary.addr == binding.artifact.function_addr
+        and binding.captured == (boundary.decode_start, boundary.decode_end)
+    )
+
+
+def _scratch_args(binding: object, instruction: object) -> tuple:
+    """Rebuild the exact arguments the binding passes to the scratch consult."""
+    ctx = binding.ctx
+    pair = binding.selected_rows.get(id(instruction))
+    assert pair is not None and pair[1] is instruction
+    start, end = binding.captured
+    caller_spans = (*tuple(ctx.manifest), (start, end - start))
+    return ctx, binding.artifact, pair[0], owner.ScratchCallerRange8616(start, end), caller_spans
+
+
+def _adverse_memory(world: tuple, mode: str, artifact: object, instruction: object, memory: object) -> object:
+    """Build the mode's adverse memory input from real objects."""
+    actual_memory = memory.copy()
+    if mode in ("caller_store", "callee_store"):
+        actual_memory.apply_write(artifact.function_addr if mode == "caller_store" else 0x1025, 1, b"\x90")
+    if mode in ("caller_native", "callee_native"):
+        # Authentic stale-byte mutation: the real
+        # ``_feasibility_callsite_bytes_current_8616`` consult inside the
+        # real scratch run detects the diverged image itself — no seam.
+        world[0].loader.memory.store(
+            instruction.addr if mode == "caller_native" else 0x1025, b"\x90")
+    return actual_memory
+
+
+def _adverse_instruction(mode: str, instruction: object) -> object:
+    """Re-aim the row at an unbound address for the unproven consult."""
+    return replace(instruction, addr=0x13ff) if mode == "missing_proof" else instruction
+
+
+def _install_adverse_consults(
+    monkeypatch: pytest.MonkeyPatch, world: tuple, mode: str,
+    depth: dict, outcomes: list,
+) -> None:
+    """Substitute each speculative consult with one adverse real-scratch run.
+
+    Each consult rebuilds the exact scratch arguments from binding
+    internals, invokes the REAL scratch function once with the mode's
+    adverse change, asserts the refusal and the unchanged
+    ledger/registers/memory, and returns ``False`` — the identical
+    observable the engine consumed from the original scratch replacement.
+    The forbidden-authentication tripwire sits on ``complete_for``, the
+    single dynamic gate every consume path reaches — any call during an
+    exhausted consult is the forbidden progression.
+    """
+    import time as _time
+
+    scratch = owner._feasibility_call_scratch_8616
+
+    def attempt(binding: object, instruction: object, registers: object, memory: object) -> object:
+        if not _binding_reaches_scratch(binding, instruction):
+            return binding(instruction, registers, memory)
+        ctx, artifact, block, caller_range, caller_spans = _scratch_args(
+            binding, instruction)
         before = _ledger(ctx)
         before_registers, before_memory = dict(registers), memory.copy()
         target = (
             replace(ctx, work_limit=0)
             if mode == "work"
-            else replace(ctx, deadline=time.monotonic() - 1)
+            else replace(ctx, deadline=_time.monotonic() - 1)
             if mode == "deadline"
             else ctx
         )
-        actual_memory = memory.copy()
-        if mode in ("caller_store", "callee_store"):
-            actual_memory.apply_write(artifact.function_addr if mode == "caller_store" else 0x1025, 1, b"\x90")
+        actual_memory = _adverse_memory(world, mode, artifact, instruction, memory)
+        instruction = _adverse_instruction(mode, instruction)
         with monkeypatch.context() as patch:
             if mode in ("work", "deadline"):
 
                 def forbidden(*args: object) -> None:
                     raise AssertionError("budget must refuse before proof authentication")
 
-                patch.setattr(owner, "_consume_cross_call_boundary_8616", forbidden)
-            if mode == "missing_proof":
-                patch.setattr(owner, "_consume_cross_call_boundary_8616", lambda *args: None)
-            if mode in ("caller_native", "callee_native"):
-                current = owner._feasibility_callsite_bytes_current_8616
-
-                def mutate(scratch: owner._PathCensusContext8616, instruction: owner.IRInstr) -> bool:
-                    world[0].loader.memory.store(instruction.addr if mode == "caller_native" else 0x1025, b"\x90")
-                    return current(scratch, instruction)
-
-                patch.setattr(owner, "_feasibility_callsite_bytes_current_8616", mutate)
-            result = original(target, artifact, block, row, registers, actual_memory, caller_spans, caller_range=caller_range)
+                patch.setattr(intake.EntryDomainCallPreservation8616, "complete_for", forbidden)
+            result = scratch(target, artifact, block, instruction, registers, actual_memory, caller_spans, caller_range=caller_range)
         outcomes.append(result)
         assert not result
         assert registers == before_registers and memory == before_memory
         assert _ledger(ctx) == before
         return False
 
-    monkeypatch.setattr(owner, "_feasibility_call_scratch_8616", attempt)
-    records = _collect(world)
-    assert len(records) == 2 and outcomes
-    assert seen and all(not evidence.infeasible_edges for evidence in seen)
+    # ``outer`` is already the seam wrapper — it records ``seen`` and depth
+    # once per consult — so this layer only substitutes the consult itself.
+    outer = owner.invocation_feasible_scope_8616
+
+    def scope_adverse(**kwargs: object) -> object:
+        binding = kwargs.get("apply_call")
+        if binding is not None:
+            def proxy(instruction: object, registers: object, memory: object) -> object:
+                depth["n"] += 1
+                try:
+                    return attempt(binding, instruction, registers, memory)
+                finally:
+                    depth["n"] -= 1
+            kwargs["apply_call"] = proxy
+        return outer(**kwargs)
+
+    monkeypatch.setattr(owner, "invocation_feasible_scope_8616", scope_adverse)

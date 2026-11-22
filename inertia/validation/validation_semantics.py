@@ -46,11 +46,13 @@ _CALL_STMT_RE_8616 = re.compile(r"^(?P<name>[A-Za-z_]\w*)\s*\((?P<args>.*)\)\s*;
 _SIMPLE_ASSIGN_RE_8616 = re.compile(
     r"^(?:[A-Za-z_]\w*(?:\s+|\s*\*\s*)+)?(?P<lhs>[A-Za-z_]\w*)\s*=\s*(?P<rhs>[^;]+)\s*;\s*$"
 )
+# ``stack_sp_[mp]<hex>_<size>`` is the typed display-name convention for a
+# RESOLVED bp-relative stack projection (stack_variable_display_names); such a
+# named, declared local is not an unresolved placeholder.
 _PLACEHOLDER_STACK_RE_8616 = re.compile(
     r"(?<![A-Za-z0-9_])(?:&\s*)?"
-    r"(?:s_[0-9a-f]+|stack_(?!object_[0-9a-f]+\b)\w*)"
+    r"(?:s_[0-9a-f]+|stack_(?!object_[0-9a-f]+\b|sp_[mp][0-9a-f]+_[0-9]+\b)\w*)"
     r"(?![A-Za-z0-9_])",
-    re.IGNORECASE,
 )
 _RAW_STACK_NAME_RE_8616 = re.compile(r"(?<![A-Za-z0-9_])s_[0-9a-f]+(?![A-Za-z0-9_])", re.IGNORECASE)
 _UNRESOLVED_STACK_BASE_ACCESS_RE_8616 = re.compile(

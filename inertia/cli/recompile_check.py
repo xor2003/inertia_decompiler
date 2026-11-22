@@ -242,7 +242,14 @@ def _with_runtime_header_8616(c_text: object, *, target: object) -> object:
             return text
         return f"{render_c_runtime_header_8616(target)}\n{text.lstrip()}"
     if target == "msc-dos":
-        if "#define SEG_U8(seg, off)" in text and "#include <dos.h>" in text.lower():
+        # A portable runtime also defines SEG_U8 and may include dos.h
+        # incidentally; only the absence of the portable memory object
+        # proves the text already carries the DOS dialect's header.
+        if (
+            "#define SEG_U8(seg, off)" in text
+            and "#include <dos.h>" in text.lower()
+            and "extern uint8_t inertia_memory[];" not in text
+        ):
             return text
         return f"{render_c_runtime_header_8616(target)}\n{text.lstrip()}"
     return f"{render_c_runtime_header_8616(target)}\n{text.lstrip()}"

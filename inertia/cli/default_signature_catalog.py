@@ -6,16 +6,15 @@ Responsibility: prepare optional signature catalogs without making signatures re
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import os
 from functools import lru_cache
 from pathlib import Path
 
-from tools.signatures.signature_catalog import build_signature_catalog, discover_signature_inputs
+import cython
+
 from tools.signatures.signature_matching_policy import signature_matching_disabled
-import builtins
 
 
 @cython.ccall
@@ -33,6 +32,8 @@ def _catalog_tool_manifest_path(output_path: Path) -> Path:
 @cython.ccall
 def _catalog_source_lines(catalog_root: Path) -> tuple[str, ...]:
     """Fingerprint source inputs, excluding generated catalog caches."""
+    from tools.signatures.signature_catalog import discover_signature_inputs
+
     path: object
     lines: list[str] = []
     for path in discover_signature_inputs((catalog_root,), recursive=True):
@@ -119,6 +120,8 @@ def default_signature_catalog_path(repo_root: Path | None = None) -> Path | None
             return output_path
         source_lines = _catalog_source_lines(catalog_root)
         try:
+            from tools.signatures.signature_catalog import build_signature_catalog
+
             build_signature_catalog(
                 (catalog_root,), output_path, recursive=True, cache_dir=cache_dir,
                 library_only=True,

@@ -508,3 +508,65 @@ def test_missing_required_expression_still_refuses_fingerprinting() -> None:
 
     with pytest.raises(AllocationFingerprintRefusal):
         _expr_key(None)
+
+
+def test_fingerprint_expr_keyers_bind_rustylib_dialect_fields() -> None:
+    """Parent red: keyers must read the installed dialect's real field names.
+
+    The Extract keyer read classic-angr ``bit_offset``/``operand`` while the
+    installed rustylib dialect stores ``offset``/``base``; MAIN 0x2291's
+    self-XOR chain (``Extract(Conv(...)) Xor Extract(Conv(...))``) refused the
+    whole function fingerprint with ``unsupported expression form NoneType/None``.
+    """
+    from inertia.frontend.x86_16.variable_allocation_convergence import _expr_key
+
+    E = ailment.Expr
+    vvar = E.VirtualVariable(1, 2, 16, E.VirtualVariableCategory.REGISTER)
+    conv = E.Convert(0, 16, 32, True, vvar)
+
+    zero = E.Const(0, 0, 16)
+    extract_a = E.Extract(0, 16, conv, zero, "Iend_LE")
+    extract_b = E.Extract(0, 16, vvar, zero, "Iend_LE")
+    assert _expr_key(extract_a)[0] == "extract"
+    assert _expr_key(extract_a) != _expr_key(extract_b)  # base operand bound
+
+    const = E.Const(0, 0x1234, 16)
+    insert_a = E.Insert(0, conv, zero, const, "Iend_LE")
+    insert_b = E.Insert(0, vvar, zero, const, "Iend_LE")
+    assert _expr_key(insert_a)[0] == "insert"
+    assert _expr_key(insert_a) != _expr_key(insert_b)  # base operand bound
+
+    reg_a = E.Register(0, 0, 16)
+    reg_b = E.Register(0, 0, 32)
+    assert _expr_key(reg_a) != _expr_key(reg_b)  # bits bound
+
+    tmp_a = E.Tmp(0, 1, 16)
+    tmp_b = E.Tmp(0, 1, 32)
+    assert _expr_key(tmp_a) != _expr_key(tmp_b)  # bits bound
+
+    load_plain = E.Load(0, vvar, 16, "Iend_LE")
+    load_guard = E.Load(0, vvar, 16, "Iend_LE", guard=conv)
+    assert _expr_key(load_plain) != _expr_key(load_guard)  # guard bound
+
+    conv_typed = E.Convert(0, 16, 32, True, vvar, to_type=E.Convert.TYPE_FP)
+    assert _expr_key(conv) != _expr_key(conv_typed)  # convert types bound
+
+
+def test_fingerprint_stmt_keyers_bind_rustylib_dialect_fields() -> None:
+    """Parent red: statement keyers must bind the dialect's guard/extra fields."""
+    from inertia.frontend.x86_16.variable_allocation_convergence import _stmt_key
+
+    E = ailment.Expr
+    S = ailment.Stmt
+    vvar = E.VirtualVariable(1, 2, 16, E.VirtualVariableCategory.REGISTER)
+    cond = E.Convert(0, 16, 32, True, vvar)
+    addr = E.BasePointerOffset(0, 16, "bp", -4)
+
+    store_plain = S.Store(0, addr, vvar, 16, "Iend_LE", ins_addr=0x100)
+    store_guard = S.Store(0, addr, vvar, 16, "Iend_LE", guard=cond, ins_addr=0x100)
+    assert _stmt_key(store_plain) != _stmt_key(store_guard)  # guard bound
+
+    call = E.Call(1, E.Const(0, 0x2000, 16), args=[E.Const(0, 7, 16)], bits=16)
+    side_plain = S.SideEffectStatement(0, call, ins_addr=0x100)
+    side_fp = S.SideEffectStatement(0, call, fp_ret_expr=cond, ins_addr=0x100)
+    assert _stmt_key(side_plain) != _stmt_key(side_fp)  # fp_ret_expr bound

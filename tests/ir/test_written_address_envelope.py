@@ -8,16 +8,18 @@ O(|known|) scan on a large canonical known-byte map. Intersecting,
 unbounded, oversized or foreign inputs keep the original exact lanes.
 """
 
+import importlib.machinery
+import importlib.util
 import sys
 import time
 from contextlib import contextmanager
 from itertools import combinations
-from types import SimpleNamespace
-from typing import cast
+from pathlib import Path
 
 import pytest
 from immutables import Map as ImmutableMap
 
+import inertia.ir
 from inertia.ir import real16_invocation_domain as owner
 from inertia.ir.real16_path_memory8616 import PathMemory8616
 from inertia.ir.real16_persistent_bytes8616 import (
@@ -48,16 +50,25 @@ def _ctx(
     limit: int = 100000,
     deadline: float | None = None,
 ) -> owner._PathCensusContext8616:
-    """Provide the exact resource fields this private guard consumes."""
-    return cast(
-        owner._PathCensusContext8616,
-        SimpleNamespace(
-            manifest=spans,
-            work_units=0,
-            accounted_work_units=0,
-            work_limit=limit,
-            deadline=time.monotonic() + 30 if deadline is None else deadline,
-        ),
+    """Provide a real census context the compiled guard accepts.
+
+    The installed extension enforces ``ctx: _PathCensusContext8616`` at
+    call time; a namespace fake cannot cross the boundary, so the fixture
+    builds the authentic dataclass and varies only the resource fields
+    this private guard consumes.
+    """
+    return owner._PathCensusContext8616(
+        project=None, selector=0, image=None, boot=None, chain=None,
+        call_preservations=(), entry_call_preservations=(),
+        declared_services=(), environment_digest=None, environment=None,
+        arena=None, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=None, callsite_call_state=None, callsite_memory=None,
+        manifest=spans, machine_bytes={}, native_blocks={},
+        checked_stores=0, censused_callees=set(), raw_facts=set(),
+        normalized_facts=set(), classified_facts=set(),
+        materialized_facts=set(), failures=0, work_units=0,
+        work_limit=limit,
+        deadline=time.monotonic() + 30 if deadline is None else deadline,
     )
 
 
@@ -82,12 +93,9 @@ def _witness_spans() -> set[tuple[int, int]]:
     return spans
 
 
-def _witness_memory(
-    known_extra: set[int] | None = None,
-    unknown: set[int] | None = None,
-) -> PathMemory8616:
-    """4094 tracked known bytes via update(), then the shared overlay."""
-    facade = PersistentBytes8616()
+def _witness_facade(facade_cls: object = PersistentBytes8616) -> object:
+    """The populated 4094-byte witness facade for any facade class."""
+    facade = facade_cls()
     facade.update(
         {
             address: index & 0xFF
@@ -97,6 +105,15 @@ def _witness_memory(
             if address not in _WITNESS_UNKNOWN
         }
     )
+    return facade
+
+
+def _witness_memory(
+    known_extra: set[int] | None = None,
+    unknown: set[int] | None = None,
+) -> PathMemory8616:
+    """4094 tracked known bytes via update(), then the shared overlay."""
+    facade = _witness_facade()
     for address in known_extra or ():
         facade[address] = 0
     return PathMemory8616(
@@ -141,36 +158,113 @@ def _py_start_counts():
         monitoring.free_tool_id(tool_id)
 
 
-def _facade_call_count(counts: dict[object, int], name: str) -> int:
+def _facade_call_count(
+    counts: dict[object, int], name: str, facade: object = PersistentBytes8616
+) -> int:
     """Instrumented entries of one facade method by code identity."""
-    return counts.get(getattr(PersistentBytes8616, name).__code__, 0)
+    return counts.get(getattr(facade, name).__code__, 0)
 
 
-def test_witness_disjoint_fast_path_never_enumerates_known_map() -> None:
+def _load_persistent_bytes_source_lane():
+    """Load ``real16_persistent_bytes8616`` interpreted for instrumentation.
+
+    ``sys.monitoring`` PY_START events only fire for Python code objects;
+    the installed extension's cyfunctions have ``__code__`` but produce no
+    events, so the producer owner must be genuinely interpreted before any
+    count is trusted.
+    """
+    path = (
+        Path(inertia.ir.__file__).resolve().parent
+        / "real16_persistent_bytes8616.py"
+    )
+    name = "inertia.ir._r16persistent_bytes_source_lane_8616"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def _load_scratch_lane(monkeypatch: pytest.MonkeyPatch, persistent_lane: object):
+    """Load ``real16_scratch_protection`` bound to the lane producer owner.
+
+    ``written_address_envelope_8616`` admits only the exact facade type its
+    module bound at import, so the interpreted module is executed while the
+    canonical ``real16_persistent_bytes8616`` resolves to the lane copy;
+    ``monkeypatch`` restores ``sys.modules`` and the package attribute.
+    """
+    monkeypatch.setitem(
+        sys.modules, "inertia.ir.real16_persistent_bytes8616", persistent_lane
+    )
+    monkeypatch.setattr(
+        inertia.ir, "real16_persistent_bytes8616", persistent_lane, raising=False
+    )
+    path = (
+        Path(inertia.ir.__file__).resolve().parent
+        / "real16_scratch_protection.py"
+    )
+    name = "inertia.ir._r16scratch_protection_source_lane_8616"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+
+
+
+def test_witness_disjoint_fast_path_never_enumerates_known_map(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """4094 known bytes + 2 unknown vs 121 spans: verdict True, zero scans.
 
     sys.monitoring proves the disjoint path consulted only the maintained
     envelope — no facade iteration, per-key lookup or membership call ran.
     Producer identities stay bound to the unmodified functions throughout.
+
+    The count contract is observed through an interpreted producer chain:
+    ``written_address_envelope_8616`` admits only the exact facade type it
+    bound at import, so the interpreted ``real16_scratch_protection`` is
+    rebound at the compiled domain's bound-name seam and executed against
+    the interpreted ``real16_persistent_bytes8616``; the witness facade is
+    installed after ``PathMemory8616.__post_init__`` re-wraps ``known``
+    into the canonical facade.
     """
     ctx = _ctx(_witness_spans())
     memory = _witness_memory()
+    lane = _load_persistent_bytes_source_lane()
+    facade = lane.PersistentBytes8616
+    object.__setattr__(memory, "known", _witness_facade(facade))
+    scratch = _load_scratch_lane(monkeypatch, lane)
+    monkeypatch.setattr(
+        owner, "written_address_envelope_8616",
+        scratch.written_address_envelope_8616,
+    )
     producers_before = persistent_bytes_producers_8616()
     with _py_start_counts() as counts:
         result = _check(ctx, memory, caller_range=_CALLER_RANGE)
     assert result is True
     # The maintained-envelope query ran exactly once: the fast path was
     # really taken, not silently replaced by a skipped guard.
-    assert _facade_call_count(counts, "address_envelope_8616") == 1
+    assert _facade_call_count(counts, "address_envelope_8616", facade) == 1
     for name in (
         "__iter__", "items", "keys", "values",
         "__getitem__", "__contains__", "get",
         "pop", "popitem", "setdefault",
     ):
-        assert _facade_call_count(counts, name) == 0, name
+        assert _facade_call_count(counts, name, facade) == 0, name
     # O(1) length checks are the only permitted facade work; a scan would
     # fire per-key interpreter frames instead.
-    assert _facade_call_count(counts, "__len__") <= 4
+    assert _facade_call_count(counts, "__len__", facade) <= 4
     producers_after = persistent_bytes_producers_8616()
     assert len(producers_after) == len(producers_before)
     assert all(

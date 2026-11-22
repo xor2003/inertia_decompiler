@@ -20,7 +20,7 @@ from collections.abc import Callable
 from copy import copy
 from typing import Protocol, cast
 
-from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CVariable
+from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CVariable
 from angr.sim_type import SimTypeChar, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeShort
 
 from inertia.ir.condition_ir import ConditionIR
@@ -114,6 +114,40 @@ def _typed_operand_fingerprint_8616(
     return str(_expr_fingerprint(expression, project))
 
 
+def _project_equality_sign_views_8616(comparison: CBinaryOp) -> CBinaryOp:
+    """Drop same-width signedness views from an equality comparison.
+
+    Only casts whose source and destination share the operand's exact bit
+    width project; any width-changing or non-cast operand is preserved
+    untouched. The comparison node itself is never mutated.
+    """
+    operand: object
+    operands = []
+    changed = False
+    for operand in (comparison.lhs, comparison.rhs):
+        if isinstance(operand, CSemanticCast8616):
+            source = cast(_IntegerTypeBoundary8616, operand.src_type)
+            destination = cast(_IntegerTypeBoundary8616, operand.dst_type)
+            try:
+                same_width = (
+                    operator.eq(source.size, destination.size)
+                    and source.size > 0
+                )
+            except AttributeError:
+                same_width = False
+            if same_width:
+                operands.append(operand.expr)
+                changed = True
+                continue
+        operands.append(operand)
+    if not changed:
+        return comparison
+    return CBinaryOp(
+        comparison.op, operands[0], operands[1],
+        codegen=comparison.codegen, tags=comparison.tags,
+    )
+
+
 @cython.ccall
 def condition_ir_semantic_fingerprint_8616(
     project: object,
@@ -128,6 +162,13 @@ def condition_ir_semantic_fingerprint_8616(
     expression = materialize_condition_ir_expression_8616(project, codegen, condition)
     signedness = condition.is_signed if condition.is_signed or condition.is_unsigned else None
     expression = project_identity_semantic_casts_8616(expression, required_signedness=signedness)
+    if condition.op in {"eq", "ne"} and isinstance(expression, CBinaryOp):
+        # Equality at one width is sign-agnostic: a same-width signedness
+        # view on either operand changes no machine bit and no equality
+        # outcome. Project those views so the typed fingerprint compares
+        # with a candidate whose lowering legitimately dropped the view —
+        # the same contract the candidate-side semantic projection applies.
+        expression = _project_equality_sign_views_8616(expression)
     if not isinstance(expression, CBinaryOp):
         return None
     lhs = _typed_operand_fingerprint_8616(condition.lhs, expression.lhs, project)
@@ -174,6 +215,94 @@ def project_identity_semantic_casts_8616(
     return projected
 
 
+def _project_masked_word_bit_test_8616(
+    condition: ConditionIR,
+    candidate: object,
+    condition_fingerprint: Callable[[object], str],
+) -> object:
+    """Fingerprint a masked-word bit test through the fact's byte view.
+
+    The machine test may be lifted as ``word & 255 & 1`` while the typed
+    fact proves ``byte & 1`` on the SAME stack slot: bit 0 of the word IS
+    bit 0 of its low byte, and the polarity pair EQ(x,0)/NE(x,1) names the
+    same outcome. Build the fact-shaped byte-view predicate from the typed
+    operand and fingerprint THAT — every mask, constant and slot address is
+    checked, nothing is guessed.
+    """
+    candidate_op: object
+    candidate_const: object
+    inner: object
+    masked: object
+    word_variable: object
+    operand: object
+    codegen: object
+    bit_test: object
+    if not isinstance(candidate, CBinaryOp):
+        return None
+    candidate_op = candidate.op
+    if candidate_op not in {"CmpEQ", "CmpNE"}:
+        return None
+    # candidate is CmpX(bit_test, K) with K in {0, 1}.
+    candidate_const = getattr(candidate.rhs, "value", None)
+    if candidate_const not in {0, 1}:
+        return None
+    # Polarity must name the fact's EQ-with-0 outcome: only the pairs
+    # CmpNE(x, 1) and CmpEQ(x, 0) are the same predicate; every other mix
+    # is a different comparison and must not project.
+    if condition.op != "eq":
+        return None
+    operand = condition.rhs
+    if not isinstance(operand, IRValue) or operand.space is not MemSpace.CONST or operator.ne(operand.const, 0):
+        return None
+    if not (candidate_op == "CmpNE" and candidate_const == 1) and not (
+        candidate_op == "CmpEQ" and candidate_const == 0
+    ):
+        return None
+    # bit_test: And(And(word_var, 255), 1).
+    inner = candidate.lhs
+    if not isinstance(inner, CBinaryOp) or inner.op != "And":
+        return None
+    if getattr(inner.rhs, "value", None) != 1:
+        return None
+    masked = inner.lhs
+    if not isinstance(masked, CBinaryOp) or masked.op != "And":
+        return None
+    if getattr(masked.rhs, "value", None) != 255:
+        return None
+    if not isinstance(masked.lhs, CVariable):
+        return None
+    word_variable = getattr(masked.lhs, "variable", None)
+    from angr.sim_variable import SimStackVariable
+
+    if not isinstance(word_variable, SimStackVariable) or not isinstance(word_variable.offset, int):
+        return None
+    byte_operand = condition.lhs
+    if not isinstance(byte_operand, IRValue) or byte_operand.space is not MemSpace.SS:
+        return None
+    if not isinstance(byte_operand.offset, int) or operator.ne(byte_operand.offset, word_variable.offset):
+        return None
+    if not isinstance(byte_operand.size, int) or byte_operand.size != 1:
+        return None
+    codegen = getattr(candidate, "codegen", None)
+    if codegen is None:
+        return None
+    byte_variable = SimStackVariable(
+        word_variable.offset, 1, base=word_variable.base,
+        name=word_variable.name, region=word_variable.region,
+    )
+    byte_cvar = CVariable(byte_variable, codegen=codegen)
+    word_type = SimTypeChar(False)
+    bit_test = CBinaryOp(
+        "And", byte_cvar, CConstant(1, word_type, codegen=codegen),
+        codegen=codegen,
+    )
+    comparison = CBinaryOp(
+        "CmpEQ", bit_test, CConstant(0, word_type, codegen=codegen),
+        codegen=codegen,
+    )
+    return condition_fingerprint(comparison)
+
+
 @cython.ccall
 def condition_semantic_view_projection_fingerprint_8616(
     condition: ConditionIR,
@@ -190,6 +319,11 @@ def condition_semantic_view_projection_fingerprint_8616(
     required_signedness: object
     expression: object
     operand: object
+    projected_bit_test = _project_masked_word_bit_test_8616(
+        condition, candidate, condition_fingerprint,
+    )
+    if projected_bit_test is not None:
+        return projected_bit_test
     if not isinstance(candidate, CBinaryOp):
         return None
     if condition.op not in {

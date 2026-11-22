@@ -564,6 +564,24 @@ else:
     from inertia.cli.tail_validation import (
         tail_validation_snapshot_for_function_run as _tail_validation_snapshot_for_function_run,
     )
+from inertia.cli.failure_diagnostics import (
+    configure_failure_diagnostics_8616 as configure_failure_diagnostics_8616,
+)
+from inertia.cli.failure_diagnostics import (
+    emit_failure_diagnostics_8616 as emit_failure_diagnostics_8616,
+)
+from inertia.cli.failure_diagnostics import (
+    export_diagnostics_records_8616 as export_diagnostics_records_8616,
+)
+from inertia.cli.failure_diagnostics import (
+    import_diagnostics_records_8616 as import_diagnostics_records_8616,
+)
+from inertia.cli.failure_diagnostics import (
+    merge_result_diagnostics_8616 as merge_result_diagnostics_8616,
+)
+from inertia.cli.failure_diagnostics import (
+    record_function_diagnostic_8616 as record_function_diagnostic_8616,
+)
 from inertia.cli.telemetry import (
     annotate_current_span as annotate_current_span,
 )
@@ -753,6 +771,9 @@ from .cli_c_text_postprocess import (
 )
 from .cli_c_text_postprocess import (
     _normalize_function_signature_arg_names as _normalize_function_signature_arg_names,
+)
+from .cli_c_text_postprocess import (
+    _normalize_pointer_param_numeric_view_text as _normalize_pointer_param_numeric_view_text,
 )
 from .cli_c_text_postprocess import (
     _normalize_scalar_gb_array_declarations_text as _normalize_scalar_gb_array_declarations_text,
@@ -2474,7 +2495,7 @@ def _finalize_work_result_8616(
                 ),
             },
         )
-    return FunctionWorkResult(
+    result = FunctionWorkResult(
         index=ctx.item.index,
         status=status,
         payload=payload,
@@ -2494,6 +2515,40 @@ def _finalize_work_result_8616(
         validated_payload_hash=acceptance_validated_hash,
         gcc_checked_payload_hash=acceptance_gcc_hash,
     )
+    encoded_record = record_function_diagnostic_8616(
+        index=result.index,
+        function_addr=function_original_addr(decompile_function),
+        function_name=decompile_function.name,
+        status=result.status,
+        failure_stage=result.failure_stage,
+        elapsed=result.elapsed,
+        from_cache=result.from_cache,
+        skip_heavy_fallbacks=result.skip_heavy_fallbacks,
+        same_family_retry_stops=result.same_family_retry_stops,
+        fallback_family_labels=result.fallback_family_labels,
+        execution_origin=result.execution_origin,
+        tail_validation_modes=_tail_validation_modes_8616(result.tail_validation),
+        terminal_failure=terminal_failure,
+    )
+    if isinstance(encoded_record, dict):
+        result = replace(result, diagnostics_records=(encoded_record,))
+    return result
+
+
+@cython.ccall
+def _tail_validation_modes_8616(raw_tail_validation: object) -> tuple[str, ...]:
+    """Collect distinct validation modes so model evidence stays labeled.
+
+    A ``helper_model`` snapshot is evidence a name-selected runtime model
+    matched the payload; it must not be read as unconditional binary
+    validation by diagnostics consumers.
+    """
+    snapshot = _tail_validation_snapshot_from_result_8616(raw_tail_validation)
+    modes: set = set()
+    for section in snapshot.values():
+        if isinstance(section, Mapping) and section.get("mode") is not None:
+            modes.add(str(section["mode"]))
+    return tuple(sorted(modes))
 
 
 @cython.ccall
@@ -2894,6 +2949,7 @@ def _write_serial_clean_worker_result_8616(
         ),
         "validated_payload_hash": result.validated_payload_hash,
         "gcc_checked_payload_hash": result.gcc_checked_payload_hash,
+        "failure_diagnostics": _worker_result_diagnostics_8616(result),
         "segment_program_function_evidence": (
             None
             if result.segment_program_function_evidence is None
@@ -2980,7 +3036,7 @@ def _read_serial_clean_worker_result_8616(
     ):
         raise ValueError("serial clean-worker segment evidence belongs to a different function")
     interface = _worker_scalar_interface_8616(record, item, payload, status)
-    return FunctionWorkResult(
+    result = FunctionWorkResult(
         index=item.index,
         status=status,
         payload=payload,
@@ -3009,6 +3065,40 @@ def _read_serial_clean_worker_result_8616(
         scalar_interface=interface,
         scalar_interface_generation=record.get("scalar_interface_generation"),
     )
+    return _attach_worker_diagnostics_records_8616(result, record)
+
+
+@cython.ccall
+def _worker_result_diagnostics_8616(result: FunctionWorkResult) -> list:
+    """Union the worker's exported state with records attached to the result.
+
+    A record dropped from collection state by the cap is still attached to the
+    finalized result; the JSON transport carries the union so neither copy is
+    lost. Dedup by ``record_id`` happens on the parent's import.
+    """
+    exported = export_diagnostics_records_8616()
+    seen_ids: set = set()
+    for entry in exported:
+        if isinstance(entry, dict):
+            seen_ids.add(entry.get("record_id"))
+    attached: list = []
+    for entry in result.diagnostics_records:
+        if isinstance(entry, dict) and entry.get("record_id") not in seen_ids:
+            attached.append(entry)
+    return list(exported) + attached
+
+
+@cython.ccall
+def _attach_worker_diagnostics_records_8616(result: FunctionWorkResult, record: object) -> FunctionWorkResult:
+    """Carry the worker's exported diagnostics on the rebuilt result."""
+    diagnostics_records: list = []
+    for entry in record.get("failure_diagnostics") or ():
+        if isinstance(entry, dict):
+            diagnostics_records.append(entry)
+    if diagnostics_records:
+        result = replace(result, diagnostics_records=tuple(diagnostics_records))
+    import_diagnostics_records_8616(record.get("failure_diagnostics"))
+    return result
 
 
 @cython.ccall
@@ -3688,6 +3778,7 @@ def _normalize_accepted_payload_8616(payload: object) -> str:
     accepted_payload = _prune_unused_local_declarations_text(accepted_payload)
     accepted_payload = _normalize_scalar_gb_array_declarations_text(accepted_payload)
     accepted_payload = _normalize_seg_offset_void_pointer_args_text(accepted_payload)
+    accepted_payload = _normalize_pointer_param_numeric_view_text(accepted_payload)
     accepted_payload = _normalize_unsupported_computed_goto_text(accepted_payload)
     accepted_payload = _materialize_missing_synthetic_global_declarations_text(
         accepted_payload,
@@ -5166,7 +5257,18 @@ def _emit_function_result(
 
     def _impl() -> object:
         nonlocal result
+        diagnostics_function_name = item.function.name if item.function is not None else None
+        merge_result_diagnostics_8616(
+            result,
+            function_addr=function_original_addr(item.function),
+            function_name=diagnostics_function_name,
+        )
         result = _accept_function_work_result_for_emission_8616(result, project=project)
+        merge_result_diagnostics_8616(
+            result,
+            function_addr=function_original_addr(item.function),
+            function_name=diagnostics_function_name,
+        )
         _retain_emission_result_8616(result_state_by_index, item.index, result)
         result_tail_validation = _tail_validation_snapshot_from_result_8616(result.tail_validation)
         if operator.eq(result.status, WorkItemStatus.CONDITIONAL.value):
@@ -6267,6 +6369,7 @@ def _prepare_main_cli_args_8616(argv: object) -> tuple[CliArguments, cython.bint
     mapped: object
     args = parse_cli_arguments(argv)
     _configure_cli_telemetry_8616(args)
+    configure_failure_diagnostics_8616(report_path=args.diagnostics_report)
     annotate_current_span(
         binary=args.binary.name,
         addr=hex(args.addr) if isinstance(args.addr, int) else None,
@@ -12668,3 +12771,4 @@ def main(argv: object = None) -> cython.longlong:
             return _impl()
         finally:
             emit_compact_summary()
+            emit_failure_diagnostics_8616()

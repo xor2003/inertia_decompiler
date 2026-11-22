@@ -313,7 +313,7 @@ def resolve_logical_memory_accesses_8616(
         valid_by_site.setdefault((capture.block_addr, capture.insn_addr), []).append(capture)
 
     for (block_addr, insn_addr), site_captures in sorted(tuple(valid_by_site.items())):
-        matching_blocks = tuple(blocks_by_addr.get(block_addr, ()))
+        matching_blocks = tuple(blocks_by_addr.get(block_addr, []))
         if len(matching_blocks) != 1:
             failure = (
                 IRLogicalMemoryFailureKind8616.MISSING_EXECUTION_SLICES

@@ -87,6 +87,8 @@ Sidecars/COD/debug listings are optional evidence only. They may provide labels,
 
 Every semantic improvement needs closed evidence loop: `raw_fact_count`, `normalized_fact_count`, `classified_fact_count`, `materialized_count`, `failure_count`. If `classified > 0` and `materialized == 0`, pipeline must fail.
 
+Failure visibility is mandatory: preserve typed causes and dependency context, distinguish resource exhaustion from semantic refusal, and expose concise summaries with retained structured evidence. Follow [Failure Visibility](reference/agent-execution.md#failure-visibility); opaque terminal labels and ad hoc probes are not an adequate diagnostic interface.
+
 ### Persistent startup contract (do not relax)
 
 - Inertia is an **evidence-based decompiler in every layer**.
@@ -107,6 +109,19 @@ Every semantic improvement needs closed evidence loop: `raw_fact_count`, `normal
 
 Follow the required [four-question review](reference/agent-execution.md#clear-code).
 
+## Fast troubleshooting (mandatory)
+
+- Isolate each fix at the earliest failing boundary. Keep an executable reproducer
+  for that boundary with the exact input, first typed cause, and elapsed wall time.
+- Under **1 minute** is good and is the target for the fix loop. At **1–2 minutes**,
+  look for avoidable setup or work. Above **2 minutes** is too slow for repeated
+  troubleshooting. Split the probe, reuse checked inputs, or isolate the failing
+  stage before another iteration.
+- Above **5 minutes** is critical for a troubleshooting probe. Move the long run
+  out of the fix loop and create a focused reproducer before repeating it.
+- Run focused red/green checks before full integration or acceptance. Keep the
+  existing acceptance gates and budgets for that separate run.
+
 ## Tool output limits (mandatory)
 
 - Bound **every tool response**, including structured and batched output, to
@@ -118,7 +133,7 @@ Follow the required [four-question review](reference/agent-execution.md#clear-co
 
 ## Improving code
 
-- Follow [Linter cadence](reference/agent-execution.md#linter-cadence): scoped
+- Automatically use [Codefactory](reference/codefactory/README.md) for implementation, repair, optimization and review; existing project rules and gates remain authoritative. Follow [Linter cadence](reference/agent-execution.md#linter-cadence): scoped
   `lint-iteration`, then the focused regression. Documentation-only edits need no Python lint.
 - Run Python/pytest at nice 10 with `PYTHON_JIT=1`; share at most six test workers; retain
   full logs and report scope, exit status, counts and actionable failures.
@@ -138,3 +153,5 @@ Follow the required [four-question review](reference/agent-execution.md#clear-co
   glossary and long-running-agent guidance. Independent tools need their domain guides when crossing those boundaries; root invariants always apply.
 - [Devin delegation](reference/devin-handoff.md) is user-authorized only;
   [compaction handoff requirements](reference/agent-execution.md#context--compaction-handoff) are mandatory.
+
+Known failures and acceptance blockers: [reference/known-issues.md](reference/known-issues.md). Keep observed failures, suspected causes, owners and closure evidence visible there.

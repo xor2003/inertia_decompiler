@@ -11,6 +11,23 @@ from inertia.cli.recompile_check import check_c_recompiles_8616
 from inertia.cli.recompile_check_contract import RecompileCheckOutcome, RecompileCheckResult
 
 
+@pytest.fixture(autouse=True)
+def _isolate_selected_compiler_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not let a caller's selected profile bypass this module's compiler fixtures."""
+    monkeypatch.delenv(recompile_check.TAIL_COMPILER_CONTEXT_ENV, raising=False)
+
+
+def _install_fake_dos_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    """Configure real resolver inputs, including when same-module calls are compiled."""
+    kvikdos = tmp_path / "kvikdos"
+    kvikdos.write_text("", encoding="utf-8")
+    compiler_root = tmp_path / "msc51"
+    (compiler_root / "bin").mkdir(parents=True)
+    monkeypatch.setenv("INERTIA_KVIKDOS_PATH", str(kvikdos))
+    monkeypatch.setenv("INERTIA_MSC51_ROOT", str(compiler_root))
+    return kvikdos, compiler_root
+
+
 def _completed_process(
     returncode: int,
     *,
@@ -156,12 +173,7 @@ def test_msc_recompile_rejects_nonzero_exit_without_diagnostic_keyword(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    kvikdos = tmp_path / "kvikdos"
-    kvikdos.write_text("", encoding="utf-8")
-    msc_root = tmp_path / "msc51"
-    (msc_root / "BIN").mkdir(parents=True)
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path", lambda: kvikdos)
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: msc_root)
+    _install_fake_dos_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(
         recompile_check.subprocess,
         "run",
@@ -183,12 +195,8 @@ def test_msc_intermediate_files_use_writable_case_drive(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, inherited_tmp: str,
 ) -> None:
     """An inherited host/compiler-tree TMP cannot select writable DOS storage."""
-    kvikdos = tmp_path / "kvikdos"
-    compiler_root = tmp_path / "msc51"
-    (compiler_root / "BIN").mkdir(parents=True)
+    _kvikdos, compiler_root = _install_fake_dos_paths(monkeypatch, tmp_path)
     monkeypatch.setenv("TMP", inherited_tmp)
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path", lambda: kvikdos)
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: compiler_root)
     commands: list[tuple[str, ...]] = []
 
     def run(command: tuple[str, ...], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -237,8 +245,7 @@ def test_msc_compile_payload_uses_dos_header_aggregate_definitions() -> None:
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_msc_non_utf8_diagnostics_preserve_compiler_verdict(monkeypatch, tmp_path, exit_code):
     """DOS/emulator bytes must not replace the compiler result with a decode crash."""
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path", lambda: tmp_path / "kvikdos")
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: tmp_path)
+    _install_fake_dos_paths(monkeypatch, tmp_path)
     real_run = subprocess.run
 
     def run(command, **kwargs):
@@ -264,9 +271,7 @@ def test_msc_unavailable_execution_capability_is_not_a_c_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, probe_failure: str, exit_code: int
 ) -> None:
     """A failed emulator probe must not attempt or blame compilation of the C."""
-    kvikdos = tmp_path / "kvikdos"
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path", lambda: kvikdos)
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: tmp_path)
+    kvikdos, _compiler_root = _install_fake_dos_paths(monkeypatch, tmp_path)
     commands: list[tuple[str, ...]] = []
 
     def run(command: tuple[str, ...], **_kwargs: object) -> subprocess.CompletedProcess[str]:

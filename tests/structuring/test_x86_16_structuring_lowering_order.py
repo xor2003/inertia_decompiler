@@ -22,8 +22,10 @@ def test_standalone_stack_semantics_always_prepares_once(monkeypatch):
     calls = []
     monkeypatch.setattr(stage, '_prepare_structuring_stack_semantics_8616', lambda *args: calls.append('prepare'))
     monkeypatch.setattr(stage, '_lower_prepared_structuring_stack_semantics_8616', lambda *args: calls.append('lower') or False)
-    assert not stage._apply_structuring_stable_stack_semantics_8616(object(), object())
-    assert not stage._apply_structuring_stable_stack_semantics_8616(object(), object())
+    assert not stage._apply_structuring_stable_stack_semantics_8616(
+        SimpleNamespace(), SimpleNamespace())
+    assert not stage._apply_structuring_stable_stack_semantics_8616(
+        SimpleNamespace(), SimpleNamespace())
     assert calls == ['prepare', 'lower', 'prepare', 'lower']
 
 

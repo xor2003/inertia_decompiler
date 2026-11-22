@@ -6,20 +6,22 @@ Responsibility: carry decompiler work-item status and reporting snapshots withou
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import builtins
+import dataclasses
+import operator
 import os
 import sys
 import time
+import typing
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-import dataclasses
-import operator
+
+import cython
+
 FailureFamilySnapshot = typing.TypeVar("FailureFamilySnapshot")
 ScalarInterface8616 = typing.TypeVar("ScalarInterface8616")
 SegmentProgramFunctionEvidence8616 = typing.TypeVar("SegmentProgramFunctionEvidence8616")
@@ -268,6 +270,7 @@ class FunctionWorkResult:
     scalar_interface_generation: object = None
     segment_program_function_evidence: SegmentProgramFunctionEvidence8616 | None = None
     failure_family_snapshot: FailureFamilySnapshot | None = None
+    diagnostics_records: tuple = ()
     execution_origin: FunctionWorkExecutionOrigin8616 = (
         FunctionWorkExecutionOrigin8616.IN_PROCESS
     )

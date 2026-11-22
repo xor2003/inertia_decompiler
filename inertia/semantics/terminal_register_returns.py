@@ -20,6 +20,9 @@ from typing import Any, Protocol, cast
 
 from angr.errors import SimEngineError, SimTranslationError
 
+from inertia.frontend.x86_16.declared_function_entry import (
+    authenticated_function_block_addrs_8616,
+)
 from inertia.frontend.x86_16.frontend_function_block_decode import (
     FunctionBlockDecodeArtifact8616,
     collect_function_block_decode_artifact_8616,
@@ -444,10 +447,12 @@ def _collect_terminal_ax_return_evidence_uncached_8616(
 ) -> TerminalAxReturnEvidence8616:
     """Collect closed AX lane evidence along bounded paths to binary returns."""
     function_surface = cast(_FunctionSurface8616, function)
-    try:
-        block_addrs = frozenset(int(addr) for addr in iter((function_surface.block_addrs_set or ())))
-    except AttributeError:
-        block_addrs = frozenset()
+    # Membership comes from the shared authenticated-extent contract: the
+    # angr block set union binary-proven reachable blocks inside matching
+    # declared extents (optional evidence; unchanged without one).
+    block_addrs = frozenset(
+        authenticated_function_block_addrs_8616(project, function_surface)
+    )
     try:
         entry_addr = function_surface.addr
     except AttributeError:

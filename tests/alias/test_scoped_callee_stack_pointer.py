@@ -272,3 +272,159 @@ def test_retained_caller_byte_mutation_revokes(tmp_path: Path) -> None:
     assert result.return_sp_delta_for(scope) is None
     fresh = prove_scoped_callee_stack_pointer_8616(coverage, scope)  # type: ignore[arg-type]
     assert fresh.failure is not None
+
+
+def test_validated_projection_one_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The atomic accessor validates coverage and yields its projection once.
+
+    Counting owner authentications proves one retained-chain replay per
+    consuming operation — the historical ``complete_for`` +
+    ``cfg_projection_for`` pair replayed the identical
+    ``(view, scope, mode)`` triple twice.
+    """
+    from inertia.ir.near_return_continuation_view import (
+        ScopedNearReturnContinuationView8616,
+    )
+
+    scope, coverage, _raw, _artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    box = {"replays": 0}
+    original = ScopedNearReturnContinuationView8616.cfg_projection_for
+
+    def counted(self, *args, **kwargs):
+        box["replays"] += 1
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        ScopedNearReturnContinuationView8616, "cfg_projection_for", counted
+    )
+    # OLD pattern: coverage verdict then explicit view projection — the
+    # identical (view, scope, mode) triple is replayed twice.
+    assert coverage.complete_for(scope)
+    assert coverage.scoped_view.cfg_projection_for(scope) is not None
+    assert box["replays"] == 2
+    box["replays"] = 0
+    # NEW atomic path: one validated call performs one replay.
+    failure, projection = coverage.validated_projection_for(scope)
+    assert failure is None
+    assert projection is not None
+    assert projection.source_artifact is coverage.artifact
+    assert box["replays"] == 1
+
+
+def test_validated_projection_matches_dual_call(tmp_path: Path) -> None:
+    """The atomic path yields the same verdict and projection as two calls."""
+    scope, coverage, _raw, _artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    view = coverage.scoped_view
+    expected_projection = view.cfg_projection_for(scope)
+    assert expected_projection is not None and coverage.complete_for(scope)
+    failure, projection = coverage.validated_projection_for(scope)
+    assert failure is None
+    assert projection is not None
+    assert dict(projection.successors) == dict(expected_projection.successors)
+    assert dict(projection.predecessors) == dict(expected_projection.predecessors)
+    assert tuple(projection.pending.keys()) == tuple(expected_projection.pending.keys())
+    assert projection.source_artifact is expected_projection.source_artifact
+    assert projection.scope is scope
+
+
+def test_validated_projection_inter_operation_mutation_detected(
+    tmp_path: Path,
+) -> None:
+    """A mutation between two independent operations must still refuse.
+
+    The accessor performs a fresh replay per call, so an
+    ``object.__setattr__`` edit between operations is detected by the
+    second authentication — no snapshot from the first survives.
+    """
+    scope, coverage, _raw, artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    failure, projection = coverage.validated_projection_for(scope)
+    assert failure is None and projection is not None
+    instruction = next(
+        insn for block in artifact.blocks for insn in block.instrs if insn.op != "CALL"
+    )
+    object.__setattr__(instruction, "op", "MUTATED")
+    failure2, projection2 = coverage.validated_projection_for(scope)
+    assert failure2 is not None
+    assert projection2 is None
+
+
+def test_validated_projection_during_validation_mutation_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deadline-hook mutation delivered inside validation still refuses.
+
+    The post-capture mutation test pins this at the seal; the atomic
+    accessor must preserve that gate — a verdict/projection pair can never
+    carry a surface authenticated before its mutation.
+    """
+    from inertia.ir import ir_boundary_cfg as cov_mod
+
+    scope, coverage, _raw, artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    instruction = next(
+        insn for block in artifact.blocks for insn in block.instrs if insn.op != "CALL"
+    )
+    original_native = cov_mod._scoped_native_failure_8616
+
+    def native_then_mutate(*args):
+        object.__setattr__(instruction, "op", "CHANGED")
+        return original_native(*args)
+
+    monkeypatch.setattr(
+        cov_mod, "_scoped_native_failure_8616", native_then_mutate
+    )
+    failure, projection = coverage.validated_projection_for(scope)
+    assert failure is not None
+    assert projection is None
+
+
+def test_validated_projection_universal_branch(tmp_path: Path) -> None:
+    """Universal (unscoped) coverage yields the verdict and no projection."""
+    scope, _coverage, raw_coverage, _artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    failure, projection = raw_coverage.validated_projection_for(scope)
+    assert (failure is None) == raw_coverage.complete_for(scope)
+    assert projection is None
+    forged = replace(raw_coverage, raw_fact_count=99)
+    f2, p2 = forged.validated_projection_for(scope)
+    assert f2 is not None and p2 is None
+
+
+def test_validated_projection_refusal_classes(tmp_path: Path) -> None:
+    """Foreign scope and absent scope surface as typed failures, not crashes."""
+    _scope, coverage, _raw, _artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
+    foreign_scope, _fc, _fr, _fa = build_scoped_stack_fixture_8616(4, CALLEE_LOOP)
+    f_foreign, p_foreign = coverage.validated_projection_for(foreign_scope)
+    assert f_foreign is not None and p_foreign is None
+    assert coverage.validated_projection_for(foreign_scope)[0] is not None
+    assert coverage.complete_for(foreign_scope) is False
+
+
+def test_validated_projection_modes() -> None:
+    """CALL_TARGETS reaches the view: evidence differs by mode, one replay.
+
+    Uses a real ``ScopedFunctionIRView8616`` (near-call scope) — the
+    near-return fixture's view ignores the mode parameter, which would
+    make the assertion vacuous. ``call_targets`` is empty under
+    CONTROL_ONLY and populated under CALL_TARGETS, so dropping mode
+    forwarding fails the ``== 1`` assertion directly.
+    """
+    from inertia.ir.entry_projection_mode import EntryProjectionMode8616
+    from inertia.ir.ir_boundary_cfg import (
+        prove_scoped_ir_boundary_coverage_8616,
+    )
+    from tests.ir.test_scoped_application_final_seal import _native_view
+
+    surface, scope, view = _native_view()
+    coverage = prove_scoped_ir_boundary_coverage_8616(
+        surface.project, surface.boundary, surface.artifact, view
+    )
+    assert coverage.failure is None
+    f_ctrl, p_ctrl = coverage.validated_projection_for(
+        scope, mode=EntryProjectionMode8616.CONTROL_ONLY
+    )
+    assert f_ctrl is None and p_ctrl is not None
+    assert len(p_ctrl.call_targets) == 0
+    f_ct, p_ct = coverage.validated_projection_for(
+        scope, mode=EntryProjectionMode8616.CALL_TARGETS
+    )
+    assert f_ct is None and p_ct is not None
+    assert len(p_ct.call_targets) == 1

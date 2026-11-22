@@ -207,3 +207,33 @@ def test_lowers_assigned_fixed_probe_when_return_is_unused() -> None:
         not (isinstance(statement, CAssignment) and statement.rhs is call)
         for statement in root.statements
     )
+
+
+def test_removed_probe_publishes_consumed_callsite_record() -> None:
+    """The removal publishes the exact callsite for the Types identity gate.
+
+    The Types call-input gate demands one structured call per source CALL
+    site; a consumed probe legitimately has none, so the owner publishes
+    the removed callsite address as a typed record the gate consumes
+    (never a name-based or positional guess). A later fact-free run keeps
+    the record (union semantics), and an unclassified probe publishes
+    nothing.
+    """
+    codegen, _root, _call = _fixed_probe_codegen(allocation_size=2)
+
+    stats = lower_fixed_stack_probe_frames_8616(codegen)
+
+    assert stats.removed_callsite_addrs == (0x1006,)
+    assert codegen._inertia_probe_consumed_callsites_8616 == frozenset({0x1006})
+
+    # A fact-free rerun publishes nothing new and keeps the record.
+    codegen._inertia_callsite_summaries = {}
+    rerun = lower_fixed_stack_probe_frames_8616(codegen)
+    assert rerun.removed_callsite_addrs == ()
+    assert codegen._inertia_probe_consumed_callsites_8616 == frozenset({0x1006})
+
+    # A probe the frame does not cover is not classified and publishes nothing.
+    refused_codegen, _root2, _call2 = _fixed_probe_codegen(allocation_size=99)
+    refused = lower_fixed_stack_probe_frames_8616(refused_codegen)
+    assert refused.removed_callsite_addrs == ()
+    assert refused_codegen._inertia_probe_consumed_callsites_8616 == frozenset()

@@ -183,3 +183,54 @@ def test_warm_vex_cache_preserves_normalization_capture_inputs() -> None:
     assert fresh.dead_temporary_normalization is not None
     assert warm.dead_temporary_normalization is not None
     assert warm.dead_temporary_normalization.to_summary() == fresh.dead_temporary_normalization.to_summary()
+
+
+def test_mutated_returned_output_never_poisons_later_calls() -> None:
+    """Caller mutation of a returned block never affects later calls.
+
+    Durable reuse contract: any future memoization of normalization must
+    still return output isolated from previously returned objects. A
+    repr-keyed memoization candidate failed this by re-shipping the caller's
+    mutated block.
+    """
+    block = _block()
+    capture = ConditionLiftCaptureSession8616({}, {})
+    first = normalize_dead_temporary_surface_8616((block,), capture, (), {})
+    assert first.blocks[0] is not block
+    object.__setattr__(first.blocks[0], "addr", 0xBEEF)
+    second = normalize_dead_temporary_surface_8616((block,), capture, (), {})
+    assert second.blocks[0].addr == 100
+    assert second.blocks[0] is not first.blocks[0]
+
+
+def test_live_pattern_policy_change_recomputes_when_config_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A live env policy change re-binds when ``pattern_config`` is None.
+
+    Durable reuse contract: memoized normalization may not freeze the
+    ``INERTIA_DISABLE_CANONICAL_PATTERNS`` resolution across calls. The
+    rejected candidate returned the first call's rows after the env changed.
+    ``monkeypatch`` restores any preexisting caller value on teardown.
+    """
+    from tests.ir.test_select_normalization import block as select_block
+
+    original = select_block(0, 8)
+    rows = tuple(replace(row, addr=0x100) for row in original.instrs)
+    store = IRInstr(
+        "MOV",
+        IRValue(MemSpace.REG, name="al", size=1),
+        (rows[-1].dst,),
+        size=1,
+        addr=0x101,
+    )
+    block = replace(original, instrs=(*rows, store))
+    capture = ConditionLiftCaptureSession8616({}, {})
+    monkeypatch.delenv("INERTIA_DISABLE_CANONICAL_PATTERNS", raising=False)
+    first = normalize_dead_temporary_surface_8616((block,), capture, (), {})
+    monkeypatch.setenv("INERTIA_DISABLE_CANONICAL_PATTERNS", "select_known_guard")
+    second = normalize_dead_temporary_surface_8616((block,), capture, (), {})
+    assert "SELECT8" in [row.op for row in second.blocks[0].instrs]
+    assert [row.op for row in first.blocks[0].instrs] != [
+        row.op for row in second.blocks[0].instrs
+    ]

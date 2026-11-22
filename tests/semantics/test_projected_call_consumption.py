@@ -139,3 +139,28 @@ def test_native_projected_declaration_consumption(native_world: NativeConsumptio
     elif mutation == "call_origin":
         object.__setattr__(call, "origin", None)
     assert declared_call_effect_at_instruction_8616(projected, block, call, (admission,)) is None
+
+
+def test_scoped_complete_refusal_rechecks_every_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused scoped revalidation is never settled inside the request."""
+    project, _block, _call, raw, _admission, _image = loadprogram_world()
+    effects = materialize_call_stack_effects_8616(raw, {}, project=project)
+    outputs = materialize_call_outputs_8616(effects.function, {})
+    ssa = build_x86_16_function_ssa(outputs.function)
+    calls = [0]
+
+    def counted(*_args):
+        calls[0] += 1
+        return False
+
+    scoped_input = SimpleNamespace(source_ir=raw, authenticates_outputs=counted)
+    projection = CallSemanticProjection8616(raw, effects, outputs, ssa, scoped_input=scoped_input)
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+    with segment_call_dependency_traversal_scope_8616():
+        assert not projection.complete
+        assert not projection.complete
+    assert calls[0] == 2

@@ -5389,6 +5389,72 @@ def _prune_non_lvalue_arithmetic_assignments(c_text: object) -> object:
     return c_text
 
 
+_POINTER_PARAM_HEADER_RE_8616 = re.compile(
+    r"^(?P<indent>\s*)(?P<ret>[A-Za-z_][\w\s\*\[\]]*?)\s+(?P<name>[A-Za-z_]\w*)\s*\((?P<args>[^()]*)\)\s*(?P<suffix>\{?)\s*$"
+)
+_SCALAR_CAST_TYPE_RE_8616 = (
+    r"(?:unsigned\s+char|unsigned\s+short|unsigned\s+int|unsigned\s+long(?:\s+long)?|"
+    r"signed\s+char|signed\s+short|signed\s+int|signed\s+long(?:\s+long)?|"
+    r"long\s+long|char|short|int|long|"
+    r"u?int8_t|u?int16_t|u?int32_t|u?int64_t|size_t|ssize_t)"
+)
+
+
+def _normalize_pointer_param_numeric_view_text(c_text: object) -> object:
+    """Route numeric uses of pointer parameters through the PTR_U32 macro.
+
+    Layer: CLI/render-boundary payload normalization.
+    Responsibility: syntax-only portability for accepted payloads. Typed
+    validation already passed; a near-pointer parameter keeps its machine
+    numeric views (word casts, shift operands) in the body, which portable
+    64-bit hosts reject under ``-Werror=pointer-to-int-cast``. The runtime
+    header's own pointer-view policy (``PTR_U32`` = the dialect-aware
+    ``(uintptr_t)`` intermediate cast) is applied to exactly those two
+    numeric contexts: a scalar cast immediately before the parameter and a
+    shift with the parameter as the left operand. Pointer-context uses
+    (declarations, dereferences, indexing) are untouched, and the rewrite
+    is idempotent.
+    """
+
+    def _impl() -> object:
+        line: object
+        names: object
+        header_idx: object = None
+        pointer_names: list[object] = []
+        lines = c_text.splitlines()
+        for idx, line in builtins.iter(enumerate(lines)):
+            match = _POINTER_PARAM_HEADER_RE_8616.match(line)
+            if match is None:
+                continue
+            names = re.findall(r"\*\s*([A-Za-z_]\w*)", match.group("args"))
+            if names:
+                pointer_names.extend(names)
+                header_idx = idx
+                break
+        if not pointer_names:
+            return c_text
+        name_alternation = "|".join(re.escape(builtins.str(name)) for name in builtins.iter(pointer_names))
+        shift_re = re.compile(r"\b(" + name_alternation + r")\s*(<<|>>)")
+        cast_re = re.compile(
+            r"(\(" + _SCALAR_CAST_TYPE_RE_8616 + r"\))\s*\b(" + name_alternation + r")\b"
+        )
+        changed = False
+        for idx in builtins.iter(range(header_idx + 1, len(lines))):
+            rewritten = shift_re.sub(r"PTR_U32(\1) \2", lines[idx])
+            rewritten = cast_re.sub(r"\1PTR_U32(\2)", rewritten)
+            if rewritten != lines[idx]:
+                lines[idx] = rewritten
+                changed = True
+        if not changed:
+            return c_text
+        normalized = "\n".join(lines)
+        if c_text.endswith("\n"):
+            normalized += "\n"
+        return normalized
+
+    return _impl()
+
+
 _SEG_OFF_HEADER_RE_8616 = re.compile(
     r"^(?P<indent>\s*)(?P<ret>[A-Za-z_][\w\s\*\[\]]*?)\s+(?P<name>[A-Za-z_]\w*)\s*\((?P<args>[^()]*)\)\s*(?P<suffix>\{?)\s*$"
 )

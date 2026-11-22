@@ -534,7 +534,7 @@
           "--max-array-len-per-dim",
           "4"
         ],
-        "retained_copy": ".cache/compiler-coverage/csmith-pinned-replay-001/csmith.c"
+        "retained_copy": "examples/compiler_coverage/csmith/csmith.c"
       },
       "source_features": [
         "workload.csmith_seed2"
@@ -1291,7 +1291,7 @@
       "id": "values.plain_char_probe",
       "axis": "source_feature",
       "family": "values",
-      "scope": "undecided",
+      "scope": "admitted",
       "covers": [
         "types.plain_char",
         "abi.default_plain_char_signedness"
@@ -1306,8 +1306,29 @@
         "bc31-probe"
       ],
       "roundtrip": "not_attempted",
-      "corruption_control": "n/a compile probe",
-      "note": "undecided in pilot.json; fixtures avoid depending on plain-char signedness until the probe resolves it"
+      "corruption_control": "A contradictory compile-time signedness assertion failed on both compilers",
+      "probe_observations": {
+        "source_sha256": "8d877bec59c5dd83272491eef89524522708b1c7e9d808e7715316341433dc8e",
+        "registry_sha256": "4ff3200fe0d10654923f1b966379304225d4c6948d938f04ce062d736781eea9",
+        "emulator_sha256": "a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942",
+        "msc51-probe": {
+          "measured_profile": "msc51-small",
+          "char_bits": 8,
+          "header_char_min": -127,
+          "header_char_max": 127,
+          "plain_signed": true,
+          "exe_sha256": "2f4b3e369120ffdbaa7356c25b1c36fad67b43fee3acc2f88af6b9045cf03564"
+        },
+        "bc31-probe": {
+          "measured_profile": "bc31-small",
+          "char_bits": 8,
+          "header_char_min": -128,
+          "header_char_max": 127,
+          "plain_signed": true,
+          "exe_sha256": "e12673b649ab3d8ae33636e738220d5d88c429803a4296a73ea07dd80fc4c858"
+        }
+      },
+      "note": "The measured default signedness resolves the scope left undecided in the pilot. This probe records a compiler fact and grants no runtime round-trip credit."
     },
     {
       "id": "values.short_ops",
@@ -2498,7 +2519,7 @@
     "ms_borland_case_pairs": 78,
     "watcom_case_pairs_not_started": 40,
     "cells": 40,
-    "admitted_cells": 39,
-    "undecided_cells": 1
+    "admitted_cells": 40,
+    "undecided_cells": 0
   }
 }

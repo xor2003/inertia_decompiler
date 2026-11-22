@@ -21,6 +21,8 @@ from tools.compiler_toolchain.generated_c_indexed_argument_contract import (
 
 _PARSE_PREFIX: str = (
     "#include <limits.h>\n"
+    "#define far\n"
+    "#define near\n"
     "typedef _Bool bool;\n"
     "typedef signed char int8_t;\n"
     "typedef unsigned char uint8_t;\n"

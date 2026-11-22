@@ -8,6 +8,7 @@ This is execution evidence, not a claim of source-feature or binary coverage.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from enum import StrEnum
 
 
@@ -26,6 +27,56 @@ class CoverageOutcome(StrEnum):
     TIMED_OUT = "timed_out"
 
 
+class CoverageScope(StrEnum):
+    """What a passing round-trip actually proves about program scope.
+
+    FULL_PROGRAM means an independently authenticated original program main
+    and every required non-library application body are accounted for in the
+    generated source. DECLARED_FUNCTION is honest function-level fixture
+    evidence: a declared-subset lane or a bound entry that is provably not the
+    program main. UNPROVEN is the typed non-result when required main or
+    inventory provenance is unavailable.
+    """
+
+    FULL_PROGRAM = "full_program"
+    DECLARED_FUNCTION = "declared_function"
+    UNPROVEN = "unproven"
+
+
+class ProofDischarge(StrEnum):
+    """Whether the emitted program's semantic evidence is premise-free.
+
+    UNCONDITIONAL means the emitted bodies were semantically validated with
+    no undischarged premises. CONDITIONAL means a premise-conditioned
+    composition was emitted and its premises remain undischarged. MISSING is
+    the typed non-result when the discharge state is absent from the recorded
+    evidence (legacy reports) or no semantic proof exists.
+    """
+
+    UNCONDITIONAL = "unconditional"
+    CONDITIONAL = "conditional"
+    MISSING = "missing"
+
+
+@dataclass(frozen=True, slots=True)
+class RoundtripVerdict:
+    """Typed case verdict: outcome, program scope, and proof discharge state."""
+
+    outcome: CoverageOutcome
+    scope: CoverageScope
+    detail: str = ""
+    proof: ProofDischarge = ProofDischarge.MISSING
+
+    @property
+    def full_program_accepted(self) -> bool:
+        """True only on a passing outcome at full scope with discharged proof."""
+        return (
+            self.outcome is CoverageOutcome.PASSED
+            and self.scope is CoverageScope.FULL_PROGRAM
+            and self.proof is ProofDischarge.UNCONDITIONAL
+        )
+
+
 def roundtrip_diagnostics(payload: object) -> dict[str, object]:
     """Keep bounded failure evidence so debugging need not dump legacy profiles."""
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
@@ -34,14 +85,18 @@ def roundtrip_diagnostics(payload: object) -> dict[str, object]:
     fields = ("build_ok", "run_ok", "decompile_ok", "decompile_recompile_ok", "decompile_run_ok",
               "run_exit_code", "decompile_run_exit_code")
     result: dict[str, object] = {name: row.get(name) for name in fields}
-    profile_text = row.get("decompile_profile")
-    if not isinstance(profile_text, str):
+    profile = _decompile_profile(row)
+    if profile is None:
         return result
-    try:
-        profile = json.loads(profile_text)
-    except json.JSONDecodeError:
-        return result
-    fallback = profile.get("fallback_rebuild") if isinstance(profile, dict) else None
+    if row.get("decompile_ok") is False:
+        recovery: dict[str, object] = {}
+        for name, field_type in (("acceptance_reason", str), ("timeout", bool), ("timed_out_functions", int)):
+            value = profile.get(name)
+            if type(value) is field_type:
+                recovery[name] = value
+        if recovery:
+            result["decompile_recovery"] = recovery
+    fallback = profile.get("fallback_rebuild")
     if isinstance(fallback, dict):
         result["rebuilt_exit_code"] = fallback.get("run_exit_code")
         result["source_contracts_passed"] = fallback.get("source_contracts_passed")
@@ -60,6 +115,17 @@ def _validated_functions(profile_text: object) -> bool:
         return False
     fallback = profile.get("fallback_rebuild")
     if not isinstance(fallback, dict):
+        conditional = profile.get("conditional_case")
+        if isinstance(conditional, dict) and conditional.get("status") == "conditional_ready":
+            functions = conditional.get("functions")
+            premises = conditional.get("premises")
+            return (
+                isinstance(functions, list) and bool(functions)
+                and all(isinstance(name, int) for name in functions)
+                and len(set(functions)) == len(functions)
+                and isinstance(premises, list)
+                and len(premises) == len(functions)
+            )
         return False
     functions, attempts = fallback.get("functions"), fallback.get("function_debug")
     if not isinstance(functions, list) or not functions or not isinstance(attempts, list):
@@ -89,9 +155,15 @@ def _clean_function(profile: dict[str, object] | None) -> bool:
     """Check the final typed report fields, not rendered C or diagnostic text."""
     if profile is None:
         return False
+    returncode = profile.get("returncode")
+    conditional = (
+        type(returncode) is int and returncode == 5
+        and profile.get("tail_validation_status") == "conditional"
+        and profile.get("conditional_premises") is True
+    )
     return (
-        type(profile.get("returncode")) is int and profile["returncode"] == 0
-        and profile.get("tail_validation_status") in ("clean", "passed")
+        type(returncode) is int and (returncode == 0 or conditional)
+        and (profile.get("tail_validation_status") in ("clean", "passed") or conditional)
         and profile.get("asm_fallback") is False
         and profile.get("timeout") is False
         and profile.get("tail_validation_changed") is False
@@ -181,3 +253,277 @@ def classify_roundtrip_report(payload: object, case: str, returncode: int) -> Co
     if returncode != 0:
         return CoverageOutcome.HARNESS_FAILED
     return _matching_observations(row)
+
+
+def _decompile_profile(row: dict[str, object]) -> dict[str, object] | None:
+    """Decode the typed decompile profile carried inside one report row."""
+    profile_text = row.get("decompile_profile")
+    if not isinstance(profile_text, str):
+        return None
+    try:
+        profile = json.loads(profile_text)
+    except json.JSONDecodeError:
+        return None
+    return profile if isinstance(profile, dict) else None
+
+
+def _program_scope(profile: dict[str, object]) -> dict[str, object] | None:
+    """Return independently produced program-scope provenance, if coherent.
+
+    ``program_scope`` is emitted by the harness only from independent
+    providers (same-build labels for the original main, a native inventory for
+    required bodies). It is never derived from the user-selected declared
+    subset, the self-signed conditional record, or the generated wrapper.
+    """
+    record = profile.get("program_scope")
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return None
+    main = record.get("main_address")
+    if main is not None and (type(main) is not int or main < 0):
+        return None
+    exe_sha = record.get("exe_sha256")
+    if exe_sha is not None and not isinstance(exe_sha, str):
+        return None
+    base = record.get("decompile_space_base")
+    if base is not None and (type(base) is not int or base < 0):
+        return None
+    for key in ("required_function_addresses", "emitted_function_addresses"):
+        values = record.get(key)
+        if values is not None and not (
+            isinstance(values, list) and all(type(item) is int and item >= 0 for item in values)
+        ):
+            return None
+        if isinstance(values, list) and len(set(values)) != len(values):
+            return None
+    return record
+
+
+def _bound_symbol_address(symbol: object) -> int | None:
+    """Decode a bound ``sub_<hex>`` symbol name into its native address."""
+    if not isinstance(symbol, str) or not symbol.startswith("sub_"):
+        return None
+    try:
+        return int(symbol[4:], 16)
+    except ValueError:
+        return None
+
+
+def _required_inventory(record: dict[str, object]) -> list[int] | None:
+    """Return the independent required-body list, or None when unproven.
+
+    An empty list can never prove whole-program coverage: a required
+    inventory that names no bodies authenticates nothing.
+    """
+    required = record.get("required_function_addresses")
+    if not isinstance(required, list) or not required:
+        return None
+    return required
+
+
+def _emitted_inventory(
+    record: dict[str, object], validated: set[int],
+) -> set[int] | None:
+    """Return the agreed emitted set, or None for missing/contradictory records.
+
+    ``validated`` is the set of bodies the decompile actually produced for
+    this lane (for example the conditional-case function list). The
+    independently parsed ``emitted_function_addresses`` must agree with it:
+    a discrepancy means at least one record is wrong, which is a typed
+    non-result rather than a union to be forgiven.
+    """
+    recorded = record.get("emitted_function_addresses")
+    if not isinstance(recorded, list) or not recorded:
+        return None
+    recorded_set = set(recorded)
+    if validated and recorded_set != validated:
+        return None
+    return recorded_set
+
+
+def _inventory_scope(record: dict[str, object] | None) -> tuple[CoverageScope, str]:
+    """Decide whether the emitted set accounts for every required body."""
+    if record is None:
+        return CoverageScope.UNPROVEN, "program_scope provenance record unavailable"
+    required = _required_inventory(record)
+    if required is None:
+        return CoverageScope.UNPROVEN, "required-function inventory unavailable or empty"
+    main = record.get("main_address")
+    if type(main) is not int or main not in required:
+        return CoverageScope.UNPROVEN, "authenticated main absent from the required inventory"
+    emitted = _emitted_inventory(record, set())
+    if emitted is None:
+        return CoverageScope.UNPROVEN, "emitted-function inventory unavailable"
+    if main not in emitted:
+        return CoverageScope.UNPROVEN, "authenticated main absent from the emitted inventory"
+    if not set(required) <= emitted:
+        return CoverageScope.UNPROVEN, "required application bodies are missing from the emitted set"
+    return CoverageScope.FULL_PROGRAM, "emitted set covers the independently required inventory"
+
+
+def _conditional_functions(profile: dict[str, object]) -> set[int]:
+    """Return the declared-lane emitted function addresses, if recorded."""
+    conditional = profile.get("conditional_case")
+    if not isinstance(conditional, dict):
+        return set()
+    functions = conditional.get("functions")
+    if not isinstance(functions, list):
+        return set()
+    return {item for item in functions if type(item) is int}
+
+
+def _main_provenance_scope(
+    record: dict[str, object] | None,
+    bound_address: int | None,
+    emitted: set[int],
+    *,
+    image_sha256: str | None = None,
+) -> tuple[CoverageScope, str]:
+    """Resolve scope for a bound entry using independent main provenance.
+
+    FULL_PROGRAM requires the bound address to equal the authenticated
+    original main *and* the independently required inventory to be covered.
+    A proven mismatch is DECLARED_FUNCTION; missing provenance is UNPROVEN.
+    """
+    if record is None or type(record.get("main_address")) is not int:
+        return (
+            CoverageScope.UNPROVEN,
+            "independently authenticated original main unavailable; needs a "
+            "program_scope provider (same-build labels or native metadata)",
+        )
+    if image_sha256 is not None and record.get("exe_sha256") != image_sha256:
+        return (
+            CoverageScope.UNPROVEN,
+            "program_scope build does not match the declared input image; "
+            "scope provenance belongs to a foreign build",
+        )
+    main = record["main_address"]
+    assert type(main) is int
+    if bound_address is not None and bound_address != main:
+        return (
+            CoverageScope.DECLARED_FUNCTION,
+            f"bound entry 0x{bound_address:x} is not the authenticated "
+            f"program main 0x{main:x}",
+        )
+    if bound_address is None:
+        return CoverageScope.UNPROVEN, "bound entry symbol is not an address record"
+    required = _required_inventory(record)
+    if required is None:
+        return (
+            CoverageScope.UNPROVEN,
+            "bound entry is the authenticated main, but required-function "
+            "inventory is unavailable or empty; needs "
+            "program_scope.required_function_addresses",
+        )
+    if main not in required:
+        return (
+            CoverageScope.UNPROVEN,
+            "bound entry is the authenticated main, but that main is absent "
+            "from the independently required inventory",
+        )
+    emitted_set = _emitted_inventory(record, emitted)
+    if emitted_set is None:
+        return (
+            CoverageScope.UNPROVEN,
+            "bound entry is the authenticated main, but the emitted-function "
+            "inventory is unavailable or contradicts the validated set",
+        )
+    if main not in emitted_set:
+        return (
+            CoverageScope.UNPROVEN,
+            "bound entry is the authenticated main, but that main is absent "
+            "from the emitted inventory",
+        )
+    if not set(required) <= emitted_set:
+        return (
+            CoverageScope.UNPROVEN,
+            "bound entry is the authenticated main, but required application "
+            "bodies are missing from the emitted set",
+        )
+    return (
+        CoverageScope.FULL_PROGRAM,
+        "bound entry is the authenticated original main and the emitted set "
+        "covers the independently required inventory",
+    )
+
+
+def _roundtrip_scope(row: dict[str, object]) -> tuple[CoverageScope, str]:
+    """Classify what a passing round-trip proves about whole-program scope."""
+    profile = _decompile_profile(row)
+    if profile is None:
+        return CoverageScope.UNPROVEN, "decompile profile unavailable"
+    binding = profile.get("entrypoint_binding")
+    if not isinstance(binding, dict):
+        return CoverageScope.UNPROVEN, "entrypoint binding record required"
+    record = _program_scope(profile)
+    kind = binding.get("kind")
+    bound_address = _bound_symbol_address(binding.get("symbol"))
+    if kind == "premise_adapter":
+        return (
+            CoverageScope.DECLARED_FUNCTION,
+            "premise-adapter wrapper discards the callee result and returns the "
+            "expected exit code; this is declared-function evidence only",
+        )
+    if isinstance(profile.get("conditional_case"), dict):
+        conditional = profile["conditional_case"]
+        emitted = _conditional_functions(profile)
+        image_sha256 = conditional.get("image_sha256")
+        scope, detail = _main_provenance_scope(
+            record, bound_address, emitted,
+            image_sha256=image_sha256 if isinstance(image_sha256, str) else None,
+        )
+        if scope is CoverageScope.FULL_PROGRAM:
+            return scope, detail
+        return (
+            CoverageScope.DECLARED_FUNCTION,
+            "declared-subset fixture lane proves function-level coverage; "
+            + detail,
+        )
+    status, symbol = binding.get("status"), binding.get("symbol")
+    if status == "existing" and symbol == "main":
+        scope, detail = _inventory_scope(record)
+        if scope is CoverageScope.FULL_PROGRAM:
+            return scope, "generated program contains the original main and covers the required inventory"
+        return scope, "generated main present but " + detail
+    if status == "bound":
+        return _main_provenance_scope(record, bound_address, set())
+    return CoverageScope.UNPROVEN, f"entrypoint binding status {status!r} is not program proof"
+
+
+def _proof_discharge(profile: dict[str, object] | None) -> ProofDischarge:
+    """Read the recorded premise-discharge state of the emitted program.
+
+    A missing or malformed profile has no semantic evidence at all:
+    MISSING. An absent or null ``conditional_case`` means no
+    premise-conditioned composition was emitted: UNCONDITIONAL. A
+    non-null malformed record cannot silently upgrade proof: MISSING.
+    """
+    if not isinstance(profile, dict):
+        return ProofDischarge.MISSING
+    conditional = profile.get("conditional_case")
+    if conditional is None:
+        return ProofDischarge.UNCONDITIONAL
+    if not isinstance(conditional, dict):
+        return ProofDischarge.MISSING
+    flag = conditional.get("unconditional_acceptance")
+    if flag is True:
+        return ProofDischarge.UNCONDITIONAL
+    if flag is False:
+        return ProofDischarge.CONDITIONAL
+    return ProofDischarge.MISSING
+
+
+def classify_roundtrip_verdict(payload: object, case: str, returncode: int) -> RoundtripVerdict:
+    """Classify outcome, program scope, and proof discharge together."""
+    outcome = classify_roundtrip_report(payload, case, returncode)
+    if outcome is not CoverageOutcome.PASSED or not isinstance(payload, list) or not payload:
+        return RoundtripVerdict(
+            outcome, CoverageScope.UNPROVEN, proof=ProofDischarge.MISSING)
+    row = payload[0]
+    scope, detail = _roundtrip_scope(row) if isinstance(row, dict) else (
+        CoverageScope.UNPROVEN, "report row unavailable")
+    proof = _proof_discharge(_decompile_profile(row) if isinstance(row, dict) else None)
+    if scope is CoverageScope.FULL_PROGRAM and proof is not ProofDischarge.UNCONDITIONAL:
+        detail = (
+            detail + "; " if detail else ""
+        ) + f"acceptance requires unconditional proof; discharge={proof.value}"
+    return RoundtripVerdict(outcome, scope, detail, proof)

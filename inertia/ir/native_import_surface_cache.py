@@ -11,17 +11,21 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 import os
+import typing
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import Enum
 from typing import Any, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
@@ -30,9 +34,7 @@ from .direct_evidence_deadline import direct_evidence_deadline_expired_8616
 from .native_copy_memo import seed_native_copy_memo_8616
 from .raw_boot_native_surface_cache import _native_surface_key_8616
 from .source_graph_binding import ImmutableSourceGraphFacts8616
-import dataclasses
-import operator
-import builtins
+
 T = typing.TypeVar("T")
 
 _MAX_RECORDS = 4
@@ -383,7 +385,12 @@ class _Session:
     #: Opaque terminal-fact records pinned by owning consumers. Released with
     #: the session on outer request exit; no global or cross-request store.
     terminal_facts: object = field(default_factory=dict)
-
+    #: Settled ``complete`` revalidation verdicts for this request, keyed by
+    #: ``id()`` with the result object retained beside the verdict so its
+    #: identifier cannot be recycled while the session lives. Only proven
+    #: ``True`` verdicts are recorded; a refusal is always re-derived so a
+    #: later admission inside the same request can still settle it.
+    complete_revalidations: object = field(default_factory=dict)
 
 _ACTIVE: ContextVar[_Session | None] = ContextVar("native_import_surface", default=None)
 
@@ -414,6 +421,7 @@ def native_import_request_8616() -> Iterator[None]:
         yield
     finally:
         session.terminal_facts.clear()
+        session.complete_revalidations.clear()
         _ACTIVE.reset(token)
 
 
@@ -480,6 +488,29 @@ def _source_key_8616(
     producers = (*producers, _copy_census_blocks_8616, seed_native_copy_memo_8616)
     key = source[0], configuration[0], tuple(id(producer) for producer in iter(producers))
     return key, (*source[1], *configuration[1], *producers)
+
+
+@cython.ccall
+def native_boundary_source_current_8616(
+    project: object, boundary: ExactFunctionRangeBoundary8616,
+) -> cython.bint:
+    """Return whether a captured boundary still authenticates against live bytes.
+
+    Re-runs the strict native surface serialization in raw-lift keying mode so
+    conditional-edge and premise surfaces are checked by the same rule: every
+    recorded block must still load identical loader bytes, every retained
+    decoded row must still serialize, and boundary extents/edges must be
+    unchanged. ``False`` means the native source mutated after the boundary
+    was captured — every verdict, artifact or census derived from it is
+    stale. The probe never proves a surface importable; it only detects
+    mutation of an already captured one.
+    """
+    from .vex_import import build_x86_16_ir_function_artifact
+
+    source = _native_surface_key_8616(
+        project, boundary, build_x86_16_ir_function_artifact, raw_lift_only=True
+    )
+    return source is not None
 
 
 @cython.ccall

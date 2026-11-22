@@ -2955,3 +2955,652 @@ def test_structuring_collapses_surplus_identical_assignment_arms() -> None:
     assert stats.classified_fact_count == 1
     assert stats.materialized_count == 1
     assert root.statements == [real_if, assignment]
+
+
+_LABEL_TERMINAL_REG_NAMES = {
+    1: "ax",
+    2: "dx",
+    3: "bx",
+    4: "cx",
+    5: "si",
+    6: "di",
+    7: "sp",
+    8: "bp",
+}
+
+
+def _lt_insn(mnemonic, *, address=0, size=2, operands=()):
+    return SimpleNamespace(
+        mnemonic=mnemonic,
+        operands=tuple(operands),
+        address=address,
+        size=size,
+        reg_name=lambda reg, _names=_LABEL_TERMINAL_REG_NAMES: _names.get(reg, ""),
+    )
+
+
+def _lt_jmp(target, *, address=0, size=3):
+    return _lt_insn(
+        "jmp",
+        address=address,
+        size=size,
+        operands=(SimpleNamespace(type=2, imm=target),),
+    )
+
+
+def _lt_jcc(mnemonic, address, target, *, size=2):
+    return _lt_insn(
+        mnemonic,
+        address=address,
+        size=size,
+        operands=(SimpleNamespace(type=2, imm=target),),
+    )
+
+
+def _lt_mov_ax_imm(value, *, address=0):
+    return _lt_insn(
+        "mov",
+        address=address,
+        operands=(
+            SimpleNamespace(type=1, reg=1),
+            SimpleNamespace(type=2, imm=value),
+        ),
+    )
+
+
+def _lt_epilogue_block():
+    return _block(
+        _lt_insn("pop", operands=(SimpleNamespace(type=1, reg=5),)),
+        _lt_insn(
+            "mov",
+            operands=(SimpleNamespace(type=1, reg=7), SimpleNamespace(type=1, reg=8)),
+        ),
+        _lt_insn("pop", operands=(SimpleNamespace(type=1, reg=8),)),
+        _lt_insn("ret"),
+    )
+
+
+def _lt_project(blocks):
+    return SimpleNamespace(
+        factory=SimpleNamespace(block=lambda addr, opt_level=0: blocks.get(addr))
+    )
+
+
+def _lt_call_stmt(codegen):
+    return CExpressionStatement(
+        CFunctionCall("sink", None, [], codegen=codegen), codegen=codegen
+    )
+
+
+def _lt_tagged_cond(expr, jcc_addr, block_addr):
+    expr.tags = {"ins_addr": int(jcc_addr), "vex_block_addr": int(block_addr)}
+    return expr
+
+
+def _lt_callbacks(codegen, real_recover=None):
+    from inertia.lowering.c_ast_utils import _same_c_expression_8616
+    from inertia.structuring.return_chains import LabelTerminalReturnCallbacks8616
+
+    if real_recover is None:
+        from inertia.structuring.branch_return_expressions import (
+            recover_branch_target_return_expression_8616 as real_recover,
+        )
+
+    return LabelTerminalReturnCallbacks8616(
+        typed_conditions=lambda: tuple(getattr(codegen, "_lt_conditions", ())),
+        recover_return_expr=real_recover,
+        expressions_equivalent=_same_c_expression_8616,
+        iter_c_nodes_deep=_iter_nodes,
+    )
+
+
+def _lt_codegen(root, *, blocks=None, conditions=None):
+    codegen = _DummyCodegen()
+    codegen.cfunc = SimpleNamespace(
+        statements=root, addr=0x500, map_addr_to_label={}, body=root
+    )
+    codegen._lt_project = _lt_project(blocks or {})
+    codegen._lt_conditions = tuple(conditions or ())
+    return codegen
+
+
+def _lt_cond_ir(op, jcc_addr, block_addr, taken, fallthrough, *, producer=None):
+    from inertia.ir.condition_ir import ConditionIR
+
+    return ConditionIR(
+        op=op,
+        lhs=None,
+        src_insn=int(jcc_addr),
+        block_addr=int(block_addr),
+        producer_insn=None if producer is None else int(producer),
+        taken_target=int(taken),
+        fallthrough_target=int(fallthrough),
+    )
+
+
+def _lt_typed_conditions_fixture():
+    # taken/fallthrough mirror the real CFG successors of each jcc block.
+    return (
+        _lt_cond_ir("ne", 0x10F, 0x100, 0x200, 0x110, producer=0x10E),
+        _lt_cond_ir("ne", 0x11F, 0x110, 0x200, 0x121, producer=0x11E),
+        _lt_cond_ir("eq", 0x12F, 0x120, 0x240, 0x131, producer=0x12E),
+        _lt_cond_ir("ne", 0x13F, 0x130, 0x230, 0x141, producer=0x13E),
+    )
+
+
+def _lt_blocks_fixture():
+    return {
+        0x100: _block(_lt_jcc("jne", 0x10F, 0x200)),
+        0x110: _block(_lt_jcc("jne", 0x11F, 0x200)),
+        0x120: _block(_lt_jcc("je", 0x12F, 0x240)),
+        0x121: _block(_lt_insn("nop")),
+        0x130: _block(_lt_jcc("jne", 0x13F, 0x230)),
+        0x131: _block(_lt_jmp(0x230)),
+        0x141: _block(_lt_jmp(0x320)),
+        0x200: _block(_lt_jmp(0x210)),
+        0x210: _block(_lt_mov_ax_imm(14), _lt_jmp(0x400)),
+        0x230: _block(_lt_mov_ax_imm(16), _lt_jmp(0x400)),
+        0x240: _block(_lt_insn("nop")),
+        0x320: _block(_lt_mov_ax_imm(255), _lt_jmp(0x400)),
+        0x400: _lt_epilogue_block(),
+    }
+
+
+def test_label_terminal_returns_materialize_per_path_constants():
+    from angr.analyses.decompiler.structured_codegen.c import CGoto, CLabel, CUnaryOp
+
+    from inertia.structuring.return_chains import (
+        LabelTerminalReturnRefusal8616,
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    call_a = CFunctionCall("sub_a", None, [], codegen=codegen_probe)
+    cond_a = _lt_tagged_cond(
+        CBinaryOp("CmpNE", call_a, _const(35, codegen_probe), codegen=codegen_probe),
+        0x10F,
+        0x100,
+    )
+    cond_b = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpNE",
+            CFunctionCall("sub_b", None, [], codegen=codegen_probe),
+            _const(44, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x11F,
+        0x110,
+    )
+    cond_d = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpEQ",
+            CFunctionCall("sub_c", None, [], codegen=codegen_probe),
+            _const(0x8000, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x12F,
+        0x120,
+    )
+    cond_c = _lt_tagged_cond(
+        CUnaryOp(
+            "Not",
+            CBinaryOp(
+                "CmpNE",
+                CFunctionCall("sub_d", None, [], codegen=codegen_probe),
+                _const(0, codegen_probe),
+                codegen=codegen_probe,
+            ),
+            codegen=codegen_probe,
+        ),
+        0x13F,
+        0x130,
+    )
+
+    arm_label = CStatements(
+        statements=[CLabel("LABEL_200", tags={"ins_addr": 0x200}, codegen=codegen_probe)],
+        codegen=codegen_probe,
+    )
+    if_b = CIfElse(
+        [(cond_b, CStatements(statements=[CGoto(0x200, None, codegen=codegen_probe)], codegen=codegen_probe))],
+        else_node=None,
+        cstyle_ifs=True,
+        codegen=codegen_probe,
+    )
+    if_d = CIfElse(
+        [(cond_d, CStatements(statements=[_lt_call_stmt(codegen_probe)], codegen=codegen_probe))],
+        else_node=None,
+        cstyle_ifs=True,
+        codegen=codegen_probe,
+    )
+    if_c = CIfElse(
+        [(cond_c, CStatements(statements=[CGoto(0x400, None, codegen=codegen_probe)], codegen=codegen_probe))],
+        else_node=None,
+        cstyle_ifs=True,
+        codegen=codegen_probe,
+    )
+    if_a = CIfElse(
+        [(cond_a, arm_label)],
+        else_node=CStatements(statements=[if_b, if_d, if_c], codegen=codegen_probe),
+        cstyle_ifs=True,
+        codegen=codegen_probe,
+    )
+    root = CStatements(
+        statements=[
+            if_a,
+            CLabel("LABEL_400", tags={"ins_addr": 0x400}, codegen=codegen_probe),
+            CReturn(None, codegen=codegen_probe),
+        ],
+        codegen=codegen_probe,
+    )
+    codegen = _lt_codegen(
+        root,
+        blocks=_lt_blocks_fixture(),
+        conditions=_lt_typed_conditions_fixture(),
+    )
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.materialized_count == 5
+    assert result.label_return_count == 1
+    assert result.goto_return_count == 2
+    assert result.else_return_count == 2
+    assert result.dead_tail_removal_count == 1
+    assert result.dead_label_count == 2
+
+    label_arm = tuple(arm_label.statements)
+    assert len(label_arm) == 1
+    assert isinstance(label_arm[0], CReturn)
+    assert isinstance(label_arm[0].retval, CConstant)
+    assert int(label_arm[0].retval.value) == 14
+
+    b_body = tuple(if_b.condition_and_nodes[0][1].statements)
+    assert len(b_body) == 1 and isinstance(b_body[0], CReturn)
+    assert int(b_body[0].retval.value) == 14
+
+    c_body = tuple(if_c.condition_and_nodes[0][1].statements)
+    assert len(c_body) == 1 and isinstance(c_body[0], CReturn)
+    assert int(c_body[0].retval.value) == 255
+    assert isinstance(if_c.else_node, CStatements)
+    c_else = tuple(if_c.else_node.statements)
+    assert len(c_else) == 1 and isinstance(c_else[0], CReturn)
+    assert int(c_else[0].retval.value) == 16
+
+    assert isinstance(if_d.else_node, CStatements)
+    d_else = tuple(if_d.else_node.statements)
+    assert len(d_else) == 1 and isinstance(d_else[0], CReturn)
+    assert int(d_else[0].retval.value) == 16
+    assert if_b.else_node is None
+
+    # Unreachable epilogue tail (unreferenced label + bare return) is removed.
+    assert tuple(root.statements) == (if_a,)
+    refusals = dict(result.refusals)
+    assert refusals.get(
+        LabelTerminalReturnRefusal8616.RETURN_PROOF_MISSING.value
+    ) == 1
+    assert refusals.get(
+        LabelTerminalReturnRefusal8616.BRANCH_EDGE_UNPROVEN.value
+    ) == 1
+
+
+def test_label_terminal_returns_refuse_unproven_and_ambiguous():
+    from angr.analyses.decompiler.structured_codegen.c import CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = {
+        0x600: _block(_lt_jcc("jne", 0x60F, 0x610)),
+        0x610: _block(_lt_insn("nop")),
+        0x620: _block(_lt_insn("call", operands=(SimpleNamespace(type=2, imm=0x900),))),
+    }
+    cond = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpNE",
+            CFunctionCall("sub_x", None, [], codegen=codegen_probe),
+            _const(1, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x60F,
+        0x600,
+    )
+    # Label region that is not a proven return chain must refuse unchanged.
+    label = CLabel("LABEL_620", tags={"ins_addr": 0x620}, codegen=codegen_probe)
+    arm = CStatements(statements=[label], codegen=codegen_probe)
+    node = CIfElse([(cond, arm)], else_node=None, cstyle_ifs=True, codegen=codegen_probe)
+    root = CStatements(statements=[node], codegen=codegen_probe)
+    # Stale tag: a typed condition exists for the block but names another insn.
+    stale = _lt_cond_ir("ne", 0x699, 0x699, 0x610, 0x611, producer=0x698)
+    codegen = _lt_codegen(root, blocks=blocks, conditions=(stale,))
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.label_return_count == 0
+    assert result.materialized_count == 0
+    assert result.dead_label_count == 1
+    assert tuple(arm.statements) == ()
+
+
+def test_label_terminal_returns_refuse_disagreeing_label_run():
+    from angr.analyses.decompiler.structured_codegen.c import CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = _lt_blocks_fixture()
+    labels = [
+        CLabel("LABEL_A", tags={"ins_addr": 0x200}, codegen=codegen_probe),
+        CLabel("LABEL_B", tags={"ins_addr": 0x230}, codegen=codegen_probe),
+    ]
+    root = CStatements(
+        statements=[_lt_call_stmt(codegen_probe), *labels], codegen=codegen_probe
+    )
+    codegen = _lt_codegen(root, blocks=blocks)
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.label_return_count == 0
+    assert result.materialized_count == 0
+    assert result.dead_label_count == 2
+    assert len(tuple(root.statements)) == 1
+
+
+def test_label_terminal_returns_keep_referenced_dead_tail():
+    from angr.analyses.decompiler.structured_codegen.c import CGoto, CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = {
+        0x700: _block(_lt_jcc("jne", 0x70F, 0x710)),
+        0x710: _block(_lt_insn("nop")),
+        0x720: _lt_epilogue_block(),
+    }
+    cond = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpNE",
+            CFunctionCall("sub_y", None, [], codegen=codegen_probe),
+            _const(7, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x70F,
+        0x700,
+    )
+    node = CIfElse(
+        [(cond, CStatements(statements=[CGoto(0x720, None, codegen=codegen_probe)], codegen=codegen_probe))],
+        else_node=None,
+        cstyle_ifs=True,
+        codegen=codegen_probe,
+    )
+    tail = [
+        CLabel("LABEL_720", tags={"ins_addr": 0x720}, codegen=codegen_probe),
+        CReturn(None, codegen=codegen_probe),
+    ]
+    root = CStatements(statements=[node, *tail], codegen=codegen_probe)
+    edge = _lt_cond_ir("ne", 0x70F, 0x700, 0x710, 0x711, producer=0x70E)
+    codegen = _lt_codegen(root, blocks=blocks, conditions=(edge,))
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.dead_tail_removal_count == 0
+    assert result.dead_label_count == 0
+    assert tuple(root.statements)[-2:] == tuple(tail)
+
+
+def test_label_terminal_returns_keep_reachable_dead_tail():
+    from angr.analyses.decompiler.structured_codegen.c import CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    bare_return = CReturn(None, codegen=codegen_probe)
+    tail = [
+        CLabel("LABEL_730", tags={"ins_addr": 0x730}, codegen=codegen_probe),
+        bare_return,
+    ]
+    root = CStatements(
+        statements=[_lt_call_stmt(codegen_probe), *tail], codegen=codegen_probe
+    )
+    codegen = _lt_codegen(root, blocks={0x730: _lt_epilogue_block()})
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.dead_tail_removal_count == 0
+    assert result.dead_label_count == 1
+    assert tuple(root.statements)[-1] is bare_return
+
+
+def test_label_terminal_returns_refuse_side_effect_block():
+    from angr.analyses.decompiler.structured_codegen.c import CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    # A call between the AX store and the jump is a live side effect; the
+    # return-value chain must be refused, not guessed.
+    blocks = {
+        0x800: _block(
+            _lt_mov_ax_imm(9),
+            _lt_insn("call", operands=(SimpleNamespace(type=2, imm=0x950),)),
+            _lt_jmp(0x400),
+        ),
+        0x400: _lt_epilogue_block(),
+    }
+    label = CLabel("LABEL_800", tags={"ins_addr": 0x800}, codegen=codegen_probe)
+    root = CStatements(
+        statements=[_lt_call_stmt(codegen_probe), label], codegen=codegen_probe
+    )
+    codegen = _lt_codegen(root, blocks=blocks)
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    assert result.materialized_count == 0
+    assert result.label_return_count == 0
+    assert result.failure_count >= 1
+
+
+def test_label_terminal_returns_multiple_predecessors_stay_consistent():
+    from angr.analyses.decompiler.structured_codegen.c import CGoto, CLabel
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = {
+        0x850: _block(_lt_jmp(0x210)),
+        0x210: _block(_lt_mov_ax_imm(14), _lt_jmp(0x400)),
+        0x400: _lt_epilogue_block(),
+    }
+    cond_p = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpNE",
+            CFunctionCall("sub_p", None, [], codegen=codegen_probe),
+            _const(1, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x85F,
+        0x855,
+    )
+    cond_q = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpNE",
+            CFunctionCall("sub_q", None, [], codegen=codegen_probe),
+            _const(2, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x86F,
+        0x865,
+    )
+    arm_p = CStatements(
+        statements=[CGoto(0x850, None, codegen=codegen_probe)],
+        codegen=codegen_probe,
+    )
+    arm_q = CStatements(
+        statements=[CGoto(0x850, None, codegen=codegen_probe)],
+        codegen=codegen_probe,
+    )
+    node_p = CIfElse(
+        [(cond_p, arm_p)], else_node=None, cstyle_ifs=True, codegen=codegen_probe
+    )
+    node_q = CIfElse(
+        [(cond_q, arm_q)], else_node=None, cstyle_ifs=True, codegen=codegen_probe
+    )
+    label = CLabel("LABEL_850", tags={"ins_addr": 0x850}, codegen=codegen_probe)
+    root = CStatements(
+        statements=[node_p, node_q, label], codegen=codegen_probe
+    )
+    codegen = _lt_codegen(root, blocks=blocks)
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    # Both predecessors reach the same proven value; the unreferenced marker
+    # is dropped exactly once and both arms carry the same constant.
+    assert result.goto_return_count == 2
+    for arm in (arm_p, arm_q):
+        stmts = tuple(arm.statements)
+        assert len(stmts) == 1 and isinstance(stmts[0], CReturn)
+        assert int(stmts[0].retval.value) == 14
+    assert result.dead_label_count == 1
+
+
+def test_label_terminal_returns_branch_polarity_controls():
+    from angr.analyses.decompiler.structured_codegen.c import CGoto
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = {
+        0x810: _block(_lt_insn("nop")),
+        0x820: _block(_lt_mov_ax_imm(5), _lt_jmp(0x400)),
+        0x830: _block(_lt_mov_ax_imm(6), _lt_jmp(0x400)),
+        0x400: _lt_epilogue_block(),
+    }
+    # Structured "==" but the typed condition is a "ne" branch: the arm's
+    # machine edge is the fallthrough, not the taken target.
+    cond = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpEQ",
+            CFunctionCall("sub_r", None, [], codegen=codegen_probe),
+            _const(3, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x80F,
+        0x800,
+    )
+    # Goto to an unrecoverable block forces the sole-arm edge fallback.
+    arm = CStatements(
+        statements=[CGoto(0x810, None, codegen=codegen_probe)],
+        codegen=codegen_probe,
+    )
+    node = CIfElse(
+        [(cond, arm)], else_node=None, cstyle_ifs=True, codegen=codegen_probe
+    )
+    root = CStatements(statements=[node], codegen=codegen_probe)
+    fact = _lt_cond_ir("ne", 0x80F, 0x800, 0x830, 0x820, producer=0x80E)
+    codegen = _lt_codegen(root, blocks=blocks, conditions=(fact,))
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    # Polarity reversed: arm-true edge = IR fallthrough (0x820 -> return 5);
+    # the missing else arm is the IR taken edge (0x830 -> return 6).
+    arm_stmts = tuple(arm.statements)
+    assert len(arm_stmts) == 1 and isinstance(arm_stmts[0], CReturn)
+    assert int(arm_stmts[0].retval.value) == 5
+    assert isinstance(node.else_node, CStatements)
+    else_stmts = tuple(node.else_node.statements)
+    assert len(else_stmts) == 1 and isinstance(else_stmts[0], CReturn)
+    assert int(else_stmts[0].retval.value) == 6
+    assert result.goto_return_count == 1
+    assert result.else_return_count == 1
+
+
+def test_label_terminal_ambiguous_src_insn_never_evades_via_producer() -> None:
+    """Multiple src_insn facts + a unique producer candidate must refuse.
+
+    The unique producer match must not rescue identity when the census is
+    ambiguous on the primary instruction key — ambiguity is contradictory
+    evidence, never a weaker fallback.
+    """
+    from angr.analyses.decompiler.structured_codegen.c import CGoto
+
+    from inertia.structuring.return_chains import (
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    codegen_probe = _DummyCodegen()
+    blocks = {
+        0x900: _block(_lt_jcc("je", 0x90F, 0x910)),
+        0x910: _block(_lt_mov_ax_imm(7), _lt_jmp(0x400)),
+        0x920: _block(_lt_mov_ax_imm(8), _lt_jmp(0x400)),
+        0x400: _lt_epilogue_block(),
+    }
+    cond = _lt_tagged_cond(
+        CBinaryOp(
+            "CmpEQ",
+            CFunctionCall("sub_r", None, [], codegen=codegen_probe),
+            _const(1, codegen_probe),
+            codegen=codegen_probe,
+        ),
+        0x90F,
+        0x900,
+    )
+    arm = CStatements(
+        statements=[CGoto(0x910, None, codegen=codegen_probe)],
+        codegen=codegen_probe,
+    )
+    node = CIfElse(
+        [(cond, arm)], else_node=None, cstyle_ifs=True, codegen=codegen_probe
+    )
+    root = CStatements(statements=[node], codegen=codegen_probe)
+    # Two facts share src_insn 0x90F under different block addrs (ambiguous
+    # primary identity — no exact pair match); a third fact offers a unique
+    # producer_insn match that must not rescue the ambiguity.
+    ambiguous_a = _lt_cond_ir("eq", 0x90F, 0x9A0, 0x910, 0x901, producer=0x90E)
+    ambiguous_b = _lt_cond_ir("eq", 0x90F, 0x9B0, 0x920, 0x9A1, producer=0x90E)
+    decoy_producer = _lt_cond_ir("ne", 0x94F, 0x940, 0x950, 0x951, producer=0x90F)
+    codegen = _lt_codegen(
+        root, blocks=blocks, conditions=(ambiguous_a, ambiguous_b, decoy_producer),
+    )
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+
+    # The CGoto's explicit target still proves its own return; the ambiguous
+    # else edge refuses identity — the decoy producer must not evade it.
+    arm_stmts = tuple(arm.statements)
+    assert len(arm_stmts) == 1 and isinstance(arm_stmts[0], CReturn)
+    assert node.else_node is None
+    assert result.goto_return_count == 1
+    assert result.else_return_count == 0
+    assert any(
+        reason == "branch_identity_unproven" for reason, _ in result.refusals
+    )

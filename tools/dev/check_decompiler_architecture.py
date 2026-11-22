@@ -4405,7 +4405,7 @@ _BANNED_CLI_FALLBACK_SOURCE_HELPERS = frozenset(
 )
 
 
-_PYTHON_AST_CACHE: dict[Path, tuple[tuple[int, int], ast.Module]] = {}
+_PYTHON_AST_CACHE: dict[Path, tuple[bytes, ast.Module]] = {}
 _TEXT_CACHE: dict[Path, tuple[tuple[int, int], str]] = {}
 _AST_WALK_CACHE: dict[int, tuple[ast.AST, ...]] = {}
 _FIXED_NAME_GETATTR_CACHE: dict[ast.AST, tuple[tuple[str, str], ...]] = {}
@@ -4448,13 +4448,13 @@ def _file_cache_key(path: Path) -> tuple[int, int] | None:
 
 
 def _parse_python(path: Path) -> ast.Module:
-    cache_key = _file_cache_key(path)
-    if cache_key is None:
-        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    """Reuse syntax only for identical bytes, including timestamp-preserving edits."""
+    source = path.read_bytes()
+    cache_key = hashlib.sha256(source).digest()
     cached = _PYTHON_AST_CACHE.get(path)
     if cached is not None and cached[0] == cache_key:
         return cached[1]
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tree = ast.parse(source.decode("utf-8"), filename=str(path))
     _PYTHON_AST_CACHE[path] = (cache_key, tree)
     return tree
 
@@ -4859,6 +4859,21 @@ def _postprocess_import_paths(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(source_root.glob("decompiler_postprocess_*.py")))
 
 
+def _postprocess_import_modules(tree: ast.Module) -> tuple[str, ...]:
+    """Include protected children imported through an unprotected parent namespace."""
+    modules = list(_import_modules(tree))
+    for node in _walk_ast(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = f"{'.' * node.level}{node.module or ''}"
+        if _is_protected_import(module):
+            # Existing admitted module imports also admit their exported names.
+            continue
+        prefix = f"{module}." if node.module else module
+        modules.extend(f"{prefix}{alias.name}" for alias in node.names)
+    return tuple(modules)
+
+
 def _check_postprocess_file_imports(
     root: Path,
     path: Path,
@@ -4868,7 +4883,7 @@ def _check_postprocess_file_imports(
     violations: list[ArchitectureViolation] = []
     tree = _parse_python(path)
     allowed = _POSTPROCESS_LEGACY_IMPORT_ALLOWLIST.get(path.name, frozenset())
-    for module in _import_modules(tree):
+    for module in _postprocess_import_modules(tree):
         if _is_protected_import(module) and module not in allowed:
             violations.append(
                 ArchitectureViolation(
@@ -6772,10 +6787,7 @@ def _owned_contract_source_paths(root: Path) -> tuple[Path, ...]:
     """
     if root.resolve() != X86_16_ROOT.resolve():
         return tuple(sorted(root.rglob("*.py")))
-    import inertia
-    from inertia.cli import borland_mangling
-
-    canonical_root = Path(inertia.__file__).parent
+    canonical_root = REPO_ROOT / "inertia"
     cli_root = canonical_root / "cli"
     ownership_tables = (
         _OPTIONAL_EVIDENCE_HEADER_MARKERS,
@@ -6787,7 +6799,7 @@ def _owned_contract_source_paths(root: Path) -> tuple[Path, ...]:
         *(path for path in canonical_root.rglob("*.py") if not path.is_relative_to(cli_root)),
         *(canonical_root / name for table in ownership_tables for name in table if name.startswith("cli/")),
         *(cli_root / name for name in _RECOMPILABLE_HEADER_MARKERS),
-        Path(borland_mangling.__file__),
+        cli_root / "borland_mangling.py",
     }
     return tuple(sorted(paths))
 
@@ -7691,8 +7703,113 @@ def _check_promoted_typed_future_annotations(repo_root: Path = REPO_ROOT) -> tup
     return tuple(violations)
 
 
+_TYPING_DECLARATION_FACTORIES: frozenset[str] = frozenset({"typing.TypeVar", "typing.TypeAliasType"})
+
+
+def _typing_node_writes(node: ast.AST) -> set[str] | None:
+    """Return bindings written by this node; wildcard imports invalidate all."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        if any(alias.name == "*" for alias in node.names):
+            return None
+        return {alias.asname or alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        base: ast.expr = node
+        while isinstance(base, (ast.Attribute, ast.Subscript)):
+            base = base.value
+        return {base.id} if isinstance(base, ast.Name) else set()
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+        return {node.name}
+    if isinstance(node, ast.MatchMapping) and node.rest:
+        return {node.rest}
+    return set()
+
+
+def _typing_outer_expressions(node: ast.AST) -> tuple[ast.AST, ...]:
+    """Visit expressions evaluated outside nested scopes, never their bodies."""
+    if isinstance(node, ast.ClassDef):
+        return (*node.decorator_list, *node.bases, *node.keywords)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        decorators = () if isinstance(node, ast.Lambda) else tuple(node.decorator_list)
+        return (*decorators, *node.args.defaults, *(value for value in node.args.kw_defaults if value is not None))
+    return tuple(ast.iter_child_nodes(node))
+
+
+def _typing_binding_writes(statement: ast.stmt) -> set[str] | None:
+    """Find visible binding writes; a wildcard import invalidates all bindings."""
+    names: set[str] = set()
+    pending: list[ast.AST] = [statement]
+    while pending:
+        node = pending.pop()
+        writes = _typing_node_writes(node)
+        if writes is None:
+            return None
+        names.update(writes)
+        pending.extend(_typing_outer_expressions(node))
+    return names
+
+
+def _update_typing_imports(statement: ast.Import | ast.ImportFrom, bindings: dict[str, str]) -> None:
+    """Record unconditional typing imports and discard conflicting bindings."""
+    for alias in statement.names:
+        if alias.name == "*":
+            bindings.clear()
+            continue
+        name = alias.asname or alias.name.split(".")[0]
+        bindings.pop(name, None)
+        if isinstance(statement, ast.Import) and alias.name == "typing":
+            bindings[name] = "typing"
+        elif isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module == "typing":
+            qualified = f"typing.{alias.name}"
+            if qualified in _TYPING_DECLARATION_FACTORIES:
+                bindings[name] = qualified
+
+
+def _is_typing_declaration(statement: ast.Assign, bindings: dict[str, str]) -> bool:
+    """Require a known typing factory and a matching literal declaration name."""
+    if len(statement.targets) != 1 or not isinstance(statement.targets[0], ast.Name):
+        return False
+    call = statement.value
+    if not isinstance(call, ast.Call) or not call.args:
+        return False
+    name = call.args[0]
+    if not isinstance(name, ast.Constant) or name.value != statement.targets[0].id:
+        return False
+    function = call.func
+    if isinstance(function, ast.Name):
+        return bindings.get(function.id) in _TYPING_DECLARATION_FACTORIES
+    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
+        return bindings.get(function.value.id) == "typing" and f"typing.{function.attr}" in _TYPING_DECLARATION_FACTORIES
+    return False
+
+
+def _typing_declaration_assignments(tree: ast.Module, assignments: tuple[ast.Assign, ...]) -> frozenset[ast.Assign]:
+    """Return individual declaration nodes, respecting imports and later rebinding."""
+    declarations: set[ast.Assign] = set()
+    bindings: dict[str, str] = {}
+    remaining = set(assignments)
+    for statement in tree.body:
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            _update_typing_imports(statement, bindings)
+            continue
+        if isinstance(statement, ast.Assign) and statement in remaining:
+            if _is_typing_declaration(statement, bindings):
+                declarations.add(statement)
+            remaining.remove(statement)
+            if not remaining:
+                break
+        writes = _typing_binding_writes(statement)
+        if writes is None:
+            bindings.clear()
+        else:
+            for name in writes:
+                bindings.pop(name, None)
+    return frozenset(declarations)
+
+
 def _check_promoted_typed_public_assign_annotations(repo_root: Path = REPO_ROOT) -> tuple[ArchitectureViolation, ...]:
-    """Require public module constants in promoted typed files to be annotated."""
+    """Require annotations on public values, while recognizing explicit type declarations."""
 
     if not (repo_root / "Makefile").exists():
         return ()
@@ -7701,8 +7818,16 @@ def _check_promoted_typed_public_assign_annotations(repo_root: Path = REPO_ROOT)
         path = repo_root / filename
         if not path.exists():
             continue
-        for node in _parse_python(path).body:
-            if not isinstance(node, ast.Assign):
+        tree = _parse_python(path)
+        assignments = tuple(
+            node for node in tree.body if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and not target.id.startswith("_") for target in node.targets)
+        )
+        if not assignments:
+            continue
+        declarations = _typing_declaration_assignments(tree, assignments)
+        for node in assignments:
+            if node in declarations:
                 continue
             for target in node.targets:
                 if not isinstance(target, ast.Name) or target.id.startswith("_") or target.id == "__all__":

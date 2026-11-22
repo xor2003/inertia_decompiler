@@ -13,6 +13,9 @@ PARALLEL_JOBS ?= $(shell count=$(CPU_COUNT); if [ "$$count" -gt 1 ]; then expr "
 PYRIGHT_WATCH ?= $(if $(CI),0,1)
 PYRIGHT_STATS ?= 0
 RUFF_OUTPUT_FLAGS ?= --quiet --output-format concise
+# Quality gates run Ruff read-only; source edits require an explicit
+# `make <target> RUFF_FIX=--fix` or the `*-fix` targets / `lint-iteration`.
+RUFF_FIX ?=
 MYPY_OUTPUT_FLAGS ?= --no-pretty --no-color-output --no-error-summary
 PYRIGHT_OUTPUT_FLAGS ?= --level warning
 PYTEST_OUTPUT_FLAGS ?= --tb=short --no-header
@@ -363,7 +366,7 @@ LINTERS_DEV_MYPY_FILES += \
 LINTERS_DEV_LIZARD_PATHS ?= inertia/cli/decompile_file_summary.py
 BASTA ?= npx --yes basta@0.3.0
 
-.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all pyright pyright-files pyright-all mypy mypy-dev mypy-files mypy-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
+.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix pyright pyright-files pyright-all mypy mypy-dev mypy-files mypy-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
 
 quality: linters type-ratchet-changed decompiler-check decomp-opt-regression-suite
 
@@ -4925,12 +4928,15 @@ component-catalog-check:
 	$(Q)$(PYTHON) -m tools.dev.component_catalog_cli
 
 ruff:
-	$(Q)$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS) $(QA_RUFF_TARGETS)
+	$(Q)$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS) $(QA_RUFF_TARGETS)
+
+ruff-fix:
+	$(Q)$(MAKE) ruff RUFF_FIX=--fix PYTHON="$(PYTHON)"
 
 ruff-files:
 	@test -n "$(strip $(PY_FILES))" || (echo 'ruff-files: no Python files selected'; exit 0)
 	@if [ -n "$(strip $(RUFF_SELECTED_FILES))" ]; then \
-		$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS) $(RUFF_SELECTED_FILES); \
+		$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS) $(RUFF_SELECTED_FILES); \
 	else \
 		echo "ruff-files: no promoted Ruff files selected"; \
 	fi
@@ -4939,7 +4945,13 @@ ruff-files:
 	fi
 
 ruff-all:
-	$(Q)$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS) $(PY_FILES_ALL)
+	$(Q)$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS) $(PY_FILES_ALL)
+
+ruff-files-fix:
+	$(Q)$(MAKE) ruff-files RUFF_FIX=--fix PYTHON="$(PYTHON)" FILES="$(FILES)"
+
+ruff-all-fix:
+	$(Q)$(MAKE) ruff-all RUFF_FIX=--fix PYTHON="$(PYTHON)"
 
 pyright:
 	$(Q)$(PYRIGHT_CMD_BASE) $(wordlist 1,55,$(wildcard inertia/frontend/x86_16/*.py))

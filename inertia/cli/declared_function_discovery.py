@@ -17,6 +17,10 @@ from inertia.cli.mz_static_intake import MzStaticIntakeRequest8616, MzStaticInta
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsiteIndex8616
 from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+from inertia.semantics.compiler_helpers import (
+    hook_x86_16_known_compiler_helpers_8616,
+    is_x86_16_registered_stack_probe_target_8616,
+)
 import dataclasses
 import builtins
 
@@ -54,6 +58,35 @@ class _CapstoneOpcode8616(Protocol):
     id: cython.longlong
 
 
+def _without_byte_proven_helper_targets_8616(
+    project: object, pending_heads: object,
+) -> tuple:
+    """Drop pending heads proven as compiler helpers by masked image bytes.
+
+    ``hook_x86_16_known_compiler_helpers_8616`` is idempotent: it scans the
+    loaded image against pinned masked patterns, hooks proven matches and
+    registers their addresses on the project arch registry. Only heads in
+    that registry are exempt; every other pending target is preserved.
+    """
+    head: object
+    heads = tuple(pending_heads)
+    if not heads:
+        return heads
+    arch = getattr(project, "arch", None)
+    if arch is None:
+        return heads
+    if not any(
+        is_x86_16_registered_stack_probe_target_8616(arch, head) for head in heads
+    ):
+        hook_x86_16_known_compiler_helpers_8616(project)
+    retained = []
+    for head in heads:
+        if is_x86_16_registered_stack_probe_target_8616(arch, head):
+            continue
+        retained.append(head)
+    return tuple(retained)
+
+
 def declared_discovery_from_index_8616(
     project: object,
     roots: object,
@@ -78,6 +111,12 @@ def declared_discovery_from_index_8616(
             else:
                 targets.setdefault(census.entry_addr, set()).add(target)
     pending_heads = tuple(sorted(set(pending) | (set(roots) - closed)))
+    # Byte-proven compiler helpers (masked-image patterns, never names) are
+    # exempt library leaves: the caller's decoded CALL edge stays the
+    # authenticated evidence and the helper needs no declared premise.
+    # Library functions are skippable by standing policy; an unrecognized
+    # target still refuses as a pending obligation.
+    pending_heads = _without_byte_proven_helper_targets_8616(project, pending_heads)
     status = (DeclaredDiscoveryStatus8616.INCOMPLETE
               if pending_heads or unresolved or index.stats.failure_count
               else DeclaredDiscoveryStatus8616.CLOSED)

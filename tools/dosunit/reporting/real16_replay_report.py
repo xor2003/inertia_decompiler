@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tools.dosunit.runtime.real16_replay_model import (
+    CallerFrame,
     Real16Agreement,
     Real16Comparison,
     Real16Image,
@@ -42,6 +43,17 @@ class Real16ReplayRow:
     oracle_entry: SegOffset
     candidate_entry: SegOffset
     declared_observables: bool = False
+    oracle_frame: CallerFrame | None = None
+    candidate_frame: CallerFrame | None = None
+
+
+def _frame_document(frame: CallerFrame) -> dict[str, object]:
+    """Serialize one side's resolved caller frame override."""
+    return {
+        "kind": frame.kind.value,
+        "target": {"segment": hex(frame.target.segment),
+                   "offset": hex(frame.target.offset)},
+    }
 
 
 def _result_document(result: Real16ReplayResult) -> dict[str, object]:
@@ -152,8 +164,16 @@ def row_document(row: Real16ReplayRow) -> dict[str, object]:
             "frame": {"kind": row.vector.frame.kind.value,
                       "target": {"segment": hex(row.vector.frame.target.segment),
                                  "offset": hex(row.vector.frame.target.offset)}},
-            "memory": [{"segment": hex(address.segment), "offset": hex(address.offset), "bytes": data.hex()}
-                       for address, data in row.vector.memory],
+            **({"oracle_frame": _frame_document(row.oracle_frame)}
+               if row.oracle_frame is not None else {}),
+            **({"candidate_frame": _frame_document(row.candidate_frame)}
+               if row.candidate_frame is not None else {}),
+            "memory": [
+                {"segment": hex(patch.at.segment), "offset": hex(patch.at.offset),
+                 "bytes": patch.data.hex(),
+                 **({"side": patch.side.value} if patch.side is not None else {})}
+                for patch in row.vector.memory
+            ],
             "observations": [{"segment": hex(address.segment), "offset": hex(address.offset), "size": size}
                              for address, size in row.vector.observations],
         },

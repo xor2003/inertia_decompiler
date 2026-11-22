@@ -23,6 +23,8 @@ from inertia.frontend.x86_16.declared_function_entry import (
     DeclaredFunctionEntryRefusal8616,
     DeclaredFunctionEntrySpec8616,
     admit_declared_function_entry_8616,
+    authenticated_function_block_addrs_8616,
+    declared_function_extent_regions_8616,
     revalidate_declared_function_entry_8616,
 )
 from inertia.frontend.x86_16.mz_invocation_source import (
@@ -318,3 +320,117 @@ def test_identical_partial_native_overlap_compares_only_intersection() -> None:
     result = admit(make_spec(memory=(*make_spec().memory, mutated)))
     assert isinstance(result, DeclaredFunctionEntryRefusal8616)
     assert result.reason is DeclaredEntryFailure8616.MEMORY_ALTERS_NATIVE
+
+
+# --- authenticated function block membership (shared extent contract) ---
+
+
+class _FunctionSurfaceDouble:
+    """Minimal angr Function boundary: entry address plus owned block set."""
+
+    def __init__(self, addr: int, block_addrs: object) -> None:
+        self.addr = addr
+        self.block_addrs_set = frozenset(block_addrs)
+
+
+class _FunctionEntryDouble:
+    """Minimal declared function-entry boundary carrying a spec."""
+
+    def __init__(self, spec: object) -> None:
+        self.spec = spec
+
+
+class _ProjectDouble:
+    """Minimal project boundary carrying declared function entries."""
+
+    def __init__(self, entries: object) -> None:
+        self._inertia_real16_invocation_source_8616 = (
+            None if entries is None else _SourceDouble(entries)
+        )
+
+
+class _SourceDouble:
+    def __init__(self, entries: object) -> None:
+        self.function_entries = entries
+
+
+def _extent_spec(
+    entry_segment: int = 0x100, entry_offset: int = 0x11D,
+    range_start: int = 0x111D, range_end: int = 0x1352,
+) -> DeclaredFunctionEntrySpec8616:
+    """Build a spec whose entry linear is segment<<4 + offset."""
+    return make_spec(
+        entry_segment=entry_segment,
+        entry_offset=entry_offset,
+        range_start=range_start,
+        range_end=range_end,
+    )
+
+
+def test_declared_extent_regions_bind_exact_entry_coordinate() -> None:
+    """A spec whose entry linear matches the function addr contributes its range."""
+    entry_linear = 0x100 * 16 + 0x11D  # 0x111D
+    project = _ProjectDouble((_FunctionEntryDouble(_extent_spec()),))
+    regions = declared_function_extent_regions_8616(project, entry_linear)
+    assert regions == ((0x111D, 0x1352),)
+
+
+def test_declared_extent_regions_refuse_conflicting_entry() -> None:
+    """A spec naming a different entry coordinate contributes nothing."""
+    project = _ProjectDouble((_FunctionEntryDouble(_extent_spec()),))
+    regions = declared_function_extent_regions_8616(project, 0x9999)
+    assert regions == ()
+
+
+def test_declared_extent_regions_refuse_incomplete_specs() -> None:
+    """Non-tuple entries, absent source, and inverted ranges all refuse."""
+    assert declared_function_extent_regions_8616(object(), 0x111D) == ()
+    assert declared_function_extent_regions_8616(
+        _ProjectDouble(None), 0x111D,
+    ) == ()
+    inverted = dataclasses.replace(
+        _extent_spec(), range_start=0x1352, range_end=0x111D,
+    )
+    assert declared_function_extent_regions_8616(
+        _ProjectDouble((_FunctionEntryDouble(inverted),)), 0x111D,
+    ) == ()
+    assert declared_function_extent_regions_8616(
+        _ProjectDouble((_FunctionEntryDouble(_extent_spec()),)), "not-int",
+    ) == ()
+
+
+def test_authenticated_membership_without_sidecar_returns_known_set() -> None:
+    """No-sidecar control: membership is exactly the function's own set."""
+    function = _FunctionSurfaceDouble(0x111D, {0x111D, 0x1126})
+    assert authenticated_function_block_addrs_8616(
+        object(), function,
+    ) == frozenset({0x111D, 0x1126})
+    project = _ProjectDouble((_FunctionEntryDouble(_extent_spec(entry_offset=0x999)),))
+    assert authenticated_function_block_addrs_8616(
+        project, function,
+    ) == frozenset({0x111D, 0x1126})
+
+
+def test_authenticated_membership_unions_reachable_extent_blocks(
+    monkeypatch,
+) -> None:
+    """Authenticated extent expands membership by proven reachable blocks only."""
+    reach_mod = __import__(
+        "inertia.frontend.x86_16.frontend_instruction_reachability",
+        fromlist=["x"],
+    )
+    seen: list[tuple[int, int, int]] = []
+
+    class _Evidence:
+        reachable_block_addrs = (0x111D, 0x1126, 0x1335, 0x134C)
+
+    def _collect(project, *, entry, region_start, region_end, **kwargs):
+        seen.append((entry, region_start, region_end))
+        return _Evidence()
+
+    monkeypatch.setattr(reach_mod, "collect_instruction_reachability_8616", _collect)
+    project = _ProjectDouble((_FunctionEntryDouble(_extent_spec()),))
+    function = _FunctionSurfaceDouble(0x111D, {0x111D, 0x1126})
+    membership = authenticated_function_block_addrs_8616(project, function)
+    assert membership == frozenset({0x111D, 0x1126, 0x1335, 0x134C})
+    assert seen == [(0x111D, 0x111D, 0x1352)]

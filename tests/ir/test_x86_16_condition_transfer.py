@@ -281,13 +281,22 @@ def test_collect_typed_conditions_relifts_blocks_when_cache_is_empty(monkeypatch
     def _lift_block(block_addr: int, opt_level: int = 0):
         lifted_blocks.append(block_addr)
         Instruction_ANY._inertia_module_condition_cache[block_addr] = [condition]
-        return None
+        return SimpleNamespace(addr=block_addr, capstone=SimpleNamespace(insns=()))
+
+    def _func_double(addr, create=False):
+        return SimpleNamespace(
+            block_addrs_set={addr, addr + 4},
+            blocks=(
+                SimpleNamespace(addr=addr, capstone=SimpleNamespace(insns=())),
+                SimpleNamespace(addr=addr + 4, capstone=SimpleNamespace(insns=())),
+            ),
+        )
 
     Instruction_ANY._inertia_module_condition_cache = {}
     project = SimpleNamespace(
         kb=SimpleNamespace(
             functions=SimpleNamespace(
-                function=lambda addr, create=False: SimpleNamespace(block_addrs_set={addr, addr + 4})
+                function=_func_double
             )
         ),
         factory=SimpleNamespace(block=_lift_block),
@@ -325,7 +334,16 @@ def test_collect_typed_conditions_relifts_partial_cache_after_reset(monkeypatch)
             Instruction_ANY._inertia_module_condition_cache[block_addr] = [fresh_condition]
         else:
             Instruction_ANY._inertia_module_condition_cache[block_addr] = []
-        return None
+        return SimpleNamespace(addr=block_addr, capstone=SimpleNamespace(insns=()))
+
+    def _func_double(addr, create=False):
+        return SimpleNamespace(
+            block_addrs_set={addr, addr + 4},
+            blocks=(
+                SimpleNamespace(addr=addr, capstone=SimpleNamespace(insns=())),
+                SimpleNamespace(addr=addr + 4, capstone=SimpleNamespace(insns=())),
+            ),
+        )
 
     Instruction_ANY._inertia_module_condition_cache = {0x4010: [stale_condition]}
     Instruction_ANY._inertia_pending_condition_sources_by_addr = {0x4010: object(), 0x4014: object()}
@@ -339,7 +357,7 @@ def test_collect_typed_conditions_relifts_partial_cache_after_reset(monkeypatch)
     project = SimpleNamespace(
         kb=SimpleNamespace(
             functions=SimpleNamespace(
-                function=lambda addr, create=False: SimpleNamespace(block_addrs_set={addr, addr + 4})
+                function=_func_double
             )
         ),
         factory=SimpleNamespace(block=_lift_block),
@@ -1283,7 +1301,15 @@ def test_collect_typed_conditions_materializes_pending_fallthrough_jcc():
     Instruction_ANY._inertia_pending_condition_sources_by_addr = {0x1158: source}
     project = SimpleNamespace(
         kb=SimpleNamespace(
-            functions=SimpleNamespace(function=lambda addr, create=False: SimpleNamespace(block_addrs_set={0x1153, 0x1158}))
+            functions=SimpleNamespace(
+                function=lambda addr, create=False: SimpleNamespace(
+                    block_addrs_set={0x1153, 0x1158},
+                    blocks=(
+                        SimpleNamespace(addr=0x1153, capstone=SimpleNamespace(insns=())),
+                        SimpleNamespace(addr=0x1158, capstone=SimpleNamespace(insns=())),
+                    ),
+                )
+            )
         ),
         factory=SimpleNamespace(block=_lift_block),
     )
@@ -1432,9 +1458,16 @@ def test_transfer_preserves_existing_edge_evidence_when_later_collection_is_empt
     edge = object()
     project = SimpleNamespace(
         kb=SimpleNamespace(
-            functions=SimpleNamespace(function=lambda addr, create=False: SimpleNamespace(block_addrs_set={0x1153}))
+            functions=SimpleNamespace(
+                function=lambda addr, create=False: SimpleNamespace(
+                    block_addrs_set={0x1153},
+                    blocks=(SimpleNamespace(addr=0x1153, capstone=SimpleNamespace(insns=())),),
+                )
+            )
         ),
-        factory=SimpleNamespace(block=lambda *_args, **_kwargs: None),
+        factory=SimpleNamespace(
+            block=lambda *_args, **_kwargs: SimpleNamespace(capstone=SimpleNamespace(insns=()))
+        ),
     )
     codegen = SimpleNamespace(_inertia_condition_edge_evidence=(edge,))
 

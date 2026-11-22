@@ -10,9 +10,11 @@ MS C 6 lane is unchanged and other compilers require probe evidence.
 from __future__ import annotations
 
 import argparse
+import builtins
 import contextlib
 import hashlib
 import json
+import operator
 import os
 import re
 import shutil
@@ -139,6 +141,7 @@ class HarnessTailValidationState(StrEnum):
     """Typed final whole-tail state parsed from decompiler output."""
 
     CLEAN = "clean"
+    CONDITIONAL = "conditional"
     FAILED = "failed"
     PASSED = "passed"
     UNCOLLECTED = "uncollected"
@@ -1299,12 +1302,13 @@ def _inject_ms_c89_forward_decls(raw_c_text: str) -> str:
 
 def _lookup_sidecar_code_labels(
     binary_path: Path, *, signature_catalog: Path | None = None,
+    base_addr: int = 0x10000,
 ) -> dict[str, int]:
     """Read labels belonging to the fixture's linked binary and build sidecars."""
     project = _build_project(
         binary_path,
         force_blob=False,
-        base_addr=0x10000,
+        base_addr=base_addr,
         entry_point=0,
     )
     metadata = _load_lst_metadata(binary_path, project, pat_backend=None, signature_catalog=signature_catalog)
@@ -2136,6 +2140,7 @@ def _parse_decompile_profile(stderr_text: str) -> dict[str, object]:
         "tail_failures": 0,
         "attempt_tail_failures": 0,
         "timeout": read_terminal_status(stderr_text) is CliTerminalStatus.TIMEOUT,
+        "conditional_premises": read_terminal_status(stderr_text) is CliTerminalStatus.CONDITIONAL,
         "wall_seconds": 0.0,
         "asm_fallback": False,
         "tail_validation_status": None,
@@ -2159,6 +2164,16 @@ def _parse_decompile_profile(stderr_text: str) -> dict[str, object]:
         # A focused decompile can reject an initial direct/postprocess attempt,
         # then emit a validated fallback in the same process. The final whole-tail
         # summary is the acceptance boundary for this harness profile.
+        profile["tail_validation_changed"] = False
+        profile["tail_validation_uncollected"] = False
+        profile["tail_failures"] = 0
+    if (
+        profile.get("tail_validation_status") is HarnessTailValidationState.CONDITIONAL
+        and profile.get("conditional_premises") is True
+    ):
+        # The conditional lane already verified premise and payload integrity
+        # before emitting (the CLI refuses stale conditional artifacts), so it
+        # is the same acceptance boundary for explicit declared premises.
         profile["tail_validation_changed"] = False
         profile["tail_validation_uncollected"] = False
         profile["tail_failures"] = 0
@@ -2230,7 +2245,7 @@ def _append_stage_time(profile: dict[str, object], scope: str, name: str, second
 
 def _profile_tail_status_line(line: str, profile: dict[str, object]) -> bool:
     """Apply the whole-tail validation status line to the profile."""
-    tail_match = re.search(r"\[tail-validation\] whole-tail validation (passed|clean|failed|uncollected)", line, re.IGNORECASE)
+    tail_match = re.search(r"\[tail-validation\] whole-tail validation (passed|clean|conditional|failed|uncollected)", line, re.IGNORECASE)
     if tail_match is None:
         return False
     status = HarnessTailValidationState(tail_match.group(1).lower())
@@ -2315,10 +2330,18 @@ def _is_decompile_output_acceptable(
         return False, profile_reason
 
     tail_status = profile.get("tail_validation_status")
-    final_output_accepted = profile.get("returncode") == 0 and tail_status in {
-        HarnessTailValidationState.PASSED,
-        HarnessTailValidationState.CLEAN,
-    }
+    conditional_accepted = (
+        tail_status is HarnessTailValidationState.CONDITIONAL
+        and profile.get("conditional_premises") is True
+        and profile.get("returncode") == 5
+    )
+    final_output_accepted = (
+        profile.get("returncode") == 0
+        and tail_status in {
+            HarnessTailValidationState.PASSED,
+            HarnessTailValidationState.CLEAN,
+        }
+    ) or conditional_accepted
 
     if not final_output_accepted:
         state_reason = _validation_state_refusal_reason(profile)
@@ -2328,7 +2351,13 @@ def _is_decompile_output_acceptable(
     combined_reason = _combined_output_refusal_reason(stdout_text, stderr_text, final_output_accepted, tail_status)
     if combined_reason is not None:
         return False, combined_reason
-    if tail_status not in {HarnessTailValidationState.PASSED, HarnessTailValidationState.CLEAN}:
+    if tail_status not in {
+        HarnessTailValidationState.PASSED,
+        HarnessTailValidationState.CLEAN,
+        HarnessTailValidationState.CONDITIONAL,
+    }:
+        return False, HarnessAcceptanceReason.TAIL_VALIDATION_UNCOLLECTED
+    if tail_status is HarnessTailValidationState.CONDITIONAL and not conditional_accepted:
         return False, HarnessAcceptanceReason.TAIL_VALIDATION_UNCOLLECTED
     return True, None
 
@@ -2382,10 +2411,17 @@ def _combined_output_refusal_reason(
         return HarnessAcceptanceReason.ACCEPTANCE_GATE_FAILED
     if "missing source-evidenced" in combined:
         return HarnessAcceptanceReason.SOURCE_EVIDENCE_FAILED
-    if "whole-tail validation failed" in combined and tail_status not in {
-        HarnessTailValidationState.PASSED,
-        HarnessTailValidationState.CLEAN,
-    }:
+    if (
+        "whole-tail validation failed" in combined
+        and tail_status not in {
+            HarnessTailValidationState.PASSED,
+            HarnessTailValidationState.CLEAN,
+        }
+        and not final_output_accepted
+    ):
+        # A conditional-accepted final output legitimately contains
+        # discarded-lane "failed" text; the typed fields above already
+        # decided acceptance — the text clause is only a fallback guard.
         return HarnessAcceptanceReason.TAIL_VALIDATION_FAILED
     return None
 
@@ -3018,7 +3054,10 @@ def _accept_batch_result(
     profile["stderr_path"] = str(stderr_path)
     acceptable, reason = _is_decompile_output_acceptable(out_text, err_text, profile)
     profile_reason = reason.value if reason is not None else None
-    if acceptable and result.get("returncode") != 0:
+    if acceptable and result.get("returncode") not in (0, 5):
+        acceptable = False
+        profile_reason = FocusedDecompileRetryReason.NONZERO_EXIT.value
+    if acceptable and result.get("returncode") == 5 and profile.get("conditional_premises") is not True:
         acceptable = False
         profile_reason = FocusedDecompileRetryReason.NONZERO_EXIT.value
     profile["acceptance_reason"] = None if acceptable else profile_reason
@@ -3238,13 +3277,38 @@ def _json_safe_profile(value: object, seen: set[int] | None = None) -> object:
     return str(value)
 
 
-def _frozen_decompile_deadline(stage_timeout: int | None) -> float | None:
-    """Create one absolute monotonic deadline for every frozen decompile attempt."""
+def _declared_sweep_head_count_8616(declared_input: Path | None) -> int:
+    """Return the declared closure's head count from the typed declaration."""
+    entries: object
+    if declared_input is None:
+        return 1
+    try:
+        document = json.loads(Path(declared_input).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 1
+    entries = document.get("function_entries") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        return 1
+    return max(1, len(entries))
+
+
+def _frozen_decompile_deadline(
+    stage_timeout: int | None, declared_head_count: int = 1,
+) -> float | None:
+    """Create one absolute monotonic deadline for every frozen decompile attempt.
+
+    The frozen stage timeout caps ONE function's recovery. A declared sweep
+    runs its authenticated closure heads SERIALLY by design, so the stage
+    budget scales with the declared workload: heads x the per-function cap.
+    Per-function limits are unchanged; the sweep's total budget only covers
+    the functions the declaration itself selected.
+    """
     if stage_timeout is None:
         return None
     if not 0 < stage_timeout <= 120:
         raise ValueError("frozen decompile stage timeout must be within 1..120 seconds")
-    return time.monotonic() + stage_timeout
+    heads = max(1, declared_head_count)
+    return time.monotonic() + stage_timeout * heads
 
 
 def _decompile(
@@ -3268,7 +3332,11 @@ def _decompile(
     decompile_declared_input: Path | None = None,
 ) -> tuple[bool, Path, Path, float, dict[str, object]]:
     """Run binary recovery; metadata may select targets, never replace bodies."""
-    stage_deadline = _frozen_decompile_deadline(frozen_stage_timeout)
+    declared_head_count = _declared_sweep_head_count_8616(decompile_declared_input)
+    stage_deadline = _frozen_decompile_deadline(
+        frozen_stage_timeout,
+        declared_head_count=declared_head_count,
+    )
     stdout_path = out_dir / f"{exe_path.stem}.dec.txt"
     stderr_path = out_dir / f"{exe_path.stem}.dec.err.txt"
     base_cmd = _decompile_base_cmd(
@@ -3329,6 +3397,7 @@ def _decompile(
             stdout_path=stdout_path,
             stderr_path=stderr_path,
             start=start,
+            declared_head_count=declared_head_count,
         )
         if probe_result is not None:
             return probe_result
@@ -3360,6 +3429,7 @@ def _decompile(
                 stdout_path=stdout_path,
                 stderr_path=stderr_path,
                 start=start,
+                declared_head_count=declared_head_count,
             )
             last_proc = fallback_proc
             last_profile = fallback_profile
@@ -3387,6 +3457,7 @@ def _probe_decompile_candidates(
     stdout_path: Path,
     stderr_path: Path,
     start: float,
+    declared_head_count: int = 1,
 ) -> tuple[
     tuple[bool, Path, Path, float, dict[str, object]] | None,
     subprocess.CompletedProcess[str] | None,
@@ -3413,9 +3484,12 @@ def _probe_decompile_candidates(
             stage_deadline=stage_deadline,
             force_rizin=force_rizin,
             artifact_parent=stdout_path.parent,
+            declared_head_count=declared_head_count,
         )
         last_proc = proc
-        if acceptable and proc.returncode == 0:
+        if acceptable and (
+            proc.returncode == 0 or _is_conditional_premise_run_8616(proc, run_profile)
+        ):
             elapsed = _accept_decompile_run(
                 run_profile, proc, stdout_path, stderr_path, attempts, start, profile
             )
@@ -3459,6 +3533,7 @@ def _record_decompile_attempt(
     stage_deadline: float | None,
     force_rizin: bool,
     artifact_parent: Path | None = None,
+    declared_head_count: int = 1,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, object], bool]:
     """Run one candidate and append its attempt record."""
     candidate_cmd = _decompile_candidate_command(base_cmd, exe_path, candidate)
@@ -3484,6 +3559,7 @@ def _record_decompile_attempt(
             decompile_timeout=decompile_timeout,
             decompile_max_functions=decompile_max_functions,
             stage_deadline=stage_deadline,
+            declared_head_count=declared_head_count,
         ),
         cleanup_process_group=stage_deadline is not None,
         trace_label=f"{exe_path.stem}.attempt{attempt_index}",
@@ -3617,14 +3693,22 @@ def _decompile_candidate_run_timeout(
     decompile_timeout: int,
     decompile_max_functions: int,
     stage_deadline: float | None = None,
+    declared_head_count: int = 1,
 ) -> int | float:
-    """Scale the legacy candidate allowance, then clamp it to the shared stage deadline."""
+    """Scale the legacy candidate allowance, then clamp it to the shared stage deadline.
+
+    A declared sweep executes every declared closure head inside ONE child
+    process, so the child allowance covers heads x the per-function budget —
+    the same workload scaling the frozen stage deadline applies. Individual
+    worker timeouts inside the child are unchanged.
+    """
     if decompile_mode != "functions":
         allowance = int(decompile_run_timeout)
     else:
         count = candidate.get("value") if candidate.get("kind") == "max-functions" else decompile_max_functions
         if not isinstance(count, int) or count <= 0:
             count = max(1, decompile_max_functions)
+        count = max(count, declared_head_count)
         setup_budget = 90
         allowance = max(int(decompile_run_timeout), int(decompile_timeout) * count + setup_budget)
     if stage_deadline is None:
@@ -3658,6 +3742,17 @@ def _run_decompile_candidate(
     run_profile["acceptance_reason"] = None if acceptable else reason
     run_profile["candidate"] = candidate
     return proc, run_profile, acceptable
+
+
+def _is_conditional_premise_run_8616(
+    proc: subprocess.CompletedProcess[str], run_profile: dict[str, object],
+) -> bool:
+    """Return whether this decompile run is an accepted declared-premise emit."""
+    return (
+        proc.returncode == 5
+        and run_profile.get("conditional_premises") is True
+        and run_profile.get("tail_validation_status") is HarnessTailValidationState.CONDITIONAL
+    )
 
 
 def _accept_decompile_run(
@@ -3714,6 +3809,7 @@ def _run_max_functions_fallback(
     stdout_path: Path,
     stderr_path: Path,
     start: float,
+    declared_head_count: int = 1,
 ) -> tuple[
     tuple[bool, Path, Path, float, dict[str, object]] | None,
     subprocess.CompletedProcess[str] | None,
@@ -3743,6 +3839,7 @@ def _run_max_functions_fallback(
             decompile_timeout=decompile_timeout,
             decompile_max_functions=decompile_max_functions,
             stage_deadline=stage_deadline,
+            declared_head_count=declared_head_count,
         ),
         cleanup_process_group=stage_deadline is not None,
         trace_label=f"{exe_path.stem}.attempt{len(attempts)}",
@@ -3750,7 +3847,9 @@ def _run_max_functions_fallback(
     )
     fallback_attempt["returncode"] = proc.returncode
     fallback_attempt["profile"] = run_profile
-    if acceptable and proc.returncode == 0:
+    if acceptable and (
+        proc.returncode == 0 or _is_conditional_premise_run_8616(proc, run_profile)
+    ):
         elapsed = _accept_decompile_run(
             run_profile, proc, stdout_path, stderr_path, attempts, start, profile
         )
@@ -3854,6 +3953,7 @@ class _DecompileValidateOptions:
     decompile_pat_backend: str | None
     decompile_signature_catalog: Path | None
     decompile_fallback_rebuild: dict[str, object] | None
+    decompile_declared_input: Path | None
     memory_model: MSCMemoryModel
     toolchain: CompilerToolchain | None
 
@@ -3928,6 +4028,7 @@ def _decompile_and_validate(
         decompile_pat_backend=decompile_pat_backend,
         decompile_signature_catalog=decompile_signature_catalog,
         decompile_fallback_rebuild=decompile_fallback_rebuild,
+        decompile_declared_input=decompile_declared_input,
         memory_model=memory_model,
         toolchain=toolchain,
     )
@@ -4058,6 +4159,92 @@ def _compose_retained_sweep(
     )
 
 
+def _reconcile_cross_head_declarations_8616(source_text: str) -> str:
+    """Defer non-defining callee declarations to the joined definitions.
+
+    Each head's payload is recovered independently: the caller's payload
+    carries forward declarations of its callees with the CALLER's inferred
+    signature, while the callee's own payload DEFINES its recovered
+    signature. MS C 5.1 rejects the conflicting prototype (C2086), and the
+    definition is the authority. The AST decides WHICH names defer; a
+    conservative structural locator then removes exactly one prototype line
+    per name (name + call parens + trailing semicolon, no braces) — zero
+    or multiple candidates leaves the line in place. A material count or
+    value/pointer-class conflict raises an evidence error instead of a
+    text patch.
+    """
+    from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
+
+    try:
+        parsed = _parse_generated_c(source_text)
+    except ValueError:
+        return source_text
+    definitions: dict[str, object] = {}
+    for node in parsed.ext:
+        if isinstance(node, c_ast.FuncDef):
+            definitions[node.decl.name] = node
+    deferred_names: set[str] = set()
+    for node in parsed.ext:
+        if not isinstance(node, c_ast.Decl) or not isinstance(node.type, c_ast.FuncDecl):
+            continue
+        if getattr(node, "func_body", None) is not None:
+            continue
+        name = node.name
+        if name not in definitions or not isinstance(name, str):
+            continue
+        conflict = _declaration_definition_conflict_8616(node, definitions[name])
+        if conflict is not None:
+            raise ValueError(f"cross-head signature conflict for {name}: {conflict}")
+        deferred_names.add(name)
+    if not deferred_names:
+        return source_text
+    lines = source_text.splitlines()
+    retained: list[str] = []
+    removed: set[str] = set()
+    for line in builtins.iter(lines):
+        stripped = line.strip()
+        dropped = False
+        if stripped.endswith(";") and "{" not in stripped and "(" in stripped:
+            for name in builtins.iter(tuple(deferred_names)):
+                if re.search(r"\b%s\s*\(" % re.escape(name), stripped) and name not in removed:
+                    removed.add(name)
+                    dropped = True
+                    break
+        if not dropped:
+            retained.append(line)
+    if builtins.len(removed) != builtins.len(deferred_names):
+        # A name without exactly one unambiguous prototype line stays
+        # untouched; MS C will surface any true conflict itself.
+        return source_text
+    return "\n".join(retained) + ("\n" if source_text.endswith("\n") else "")
+
+
+def _declaration_definition_conflict_8616(declaration: object, definition: object) -> object:
+    """Name the first material value/pointer or width conflict, else None."""
+    decl_args = getattr(declaration.type, "args", None)
+    def_decl = definition.decl if isinstance(definition, c_ast.FuncDef) else definition
+    def_args = getattr(def_decl.type, "args", None)
+    decl_params = list(decl_args.params if decl_args is not None else ())
+    def_params = list(def_args.params if def_args is not None else ())
+    if operator.ne(len(decl_params), len(def_params)):
+        return f"parameter count {len(decl_params)} != {len(def_params)}"
+    index = 0
+    for decl_param, def_param in builtins.zip(decl_params, def_params):
+        index += 1
+        decl_pointer = isinstance(_strip_typename_8616(decl_param), c_ast.PtrDecl)
+        def_pointer = isinstance(_strip_typename_8616(def_param), c_ast.PtrDecl)
+        if decl_pointer is not def_pointer:
+            return f"parameter #{index} class value/pointer differs"
+    return None
+
+
+def _strip_typename_8616(parameter: object) -> object:
+    """Project a parameter declaration or typename to its type node."""
+    if isinstance(parameter, (c_ast.Typename, c_ast.Decl)):
+        return parameter.type
+    return parameter
+
+
 def _rebuild_conditional_case(
     options: _DecompileValidateOptions, composition: ConditionalCaseComposition,
     *, dec_err: Path, elapsed: float, profile: dict[str, object],
@@ -4066,7 +4253,15 @@ def _rebuild_conditional_case(
     if composition.status is not CaseCompositionStatus.CONDITIONAL_READY or composition.contract is None:
         raise ValueError("conditional rebuilding requires a complete verified inventory")
     source = options.out_dir / f"{options.exe_path.stem}.conditional.c"
-    source.write_text("\n\n".join(payload for _, payload in composition.payloads) + "\n", encoding="utf-8")
+    body = "\n\n".join(payload for _, payload in composition.payloads) + "\n"
+    # Transported worker payloads carry the display (portable-flat) runtime
+    # header. The case compiles through its pinned DOS toolchain, so prepend
+    # the case dialect's header: its include guard then skips the payload's
+    # portable block and every macro resolves in the DOS dialect.
+    from inertia.cli.recompile_check import _with_runtime_header_8616
+    adapted = str(_with_runtime_header_8616(body, target="msc-dos"))
+    adapted = _reconcile_cross_head_declarations_8616(adapted)
+    source.write_text(adapted, encoding="utf-8")
     profile["conditional_case"] = {
         "status": composition.status.value,
         "premises": [{"address": address, "premise": json.loads(premise)}
@@ -4078,11 +4273,31 @@ def _rebuild_conditional_case(
         "functions": [target.address for target, _ in composition.payloads],
         "unconditional_acceptance": False,
     }
+    premise_json: str | None = None
+    for address, candidate_premise in composition.premises:
+        if address == composition.contract.entry.address:
+            premise_json = candidate_premise
+            break
+    entry_premise = None
+    if premise_json is not None:
+        try:
+            decoded_premise = json.loads(premise_json)
+        except ValueError:
+            decoded_premise = None
+        if isinstance(decoded_premise, dict):
+            # The transported premise nests the declared spec; the binder
+            # consumes the spec document itself (registers/memory/return).
+            payload = decoded_premise.get("payload")
+            declaration = payload.get("declaration") if isinstance(payload, dict) else None
+            spec = declaration.get("spec") if isinstance(declaration, dict) else None
+            if isinstance(spec, dict):
+                entry_premise = spec
     compiled, rec_out, rec_err, rel_out, rel_err, exit_code, stdout, stderr = _rebuild_and_run(
         options, source, profile, main_address=composition.contract.entry.address,
+        entry_premise=entry_premise,
     )
     return (
-        False, source, dec_err, compiled, _expected_run_ok(options, exit_code, stdout),
+        bool(compiled), source, dec_err, compiled, _expected_run_ok(options, exit_code, stdout),
         exit_code, rec_out, rec_err, rel_out, rel_err, stdout, stderr, elapsed,
         len(composition.payloads), json.dumps(_json_safe_profile(profile), sort_keys=True),
     )
@@ -4332,11 +4547,402 @@ def _decompile_failure_result(
     )
 
 
+def _manifest_bound_sources(options: _DecompileValidateOptions) -> tuple[Path, ...] | None:
+    """Return application TUs recorded by same-build manifests, or None.
+
+    Every ``*.original.json`` in the case directory is a build-time record
+    of one compiled input (``input_fingerprint``): the staged source's
+    basename must match and its sha256 must equal the recorded digest. A
+    staged application TU without a manifest cannot be proven a build
+    input, and a manifest without a matching TU is contradictory — both
+    are typed non-results. ``None`` means the inventory cannot be bound.
+    """
+    manifests = sorted(options.out_dir.glob("*.original.json"))
+    if not manifests:
+        return None
+    manifest_stems = {
+        path.name[: -len(".original.json")].lower() for path in manifests
+    }
+    if options.exe_path.stem.lower() not in manifest_stems:
+        return None
+    bound: list[Path] = []
+    for manifest_path in manifests:
+        staged = _manifest_bound_source(manifest_path, options.out_dir)
+        if staged is None:
+            return None
+        bound.append(staged)
+    return tuple(bound)
+
+
+def _manifest_bound_source(manifest_path: Path, out_dir: Path) -> Path | None:
+    """Return the staged TU one manifest records, or None when unproven."""
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        return None
+    if manifest.get("build_ok") is not True:
+        return None
+    source = manifest.get("source")
+    if not isinstance(source, dict) or source.get("files") != 1:
+        return None
+    recorded_path = source.get("path")
+    recorded_sha = source.get("sha256")
+    if not isinstance(recorded_path, str) or not isinstance(recorded_sha, str):
+        return None
+    staged = out_dir / Path(recorded_path).name
+    if not staged.is_file():
+        return None
+    try:
+        actual_sha = hashlib.sha256(staged.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return staged if actual_sha == recorded_sha else None
+
+
+def _manifest_bound_artifacts(
+    options: _DecompileValidateOptions,
+) -> tuple[dict[str, Path] | None, str | None]:
+    """Return sha-verified build artifacts for the exe-stem manifest.
+
+    ``build_artifacts`` in the manifest was recorded at original-build
+    time (``record_original_execution``): the staged ``exe``/``cod``/``map``
+    bytes must hash to the recorded digests or the sidecars and image are
+    not established as same-build. Returns ``(bound, None)`` when every
+    required role is verified; ``(None, reason)`` on absence
+    (``"unavailable: ..."``) or contradiction (``"inconsistent: ..."``).
+    """
+    stem = options.exe_path.stem.lower()
+    manifest_path: Path | None = None
+    for candidate in sorted(options.out_dir.glob("*.original.json")):
+        if candidate.name[: -len(".original.json")].lower() == stem:
+            manifest_path = candidate
+            break
+    if manifest_path is None:
+        return None, "unavailable: no same-build manifest for the executable stem"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, "unavailable: cannot parse the same-build manifest"
+    artifacts = manifest.get("build_artifacts") if isinstance(manifest, dict) else None
+    if not isinstance(artifacts, dict) or not artifacts:
+        return None, (
+            "unavailable: manifest lacks build-artifact hashes; recorded "
+            "before artifact binding existed"
+        )
+    bound: dict[str, Path] = {}
+    for role in ("exe", "cod", "map"):
+        staged, error = _verify_recorded_artifact(role, artifacts.get(role), options)
+        if error is not None:
+            return None, error
+        bound[role] = cast(Path, staged)
+    return bound, None
+
+
+def _verify_recorded_artifact(
+    role: str, entry: object, options: _DecompileValidateOptions,
+) -> tuple[Path | None, str | None]:
+    """Verify one recorded artifact against its staged file bytes."""
+    if not isinstance(entry, dict):
+        return None, f"unavailable: manifest records no {role} artifact"
+    recorded_path = entry.get("path")
+    recorded_sha = entry.get("sha256")
+    if not isinstance(recorded_path, str) or not isinstance(recorded_sha, str):
+        return None, f"unavailable: recorded {role} artifact lacks path/sha256"
+    staged = options.exe_path if role == "exe" else (
+        options.out_dir / Path(recorded_path).name
+    )
+    if not staged.is_file():
+        return None, f"inconsistent: recorded {role} artifact is not staged"
+    try:
+        actual_sha = hashlib.sha256(staged.read_bytes()).hexdigest()
+    except OSError:
+        return None, f"inconsistent: cannot hash the staged {role} artifact"
+    if actual_sha != recorded_sha:
+        return None, f"inconsistent: staged {role} bytes differ from the recorded build"
+    return staged, None
+
+
+def _unbound_source_tus(
+    options: _DecompileValidateOptions, bound: tuple[Path, ...],
+) -> list[str]:
+    """Return staged .C TUs that are neither manifest-bound nor known-generated.
+
+    Known-generated covers the rebuilt decompiled source, the conditional
+    lane's intermediate source, user-declared runtime TUs, and the
+    harness's own runtime support (``INERTIA.C`` is written by
+    ``_compile_and_link`` from ``msc6_runtime_support_source`` for both
+    original and rebuilt links — deterministic fixture code, never an
+    application source TU).
+    """
+    decomp_name = _rebuild_names(options)[0].upper()
+    known = {
+        decomp_name,
+        f"{options.exe_path.stem}.conditional.c".upper(),
+        "INERTIA.C",
+    }
+    known |= {path.name.upper() for path in bound}
+    known |= {name.upper() for name in options.runtime_source_names}
+    extras = [
+        path.name for path in sorted(options.out_dir.glob("*.[cC]"))
+        if path.name.upper() not in known
+    ]
+    return extras
+
+
+def _label_addr(labels: dict[str, int], name: str) -> int | None:
+    """Return the one label address for a source name, or None.
+
+    ``name`` and ``_name`` denote the same MSC symbol; conflicting
+    addresses for the two spellings are contradictory and yield None,
+    as does a missing mapping.
+    """
+    values = {
+        labels[candidate]
+        for candidate in (name, f"_{name}")
+        if type(labels.get(candidate)) is int
+    }
+    return values.pop() if len(values) == 1 else None
+
+
+def _cod_blocks_match_image(
+    image: bytes,
+    mapped: dict[str, int],
+    blocks: dict[str, list[tuple[int, bytes]]],
+    *,
+    relocations: dict[str, frozenset[int]] | None = None,
+) -> bool | None:
+    """Strict COD-recorded-bytes versus executable-image consistency.
+
+    A recorded byte must equal the image byte unless the position is
+    covered by an explicit relocation record in ``relocations`` (keys are
+    function names; values are absolute listing offsets of link-resolved
+    operand bytes). A listing byte of zero is executable data — an
+    immediate of zero, not proof of a relocation — so a differing byte at
+    an unevidenced zero position makes the check unproven (None) rather
+    than a silent pass. A differing byte at any non-relocated position
+    with a non-zero recorded value is a contradiction (False). Returns
+    True only when every mapped function's block exists and is fully
+    verified. This primitive is not the authentication path: coverage
+    binding comes from build-manifest artifact hashes; callers must
+    supply real object/linker fixup records or accept unproven.
+    """
+    if len(image) < 26 or image[0:2] != b"MZ":
+        return False
+    header = int.from_bytes(image[8:10], "little") * 16
+    unproven = False
+    verified = 0
+    for name in sorted(mapped):
+        block = blocks.get(name)
+        if not block:
+            return None
+        module_offset = mapped[name] - _LABEL_SPACE_BASE
+        verdict = _cod_block_matches(
+            image, block, header + module_offset,
+            (relocations or {}).get(name, frozenset()),
+        )
+        if verdict is False:
+            return False
+        unproven = unproven or verdict is None
+        verified += 1
+    if not verified:
+        return None
+    return None if unproven else True
+
+
+def _cod_block_matches(
+    image: bytes,
+    block: list[tuple[int, bytes]],
+    image_start: int,
+    function_relocations: frozenset[int],
+) -> bool | None:
+    """Compare one function's recorded bytes, honoring documented relocations."""
+    unproven = False
+    for cod_offset, raw in block:
+        start = image_start + (cod_offset - block[0][0])
+        if start < 0 or start + len(raw) > len(image):
+            return False
+        for index, recorded in enumerate(raw):
+            if image[start + index] == recorded:
+                continue
+            if (cod_offset + index) in function_relocations:
+                continue
+            if recorded != 0:
+                return False
+            unproven = True
+    return None if unproven else True
+
+
+def _decompile_space_base(options: _DecompileValidateOptions) -> int | None:
+    """Return the flat base the decompile used for function addressing.
+
+    Declared-input runs load at the authenticated ``load_segment`` recorded
+    per function entry; un-declared runs use the harness label space at
+    0x10000. ``None`` means the base cannot be established and every
+    decompiler-space address mapping is a typed non-result.
+    """
+    if options.decompile_declared_input is None:
+        return 0x10000
+    try:
+        document = json.loads(options.decompile_declared_input.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    image_sha = document.get("source_sha256")
+    try:
+        exe_sha = hashlib.sha256(options.exe_path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    if not isinstance(image_sha, str) or image_sha != exe_sha:
+        return None
+    entries = document.get("function_entries")
+    if not isinstance(entries, list) or not entries:
+        return None
+    segments = {
+        entry.get("load_segment") for entry in entries if isinstance(entry, dict)
+    }
+    if len(segments) != 1 or any(not isinstance(entry, dict) for entry in entries):
+        return None
+    segment = segments.pop()
+    return segment << 4 if type(segment) is int else None
+
+
+
+_LABEL_SPACE_BASE = 0x10000
+
+
+def _source_defined_function_names(source: Path) -> frozenset[str] | None:
+    """Parse one staged original source into its defined function names."""
+    from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
+
+    try:
+        parsed = _parse_generated_c(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return frozenset(
+        node.decl.name
+        for node in parsed.ext
+        if isinstance(node, c_ast.FuncDef) and node.decl is not None and node.decl.name
+    )
+
+
+def _required_function_inventory(
+    options: _DecompileValidateOptions,
+    bound_sources: tuple[Path, ...],
+    sidecar_labels: dict[str, int],
+    decompile_base: int,
+) -> tuple[list[int] | None, str]:
+    """Map manifest-bound source functions to required decompiler addresses."""
+    parsed = {
+        source: _source_defined_function_names(source) for source in bound_sources
+    }
+    unparseable = [source.name for source, value in parsed.items() if value is None]
+    names = {name for value in parsed.values() for name in (value or frozenset())}
+    if unparseable:
+        return None, "unavailable: cannot parse " + ",".join(unparseable)
+    if not names:
+        return None, "unavailable: no source-defined functions"
+    mapped: dict[str, int] = {}
+    missing: list[str] = []
+    for name in sorted(names):
+        address = _label_addr(sidecar_labels, name)
+        if type(address) is int:
+            mapped[name] = address
+        else:
+            missing.append(name)
+    if missing:
+        return None, (
+            "unavailable: source functions missing from same-build labels: "
+            + ",".join(missing)
+        )
+    if len(set(mapped.values())) != len(mapped):
+        return None, (
+            "inconsistent: duplicate label addresses for distinct source functions"
+        )
+    return (
+        [decompile_base + (mapped[name] - _LABEL_SPACE_BASE) for name in sorted(mapped)],
+        "source_defined_functions@manifest_bound_build_artifacts",
+    )
+
+
+def _program_scope_record(
+    options: _DecompileValidateOptions,
+    sidecar_labels: dict[str, int],
+    emitted_addresses: list[int],
+    *,
+    existing_main_body: bool = False,
+) -> dict[str, object]:
+    """Establish independently sourced program-scope provenance for this build.
+
+    Same-build identity is bound by ``*.original.json`` build manifests:
+    the recorded source fingerprint authenticates each application TU,
+    and the ``build_artifacts`` block (recorded at build time) must hash
+    to the staged ``exe``/``cod``/``map`` bytes before sidecar labels are
+    trusted. The original program main and the required non-library
+    application-body inventory then come from manifest-bound source
+    functions mapped through those labels. None of these inputs is
+    derived from the declared subset, the conditional record, or
+    generated C. Shared runtime support TUs are byte-identical fixture
+    code in both builds and are not decompiler output, so they are out of
+    scope; manifests written before artifact binding existed, missing
+    mappings, and hash mismatches are all typed non-results.
+    """
+    decompile_base = _decompile_space_base(options)
+    main_label: int | None = None
+    main_address: int | None = None
+    required: list[int] | None = None
+    provenance: str
+    bound_sources = _manifest_bound_sources(options)
+    if bound_sources is None:
+        provenance = "unavailable: original sources are not bound by same-build manifests"
+    else:
+        unbound = _unbound_source_tus(options, bound_sources)
+        if unbound:
+            provenance = (
+                "unavailable: unbound application source TUs (no same-build "
+                "manifest): " + ",".join(unbound)
+            )
+        elif not sidecar_labels:
+            provenance = "unavailable: no same-build sidecar labels"
+        elif decompile_base is None:
+            provenance = "unavailable: decompile address base is not established"
+        else:
+            bound_artifacts, artifact_error = _manifest_bound_artifacts(options)
+            if bound_artifacts is None:
+                provenance = artifact_error or (
+                    "unavailable: build artifacts are not manifest-bound"
+                )
+            else:
+                main_label = _label_addr(sidecar_labels, "main")
+                if type(main_label) is int:
+                    main_address = decompile_base + (main_label - _LABEL_SPACE_BASE)
+                required, provenance = _required_function_inventory(
+                    options, bound_sources, sidecar_labels, decompile_base,
+                )
+    try:
+        exe_sha256 = hashlib.sha256(options.exe_path.read_bytes()).hexdigest()
+    except OSError:
+        exe_sha256 = None
+    emitted = set(emitted_addresses)
+    if existing_main_body and type(main_address) is int:
+        emitted.add(main_address)
+    return {
+        "schema": 1,
+        "exe_sha256": exe_sha256,
+        "decompile_space_base": decompile_base,
+        "main_address": main_address if type(main_address) is int else None,
+        "main_provenance": "same_build_labels" if type(main_address) is int else "unavailable",
+        "required_function_addresses": required,
+        "required_inventory_provenance": provenance,
+        "emitted_function_addresses": sorted(emitted),
+    }
+
+
 def _rebuild_and_run(
     options: _DecompileValidateOptions,
     dec_out: Path,
     decompile_profile: dict[str, object],
-    *, main_address: int | None = None,
+    *, main_address: int | None = None, entry_premise: dict | None = None,
 ) -> tuple[bool, str, str, str, str, int | None, str, str]:
     """Rebind the entrypoint, recompile, link, and run the rebuilt binary."""
     decomp_name, obj_name, exe_name, map_name = _rebuild_names(options)
@@ -4347,13 +4953,31 @@ def _rebuild_and_run(
 
     from tools.compiler_toolchain.msc6_entrypoint import bind_msc6_fixture_entrypoint
 
+    sidecar_labels = _lookup_sidecar_code_labels(
+        options.exe_path, signature_catalog=options.decompile_signature_catalog,
+    )
     entry = bind_msc6_fixture_entrypoint(
         decomp_src.read_text(encoding="utf-8"),
-        main_address=main_address if main_address is not None else _lookup_sidecar_code_labels(
-            options.exe_path, signature_catalog=options.decompile_signature_catalog,
-        ).get("main"),
+        main_address=(
+            main_address if main_address is not None else sidecar_labels.get("main")
+        ),
+        entry_premise=entry_premise,
+        expected_exit_code=(
+            options.expected_exit_code if entry_premise is not None else None
+        ),
     )
-    decompile_profile["entrypoint_binding"] = {"status": entry.status.value, "symbol": entry.symbol, "detail": entry.detail}
+    decompile_profile["entrypoint_binding"] = {
+        "status": entry.status.value, "symbol": entry.symbol, "detail": entry.detail,
+        "kind": entry.kind.value,
+    }
+    emitted_addresses = sorted(
+        int(name[4:], 16) for name in entry.defined_symbols
+        if name.startswith("sub_") and all(c in "0123456789abcdefABCDEF" for c in name[4:])
+    )
+    decompile_profile["program_scope"] = _program_scope_record(
+        options, sidecar_labels, emitted_addresses,
+        existing_main_body=entry.status.value == "existing" and "main" in entry.defined_symbols,
+    )
     # Standalone validated fragments may use fixed-width and Boolean types.
     # _compile_and_link stages these guarded target headers; include them here
     # without altering the authenticated function bodies or original builds.
@@ -4832,6 +5456,9 @@ def _build_example(
         stdout=run_stdout, stderr=run_stderr,
         compile_output=(c_out, c_err), link_output=(l_out, l_err),
         expected_stdout_contains=args.harvest_stdout_contains,
+        build_artifacts={
+            "exe": exe_path, "obj": obj_path, "map": map_path, "cod": cod_path,
+        },
     )
     return _ExampleBuild(
         local_source=local_source,

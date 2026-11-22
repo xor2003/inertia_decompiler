@@ -32,6 +32,7 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
+import os
 import typing
 import cython
 
@@ -642,26 +643,40 @@ class ScopedFunctionIRView8616:
         """
         retained: object
         retained = self.application
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            import time as _time
+            _rp_t0 = _time.perf_counter()
         fresh = _apply_for_scope_8616(self.source_artifact, self.proof, consuming_scope, mode)
-        if not _application_authentic_8616(fresh, self.proof):
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            print(f"[rply-dbg] apply_for_scope ({_time.perf_counter() - _rp_t0:.3f}s)", file=_sys.stderr, flush=True)
+            _au_t0 = _time.perf_counter()
+        _authentic = _application_authentic_8616(fresh, self.proof)
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            print(f"[rply-dbg] application_authentic={bool(_authentic)} ({_time.perf_counter() - _au_t0:.3f}s)", file=_sys.stderr, flush=True)
+        if not _authentic:
             return None
         if (fresh.status is EntryJumpDomainApplicationStatus8616.EMPTY
                 and not _identity_surface_complete_8616(self.source_artifact, self.boundary, fresh)):
             return None
-        if (
-            _transform_delta_failure_8616(
-                self.source_artifact.blocks, fresh.blocks, fresh.applied
-            )
-            is not None
-        ):
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            _td_t0 = _time.perf_counter()
+        _delta_failure = _transform_delta_failure_8616(
+            self.source_artifact.blocks, fresh.blocks, fresh.applied
+        )
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            print(f"[rply-dbg] transform_delta ({_time.perf_counter() - _td_t0:.3f}s)", file=_sys.stderr, flush=True)
+        if _delta_failure is not None:
             return None
-        if (
-            retained is None
-            or not source_graphs_equal_8616(
-                self.source_artifact.function_addr, retained.blocks,
-                self.source_artifact.function_addr, fresh.blocks,
-            )
-        ):
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            _sg_t0 = _time.perf_counter()
+        _graphs_ok = retained is not None and source_graphs_equal_8616(
+            self.source_artifact.function_addr, retained.blocks,
+            self.source_artifact.function_addr, fresh.blocks,
+        )
+        if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+            print(f"[rply-dbg] graphs_equal={bool(_graphs_ok)} ({_time.perf_counter() - _sg_t0:.3f}s)", file=_sys.stderr, flush=True)
+        if not _graphs_ok:
             return None
         if _residual_refusal_failure_8616(fresh.blocks) is not None:
             return None
@@ -685,9 +700,11 @@ class ScopedFunctionIRView8616:
                          and consuming_scope.kind is Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY
                          else segment_call_dependency_traversal_scope_8616)
         with native_import_request_8616(), request_scope():
-            if not self._consumption_bound_8616(consuming_scope):
+            _bound_ok = self._consumption_bound_8616(consuming_scope)
+            if not _bound_ok:
                 return None
-            return self._replay_authentic_8616(consuming_scope, mode)
+            _replayed = self._replay_authentic_8616(consuming_scope, mode)
+            return _replayed
 
     def complete_for(
         self, consuming_scope: EntryJumpConsumingScope8616 | None

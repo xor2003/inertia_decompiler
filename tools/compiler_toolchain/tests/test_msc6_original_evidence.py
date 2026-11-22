@@ -62,3 +62,25 @@ def test_incomplete_or_failed_original_is_not_success(tmp_path, build_ok, return
     evidence = json.loads(report.read_text())
     assert evidence["run_ok"] is False
     assert evidence["decompilation_evidence"] == "not_collected"
+
+
+def test_build_artifacts_are_hashed_at_record_time(tmp_path):
+    """The manifest binds the exact bytes of the artifacts this build produced."""
+    source = tmp_path / "CASE.C"
+    source.write_text("int main(void) { return 0; }")
+    exe = tmp_path / "CASE.EXE"
+    exe.write_bytes(b"MZ" + bytes(30))
+    cod = tmp_path / "CASE.COD"
+    cod.write_text("listing\n")
+    missing = tmp_path / "CASE.OBJ"
+    report = record_original_execution(
+        source, memory_model=MSCMemoryModel.SMALL, build_ok=True,
+        expected_exit_code=0, returncode=0, stdout="", stderr="",
+        compile_output=("", ""), link_output=("", ""),
+        build_artifacts={"exe": exe, "cod": cod, "obj": missing},
+    )
+    evidence = json.loads(report.read_text())
+    artifacts = evidence["build_artifacts"]
+    assert artifacts["exe"]["sha256"] == hashlib.sha256(exe.read_bytes()).hexdigest()
+    assert artifacts["cod"]["sha256"] == hashlib.sha256(cod.read_bytes()).hexdigest()
+    assert "obj" not in artifacts

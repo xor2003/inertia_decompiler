@@ -58,6 +58,7 @@
     "tools/compiler_toolchain/tests/test_compiler_coverage_result.py",
     "tools/compiler_toolchain/tests/test_compiler_coverage_runner.py",
     "tools/compiler_toolchain/tests/test_compiler_coverage_suite.py",
+    "tools/compiler_toolchain/tests/test_coverage_scope_verdict.py",
     "tools/compiler_toolchain/tests/test_import_ultra_quickc_fixtures.py",
     "tools/compiler_toolchain/tests/test_missing_dos_toolchain.py",
     "tests/integration/test_msc6_batch_worker_budget.py",

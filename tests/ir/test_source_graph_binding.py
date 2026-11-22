@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -58,9 +60,59 @@ from inertia.ir.source_graph_binding import (
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_operation_local_graph_equality_shares_nodes_and_rechecks_mutations(monkeypatch) -> None:
-    """One comparison shares its traversal; the next must see live mutations."""
+def _load_source_graph_binding_source_lane():
+    """Load ``source_graph_binding`` as interpreted source for instrumentation.
+
+    The installed extension resolves first in a normal import and its
+    internal calls bypass module-attribute patching, so an instrumented
+    observer requires a genuinely interpreted module object. Loading under
+    a private name keeps the canonical module (and its native consumers)
+    untouched; ``__package__`` stays ``inertia.ir`` so relative imports work.
+    """
+    import inertia.ir
+    path = Path(inertia.ir.__file__).resolve().parent / "source_graph_binding.py"
+    name = "inertia.ir._sgb_source_lane_8616"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def test_operation_local_graph_equality_shares_nodes_and_rechecks_mutations() -> None:
+    """Contract: equal graphs compare equal and mutations are re-detected.
+
+    Lane-independent behavioral check -- runs identically against the
+    installed native binding and an interpreted one, with no reliance on
+    patchable internals.
+    """
     import inertia.ir.source_graph_binding as graph
+
+    blocks = _rich_blocks()
+    assert graph.source_graphs_equal_8616(0x100, blocks, 0x100, blocks)
+    baseline = copy.deepcopy(blocks)
+    value = blocks[0].instrs[0].dst
+    object.__setattr__(value, 'source_tmp', 987654)
+    assert not graph.source_graphs_equal_8616(0x100, baseline, 0x100, blocks)
+
+
+def test_operation_local_graph_equality_single_pass_instrumented_lane(monkeypatch) -> None:
+    """One comparison shares its traversal: verified via source-lane patching.
+
+    The observer must prove it is patching an interpreted module --
+    ``SourceFileLoader`` identity -- before any call counts are trusted,
+    because native dispatch silently bypasses the same monkeypatch.
+    """
+    graph = _load_source_graph_binding_source_lane()
+    loader_name = type(graph.__loader__).__name__
+    assert type(graph.__loader__) is importlib.machinery.SourceFileLoader, (
+        f"instrumented lane resolved to {loader_name}; "
+        "observations would be unverifiable"
+    )
 
     blocks = _rich_blocks()
     built = 0
@@ -74,7 +126,7 @@ def test_operation_local_graph_equality_shares_nodes_and_rechecks_mutations(monk
     monkeypatch.setattr(graph, "_record_key_8616", record_key)
     graph.canonical_source_graph_8616(0x100, blocks)
     single_pass = built
-    assert single_pass > 0
+    assert single_pass > 0, "instrumented lane observed no uncached evaluation"
     built = 0
     assert graph.source_graphs_equal_8616(0x100, blocks, 0x100, blocks)
     assert built == single_pass
@@ -805,3 +857,83 @@ def test_record_key_uses_string_subclass_contents_not_custom_methods(monkeypatch
     monkeypatch.setattr(owner, '_record_key_8616',
                         lambda record, _orders=None: json.dumps(record, sort_keys=True, separators=(',', ':')))
     assert canonical_source_graph_8616(0x100, blocks) == encoded
+
+
+def test_frozen_block_refusals_match_fresh_derivation_and_detect_mutation() -> None:
+    """Detached refusal records reuse interned keys but stay byte-identical
+    to a fresh derivation, and a post-capture refusal mutation is seen."""
+    import inertia.ir.source_graph_binding as owner
+
+    blocks = _rich_blocks()
+    facts = owner.capture_immutable_source_graph_facts_8616(0x100, blocks, ())
+    expected = []
+    for block in blocks:
+        for refusal in block.refusals:
+            encoder = owner._SourceGraphEncoder8616()
+            expected.append(owner._frozen_refusal_8616("t", refusal, encoder))
+    assert [ (r.names, r.values) for r in facts.block_refusals ] == [
+        (r.names, r.values) for r in expected
+    ]
+    mutated = replace(
+        blocks[0].refusals[0], detail="changed-after-capture"
+    )
+    object.__setattr__(blocks[0], "refusals", (mutated,))
+    facts2 = owner.capture_immutable_source_graph_facts_8616(0x100, blocks, ())
+    assert facts2.block_refusals != facts.block_refusals
+
+
+
+_CYCLIC_RECORD_SNIPPET = "\n".join(
+    (
+        "import sys",
+        "from inertia.ir.source_graph_binding import _record_key_8616",
+        "import inertia.ir.source_graph_binding as _m",
+        "print('BACKEND', _m.__file__, flush=True)",
+        "want = sys.argv[1] if len(sys.argv) > 1 else ''",
+        "is_py = _m.__file__.endswith('.py')",
+        "if want == 'cython' and is_py:",
+        "    print('FALLBACK requested cython got python', flush=True)",
+        "    sys.exit(3)",
+        "if want == 'python' and not is_py:",
+        "    print('FALLBACK requested python got compiled', flush=True)",
+        "    sys.exit(4)",
+        "cyclic = []",
+        "cyclic.append(cyclic)",
+        "try:",
+        "    _record_key_8616({'x': cyclic}, {})",
+        "except RecursionError:",
+        "    print('OK RecursionError', flush=True)",
+        "    sys.exit(0)",
+        "print('NO REFUSAL', flush=True)",
+        "sys.exit(5)",
+    )
+)
+
+
+def test_cyclic_record_refuses_not_crashes_subprocess() -> None:
+    """Self-referencing record must refuse via RecursionError, never crash.
+
+    Regression for the compiled-backend defect where ``iter(EXPR)`` as a
+    generator's outer iterable (``_record_atom_8616`` list path) faulted the
+    process with SIGSEGV instead of raising. The child runs under the same
+    supported import environment (``INERTIA_SOURCE_GRAPH_BACKEND``), so the
+    identical test exercises the canonical private compiled lane when that
+    backend is configured; the loaded ``__file__`` is echoed as the backend
+    diagnostic and a requested backend silently falling back fails loudly.
+    """
+    want = os.environ.get("INERTIA_SOURCE_GRAPH_BACKEND", "")
+    proc = subprocess.run(
+        [sys.executable, "-c", _CYCLIC_RECORD_SNIPPET, want],
+        capture_output=True,
+        text=True,
+        env={**os.environ},
+        cwd=_REPO_ROOT,
+        timeout=60,
+        check=False,
+    )
+    assert "BACKEND" in proc.stdout, proc.stderr
+    assert proc.returncode == 0, (
+        f"backend={proc.stdout.strip()} rc={proc.returncode} "
+        f"(139=SIGSEGV, -11=SIGSEGV) stderr={proc.stderr[-400:]}"
+    )
+    assert "OK RecursionError" in proc.stdout, proc.stdout

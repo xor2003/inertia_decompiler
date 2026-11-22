@@ -7,9 +7,13 @@ import inertia.cli.recompile_check as recompile_check
 
 @pytest.mark.parametrize("tool", ["kvikdos", "compiler"])
 def test_missing_dos_toolchain_reports_installation_source(monkeypatch, tmp_path, tool):
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path",
-                        lambda: None if tool == "kvikdos" else tmp_path / "kvikdos")
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: None)
+    kvikdos = tmp_path / "kvikdos"
+    if tool != "kvikdos":
+        kvikdos.write_text("", encoding="utf-8")
+    monkeypatch.setenv("INERTIA_KVIKDOS_PATH", str(kvikdos))
+    monkeypatch.setenv("INERTIA_MSC51_ROOT", str(tmp_path / "absent-compiler"))
+    monkeypatch.setattr(recompile_check.subprocess, "run",
+                        lambda *_args, **_kwargs: pytest.fail("unavailable tools must not launch a process"))
     result = recompile_check._check_c_recompiles_msc51_8616("int f(void) { return 0; }", target="msc-dos")
     assert result.outcome is recompile_check.RecompileCheckOutcome.TOOLCHAIN_UNAVAILABLE
     assert not result.passed

@@ -48,14 +48,17 @@ def test_runner_records_declaration_and_rejects_changed_evidence(tmp_path, monke
         return 0, False
 
     monkeypatch.setattr(runner, "_execute", execute)
-    monkeypatch.setattr(runner, "classify_roundtrip_report", lambda *args: CoverageOutcome.PASSED)
+    monkeypatch.setattr(
+        runner, "classify_roundtrip_verdict",
+        lambda *args: runner.RoundtripVerdict(CoverageOutcome.PASSED, runner.CoverageScope.UNPROVEN),
+    )
     result = runner.run_source_case(source, tmp_path / "case", real16_declared_input=declaration)
     report = json.loads((tmp_path / "case" / "coverage-result.json").read_text())
     assert report["inputs"]["real16_declared_input"]["sha256"]
     if mutation is None:
-        assert result is CoverageOutcome.PASSED
+        assert result.outcome is CoverageOutcome.PASSED
     else:
-        assert result is CoverageOutcome.HARNESS_FAILED
+        assert result.outcome is CoverageOutcome.HARNESS_FAILED
         assert report["error"] == "Declared entry evidence changed during execution"
 
 

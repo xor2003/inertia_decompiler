@@ -177,6 +177,42 @@ def _tag_pairs_8616(expression: object) -> frozenset[tuple[cython.longlong, cyth
 
 
 @cython.ccall
+def _ins_only_condition_keys_8616(
+    body: object,
+    conditions_by_key: Mapping[tuple[cython.longlong, cython.longlong], list[ConditionIR]],
+) -> frozenset[tuple[cython.longlong, cython.longlong]]:
+    """Return typed keys proven by branch guards that carry only ``ins_addr``.
+
+    Structured branch guards may be emitted with the exact JCC address but
+    without ``vex_block_addr``. A typed condition whose ``src_insn`` equals
+    that address owns the block half of the identity; the completion is
+    admitted only for instructions claimed by the typed census at all, and
+    an instruction claimed by two different keys stays ambiguous (both are
+    returned so downstream uniqueness narrowing refuses as before).
+    """
+    ins_addrs: set[cython.longlong] = set()
+    node: object
+    tags: object
+    ins_addr: object
+    block_addr: object
+    for node in _iter_c_nodes_deep_8616(body):
+        boundary = cast(_TaggedExpressionBoundary8616, node)
+        try:
+            tags = boundary.tags
+        except AttributeError:
+            continue
+        ins_addr = tags.get("ins_addr")
+        block_addr = tags.get("vex_block_addr")
+        if isinstance(ins_addr, int) and not isinstance(block_addr, int):
+            ins_addrs.add(ins_addr)
+    keys: set[tuple[cython.longlong, cython.longlong]] = set()
+    for key in conditions_by_key:
+        if key[0] in ins_addrs:
+            keys.add(key)
+    return frozenset(keys)
+
+
+@cython.ccall
 def _reaches_8616(successors: Mapping[cython.longlong, tuple[cython.longlong, ...]], start: cython.longlong, target: cython.longlong) -> cython.bint:
     """Return whether an in-function CFG path reaches ``target``."""
     address: object
@@ -920,6 +956,36 @@ class _LoopKeySelection8616:
 
 
 @cython.ccall
+def _sole_unowned_body_exit_8616(
+    key: object, selection: object,
+) -> cython.bint:
+    """Return whether ``key`` is the loop's only typed body-exiting branch.
+
+    A constant-guard loop (``while (1)``) whose break surfaces carry no
+    ownership tags can still be owned by this pass when the typed census
+    proves the selected condition is the ONLY body branch whose CFG
+    successors leave the loop body: a second exiting branch would be an
+    unmaterialized typed condition of the same loop and keeps the refusal.
+    """
+    other_key: object
+    block_addr: object
+    successor: object
+    body_blocks = selection.body_block_addrs
+    if not body_blocks:
+        return False
+    for other_key in selection.conditions_by_key:
+        if other_key == key:
+            continue
+        block_addr = other_key[1]
+        if block_addr not in body_blocks:
+            continue
+        for successor in selection.successors.get(block_addr, ()):
+            if successor not in body_blocks:
+                return False
+    return True
+
+
+@cython.ccall
 def _materialize_loop_guard_8616(
     root: object,
     loop: _LoopBoundary8616,
@@ -952,6 +1018,7 @@ def _materialize_loop_guard_8616(
         not selection.current_keys
         and composite_ownership.status is not CompositeLoopExitOwnershipStatus8616.UNIQUE
         and not _loop_header_carries_condition_register_8616(current, condition)
+        and not _sole_unowned_body_exit_8616(key, selection)
     ):
         return
     edge = _continuation_edge_8616(
@@ -1040,6 +1107,11 @@ def _process_loop_node_8616(
     )
     current_keys = loop_condition_keys_8616(current, _tag_pairs_8616(current), conditions_by_key, successors)
     body_keys = _tag_pairs_8616(loop.body).intersection(conditions_by_key)
+    if not body_keys:
+        # Exact (ins_addr, vex_block_addr) pairs are the strong identity; a
+        # guard emitted with only its exact JCC address still names one typed
+        # condition when exactly that instruction is in the typed census.
+        body_keys = _ins_only_condition_keys_8616(loop.body, conditions_by_key)
     matching_keys = current_keys | body_keys
     if not matching_keys:
         return

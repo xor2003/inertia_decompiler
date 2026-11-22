@@ -13,7 +13,7 @@ from angr.sim_type import SimType, SimTypeFunction, SimTypeShort
 from angr.sim_variable import SimVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.ir.core import MemSpace
+from inertia.ir.core import IRAddress, MemSpace
 from inertia.lowering.carry_borrow_bit_contracts import CarryBorrowBitLoweringFact8616
 from inertia.lowering.codegen_return_origin import ReturnValueOrigin8616
 from inertia.lowering.stack_variable_binding import StackVariableBinding
@@ -303,6 +303,36 @@ def test_rust_tags_are_observed_without_dropping_fields() -> None:
     constant.tags["unknown"] = object()
     refused = observe_structured_ast_output_8616(generator)
     assert refused.failure is StructuredASTFailure8616.FIELD_UNSUPPORTED
+
+
+def test_segmented_address_tag_preserves_every_changed_coordinate() -> None:
+    """An address tag participates in structural output identity."""
+    generator, constant = _actual_ast()
+    address = IRAddress(MemSpace.SS, ("bp",), -4, 2)
+    constant.tags["value"] = address
+    baseline = observe_structured_ast_output_8616(generator)
+    assert baseline.complete and baseline.snapshot is not None
+
+    for changed in (
+        replace(address, space=MemSpace.DS),
+        replace(address, offset=-6),
+        replace(address, size=1),
+        replace(address, expr=("bp", 4)),
+        replace(address, version=3),
+    ):
+        constant.tags["value"] = changed
+        candidate = observe_structured_ast_output_8616(generator)
+        assert candidate.complete and candidate.snapshot is not None
+        assert baseline.snapshot.digest != candidate.snapshot.digest
+
+
+def test_segmented_address_tag_refuses_unsupported_nested_expression() -> None:
+    """Nested address evidence must itself be representable."""
+    generator, constant = _actual_ast()
+    constant.tags["value"] = IRAddress(MemSpace.SS, ("bp",), -4, 2, expr=object())
+    observed = observe_structured_ast_output_8616(generator)
+    assert observed.failure is StructuredASTFailure8616.FIELD_UNSUPPORTED
+    assert observed.field_path[-2:] == ("ir_address", "value")
 
 
 def test_return_origin_transport_is_part_of_the_output() -> None:

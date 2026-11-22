@@ -964,3 +964,70 @@ def test_rewrite_production_refused_input_never_installs_context(production_scop
     ):
         pytest.fail("producer must not start")
     assert readiness_owner.function_render_required_stage_8616(case.project, case.codegen) is FunctionLifecycleStage8616.REWRITE
+
+
+def test_admission_nested_readiness_fingerprints_each_output_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One admission shares output fingerprints across nested stage checks."""
+    import json
+
+    from inertia.ir.core import IRBlock
+    from inertia.ir.function_artifact import IRFunctionArtifact
+    from inertia.pipeline.function_readiness import _native_stage_admission_8616
+
+    project, _function = _project(MOV_AX_BX_RET)
+    artifact = IRFunctionArtifact(
+        function_addr=BASE, blocks=(IRBlock(addr=BASE),)
+    )
+    stages = FUNCTION_LIFECYCLE_STAGES_8616[:4]
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(artifact,),
+        )
+    digests = [0]
+    original = json.dumps
+
+    def counted(payload: object, **kwargs: object) -> object:
+        """Count only artifact-body digest serializations."""
+        if isinstance(payload, dict) and "blocks" in payload:
+            digests[0] += 1
+        return original(payload, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", counted)
+    _native_stage_admission_8616(project, BASE, stages[-1])
+    assert digests[0] == 1
+
+
+def test_admission_observation_does_not_leak_across_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later admission re-fingerprints instead of reusing stale encodes."""
+    import json
+
+    from inertia.ir.core import IRBlock
+    from inertia.ir.function_artifact import IRFunctionArtifact
+    from inertia.pipeline.function_readiness import _native_stage_admission_8616
+
+    project, _function = _project(MOV_AX_BX_RET)
+    artifact = IRFunctionArtifact(
+        function_addr=BASE, blocks=(IRBlock(addr=BASE),)
+    )
+    stages = FUNCTION_LIFECYCLE_STAGES_8616[:4]
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(artifact,),
+        )
+    digests = [0]
+    original = json.dumps
+
+    def counted(payload: object, **kwargs: object) -> object:
+        """Count only artifact-body digest serializations."""
+        if isinstance(payload, dict) and "blocks" in payload:
+            digests[0] += 1
+        return original(payload, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", counted)
+    _native_stage_admission_8616(project, BASE, stages[-1])
+    _native_stage_admission_8616(project, BASE, stages[-1])
+    assert digests[0] == 2

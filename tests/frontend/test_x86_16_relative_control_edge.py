@@ -71,7 +71,7 @@ def test_unsupported_or_incomplete_bytes_retain_typed_refusal(encoding, reason):
     assert (result.head, result.encoding, result.source) == (0x23456, raw, "binary:changed")
 
 
-@pytest.mark.parametrize("head", [True, 1.5, -1, 0x100000000])
+@pytest.mark.parametrize("head", [True, 1.5, "0x2345", -1, 0x100000000, 1 << 100])
 def test_invalid_coordinate_cannot_be_coerced_into_source_evidence(head):
     with pytest.raises((TypeError, ValueError)):
         decode_relative_edge(head, bytes.fromhex("7400"))

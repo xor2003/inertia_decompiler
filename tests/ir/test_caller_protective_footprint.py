@@ -1,10 +1,14 @@
 """Operation-local protection has bounded admission and no foreign-row surface."""
+import importlib.machinery
+import importlib.util
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
+import inertia.ir
 from inertia.ir import real16_invocation_domain as owner
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
 from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
@@ -12,10 +16,46 @@ from inertia.ir.segment_call_preservation import segment_call_dependency_travers
 pytestmark = pytest.mark.decompiler
 
 
-def _context(limit: int=1000) -> owner._PathCensusContext8616:
-    """Supply only the resource/protection fields this preparation consumes."""
-    return cast(owner._PathCensusContext8616,SimpleNamespace(project=object(),manifest=set(),callsite_addr=111,work_units=0,
-        accounted_work_units=0,work_limit=limit,deadline=time.monotonic()+10))
+def _load_domain_source_lane():
+    """Load ``real16_invocation_domain`` interpreted for instrumentation.
+
+    The installed extension's intra-module ``ccall`` bypasses
+    ``monkeypatch`` on ``_feasibility_call_scratch_8616``, so the
+    observation seam only exists on a genuinely interpreted module.
+    Loading under a private name keeps the canonical module untouched.
+    """
+    path = Path(inertia.ir.__file__).resolve().parent / "real16_invocation_domain.py"
+    name = "inertia.ir._r16invocation_source_lane_8616"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def _context(limit: int=1000, lane: object = owner) -> owner._PathCensusContext8616:
+    """Supply a real context the compiled preparation accepts.
+
+    The installed extension enforces ``ctx: _PathCensusContext8616`` at
+    call time; a namespace fake cannot cross the boundary, so the fixture
+    builds the authentic dataclass and varies only the fields this
+    preparation consumes.
+    """
+    return lane._PathCensusContext8616(
+        project=object(), selector=0, image=None, boot=None, chain=None,
+        call_preservations=(), entry_call_preservations=(),
+        declared_services=(), environment_digest=None, environment=None,
+        arena=None, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=111, callsite_call_state=None, callsite_memory=None,
+        manifest=set(), machine_bytes={}, native_blocks={},
+        checked_stores=0, censused_callees=set(), raw_facts=set(),
+        normalized_facts=set(), classified_facts=set(),
+        materialized_facts=set(), failures=0, work_units=0,
+        work_limit=limit, deadline=time.monotonic()+10)
 
 
 def _artifact() -> tuple[IRFunctionArtifact,IRInstr,dict[int,tuple[IRBlock,IRInstr]]]:
@@ -34,6 +74,9 @@ def _boundary(ctx: owner._PathCensusContext8616, artifact: IRFunctionArtifact) -
 
 
 @pytest.mark.parametrize(('limit','admitted','units'),[(4,True,4),(3,False,4)])
+
+
+
 def test_preparation_exact_budget(limit: int,admitted: bool,units: int) -> None:
     """Native extent and ownership checks retain exact-limit admission."""
     ctx=_context(limit)
@@ -58,20 +101,28 @@ def test_empty_expired_and_exhausted_skip_preparation() -> None:
 
 
 def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copies cannot inject foreign rows; current code spans remain per crossing."""
-    ctx=_context()
+    """Copies cannot inject foreign rows; current code spans remain per crossing.
+
+    The ``_feasibility_call_scratch_8616`` observation seam runs on the
+    interpreted lane because the installed extension's intra-module
+    ``ccall`` bypasses module attribute patching; domain-owned types come
+    from the lane so class identity stays consistent inside it.
+    """
+    lane=_load_domain_source_lane()
+    assert type(lane.__loader__) is importlib.machinery.SourceFileLoader
+    ctx=_context(lane=lane)
     artifact,call,rows=_artifact()
     seen=[]
-    def reject(_ctx: owner._PathCensusContext8616,_artifact: IRFunctionArtifact,_block: IRBlock,
+    def reject(_ctx: object,_artifact: IRFunctionArtifact,_block: IRBlock,
         _row: IRInstr,_regs: dict[str,int],_memory: owner.PathMemory8616,
         spans: tuple[tuple[int,int],...] | frozenset[tuple[int,int]], *,
         caller_range: owner.ScratchCallerRange8616 | None = None) -> bool:
         assert caller_range is not None
         seen.append(set(spans))
         return False
-    monkeypatch.setattr(owner,'_feasibility_call_scratch_8616',reject)
+    monkeypatch.setattr(lane,'_feasibility_call_scratch_8616',reject)
     with segment_call_dependency_traversal_scope_8616():
-        apply=owner._feasibility_call_handler_8616(ctx,artifact,_boundary(ctx,artifact),rows)
+        apply=lane._feasibility_call_handler_8616(ctx,artifact,_boundary(ctx,artifact),rows)
         assert apply is not None
         for address in (200,300):
             ctx.manifest.add((address,2))

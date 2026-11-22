@@ -8,15 +8,17 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
 import logging
+import operator
 import os
 import typing
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Protocol, cast, overload
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimType, SimTypeChar, SimTypeLong, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
@@ -45,8 +47,6 @@ from .stack_variable_display_names import (
     apply_stack_variable_projection_name_8616,
     generated_stack_variable_name_8616,
 )
-import operator
-import builtins
 
 __all__ = [
     "attach_cod_stack_alias_annotations_8616",
@@ -248,7 +248,11 @@ def build_stack_variable_bindings_from_alias_facts_8616(
                 continue
 
             size = width if isinstance(width, int) and width > 0 else 1
-            current_size = address_sizes.get(offset)
+            # Compiled value-typed dicts coerce the .get() default into the
+            # value type (raising "an integer is required" for a missing
+            # key); the membership form keeps the interpreted None-default
+            # semantics exactly.
+            current_size = address_sizes[offset] if offset in address_sizes else None
             if current_size is None or size > current_size:
                 address_sizes[offset] = size
 

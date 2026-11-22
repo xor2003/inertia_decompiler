@@ -6,17 +6,17 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import argparse
+import operator
 import os
 from pathlib import Path
+
+import cython
 
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
 from .catalog_policy import DEFAULT_CATALOG_TIMEOUT, positive_catalog_timeout
-import operator
 
 __all__ = ["CliArguments", "_build_cli_argument_parser", "parse_cli_arguments"]
 
@@ -70,6 +70,7 @@ class CliArguments(argparse.Namespace):
     otel_force_flush_ms: int | None
     otel_endpoint: object
     otel_span_file: Path | None
+    diagnostics_report: Path | None
 
 
 @cython.ccall
@@ -370,6 +371,15 @@ def _build_cli_argument_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Write telemetry summary/spans to this file.",
+    )
+    parser.add_argument(
+        "--diagnostics-report",
+        type=Path,
+        default=None,
+        help=(
+            "Write the machine-readable failure diagnostics report to this "
+            "path (default: INERTIA_DIAGNOSTICS_REPORT, else .cache/inertia-diagnostics/)."
+        ),
     )
     return parser
 

@@ -12,18 +12,22 @@ traverse the current graph exactly once and never re-walk detached graphs.
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
+import sys
 from copy import deepcopy
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 import pytest
 
+import inertia.ir
 import inertia.ir.real16_invocation_domain as native_owner
 from inertia.frontend.x86_16.frontend_function_boundary import (
     ExactFunctionRangeBoundary8616,
 )
 from inertia.ir import ir_boundary_cfg as owner
-from inertia.ir import source_graph_binding as graph
 from inertia.ir.core import (
     IRBinaryValue,
     IRBlock,
@@ -97,6 +101,85 @@ def _seal(
     return owner._scoped_native_rebind_failure_8616(
         boundary, artifact, facts, before
     )
+
+
+def _count_owner_captures(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Count every graph traversal the seal drives through its bound name.
+
+    ``ir_boundary_cfg`` calls ``capture_immutable_source_graph_facts_8616``
+    via its module globals, so patching the owner's bound name observes
+    compiled and interpreted callers alike. Each entry is the call's real
+    result, preserving both the traversal count and its content.
+    """
+    real = owner.capture_immutable_source_graph_facts_8616
+    calls: list[object] = []
+
+    def spy(
+        function_addr: int,
+        blocks: tuple[IRBlock, ...],
+        function_refusals: tuple[IRRefusal, ...] = (),
+    ) -> object:
+        out = real(function_addr, blocks, function_refusals)
+        calls.append(out)
+        return out
+
+    monkeypatch.setattr(
+        owner, "capture_immutable_source_graph_facts_8616", spy
+    )
+    return calls
+
+
+def _load_repo_source(name: str, path: Path) -> object:
+    """Exec one repository source file under a private ``inertia.ir`` name."""
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def _interpreted_owner_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[object, object]:
+    """Interpreted ``source_graph_binding`` plus an owner bound to it.
+
+    Record-level observation (``_record_key_8616``) exists only on an
+    interpreted lane: a compiled encoder's intra-module calls bypass
+    module-attribute patching, so a spy there would silently observe
+    nothing. The interpreted ``ir_boundary_cfg`` is exec'd while
+    ``sys.modules`` and the ``inertia.ir`` package attribute point at the
+    interpreted graph module -- its ``from .source_graph_binding import``
+    then binds the observable family, keeping every facts/record object on
+    one class identity (monkeypatch restores both on teardown). Lane proof
+    via ``SourceFileLoader`` precedes any trusted count, matching the
+    convention in ``test_source_graph_binding``.
+    """
+    ir_dir = Path(inertia.ir.__file__).resolve().parent
+    sgb = _load_repo_source(
+        "inertia.ir._sgb_source_lane_8616",
+        ir_dir / "source_graph_binding.py",
+    )
+    monkeypatch.setitem(sys.modules, "inertia.ir.source_graph_binding", sgb)
+    monkeypatch.setattr(
+        inertia.ir, "source_graph_binding", sgb, raising=False
+    )
+    ibc = _load_repo_source(
+        "inertia.ir._ibc_source_lane_8616",
+        ir_dir / "ir_boundary_cfg.py",
+    )
+    for name, module in (("source_graph_binding", sgb), ("ir_boundary_cfg", ibc)):
+        assert type(module.__loader__) is importlib.machinery.SourceFileLoader, (
+            f"interpreted {name} resolved to "
+            f"{type(module.__loader__).__name__}; observations unverifiable"
+        )
+    assert ibc.capture_immutable_source_graph_facts_8616 is (
+        sgb.capture_immutable_source_graph_facts_8616
+    ), "interpreted owner did not bind the interpreted graph module"
+    return sgb, ibc
 
 
 def test_fresh_unchanged_surface_seals(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,52 +299,73 @@ def test_function_only_refusal_census_survives(
 
 
 def test_seal_walks_current_graph_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The pure seal encodes only the current graph; detached graphs are facts."""
+    """The pure seal traverses only the current graph; detached graphs are facts.
+
+    Observed at the owner's bound name -- reachable on compiled and
+    interpreted backends alike. Each recorded entry is the traversal's real
+    result, so the assertion covers both count and encoded content.
+    """
     project, boundary, artifact, _first, _omitted = _surface()
     before = owner._capture_scoped_native_surface_8616(boundary, artifact)
     _native_return(monkeypatch, deepcopy(artifact))
     facts = owner._prepare_scoped_native_rebind_8616(project, boundary)
-    encoded: list[dict[str, object]] = []
-    real_key = graph._record_key_8616
-
-    def spy(
-        record: dict[str, object],
-        field_orders: dict[tuple[str, ...], tuple[str, ...]] | None = None,
-    ) -> tuple[tuple[str, ...], tuple[object, ...]]:
-        encoded.append(record)
-        return real_key(record, field_orders)
-
-    monkeypatch.setattr(graph, "_record_key_8616", spy)
-    # Count actual encoding, including work hidden inside one capture call.
-    # This remains observable when encoder methods are compiled C functions.
-    graph.canonical_source_graph_8616(artifact.function_addr, artifact.blocks)
-    expected = list(encoded)
-    assert expected
-    encoded.clear()
+    calls = _count_owner_captures(monkeypatch)
+    expected = owner.capture_immutable_source_graph_facts_8616(
+        artifact.function_addr, artifact.blocks, artifact.refusals
+    )
+    calls.clear()
     assert owner._scoped_native_rebind_failure_8616(
         boundary, artifact, facts, before
     ) is None
-    assert encoded == expected
+    # The seal walks the current graph exactly once; detached graphs are facts.
+    assert calls == [expected]
 
 
 def test_single_walk_oracle_rejects_actual_duplicate_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Duplicating internal work must fail the same single-walk assertion."""
-    original = graph.capture_immutable_source_graph_facts_8616
+    """Duplicating internal work must fail the same single-walk assertion.
+
+    The oracle needs record-level observation, which exists only on the
+    explicitly interpreted lane: a compiled encoder's intra-module calls
+    bypass module-attribute patching. The lane loads repository sources
+    under private names and proves ``SourceFileLoader`` identity plus the
+    owner/graph binding before any count is trusted.
+    """
+    sgb, ibc = _interpreted_owner_pair(monkeypatch)
+    project, boundary, artifact, _first, _omitted = _surface()
+    before = ibc._capture_scoped_native_surface_8616(boundary, artifact)
+    _native_return(monkeypatch, deepcopy(artifact))
+    facts = ibc._prepare_scoped_native_rebind_8616(project, boundary)
+    encoded: list[object] = []
+    real_key = sgb._record_key_8616
+
+    def record_key(record: object, field_orders: object = None) -> object:
+        encoded.append(record)
+        return real_key(record, field_orders)
+
+    real_capture = ibc.capture_immutable_source_graph_facts_8616
 
     def twice(
         function_addr: int,
         blocks: tuple[IRBlock, ...],
         function_refusals: tuple[IRRefusal, ...] = (),
-    ) -> graph.ImmutableSourceGraphFacts8616:
-        original(function_addr, blocks, function_refusals)
-        return original(function_addr, blocks, function_refusals)
+    ) -> object:
+        real_capture(function_addr, blocks, function_refusals)
+        return real_capture(function_addr, blocks, function_refusals)
 
-    monkeypatch.setattr(graph, "capture_immutable_source_graph_facts_8616", twice)
-    monkeypatch.setattr(owner, "capture_immutable_source_graph_facts_8616", twice)
-    with pytest.raises(AssertionError):
-        test_seal_walks_current_graph_once(monkeypatch)
+    monkeypatch.setattr(sgb, "_record_key_8616", record_key)
+    monkeypatch.setattr(
+        ibc, "capture_immutable_source_graph_facts_8616", twice
+    )
+    sgb.canonical_source_graph_8616(artifact.function_addr, artifact.blocks)
+    expected = list(encoded)
+    assert expected
+    encoded.clear()
+    assert ibc._scoped_native_rebind_failure_8616(
+        boundary, artifact, facts, before
+    ) is None
+    assert encoded != expected, "doubled internal walks must fail the count"
 
 
 def test_facts_replay_canonical_encoding_fields() -> None:

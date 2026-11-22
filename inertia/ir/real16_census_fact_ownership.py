@@ -13,17 +13,20 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Iterable, Set
-from dataclasses import dataclass, field
-from typing import Self, cast
+import builtins
 import dataclasses
 import operator
-import builtins
+import typing
+from collections.abc import Iterable, Set
+from dataclasses import field
+from typing import Self, cast
 
-CensusFact8616 = typing.TypeAliasType("CensusFact8616", tuple[int, int])
+import cython
+
+CensusFact8616: typing.TypeAliasType = typing.TypeAliasType(
+    "CensusFact8616", tuple[int, int],
+)
 
 
 @cython.dataclasses.dataclass()
@@ -157,16 +160,25 @@ class _OwnedFacts8616(set[CensusFact8616]):
 
 @cython.ccall
 def _fact_producers_8616() -> tuple[object, ...]:
-    """Pin the owned transition and every supported mutation entry point."""
+    """Pin the owned transition and every supported mutation entry point.
+
+    Class members are pinned through the class ``__dict__`` slot rather than
+    attribute access: a compiled ``@cython.ccall`` member reifies a fresh
+    wrapper object on every attribute lookup, so the raw stored descriptor is
+    the only backend-stable implementation identity. Attribute replacement
+    still rewrites the same slot, keeping producer-tamper detection intact.
+    """
+    owner_dict = _FactOwner8616.__dict__
+    facts_dict = _OwnedFacts8616.__dict__
     return (
         _fact_producers_8616, new_census_fact_sets_8616,
         census_fact_ownership_8616, census_fact_ownership_current_8616,
-        _FactOwner8616.advance, _OwnedFacts8616.__init__, _OwnedFacts8616.add,
-        _OwnedFacts8616._edit, _OwnedFacts8616.discard, _OwnedFacts8616.remove,
-        _OwnedFacts8616.clear, _OwnedFacts8616.pop, _OwnedFacts8616.update,
-        _OwnedFacts8616.difference_update, _OwnedFacts8616.intersection_update,
-        _OwnedFacts8616.symmetric_difference_update, _OwnedFacts8616.__ior__,
-        _OwnedFacts8616.__iand__, _OwnedFacts8616.__isub__, _OwnedFacts8616.__ixor__,
+        owner_dict["advance"], facts_dict["__init__"], facts_dict["add"],
+        facts_dict["_edit"], facts_dict["discard"], facts_dict["remove"],
+        facts_dict["clear"], facts_dict["pop"], facts_dict["update"],
+        facts_dict["difference_update"], facts_dict["intersection_update"],
+        facts_dict["symmetric_difference_update"], facts_dict["__ior__"],
+        facts_dict["__iand__"], facts_dict["__isub__"], facts_dict["__ixor__"],
     )
 
 

@@ -1,3 +1,4 @@
+import operator
 """Execute and independently validate real source-bound call SP contexts."""
 import shutil
 import subprocess
@@ -192,3 +193,199 @@ def test_binding_metadata_is_part_of_actual_output_snapshot():
     second = observe_structured_ast_output_8616(actual)
     assert second.complete and second.snapshot is not None
     assert first.snapshot.digest != second.snapshot.digest
+
+
+def test_capture_backs_gp_lowered_esp_reads_in_loops():
+    """A present entry-SP capture owns the GP-lowering's esp materializations.
+
+    ``lower_architectural_gp_register_state`` materializes live-in esp reads
+    into canonical esp-lane runtime-state CVariables throughout the tree
+    (loop bodies included) BEFORE the entry-SP capture machinery publishes
+    its owning assignment. When the capture publication exists, those reads
+    are projections of the captured entry value and the unowned gate must
+    accept them; without the capture the same tree still refuses (the
+    existing no-capture control).
+    """
+    from angr.sim_variable import SimMemoryVariable
+
+    from inertia.lowering.call_stack_inputs import _has_unowned_sp
+
+    codegen, _ = _fixture()
+    esp_lane = c.CVariable(
+        SimMemoryVariable(0x10018, 4, name='inertia_esp', region=0x1000,
+                          category='inertia_gp_register_state'),
+        variable_type=SimTypeInt(False), codegen=codegen)
+    loop_body = c.CStatements(
+        [c.CExpressionStatement(esp_lane, codegen=codegen)], codegen=codegen)
+    loop = c.CWhileLoop(c.CConstant(1, SimTypeInt(False), codegen=codegen),
+                         loop_body, codegen=codegen)
+    root = c.CStatements([c.CExpressionStatement(loop, codegen=codegen)],
+                         codegen=codegen)
+
+    # Without a capture the loop's esp read is unowned.
+    assert _has_unowned_sp(root, ())
+    # With a present capture publication the esp-lane read is backed by it.
+    assert not _has_unowned_sp(
+        root, (), esp_lane_addr=0x10018, esp_lane_region=0x1000)
+    # A foreign-region esp lookalike is NOT backed by this function's capture.
+    foreign = c.CVariable(
+        SimMemoryVariable(0x10018, 4, name='inertia_esp', region=0x2000,
+                          category='inertia_gp_register_state'),
+        variable_type=SimTypeInt(False), codegen=codegen)
+    foreign_root = c.CStatements(
+        [c.CExpressionStatement(foreign, codegen=codegen)], codegen=codegen)
+    assert _has_unowned_sp(
+        foreign_root, (), esp_lane_addr=0x10018, esp_lane_region=0x1000)
+
+
+def test_displaced_entry_capture_still_refuses_inside_loop():
+    """A capture pushed into a loop body is conditional and must refuse.
+
+    Sibling lowerings legitimately prepend entry-block statements and
+    displace the capture off position zero; the observer accepts any
+    top-level entry-block position, but a capture inside a nested body
+    (loop) is not entry evidence and `_existing_capture_value_8616`
+    must still return None for it.
+    """
+    from angr.sim_variable import SimMemoryVariable
+
+    from inertia.lowering.entry_stack_pointer_capture import (
+        EntryStackPointerCapture8616,
+        _CAPTURE_TAG,
+        _existing_capture_value_8616,
+    )
+
+    codegen, _ = _fixture()
+    capture_lhs = c.CVariable(
+        SimMemoryVariable(0x10018, 4, name='inertia_esp', region=0x1000,
+                          category='inertia_gp_register_state'),
+        variable_type=SimTypeInt(False), codegen=codegen)
+    capture_rhs = runtime_gp_state_expr_8616('sp', codegen=codegen, function_addr=0x1000)
+    capture = c.CAssignment(capture_lhs, capture_rhs, codegen=codegen,
+                             tags={_CAPTURE_TAG: EntryStackPointerCapture8616(0x1000, ())})
+    loop = c.CWhileLoop(c.CConstant(1, SimTypeInt(False), codegen=codegen),
+                         c.CStatements([capture], codegen=codegen), codegen=codegen)
+    root = c.CStatements([c.CExpressionStatement(loop, codegen=codegen)],
+                         codegen=codegen)
+    codegen.cfunc.statements = root
+    observed = _existing_capture_value_8616(codegen.cfunc, capture, capture_rhs)
+    assert observed is None
+
+
+def test_ledger_binds_declared_lane_callee_at_identity_gate():
+    """The CLI call-site ledger authenticates an unbound structured CALL.
+
+    A declared-lane call reaches the identity gate with ``callee_func=None``
+    (its target expression is not a codegen constant) even though the
+    position authority just proved the site. The CLI ``_call_sites`` ledger
+    on the current decompile function records that same decoded CALL head,
+    so a ledger hit at the authority's own site binds the KB Function with
+    the project on the private slot the universal target resolver reads.
+    Without the ledger entry, the current-function attribute, or the KB
+    target the call stays unbound and the gate refuses unchanged.
+    """
+    from inertia.lowering.call_stack_inputs import _bind_site_callee_from_ledger_8616
+
+    codegen, _ = _fixture()
+    project = codegen.project
+    function = codegen._func
+    function._call_sites[0x1000] = (0x1008, 0x1003)
+    project._inertia_current_decompile_function_8616 = function
+    # The CLI ledger records CFG-discovered targets, which live in the KB
+    # function manager; the fixture's direct Function construction does not
+    # register one, so register the callee the way discovery would.
+    project.kb.functions.function(addr=0x1008, name="callee", create=True)
+
+    # Green: ledger + KB function at the authority's site bind the callee.
+    unbound = c.CFunctionCall("callee", None, [], tags={"ins_addr": 0x1000}, codegen=codegen)
+    assert _bind_site_callee_from_ledger_8616(codegen, unbound, 0x1000)
+    assert unbound.callee_func is not None
+    assert unbound.callee_func.addr == 0x1008
+    assert unbound.callee_func.project is project
+
+    # Red 1: a site absent from the ledger stays unbound.
+    bare = c.CFunctionCall("callee", None, [], tags={"ins_addr": 0x1000}, codegen=codegen)
+    assert not _bind_site_callee_from_ledger_8616(codegen, bare, 0x1010)
+    assert bare.callee_func is None
+
+    # Red 2: a ledger target the KB does not hold must not be invented.
+    function._call_sites[0x1010] = (0x9999, 0x1013)
+    absent = c.CFunctionCall("callee", None, [], tags={"ins_addr": 0x1010}, codegen=codegen)
+    assert not _bind_site_callee_from_ledger_8616(codegen, absent, 0x1010)
+    assert absent.callee_func is None
+
+    # Red 3: no current decompile function on the project stays unbound.
+    del project._inertia_current_decompile_function_8616
+    orphan = c.CFunctionCall("callee", None, [], tags={"ins_addr": 0x1000}, codegen=codegen)
+    assert not _bind_site_callee_from_ledger_8616(codegen, orphan, 0x1000)
+    assert orphan.callee_func is None
+
+
+def test_unbound_declared_call_identity_uses_ledger_at_gate():
+    """End-to-end gate behavior: the ledger decides the CALL_IDENTITY refusal.
+
+    The same lowered tree with ``callee_func=None`` refuses CALL_IDENTITY
+    without a ledger record, and passes the identity check once the CLI
+    ledger names the authority-proved target for the exact site.
+    """
+    codegen, bound = _fixture()
+    project = codegen.project
+    function = codegen._func
+    project._inertia_current_decompile_function_8616 = function
+    project.kb.functions.function(addr=0x1008, name="callee", create=True)
+    unbound = c.CFunctionCall("callee", None, [], tags={"ins_addr": 0x1000}, codegen=codegen)
+    returned = codegen.cfunc.statements.statements[-1]
+    returned.retval.lhs = unbound
+
+    # Red: no ledger record -> the unbound call refuses CALL_IDENTITY.
+    function._call_sites.clear()
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result is not None and result.failure is CallStackInputFailure8616.CALL_IDENTITY
+    assert not result.changed
+
+    # Green: the ledger record at the authority's site authenticates it.
+    function._call_sites[0x1000] = (0x1008, 0x1003)
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result is not None and result.failure is not CallStackInputFailure8616.CALL_IDENTITY
+
+
+def test_consumed_probe_callsite_is_counted_not_refused_at_gate():
+    """The identity gate counts a probe-consumed site instead of refusing.
+
+    After the fixed stack-probe owner removes the probe call under typed
+    facts and publishes the consumed-callsite record, the gate must verify
+    that site as consumed (closed census, ``probe_consumed_count``=1,
+    MATERIALIZED verdict) instead of refusing CALL_IDENTITY. The identical
+    call-free tree without the owner record still refuses.
+    """
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+
+    codegen, _ = _fixture()
+    project = codegen.project
+    function = codegen._func
+    project._inertia_current_decompile_function_8616 = function
+    project.kb.functions.function(addr=0x1008, name="callee", create=True)
+    first = lower_call_stack_inputs_8616(codegen)
+    assert first is not None and first.failure is None
+
+    # Simulate the probe owner consuming the only call: drop the statement
+    # carrying calls (the materialized wrapper), keep the entry capture.
+    root = codegen.cfunc.statements
+    call_free = [statement for statement in root.statements
+                 if not any(isinstance(node, c.CFunctionCall)
+                            for node in _iter_c_nodes_deep_8616(statement))]
+    assert len(call_free) == len(root.statements) - 1
+    root.statements = call_free
+
+    # Red first: without the owner record the call-free tree refuses.
+    codegen._inertia_probe_consumed_callsites_8616 = frozenset()
+    refused = lower_call_stack_inputs_8616(codegen)
+    assert refused is not None and refused.failure is CallStackInputFailure8616.CALL_IDENTITY
+
+    # Green: the owner's typed record verifies the site as consumed.
+    codegen._inertia_probe_consumed_callsites_8616 = frozenset({0x1000})
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result is not None and result.failure is None
+    assert result.stats.probe_consumed_count == 1
+    assert result.stats.materialized_count == 1
+    assert result.status is CallStackInputStatus8616.MATERIALIZED

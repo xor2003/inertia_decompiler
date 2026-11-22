@@ -3,7 +3,6 @@
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -17,17 +16,17 @@ pytestmark = pytest.mark.decompiler
 def _world(rows: int = 9, limit: int = 10000) -> tuple:
     """Use one three-byte native extent with arbitrary IR expansion count."""
     project = object()
-    ctx = cast(
-        owner._PathCensusContext8616,
-        SimpleNamespace(
-            project=project,
-            manifest=set(),
-            callsite_addr=200,
-            work_units=0,
-            accounted_work_units=0,
-            work_limit=limit,
-            deadline=time.monotonic() + 10,
-        ),
+    ctx = owner._PathCensusContext8616(
+        project=project, selector=0, image=None, boot=None, chain=None,
+        call_preservations=(), entry_call_preservations=(),
+        declared_services=(), environment_digest=None, environment=None,
+        arena=None, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=200, callsite_call_state=None, callsite_memory=None,
+        manifest=set(), machine_bytes={}, native_blocks={},
+        checked_stores=0, censused_callees=set(), raw_facts=set(),
+        normalized_facts=set(), classified_facts=set(),
+        materialized_facts=set(), failures=0, work_units=0,
+        work_limit=limit, deadline=time.monotonic() + 10,
     )
     call = IRInstr("CALL", None, (), addr=100, size=3)
     block = IRBlock(100, (call, *(IRInstr("MOV", None, (), addr=100, size=3) for _ in range(rows - 1))))

@@ -52,18 +52,44 @@ def _project(blob: bytes = _BLOB) -> object:
 def _ctx(
     chain: object, *, image: object | None = None, project: object | None = None
 ) -> owner._PathCensusContext8616:
-    return cast(
-        owner._PathCensusContext8616,
-        SimpleNamespace(
-            selector=_SELECTOR,
-            image=_image() if image is None else image,
-            project=_project() if project is None else project,
-            chain=chain,
-            work_units=0,
-            work_limit=20000,
-            deadline=time.monotonic() + 60,
-            accounted_work_units=0,
-        ),
+    """Build a real census context so compiled helpers accept it.
+
+    The installed extension enforces the ``ctx: _PathCensusContext8616``
+    parameter type at call time; a ``SimpleNamespace`` fake is rejected
+    before any assertion runs, so the fixture constructs the authentic
+    dataclass directly (``image``/``project``/``chain`` fields store
+    arbitrary objects).
+    """
+    return owner._PathCensusContext8616(
+        project=_project() if project is None else project,
+        selector=_SELECTOR,
+        image=_image() if image is None else image,
+        boot=None,
+        chain=chain,
+        call_preservations=(),
+        entry_call_preservations=(),
+        declared_services=(),
+        environment_digest=None,
+        environment=None,
+        arena=None,
+        service_consumptions=[],
+        stop_block_addr=None,
+        callsite_addr=None,
+        callsite_call_state=None,
+        callsite_memory=None,
+        manifest=set(),
+        machine_bytes={},
+        native_blocks={},
+        checked_stores=0,
+        censused_callees=set(),
+        raw_facts=set(),
+        normalized_facts=set(),
+        classified_facts=set(),
+        materialized_facts=set(),
+        failures=0,
+        work_units=0,
+        work_limit=20000,
+        deadline=time.monotonic() + 60,
     )
 
 
@@ -86,6 +112,9 @@ def _link(*spans: DeclaredEntryMemory8616) -> owner.DeclaredFunctionEntryLink861
 
 def _machine(count: int) -> dict[int, tuple[int, bytes]]:
     return {_BASE + i: (1, _BLOB[i: i + 1]) for i in range(count)}
+
+
+
 
 
 def test_envelope_disjoint_span_bills_one_determination() -> None:

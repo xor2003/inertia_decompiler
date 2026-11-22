@@ -341,6 +341,11 @@ def _validate_call_inputs_8616(
     if source is None:
         return _unknown_source_8616(codegen, root)
     calls = [instruction for block in iter(source.blocks) for instruction in iter(block.instrs) if instruction.op == "CALL"]
+    # Calls consumed by the fixed stack-probe owner (typed record) have no
+    # structured call by design — the same evidence the lowering gate uses.
+    consumed_probe = getattr(cast(object, codegen), "_inertia_probe_consumed_callsites_8616", None)
+    if isinstance(consumed_probe, frozenset) and consumed_probe:
+        calls = [instruction for instruction in iter(calls) if instruction.addr not in consumed_probe]
     function = cast(_ActualCodegenRoot8616, codegen).cfunc
     if calls and (function is None or function.statements is not root):
         return _CallStackInputObservation8616(root, len(calls), 0,

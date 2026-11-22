@@ -16,7 +16,6 @@ from enum import StrEnum
 from pathlib import Path
 
 from tools.compiler_toolchain.compiler_coverage_provenance import input_fingerprint
-from tools.compiler_toolchain.compiler_coverage_result import CoverageOutcome
 from tools.compiler_toolchain.compiler_coverage_runner import run_source_case
 from tools.compiler_toolchain.msc6_memory_model import MSCMemoryModel
 
@@ -113,8 +112,12 @@ def main() -> int:
                 expected_exit_code=0, runtime_headers=headers, memory_model=args.memory_model,
                 signature_catalog=args.signature_catalog,
             )
-            print(f"seed={args.seed}: {result.value}; artifacts={args.out_dir / 'roundtrip'}")
-            return 0 if result is CoverageOutcome.PASSED else 1
+            print(
+                f"seed={args.seed}: {result.outcome.value} scope={result.scope.value} "
+                f"proof={result.proof.value}; "
+                f"artifacts={args.out_dir / 'roundtrip'}"
+            )
+            return 0 if result.full_program_accepted else 1
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"seed={args.seed}: {outcome.value}; roundtrip=not_attempted; artifacts={args.out_dir}")

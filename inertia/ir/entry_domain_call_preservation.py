@@ -297,6 +297,42 @@ class _CalleeResolutionSurface8616(Protocol):
     _inertia_entry_domain_call_resolution_8616: object
 
 
+@cython.ccall
+def _resolution_hold_depth_8616(surface: _CalleeResolutionSurface8616) -> cython.longlong:
+    """Return the active synchronous-preparation hold depth, if any."""
+    try:
+        depth = surface._inertia_entry_domain_resolution_hold_8616
+    except AttributeError:
+        return 0
+    return depth if type(depth) is int and depth > 0 else 0
+
+
+@contextmanager
+def entry_domain_call_resolution_scope_8616(project: object) -> Iterator[None]:
+    """Hold the first root resolution session across one synchronous preparation.
+
+    Each root collection otherwise drops its session in a ``finally``, so the
+    preparation's next round re-proves every shared callee closure from a
+    fresh budget. Inside this scope the first root session stays installed
+    and later collections join it: the aggregate resolution budget and
+    deadline remain bounded, and every retained-closure hit still re-binds
+    through ``_retained_closure_bound_8616``'s full dependency revalidation —
+    no verdict is trusted from storage. The session is dropped at scope exit;
+    nothing survives the request.
+    """
+    surface = cast(_CalleeResolutionSurface8616, project)
+    prior_depth = _resolution_hold_depth_8616(surface)
+    surface._inertia_entry_domain_resolution_hold_8616 = prior_depth + 1
+    try:
+        yield
+    finally:
+        if prior_depth == 0:
+            surface._inertia_entry_domain_resolution_hold_8616 = 0
+            surface._inertia_entry_domain_call_resolution_8616 = None
+        else:
+            surface._inertia_entry_domain_resolution_hold_8616 = prior_depth
+
+
 @cython.dataclasses.dataclass()
 class _PremiseResolution8616:
     """Bounded resolution session shared across one premise request tree.
@@ -2913,7 +2949,7 @@ def _construct_chained_nested_scope_8616(
     if len(rows) != 1 or len(calls) != 1:
         return _RawCalleeRoute8616.REFUSED, None, None
     target = encoded[1]
-    callee_boundary = _scoped_callee_boundary_8616(project, target, entry)
+    callee_boundary = _scoped_callee_boundary_8616(project, target, entry, caller_scope=scope)
     if callee_boundary is None:
         return _RawCalleeRoute8616.REFUSED, None, None
     raw = real16_native_census_import_8616(project, callee_boundary)
@@ -4995,5 +5031,5 @@ def collect_entry_domain_call_preservations_8616(
             return records
     finally:
         resolution.in_flight = prior_in_flight
-        if root:
+        if root and not _resolution_hold_depth_8616(surface):
             surface._inertia_entry_domain_call_resolution_8616 = None

@@ -73,10 +73,10 @@ def test_coordinate_observation_checks_body_once_and_rechecks_after_mutation(mon
     original = callee_stack_pointer._return_transfers_8616
     calls = 0
 
-    def counted(coverage):
+    def counted(coverage, call_evidence=None):
         nonlocal calls
         calls += 1
-        return original(coverage)
+        return original(coverage, call_evidence)
 
     monkeypatch.setattr(callee_stack_pointer, "_return_transfers_8616", counted)
     observed = coordinates.observe()
@@ -230,6 +230,30 @@ def test_linked_far_return_adds_proven_segment_extra() -> None:
     assert coordinates.callee_purged_bytes == 0
     assert coordinates.additional_return_bytes == 2
     assert coordinates.net_sp_delta == 2
+
+
+@pytest.mark.parametrize(("materialize", "address", "proven"), [
+    ("b80300", "8d46f4", True),
+    ("bc0300", "8d46f4", False),
+    ("b80300", "8d66f4", False),
+    ("b80300", "8946f4", False),
+])
+def test_interleaved_native_argument_preparation(materialize: str, address: str, proven: bool) -> None:
+    """Register-only preparation may interleave exact pushes without changing the SS argument window."""
+    code = _image(f"b80800 50 {materialize} 50 {address} 50 e8 0100 c3", "c3")
+    project, _function, artifact, observed = _world(code, 0x100C)
+    summary = replace(observed, arg_count=3, arg_widths=(2, 2, 2),
+                      push_arg_instruction_addrs=(0x1003, 0x1007, 0x100B))
+
+    coordinates = _prove(project, artifact, summary)
+
+    if proven:
+        assert coordinates.argument_top is not None
+        assert coordinates.argument_top.extent_bytes == 6
+        assert coordinates.argument_top.push_instruction_addrs == (0x1003, 0x1007, 0x100B)
+    else:
+        assert coordinates.argument_top is None
+        assert CallStackCoordinateRefusal8616.ARGUMENT_REGION_AMBIGUOUS in coordinates.refusals
 
 
 def test_stale_push_evidence_refuses_argument_top() -> None:

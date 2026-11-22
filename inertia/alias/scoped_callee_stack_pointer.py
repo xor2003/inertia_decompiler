@@ -15,13 +15,15 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
-from typing import cast
+
+import cython
 
 from inertia.ir.core import IRBlock
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
@@ -41,9 +43,6 @@ from inertia.semantics.register_value_preservation import register_value_family_
 from .callee_stack_pointer import _word_delta_8616
 from .segment_stack_restore import _solve_stack_states
 from .stack_pointer_snapshots import _GENERAL_WORD_REGISTERS
-import dataclasses
-import operator
-import builtins
 
 _EXTERNAL_OPS_8616 = frozenset({"CALL", "INT", "INTERRUPT", "SYSCALL", "IRET"})
 _SEEDABLE_REGISTERS_8616 = frozenset(
@@ -249,17 +248,23 @@ def _scoped_projection_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
 ) -> tuple[ScopedFunctionCFGProjection8616 | None, ScopedCalleeStackPointerFailure8616 | None]:
-    """Authenticate the coverage under the scope and yield its projection."""
+    """Authenticate the coverage under the scope and yield its projection.
+
+    ``validated_projection_for`` authenticates the retained chain once and
+    returns the identical projection that authentication produced, so one
+    consumer operation performs a single replay instead of revalidating
+    the same ``(view, scope, mode)`` triple again here. The verdict,
+    projection-refusal, and surface-identity checks below keep their
+    original ordering and failure classes.
+    """
     projection: object
-    if not coverage.complete_for(scope):
+    coverage_failure: object
+    coverage_failure, projection = coverage.validated_projection_for(scope)
+    if coverage_failure is not None:
         return None, ScopedCalleeStackPointerFailure8616.COVERAGE_INCOMPLETE
     view = coverage.scoped_view
     if type(view) not in (ScopedNearReturnContinuationView8616, ScopedFunctionIRView8616):
         return None, ScopedCalleeStackPointerFailure8616.SCOPE_UNBOUND
-    typed_view = cast(
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616, view
-    )
-    projection = typed_view.cfg_projection_for(scope)
     if projection is None:
         return None, ScopedCalleeStackPointerFailure8616.PROJECTION_REFUSED
     if projection.source_artifact is not coverage.artifact:

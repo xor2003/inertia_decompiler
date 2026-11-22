@@ -8,12 +8,12 @@ without changing normal CLI execution.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import os
 import sys
 from pathlib import Path
+
+import cython
 
 from inertia.cli.cli_arg_parser import CliArguments, parse_cli_arguments
 from inertia.cli.cli_output import _timestamped_print
@@ -28,7 +28,6 @@ from inertia.cli.direct_request_identity import (
     DirectRequestCacheInputs8616,
     direct_request_cache_enabled_8616,
 )
-from inertia.cli.generated_c_artifacts import write_generated_function_c
 
 
 def _prepare_fast_path_args_8616(
@@ -90,6 +89,8 @@ def _emit_fast_cache_artifact_8616(
     print(f"[dbg] direct failure family: {artifact.failure_family_snapshot.label()}", file=sys.stderr)
     print("[tail-validation] whole-tail validation clean across 1 functions", file=sys.stderr)
     if args.output_c_dir is not None:
+        from inertia.cli.generated_c_artifacts import write_generated_function_c
+
         write_generated_function_c(
             args.output_c_dir,
             address=artifact.function_addr,

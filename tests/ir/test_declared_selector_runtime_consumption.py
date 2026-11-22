@@ -125,7 +125,7 @@ def test_late_weak_authentication_refuses_effect_transport(surface, monkeypatch)
     monkeypatch.setattr(EntryDomainCallPreservation8616, 'preserved_registers_for_selector', lambda *_: ())
     registers = {'cs': 0x100, 'sp': 0x200, 'ax': 7}
     memory = PathMemory8616(known={0x2000: 12})
-    assert owner._reconcile_call_exit_8616(record, None, record.callee, {}, registers, memory,
+    assert owner._reconcile_call_exit_8616(record, None, record.callee.return_block_addrs, {}, registers, memory,
         selector_scope=scope) is owner.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     assert registers == {'cs': 0x100, 'sp': 0x200, 'ax': 7}
     assert memory.known == {0x2000: 12}

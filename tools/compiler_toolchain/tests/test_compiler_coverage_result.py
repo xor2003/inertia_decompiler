@@ -20,6 +20,29 @@ def test_diagnostics_retain_behavior_failure_without_dumping_profile():
     assert "decompile_profile" not in details
 
 
+@pytest.mark.parametrize(("profile", "recovery"), [
+    (
+        {"acceptance_reason": "tail_validation_failed", "timed_out_functions": 1, "commands_tried": ["internal"]},
+        {"acceptance_reason": "tail_validation_failed", "timed_out_functions": 1},
+    ),
+    (
+        {"acceptance_reason": "timeout", "timeout": True},
+        {"acceptance_reason": "timeout", "timeout": True},
+    ),
+    (
+        {"acceptance_reason": "tail_validation_failed", "timed_out_functions": True, "timeout": "true"},
+        {"acceptance_reason": "tail_validation_failed"},
+    ),
+])
+def test_diagnostics_preserve_compact_recovery_evidence(profile: dict, recovery: dict) -> None:
+    """Keep function-level timeout evidence beside the aggregate acceptance reason."""
+    row = _row()
+    row["decompile_ok"] = False
+    row["decompile_profile"] = json.dumps(profile)
+    details = roundtrip_diagnostics([row])
+    assert details["decompile_recovery"] == recovery
+
+
 def test_legacy_aggregate_failure_does_not_hide_generated_c_compile_failure():
     row = _row()
     row["decompile_ok"] = False
@@ -217,3 +240,38 @@ def test_stale_wrong_missing_or_skipped_cases_cannot_pass():
     row = _row()
     row["decompile_skipped"] = True
     assert classify_roundtrip_report([row], "sample", 0) is CoverageOutcome.NOT_ATTEMPTED
+
+
+def test_conditional_premise_roundtrip_is_accepted():
+    """A declared-premise conditional function with verified premises counts.
+
+    The plan's conditional-application boundary accepts validation on
+    explicit typed entry premises; the CLI already verified premise and
+    payload integrity before emitting (exit 5, typed CONDITIONAL terminal
+    record). Such a function is clean evidence for the round-trip census,
+    while the behavioral comparison stages still gate the final verdict.
+    """
+    row = _row()
+    profile = json.loads(row["decompile_profile"])
+    function_profile = profile["fallback_rebuild"]["function_debug"][0][3]
+    function_profile.update({
+        "returncode": 5, "tail_validation_status": "conditional",
+        "conditional_premises": True,
+    })
+    row["decompile_profile"] = json.dumps(profile)
+    assert classify_roundtrip_report([row], "sample", 0) is CoverageOutcome.PASSED
+
+
+@pytest.mark.parametrize("overrides", [
+    {"returncode": 5, "tail_validation_status": "conditional"},  # no typed premises
+    {"returncode": 0, "tail_validation_status": "conditional", "conditional_premises": True},
+    {"returncode": 5, "tail_validation_status": "clean", "conditional_premises": True},
+    {"returncode": 4, "tail_validation_status": "conditional", "conditional_premises": True},
+])
+def test_conditional_without_verified_premises_is_not_clean(overrides):
+    """Exit status alone never authorizes the conditional acceptance lane."""
+    row = _row()
+    profile = json.loads(row["decompile_profile"])
+    profile["fallback_rebuild"]["function_debug"][0][3].update(overrides)
+    row["decompile_profile"] = json.dumps(profile)
+    assert classify_roundtrip_report([row], "sample", 0) is CoverageOutcome.VALIDATION_FAILED

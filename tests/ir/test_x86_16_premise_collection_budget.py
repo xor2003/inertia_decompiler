@@ -3,16 +3,46 @@
 Layer: tests.
 Responsibility: observe aggregate collection budgets and reliable scope cleanup.
 """
+import importlib.util
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
 import inertia.ir.direct_evidence_deadline as deadline_owner
-import inertia.ir.entry_domain_call_preservation as owner
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
 from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616
+
+
+def _load_source_module(name: str) -> object:
+    """Load the pure-Python twin of a compiled module for patch fidelity.
+
+    These tests monkeypatch same-module ``@cython.ccall`` internals. Compiled
+    modules dispatch those calls through direct C entries that never consult
+    the module namespace, so the doubles below must exercise the source
+    module, where attribute patching reaches every internal call site.
+    """
+    path = Path(__file__).resolve().parents[2].joinpath(*name.split(".")).with_suffix(".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+owner = _load_source_module("inertia.ir.entry_domain_call_preservation")
+
+
+def _decoded_boundary(project: object, addr: int, *call_addrs: int) -> SimpleNamespace:
+    """Boundary test double carrying real decoded rows keyed by call address."""
+    insns = tuple(SimpleNamespace(address=call_addr) for call_addr in call_addrs)
+    return SimpleNamespace(
+        project=project,
+        addr=addr,
+        blocks=(SimpleNamespace(capstone=SimpleNamespace(insns=insns)),),
+    )
 
 
 @dataclass(frozen=True)
@@ -41,7 +71,7 @@ def test_collection_shares_premise_budget(
     )),))
     boundary = cast(
         owner.ExactFunctionRangeBoundary8616,
-        SimpleNamespace(addr=artifact.function_addr, project=project),
+        _decoded_boundary(project, artifact.function_addr, 0x10000, 0x10003),
     )
     monkeypatch.setattr(owner, "decoded_callsite_index_for_boundary_8616", lambda *a, **k: SimpleNamespace(index=None))
     monkeypatch.setattr(owner, "_decoded_instruction_map_8616", lambda *a: {})
@@ -143,7 +173,7 @@ def test_nested_collections_inherit_one_absolute_deadline(
     project = SimpleNamespace()
     instruction = IRInstr("CALL", None, (), addr=0x10000)
     artifact = IRFunctionArtifact(0x10000, (IRBlock(0x10000, (instruction,)),))
-    boundary = SimpleNamespace(project=project, addr=artifact.function_addr)
+    boundary = _decoded_boundary(project, artifact.function_addr, 0x10000)
     deadline = deadline_owner.time.monotonic() + 60.0
     sessions: list[tuple[object, object]] = []
 
@@ -198,7 +228,7 @@ def _raw_budget_world(monkeypatch, phase, *, ambient):
     project = SimpleNamespace(_inertia_direct_evidence_deadline_8616=10.0 if ambient else None)
     resolution = None if ambient else owner._PremiseResolution8616(deadline=10.0)
     source = owner.Real16InvocationSource8616(object(), lambda *_: None, SimpleNamespace())
-    boundary = SimpleNamespace(project=project, addr=0x10000)
+    boundary = _decoded_boundary(project, 0x10000, 0x10003)
     calls = []
     result = _RawBudgetProof()
 

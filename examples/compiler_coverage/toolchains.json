@@ -305,11 +305,11 @@
   "runners": {
     "kvikdos": {
       "path": "/home/xor/kvikdos/kvikdos",
-      "sha256": "3d75ba5d623bc0192bf77447640b8da4b4f486dcd9462fb9784fccd953fe75a0"
+      "sha256": "a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942"
     },
     "dosbox": {
-      "path": "/usr/bin/dosbox",
-      "sha256": "9213fb131e11cb195bdff40c24513740ce497c5caf1cef1900ad1faad5c5026b",
+      "path": "/opt/dosbox-staging/dosbox",
+      "sha256": "1a84fc89f2e0dc65fb7eda5d5bf8d97180988949f4945262ad2e52e1d9d740d7",
       "host_environment": {
         "SDL_VIDEODRIVER": "dummy",
         "SDL_AUDIODRIVER": "dummy"
@@ -334,6 +334,6 @@
   },
   "probe_evidence": {
     "path": "examples/compiler_coverage/toolchain-probes.json",
-    "sha256": "c4fe68dffb8d2a15cef2add3a2142c7509dd43da9c68b374f7a6c6e434169056"
+    "sha256": "d93b65415369641b0a02c5d8bf6b38659330a808bf2bba614a18a945a142213e"
   }
 }

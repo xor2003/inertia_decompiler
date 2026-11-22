@@ -119,6 +119,7 @@ def _nb00(info: CodeViewNB00Info | None) -> dict[str, Any] | None:
 
 
 def _nb0204(info: CodeViewNB0204Info | None) -> dict[str, Any] | None:
+    """Preserve parsed NB02-family metadata, including logical segment mappings."""
     if info is None:
         return None
     return {
@@ -129,6 +130,10 @@ def _nb0204(info: CodeViewNB0204Info | None) -> dict[str, Any] | None:
         "type_record_names": list(info.type_record_names),
         "type_members": [_type_member(member) for member in info.type_members],
         "debug_identifiers": list(info.debug_identifiers),
+        "segments": [
+            {"index": segment.index, "frame": segment.frame, "offset": segment.offset, "size": segment.size}
+            for segment in info.segments
+        ],
         "code_labels": _hex_keyed(info.code_labels),
         "data_labels": _hex_keyed(info.data_labels),
         "procedures": [_symbol(symbol) for symbol in info.procedures],

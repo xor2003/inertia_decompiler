@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -135,7 +136,8 @@ def cmd_discover(args: argparse.Namespace) -> int:  # noqa: D103
     return 0
 
 
-def cmd_gen_vectors(args: argparse.Namespace) -> int:  # noqa: D103
+def cmd_gen_vectors(args: argparse.Namespace) -> int:
+    """Run the selected vector-generation strategy and write the document."""
     catalog = load_json(Path(args.functions))
     document = generate_vectors(
         functions_catalog=catalog,
@@ -146,6 +148,7 @@ def cmd_gen_vectors(args: argparse.Namespace) -> int:  # noqa: D103
         max_blocks=args.max_blocks,
         max_loop_unroll=args.max_loop_unroll,
         solver_timeout_ms=args.solver_timeout_ms,
+        seed=args.seed,
     )
     write_json(Path(args.out), document)
     return 0
@@ -219,6 +222,42 @@ def cmd_ssa(args: argparse.Namespace) -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class CompareRuntimeInputs:
+    """Catalogs, shared mapping, and evidence destination for runtime fallback."""
+
+    original: dict[str, Any]
+    candidate: dict[str, Any]
+    mapping: dict[str, Any]
+    out: Path
+
+
+def _read_compare_runtime_inputs(
+    args: argparse.Namespace,
+    provenance: dict[str, Any],
+    mapping: dict[str, Any] | None,
+) -> CompareRuntimeInputs | None:
+    """Check the optional runtime inputs before starting the comparator."""
+    if not args.runtime_functions:
+        if args.runtime_candidate_functions or args.runtime_out:
+            raise DosUnitError("runtime options require --runtime-functions")
+        return None
+    if not args.runtime_candidate_functions:
+        raise DosUnitError("--runtime-functions requires --runtime-candidate-functions")
+    if not all(item["complete"] for item in provenance.values()):
+        raise DosUnitError("runtime fallback requires current executable provenance on both SSA artifacts")
+    if args.runtime_vectors_per_generator < 1:
+        raise DosUnitError("--runtime-vectors-per-generator must be positive")
+    out = Path(args.runtime_out) if args.runtime_out else Path(args.out).with_suffix(".runtime.json")
+    if out.resolve() == Path(args.out).resolve():
+        raise DosUnitError("--runtime-out must differ from --out")
+    original = load_json(Path(args.runtime_functions))
+    candidate = load_json(Path(args.runtime_candidate_functions))
+    if mapping is None:
+        mapping = make_mapping_document(oracle_catalog=original, candidate_catalog=candidate)
+    return CompareRuntimeInputs(original=original, candidate=candidate, mapping=mapping, out=out)
+
+
 def cmd_compare_ssa(args: argparse.Namespace) -> int:
     """Compare SSA evidence while retaining checked binary artifact provenance."""
     _start_rss_watchdog(args.max_rss_mb, "compare-ssa")
@@ -241,12 +280,13 @@ def cmd_compare_ssa(args: argparse.Namespace) -> int:
         else (load_json(Path(args.candidate_index_ssa)) if args.candidate_index_ssa else None)
     )
     mapping = load_json(Path(args.mapping)) if args.mapping else None
+    runtime_inputs = _read_compare_runtime_inputs(args, provenance, mapping)
     document = compare_ssa_documents(
         oracle=oracle,
         candidate=candidate,
         oracle_index_document=oracle_index,
         candidate_index_document=candidate_index,
-        mapping_document=mapping,
+        mapping_document=runtime_inputs.mapping if runtime_inputs else mapping,
         include_unmapped=not bool(args.skip_unmapped),
         timeout_ms=args.solver_timeout_ms,
         max_solver_assignments=args.max_solver_assignments,
@@ -265,6 +305,23 @@ def cmd_compare_ssa(args: argparse.Namespace) -> int:
     document["artifact_provenance"] = provenance
     write_json(Path(args.out), document)
     summary = document.get("summary", {})
+    if runtime_inputs is not None:
+        from tools.dosunit.runtime.fallback import verify_inconclusive_functions
+
+        runtime = verify_inconclusive_functions(
+            comparison=document,
+            functions_catalog=runtime_inputs.original,
+            candidate_catalog=runtime_inputs.candidate,
+            mapping=runtime_inputs.mapping,
+            oracle_path=Path(oracle["exe"]),
+            candidate_path=Path(candidate["exe"]),
+            kvikdos_path=_path_or_none(args.kvikdos),
+            vectors_per_generator=args.runtime_vectors_per_generator,
+            solver_timeout_ms=args.solver_timeout_ms,
+            seed=args.runtime_seed,
+        )
+        write_json(runtime_inputs.out, runtime)
+        return 0 if runtime["summary"]["passed"] and summary.get("failed") == 0 else 1
     return 0 if summary.get("failed") == 0 and summary.get("refused") == 0 else 1
 
 
@@ -1055,12 +1112,16 @@ def build_parser(*, prog: str = "dosunit") -> argparse.ArgumentParser:
     gen = subparsers.add_parser("gen-vectors", help="Generate input vectors")
     gen.add_argument("--exe")
     gen.add_argument("--functions", required=True)
-    gen.add_argument("--strategy", default="entry", choices=["entry", "edge", "hot", "manual_seed"])
+    gen.add_argument(
+        "--strategy", default="entry",
+        choices=["entry", "edge", "fuzz", "reachable-edge", "signedness", "auto", "hot", "manual_seed"],
+    )
     gen.add_argument("--max-vectors-per-function", type=int, default=1)
     gen.add_argument("--max-branches", type=int)
     gen.add_argument("--max-blocks", type=int)
     gen.add_argument("--max-loop-unroll", type=int, default=0)
     gen.add_argument("--solver-timeout-ms", type=int, default=1000)
+    gen.add_argument("--seed", type=int, default=1, help="Fuzz strategy seed; same seed + catalog = same vectors")
     gen.add_argument("--out", required=True)
     gen.set_defaults(func=cmd_gen_vectors)
 
@@ -1153,6 +1214,12 @@ def build_parser(*, prog: str = "dosunit") -> argparse.ArgumentParser:
     compare_ssa = subparsers.add_parser("compare-ssa", help="Compare compact SSA artifacts with Z3")
     compare_ssa.add_argument("--oracle-ssa", required=True)
     compare_ssa.add_argument("--candidate-ssa", required=True)
+    compare_ssa.add_argument("--runtime-functions", help="Original function catalog for automatic Kvikdos fallback")
+    compare_ssa.add_argument("--runtime-candidate-functions", help="Candidate function catalog for runtime mapping")
+    compare_ssa.add_argument("--runtime-out", help="Runtime evidence output; defaults to OUT.runtime.json")
+    compare_ssa.add_argument("--runtime-vectors-per-generator", type=int, default=8)
+    compare_ssa.add_argument("--runtime-seed", type=int, default=1)
+    compare_ssa.add_argument("--kvikdos", help="Kvikdos executable for runtime fallback")
     compare_ssa.add_argument(
         "--oracle-index-ssa",
         help="Optional full oracle SSA document used only for call-target/function lookup during batched comparison",

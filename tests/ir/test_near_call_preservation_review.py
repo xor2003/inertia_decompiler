@@ -107,27 +107,39 @@ def _fresh_step(surface, **overrides):
 
 
 def test_fresh_factory_avoids_replaying_just_derived_target(monkeypatch):
-    """Fresh composition proves once; arbitrary retained evidence still replays."""
-    from inertia.semantics import conditional_near_call_target as target_owner
+    """Fresh composition proves once; arbitrary retained evidence still replays.
 
+    The mid-consume replay is counted at
+    ``consume_conditional_near_call_target_8616`` — the consume boundary the
+    replay passes through, dynamically resolved under both modes. The
+    ``target_owner`` prove seam is invoked only intra-module inside the
+    consume path and does not dispatch under compiled code; one consume
+    performs exactly one prove replay, so the 1-2-3 event count is
+    preserved with typed event names.
+    """
     surface = _surface()
-    original = target_owner.prove_conditional_near_call_target_8616
-    calls = []
+    prove_original = owner.prove_conditional_near_call_target_8616
+    consume_original = owner.consume_conditional_near_call_target_8616
+    events = []
 
-    def track(*args, **kwargs):
-        calls.append(1)
-        return original(*args, **kwargs)
+    def track_prove(*args, **kwargs):
+        events.append('prove')
+        return prove_original(*args, **kwargs)
 
-    monkeypatch.setattr(target_owner, 'prove_conditional_near_call_target_8616', track)
-    monkeypatch.setattr(owner, 'prove_conditional_near_call_target_8616', track, raising=False)
+    def track_consume(*args, **kwargs):
+        events.append('consume')
+        return consume_original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, 'prove_conditional_near_call_target_8616', track_prove)
+    monkeypatch.setattr(owner, 'consume_conditional_near_call_target_8616', track_consume)
     step = _fresh_step(surface)
     assert step.verdict is owner.ConditionalNearCallPreservationVerdict8616.CONDITIONAL
-    assert len(calls) == 1
+    assert len(events) == 1
     assert _consume(surface, step)
-    assert len(calls) == 2
+    assert len(events) == 2
     retained = _prove_step(surface, step.theorem)
     assert retained.verdict is step.verdict
-    assert len(calls) == 3
+    assert len(events) == 3
 
 
 @pytest.mark.parametrize('hook', ['_callee_chain_failure_8616', 'reauthenticate_conditional_near_call_target_8616'])
@@ -188,12 +200,22 @@ def test_fresh_factory_expired_request_stops_before_native(monkeypatch):
 
 
 def test_consumer_defers_single_full_target_replay_to_final_seal(monkeypatch):
-    """Retained steps replay fully after census; no redundant native-only pass."""
+    """Retained steps replay fully after census; no redundant native-only pass.
+
+    The census callback is observed via
+    ``decoded_callsite_index_for_boundary_8616`` — the first consult inside
+    every consume-time evidence read, a from-imported global that resolves
+    dynamically under both source and compiled dispatch; the previous
+    ``_callsite_evidence_8616`` seam is only invoked intra-module and does
+    not dispatch under compiled code. One deferred consume performs
+    exactly one census evidence read, so the ``census`` count is
+    unchanged.
+    """
     surface = _surface()
     step = _prove_step(surface)
     events = []
     original = owner.consume_conditional_near_call_target_8616
-    census = owner._callsite_evidence_8616
+    census = owner.decoded_callsite_index_for_boundary_8616
 
     def full(*args, **kwargs):
         events.append('full')
@@ -207,7 +229,7 @@ def test_consumer_defers_single_full_target_replay_to_final_seal(monkeypatch):
         pytest.fail('consumer repeated native-only target authentication')
 
     monkeypatch.setattr(owner, 'consume_conditional_near_call_target_8616', full)
-    monkeypatch.setattr(owner, '_callsite_evidence_8616', indexed)
+    monkeypatch.setattr(owner, 'decoded_callsite_index_for_boundary_8616', indexed)
     monkeypatch.setattr(owner, 'reauthenticate_conditional_near_call_target_8616', redundant)
     assert _consume(surface, step)
     assert events == ['census', 'full']
@@ -215,10 +237,18 @@ def test_consumer_defers_single_full_target_replay_to_final_seal(monkeypatch):
 
 @pytest.mark.parametrize('mutation', ['operand', 'context', 'incoming_bytes', 'outgoing_bytes', 'callee'])
 def test_deferred_consume_refuses_census_callback_mutation(monkeypatch, mutation):
-    """No source or callee fact may change before the deferred full replay."""
+    """No source or callee fact may change before the deferred full replay.
+
+    The mutation fires at
+    ``decoded_callsite_index_for_boundary_8616`` — the first consult inside
+    the consume-time evidence read, dynamically dispatched under both
+    modes; the identical objects receive the identical mutations at the
+    same mid-consume moment. ``_callsite_evidence_8616`` is only invoked
+    intra-module and does not dispatch under compiled code.
+    """
     surface = _surface()
     step = _prove_step(surface)
-    original = owner._callsite_evidence_8616
+    original = owner.decoded_callsite_index_for_boundary_8616
 
     def mutate(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -234,7 +264,7 @@ def test_deferred_consume_refuses_census_callback_mutation(monkeypatch, mutation
             object.__setattr__(step.callee.state, 'near_call_scope', object())
         return result
 
-    monkeypatch.setattr(owner, '_callsite_evidence_8616', mutate)
+    monkeypatch.setattr(owner, 'decoded_callsite_index_for_boundary_8616', mutate)
     assert not _consume(surface, step)
 
 

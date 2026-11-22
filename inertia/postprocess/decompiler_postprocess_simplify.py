@@ -809,6 +809,17 @@ class _SimplifyExpressionRun8616:
 
     codegen: object
 
+    def __init__(self, codegen: object) -> None:
+        """Bind the codegen surface explicitly for compiled and pure modes.
+
+        Without an explicit constructor the compiled form of this class
+        generates a mismatched default ``__init__`` (keyword-arg TypeError
+        and a thread-local AttributeError at the same call site), which the
+        pass runner then records as a failed step.
+        """
+        self.codegen = codegen
+        self.changed_local = False
+
     @cython.ccall
     def run(self) -> cython.bint:
         """Run expression simplification over the cfunc roots; return changed."""

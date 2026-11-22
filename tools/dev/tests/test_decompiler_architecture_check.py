@@ -793,6 +793,30 @@ def test_architecture_check_rejects_cli_acceptance_source_evidence_helper_defini
     assert any(item.rule == "cli-source-evidence-acceptance-gate" for item in violations)
 
 
+@pytest.mark.parametrize(
+    ("statement", "forbidden"),
+    [
+        ("from inertia import alias", True),
+        ("from inertia import semantics as harmless_name", True),
+        ("from inertia.frontend.x86_16 import lift_86_16", True),
+        ("from . import alias", True),
+        ("from collections import deque", False),
+        ("from . import decompiler_postprocess_utils", False),
+    ],
+)
+def test_postprocess_boundary_checks_imports_from_parent_namespaces(tmp_path, statement, forbidden):
+    root, cli_path = _write_minimal_tree(tmp_path)
+    (root / "decompiler_postprocess_new.py").write_text(
+        '"""Cleanup-only helper. Do not add new recovery logic here."""\n'
+        + statement + "\n",
+        encoding="utf-8",
+    )
+
+    violations = arch_check.check_decompiler_architecture(root, cli_path, tmp_path)
+
+    assert any(item.rule == "postprocess-protected-import" for item in violations) is forbidden
+
+
 def test_architecture_check_rejects_new_postprocess_protected_import(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     (root / "decompiler_postprocess_new.py").write_text(
@@ -4687,6 +4711,72 @@ def test_architecture_check_requires_promoted_typed_future_annotations(tmp_path)
     assert any(item.rule == "promoted-typed-future-annotations" for item in violations)
 
 
+@pytest.mark.parametrize(
+    ("source", "declaration"),
+    [
+        ("import typing\nT = typing.TypeVar('T')\n", True),
+        ("import typing as t\nT = t.TypeVar('T')\n", True),
+        ("from typing import TypeVar as TV\nT = TV('T')\n", True),
+        ("import typing\nAlias = typing.TypeAliasType('Alias', int)\n", True),
+        ("from typing import TypeAliasType\nAlias = TypeAliasType('Alias', int)\n", True),
+        ("import typing\ndef local(typing):\n    return typing\nT = typing.TypeVar('T')\n", True),
+        ("CONFIG = object()\n", False),
+        ("import fake as typing\nT = typing.TypeVar('T')\n", False),
+        ("def TypeVar(name):\n    return object()\nT = TypeVar('T')\n", False),
+        ("import typing\ntyping: object = object()\nT = typing.TypeVar('T')\n", False),
+        ("from typing import TypeVar\nTypeVar: object = lambda name: object()\nT = TypeVar('T')\n", False),
+        ("import typing\ntyping.TypeVar = lambda name: object()\nT = typing.TypeVar('T')\n", False),
+        ("import typing\nif flag:\n    typing = object()\nT = typing.TypeVar('T')\n", False),
+        ("import typing\nfrom custom import *\nT = typing.TypeVar('T')\n", False),
+        ("import typing\nT = typing.TypeVar('Other')\n", False),
+        ("import typing\nT = Other = typing.TypeVar('T')\n", False),
+        ("import typing\nT = wrapper(typing.TypeVar('T'))\n", False),
+        ("import typing\nimport fake as typing\nT = typing.TypeVar('T')\n", False),
+        ("import typing\nT = typing.TypeVar('T')\nT = 3\n", False),
+    ],
+)
+def test_public_assignment_rule_distinguishes_typing_declarations(tmp_path, monkeypatch, source, declaration):
+    (tmp_path / "Makefile").write_text("", encoding="utf-8")
+    (tmp_path / "typed.py").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", frozenset({"typed.py"}))
+
+    violations = arch_check._check_promoted_typed_public_assign_annotations(tmp_path)
+
+    assert (not violations) is declaration
+
+
+def test_owned_contract_scan_uses_sources_when_runtime_modules_are_extensions(tmp_path, monkeypatch):
+    import inertia
+    from inertia.cli import borland_mangling
+
+    canonical = tmp_path / "inertia"
+    frontend = canonical / "frontend" / "x86_16"
+    frontend.mkdir(parents=True)
+    cli_root = canonical / "cli"
+    cli_root.mkdir()
+    (canonical / "record.py").write_text(
+        "from dataclasses import dataclass\n@dataclass\nclass SourceRecord:\n    value: int\n",
+        encoding="utf-8",
+    )
+    (cli_root / "borland_mangling.py").write_text(
+        "from dataclasses import dataclass\n@dataclass\nclass NameRecord:\n    name: str\n",
+        encoding="utf-8",
+    )
+    native_root = tmp_path / "native" / "inertia"
+    native_root.mkdir(parents=True)
+    extension = native_root / "borland_mangling.so"
+    extension.write_bytes(b"\x7fELF\xff")
+    monkeypatch.setattr(inertia, "__file__", str(native_root / "__init__.so"))
+    monkeypatch.setattr(borland_mangling, "__file__", str(extension))
+    monkeypatch.setattr(arch_check, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(arch_check, "X86_16_ROOT", frontend)
+
+    fields = arch_check._collect_owned_dataclass_fields(frontend)
+
+    assert fields["SourceRecord"] == frozenset({"value"})
+    assert fields["NameRecord"] == frozenset({"name"})
+
+
 def test_architecture_check_requires_promoted_typed_public_assignment_annotations(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
@@ -7270,110 +7360,111 @@ def test_runtime_architecture_guard_formats_clear_startup_error():
     assert "postprocess-protected-import" in message
 
 
-def test_runtime_architecture_guard_raises_before_startup(monkeypatch):
-    violation = arch_check.ArchitectureViolation(
-        path="inertia/cli/cli_decompilation.py",
-        rule="cli-x86-16-import",
-        detail="bad import",
+def _configure_runtime_guard_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give the real runtime guard isolated source inputs and an empty cache."""
+    import inertia
+    from inertia import postprocess
+
+    root = tmp_path / "X86_16"
+    root.mkdir()
+    # Canonical package discovery also follows these public module locations.
+    # Keep it in the fixture so another checkout edit cannot change this oracle.
+    package_root = tmp_path / "inertia"
+    (package_root / "postprocess").mkdir(parents=True)
+    monkeypatch.setattr(inertia, "__file__", str(package_root / "__init__.py"))
+    monkeypatch.setattr(postprocess, "__file__", str(package_root / "postprocess" / "__init__.py"))
+    cli_path = tmp_path / "cli_decompilation.py"
+    cli_path.write_text(
+        '"""CLI must not become the owner of decompiler semantics."""\n',
+        encoding="utf-8",
     )
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_runtime_import_violations",
-        lambda _root, _cli: (violation,),
-    )
+    monkeypatch.setattr(arch_check, "X86_16_ROOT", root)
+    monkeypatch.setattr(arch_check, "CLI_DECOMPILATION", cli_path)
+    monkeypatch.setattr(arch_check, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(architecture_runtime_guard, "_ARCHITECTURE_GUARD_CACHE_PATH", tmp_path / "guard.json")
+    monkeypatch.setattr(architecture_runtime_guard, "_ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID", None)
+    for name in (
+        "INERTIA_ARCH_GUARD_X86_16_ROOT",
+        "INERTIA_ARCH_GUARD_CLI",
+        "INERTIA_ARCH_GUARD_REPO_ROOT",
+        architecture_runtime_guard.ARCHITECTURE_GUARD_VERIFIED_PARENT_PID_ENV,
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return cli_path
+
+
+def test_runtime_architecture_guard_raises_before_startup(tmp_path, monkeypatch):
+    cli_path = _configure_runtime_guard_tree(tmp_path, monkeypatch)
+    with cli_path.open("a", encoding="utf-8") as stream:
+        stream.write("import inertia.semantics.forbidden_in_test\n")
 
     with pytest.raises(architecture_runtime_guard.DecompilerArchitectureGuardError, match="cli-x86-16-import"):
         architecture_runtime_guard.assert_decompiler_architecture_clean()
 
 
-def test_runtime_architecture_guard_accepts_current_parent_attestation(monkeypatch):
+def test_runtime_architecture_guard_accepts_current_parent_attestation(tmp_path, monkeypatch):
+    _configure_runtime_guard_tree(tmp_path, monkeypatch)
     monkeypatch.setenv(
         architecture_runtime_guard.ARCHITECTURE_GUARD_VERIFIED_PARENT_PID_ENV,
         str(os.getppid()),
     )
 
-    def fail_if_scanned():
+    def fail_if_scanned(*_args):
         raise AssertionError("verified serial child must not repeat the static scan")
 
     monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_runtime_import_violations",
-        lambda _root, _cli: fail_if_scanned(),
-    )
-
-    architecture_runtime_guard.assert_decompiler_architecture_clean()
-
-
-def test_runtime_architecture_guard_reuses_current_process_attestation(monkeypatch):
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID",
-        None,
-    )
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_architecture_guard_source_fingerprint",
-        lambda _root, _cli: "current-source",
-    )
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_architecture_guard_cache_is_clean",
-        lambda _fingerprint: True,
+        architecture_runtime_guard.architecture_import_attestation,
+        "evaluate_runtime_import_snapshot",
+        fail_if_scanned,
     )
     architecture_runtime_guard.assert_decompiler_architecture_clean()
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_architecture_guard_source_fingerprint",
-        lambda _root, _cli: pytest.fail("same process must reuse its attestation"),
-    )
 
+
+def test_runtime_architecture_guard_reuses_current_process_attestation(tmp_path, monkeypatch):
+    _configure_runtime_guard_tree(tmp_path, monkeypatch)
+    attestation = architecture_runtime_guard.architecture_import_attestation
+    evaluate = attestation.evaluate_runtime_import_snapshot
+    evaluated = []
+
+    def record_evaluation(*args):
+        evaluated.append(args)
+        return evaluate(*args)
+
+    monkeypatch.setattr(attestation, "evaluate_runtime_import_snapshot", record_evaluation)
     architecture_runtime_guard.assert_decompiler_architecture_clean()
+    assert len(evaluated) == 1
+
+    def fail_if_fingerprinted(*_args):
+        raise AssertionError("same process must reuse its attestation")
+
+    monkeypatch.setattr(arch_check, "_owned_contract_source_paths", fail_if_fingerprinted)
+    architecture_runtime_guard.assert_decompiler_architecture_clean()
+    assert len(evaluated) == 1
 
 
-def test_runtime_architecture_guard_does_not_reuse_forked_process_attestation(monkeypatch):
+def test_runtime_architecture_guard_does_not_reuse_forked_process_attestation(tmp_path, monkeypatch):
+    cli_path = _configure_runtime_guard_tree(tmp_path, monkeypatch)
+    architecture_runtime_guard.assert_decompiler_architecture_clean()
     monkeypatch.setattr(
         architecture_runtime_guard,
         "_ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID",
         os.getpid() - 1,
     )
-    fingerprinted = False
+    with cli_path.open("a", encoding="utf-8") as stream:
+        stream.write("import inertia.semantics.forbidden_in_test\n")
 
-    def fingerprint(_root, _cli):
-        nonlocal fingerprinted
-        fingerprinted = True
-        return "current-source"
-
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_architecture_guard_source_fingerprint",
-        fingerprint,
-    )
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_architecture_guard_cache_is_clean",
-        lambda _fingerprint: True,
-    )
-
-    architecture_runtime_guard.assert_decompiler_architecture_clean()
-
-    assert fingerprinted is True
+    with pytest.raises(architecture_runtime_guard.DecompilerArchitectureGuardError, match="cli-x86-16-import"):
+        architecture_runtime_guard.assert_decompiler_architecture_clean()
 
 
-def test_runtime_architecture_guard_rejects_stale_parent_attestation(monkeypatch):
-    violation = arch_check.ArchitectureViolation(
-        path="inertia/cli/cli_decompilation.py",
-        rule="cli-x86-16-import",
-        detail="bad import",
-    )
+def test_runtime_architecture_guard_rejects_stale_parent_attestation(tmp_path, monkeypatch):
+    cli_path = _configure_runtime_guard_tree(tmp_path, monkeypatch)
     monkeypatch.setenv(
         architecture_runtime_guard.ARCHITECTURE_GUARD_VERIFIED_PARENT_PID_ENV,
         str(os.getppid() + 1),
     )
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "_runtime_import_violations",
-        lambda _root, _cli: (violation,),
-    )
+    with cli_path.open("a", encoding="utf-8") as stream:
+        stream.write("import inertia.semantics.forbidden_in_test\n")
 
     with pytest.raises(architecture_runtime_guard.DecompilerArchitectureGuardError, match="cli-x86-16-import"):
         architecture_runtime_guard.assert_decompiler_architecture_clean()

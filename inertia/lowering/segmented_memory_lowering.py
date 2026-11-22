@@ -587,8 +587,19 @@ def _near_pointer_matching_facts_8616(
     codegen: _AngrCodegenBoundary8616,
     stack_offset: cython.longlong,
     segment_identity_proven: cython.bint,
+    *,
+    require_entry_ds_identity: cython.bint = True,
 ) -> object:
-    """Return dereference facts matching offset+width, gated by DS proof."""
+    """Return dereference facts matching offset+width, gated by DS proof.
+
+    ``require_entry_ds_identity=False`` serves the type-commitment-only
+    path: the binary fact (BP argument loaded into a carrier and
+    dereferenced as a DS offset) alone proves the parameter IS a near
+    pointer. Entry-DS identity is a separate claim about WHERE the access
+    lands and stays mandatory for every access rewrite — enforced
+    independently in ``_near_pointer_arg_access_8616`` before any
+    ``pointer[index]`` form is emitted.
+    """
     try:
         facts = codegen._inertia_near_pointer_argument_facts_8616
     except AttributeError:
@@ -600,7 +611,7 @@ def _near_pointer_matching_facts_8616(
     )
     if not matching_facts:
         return None
-    if not segment_identity_proven and not may_lower_codegen_access_to_entry_ds_object_8616(
+    if require_entry_ds_identity and not segment_identity_proven and not may_lower_codegen_access_to_entry_ds_object_8616(
         codegen,
         matched,
         instruction_addrs=frozenset(fact.dereference_ins_addr for fact in iter(matching_facts)),
@@ -801,8 +812,18 @@ def _materialize_binary_proven_near_pointer_argument_8616(
     *,
     segment_identity_proven: cython.bint = False,
     proven_stack_offset: int | None = None,
+    commit_only: cython.bint = False,
 ) -> structured_c.CVariable | None:
-    """Promote only the BP argument proven by binary register-indirect use."""
+    """Promote only the BP argument proven by binary register-indirect use.
+
+    ``commit_only=True`` commits the near-pointer type on the argument and
+    prototype from the binary fact alone, without demanding entry-DS
+    identity: an unproved CALL boundary may leave the DS state unknown even
+    though the machine provably dereferenced this argument as a DS offset.
+    Access rewrites keep their own mandatory entry-DS gate
+    (``_near_pointer_arg_access_8616``), so a committed type never
+    authorizes an implicit-DS object access on its own.
+    """
     matching_facts: object
     materialized: object
     pointer_type: object
@@ -817,7 +838,8 @@ def _materialize_binary_proven_near_pointer_argument_8616(
         return None
     cvar, stack_offset = resolved
     matching_facts = _near_pointer_matching_facts_8616(
-        matched, codegen, stack_offset, segment_identity_proven
+        matched, codegen, stack_offset, segment_identity_proven,
+        require_entry_ds_identity=not commit_only,
     )
     if matching_facts is None:
         return None
@@ -855,7 +877,14 @@ def _materialize_binary_proven_near_pointer_argument_8616(
 def _rematerialize_binary_proven_near_pointer_types_8616(
     codegen: _AngrCodegenBoundary8616,
 ) -> cython.bint:
-    """Restore pointer parameter types after prior lowering consumed helper AST."""
+    """Restore pointer parameter types after prior lowering consumed helper AST.
+
+    This pass commits types only: the binary near-pointer fact proves the
+    parameter's class even when an unproved CALL boundary leaves the DS
+    state unknown at the dereference. Every access rewrite keeps its own
+    mandatory entry-DS identity gate, so this commitment never rewrites an
+    access onto the implicit C object by itself.
+    """
     access_width: object
     cfunc: object
     argument: object
@@ -890,7 +919,9 @@ def _rematerialize_binary_proven_near_pointer_types_8616(
             access="read",
         )
         changed = (
-            _materialize_binary_proven_near_pointer_argument_8616(matched, codegen)
+            _materialize_binary_proven_near_pointer_argument_8616(
+                matched, codegen, commit_only=True
+            )
             is not None
         ) or changed
     return changed

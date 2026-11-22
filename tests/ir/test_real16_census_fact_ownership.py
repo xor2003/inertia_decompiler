@@ -15,6 +15,24 @@ def completed_sets():
     return sets
 
 
+def test_pinned_producers_have_stable_identity_on_every_query():
+    """Producer pinning is backend-stable even for ccall member descriptors."""
+    first = owner._fact_producers_8616()
+    second = owner._fact_producers_8616()
+    assert all(a is b for a, b in zip(first, second, strict=True))
+    assert all(
+        a is b for a, b in zip(first, owner._CANONICAL_FACT_PRODUCERS_8616, strict=True)
+    )
+
+
+def test_empty_owned_stage_sets_earn_a_closed_receipt():
+    """Four empty owned sets are trivially complete and stay distinguishable."""
+    sets = owner.new_census_fact_sets_8616()
+    receipt = owner.census_fact_ownership_8616(sets)
+    assert receipt is not None
+    assert owner.census_fact_ownership_current_8616(receipt, sets)
+
+
 def test_closed_receipt_keeps_four_distinct_equal_sets():
     sets = completed_sets()
     receipt = owner.census_fact_ownership_8616(sets)
@@ -107,11 +125,54 @@ def test_reinitialization_fails_loudly_and_revokes_old_receipt():
     assert not owner.census_fact_ownership_current_8616(receipt, sets)
 
 
+def _load_fact_ownership_source_lane():
+    """Load ``real16_census_fact_ownership`` as interpreted source for tamper observation.
+
+    The compiled ``_FactOwner8616`` class is immutable, so replacing its
+    ``advance`` producer on the installed extension raises ``TypeError``
+    instead of exercising the decline seam. An isolated private-name
+    interpreted lane keeps the canonical module untouched while allowing
+    the producer-replacement path to be observed honestly.
+    """
+    import importlib.machinery
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    import inertia.ir
+    path = Path(inertia.ir.__file__).resolve().parent / "real16_census_fact_ownership.py"
+    name = "inertia.ir._fact_ownership_source_lane_8616"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
 def test_replaced_transition_producer_declines(monkeypatch):
+    """A rewritten transition producer revokes every earlier receipt."""
     sets = completed_sets()
     receipt = owner.census_fact_ownership_8616(sets)
-    monkeypatch.setattr(owner._FactOwner8616, "advance", lambda *args: None)
-    assert not owner.census_fact_ownership_current_8616(receipt, sets)
+    assert receipt is not None
+    lane = _load_fact_ownership_source_lane()
+    lane_sets = lane.new_census_fact_sets_8616()
+    for row in ((1, 2), (3, 4)):
+        for stage in lane_sets:
+            stage.add(row)
+    lane_receipt = lane.census_fact_ownership_8616(lane_sets)
+    assert lane_receipt is not None
+    monkeypatch.setattr(lane._FactOwner8616, "advance", lambda *args: None)
+    assert not lane.census_fact_ownership_current_8616(lane_receipt, lane_sets)
+    try:
+        monkeypatch.setattr(owner._FactOwner8616, "advance", lambda *args: None)
+    except TypeError:
+        pass  # immutable compiled slots refuse replacement at write time
+    else:
+        assert not owner.census_fact_ownership_current_8616(receipt, sets)
 
 
 @pytest.mark.parametrize("method", ["__ior__", "__iand__", "__isub__", "__ixor__"])

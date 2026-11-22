@@ -125,6 +125,32 @@ def test_declared_local_prefix_bypasses_unproved_startup_without_publication():
     assert premise.to_dict()['declared_function_entry'] == link.admission.to_dict()
 
 
+def test_domain_scope_replay_verdict_is_deterministic():
+    """A proven declared scope replays completeness identically every time.
+
+    ``complete`` re-derives the invocation domain under the ambient
+    traversal and compares it against the retained census — the
+    scoped-view admission gate reads that verdict. It must be stable
+    across repeated fresh traversals and inside one shared traversal, or
+    the consuming view fails ``SCOPE_UNBOUND`` nondeterministically.
+    """
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    project, boot, link = _world(descendant='data')
+    premise = _prove(project, boot, link)
+    assert premise.failure is None
+    for _ in range(3):
+        assert premise.complete
+        assert same_real16_entry_scope_8616(premise, premise)
+    with segment_call_dependency_traversal_scope_8616():
+        assert premise.complete
+        assert same_real16_entry_scope_8616(premise, premise)
+        assert premise.complete
+        assert same_real16_entry_scope_8616(premise, premise)
+
+
 def test_missing_declaration_refuses():
     project,boot,_ = _world()
     assert _prove(project,boot,None).failure is Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN

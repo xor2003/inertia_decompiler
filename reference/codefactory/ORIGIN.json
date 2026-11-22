@@ -1,0 +1,88 @@
+{
+  "repository": "https://github.com/xor2003/codefactory",
+  "commit": "6abdb7adea14c4a8a1b0b491805b45cbc352a874",
+  "selection": "All documentation and seven skill entrypoints; upstream VALIDATION replaced by a local scope note; no demo runtime or historical logs",
+  "upstream_files": [
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "sha256": "b70eaadc66ff946dcd221c16df64a0fd1ba5e46b7c2287668f8bfe05474a7fcd"
+    },
+    {
+      "path": "docs/BLUEPRINT.md",
+      "sha256": "28f23fd6ef135fa9718f10433eb39d718aa6bb7ccfbef444a42873e9aeb74cc9"
+    },
+    {
+      "path": "docs/ENGINEERING-MAP.md",
+      "sha256": "96996090917929662c9312ce9adedf7c10b12ec0b7f7f8d6fc944c3b552fc6de"
+    },
+    {
+      "path": "docs/IMAGE-CROSSWALK.md",
+      "sha256": "445bb04e155664275eb8e4a7403ffd55fc898db640709c6e7080f0885a038277"
+    },
+    {
+      "path": "docs/LIFECYCLE.md",
+      "sha256": "1335aa56a80f2035d7e94a67be06ce9a47bd67e6acfd5e34b4299952e1538b7b"
+    },
+    {
+      "path": "docs/METHODS.md",
+      "sha256": "0024a1f86853c713ac74ff2c578fed17244e61f71528432870bcf0e98ed53de7"
+    },
+    {
+      "path": "docs/PRACTITIONER-IDEAS.md",
+      "sha256": "e05d7f2f14c49464d475b9b61d17629b2d0cf48e0aafb8ca362b55f6c4a18c7f"
+    },
+    {
+      "path": "docs/RECIPES.md",
+      "sha256": "8e6105d45c40dace40211dd9c68e721ec8074be4b6299f7e1daa4657fe3a56e3"
+    },
+    {
+      "path": "docs/SOURCES.md",
+      "sha256": "28d2b850f7647d9ba27e16f3038b70594300eb8f9753afddd3174ad28044375a"
+    },
+    {
+      "path": "docs/START-HERE.md",
+      "sha256": "ff85b1856347e1761190e223e5fbf12ddb4acc0e8805376dc44e5f76d80f5aaf"
+    },
+    {
+      "path": "docs/TEST-DESIGN.md",
+      "sha256": "72c0be885db25a210871fb9c3055127401ce8db9d8cd55d02ac94520cdd980b9"
+    },
+    {
+      "path": "docs/VERIFICATION.md",
+      "sha256": "9607ea12e7b1d3d5613be888e59b31eb20f72a46d82aa1a4a4541501102df48a"
+    },
+    {
+      "path": "skills/factory-design-architecture/SKILL.md",
+      "sha256": "587d84569ec51a3992cea79d4516efd85a93ca530b28d949ef1bb60d2762ceb2"
+    },
+    {
+      "path": "skills/factory-develop/SKILL.md",
+      "sha256": "4eb89d97ab3befc49bd91137e1b2dcb4327b2ab2531f0dd544dfa37a70c4786c"
+    },
+    {
+      "path": "skills/factory-evaluate-change/SKILL.md",
+      "sha256": "8bfcf58304e40d119050f5387930ff7a9dc0bf082b730b11ecdf1e4f27934015"
+    },
+    {
+      "path": "skills/factory-improve/SKILL.md",
+      "sha256": "bdd9c289e0fa65bb426dab527f0fd1cbd627f0152345a670e7a7c240687d32f0"
+    },
+    {
+      "path": "skills/factory-select-method/SKILL.md",
+      "sha256": "a2ad1c32f76814d38c5a93694b931237388c6db88a977fe11fe4630288967900"
+    },
+    {
+      "path": "skills/factory-select-tests/SKILL.md",
+      "sha256": "cbc6f7cb439d8f78c67938da7b43b1117ec9aedcbb4f237508c9bc3b0b0e74f6"
+    },
+    {
+      "path": "skills/factory-write-tests/SKILL.md",
+      "sha256": "078723391c2504e18af7556eda9f171b2c827cbd0ef178740c5c9810745a5451"
+    }
+  ],
+  "local_files": [
+    "README.md",
+    "docs/VALIDATION.md",
+    "ORIGIN.json"
+  ]
+}

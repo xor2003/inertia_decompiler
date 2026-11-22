@@ -25,8 +25,14 @@ They do not relax its architecture or function-fix acceptance contract.
   keep cheap checks in the normal path and expensive checks in an explicit
   test lane without weakening mandatory semantic validation.
 - Run linters periodically on changed files, not just at the end. Use the project
-  venv, global tool configuration, and `ruff check --fix`; retain mandatory types
-  and docs for touched non-test code. Do not expand into unrelated cleanup.
+  venv, global tool configuration, and `ruff check --fix` (scoped fixer:
+  `make lint-iteration FILES="..."`, direct `ruff check --fix`, or
+  `make ruff RUFF_FIX=--fix`/`ruff-fix`/`ruff-files-fix`/`ruff-all-fix`);
+  retain mandatory types and docs for touched non-test code. Do not expand
+  into unrelated cleanup. Make quality-gate targets (`ruff`, `ruff-all`,
+  `ruff-files`, `linters*`, `quality*`) run Ruff read-only by default and
+  must never rewrite source; `RUFF_OUTPUT_FLAGS='... --no-fix'` remains a
+  force-check-only override.
 - Add linters or enable additional checks when they reliably prevent observed
   defects. Keep configuration shared between direct invocations and Make, test
   enforcement, and report existing debt without hiding or weakening findings.
@@ -160,8 +166,48 @@ Required four-question review:
   rules do not cover. Do not silence findings with blanket exclusions or weaken
   thresholds. Record legacy violations honestly and fix them as files are touched.
 
+### Failure Visibility
+
+- New or touched semantic failure paths must retain a typed reason at their owning
+  layer, with function/callsite identity, the failed operation, and available
+  versus required evidence or capabilities. Preserve causes through reporting
+  and process/JSON boundaries; do not collapse distinct failures into an opaque
+  `None`, `callee_incomplete`, or terminal status without diagnostic context.
+- Report the terminal outcome separately from its unresolved dependency causes.
+  A recovered attempt is not a current root cause. Dependency links must come
+  from actual proof/operation records, never from message substring matching or
+  guessed address ordering. Explicitly mark unavailable cause information.
+- Distinguish admission deadline/work-limit exhaustion, missing evidence, stale
+  evidence, unsupported inputs, and a proved semantic mismatch. A timeout is not
+  evidence of a logical dependency cycle or semantic impossibility.
+- Expose recorded stage timings and repeated-work/cache counters when available.
+  Collect them at operation boundaries without replacing proof-bound producer
+  identities or recomputing proofs for logging. Keep routine overhead bounded;
+  expensive tracing remains optional and clearly labelled.
+- Report source/native provenance from retained build identities and loaded paths.
+  Missing provenance is UNKNOWN; mtime alone does not prove a native module stale.
+  Make a source test shadowed by a compiled test module visible in test evidence.
+- Provide a concise user-facing failure summary and a retained, versioned,
+  machine-readable diagnostic artifact. Bound displayed output under the tool
+  output rules; preserve the full causal evidence and disclose any retention
+  limit or unavailable metric. Do not require a temporary probe to understand
+  a known failure family.
+- Regression tests must cover useful failure output, resolved-versus-unresolved
+  dependencies, missing diagnostic data, and preservation across serialization.
+  Correct diagnostics do not substitute for fixing the underlying failure or
+  for semantic acceptance.
+
 ### Measured Performance Work
 
+- Apply the fast-troubleshooting thresholds in `AGENTS.md`. Measure the focused
+  reproducer separately from the integration run, and retain the first failing
+  typed contract, input identity, command, and elapsed wall time.
+- To isolate a native near-call stack effect, use
+  `tools.dev.repro_near_call_stack_effect` with the original executable, its
+  authenticated declaration, and explicit site, continuation, and target
+  coordinates. Repeat `--call` for the few sites in the fix. The JSON receipt
+  records the proof chain, fact counts, and elapsed time. Exit 4 means a proof
+  refusal and exit 124 means the probe exhausted its wall budget.
 - When a proof or fast path binds producer identities, do not profile it by
   replacing those functions with counting wrappers. That can deliberately
   disable the path being measured. Prefer `sys.monitoring` events and verify
@@ -334,3 +380,21 @@ For every retained fact ask:
 If not, omit it.
 
 Do not preserve commands or exact locations solely to save the next agent a grep/search.
+
+### Native Build And Source Controls
+
+When source/native incoherence is suspected, first compare the affected regression
+in an isolated, coherent source process; do not infer the cause from timestamps
+or from the absence of a directly edited line. Rebuild the evidenced dependency
+closure, and record why a broader rebuild is needed. Source tests do not replace
+native acceptance. A source-control runner must identify the bytes it executes,
+not merely hash a file after loading a potentially cached representation.
+
+Batch builds must retain per-module source, compiler/configuration and artifact
+identities; a shared last-build pointer is not a cohort receipt. Before activation,
+check that sources still match, preserve the previous artifacts, and stage the
+replacement with rollback under the shared lock. Sequential overwrites are not
+an atomic cohort installation. On disk exhaustion, reclaim only completed,
+reproducible task-owned intermediates and rerun failed jobs; preserve logs,
+acceptance evidence and rollback data. Track unresolved failures in
+[known issues](known-issues.md).

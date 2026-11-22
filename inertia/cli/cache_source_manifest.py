@@ -9,16 +9,16 @@ semantic output as discovery-only.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 from enum import StrEnum
 from pathlib import Path
 
 from .function_ir_ssa_source_scope import (
+    _source_package_dir_8616,
     frontend_cache_source_files_8616,
     function_ir_ssa_cache_source_files_8616,
 )
-import builtins
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -268,11 +268,8 @@ class RecoveryCacheSourceScope8616(StrEnum):
 
 def _function_discovery_cache_source_files_8616() -> tuple[Path, ...]:
     """Return the conservative frontend/discovery implementation surface."""
-    from inertia import ir, lowering, pipeline, postprocess, semantics, structuring, validation
-    from inertia.frontend import x86_16
-
     inertia_root = _ROOT / "inertia" / "cli"
-    x86_root = Path(x86_16.__file__).parent
+    x86_root = _source_package_dir_8616("inertia.frontend.x86_16")
     sources = {
         *(inertia_root / name for name in iter(_DISCOVERY_INERTIA_NAMES_8616)),
         *(inertia_root / name for name in iter(_DISCOVERY_X86_16_ROOT_INERTIA_NAMES_8616)),
@@ -283,26 +280,26 @@ def _function_discovery_cache_source_files_8616() -> tuple[Path, ...]:
             _DISCOVERY_X86_16_ROOT_EXCLUDED_PREFIXES_8616
         )
         ),
-        *Path(ir.__file__).parent.glob("*.py"),
-        *Path(semantics.__file__).parent.rglob("*.py"),
+        *_source_package_dir_8616("inertia.ir").glob("*.py"),
+        *_source_package_dir_8616("inertia.semantics").rglob("*.py"),
         *(
-        Path(pipeline.__file__).parent / name
+        _source_package_dir_8616("inertia.pipeline") / name
         for name in iter(_RECOVERY_PIPELINE_DEPENDENCY_NAMES_8616)
         ),
         *(
-        Path(lowering.__file__).parent / name
+        _source_package_dir_8616("inertia.lowering") / name
         for name in iter(_DISCOVERY_X86_16_ROOT_LOWERING_NAMES_8616)
         ),
         *(
-        Path(structuring.__file__).parent / name
+        _source_package_dir_8616("inertia.structuring") / name
         for name in iter(_DISCOVERY_X86_16_ROOT_STRUCTURING_NAMES_8616)
         ),
         *(
-        Path(postprocess.__file__).parent / name
+        _source_package_dir_8616("inertia.postprocess") / name
         for name in iter(_DISCOVERY_X86_16_ROOT_POSTPROCESS_NAMES_8616)
         ),
         *(
-        Path(validation.__file__).parent / name
+        _source_package_dir_8616("inertia.validation") / name
         for name in iter(_DISCOVERY_X86_16_ROOT_VALIDATION_NAMES_8616)
         ),
         _ROOT / "tools/signatures/omf_pat.py",
@@ -324,11 +321,8 @@ FUNCTION_IR_SSA_CACHE_SOURCE_FILES: object = (
 
 def _indexed_alias_program_cache_source_files_8616() -> tuple[Path, ...]:
     """Return discovery plus the Alias/Widening program implementation surface."""
-    from inertia import alias, ir, lowering, semantics, widening
-    from inertia.frontend import x86_16
-
     inertia_root = _ROOT / "inertia" / "cli"
-    x86_root = Path(x86_16.__file__).parent
+    x86_root = _source_package_dir_8616("inertia.frontend.x86_16")
     sources = {
         *(inertia_root / name for name in iter(_INDEXED_ALIAS_PROGRAM_INERTIA_NAMES_8616)),
         *FUNCTION_IR_SSA_CACHE_SOURCE_FILES,
@@ -337,20 +331,20 @@ def _indexed_alias_program_cache_source_files_8616() -> tuple[Path, ...]:
         for path in iter(_INDEXED_ALIAS_PROGRAM_DISCOVERY_PATHS_8616)
         ),
         *(
-        Path(semantics.__file__).parent / name
+        _source_package_dir_8616("inertia.semantics") / name
         for name in iter(_INDEXED_ALIAS_PROGRAM_SEMANTICS_NAMES_8616)
         ),
         *(
-        Path(lowering.__file__).parent / name
+        _source_package_dir_8616("inertia.lowering") / name
         for name in iter(_INDEXED_ALIAS_PROGRAM_LOWERING_NAMES_8616)
         ),
-        *Path(ir.__file__).parent.glob("*.py"),
+        *_source_package_dir_8616("inertia.ir").glob("*.py"),
         *(
-        Path(alias.__file__).parent / name
+        _source_package_dir_8616("inertia.alias") / name
         for name in iter(_INDEXED_ALIAS_PROGRAM_ALIAS_NAMES_8616)
         ),
         *(
-        Path(widening.__file__).parent / name
+        _source_package_dir_8616("inertia.widening") / name
         for name in iter(_INDEXED_ALIAS_PROGRAM_WIDENING_NAMES_8616)
         ),
         _ROOT / "tools/signatures/omf_pat.py", _ROOT / "tools/signatures/signature_catalog.py",
@@ -365,18 +359,16 @@ INDEXED_ALIAS_PROGRAM_CACHE_SOURCE_FILES: object = (
 
 def _program_callsite_cache_source_files_8616() -> tuple[Path, ...]:
     """Return exact discovery and callsite-summary artifact owners."""
-    from inertia import alias, lowering
-
     inertia_root = _ROOT / "inertia" / "cli"
     sources = {
         *(inertia_root / name for name in iter(_PROGRAM_CALLSITE_INERTIA_NAMES_8616)),
         *FUNCTION_DISCOVERY_CACHE_SOURCE_FILES,
         *(
-        Path(alias.__file__).parent / name
+        _source_package_dir_8616("inertia.alias") / name
         for name in iter(_PROGRAM_CALLSITE_ALIAS_NAMES_8616)
         ),
         *(
-        Path(lowering.__file__).parent / name
+        _source_package_dir_8616("inertia.lowering") / name
         for name in iter(_PROGRAM_CALLSITE_LOWERING_NAMES_8616)
         ),
     }
@@ -390,8 +382,6 @@ PROGRAM_CALLSITE_CACHE_SOURCE_FILES: object = (
 
 def _direct_global_object_cache_source_files_8616() -> tuple[Path, ...]:
     """Return discovery plus exact direct-global Lowering/Widening owners."""
-    from inertia import lowering, structuring, widening
-
     inertia_root = _ROOT / "inertia" / "cli"
     sources = {
         *FUNCTION_DISCOVERY_CACHE_SOURCE_FILES,
@@ -399,15 +389,15 @@ def _direct_global_object_cache_source_files_8616() -> tuple[Path, ...]:
         inertia_root / name for name in iter(_DIRECT_GLOBAL_OBJECT_INERTIA_NAMES_8616)
         ),
         *(
-        Path(lowering.__file__).parent / name
+        _source_package_dir_8616("inertia.lowering") / name
         for name in iter(_DIRECT_GLOBAL_OBJECT_LOWERING_NAMES_8616)
         ),
         *(
-        Path(structuring.__file__).parent / name
+        _source_package_dir_8616("inertia.structuring") / name
         for name in iter(_DIRECT_GLOBAL_OBJECT_STRUCTURING_NAMES_8616)
         ),
         *(
-        Path(widening.__file__).parent / name
+        _source_package_dir_8616("inertia.widening") / name
         for name in iter(_DIRECT_GLOBAL_OBJECT_WIDENING_NAMES_8616)
         ),
     }

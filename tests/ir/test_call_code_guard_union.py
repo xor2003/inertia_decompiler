@@ -1,8 +1,6 @@
 """An operation-local interval union preserves every protected native byte."""
 
 import time
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -15,16 +13,25 @@ pytestmark = pytest.mark.decompiler
 def _ctx(
     spans: list[tuple[int, int]], limit: int = 10000, deadline: float | None = None
 ) -> owner._PathCensusContext8616:
-    """Provide the exact resource fields this private guard consumes."""
-    return cast(
-        owner._PathCensusContext8616,
-        SimpleNamespace(
-            manifest=list(spans),
-            work_units=0,
-            accounted_work_units=0,
-            work_limit=limit,
-            deadline=time.monotonic() + 10 if deadline is None else deadline,
-        ),
+    """Provide a real census context the compiled guard accepts.
+
+    The installed extension enforces ``ctx: _PathCensusContext8616`` at
+    call time; a namespace fake cannot cross the boundary, so the fixture
+    builds the authentic dataclass and varies only the resource fields
+    this private guard consumes.
+    """
+    return owner._PathCensusContext8616(
+        project=None, selector=0, image=None, boot=None, chain=None,
+        call_preservations=(), entry_call_preservations=(),
+        declared_services=(), environment_digest=None, environment=None,
+        arena=None, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=None, callsite_call_state=None, callsite_memory=None,
+        manifest=list(spans), machine_bytes={}, native_blocks={},
+        checked_stores=0, censused_callees=set(), raw_facts=set(),
+        normalized_facts=set(), classified_facts=set(),
+        materialized_facts=set(), failures=0, work_units=0,
+        work_limit=limit,
+        deadline=time.monotonic() + 10 if deadline is None else deadline,
     )
 
 
@@ -39,6 +46,9 @@ def _ctx(
         ({21: 0}, set(), True),
     ],
 )
+
+
+
 def test_exact_overlap_and_boundary(known: dict[int, int], unknown: set[int], expected: bool) -> None:
     """Adjacent/overlapping intervals retain exact half-open byte protection."""
     spans = [(10, 3), (10, 3), (12, 3), (15, 2), (20, 1)]

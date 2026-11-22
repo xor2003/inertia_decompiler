@@ -741,10 +741,11 @@ def _resolve_escaped_vars_8616(
         latest_targets[key] = target
         defs.setdefault(key, []).append((index, target))
     for carrier_id, read_indices in call_reads.items():
+        carrier_defs = defs[carrier_id] if carrier_id in defs else ()
         for read_index in read_indices:
             earlier = [
                 (def_index, target)
-                for def_index, target in builtins.iter(defs.get(carrier_id, ()))
+                for def_index, target in builtins.iter(carrier_defs)
                 if def_index < read_index
             ]
             if not earlier:

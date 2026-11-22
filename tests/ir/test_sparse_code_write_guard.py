@@ -2,8 +2,6 @@
 
 import time
 from itertools import combinations
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -20,11 +18,24 @@ from inertia.ir.segment_call_preservation import segment_call_dependency_travers
 
 
 def _ctx(spans: list[tuple[int, int]], limit: int = 100000) -> owner._PathCensusContext8616:
-    return cast(
-        owner._PathCensusContext8616,
-        SimpleNamespace(
-            manifest=spans, work_units=0, accounted_work_units=0, work_limit=limit, deadline=time.monotonic() + 10
-        ),
+    """Build a real census context the compiled guard accepts.
+
+    The installed extension enforces ``ctx: _PathCensusContext8616`` at
+    call time; a namespace fake cannot cross the boundary, so the fixture
+    builds the authentic dataclass and varies only the resource fields
+    this private guard consumes.
+    """
+    return owner._PathCensusContext8616(
+        project=None, selector=0, image=None, boot=None, chain=None,
+        call_preservations=(), entry_call_preservations=(),
+        declared_services=(), environment_digest=None, environment=None,
+        arena=None, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=None, callsite_call_state=None, callsite_memory=None,
+        manifest=spans, machine_bytes={}, native_blocks={},
+        checked_stores=0, censused_callees=set(), raw_facts=set(),
+        normalized_facts=set(), classified_facts=set(),
+        materialized_facts=set(), failures=0, work_units=0,
+        work_limit=limit, deadline=time.monotonic() + 10,
     )
 
 

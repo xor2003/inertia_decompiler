@@ -215,8 +215,17 @@ def apply_instruction_fragment_placement_8616(project: object, codegen: object) 
         root = surface.cfunc.statements
     except AttributeError:
         return False
+    import os as _ifp_os, time as _ifp_time
+    _ifp_probe = _ifp_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    successors = condition_chain_successors_8616(project, codegen)
+    if _ifp_probe:
+        with open(_ifp_probe, "a") as _ifp_f:
+            _ifp_f.write("[pass] IFP successors wall=%.2f\n" % _ifp_time.perf_counter())
     stats = restore_instruction_fragment_placement_8616(
-        root, conditions, condition_chain_successors_8616(project, codegen),
+        root, conditions, successors,
     )
+    if _ifp_probe:
+        with open(_ifp_probe, "a") as _ifp_f:
+            _ifp_f.write("[pass] IFP restore wall=%.2f\n" % _ifp_time.perf_counter())
     surface._inertia_instruction_fragment_placement_8616 = stats
     return stats.materialized_count > 0

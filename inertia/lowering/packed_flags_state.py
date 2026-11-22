@@ -49,7 +49,11 @@ import builtins
 
 __all__ = ["PackedFlagsStateStats8616", "lower_packed_flags_live_in_8616"]
 
-_RUNTIME_FLAGS_ADDRESS_8616 = 0x1_0018
+# Distinct from every GP register-state slot (gp_register_state reserves
+# 0x1_0000..0x1_001f for the eight GP parents); the flags word takes the
+# next free doubleword so address-keyed runtime-state readers can never
+# conflate the flags word with the stack pointer.
+_RUNTIME_FLAGS_ADDRESS_8616 = 0x1_0020
 _RUNTIME_FLAGS_NAME_8616 = "inertia_flags"
 
 

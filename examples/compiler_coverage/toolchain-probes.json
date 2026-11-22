@@ -17,18 +17,19 @@
   "runners": {
     "kvikdos": {
       "path": "/home/xor/kvikdos/kvikdos",
-      "sha256": "3d75ba5d623bc0192bf77447640b8da4b4f486dcd9462fb9784fccd953fe75a0",
+      "sha256": "a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942",
       "sha256_historical": [
         "d20517094f333564e2b104af2b386c3d95db00785cca7d9a5f95c551034e501a",
-        "af4a3a25186466a14ee0cc549f40ae622ec96b2a1cea9f54da8418ef1fc901fd"
+        "af4a3a25186466a14ee0cc549f40ae622ec96b2a1cea9f54da8418ef1fc901fd",
+        "3d75ba5d623bc0192bf77447640b8da4b4f486dcd9462fb9784fccd953fe75a0"
       ],
-      "note": "All four current profiles were reverified against immutable snapshot 3d75 on 2026-10-10. Borland 3.1 small/large explicitly disable automatic host DPMI; Microsoft C 5.1 retains auto. Native EXE hashes and runtime observations match prior probes. Original-only evidence, not decompiler acceptance."
+      "note": "All four current profiles were reverified against immutable snapshot 3d75 on 2026-10-10. Borland 3.1 small/large explicitly disable automatic host DPMI; Microsoft C 5.1 retains auto. Native EXE hashes and runtime observations match prior probes. Original-only evidence, not decompiler acceptance. Repinned 2026-11-15 after host runner rebuild; all four profiles reverified byte-identical stdout/exit through the new build."
     },
     "dosbox": {
-      "path": "/usr/bin/dosbox",
-      "version": "DOSBox 0.74-3",
-      "sha256": "9213fb131e11cb195bdff40c24513740ce497c5caf1cef1900ad1faad5c5026b",
-      "note": "Alternative runner retained for historical measurements; these four current profiles were reverified through kvikdos. DOSBox does not propagate DOS exit codes, so its stages require explicit ERRORLEVEL marker receipts."
+      "path": "/opt/dosbox-staging/dosbox",
+      "version": "dosbox-staging (debug build)",
+      "sha256": "1a84fc89f2e0dc65fb7eda5d5bf8d97180988949f4945262ad2e52e1d9d740d7",
+      "note": "Alternative runner retained for historical measurements; these four current profiles were reverified through kvikdos. DOSBox does not propagate DOS exit codes, so its stages require explicit ERRORLEVEL marker receipts. Repinned 2026-11-15 to the staging build (historical 0.74-3 binary lost from host)."
     }
   },
   "frozen_generations": [

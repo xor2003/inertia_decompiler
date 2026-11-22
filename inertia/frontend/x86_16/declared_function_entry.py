@@ -39,6 +39,8 @@ __all__ = [
     "DeclaredFunctionEntryRefusal8616",
     "DeclaredFunctionEntrySpec8616",
     "admit_declared_function_entry_8616",
+    "authenticated_function_block_addrs_8616",
+    "declared_function_extent_regions_8616",
     "revalidate_declared_function_entry_8616",
 ]
 
@@ -556,3 +558,105 @@ def revalidate_declared_function_entry_8616(
         environment_sha256=environment_sha256,
     )
     return type(result) is DeclaredFunctionEntryAdmission8616 and result == admission
+
+
+@cython.ccall
+def declared_function_extent_regions_8616(
+    project: object, function_addr: object,
+) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
+    """Return the authenticated declared extents that start at this function.
+
+    The invocation source's ``function_entries`` carry immutable, revalidated
+    specs whose ``range_start``/``range_end`` bound the function's own code.
+    The angr Function's block attribution can miss branch-local tail blocks
+    (short-circuit ``||`` continuations), so the authenticated extent is the
+    authoritative census bound for the entry's own block membership.
+    Declared bounds are optional authenticated evidence only: callers without
+    them must keep their existing membership unchanged, and a spec whose
+    ``entry_segment``/``entry_offset`` does not resolve to the exact linear
+    ``function_addr`` contributes nothing rather than guessing.
+    """
+    entry: object
+    spec: object
+    source = getattr(project, "_inertia_real16_invocation_source_8616", None)
+    entries = getattr(source, "function_entries", None)
+    if not isinstance(entries, tuple) or not isinstance(function_addr, int):
+        return ()
+    regions: list[tuple[cython.longlong, cython.longlong]] = []
+    for entry in builtins.iter(entries):
+        spec = getattr(entry, "spec", None)
+        if spec is None:
+            continue
+        entry_segment = getattr(spec, "entry_segment", None)
+        entry_offset = getattr(spec, "entry_offset", None)
+        range_start = getattr(spec, "range_start", None)
+        range_end = getattr(spec, "range_end", None)
+        if not (
+            isinstance(entry_segment, int)
+            and isinstance(entry_offset, int)
+            and isinstance(range_start, int)
+            and isinstance(range_end, int)
+            and range_start < range_end
+            and operator.eq((entry_segment << 4) + entry_offset, function_addr)
+        ):
+            continue
+        regions.append((range_start, range_end))
+    return tuple(regions)
+
+
+@cython.ccall
+def authenticated_function_block_addrs_8616(
+    project: object, function: object,
+) -> frozenset[int]:
+    """Return authenticated block membership for one function entry.
+
+    Returns ``frozenset[int]``: ``function.block_addrs_set`` union any extra
+    blocks the authenticated declared extents prove reachable — this
+    contract adds optional membership, it never removes or replaces the
+    angr set.  Admission rule: ``declared_function_extent_regions_8616``
+    contributes an extent only when its spec's
+    ``(entry_segment << 4) + entry_offset`` equals ``function.addr``
+    exactly and ``range_start < range_end``; the reachability walk then
+    runs only while ``range_start <= function.addr < range_end`` holds.
+
+    ``collect_instruction_reachability_8616`` supplies the binary-proven
+    successor census inside each bound.  Blocks the census cannot prove
+    stay on that call's own
+    ``InstructionReachabilityEvidence8616.unresolved_block_addrs``
+    (cached per request on the project); this contract does not re-expose
+    them — unproven addresses are simply absent from the returned set
+    rather than guessed into membership.  Without declared extents, or
+    when no spec entry coordinate matches ``function.addr``, the angr set
+    is returned unchanged — declared bounds are optional authenticated
+    evidence, never a requirement for general binary recovery, and never
+    expand membership on names or arbitrary linear ranges.
+    """
+    try:
+        known = frozenset(
+            [int(addr) for addr in builtins.iter(function.block_addrs_set or ())]
+        )
+    except AttributeError:
+        known = frozenset()
+    function_addr = getattr(function, "addr", None)
+    discovered: set[int] = set()
+    for range_start, range_end in declared_function_extent_regions_8616(
+        project, function_addr,
+    ):
+        if not (
+            isinstance(function_addr, int)
+            and range_start <= function_addr < range_end
+        ):
+            continue
+        from inertia.frontend.x86_16.frontend_instruction_reachability import (
+            collect_instruction_reachability_8616,
+        )
+        evidence = collect_instruction_reachability_8616(
+            project,
+            entry=int(function_addr),
+            region_start=int(range_start),
+            region_end=int(range_end),
+        )
+        discovered.update(
+            [int(addr) for addr in builtins.iter(evidence.reachable_block_addrs)]
+        )
+    return frozenset(known | discovered)

@@ -1531,6 +1531,18 @@ dosunit discover \
 
 ### 15.3 `gen-vectors`
 
+Use `--strategy reachable-edge` for Z3 inputs constrained from function entry
+to a branch and through the requested outcome. Use `--strategy signedness`
+for reachable operands on which signed and unsigned interpretations diverge.
+Both strategies report unsupported instructions, exhausted budgets, and solver
+outcomes in the generation document. A solver target records the modeled
+obligation. Dynamic coverage requires an original execution trace for that site.
+
+`--strategy auto` produces one replay portfolio in this order:
+`reachable-edge`, `signedness`, legacy `entry` and `edge`, then seeded `fuzz`.
+Each generator receives its own per-function limit. Identical replay contracts
+share one vector and retain all generating obligations in `source.portfolio`.
+
 ```bash
 dosunit gen-vectors \
   --exe PATH \
@@ -1606,6 +1618,18 @@ dosunit compare-ssa \
   --max-region-loop-unroll 0 \
   --out ssa-results.json
 ```
+
+Add `--runtime-functions original.functions.json` and
+`--runtime-candidate-functions rebuilt.functions.json` to run the portfolio on
+function pairs left unresolved by the comparator. Both SSA artifacts must have
+current executable provenance. The same function mapping applies to formal and
+concrete comparison. Use `--kvikdos` to select the runner, and
+`--runtime-vectors-per-generator` and `--runtime-seed` to control the portfolio.
+The regular output retains the comparator result. The companion `*.runtime.json`
+records whole-function identity or proof, concrete tests and refusals, and
+confirmed differences. Each tier records observations on the original before
+comparing the rebuilt binary. A confirmed difference ends replay for that
+function. A concrete `tested` result applies to the recorded inputs and effects.
 
 `compare-ssa` enables acyclic multi-block region equality by default. Use
 `--disable-region-equality` for block-only debugging. Region equality refuses

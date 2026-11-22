@@ -9,6 +9,11 @@ from unittest.mock import Mock
 import pytest
 
 from tools.compiler_toolchain import compiler_coverage_csmith as generator
+from tools.compiler_toolchain.compiler_coverage_result import (
+    CoverageOutcome,
+    CoverageScope,
+    RoundtripVerdict,
+)
 
 
 def test_unpinned_generator_is_refused_before_execution_or_artifacts(tmp_path, monkeypatch):
@@ -28,7 +33,7 @@ def test_roundtrip_cli_uses_shared_runner_and_propagates_failure(tmp_path, monke
     for name in ("csmith.h", "CSMRT.H", "MSCPLAT.H", "MSSTDINT.H", "safe_math.h"):
         (tmp_path / name).write_text("/* runtime */")
     generate = Mock(return_value=generator.GenerationOutcome.GENERATED)
-    run = Mock(return_value=generator.CoverageOutcome.RECOMPILE_FAILED)
+    run = Mock(return_value=RoundtripVerdict(CoverageOutcome.RECOMPILE_FAILED, CoverageScope.UNPROVEN))
     monkeypatch.setattr(generator, "generate_candidate", generate)
     monkeypatch.setattr(generator, "run_source_case", run)
     output = tmp_path / "candidate"

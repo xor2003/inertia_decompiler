@@ -12,6 +12,79 @@ from inertia.ir import native_import_surface_cache as cache
 from inertia.ir import vex_import
 
 
+def _lift_proof_seams(monkeypatch, on_bind=None):
+    """Count lift conversions and per-build proof entries at dynamic seams.
+
+    ``vex_import._block_to_ir`` and
+    ``vex_import._entry_domain_call_preservations_8616`` are only invoked
+    intra-module, so patching them does not dispatch under compiled code.
+    These substitutes observe the same events at boundaries that resolve
+    dynamically in both modes:
+
+    * conversions — ``block_segment_hints(block)``, a from-imported global
+      consulted exactly once per ``_block_to_ir`` conversion with the same
+      block object.
+    * proofs — one confirmed artifact-build entry per
+      ``_entry_domain_call_preservations_8616`` invocation. A build entry
+      is the locally-imported ``bind_function_source_owner_8616`` consult
+      followed by that build's own ``native_import_request_8616`` open;
+      attach-site binds are never followed by an open and stay uncounted.
+      Entries carry the real ``function`` object, preserving identity
+      assertions.
+    * ``on_bind(project, function)`` may return a callable; it runs only
+      when *that* bind is confirmed by its own window open — inside the
+      build's retained session, where lift reuse applies — reproducing a
+      preserve-time side effect faithfully.
+    """
+    from inertia.ir import function_readiness_contracts as frc
+
+    conversions = []
+    proofs = []
+    depth = {"n": 0}
+    pending = {}
+
+    segment_hints = vex_import.block_segment_hints
+    cm_factory = vex_import.native_import_request_8616
+    bind = frc.bind_function_source_owner_8616
+
+    def convert(block, **kwargs):
+        conversions.append(block.addr)
+        return segment_hints(block, **kwargs)
+
+    def counting_cm(*args, **kwargs):
+        real = cm_factory(*args, **kwargs)
+
+        class _Window:
+            def __enter__(self):
+                entry = pending.pop(depth["n"], None)
+                if entry is not None:
+                    function, hook = entry
+                    proofs.append(function)
+                    depth["n"] += 1
+                    entered = real.__enter__()
+                    if hook is not None:
+                        hook()
+                    return entered
+                depth["n"] += 1
+                return real.__enter__()
+
+            def __exit__(self, *exc):
+                depth["n"] -= 1
+                return real.__exit__(*exc)
+
+        return _Window()
+
+    def bind_wrap(project, function):
+        hook = on_bind(project, function) if on_bind is not None else None
+        pending[depth["n"]] = (function, hook)
+        return bind(project, function)
+
+    monkeypatch.setattr(vex_import, 'block_segment_hints', convert)
+    monkeypatch.setattr(vex_import, 'native_import_request_8616', counting_cm)
+    monkeypatch.setattr(frc, 'bind_function_source_owner_8616', bind_wrap)
+    return conversions, proofs
+
+
 def test_nested_imports_reuse_lifting_and_repeat_proof(monkeypatch):
     arch = Arch86_16()
     arch.bits = 32
@@ -22,29 +95,21 @@ def test_nested_imports_reuse_lifting_and_repeat_proof(monkeypatch):
     root = exact_function_range_boundary_8616(project, 0x1000e, 0x10011)
     child = exact_function_range_boundary_8616(project, 0x1002e, 0x10031)
     assert root is not None and child is not None
-    conversions = []
-    proofs = []
-    native = vex_import._block_to_ir
-
-    def convert(block, **kwargs):
-        conversions.append(block.addr)
-        return native(block, **kwargs)
-
-    def preserve(current, function, address, artifact):
-        proofs.append(address)
+    def preserve(project_arg, function):
         if function is root:
-            first = vex_import.build_x86_16_ir_function_artifact(current, child)
-            second = vex_import.build_x86_16_ir_function_artifact(current, child)
-            assert first.to_dict() == second.to_dict()
-        return ()
+            def rebuild():
+                first = vex_import.build_x86_16_ir_function_artifact(project_arg, child)
+                second = vex_import.build_x86_16_ir_function_artifact(project_arg, child)
+                assert first.to_dict() == second.to_dict()
+            return rebuild
+        return None
 
-    monkeypatch.setattr(vex_import, '_block_to_ir', convert)
-    monkeypatch.setattr(vex_import, '_entry_domain_call_preservations_8616', preserve)
+    conversions, proofs = _lift_proof_seams(monkeypatch, on_bind=preserve)
     vex_import.build_x86_16_ir_function_artifact(project, root)
-    assert proofs.count(child.addr) == 2
+    assert [proof.addr for proof in proofs].count(child.addr) == 2
     assert conversions.count(child.addr) == 1
     vex_import.build_x86_16_ir_function_artifact(project, root)
-    assert proofs.count(child.addr) == 4
+    assert [proof.addr for proof in proofs].count(child.addr) == 4
     assert conversions.count(child.addr) == 2
 
 
@@ -365,27 +430,21 @@ def test_registry_changes_rerun_proofs_without_relifting(monkeypatch):
     boundary = exact_function_range_boundary_8616(project, 0x1000e, 0x10011)
     assert boundary is not None
     registry = {}
-    proofs = []
-    conversions = []
-    native = vex_import._block_to_ir
 
-    def convert(block, **kwargs):
-        conversions.append(block.addr)
-        return native(block, **kwargs)
+    def preserve(project_arg, function):
+        def snapshot():
+            proof_snapshots.append(tuple(registry))
+        return snapshot
 
-    def preserve(current, function, address, artifact):
-        proofs.append(tuple(registry))
-        return ()
-
+    proof_snapshots = []
+    conversions, _proofs = _lift_proof_seams(monkeypatch, on_bind=preserve)
     monkeypatch.setattr(raw_boot_native_surface_cache, '_existing_registry_8616', lambda current: registry)
-    monkeypatch.setattr(vex_import, '_block_to_ir', convert)
-    monkeypatch.setattr(vex_import, '_entry_domain_call_preservations_8616', preserve)
     with cache.native_import_request_8616():
         first = vex_import.build_x86_16_ir_function_artifact(project, boundary)
         registry[7] = IRFunctionArtifact(7)
         second = vex_import.build_x86_16_ir_function_artifact(project, boundary)
     assert first.to_dict() == second.to_dict()
-    assert proofs == [(), (7,)]
+    assert proof_snapshots == [(), (7,)]
     assert conversions == sorted(boundary.block_addrs_set)
 
 
@@ -418,20 +477,7 @@ def test_equivalent_boundaries_share_lifting_but_not_proof(monkeypatch):
     first = exact_function_range_boundary_8616(project, 0x1000e, 0x10011)
     second = exact_function_range_boundary_8616(project, 0x1000e, 0x10011)
     assert first is not None and second is not None and first is not second
-    conversions = []
-    proofs = []
-    native = vex_import._block_to_ir
-
-    def convert(block, **kwargs):
-        conversions.append(block.addr)
-        return native(block, **kwargs)
-
-    def preserve(current, function, address, artifact):
-        proofs.append(function)
-        return ()
-
-    monkeypatch.setattr(vex_import, '_block_to_ir', convert)
-    monkeypatch.setattr(vex_import, '_entry_domain_call_preservations_8616', preserve)
+    conversions, proofs = _lift_proof_seams(monkeypatch)
     with cache.native_import_request_8616():
         one = vex_import.build_x86_16_ir_function_artifact(project, first)
         two = vex_import.build_x86_16_ir_function_artifact(project, second)
@@ -605,3 +651,33 @@ def test_bounded_cache_retains_costly_surface_for_final_rebind():
         assert root_request() == {"capture": [1]}
         assert children[-1][3]() == {"capture": [1]}
     assert len(root_calls) == 1
+
+
+def test_conditional_census_artifacts_require_fresh_import() -> None:
+    """Caller mutation must not leak between repeated census-artifact imports.
+
+    The completed ``IRFunctionArtifact`` carries mutable ``summary`` and
+    ``lifecycle`` slots, so request-retained copies would corrupt later
+    imports under unchanged source — every import must return a fresh
+    artifact.
+    """
+    from inertia.ir import raw_boot_native_surface_cache as finished
+    from inertia.ir.core import IRFunctionArtifact
+
+    project, boundary, _, _ = _world()
+    completed = finished.RawBootNativeSurfaceCache8616()
+    source = object()
+
+    def build(current, function):
+        return IRFunctionArtifact(function.addr, summary={"materialized_count": 1})
+
+    first = finished.request_raw_boot_native_import_8616(
+        completed, project, source, boundary, build
+    )
+    assert first.summary["materialized_count"] == 1
+    first.summary["materialized_count"] = 0
+    second = finished.request_raw_boot_native_import_8616(
+        completed, project, source, boundary, build
+    )
+    assert second is not first
+    assert second.summary["materialized_count"] == 1

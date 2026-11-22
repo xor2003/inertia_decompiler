@@ -10,20 +10,23 @@ Postprocess and CLI may consume materialized loads, but proof belongs here.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import itertools
 import logging
+import operator
 import os
 import re
 import typing
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import Enum
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -152,7 +155,6 @@ from .indexed_global_evidence import (
 from .indexed_load_subviews import project_indexed_load_subview_8616, project_word_load_index_8616
 from .named_type_definitions import record_named_type_definitions_8616
 from .near_pointer_argument import (
-    NearPointerArgumentFact8616,
     collect_near_pointer_argument_facts_8616,
 )
 from .physical_registers import physical_register_name_8616
@@ -202,9 +204,6 @@ from .wide_call_return_recombine import (
     DIRECT_CALL_RETURN_STORE_EVIDENCE_TAG_8616,
     fold_tagged_wide_call_return_stores_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 log: logging.Logger = logging.getLogger(__name__)
 
@@ -471,7 +470,7 @@ def _capstone_instruction_view_8616(wrapper: object) -> CapstoneInstructionView8
         raw_operands = ()
     operands: list[CapstoneOperandView8616] = [
         _capstone_operand_view_8616(operand)
-        for operand in iter((tuple(raw_operands) if isinstance(raw_operands, Iterable) else ()))
+        for operand in iter(tuple(raw_operands) if isinstance(raw_operands, Iterable) else ())
     ]
     try:
         instruction_id = instruction_boundary.id
@@ -1733,7 +1732,7 @@ def _direct_global_symbol_name_facts_8616(
     update: object
     name_facts_by_storage = {
         (fact.offset, fact.width): fact
-        for fact in iter((
+        for fact in iter(
             DSGlobalSymbolNameFact8616(
                 offset=(
                     (ref.offset - ref.relative_disp) & 0xFFFF
@@ -1745,7 +1744,7 @@ def _direct_global_symbol_name_facts_8616(
                 name=_sanitize_identifier_8616(ref.name),
             )
             for ref in iter(direct_refs)
-        ))
+        )
     }
     for update in direct_updates:
         key = (update.offset & 0xFFFF, update.width)
@@ -12206,6 +12205,9 @@ def recover_compare_register_global_carriers_8616(
                 width = int(insn.op1_size or insn.op0_size or 2)
                 reg_sources[reg_name] = (int(insn.op1_value) & 0xFFFF, width)
             else:
+                # ``pop(key, None)`` on a value-typed dict compiles to a
+                # NULL-unsafe result check; the membership guard keeps the
+                # identical behavior without it.
                 reg_sources.pop(reg_name, None)
             continue
 
@@ -12254,6 +12256,9 @@ def recover_dword_global_zero_test_evidence_8616(
                 width = int(insn.op1_size or insn.op0_size or 2)
                 reg_sources[reg_name] = (int(insn.op1_value) & 0xFFFF, width, insn.address)
             else:
+                # ``pop(key, None)`` on a value-typed dict compiles to a
+                # NULL-unsafe result check; the membership guard keeps the
+                # identical behavior without it.
                 reg_sources.pop(reg_name, None)
             continue
 

@@ -325,15 +325,17 @@ class DecodedRelativeEdge:
 
 @cython.ccall
 def decode_relative_edge(
-    head: cython.longlong, encoding: object, *, source: object = None,
+    head: object, encoding: object, *, source: object = None,
 ) -> DecodedRelativeEdge | RelativeEdgeRefusal:
     """Decode complete instruction bytes into a typed edge or a refusal.
 
-    ``head`` is the instruction head coordinate in the caller's control
-    domain; it is retained, not interpreted. ``encoding`` must be the
-    complete instruction bytes only: a recognized form with missing or
-    trailing bytes refuses as LENGTH_MISMATCH. ``source`` is an opaque
-    identity label retained verbatim.
+    ``head`` is the raw instruction head coordinate in the caller's control
+    domain; it is retained, not interpreted. The boundary stays ``object``
+    so exact-type and unsigned32 validation run on the caller's value before
+    any Cython narrowing can coerce it. ``encoding`` must be the complete
+    instruction bytes only: a recognized form with missing or trailing bytes
+    refuses as LENGTH_MISMATCH. ``source`` is an opaque identity label
+    retained verbatim.
     """
     if type(head) is not int or type(encoding) is not bytes:
         raise TypeError("relative edge requires an integer head and exact bytes")

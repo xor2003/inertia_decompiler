@@ -245,7 +245,12 @@ def build_stack_variable_bindings_8616(
         var_name = None
         if preferred_names is not None:
             var_name = preferred_names.get(offset)
-        binding = StackVariableBinding(offset, size, var_name=var_name)
+        # Integral types normalize through ``operator.index`` so the compiled
+        # constructor always receives exact ints; non-integral offsets and
+        # sizes still raise the same loud TypeError instead of coercing.
+        binding = StackVariableBinding(
+            operator.index(offset), operator.index(size), var_name=var_name
+        )
         bindings.append(binding)
     return sorted(bindings, key=lambda b: b.bp_offset)
 

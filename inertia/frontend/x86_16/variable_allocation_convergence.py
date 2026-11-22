@@ -11,15 +11,16 @@ Lowering; orchestration lives in the CLI runtime.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import copy
 import enum
+import operator
 import typing
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
 from typing import Any, Literal
 
+import cython
 from angr import ailment
 from angr.knowledge_plugins.variables.variable_manager import VariableManagerInternal
 from angr.sim_type import (
@@ -60,9 +61,7 @@ from inertia.lowering.allocation_convergence import (
     NativeVariableKey,
 )
 from inertia.lowering.analysis_helpers import _dynamic_analysis_getattr_8616
-import dataclasses
-import operator
-import builtins
+
 Clinic = typing.TypeVar("Clinic")
 DecompilationVariableManager = typing.TypeVar("DecompilationVariableManager")
 DiGraph = typing.TypeVar("DiGraph")
@@ -74,7 +73,6 @@ Typehoon = typing.TypeVar("Typehoon")
 
 if typing.TYPE_CHECKING:
     from angr.analyses.decompiler.clinic import Clinic
-    from angr.analyses.decompiler.stack_item import StackItem
     from angr.analyses.typehoon import Typehoon
     from angr.knowledge_plugins.functions.function import PrototypeSource
     from angr.knowledge_plugins.variables.variable_manager import DecompilationVariableManager
@@ -146,7 +144,7 @@ def _container_type_fields(
     sub = depth + 1
     if isinstance(ty, SimTypeFunction):
         fields["proto"] = (
-            tuple(_type_key(a, sub) for a in iter((_dyn(ty, "args") or ()))),
+            tuple(_type_key(a, sub) for a in iter(_dyn(ty, "args") or ())),
             _type_key(_dyn(ty, "returnty"), sub),
             tuple(_dyn(ty, "arg_names") or ()),
             bool(_dyn(ty, "variadic")),
@@ -156,7 +154,7 @@ def _container_type_fields(
     elif isinstance(ty, SimTypeArray):
         fields["elem_type"] = _type_key(_dyn(ty, "elem_type"), sub)
         fields["length"] = _scalar(_dyn(ty, "length"))
-        fields["qualifier"] = tuple(_scalar(q) for q in iter((_dyn(ty, "qualifier") or ())))
+        fields["qualifier"] = tuple(_scalar(q) for q in iter(_dyn(ty, "qualifier") or ()))
     elif isinstance(ty, SimStruct):
         offsets = _dyn(ty, "offsets") or {}
         fields["name"] = _scalar(_dyn(ty, "name"))
@@ -237,19 +235,22 @@ def _register_expr_keyers() -> tuple[tuple[type[Any], Callable[[object], Allocat
 
     def _vvar(expr: object) -> AllocationStructuralKey:
         oident = _dyn(expr, "oident")
+        reg_vvars = _dyn(expr, "reg_vvars")
         return (
-            "vvar", _dyn(expr, "varid"), _dyn(expr, "size"), _scalar(_dyn(expr, "category")),
+            "vvar", _dyn(expr, "varid"), _dyn(expr, "bits"), _scalar(_dyn(expr, "category")),
             tuple(_scalar(x) for x in iter(oident)) if isinstance(oident, (tuple, list)) else _scalar(oident),
+            tuple(_expr_key(v) for v in iter(reg_vvars)) if isinstance(reg_vvars, (tuple, list)) else None,
         )
 
     def _call(expr: object) -> AllocationStructuralKey:
         target = _dyn(expr, "target")
+        arg_vvars = _dyn(expr, "arg_vvars")
         return (
             "call",
             target if isinstance(target, str) else _expr_key(target),
-            tuple(_expr_key(a) for a in iter((_dyn(expr, "args") or ()))),
-            _type_key(_dyn(expr, "prototype")),
-            _scalar(type(_dyn(expr, "calling_convention")).__name__),
+            tuple(_expr_key(a) for a in iter(_dyn(expr, "args") or ())),
+            _dyn(expr, "bits"),
+            tuple(_expr_key(v) for v in iter(arg_vvars)) if isinstance(arg_vvars, (tuple, list)) else None,
         )
 
     def _phi(expr: object) -> AllocationStructuralKey:
@@ -258,31 +259,47 @@ def _register_expr_keyers() -> tuple[tuple[type[Any], Callable[[object], Allocat
             "phi",
             tuple(sorted(
                 (src, ("absent_phi_input",) if v is None else _expr_key(v))
-                for src, v in iter((_dyn(expr, "src_and_vvars") or ()))
+                for src, v in iter(_dyn(expr, "src_and_vvars") or ())
             )),
         )
 
     return (
         (E.Const, lambda e: ("const", _dyn(e, "value"), _dyn(e, "bits"), _scalar(_dyn(e, "idx")))),
         (E.VirtualVariable, _vvar),
-        (E.Register, lambda e: ("reg", _dyn(e, "reg_offset"), _dyn(e, "size"), _scalar(_dyn(e, "idx")))),
-        (E.Tmp, lambda e: ("tmp", _dyn(e, "tmp_idx"), _dyn(e, "size"), _scalar(_dyn(e, "idx")))),
-        (E.StackBaseOffset, lambda e: ("sboff", _dyn(e, "offset"), _dyn(e, "size"))),
-        (E.BasePointerOffset, lambda e: ("bpoff", _dyn(e, "offset"), _dyn(e, "size"))),
-        (E.Load, lambda e: ("load", _dyn(e, "size"), _scalar(_dyn(e, "endness")), _expr_key(_dyn(e, "addr")), _scalar(_dyn(e, "idx")))),
+        (E.Register, lambda e: ("reg", _dyn(e, "reg_offset"), _dyn(e, "bits"), _scalar(_dyn(e, "idx")))),
+        (E.Tmp, lambda e: ("tmp", _dyn(e, "tmp_idx"), _dyn(e, "bits"), _scalar(_dyn(e, "idx")))),
+        (E.StackBaseOffset, lambda e: ("sboff", _dyn(e, "offset"), _dyn(e, "bits"))),
+        (E.BasePointerOffset, lambda e: ("bpoff", _scalar(_dyn(e, "base")), _dyn(e, "offset"), _dyn(e, "bits"))),
+        (E.Load, lambda e: (
+            "load", _dyn(e, "size"), _scalar(_dyn(e, "endness")), _expr_key(_dyn(e, "addr")),
+            _scalar(_dyn(e, "idx")),
+            _expr_key(_dyn(e, "guard")) if _dyn(e, "guard") is not None else None,
+            _expr_key(_dyn(e, "alt")) if _dyn(e, "alt") is not None else None,
+        )),
         (E.BinaryOp, lambda e: (
-            "binop", _dyn(e, "op"), _dyn(e, "bits"), _dyn(e, "depth"),
-            _dyn(e, "floating_point"), _dyn(e, "signed"),
+            "binop", _dyn(e, "op"), _dyn(e, "bits"), _dyn(e, "floating_point"), _dyn(e, "signed"),
+            _scalar(_dyn(e, "rounding_mode")), _dyn(e, "vector_count"), _dyn(e, "vector_size"),
             tuple(_expr_key(op) for op in builtins.iter(_dyn(e, "operands"))), _scalar(_dyn(e, "idx")),
         )),
         (E.UnaryOp, lambda e: ("unop", _dyn(e, "op"), _dyn(e, "bits"), _expr_key(_dyn(e, "operand")), _scalar(_dyn(e, "idx")))),
         (E.Convert, lambda e: (
-            "conv", _dyn(e, "from_bits"), _dyn(e, "to_bits"),
-            _dyn(e, "is_signed"), _expr_key(_dyn(e, "operand")), _scalar(_dyn(e, "idx")),
+            "conv", _dyn(e, "from_bits"), _dyn(e, "to_bits"), _dyn(e, "is_signed"),
+            _scalar(_dyn(e, "from_type")), _scalar(_dyn(e, "to_type")), _scalar(_dyn(e, "rounding_mode")),
+            _expr_key(_dyn(e, "operand")), _scalar(_dyn(e, "idx")),
         )),
-        (E.Reinterpret, lambda e: ("reinterp", _dyn(e, "from_bits"), _dyn(e, "to_bits"), _expr_key(_dyn(e, "operand")))),
-        (E.Extract, lambda e: ("extract", _dyn(e, "bit_offset"), _dyn(e, "bits"), _expr_key(_dyn(e, "operand")))),
-        (E.Insert, lambda e: ("insert", _expr_key(_dyn(e, "src")), _expr_key(_dyn(e, "dst")))),
+        (E.Reinterpret, lambda e: (
+            "reinterp", _dyn(e, "from_bits"), _dyn(e, "to_bits"),
+            _scalar(_dyn(e, "from_type")), _scalar(_dyn(e, "to_type")),
+            _expr_key(_dyn(e, "operand")),
+        )),
+        (E.Extract, lambda e: (
+            "extract", _dyn(e, "bits"), _expr_key(_dyn(e, "base")), _expr_key(_dyn(e, "offset")),
+            _scalar(_dyn(e, "endness")), _scalar(_dyn(e, "idx")),
+        )),
+        (E.Insert, lambda e: (
+            "insert", _expr_key(_dyn(e, "base")), _expr_key(_dyn(e, "offset")), _expr_key(_dyn(e, "value")),
+            _scalar(_dyn(e, "endness")), _scalar(_dyn(e, "idx")),
+        )),
         (E.ITE, lambda e: ("ite", _expr_key(_dyn(e, "cond")), _expr_key(_dyn(e, "iftrue")), _expr_key(_dyn(e, "iffalse")))),
         (E.Call, _call),
         (E.Phi, _phi),
@@ -331,7 +348,7 @@ def _register_stmt_keyers() -> tuple[tuple[type[Any], Callable[[object], Allocat
 
     def _cas(stmt: object) -> AllocationStructuralKey:
         return (
-            "cas", _dyn(stmt, "ins_addr"), _scalar(_dyn(stmt, "idx")),
+            "cas", _dyn(stmt, "ins_addr"), _scalar(_dyn(stmt, "idx")), _scalar(_dyn(stmt, "endness")),
             tuple(
                 _expr_key(e)
                 for e in iter((_dyn(stmt, "addr"), _dyn(stmt, "data_lo"), _dyn(stmt, "data_hi"), _dyn(stmt, "expd_lo"), _dyn(stmt, "expd_hi"), _dyn(stmt, "old_lo"), _dyn(stmt, "old_hi")))
@@ -343,20 +360,25 @@ def _register_stmt_keyers() -> tuple[tuple[type[Any], Callable[[object], Allocat
         return (
             "sideeffect", _dyn(stmt, "ins_addr"), _scalar(_dyn(stmt, "idx")), _expr_key(_dyn(stmt, "expr")),
             _expr_key(_dyn(stmt, "ret_expr")) if _dyn(stmt, "ret_expr") is not None else None,
+            _expr_key(_dyn(stmt, "fp_ret_expr")) if _dyn(stmt, "fp_ret_expr") is not None else None,
         )
 
     return (
-        (S.Store, lambda s_: ("store", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "addr")), _expr_key(_dyn(s_, "data")), _dyn(s_, "size"), _scalar(_dyn(s_, "endness")))),
+        (S.Store, lambda s_: (
+            "store", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "addr")),
+            _expr_key(_dyn(s_, "data")), _dyn(s_, "size"), _scalar(_dyn(s_, "endness")),
+            _expr_key(_dyn(s_, "guard")) if _dyn(s_, "guard") is not None else None,
+        )),
         (S.Assignment, lambda s_: ("assign", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "dst")), _expr_key(_dyn(s_, "src")))),
         (S.WeakAssignment, lambda s_: ("weak_assign", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "dst")), _expr_key(_dyn(s_, "src")))),
         (S.ConditionalJump, _cjump),
         (S.Jump, lambda s_: ("jump", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "target")))),
-        (S.Return, lambda s_: ("return", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), tuple(_expr_key(e) for e in iter((_dyn(s_, "ret_exprs") or ()))))),
+        (S.Return, lambda s_: ("return", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), tuple(_expr_key(e) for e in iter(_dyn(s_, "ret_exprs") or ())))),
         (S.Label, lambda s_: ("label", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _dyn(s_, "name"), _dyn(s_, "block_idx"))),
         (S.CAS, _cas),
         (S.SideEffectStatement, _sideeffect),
         (S.NoOp, lambda s_: ("noop", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")))),
-        (S.DirtyStatement, lambda s_: ("dirty", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _scalar(_dyn(s_, "cee")))),
+        (S.DirtyStatement, lambda s_: ("dirty", _dyn(s_, "ins_addr"), _scalar(_dyn(s_, "idx")), _expr_key(_dyn(s_, "dirty")))),
     )
 
 
@@ -384,8 +406,8 @@ def _calling_convention_key(cc: object) -> AllocationStructuralKey | None:
         type(cc).__name__,
         _scalar(_dyn(arch, "name")) if arch is not None else None,
         _dyn(cc, "sp_delta"),
-        tuple(_scalar(a) for a in iter((_dyn(cc, "ARGS") or ()))),
-        tuple(_scalar(a) for a in iter((_dyn(cc, "FP_ARGS") or ()))),
+        tuple(_scalar(a) for a in iter(_dyn(cc, "ARGS") or ())),
+        tuple(_scalar(a) for a in iter(_dyn(cc, "FP_ARGS") or ())),
     )
 
 
@@ -453,7 +475,7 @@ def fingerprint_allocation_inputs(
             (
                 varid,
                 _variable_key(var),
-                tuple(_scalar(x) for x in iter((_dyn(vvar, "oident") or ()))),
+                tuple(_scalar(x) for x in iter(_dyn(vvar, "oident") or ())),
                 _dyn(vvar, "bits"),
             )
             for varid, (vvar, var) in builtins.iter((clinic.arg_vvars or {}).items())
@@ -492,10 +514,10 @@ def fingerprint_allocation_inputs(
 
     return AllocationInputFingerprint(
         function_addr=func.addr,
-        argument_variables=tuple(_variable_key(v) for v in iter((clinic.arg_list or ()))),
+        argument_variables=tuple(_variable_key(v) for v in iter(clinic.arg_list or ())),
         argument_vvars=arg_vvars,
         vvar_to_vvar=vvar_to_vvar,
-        type_hints=tuple(sorted(_type_hint_key(loc, hint) for loc, hint in iter((clinic._type_hints or ())))),
+        type_hints=tuple(sorted(_type_hint_key(loc, hint) for loc, hint in iter(clinic._type_hints or ()))),
         manual_types=manual_types,
         stack_items=stack_items,
         prototype=prototype,
@@ -610,7 +632,7 @@ def capture_native_checkpoint(project: Project, clinic: Clinic) -> NativeAllocat
     names: list[tuple[SimVariable, str | None, cython.bint]] = []
     if manager is not None:
         names += [(v, v.name, v.renamed) for v in iter(manager._variables)]
-    names += [(v, v.name, v.renamed) for v in iter((clinic.arg_list or ())) if isinstance(v, SimVariable)]
+    names += [(v, v.name, v.renamed) for v in iter(clinic.arg_list or ()) if isinstance(v, SimVariable)]
     # SimType objects are mutable in place (e.g. .signed); deep-copy manual-type
     # and prototype evidence so a partial run cannot corrupt the checkpoint
     manual_type_copies: list[tuple[SimVariable, SimType]] = []

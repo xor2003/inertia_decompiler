@@ -13,7 +13,11 @@ from unittest.mock import Mock
 import pytest
 
 from tools.compiler_toolchain import compiler_coverage_runner as runner
-from tools.compiler_toolchain.compiler_coverage_result import CoverageOutcome
+from tools.compiler_toolchain.compiler_coverage_result import (
+    CoverageOutcome,
+    CoverageScope,
+    RoundtripVerdict,
+)
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), -float("inf")])
@@ -49,10 +53,11 @@ def test_external_fixture_uses_existing_owner_and_fingerprints_headers(tmp_path,
         source, output, expected_exit_code=0, runtime_headers={"RUNTIME.H": header},
         signature_catalog=catalog,
     )
-    assert result is CoverageOutcome.HARNESS_FAILED  # No report, not a fabricated pass.
+    assert result.outcome is CoverageOutcome.HARNESS_FAILED  # No report, not a fabricated pass.
     command = execute.call_args.args[0]
     assert command[:3] == [
-        sys.executable, "-m", "tools.compiler_toolchain.build_msc6_examples",
+        sys.executable, "-c",
+        "import sys; from tools.compiler_toolchain.build_msc6_examples import main; sys.exit(main())",
     ]
     assert "--decompile-ignore-local-sidecar-hints" in command
     assert command[command.index("--compiler-profile") + 1] == "msc6_ax"
@@ -83,7 +88,7 @@ def test_runtime_sources_and_expected_stdout_reach_child_and_provenance(tmp_path
         stage_budget_seconds=37,
         runtime_sources={"CSMRT.C": runtime},
     )
-    assert result is CoverageOutcome.HARNESS_FAILED
+    assert result.outcome is CoverageOutcome.HARNESS_FAILED
     command = execute.call_args.args[0]
     assert command[command.index("--harvest-stdout-contains") + 1] == "checksum = 637A4628"
     assert command[command.index("--runtime-source") + 1] == "CSMRT.C"
@@ -171,7 +176,10 @@ def test_source_identity_is_retained_and_changes_refuse_acceptance(tmp_path, mon
     source = tmp_path / "fixture.c"
     source.write_text("int main(void) { return 0; }")
     monkeypatch.setattr(runner, "ROOT", root)
-    monkeypatch.setattr(runner, "classify_roundtrip_report", lambda *args: CoverageOutcome.PASSED)
+    monkeypatch.setattr(
+        runner, "classify_roundtrip_verdict",
+        lambda *args: RoundtripVerdict(CoverageOutcome.PASSED, CoverageScope.UNPROVEN),
+    )
 
     def execute(*args):
         if changed:
@@ -182,7 +190,7 @@ def test_source_identity_is_retained_and_changes_refuse_acceptance(tmp_path, mon
     output = tmp_path / "case"
     outcome = runner.run_source_case(source, output)
     expected = CoverageOutcome.HARNESS_FAILED if changed else CoverageOutcome.PASSED
-    assert outcome is expected
+    assert outcome.outcome is expected
     report = json.loads((output / "coverage-result.json").read_text())
     assert report["implementation_unchanged"] is (not changed)
     assert report["inputs"]["implementation"]["sha256"]
@@ -278,7 +286,7 @@ def test_selected_profile_reaches_child_command_and_provenance(tmp_path, monkeyp
     monkeypatch.setattr(runner, "_execute", execute)
     output = tmp_path / "case"
     result = runner.run_source_case(source, output, compiler_profile=selection)
-    assert result is CoverageOutcome.HARNESS_FAILED
+    assert result.outcome is CoverageOutcome.HARNESS_FAILED
     command = execute.call_args.args[0]
     assert command[command.index("--compiler-profile") + 1] == "bc31-small"
     assert command[command.index("--profile-evidence") + 1] == str(registry)
@@ -324,7 +332,10 @@ def test_environment_drift_refuses_an_otherwise_passing_roundtrip(tmp_path, monk
     """A valid child report cannot attest to a different runtime environment."""
     source = tmp_path / "fixture.c"
     source.write_text("int main(void) { return 0; }")
-    monkeypatch.setattr(runner, "classify_roundtrip_report", lambda *args: CoverageOutcome.PASSED)
+    monkeypatch.setattr(
+        runner, "classify_roundtrip_verdict",
+        lambda *args: RoundtripVerdict(CoverageOutcome.PASSED, CoverageScope.UNPROVEN),
+    )
     monkeypatch.setattr(runner, "_execute", Mock(return_value=(0, False)))
     environment = Mock()
     environment.to_dict.side_effect = [
@@ -335,7 +346,7 @@ def test_environment_drift_refuses_an_otherwise_passing_roundtrip(tmp_path, monk
 
     outcome = runner.run_source_case(source, tmp_path / "case")
 
-    assert outcome is CoverageOutcome.HARNESS_FAILED
+    assert outcome.outcome is CoverageOutcome.HARNESS_FAILED
     report = json.loads((tmp_path / "case" / "coverage-result.json").read_text())
     assert report["environment_unchanged"] is False
     assert report["inputs"]["environment"] != report["environment_after"]
@@ -364,7 +375,7 @@ def test_timeout_kills_group_and_reaps_child(tmp_path, monkeypatch, disappeared)
     kill = Mock(side_effect=ProcessLookupError if disappeared else None)
     monkeypatch.setattr(runner.os, "killpg", kill)
     output = tmp_path / "case"
-    assert runner.run_existing_case("storage_classes", output, timeout=1) is CoverageOutcome.TIMED_OUT
+    assert runner.run_existing_case("storage_classes", output, timeout=1).outcome is CoverageOutcome.TIMED_OUT
     kill.assert_called_once_with(123, runner.signal.SIGKILL)
     assert process.wait.call_count == 2
     report = json.loads((output / "coverage-result.json").read_text())
@@ -375,7 +386,7 @@ def test_timeout_kills_group_and_reaps_child(tmp_path, monkeypatch, disappeared)
 def test_launch_failure_retains_structured_result(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.subprocess, "Popen", Mock(side_effect=OSError("launch failed")))
     output = tmp_path / "case"
-    assert runner.run_existing_case("storage_classes", output) is CoverageOutcome.HARNESS_FAILED
+    assert runner.run_existing_case("storage_classes", output).outcome is CoverageOutcome.HARNESS_FAILED
     report = json.loads((output / "coverage-result.json").read_text())
     assert report["outcome"] == "harness_failed"
     assert "launch failed" in report["error"]
@@ -386,7 +397,7 @@ def test_missing_report_is_not_success(tmp_path, monkeypatch):
     process.wait.return_value = 0
     launch = Mock(return_value=process)
     monkeypatch.setattr(runner.subprocess, "Popen", launch)
-    assert runner.run_existing_case("storage_classes", tmp_path / "case") is CoverageOutcome.HARNESS_FAILED
+    assert runner.run_existing_case("storage_classes", tmp_path / "case").outcome is CoverageOutcome.HARNESS_FAILED
     assert launch.call_args.kwargs["start_new_session"] is True
     assert launch.call_args.kwargs["env"]["PYTHONHASHSEED"] == "0"
 

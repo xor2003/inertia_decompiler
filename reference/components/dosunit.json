@@ -14,6 +14,7 @@
     "tools/dosunit/tests/test_dosunit_alarm_boundary.py",
     "tools/dosunit/tests/test_dosunit_binary_environment.py",
     "tools/dosunit/tests/test_dosunit_callee_scope.py",
+    "tools/dosunit/tests/test_dosunit_fuzz.py",
     "tools/dosunit/tests/test_dosunit_guarded_capture.py",
     "tools/dosunit/tests/test_dosunit_induction_soundness.py",
     "tools/dosunit/tests/test_dosunit_initial_image_relation.py",

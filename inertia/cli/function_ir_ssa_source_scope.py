@@ -12,11 +12,10 @@ because package initialization imports them.
 """
 
 from __future__ import annotations
-import cython
 
+import importlib.util
+import sys
 from pathlib import Path
-
-from inertia.ir import vex_bit_source
 
 _INERTIA_OWNER_NAMES_8616 = (
     "cache.py",
@@ -91,72 +90,95 @@ _SEMANTICS_OWNER_NAMES_8616 = (
 )
 
 
-def frontend_cache_source_files_8616(root: Path) -> tuple[Path, ...]:
-    """Follow normal frontend imports to their authoritative source locations.
+def _resolved_source_module_file_8616(module_name: str) -> Path | None:
+    """Return the implementing file for an installed Inertia module.
 
-    Former frontend owners relocated by the layer reorganization are imported
-    from their canonical packages so fingerprints hash implementations rather
-    than compatibility shims.
+    An already-loaded module contributes its bound ``__file__`` so the
+    fingerprint keeps hashing the implementation the process actually
+    imported; otherwise the standard import system's resolved origin is
+    used without executing the module, so custom ``sys.meta_path``
+    finders contribute the same file a real import would load. A
+    ``None`` entry in ``sys.modules`` marks a halted import, not a
+    loaded module, and ordinary import refuses it; resolution preserves
+    that refusal instead of bypassing the marker.
     """
-    from inertia import frontend, semantics
-    from inertia.frontend import (
-        real16_dosbox_entry_policy,
-        real16_dosbox_int21_frame,
-        real16_dosbox_resize,
-        x86_16,
-    )
-    from inertia.frontend.x86_16 import (
-        arch_86_16,
-        control_coordinates,
-        direction_step,
-        interrupt_contract,
-        lifter_backend,
-        lifter_import,
-        load_dos_mz,
-        load_dos_ne,
-        ne_resources,
-        simos_86_16,
-        vex_value_contract,
-    )
-    from inertia.ir import address_ir_8616
-    from inertia.semantics import (
-        alu_semantics,
-        callee_name_normalization,
-        compiler_helpers,
-        immediate_semantics,
-        status_flag_cfg_liveness,
-        status_flag_contracts,
-        status_flag_liveness,
-        string_instruction_artifact,
-    )
+    if module_name in sys.modules:
+        loaded = sys.modules[module_name]
+        if loaded is None:
+            raise ImportError(f"import of {module_name} halted; None in sys.modules")
+        loaded_file = loaded.__file__
+        return Path(loaded_file) if loaded_file is not None else None
+    spec = importlib.util.find_spec(module_name)
+    if spec is None:
+        raise ImportError(f"cannot resolve source module {module_name}")
+    if spec.origin is None:
+        return None
+    return Path(spec.origin)
 
-    modules = (
-        frontend, real16_dosbox_entry_policy, real16_dosbox_int21_frame,
-        real16_dosbox_resize, x86_16, arch_86_16, control_coordinates, interrupt_contract,
-        lifter_backend, lifter_import, load_dos_mz, load_dos_ne, ne_resources, simos_86_16,
-        direction_step, vex_value_contract, vex_bit_source, address_ir_8616,
-        semantics, alu_semantics, callee_name_normalization, compiler_helpers,
-        immediate_semantics, status_flag_contracts, status_flag_liveness,
-        status_flag_cfg_liveness, string_instruction_artifact,
+
+def _source_package_dir_8616(module_name: str) -> Path:
+    """Return the directory owning a resolved package or module file."""
+    module_file = _resolved_source_module_file_8616(module_name)
+    if module_file is None:
+        raise ImportError(f"cannot resolve source directory for {module_name}")
+    return module_file.parent
+
+
+def frontend_cache_source_files_8616(root: Path) -> tuple[Path, ...]:
+    """Follow canonical module resolution to authoritative source locations.
+
+    Former frontend owners relocated by the layer reorganization resolve
+    through their canonical package names so fingerprints hash
+    implementations rather than compatibility shims.
+    """
+    from inertia.frontend.x86_16 import lifter_backend
+
+    module_names = (
+        "inertia.frontend",
+        "inertia.frontend.real16_dosbox_entry_policy",
+        "inertia.frontend.real16_dosbox_int21_frame",
+        "inertia.frontend.real16_dosbox_resize",
+        "inertia.frontend.x86_16",
+        "inertia.frontend.x86_16.arch_86_16",
+        "inertia.frontend.x86_16.control_coordinates",
+        "inertia.frontend.x86_16.interrupt_contract",
+        "inertia.frontend.x86_16.lifter_backend",
+        "inertia.frontend.x86_16.lifter_import",
+        "inertia.frontend.x86_16.load_dos_mz",
+        "inertia.frontend.x86_16.load_dos_ne",
+        "inertia.frontend.x86_16.ne_resources",
+        "inertia.frontend.x86_16.simos_86_16",
+        "inertia.frontend.x86_16.direction_step",
+        "inertia.frontend.x86_16.vex_value_contract",
+        "inertia.ir.vex_bit_source",
+        "inertia.ir.address_ir_8616",
+        "inertia.semantics",
+        "inertia.semantics.alu_semantics",
+        "inertia.semantics.callee_name_normalization",
+        "inertia.semantics.compiler_helpers",
+        "inertia.semantics.immediate_semantics",
+        "inertia.semantics.status_flag_contracts",
+        "inertia.semantics.status_flag_liveness",
+        "inertia.semantics.status_flag_cfg_liveness",
+        "inertia.semantics.string_instruction_artifact",
+    )
+    module_files = (
+        _resolved_source_module_file_8616(name) for name in iter(module_names)
     )
     return (
-        *(Path(module.__file__) for module in iter(modules) if module.__file__ is not None),
+        *(path for path in iter(module_files) if path is not None),
         root / lifter_backend.LIFTER_SOURCE,
     )
 
 
 def function_ir_ssa_cache_source_files_8616(root: Path) -> tuple[Path, ...]:
     """Return exact frontend, IR, analysis, and cache artifact owners."""
-    from inertia import ir, pipeline, semantics
-    from inertia.frontend import x86_16
-    from inertia.ir import analysis as ir_analysis
-
     inertia_root = root / "inertia" / "cli"
-    x86_root = Path(x86_16.__file__).parent
-    ir_root = Path(ir.__file__).parent
-    analysis_root = Path(ir_analysis.__file__).parent
-    semantics_root = Path(semantics.__file__).parent
-    pipeline_root = Path(pipeline.__file__).parent
+    x86_root = _source_package_dir_8616("inertia.frontend.x86_16")
+    ir_root = _source_package_dir_8616("inertia.ir")
+    analysis_root = _source_package_dir_8616("inertia.ir.analysis")
+    semantics_root = _source_package_dir_8616("inertia.semantics")
+    pipeline_root = _source_package_dir_8616("inertia.pipeline")
     discovered = {
         *(inertia_root / name for name in iter(_INERTIA_OWNER_NAMES_8616)),
         *(x86_root / name for name in iter(_FRONTEND_OWNER_NAMES_8616)),

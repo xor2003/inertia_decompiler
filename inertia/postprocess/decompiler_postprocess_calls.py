@@ -2166,6 +2166,52 @@ class CallsiteMaterializationStats:
     failure_count: cython.longlong = 0
     known_prototype_arg_mismatches: object = field(default_factory=list)
 
+    _REPR_FIELD_NAMES_8616 = (
+        "callsite_materialization_attempt_count",
+        "callsite_materialization_cache_hit_count",
+        "callsite_materialization_cache_refused_count",
+        "no_live_summarized_call_refusal_count",
+        "callsite_count",
+        "call_target_fact_count",
+        "call_target_materialized_count",
+        "call_arg_fact_count",
+        "call_arg_materialized_count",
+        "bp_slot_arg_value_normalized_count",
+        "pointer_arg_materialized_count",
+        "push_order_reversed_count",
+        "physical_arg_width_override_count",
+        "direct_push_override_recent_store_count",
+        "consumed_outgoing_stack_placeholder_count",
+        "live_setup_definition_preserved_count",
+        "stale_target_rejected_count",
+        "known_prototype_arg_mismatch_count",
+        "has_push_arg_evidence_count",
+        "no_push_arg_evidence_count",
+        "source_proven_stack_probe_count",
+        "byte_merge_raw_fact_count",
+        "byte_merge_classified_fact_count",
+        "byte_merge_materialized_count",
+        "byte_merge_refused_count",
+        "failure_count",
+        "known_prototype_arg_mismatches",
+    )
+
+    def __repr__(self: CallsiteMaterializationStats) -> str:
+        """Render every counter explicitly, thread-safely.
+
+        The Cython-generated dataclass ``__repr__`` for compiled classes
+        consults a thread-local spec cache: called from a worker thread it
+        raises ``'_thread._local' object has no attribute 'running'`` and
+        crashes the diagnostics that quote these stats. This explicit
+        rendering keeps the same ``Name(field=value, ...)`` shape in every
+        thread.
+        """
+        parts: list = []
+        name: object
+        for name in self._REPR_FIELD_NAMES_8616:
+            parts.append(f"{name}={getattr(self, name)!r}")
+        return type(self).__name__ + "(" + ", ".join(parts) + ")"
+
     @property
     def raw_fact_count(self: CallsiteMaterializationStats) -> cython.longlong:
         """Return all raw callsite facts observed by this compatibility pass."""
@@ -4035,6 +4081,41 @@ def prune_consumed_segmented_stack_byte_arg_stores_8616(
 
 
 @cython.ccall
+def _record_consumed_store_slot_token_8616(
+    stmt: StructuredAstValue, codegen: StructuredAstValue,
+) -> None:
+    """Record the slot token for one store consumed by its adjacent call.
+
+    The segmented consumed-store pruner drops outgoing argument stores the
+    materialized call absorbs; the render-refresh preservation gate needs
+    exactly these slots as its authorization evidence.
+    """
+    assignment: object
+    lhs: object
+    variable: object
+    offset: object
+    size: object
+    sign: object
+    existing: object
+    assignment = _prune_consumed_segmented_stack_byte_arg_stores_8616___top_level_assignment_node_8616(stmt)
+    if assignment is None:
+        return
+    lhs = getattr(assignment, "lhs", None)
+    variable = getattr(lhs, "variable", None)
+    offset = getattr(variable, "offset", None)
+    if not isinstance(offset, int):
+        return
+    size = getattr(variable, "size", None)
+    if not isinstance(size, int) or size <= 0:
+        size = 2
+    sign = "+" if offset >= 0 else "-"
+    token = f"stack_slot:SS:BP{sign}0x{abs(offset):x}:size{int(size)}"
+    existing = getattr(codegen, "_inertia_callsite_pruned_stack_write_tokens_8616", ())
+    if not isinstance(existing, tuple):
+        existing = ()
+    codegen._inertia_callsite_pruned_stack_write_tokens_8616 = (*existing, token)
+
+
 def _prune_consumed_segmented_stack_byte_arg_stores_8616___prune_statement_list_8616(
     statements: object,
     *,
@@ -4056,6 +4137,7 @@ def _prune_consumed_segmented_stack_byte_arg_stores_8616___prune_statement_list_
     for idx, stmt in enumerate(statements):
         if _prune_consumed_segmented_stack_byte_arg_stores_8616___statement_is_consumed_store_8616(statements, idx, codegen=codegen, debug_enabled=debug_enabled, project=project, summary_map=summary_map):
             _prune_consumed_segmented_stack_byte_arg_stores_8616___debug("pruned", idx=idx, stmt=str(stmt), next=str(statements[idx + 1]), debug_enabled=debug_enabled)
+            _record_consumed_store_slot_token_8616(stmt, codegen)
             changed = True
             codegen._inertia_consumed_segmented_stack_byte_arg_store_pruned_8616 = (
                 int(getattr(codegen, "_inertia_consumed_segmented_stack_byte_arg_store_pruned_8616", 0) or 0) + 1
@@ -17348,12 +17430,16 @@ class _CallsiteStackArgsMaterializer8616:
             stack_probe_seen=stack_probe_seen,
         ):
             if self._next_statement_is_materialized_direct_push_call_8616(statements, idx):
+                self.stats.consumed_outgoing_stack_placeholder_count += 1
+                self._record_pruned_stack_write_token_8616(stmt)
                 return "drop_placeholder"
             self._probe_next_call_debug_8616(statements, idx, 'refuse-placeholder-consume')
         if self._is_outgoing_stack_slot_placeholder_store_statement(
             stmt, stack_probe_seen=stack_probe_seen
         ):
             if self._next_statement_is_materialized_direct_push_call_8616(statements, idx):
+                self.stats.consumed_outgoing_stack_placeholder_count += 1
+                self._record_pruned_stack_write_token_8616(stmt)
                 return "drop_placeholder"
             self._probe_next_call_debug_8616(statements, idx, 'refuse-slot-placeholder-consume', stmt)
         return None
@@ -17408,6 +17494,8 @@ class _CallsiteStackArgsMaterializer8616:
             and self._is_typed_stack_probe_seg_u8_byte_pair_8616(stmt, statements[idx + 1], typed_probe_fact)
         ):
             self.stats.consumed_outgoing_stack_placeholder_count += 2
+            self._record_pruned_stack_write_token_8616(stmt)
+            self._record_pruned_stack_write_token_8616(statements[idx + 1])
             return "drop_pair", helper_or_helper_zone_active
         if self._is_stack_probe_frame_artifact_store_statement(stmt):
             if not helper_or_helper_zone_active and not stack_probe_seen:
@@ -17417,6 +17505,7 @@ class _CallsiteStackArgsMaterializer8616:
             if not self._later_non_probe_call_has_materialized_args_8616(statements, idx):
                 return "keep", helper_or_helper_zone_active
             self.stats.consumed_outgoing_stack_placeholder_count += 1
+            self._record_pruned_stack_write_token_8616(stmt)
             return "drop_placeholder", helper_or_helper_zone_active
         if helper_or_helper_zone_active:
             placeholder_action = self._probe_placeholder_store_action_8616(stmt, idx, statements, stack_probe_seen)
@@ -22107,6 +22196,18 @@ class _CallsiteStackArgsMaterializer8616:
         return None
 
     @cython.ccall
+    @cython.ccall
+    def _record_pruned_stack_write_tokens_for_indices_8616(self,
+        new_statements: object, indices: object,
+    ) -> None:
+        """Record slot tokens for every consumed outgoing-argument store."""
+        stmt: object
+        for index in tuple(indices):
+            if 0 <= index < len(new_statements):
+                stmt = new_statements[index]
+                self._record_pruned_stack_write_token_8616(stmt)
+
+    @cython.ccall
     def _prune_consumed_direct_push_source_stores_8616(self,
         call: object,
         push_sources: object,
@@ -22114,10 +22215,12 @@ class _CallsiteStackArgsMaterializer8616:
     *, i: StructuredAstValue,new_statements: StructuredAstValue,statements: StructuredAstValue) -> cython.longlong:
         """Consume only stores matching recorded PUSH identities and values."""
         sources_by_instruction: object
-        if not self.prune_consumed_arg_stores:
-            return 0
         if call is None or not _boundary_tuple_8616(getattr(call, "args", ()) or ()):
             return 0
+        if not self.prune_consumed_arg_stores:
+            # Still record the argument-source slots below when backtracking
+            # identifies them; only the deletion is skipped in this mode.
+            pass
         physical_push_count = len(push_sources) if isinstance(push_sources, tuple) else 0
         if physical_push_count <= 0:
             return 0
@@ -22135,11 +22238,19 @@ class _CallsiteStackArgsMaterializer8616:
                 new_statements, push_sources, physical_push_count,
                 typed_probe_fact, consumed_rhs, consumed_indices,
             )
+        # Argument sources consumed from stack-slot stores are recorded as
+        # slot tokens even when the statements themselves are preserved
+        # (regen-replay disables the prune): the regenerated render drops
+        # these dead stores, and the render-refresh preservation gate needs
+        # exactly this consumption as its authorization evidence.
+        self._record_pruned_stack_write_tokens_for_indices_8616(new_statements, consumed_indices)
         sources_by_instruction = self._direct_push_store_evidence_map_8616(
             call, consumed_rhs, consumed_indices, physical_push_count,
             push_sources, new_statements,
         )
         if sources_by_instruction is None:
+            return 0
+        if not self.prune_consumed_arg_stores:
             return 0
         cleanup_indices = sorted(
             set(consumed_indices) | set(self._consumed_stack_store_carrier_indices_8616(consumed_indices, new_statements=new_statements))
@@ -22149,6 +22260,7 @@ class _CallsiteStackArgsMaterializer8616:
             new_statements,
             cleanup_indices,
         )
+        self._record_pruned_stack_write_tokens_for_indices_8616(new_statements, cleanup_indices)
         self._delete_consumed_indices_8616(
             new_statements,
             cleanup_indices,

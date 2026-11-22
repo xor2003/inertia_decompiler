@@ -117,6 +117,13 @@ class FrameKind(StrEnum):
     FAR16 = "far16"
 
 
+class ReplaySide(StrEnum):
+    """Which differential run a side-scoped memory patch seeds."""
+
+    ORACLE = "oracle"
+    CANDIDATE = "candidate"
+
+
 class ReplayEventKind(StrEnum):
     """Typed reason an execution produced an event record."""
 
@@ -220,6 +227,29 @@ class Real16Image:
 
 
 @dataclass(frozen=True, slots=True)
+class Real16MemoryPatch:
+    """One declared segmented patch, optionally scoped to a single side.
+
+    ``side=None`` seeds both differential runs; ``ORACLE``/``CANDIDATE``
+    seeds only that side's guest. Two binaries' differing data layouts can
+    collide at the same shared-DS linear address — a flat patch list cannot
+    express "each side reads its own bytes there", so pairing harnesses
+    scope such seeds explicitly.
+    """
+
+    at: SegOffset
+    data: bytes
+    side: ReplaySide | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse empty payloads and coerce the declared side to its enum."""
+        if not self.data:
+            raise ValueError("patch bytes cannot be empty")
+        if self.side is not None and not isinstance(self.side, ReplaySide):
+            object.__setattr__(self, "side", ReplaySide(self.side))
+
+
+@dataclass(frozen=True, slots=True)
 class Real16Vector:
     """Concrete initial machine state, memory patches and declared observations.
 
@@ -242,13 +272,23 @@ class Real16Vector:
     segments: tuple[tuple[str, int], ...]
     frame: CallerFrame
     high_halves: tuple[tuple[str, int], ...] = ()
-    memory: tuple[tuple[SegOffset, bytes], ...] = ()
+    memory: tuple[Real16MemoryPatch, ...] = ()
     observations: tuple[tuple[SegOffset, int], ...] = ()
     flags_mask: int = 0
 
     def __post_init__(self) -> None:
-        """Bound the declared flag mask to the 32-bit EFLAGS domain."""
+        """Bound the flag mask and normalize patches to the owned type.
+
+        Legacy ``(SegOffset, bytes)`` pairs become shared ``Real16MemoryPatch``
+        entries so every consumer sees one canonical element type.
+        """
         effective_flags_mask(self.flags_mask)
+        normalized = tuple(
+            patch if isinstance(patch, Real16MemoryPatch)
+            else Real16MemoryPatch(*patch)
+            for patch in self.memory
+        )
+        object.__setattr__(self, "memory", normalized)
 
 
 @dataclass(frozen=True, slots=True)
