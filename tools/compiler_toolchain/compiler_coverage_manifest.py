@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DOS_83_NAME = re.compile(r"^[A-Za-z0-9_.$-]{1,8}\.[A-Za-z0-9_.$-]{1,3}$")
 MAX_CASE_BUDGET_SECONDS: int = 600
-MAX_STAGE_BUDGET_SECONDS: int = 120
+MAX_STAGE_BUDGET_SECONDS: int = 140
 
 
 class ScopeStatus(StrEnum):
