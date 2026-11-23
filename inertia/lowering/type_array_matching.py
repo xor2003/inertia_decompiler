@@ -870,10 +870,13 @@ def _run_array_expression_matching_8616(
                     if not bridge.allows_object_lowering(base_key)
                 }
             )
+            _am_marks.append(("pre-candidates", _am_time.perf_counter()))
             typed_ir_candidates = _typed_ir_array_candidates(codegen)
             typed_string_candidates = _typed_string_array_candidates(codegen)
+            _am_marks.append(("candidates", _am_time.perf_counter()))
             typed_ir_candidates = _limit_sorted_mapping_8616(typed_ir_candidates, MAX_TYPED_ARRAY_CANDIDATES)
             typed_string_candidates = _limit_sorted_mapping_8616(typed_string_candidates, MAX_TYPED_ARRAY_CANDIDATES)
+            _am_marks.append(("candidates-done", _am_time.perf_counter()))
             # Dynamic codegen boundary: attach optional array-matching metadata to third-party angr codegen.
             typing.cast(typing.Any, codegen)._inertia_array_matching_applied = True
             typing.cast(typing.Any, codegen)._inertia_array_matching_bridge = bridge
