@@ -83,3 +83,27 @@ def test_observation_shares_stage_and_body_reads_but_never_next_observation(muta
     readiness = owner.function_stage_readiness_8616(project, BASE, Stage.TYPES)
     assert readiness.verdict is FunctionStageVerdict8616.STALE
     assert readiness.failure is failure
+
+
+def test_ir_authority_alive_binds_the_owned_body_digest() -> None:
+    """The IR authority check reaches the owned digest through the module import.
+
+    A function-local relative import of ``function_readiness_contracts`` used
+    to resolve against ``inertia.pipeline`` and raise ``ModuleNotFoundError`` on
+    every check; the structuring stage swallowed that as a failed stack
+    lowering and the function ended ``validation_failed`` without a cause.
+    """
+    project, _ = _project(MOV_AX_BX_RET)
+    artifact = function_ssa_artifact_at_address_8616(project, BASE).artifact
+    assert artifact is not None
+    body_digest = contracts.function_artifact_body_digest_8616(artifact)
+    assert body_digest is not None
+    item = f"ir:{type(artifact).__qualname__}:{body_digest}"
+    live = owner._ir_authority_alive_8616(
+        (artifact, None), (item,), owner._EvidenceFingerprintWalk8616()
+    )
+    stale = owner._ir_authority_alive_8616(
+        (artifact,), (f"ir:{type(artifact).__qualname__}:stale",), owner._EvidenceFingerprintWalk8616()
+    )
+    assert live
+    assert not stale

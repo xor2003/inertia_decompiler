@@ -581,9 +581,8 @@ def _ir_authority_alive_8616(
         # (function_artifact_body_digest_8616); the generic fingerprint walk
         # re-derives it from scratch per observation. Composing the typed
         # "ir:" prefix over the memoized digest observes the live content on
-        # every call while skipping the repeated structural walk.
-        from .function_readiness_contracts import function_artifact_body_digest_8616
-
+        # every call while skipping the repeated structural walk. The digest
+        # owner is bound by the module import above, never a relative import.
         body_digest = function_artifact_body_digest_8616(artifact)
         if body_digest is not None:
             fingerprint = f"ir:{type(artifact).__qualname__}:{body_digest}"
