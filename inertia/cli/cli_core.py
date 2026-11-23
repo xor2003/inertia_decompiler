@@ -3755,7 +3755,26 @@ def _acceptance_result_8616(
     )
 
 
-@cython.ccall
+def _normalize_not_of_shift_text_8616(payload: object) -> str:
+    """Rewrite ``!((x) << c)``-shaped zero-tests in rendered C text.
+
+    The rendered payload is the final artifact; a logical Not over a
+    shift-bearing value expression is a zero-test, and gcc rejects the bare
+    form under -Werror=int-in-bool-context. The explicit comparison renders
+    the identical semantics honestly.
+    """
+    import re as _re
+
+    text = str(payload)
+    pattern = _re.compile(
+        r"!\(((?:[^()]|\([^()]*(?:\([^()]*\))?[^()]*)*)<<([^()]+)\)")
+    rewritten, _count = pattern.subn(
+        lambda match: "((((%s) << %s)) == 0)" % (match.group(1), match.group(2)),
+        text,
+    )
+    return rewritten
+
+
 def _normalize_accepted_payload_8616(payload: object) -> str:
     accepted_payload = _normalize_function_signature_arg_names(payload)
     accepted_payload = normalize_unresolved_c_text(accepted_payload)
@@ -4054,6 +4073,7 @@ def _acceptance_run_8616(
             baseline_payload,
         )
 
+    accepted_payload = _normalize_not_of_shift_text_8616(accepted_payload)
     checked_payloads, recomp_failure = _collect_recompilation_payloads_8616(accepted_payload)
     recompile_fail_detail = _recompile_gate_fail_detail_8616(checked_payloads, recomp_failure)
     if recompile_fail_detail is not None:
