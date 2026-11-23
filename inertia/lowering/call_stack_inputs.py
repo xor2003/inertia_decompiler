@@ -50,6 +50,11 @@ from .call_stack_input_contracts import (
     direct_call_target_8616,
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
+from .runtime_sp_ownership import (
+    RuntimeSPOwnershipScope8616,
+    runtime_sp_ownership_scope_8616,
+    unowned_runtime_sp_observations_8616,
+)
 from .entry_stack_pointer_capture import (
     EntryStackPointerCapture8616,
     revalidate_entry_stack_pointer_capture_8616,
@@ -382,48 +387,19 @@ def _existing_binding_is_current(codegen: object, function: StackPointerCaptureF
     return True
 
 
-_ESP_RUNTIME_STATE_SLOT_8616 = 0x1_0018
-
-
 def _has_unowned_sp(
     root: object, allowed: object, *, esp_lane_addr: cython.longlong = -1,
     esp_lane_region: cython.longlong = -1, gp_owned_nodes: object = (),
 ) -> cython.bint:
     """Require all remaining runtime-SP observations to have a proved owner.
 
-    When an entry-SP capture publication exists (``esp_lane_addr`` is its
-    canonical slot), esp-lane runtime-state CVariables at that exact slot,
-    region and category are projections of the captured entry value — the
-    GP-lowering materializes them from the live-in version before the
-    capture publishes its owner — and count as owned. Independently, a
-    runtime-SP observation inside a node the GP-lowering owner materialized
-    (its pinned, typed record of safe live-in reads and subview lane writes)
-    is proven to be exactly that observation; unsafe current-state reads are
-    refused by that owner and never appear here. Any other SP observation
-    still requires its own owner.
+    The ownership rule is the contracts owner's
+    (``unowned_runtime_sp_observations_8616``), shared with the independent
+    validation so neither can be stricter than the other; this gate reports
+    the verdict and keeps its focused diagnostics.
     """
-    allowed_ids = {id(node) for item in iter(allowed) for node in builtins.iter(_iter_c_nodes_deep_8616(item))}
-    gp_owned_ids: set[cython.longlong] = set()
-    for pinned in iter(gp_owned_nodes):
-        gp_owned_ids.add(id(pinned))
-        for inner in _iter_c_nodes_deep_8616(pinned):
-            gp_owned_ids.add(id(inner))
-    _usp_unowned: list[object] = []
-    for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
-        if id(node) in allowed_ids or not isinstance(node, c.CVariable):
-            continue
-        if not call_stack_has_runtime_sp_8616(node):
-            continue
-        if (
-            esp_lane_addr >= 0
-            and _is_capture_backed_esp_lane_8616(node, esp_lane_addr, esp_lane_region)
-        ):
-            continue
-        if id(node) in gp_owned_ids:
-            continue
-        _usp_unowned.append(node)
-        if len(_usp_unowned) >= 8:
-            break
+    scope = RuntimeSPOwnershipScope8616(esp_lane_addr, esp_lane_region, gp_owned_nodes)
+    _usp_unowned = list(unowned_runtime_sp_observations_8616(root, allowed, scope))
     if _usp_unowned:
         import os as _usp_os
         if _usp_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
@@ -435,8 +411,8 @@ def _has_unowned_sp(
                         "[pass] USP unowned var=%r category=%r addr=%r off=%r size=%r lane=%d gp-rec=%d gp-hit=%s\n"
                         % (variable, getattr(variable, "category", None),
                            getattr(variable, "addr", None), getattr(variable, "offset", None),
-                           getattr(variable, "size", None), esp_lane_addr, len(gp_owned_ids),
-                           id(_usp_node) in gp_owned_ids))
+                           getattr(variable, "size", None), esp_lane_addr, len(tuple(gp_owned_nodes)),
+                           any(_usp_node is _pinned for _pinned in builtins.iter(gp_owned_nodes))))
                 try:
                     _usp_f.write("[pass] USP owner-stmt %s\n"
                                  % (_usp_statement_outline_8616(_usp_owner),))
@@ -466,24 +442,6 @@ def _usp_statement_outline_8616(statement: object) -> object:
         else:
             parts.append(_usp_kind)
     return "CStatements[%s]" % (", ".join(parts)[:180],)
-
-
-@cython.ccall
-def _is_capture_backed_esp_lane_8616(
-    node: object, esp_lane_addr: cython.longlong, esp_lane_region: cython.longlong,
-) -> cython.bint:
-    """Return whether one CVariable is the canonical esp runtime-state lane."""
-    from angr.sim_variable import SimMemoryVariable
-
-    variable = getattr(node, "variable", None)
-    return bool(
-        isinstance(variable, SimMemoryVariable)
-        and operator.eq(variable.addr, esp_lane_addr)
-        and operator.eq(variable.size, 4)
-        and variable.category == "inertia_gp_register_state"
-        and isinstance(variable.region, int)
-        and operator.eq(variable.region, esp_lane_region)
-    )
 
 
 @cython.dataclasses.dataclass
@@ -734,6 +692,9 @@ def lower_call_stack_inputs_8616(
     failure: object
     function: object
     source: object
+    import time as _ph_time
+
+    _ph_enter = _ph_time.perf_counter()
     function = cast(_CodegenBindings8616, codegen).cfunc
     source = current_call_stack_source_8616(codegen)
     if function is None or source is None:
@@ -773,22 +734,18 @@ def lower_call_stack_inputs_8616(
         scoped_caller_scope=scoped_caller_scope,
         preferred_tmp_id=wrapper_entry_tmp)
     allowed = (tuple((capture.assignment,)) if capture is not None else tuple(())) + tuple(wrappers)
-    esp_lane_addr = _ESP_RUNTIME_STATE_SLOT_8616 if capture is not None else -1
-    esp_lane_region = function.addr if capture is not None else -1
-    gp_owned_nodes = getattr(
-        cast(typing.Any, codegen), "_inertia_gp_materialized_lane_nodes_8616", ())
-    if not isinstance(gp_owned_nodes, (tuple, frozenset)):
-        gp_owned_nodes = ()
+    sp_scope = runtime_sp_ownership_scope_8616(codegen, function.addr, capture)
     if _has_unowned_sp(
         function.statements, allowed,
-        esp_lane_addr=esp_lane_addr, esp_lane_region=esp_lane_region,
-        gp_owned_nodes=gp_owned_nodes,
+        esp_lane_addr=sp_scope.esp_lane_addr, esp_lane_region=sp_scope.esp_lane_region,
+        gp_owned_nodes=sp_scope.gp_owned_nodes,
     ):
         _csi_log_8616("unowned-sp", len(sites), 0)
         return _outcome(len(sites), 0, CallStackInputFailure8616.UNOWNED_SP_USE)
     import time as _ph_time
 
     _ph_t0 = _ph_time.perf_counter()
+    _ph_pre = _ph_t0 - _ph_enter
     _ph_collect = 0.0
     _ph_capture = 0.0
     _ph_material = 0.0

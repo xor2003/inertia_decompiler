@@ -238,6 +238,56 @@ def test_capture_backs_gp_lowered_esp_reads_in_loops():
         foreign_root, (), esp_lane_addr=0x10018, esp_lane_region=0x1000)
 
 
+def test_validation_shares_the_runtime_sp_ownership_rule():
+    """Independent validation applies the materializing gate's runtime-SP rule.
+
+    The validator used to own the capture assignment and verified contexts
+    only, refusing the capture-backed esp lane and the GP-lowering's pinned
+    materializations that the gate itself accepts; every such tree then ended
+    ``call_stack_input_invalid``. Both now consume the contracts owner's scope.
+    """
+    from angr.sim_variable import SimMemoryVariable
+
+    from inertia.lowering.runtime_sp_ownership import (
+        RuntimeSPOwnershipScope8616,
+        runtime_sp_ownership_scope_8616,
+        unowned_runtime_sp_observations_8616,
+    )
+    from inertia.validation.validation_call_stack_inputs import _unowned_sp_use
+
+    def lane(region: int) -> c.CVariable:
+        return c.CVariable(
+            SimMemoryVariable(0x10018, 4, name='inertia_esp', region=region,
+                              category='inertia_gp_register_state'),
+            variable_type=SimTypeInt(False), codegen=codegen)
+
+    codegen, _ = _fixture()
+    root = c.CStatements([c.CExpressionStatement(lane(0x1000), codegen=codegen)], codegen=codegen)
+    capture = SimpleNamespace(assignment=c.CConstant(0, SimTypeInt(False), codegen=codegen))
+
+    # No capture: the lane read has no owner and both gates refuse it.
+    assert _unowned_sp_use(codegen, 0x1000, root, None, ())
+    assert unowned_runtime_sp_observations_8616(root, (), runtime_sp_ownership_scope_8616(codegen, 0x1000, None))
+    # A present capture backs this function's canonical lane.
+    assert not _unowned_sp_use(codegen, 0x1000, root, capture, ())
+    # The scope is derived once: slot and region follow the capture's presence.
+    scope = runtime_sp_ownership_scope_8616(codegen, 0x1000, capture)
+    assert (scope.esp_lane_addr, scope.esp_lane_region) == (0x10018, 0x1000)
+    # A foreign-region lookalike is backed by no capture of this function.
+    foreign = c.CStatements([c.CExpressionStatement(lane(0x2000), codegen=codegen)], codegen=codegen)
+    assert _unowned_sp_use(codegen, 0x1000, foreign, capture, ())
+    # The GP-lowering owner's pinned materialization is owned without a capture.
+    pinned = lane(0x1000)
+    pinned_root = c.CStatements([c.CExpressionStatement(pinned, codegen=codegen)], codegen=codegen)
+    codegen._inertia_gp_materialized_lane_nodes_8616 = (pinned,)
+    assert not _unowned_sp_use(codegen, 0x1000, pinned_root, None, ())
+    # An allowed owner node (a verified context) owns the observation under it.
+    codegen._inertia_gp_materialized_lane_nodes_8616 = ()
+    context = SimpleNamespace(wrapper=c.CExpressionStatement(pinned, codegen=codegen))
+    assert not _unowned_sp_use(codegen, 0x1000, pinned_root, None, (context,))
+    assert RuntimeSPOwnershipScope8616(-1, -1, ()).esp_lane_addr == -1
+
+
 def test_displaced_entry_capture_still_refuses_inside_loop():
     """A capture pushed into a loop body is conditional and must refuse.
 

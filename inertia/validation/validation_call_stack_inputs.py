@@ -41,6 +41,10 @@ from inertia.lowering.call_stack_input_contracts import (
     direct_call_target_8616,
 )
 from inertia.lowering.call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
+from inertia.lowering.runtime_sp_ownership import (
+    runtime_sp_ownership_scope_8616,
+    unowned_runtime_sp_observations_8616,
+)
 from inertia.lowering.entry_stack_pointer_capture import (
     EntryStackPointerCaptureObservation8616,
     ScopedCallPositionAuthority8616,
@@ -214,23 +218,21 @@ def _verify_context(codegen: object, wrapper: c.CMultiStatementExpression, sourc
     return _VerifiedContext8616(wrapper, marker, logical)
 
 
-def _unowned_sp_use(root: object, capture: object,
+def _unowned_sp_use(codegen: object, function_addr: cython.longlong, root: object, capture: object,
                     contexts: object) -> cython.bint:
-    """Refuse retained/current SP observations not proved compatible with the ABI."""
-    view: object
-    context: object
-    node: object
-    allowed: set[cython.longlong] = set()
-    if capture is not None:
-        allowed.update(id(node) for node in builtins.iter(_iter_c_nodes_deep_8616(capture.assignment)))
-    for context in contexts:
-        allowed.update(id(node) for node in builtins.iter(_iter_c_nodes_deep_8616(context.wrapper)))
-    for node in _iter_c_nodes_deep_8616(root):
-        if isinstance(node, c.CVariable) and id(node) not in allowed:
-            view = runtime_gp_expression_view_8616(node)
-            if view is not None and view.parent_name == "esp":
-                return True
-    return False
+    """Refuse retained/current SP observations with no proved owner.
+
+    The capture assignment and every verified context own the observations
+    under them. Beyond that the contracts owner's runtime-SP scope applies —
+    the same rule the materializing gate enforces: a present capture backs the
+    canonical esp lane, and the GP-lowering owner's pinned materializations
+    are owned. A stricter rule here would refuse every tree the gate built.
+    """
+    allowed: tuple[object, ...] = ((capture.assignment,) if capture is not None else ()) + tuple(
+        context.wrapper for context in builtins.iter(contexts)
+    )
+    scope = runtime_sp_ownership_scope_8616(codegen, function_addr, capture)
+    return bool(unowned_runtime_sp_observations_8616(root, allowed, scope))
 
 @cython.ccall
 def _sp_write(statement: object, entry_id: cython.longlong, offset: cython.longlong) -> cython.bint:
@@ -375,7 +377,7 @@ def _validate_call_inputs_8616(
             for item in iter(contexts))
         if count != 1:
             issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.MISSING, call.addr))
-    if contexts and _unowned_sp_use(root, capture, contexts):
+    if contexts and _unowned_sp_use(codegen, function.addr, root, capture, contexts):
         issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None))
     logical = _logical_view(root, contexts) if contexts else root
     return _CallStackInputObservation8616(logical, len(calls), len(contexts), tuple(issues))

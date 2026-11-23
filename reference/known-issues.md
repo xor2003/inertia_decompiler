@@ -580,3 +580,33 @@ checks in the parent) do inherit patches.
 
 **BRANCH-CONDITION CAUSE VISIBILITY (5cc0f3e13):** `invalid-fingerprint` now carries
 `cause=<CallReturnProofGate8616>` naming the first refusing gate of the call-return proof.
+
+**CALL-CONTEXT INVALIDATION BY CLI REPLAY (2026-11-23, fixed):** after the worker pipeline,
+the CLI render-refresh lanes (`_callsite_arg_materialization_lane`,
+`_core_regen_replay_lane`, `_finalize_callsite_arguments_after_noncall_regen_8616`,
+`_stabilize_regenerated_noncall_ast_8616`, non-optimized call-arity replay in
+`inertia/cli/cli_decompilation.py`) called the raw
+`replay_callsite_stack_arguments_after_regeneration_8616`. On a tree holding owned
+call-context wrappers that replay rewrote `call.args` in place from capture temporaries
+to the original argument constants; every published wrapper then failed
+`call_stack_context_layout_8616`, the final guard reported `call_stack_input_invalid`,
+and each call-return branch proof refused at `OPERANDS` (jcc 0x2087/0x209f of
+branches_loops main). All five sites now route through
+`_replay_callsite_arguments_after_regeneration_8616`: the bound Structuring consumer
+(reopens contexts through the call-stack-input protocol) when bound, the raw replay
+otherwise. Trace recipe: in-process wrapper-state dumps around each owner on the direct
+`--addr` lane (`.cache/bl-branch-proof/runner.py`, scratch).
+
+**VALIDATION STRICTER THAN THE MATERIALIZING GATE (2026-11-23, fixed):**
+`validation_call_stack_inputs._unowned_sp_use` allowed runtime-SP observations only under
+the capture assignment and verified contexts, while the lowering gate
+`_has_unowned_sp` also accepted the capture-backed canonical esp lane and the
+GP-lowering owner's pinned materializations. Trees the gate built were refused as
+`call_stack_input_invalid`. The rule now has one owner —
+`runtime_sp_ownership_scope_8616` / `unowned_runtime_sp_observations_8616` in
+`inertia/lowering/call_stack_input_contracts.py` — consumed by both.
+
+**AD-HOC BUILDS WITHOUT -O2 (2026-11-23):** the volatile /tmp rebuild recipe compiled
+without the tree's `(-O2, -g0)`; modules rebuilt with it were several times larger and
+slower, distorting timing-sensitive budget measurements made after such rebuilds.
+Use `tools/dev/build_cython_module.py` (shared build truth, content-keyed cache).
