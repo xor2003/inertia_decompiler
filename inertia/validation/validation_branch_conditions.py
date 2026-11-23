@@ -78,6 +78,7 @@ __all__ = [
     "BranchConditionIssue8616",
     "BranchConditionIssueKind8616",
     "BranchConditionValidationReport8616",
+    "CallReturnProofGate8616",
     "validate_materialized_branch_conditions_8616",
 ]
 
@@ -93,6 +94,30 @@ class BranchConditionIssueKind8616(StrEnum):
     WIDE_PROOF_MISMATCH = "wide-proof-mismatch"
 
 
+class CallReturnProofGate8616(StrEnum):
+    """Typed gate refusing a bound call-return predicate, or ``PROVEN``.
+
+    Members after ``PROVEN`` name, in evaluation order, the first gate a
+    predicate failed. A refusal carries its cause instead of an opaque
+    ``False``; no member ranks or aggregates other gates.
+    """
+
+    PROVEN = "proven"
+    CANDIDATE_SHAPE = "candidate_shape"
+    FACT_FAMILY = "fact_family"
+    OPERANDS = "operands"
+    CODEGEN_SURFACE = "codegen_surface"
+    SUMMARY_MISSING = "summary_missing"
+    RETURN_UNUSED = "return_unused"
+    RETURN_USE_KIND = "return_use_kind"
+    RETURN_ADDRESS = "return_address"
+    CALLSITE_ADDRESS = "callsite_address"
+    RETURN_REGISTER_TYPE = "return_register_type"
+    REGISTER_UNKNOWN = "register_unknown"
+    REGISTER_MISMATCH = "register_mismatch"
+    CONSTANT_MISMATCH = "constant_mismatch"
+
+
 @dataclasses.dataclass(frozen=True, order=True, )
 class BranchConditionIssue8616:
     """One exact JCC whose final predicate is not uniquely evidence-backed."""
@@ -104,6 +129,8 @@ class BranchConditionIssue8616:
     actual: object = None
     precision_candidates: tuple[str, ...] = ()
     block_addr: int | None = None
+    #: Typed refusal cause when the typed fact itself cannot be fingerprinted.
+    cause: CallReturnProofGate8616 | None = None
 
     def token(self) -> object:
         """Return a deterministic validation issue token."""
@@ -119,6 +146,8 @@ class BranchConditionIssue8616:
             token += f":actual={self.actual}"
         if self.precision_candidates:
             token += ":precision=" + "|".join(self.precision_candidates)
+        if self.cause is not None:
+            token += f":cause={self.cause.value}"
         return token
 
 
@@ -262,29 +291,38 @@ def _typed_conditions_8616(codegen: object) -> tuple[ConditionIR, ...]:
     return tuple(condition for condition in iter(value) if isinstance(condition, ConditionIR))
 
 
-def _proven_call_return_condition_8616(
+def _call_return_proof_gate_8616(
     codegen: object,
     fact: ConditionIR,
     candidate: object,
-) -> cython.bint:
-    """Prove a bound call predicate equivalent to its AX-family comparison."""
+) -> CallReturnProofGate8616:
+    """Return the first gate refusing a bound call predicate, or ``PROVEN``.
+
+    The predicate is equivalent to its return-register comparison when one
+    direct call and one integer constant are compared for (in)equality and the
+    call's summary binds the exact return register, return address and
+    callsite of the tested condition. An arithmetic producer on the return
+    register (``inc``/``dec``) projects the zero test onto the call result;
+    an equality fact carries its constant itself.
+    """
     input_projection: object
     register: object
     summary: object
     from inertia.ir.condition_zero_input import project_register_zero_input_8616
 
-    input_projection = project_register_zero_input_8616(fact)
     if (
         not isinstance(candidate, CBinaryOp)
         or candidate.op not in {"CmpEQ", "CmpNE"}
-        or (fact.op not in {"eq", "ne"} and input_projection is None)
     ):
-        return False
+        return CallReturnProofGate8616.CANDIDATE_SHAPE
+    input_projection = project_register_zero_input_8616(fact)
+    if fact.op not in {"eq", "ne"} and input_projection is None:
+        return CallReturnProofGate8616.FACT_FAMILY
     operands = (candidate.lhs, candidate.rhs)
     calls = tuple(operand for operand in iter(operands) if isinstance(operand, CFunctionCall))
     constants = tuple(operand for operand in iter(operands) if isinstance(operand, CConstant))
     if len(calls) != 1 or len(constants) != 1 or not isinstance(constants[0].value, int):
-        return False
+        return CallReturnProofGate8616.OPERANDS
     surface = cast(_TypedConditionCodegen8616, codegen)
     callsite_addr = structured_callsite_addr_8616(calls[0])
     try:
@@ -293,20 +331,22 @@ def _proven_call_return_condition_8616(
             summary = surface._inertia_callsite_summary_inventory_8616.get(callsite_addr)
         registers = surface.project.arch.registers
     except AttributeError:
-        return False
+        return CallReturnProofGate8616.CODEGEN_SURFACE
     if not isinstance(summary, CallsiteSummary8616):
-        return False
-    if (
-        summary.return_used is not True
-        or summary.return_use_kind is not CallsiteReturnUseKind8616.CONDITION
-        or operator.ne(summary.return_addr, fact.block_addr)
-        or operator.ne(callsite_addr, summary.callsite_addr)
-        or not isinstance(summary.return_register, str)
-    ):
-        return False
+        return CallReturnProofGate8616.SUMMARY_MISSING
+    if summary.return_used is not True:
+        return CallReturnProofGate8616.RETURN_UNUSED
+    if summary.return_use_kind is not CallsiteReturnUseKind8616.CONDITION:
+        return CallReturnProofGate8616.RETURN_USE_KIND
+    if operator.ne(summary.return_addr, fact.block_addr):
+        return CallReturnProofGate8616.RETURN_ADDRESS
+    if operator.ne(callsite_addr, summary.callsite_addr):
+        return CallReturnProofGate8616.CALLSITE_ADDRESS
+    if not isinstance(summary.return_register, str):
+        return CallReturnProofGate8616.RETURN_REGISTER_TYPE
     register = registers.get(summary.return_register.lower())
     if register is None:
-        return False
+        return CallReturnProofGate8616.REGISTER_UNKNOWN
     values = (fact.lhs, fact.rhs)
     register_matches = any(
         isinstance(value, IRValue)
@@ -314,6 +354,8 @@ def _proven_call_return_condition_8616(
         and (int(value.offset), int(value.size or register[1])) == (int(register[0]), int(register[1]))
         for value in iter(values)
     )
+    if not register_matches:
+        return CallReturnProofGate8616.REGISTER_MISMATCH
     constant_matches = (
         input_projection is not None
         and operator.eq(input_projection.constant, constants[0].value)
@@ -323,7 +365,21 @@ def _proven_call_return_condition_8616(
         and operator.eq(value.const, constants[0].value)
         for value in iter(values)
     )
-    return not (not register_matches or not constant_matches)
+    if not constant_matches:
+        return CallReturnProofGate8616.CONSTANT_MISMATCH
+    return CallReturnProofGate8616.PROVEN
+
+
+def _proven_call_return_condition_8616(
+    codegen: object,
+    fact: ConditionIR,
+    candidate: object,
+) -> cython.bint:
+    """Prove a bound call predicate equivalent to its AX-family comparison."""
+    return (
+        _call_return_proof_gate_8616(codegen, fact, candidate)
+        is CallReturnProofGate8616.PROVEN
+    )
 
 
 def _proven_stored_call_return_condition_8616(
@@ -967,13 +1023,17 @@ def _validate_jcc_surface_8616(
         )
     # Exact typed call-return proof does not depend on rendering its former
     # register carrier, which may no longer exist in the final C surface.
-    if _proven_call_return_condition_8616(vctx.codegen, facts[0], candidates[0]):
+    proof_gate = _call_return_proof_gate_8616(vctx.codegen, facts[0], candidates[0])
+    if proof_gate is CallReturnProofGate8616.PROVEN:
         return None
     expected_raw = vctx.condition_ir_fingerprint(facts[0])
     if expected_raw is None:
+        # The typed fact has no fingerprint and the call-return proof refused:
+        # name the gate so the opaque label carries its cause.
         return BranchConditionIssue8616(
             BranchConditionIssueKind8616.INVALID_FINGERPRINT,
             jcc_addr,
+            cause=proof_gate,
         )
     views = _jcc_fingerprint_views_8616(vctx, facts[0], candidates[0], expected_raw)
     if (
