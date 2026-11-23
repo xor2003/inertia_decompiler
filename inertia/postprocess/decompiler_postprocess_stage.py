@@ -231,6 +231,7 @@ from inertia.postprocess.optimization.rule_runtime import (
     run_optimization_rules_8616,
 )
 from inertia.postprocess.optimization.structured_braces import normalize_multi_statement_braces_8616
+from inertia.postprocess.optimization.boolean_not_hygiene import normalize_boolean_not_hygiene_8616
 from inertia.postprocess.optimization.trivial_copy import prune_adjacent_temporary_copy_assignments_8616
 from inertia.postprocess.pass_runtime import (
     CallArgumentAstEffect8616,
@@ -9196,6 +9197,11 @@ def _build_decompiler_postprocess_passes() -> tuple[DecompilerPostprocessPassSpe
         DecompilerPostprocessPassSpec(
             "_replay_lowering_projections_after_cleanup_8616",
             replay_final_codegen_projections_8616,
+            False,
+        ),
+        DecompilerPostprocessPassSpec(
+            "_normalize_boolean_not_hygiene_final_8616",
+            normalize_boolean_not_hygiene_8616,
             False,
         ),
     )
