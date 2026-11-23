@@ -9195,13 +9195,13 @@ def _build_decompiler_postprocess_passes() -> tuple[DecompilerPostprocessPassSpe
             False,
         ),
         DecompilerPostprocessPassSpec(
-            "_replay_lowering_projections_after_cleanup_8616",
-            replay_final_codegen_projections_8616,
+            "_normalize_boolean_not_hygiene_8616",
+            normalize_boolean_not_hygiene_8616,
             False,
         ),
         DecompilerPostprocessPassSpec(
-            "_normalize_boolean_not_hygiene_final_8616",
-            normalize_boolean_not_hygiene_8616,
+            "_replay_lowering_projections_after_cleanup_8616",
+            replay_final_codegen_projections_8616,
             False,
         ),
     )
