@@ -5323,6 +5323,10 @@ class _StructuringCodegenRun8616:
             )
             return False
         self.last_spec_changed = bool(spec_changed)
+        if spec_changed:
+            codegen._inertia_ast_tree_version = (
+                getattr(codegen, "_inertia_ast_tree_version", 0) + 1
+            )
         return True
 
     @cython.ccall
