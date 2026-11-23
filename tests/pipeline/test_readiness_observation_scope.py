@@ -85,25 +85,22 @@ def test_observation_shares_stage_and_body_reads_but_never_next_observation(muta
     assert readiness.failure is failure
 
 
-def test_ir_authority_alive_binds_the_owned_body_digest() -> None:
-    """The IR authority check reaches the owned digest through the module import.
+def test_ir_authority_alive_uses_the_recording_fingerprint_scheme() -> None:
+    """Live IR authority fingerprints share the scheme that records declared inputs.
 
-    A function-local relative import of ``function_readiness_contracts`` used
-    to resolve against ``inertia.pipeline`` and raise ``ModuleNotFoundError`` on
-    every check; the structuring stage swallowed that as a failed stack
-    lowering and the function ended ``validation_failed`` without a cause.
+    A composed ``ir:<qualname>:<body digest>`` fingerprint once replaced the
+    generic evidence walk here while declared items kept the walk's own
+    projection of the same bodies. Every recorded IR input then compared
+    stale and the Alias stage was refused as ``upstream_evidence_changed``.
     """
     project, _ = _project(MOV_AX_BX_RET)
     artifact = function_ssa_artifact_at_address_8616(project, BASE).artifact
     assert artifact is not None
+    recorded = owner._evidence_fingerprint_8616(artifact)
+    assert isinstance(recorded, str)
+    walk = owner._EvidenceFingerprintWalk8616()
+    assert owner._ir_authority_alive_8616((artifact, None), (recorded,), walk)
     body_digest = contracts.function_artifact_body_digest_8616(artifact)
     assert body_digest is not None
-    item = f"ir:{type(artifact).__qualname__}:{body_digest}"
-    live = owner._ir_authority_alive_8616(
-        (artifact, None), (item,), owner._EvidenceFingerprintWalk8616()
-    )
-    stale = owner._ir_authority_alive_8616(
-        (artifact,), (f"ir:{type(artifact).__qualname__}:stale",), owner._EvidenceFingerprintWalk8616()
-    )
-    assert live
-    assert not stale
+    composed = f"ir:{type(artifact).__qualname__}:{body_digest}"
+    assert not owner._ir_authority_alive_8616((artifact,), (composed,), walk)

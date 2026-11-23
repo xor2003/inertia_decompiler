@@ -569,7 +569,11 @@ def _ir_authority_alive_8616(
     """Match declared IR inputs against bodies resolved in this observation.
 
     The registered IR/SSA artifacts are the real IR-stage evidence; no
-    synthetic ledger record is required for them.
+    synthetic ledger record is required for them. Each body is fingerprinted
+    by the one generic evidence walk that also records declared inputs: the
+    two sides must share a single scheme, or every recorded IR input would
+    compare stale. A body digest is a different projection and must never be
+    composed into this fingerprint.
     """
     artifact: object
     fingerprint: object
@@ -577,17 +581,7 @@ def _ir_authority_alive_8616(
     for artifact in bodies:
         if artifact is None:
             continue
-        # IR/SSA bodies have their own memoized body digest
-        # (function_artifact_body_digest_8616); the generic fingerprint walk
-        # re-derives it from scratch per observation. Composing the typed
-        # "ir:" prefix over the memoized digest observes the live content on
-        # every call while skipping the repeated structural walk. The digest
-        # owner is bound by the module import above, never a relative import.
-        body_digest = function_artifact_body_digest_8616(artifact)
-        if body_digest is not None:
-            fingerprint = f"ir:{type(artifact).__qualname__}:{body_digest}"
-        else:
-            fingerprint = _evidence_fingerprint_8616(artifact, walk)
+        fingerprint = _evidence_fingerprint_8616(artifact, walk)
         if fingerprint is not None:
             authority.append(fingerprint)
     return bool(authority) and all(item in authority for item in iter(items))
