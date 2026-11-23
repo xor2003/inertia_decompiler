@@ -5374,6 +5374,8 @@ class _StructuringCodegenRun8616:
         """Invoke the pass under its span and per-pass validation closure."""
         finalize_validation: object
         codegen = self.codegen
+        _xpt_dbg = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+        _xpt_t0 = time.perf_counter() if _xpt_dbg else 0.0
         with span(f"x86_16.structuring.pass.{spec.name}", function=self.func_addr):
             if (
                 spec.applicable is not None
@@ -5381,12 +5383,23 @@ class _StructuringCodegenRun8616:
                 and spec.applicable(codegen) is False
             ):
                 annotate_current_span(applicable=False, changed=False)
+                if _xpt_dbg:
+                    with open(_xpt_dbg, "a") as _xpt_f:
+                        _xpt_f.write("[pass] XPT %s probe=%.2f body=0.00 validate=0.00\n" % (
+                            spec.name, time.perf_counter() - _xpt_t0))
                 return False
             finalize_validation = _maybe_validate_structuring_pass_8616(
                 self.project, codegen, spec.name
             )
+            _xpt_t1 = time.perf_counter() if _xpt_dbg else 0.0
             spec_changed = spec.func(self.project, codegen) if spec.needs_project else spec.func(codegen)
+            _xpt_t2 = time.perf_counter() if _xpt_dbg else 0.0
             annotate_current_span(changed=bool(spec_changed))
+            if _xpt_dbg:
+                with open(_xpt_dbg, "a") as _xpt_f:
+                    _xpt_f.write("[pass] XPT %s probe=%.2f body=%.2f validate=%.2f\n" % (
+                        spec.name, _xpt_t1 - _xpt_t0, _xpt_t2 - _xpt_t1,
+                        time.perf_counter() - _xpt_t2))
             if finalize_validation is not None:  # noqa: SIM102
                 if spec_changed or spec.name in _semantic_validation_pass_names_8616():
                     # Validation is meaningful only when this pass changed the AST.
