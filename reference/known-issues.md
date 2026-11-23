@@ -560,3 +560,23 @@ Added the trampoline as a fourth declared entry (entry state captured: 0x1f46, r
 **E8 DIRECT RESOLVER REJECTED (2026-11-23):** replacing _premise_target_resolver_8616 with an E8-relative resolver (reading rel16 from decoded instruction bytes) made performance WORSE: callee_37 41→106s, callee_10 12→33s. Cause: the resolver is used throughout the entire near-call pipeline (NearCallJumpScope, scoped IR view, index building), not just in the probe. Different targets from the premise resolver trigger additional analysis paths. REVERTED. CONCLUSION: the ~8s probe cost is contractually and architecturally irreducible within the current pipeline design. main@0x1ab8's ~127s attempt at 120s budget is the honest minimum within current architecture. Further reduction requires architectural redesign (evidence-chain, C-level traversals) — multi-day owner projects.
 
 **SESSION CLOSING SUMMARY (2026-11-23):** multidim_alias@msc51-small semantic lane FULLY PROVEN: callee_10 conditional, callee_37 conditional (declared payload passes gcc). main@0x1ab8 attempt = ~137s contract-honest serial work (no dominator, 25 phases each < 8s), exceeds 120s budget. ALL optimization avenues exhaustively explored with test evidence across 35+ commits: (1) semantic fixes: seed selector-window leg, callee-side probe consumption, body-digest reuse bound 4096, preservation memo (-9s), identity-stable builder, orjson encoding, declared-entry contracts skip, lazy FIS contracts, boolean hygiene pass, !-render fixes, shl predicate normalization, invert condition boolean shaping; (2) proven contract walls: identity-keyed memo forbidden (in-place mutation visibility), content-digest observation sharing forbidden (LIVE distinct-instance), generation-digest payload forbidden (canonicalization != encoder), probe memo forbidden (single-shot), dirty-flag forbidden (direct AST mutation without pass runner), E8 resolver rejected (made worse), typed fast scan rejected (coverage), iterative walk rejected (cyclic-refusal), probe cache rejected (cyclic + rechecks); (3) refuted premises: batching (trio runs 1×), ladder (main = declared entry), identity-stable-regen cascade (ZERO regen events), FIS bypass (renders outside recovery), FIS REWRITE-level (semantic regression). REMAINING for future sessions: evidence-chain redesign (independent read-only analyses + serialized publication), C-level typed traversals, encoder rewrite — all multi-day owner projects documented in known-issues and memory with concrete implementation points.
+
+**READINESS SCHEME DEFECTS (2026-11-23, fixed 33fdd6add + 9a93b49ab):** commit 81fcc2cc77
+(body-digest reuse) broke `_ir_authority_alive_8616` two ways: (1) a function-local relative import
+of `function_readiness_contracts` raised ModuleNotFoundError on every IR-authority check (the
+structuring stage swallowed it as "stack lowering from facts failed"); (2) its `ir:<qualname>:<digest>`
+fingerprint was NOT byte-identical to the recording side's `dict:` projection, contrary to the commit
+message, so every recorded IR input compared stale and callees ended `validation_failed` with empty
+tail-validation evidence (`Alias consumption refused: upstream_evidence_changed`). Both were hidden
+because the import error short-circuited the mismatch. All performance conclusions drawn after
+81fcc2cc77 ran on a broken readiness path and need re-measurement. The body-digest shortcut is not
+reinstated: its content completeness against the `to_dict` projection is unproven.
+
+**FUNCTION-WORKER TOPOLOGY (evidence):** function attempts run in a fresh subprocess
+(`python -m inertia.cli.serial_clean_worker_cli`, env inherited); the fork clean pool is not created
+in CLI runs. In-process monkeypatching of a wrapper therefore never reaches the worker's validation;
+only env-gated production diagnostics or inherited env (PYTHONPATH) do. Forked helpers (readiness
+checks in the parent) do inherit patches.
+
+**BRANCH-CONDITION CAUSE VISIBILITY (5cc0f3e13):** `invalid-fingerprint` now carries
+`cause=<CallReturnProofGate8616>` naming the first refusing gate of the call-return proof.

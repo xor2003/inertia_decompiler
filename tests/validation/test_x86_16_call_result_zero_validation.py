@@ -4,19 +4,105 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CFunctionCall
+from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
+    CBinaryOp,
+    CConstant,
+    CFunctionCall,
+    CMultiStatementExpression,
+    CStatements,
+    CVariable,
+)
 from angr.sim_type import SimTypeShort
+from angr.sim_variable import SimTemporaryVariable
 
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.condition_zero_input import project_register_zero_input_8616
 from inertia.ir.core import IRValue, MemSpace
+from inertia.lowering.call_stack_input_contracts import (
+    CALL_STACK_INPUT_BINDING_TAG_8616,
+    CallStackInputBinding8616,
+    call_stack_value_size_8616,
+)
 from inertia.semantics.callsite_summary import bind_structured_callsite_identity_8616
 from inertia.validation.validation_branch_conditions import (
+    BranchConditionIssue8616,
+    BranchConditionIssueKind8616,
     CallReturnProofGate8616,
     _call_return_proof_gate_8616,
     _proven_call_return_condition_8616,
 )
 from tests.structuring.test_x86_16_call_return_conditions import _summary, _surface
+
+
+def _bound_inc_fact(summary: object) -> ConditionIR:
+    """Build the fact of ``inc ax; jne`` over one call's returned AX."""
+    return ConditionIR(
+        "nonzero", IRValue(MemSpace.REG, name="ax", offset=8, size=2),
+        width_bits=16, src_insn=0x100AC, block_addr=summary.return_addr,
+        producer_insn=0x100AB, operand_bind_insn=0x100AC,
+        producer_semantics=("inc_reg16", "ax", 1),
+    )
+
+
+def _context_wrapper(codegen: object, call: CFunctionCall, *, marked: bool = True) -> CMultiStatementExpression:
+    """Build the owned call-context shape: argument, SP in, result, SP out."""
+    # The owner's construction form: temporaries typed exactly as the call's
+    # own (arch-attached) return type, no unified alias on exact storage.
+    word = call.type
+    size = call_stack_value_size_8616(word)
+    assert size is not None
+    argument = CVariable(SimTemporaryVariable(1, size), variable_type=word, codegen=codegen)
+    entry = CVariable(SimTemporaryVariable(2, size), variable_type=word, codegen=codegen)
+    result = CVariable(SimTemporaryVariable(3, size), variable_type=word, codegen=codegen)
+    call.args = [argument]
+    statements = CStatements(
+        [
+            CAssignment(argument, CConstant(0xFFFC, word, codegen=codegen), codegen=codegen),
+            CAssignment(entry, CConstant(0, word, codegen=codegen), codegen=codegen),
+            CAssignment(result, call, codegen=codegen),
+            CAssignment(entry, CConstant(2, word, codegen=codegen), codegen=codegen),
+        ],
+        codegen=codegen,
+    )
+    tags = {}
+    if marked:
+        tags[CALL_STACK_INPUT_BINDING_TAG_8616] = CallStackInputBinding8616(
+            authority=None, entry_tmp_id=2, argument_tmp_ids=(1,), result_tmp_id=3,
+        )
+    return CMultiStatementExpression(statements, result, codegen=codegen, tags=tags)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_call_return_proof_binds_only_the_owned_context_wrapper(marked: bool) -> None:
+    """The call-context wrapper compares as its saved call result; no other wrapper does."""
+    _, codegen, _ = _surface()
+    summary = _summary()
+    call = CFunctionCall("unlabelled", None, [], codegen=codegen)
+    bind_structured_callsite_identity_8616(call, summary)
+    codegen._inertia_callsite_summaries = {id(call): summary}
+    codegen.project = SimpleNamespace(arch=codegen.project.arch)
+    fact = _bound_inc_fact(summary)
+    candidate = CBinaryOp(
+        "CmpNE",
+        _context_wrapper(codegen, call, marked=marked),
+        CConstant(0xFFFF, SimTypeShort(False), codegen=codegen),
+        codegen=codegen,
+    )
+    gate = _call_return_proof_gate_8616(codegen, fact, candidate)
+    expected = CallReturnProofGate8616.PROVEN if marked else CallReturnProofGate8616.OPERANDS
+    assert gate is expected
+
+
+def test_invalid_fingerprint_issue_names_the_refusing_gate() -> None:
+    """An unfingerprintable fact surfaces with the typed cause of its refused proof."""
+    bare = BranchConditionIssue8616(BranchConditionIssueKind8616.INVALID_FINGERPRINT, 0x2087)
+    caused = BranchConditionIssue8616(
+        BranchConditionIssueKind8616.INVALID_FINGERPRINT, 0x2087,
+        cause=CallReturnProofGate8616.OPERANDS,
+    )
+    assert bare.token() == "branch-condition:invalid-fingerprint:jcc=0x2087:matches=0"
+    assert caused.token().endswith(":cause=operands")
 
 
 @pytest.mark.parametrize("corruption,gate", [

@@ -28,6 +28,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFunctionCall,
     CIfBreak,
     CIfElse,
+    CMultiStatementExpression,
     CVariable,
     CWhileLoop,
 )
@@ -55,6 +56,8 @@ from inertia.ir.ssa import SSABlock
 from inertia.ir.ssa_cfg import build_ssa_cfg_snapshot_8616, compute_ssa_dominators_8616
 from inertia.ir.ssa_cfg_contracts import SSACFGSnapshot8616, SSADominators8616
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.call_stack_input_contracts import call_stack_context_layout_8616
+from inertia.lowering.call_stack_value_uses import CallStackValueUse8616
 from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616
 from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
 from inertia.semantics.callsite_summary import (
@@ -291,6 +294,25 @@ def _typed_conditions_8616(codegen: object) -> tuple[ConditionIR, ...]:
     return tuple(condition for condition in iter(value) if isinstance(condition, ConditionIR))
 
 
+@cython.ccall
+def _bound_call_8616(operand: object) -> object:
+    """Return the direct call one comparison operand carries, or ``None``.
+
+    An operand binds a call when it is the call itself, or the owned
+    call-context wrapper whose value is that call's saved result. Any other
+    wrapper or expression binds no call.
+    """
+    layout: object
+    if isinstance(operand, CFunctionCall):
+        return operand
+    if isinstance(operand, CMultiStatementExpression):
+        layout = call_stack_context_layout_8616(
+            operand, value_use=CallStackValueUse8616.VALUE,
+        )
+        return None if layout is None else layout.call
+    return None
+
+
 def _call_return_proof_gate_8616(
     codegen: object,
     fact: ConditionIR,
@@ -299,11 +321,12 @@ def _call_return_proof_gate_8616(
     """Return the first gate refusing a bound call predicate, or ``PROVEN``.
 
     The predicate is equivalent to its return-register comparison when one
-    direct call and one integer constant are compared for (in)equality and the
-    call's summary binds the exact return register, return address and
-    callsite of the tested condition. An arithmetic producer on the return
-    register (``inc``/``dec``) projects the zero test onto the call result;
-    an equality fact carries its constant itself.
+    direct call — bare or carried by its owned call-context wrapper — and one
+    integer constant are compared for (in)equality and the call's summary
+    binds the exact return register, return address and callsite of the
+    tested condition. An arithmetic producer on the return register
+    (``inc``/``dec``) projects the zero test onto the call result; an
+    equality fact carries its constant itself.
     """
     input_projection: object
     register: object
@@ -319,7 +342,10 @@ def _call_return_proof_gate_8616(
     if fact.op not in {"eq", "ne"} and input_projection is None:
         return CallReturnProofGate8616.FACT_FAMILY
     operands = (candidate.lhs, candidate.rhs)
-    calls = tuple(operand for operand in iter(operands) if isinstance(operand, CFunctionCall))
+    calls = tuple(
+        call for call in (_bound_call_8616(operand) for operand in iter(operands))
+        if call is not None
+    )
     constants = tuple(operand for operand in iter(operands) if isinstance(operand, CConstant))
     if len(calls) != 1 or len(constants) != 1 or not isinstance(constants[0].value, int):
         return CallReturnProofGate8616.OPERANDS
