@@ -888,8 +888,8 @@ def lower_call_stack_inputs_8616(
     _ph_material = _ph_time.perf_counter() - _ph_cap_t - _ph_capture
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _ph_f:
-            _ph_f.write("[pass] PH sites=%d collect=%.2f capture=%.2f post=%.2f\n"
-                        % (len(sites), _ph_collect, _ph_capture, _ph_material))
+            _ph_f.write("[pass] PH sites=%d pre=%.2f collect=%.2f capture=%.2f post=%.2f\n"
+                        % (len(sites), _ph_pre, _ph_collect, _ph_capture, _ph_material))
     _csi_publish_context_record_8616(codegen, tuple(replacements.values()))
     _csi_log_8616("materialized", len(sites), len(plans))
     return _outcome(len(sites), len(plans) + probe_consumed,
