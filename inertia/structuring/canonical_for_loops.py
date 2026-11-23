@@ -762,7 +762,6 @@ def _statement_proven_loop_free_8616(
     return True
 
 
-@cython.ccall
 def canonical_for_loop_recovery_applicable_8616(codegen: object) -> cython.bint:
     """Conservatively decide whether the current C AST admits this pass.
 
