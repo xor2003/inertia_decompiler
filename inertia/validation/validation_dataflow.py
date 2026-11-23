@@ -39,6 +39,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFunctionCall,
     CIfElse,
     CIndexedVariable,
+    CMultiStatementExpression,
     CReturn,
     CStatements,
     CSwitchCase,
@@ -1313,6 +1314,50 @@ class _DefUseWalker8616:
                 state.defined.update(storage_bytes)
 
     @cython.ccall
+    def _walk_value_expression_8616(
+        self,
+        expr: object,
+        state: _DefUseFlowState8616,
+        context: object,
+        apply_call_outputs: cython.bint,
+        live_in_register_offsets: object = frozenset(),
+    ) -> None:
+        """Apply ordered def-use transfers for one value-evaluated expression.
+
+        A :class:`CMultiStatementExpression` renders the call-wrapper shape
+        ``(carrier = arg, sp = ..., callee(carrier), ..., result)``: its
+        statements evaluate left to right, so each embedded assignment must
+        define its storage before later operands read it. Without this walk
+        the carrier reads are reported uninitialized even though the
+        rendered program defines them first.
+        """
+        statement: object
+        if isinstance(expr, CMultiStatementExpression):
+            for statement in expr.stmts.statements:
+                if isinstance(statement, CAssignment):
+                    self._walk_assignment_8616(statement, state, context=f"{context}.multi")
+                elif isinstance(statement, CExpressionStatement):
+                    self._walk_value_expression_8616(
+                        statement.expr, state, context=f"{context}.multi", apply_call_outputs=True,
+                    )
+                else:
+                    self._walk_value_expression_8616(
+                        statement, state, context=f"{context}.multi", apply_call_outputs=True,
+                    )
+            self._walk_value_expression_8616(
+                expr.expr, state, context=f"{context}.value", apply_call_outputs=apply_call_outputs,
+            )
+            return
+        self.check_reads(
+            expr,
+            state.defined,
+            context=context,
+            architectural_live_in_register_offsets=live_in_register_offsets,
+        )
+        if apply_call_outputs:
+            self.apply_call_output_definitions(expr, state, context=context)
+
+    @cython.ccall
     def _walk_assignment_8616(
         self, node: CAssignment, state: _DefUseFlowState8616, context: object
     ) -> _DefUseFlowState8616:
@@ -1325,13 +1370,13 @@ class _DefUseWalker8616:
             node.tags.get("ins_addr")
         ):
             preservation_offsets = frozenset({self.packed_status_flag_preservation.register_offset})
-        self.check_reads(
+        self._walk_value_expression_8616(
             node.rhs,
-            state.defined,
+            state,
             context=f"{context}.rhs",
-            architectural_live_in_register_offsets=preservation_offsets,
+            apply_call_outputs=True,
+            live_in_register_offsets=preservation_offsets,
         )
-        self.apply_call_output_definitions(node.rhs, state, context=f"{context}.rhs")
         predicate_lhs_key = _predicate_storage_key_8616(
             node.lhs,
             self.segment_register_offsets,
@@ -1381,7 +1426,9 @@ class _DefUseWalker8616:
         branch_states: list[_DefUseFlowState8616] = []
         branch_predicates: list[_DefUsePredicate8616 | None] = []
         for index, (condition, branch) in enumerate(node.condition_and_nodes):
-            self.check_reads(condition, state.defined, context=f"{context}.if{index}.condition")
+            self._walk_value_expression_8616(
+                condition, state, context=f"{context}.if{index}.condition", apply_call_outputs=False,
+            )
             predicate = _predicate_fact_8616(
                 condition,
                 self.segment_register_offsets,
@@ -1429,7 +1476,9 @@ class _DefUseWalker8616:
     ) -> _DefUseFlowState8616:
         """Apply the conservative single-pass transfer for a CForLoop."""
         initialized = self.walk(node.initializer, state, context=f"{context}.for.init")
-        self.check_reads(node.condition, initialized.defined, context=f"{context}.for.condition")
+        self._walk_value_expression_8616(
+            node.condition, initialized, context=f"{context}.for.condition", apply_call_outputs=False,
+        )
         body_incoming = initialized.copy()
         _activate_guarded_definitions_8616(
             body_incoming,
@@ -1456,7 +1505,9 @@ class _DefUseWalker8616:
         self, node: CWhileLoop, state: _DefUseFlowState8616, context: object
     ) -> _DefUseFlowState8616:
         """Apply the single-pass transfer for a CWhileLoop."""
-        self.check_reads(node.condition, state.defined, context=f"{context}.while.condition")
+        self._walk_value_expression_8616(
+            node.condition, state, context=f"{context}.while.condition", apply_call_outputs=False,
+        )
         body_incoming = state.copy()
         _activate_guarded_definitions_8616(
             body_incoming,
@@ -1490,7 +1541,9 @@ class _DefUseWalker8616:
         self, node: CSwitchCase, state: _DefUseFlowState8616, context: object
     ) -> _DefUseFlowState8616:
         """Merge per-case def-use states for one CSwitchCase node."""
-        self.check_reads(node.switch, state.defined, context=f"{context}.switch.selector")
+        self._walk_value_expression_8616(
+            node.switch, state, context=f"{context}.switch.selector", apply_call_outputs=False,
+        )
         self.break_exit_scopes.append(None)
         try:
             branch_states = [
@@ -1532,12 +1585,14 @@ class _DefUseWalker8616:
         if isinstance(node, CAssignment):
             return self._walk_assignment_8616(node, state, context)
         if isinstance(node, CExpressionStatement):
-            self.check_reads(node.expr, state.defined, context=f"{context}.expr")
-            self.apply_call_output_definitions(node.expr, state, context=f"{context}.expr")
+            self._walk_value_expression_8616(
+                node.expr, state, context=f"{context}.expr", apply_call_outputs=True,
+            )
             return state
         if isinstance(node, CReturn):
-            self.check_reads(node, state.defined, context=context)
-            self.apply_call_output_definitions(node, state, context=context)
+            self._walk_value_expression_8616(
+                node, state, context=context, apply_call_outputs=True,
+            )
             state.falls_through = False
             return state
         return self._walk_tail_8616(node, state, context)
@@ -1563,12 +1618,15 @@ class _DefUseWalker8616:
                 body_state = self.walk(node.body, state, context=f"{context}.do.body")
             finally:
                 self.break_exit_scopes.pop()
-            self.check_reads(node.condition, body_state.defined, context=f"{context}.do.condition")
+            self._walk_value_expression_8616(
+                node.condition, body_state, context=f"{context}.do.condition", apply_call_outputs=False,
+            )
             return body_state
         if isinstance(node, CSwitchCase):
             return self._walk_switch_8616(node, state, context)
-        self.check_reads(node, state.defined, context=context)
-        self.apply_call_output_definitions(node, state, context=context)
+        self._walk_value_expression_8616(
+            node, state, context=context, apply_call_outputs=True,
+        )
         return state
 
 
