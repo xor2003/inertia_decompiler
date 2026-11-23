@@ -2278,6 +2278,22 @@ def _replay_runtime_segment_lowering_after_regen_8616(codegen: object) -> cython
 
 
 @cython.ccall
+def _replay_callsite_arguments_after_regeneration_8616(project: object, codegen: object) -> cython.bint:
+    """Replay regenerated callsite arguments through the owner of call contexts.
+
+    A codegen that bound the Structuring replay consumer may hold owned
+    call-context wrappers whose call arguments are capture temporaries. The
+    raw summary replay rewrites those arguments in place and invalidates every
+    published context; the bound consumer reopens them through the
+    call-stack-input protocol and rebinds fresh ones. Without a bound consumer
+    no context was ever published, so the raw replay stays the only owner.
+    """
+    if getattr(codegen, "_inertia_callsite_argument_replay_consumer_8616", None) is not None:
+        return bool(_replay_bound_callsite_argument_consumer_8616(project, codegen))
+    return bool(replay_callsite_stack_arguments_after_regeneration_8616(project, codegen))
+
+
+@cython.ccall
 def _finalize_callsite_arguments_after_noncall_regen_8616(codegen: object) -> cython.bint:
     """Replay stack effects and calls, then enforce Structuring occurrence identity.
 
@@ -2289,7 +2305,7 @@ def _finalize_callsite_arguments_after_noncall_regen_8616(codegen: object) -> cy
     project: object
     project = getattr(codegen, "project", None)
     stack_changed = _replay_direct_stack_semantics_after_regen_8616(codegen)
-    call_changed = bool(replay_callsite_stack_arguments_after_regeneration_8616(project, codegen))
+    call_changed = _replay_callsite_arguments_after_regeneration_8616(project, codegen)
     aggregate_decay_changed = _finalize_typed_call_interfaces_before_render_8616(codegen)
     occurrence_changed = finalize_shared_call_occurrences_8616(project, codegen)
     changed = stack_changed or call_changed or aggregate_decay_changed or occurrence_changed
@@ -2458,7 +2474,7 @@ def _stabilize_regenerated_noncall_ast_8616(codegen: object) -> cython.bint:
     changed = bool(shared_call_changed)
     if shared_call_changed:
         changed = bool(
-            replay_callsite_stack_arguments_after_regeneration_8616(project, codegen)
+            _replay_callsite_arguments_after_regeneration_8616(project, codegen)
         ) or changed
     changed = bool(_run_typed_widening_pass(project, codegen)) or changed
     changed = prune_redundant_loop_break_carriers_after_lowering_8616(codegen) or changed
@@ -2921,7 +2937,7 @@ class _RegenRunCtx8616:
         ):
             return None
         with contextlib.suppress(Exception):
-            replay_callsite_stack_arguments_after_regeneration_8616(
+            _replay_callsite_arguments_after_regeneration_8616(
                 getattr(codegen, "project", None),
                 codegen,
             )
@@ -2977,7 +2993,7 @@ class _RegenRunCtx8616:
             with contextlib.suppress(Exception):
                 replay_changed = (
                     bool(
-                    replay_callsite_stack_arguments_after_regeneration_8616(
+                    _replay_callsite_arguments_after_regeneration_8616(
                         getattr(codegen, "project", None), codegen
                     )
                     )
@@ -5485,7 +5501,7 @@ class _DecompileRun8616:
                     self.replay_changed = False
                     with contextlib.suppress(Exception):
                         self.replay_changed = bool(
-                            replay_callsite_stack_arguments_after_regeneration_8616(self.project, self.dec.codegen)
+                            _replay_callsite_arguments_after_regeneration_8616(self.project, self.dec.codegen)
                         )
                     if not self.replay_changed:
                         break

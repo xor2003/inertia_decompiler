@@ -388,3 +388,33 @@ def test_typed_interface_finalize_replays_stack_widths_before_specialized_parame
 
     assert changed is True
     assert events == ["aggregates", "stack-widths", "function-pointers", "declarations"]
+
+
+def test_regenerated_callsite_arguments_replay_through_the_bound_context_owner(monkeypatch) -> None:
+    """A bound Structuring consumer owns the replay of regenerated call arguments.
+
+    Owned call-context wrappers carry capture temporaries as call arguments;
+    the raw summary replay rewrites them in place and invalidates every
+    published context (the final guard then reports call_stack_input_invalid
+    and refuses each call-return branch proof).
+    """
+    events: list[str] = []
+    monkeypatch.setattr(
+        cli_decompilation,
+        "_replay_bound_callsite_argument_consumer_8616",
+        lambda _project, _codegen: events.append("bound") or True,
+    )
+    monkeypatch.setattr(
+        cli_decompilation,
+        "replay_callsite_stack_arguments_after_regeneration_8616",
+        lambda _project, _codegen: events.append("raw") or False,
+    )
+    codegen = SimpleNamespace(project=None)
+
+    # No consumer bound: no context was ever published, the raw replay owns it.
+    assert cli_decompilation._replay_callsite_arguments_after_regeneration_8616(None, codegen) is False
+    codegen._inertia_callsite_argument_replay_consumer_8616 = lambda _project, _codegen: True
+    assert cli_decompilation._replay_callsite_arguments_after_regeneration_8616(None, codegen) is True
+
+    assert events == ["raw", "bound"]
+
