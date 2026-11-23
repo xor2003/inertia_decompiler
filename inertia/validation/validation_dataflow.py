@@ -738,7 +738,10 @@ def _predicate_storage_key_8616(
 
 
 @cython.ccall
-def _visit_value_node_children_8616(node: object, nodes: object, active: object) -> None:
+def _visit_value_node_children_8616(
+    node: object, nodes: object, active: object,
+    prune_multi_statement: cython.bint = False,
+) -> None:
     """Visit a node's structured-codegen children with recursion guard."""
     value: object
     attr: object
@@ -753,19 +756,29 @@ def _visit_value_node_children_8616(node: object, nodes: object, active: object)
             except Exception:
                 continue
             for child in _iter_c_node_children_8616(value, set()):
-                _visit_value_node_8616(child, nodes, active)
+                _visit_value_node_8616(child, nodes, active, prune_multi_statement)
     finally:
         active.remove(node_id)
 
 
 @cython.ccall
-def _visit_value_node_8616(node: object, nodes: object, active: object) -> None:
-    """Collect one value-evaluated AST node and its evaluated children."""
+def _visit_value_node_8616(
+    node: object, nodes: object, active: object,
+    prune_multi_statement: cython.bint = False,
+) -> None:
+    """Collect one value-evaluated AST node and its evaluated children.
+
+    With ``prune_multi_statement`` the walk skips
+    :class:`CMultiStatementExpression` subtrees: the ordered def-use walker
+    owns their reads, so the bulk collector must not double-count them.
+    """
     argument: object
     if not _structured_codegen_node_8616(node):
         return
     node_id = id(node)
     if node_id in active:
+        return
+    if prune_multi_statement and isinstance(node, CMultiStatementExpression):
         return
     nodes.append(node)
     if validated_stack_projection_fact_8616(node) is not None:
@@ -778,20 +791,22 @@ def _visit_value_node_8616(node: object, nodes: object, active: object) -> None:
         active.add(node_id)
         try:
             for argument in node.args:
-                _visit_value_node_8616(argument, nodes, active)
+                _visit_value_node_8616(argument, nodes, active, prune_multi_statement)
         finally:
             active.remove(node_id)
         return
 
-    _visit_value_node_children_8616(node, nodes, active)
+    _visit_value_node_children_8616(node, nodes, active, prune_multi_statement)
 
 
 @cython.ccall
-def _iter_value_nodes_8616(root: object) -> tuple[object, ...]:
+def _iter_value_nodes_8616(
+    root: object, prune_multi_statement: cython.bint = False,
+) -> tuple[object, ...]:
     """Return value-evaluated AST nodes without treating ``&var`` as a read."""
     nodes: list[object] = []
     active: set[cython.longlong] = set()
-    _visit_value_node_8616(root, nodes, active)
+    _visit_value_node_8616(root, nodes, active, prune_multi_statement)
     return tuple(nodes)
 
 
@@ -867,7 +882,7 @@ def _value_read_keys_8616(
         return ()
     _debug_call_reads_8616(expr)
     reads: list[_DefUseValueRead8616] = []
-    for node in _iter_value_nodes_8616(expr):
+    for node in _iter_value_nodes_8616(expr, True):
         key = _storage_key_8616(
             node,
             segment_register_offsets,
@@ -1348,6 +1363,7 @@ class _DefUseWalker8616:
                 expr.expr, state, context=f"{context}.value", apply_call_outputs=apply_call_outputs,
             )
             return
+        self._apply_nested_multi_statement_defs_8616(expr, state, context)
         self.check_reads(
             expr,
             state.defined,
@@ -1356,6 +1372,48 @@ class _DefUseWalker8616:
         )
         if apply_call_outputs:
             self.apply_call_output_definitions(expr, state, context=context)
+
+    @cython.ccall
+    def _apply_nested_multi_statement_defs_8616(
+        self, expr: object, state: _DefUseFlowState8616, context: object,
+    ) -> None:
+        """Apply definitions from multi statement expressions nested in a value.
+
+        Structuring may wrap a call wrapper inside a composite condition
+        (``CmpEQ(MultiStatementExpression, const)``); the wrapper's embedded
+        assignments still evaluate before the enclosing expression's reads,
+        so their definitions must register before the bulk read check. The
+        bulk read collector skips multi statement subtrees, so the reads
+        this walk checks through embedded assignments stay single-counted.
+        """
+        value: object
+        if isinstance(expr, CMultiStatementExpression):
+            statement: object
+            for statement in expr.stmts.statements:
+                if isinstance(statement, CAssignment):
+                    self._walk_assignment_8616(statement, state, context=f"{context}.nested")
+                elif isinstance(statement, CExpressionStatement):
+                    self._apply_nested_multi_statement_defs_8616(
+                        statement.expr, state, context=f"{context}.nested",
+                    )
+                else:
+                    self._apply_nested_multi_statement_defs_8616(
+                        statement, state, context=f"{context}.nested",
+                    )
+            self._apply_nested_multi_statement_defs_8616(
+                expr.expr, state, context=f"{context}.nested",
+            )
+            return
+        for attr in _structured_slot_names_8616(expr):
+            try:
+                # Dynamic third-party angr/codegen boundary.
+                value = getattr(expr, attr)
+            except Exception:
+                continue
+            for child in _iter_c_node_children_8616(value, set()):
+                self._apply_nested_multi_statement_defs_8616(
+                    child, state, context=f"{context}.nested",
+                )
 
     @cython.ccall
     def _walk_assignment_8616(
