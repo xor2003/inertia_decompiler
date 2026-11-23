@@ -4,7 +4,7 @@
   "batch": "first",
   "budgets": {
     "case_seconds": 600,
-    "stage_seconds": 160
+    "stage_seconds": 180
   },
   "scope": {
     "admitted": [

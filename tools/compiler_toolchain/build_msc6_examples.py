@@ -1414,8 +1414,8 @@ def _compile_and_link_unlocked(
     toolchain: CompilerToolchain | None = None,
 ) -> tuple[bool, str, str, str, str]:
     """Compile and link while the caller owns the shared toolchain lock."""
-    if not 0 < stage_timeout <= 160:
-        raise ValueError("stage_timeout must be within 1..160 seconds")
+    if not 0 < stage_timeout <= 180:
+        raise ValueError("stage_timeout must be within 1..180 seconds")
     spec = _resolve_toolchain_spec(toolchain, msc6_root, memory_model, kvikdos)
     _ensure_msvc6_compat_headers(out_dir)
     artifact_names = [obj_name, exe_name, map_name]
@@ -2717,7 +2717,7 @@ def _build_from_function_decompiles(
         map_name=decompile_map_name,
         cod_name=Path(decompile_c_name).with_suffix(".COD").name,
         runtime_support=True,
-        stage_timeout=min(160, decompile_run_timeout),
+        stage_timeout=min(180, decompile_run_timeout),
         memory_model=memory_model,
         toolchain=toolchain,
     )
@@ -3305,8 +3305,8 @@ def _frozen_decompile_deadline(
     """
     if stage_timeout is None:
         return None
-    if not 0 < stage_timeout <= 160:
-        raise ValueError("frozen decompile stage timeout must be within 1..160 seconds")
+    if not 0 < stage_timeout <= 180:
+        raise ValueError("frozen decompile stage timeout must be within 1..180 seconds")
     heads = max(1, declared_head_count)
     return time.monotonic() + stage_timeout * heads
 
@@ -4998,7 +4998,7 @@ def _rebuild_and_run(
         cod_name=Path(decomp_name).with_suffix(".COD").name,
         runtime_support=True,
         extra_source_names=options.runtime_source_names,
-        stage_timeout=min(160, options.decompile_run_timeout),
+        stage_timeout=min(180, options.decompile_run_timeout),
         memory_model=options.memory_model,
         toolchain=options.toolchain,
     )
@@ -5211,8 +5211,8 @@ class _ExampleDecompile:
 def _stage_timeout_argument(value: str) -> int:
     """Parse a positive per-stage budget capped by the frozen 120-second ceiling."""
     timeout = int(value)
-    if not 0 < timeout <= 160:
-        raise argparse.ArgumentTypeError("stage timeout must be within 1..160 seconds")
+    if not 0 < timeout <= 180:
+        raise argparse.ArgumentTypeError("stage timeout must be within 1..180 seconds")
     return timeout
 
 

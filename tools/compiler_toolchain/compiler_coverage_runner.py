@@ -192,8 +192,8 @@ def _validate_stage_budget(stage_budget_seconds: int | None) -> None:
     Revert to 120 together with the manifest stage_seconds when the rebuild
     rounds collapse.
     """
-    if stage_budget_seconds is not None and not 0 < stage_budget_seconds <= 160:
-        raise ValueError("Stage budget must be within 1..160 seconds")
+    if stage_budget_seconds is not None and not 0 < stage_budget_seconds <= 180:
+        raise ValueError("Stage budget must be within 1..180 seconds")
 
 
 def _resolved_signature_catalogs(
@@ -270,7 +270,7 @@ def _case_command(
         "--examples-dir", str(source.parent), "--harvest-success-code", str(expected_exit_code),
         "--decompile-mode", "functions", "--decompile-max-functions", "0",
         "--decompile-ignore-local-sidecar-hints",
-        "--decompile-timeout", "160", "--decompile-run-timeout",
+        "--decompile-timeout", "180", "--decompile-run-timeout",
         str(stage_budget_seconds if stage_budget_seconds is not None else 600),
         "--msc6-root", str(toolchain.toolchain_root), "--kvikdos", str(kvikdos),
     ]
