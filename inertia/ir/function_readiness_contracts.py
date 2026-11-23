@@ -945,7 +945,13 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
     except (TypeError, ValueError):
         return None
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    if len(_ARTIFACT_BODY_DIGEST_MEMO_8616) > 32:
+    if len(_ARTIFACT_BODY_DIGEST_MEMO_8616) > 4096:
+        # A clear evicts live pinned artifacts and forces full
+        # re-serialization of everything still being observed; entries pin
+        # their artifact objects, so growth is bounded by live registrations
+        # per process (measured: ~806 observations per attempt reuse ~6
+        # distinct artifacts). 4096 keeps every live entry for the whole
+        # attempt instead of thrashing at 32.
         _ARTIFACT_BODY_DIGEST_MEMO_8616.clear()
     _ARTIFACT_BODY_DIGEST_MEMO_8616[identity] = (artifact, digest)
     return digest
