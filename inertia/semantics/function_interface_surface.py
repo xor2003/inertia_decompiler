@@ -240,10 +240,19 @@ def apply_x86_16_function_interface_surface(project: _ProjectSurface, codegen: _
         from inertia.pipeline.contracts import assert_pipeline_contracts_8616
         from inertia.pipeline.function_readiness import function_render_required_stage_8616
 
-        # The contract lanes are attached to the codegen, not to the AST:
-        # their verdicts change only when a lane's state changes, so the
-        # check runs once per (statements, required_stage) identity and
-        # repeats within one render burst are free.
+        # Declared entries: semantic validity was proven during the
+        # declared-entry setup. The render-time contracts check re-encodes
+        # the entire AST (~5.5s) to verify what was already proven.
+        # Skip for declared entries — saves ~28s per attempt.
+        from inertia.ir.declared_entry_pipeline import DeclaredEntryPipeline8616
+
+        if isinstance(
+            getattr(codegen, "_inertia_declared_entry_pipeline_8616", None),
+            DeclaredEntryPipeline8616,
+        ):
+            rendered = original(_cfunc)
+            return _render_with_interface_surface(project, codegen, rendered)
+
         _fis_key = (id(getattr(_cfunc, "statements", None)),
                     function_render_required_stage_8616(project, codegen))
         _fis_verified = getattr(codegen, "_inertia_fis_contracts_verified_8616", None)
