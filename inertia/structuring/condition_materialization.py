@@ -987,6 +987,16 @@ def structuring_condition_surface_token_8616(codegen: object) -> tuple[tuple[obj
     return tuple(surface)
 
 
+def _boolean_shaped_8616(expression: object) -> cython.bint:
+    """Whether an expression already evaluates to a boolean in C semantics."""
+    if isinstance(expression, CBinaryOp):
+        op = str(expression.op)
+        return op.startswith("Cmp") or op.startswith("Logical")
+    if isinstance(expression, CUnaryOp):
+        return str(expression.op) == "Not"
+    return False
+
+
 @cython.ccall
 def invert_structured_condition_8616(condition: CExpression, codegen: object) -> CExpression:
     """Invert one materialized comparison without recovering new semantics."""
@@ -1002,8 +1012,16 @@ def invert_structured_condition_8616(condition: CExpression, codegen: object) ->
         result = CBinaryOp(inverted_ops[condition.op], condition.lhs, condition.rhs, codegen=codegen)
     elif isinstance(condition, CUnaryOp) and condition.op == "Not":
         result = condition.operand
-    else:
+    elif _boolean_shaped_8616(condition):
         result = CUnaryOp("Not", condition, codegen=codegen)
+    else:
+        # A value-typed operand under logical inversion is a zero-test: the
+        # explicit comparison keeps the rendered C honest (and gcc's
+        # -Werror=int-in-bool-context clean) instead of `!value`.
+        result = CBinaryOp(
+            "CmpEQ", condition, CConstant(0, condition.type, codegen=codegen),
+            codegen=codegen,
+        )
     result.tags = {**_copied_condition_tags_8616(result), **_copied_condition_tags_8616(condition)}
     return result
 

@@ -317,7 +317,11 @@ def _shl_flag_predicate_8616(node: CBinaryOp, bit: cython.longlong) -> object | 
     if bit == 1:
         predicate = _extract_flag_predicate_from_expr_8616(lhs, 1)
         return lhs if predicate is None else predicate
-    return lhs
+    # A multi-bit mask unshifts to a VALUE expression (e.g. ``arg_8 << 3``);
+    # a boolean predicate is required downstream (negation renders ``!value``,
+    # which gcc rejects under -Werror=int-in-bool-context), so normalize to an
+    # explicit nonzero comparison.
+    return CBinaryOp("CmpNE", lhs, CConstant(0, lhs.type, codegen=codegen), codegen=codegen)
 
 
 @cython.ccall
