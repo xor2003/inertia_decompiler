@@ -235,14 +235,31 @@ def apply_x86_16_function_interface_surface(project: _ProjectSurface, codegen: _
 
     def _render_text_with_interface(_cfunc: object) -> object:
         # Runtime contract: facts produced must be consumed before C emission.
+        import os as _fis_os, time as _fis_time
+        _fis_t0 = _fis_time.perf_counter()
         from inertia.pipeline.contracts import assert_pipeline_contracts_8616
         from inertia.pipeline.function_readiness import function_render_required_stage_8616
 
-        assert_pipeline_contracts_8616(
-            codegen, required_stage=function_render_required_stage_8616(project, codegen),
-        )
+        # The contract lanes are attached to the codegen, not to the AST:
+        # their verdicts change only when a lane's state changes, so the
+        # check runs once per (statements, required_stage) identity and
+        # repeats within one render burst are free.
+        _fis_key = (id(getattr(_cfunc, "statements", None)),
+                    function_render_required_stage_8616(project, codegen))
+        _fis_verified = getattr(codegen, "_inertia_fis_contracts_verified_8616", None)
+        if _fis_verified is None or _fis_verified[0] != _fis_key:
+            assert_pipeline_contracts_8616(
+                codegen, required_stage=_fis_key[1],
+            )
+            codegen._inertia_fis_contracts_verified_8616 = _fis_key
+        _fis_contracts = _fis_time.perf_counter() - _fis_t0
 
         rendered = original(_cfunc)
+        _fis_render = _fis_time.perf_counter() - _fis_t0 - _fis_contracts
+        if _fis_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(_fis_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fis_f:
+                _fis_f.write("[pass] FIS contracts=%.2f render=%.2f\n" % (
+                    _fis_contracts, _fis_render))
         if not isinstance(rendered, str):
             return rendered
         return _render_with_interface_surface(project, codegen, rendered)
