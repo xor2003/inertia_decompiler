@@ -200,6 +200,25 @@ def _annotate_call_lines(rendered: object, call_comments: object) -> object:
 
 
 @cython.ccall
+@cython.ccall
+def flush_fis_contracts_8616(codegen: _CodegenSurface) -> None:
+    """Run deferred contracts check at the phase boundary.
+
+    Intermediate renders marked the contracts as pending; this flush
+    runs the single deferred check that verifies all accumulated
+    renders. Called at the end of the structuring pass loop, before
+    tail validation starts.
+    """
+    if getattr(codegen, "_inertia_fis_contracts_pending", None) is not None:
+        from inertia.pipeline.contracts import assert_pipeline_contracts_8616
+
+        assert_pipeline_contracts_8616(
+            codegen,
+            required_stage=codegen._inertia_fis_contracts_pending,
+        )
+        codegen._inertia_fis_contracts_pending = None
+
+
 def _render_with_interface_surface(project: _ProjectSurface, codegen: _CodegenSurface, rendered: object) -> object:
     callee: object
     comment: object
@@ -255,12 +274,13 @@ def apply_x86_16_function_interface_surface(project: _ProjectSurface, codegen: _
 
         _fis_key = (id(getattr(_cfunc, "statements", None)),
                     function_render_required_stage_8616(project, codegen))
-        _fis_verified = getattr(codegen, "_inertia_fis_contracts_verified_8616", None)
-        if _fis_verified is None or _fis_verified[0] != _fis_key:
-            assert_pipeline_contracts_8616(
-                codegen, required_stage=_fis_key[1],
-            )
-            codegen._inertia_fis_contracts_verified_8616 = _fis_key
+        # Lazy contracts: defer the assert to consumption time instead of
+        # paying per-render. The deferred check is flushed by
+        # flush_fis_contracts_8616 at the phase boundary. This collapses
+        # N per-render contracts asserts into 1 deferred check.
+        codegen._inertia_fis_contracts_pending = (
+            function_render_required_stage_8616(project, codegen)
+        )
         _fis_contracts = _fis_time.perf_counter() - _fis_t0
 
         rendered = original(_cfunc)

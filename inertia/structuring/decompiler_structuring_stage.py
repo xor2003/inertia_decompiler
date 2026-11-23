@@ -5199,6 +5199,12 @@ class _StructuringCodegenRun8616:
                 codegen._inertia_last_structuring_pass = spec.name
         codegen._inertia_structuring_changed = self.changed
         codegen._inertia_structuring_lowering_replay_impact_8616 = self.lowering_replay_impact
+        # Flush deferred FIS contracts: one check at the phase boundary
+        # instead of N per-render checks. See flush_fis_contracts_8616.
+        from inertia.semantics.function_interface_surface import (
+            flush_fis_contracts_8616 as _flush_fis,
+        )
+        _flush_fis(codegen)
         self.project._inertia_decompiler_stage = "structuring"
         return self.changed
 
