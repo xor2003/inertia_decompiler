@@ -474,10 +474,20 @@ def observe_structured_ast_output_8616(codegen: object) -> StructuredASTObservat
     encoder = _StructuredASTEncoder8616()
     try:
         payload = encoder.encode(root, ("cfunc",))
-        encoded = json.dumps(payload, sort_keys=True, allow_nan=False)
+        encoded = _fast_json_dumps_8616(payload)
     except _SnapshotBoundaryError8616 as error:
         return StructuredASTObservation8616(None, error.failure, error.path)
     snapshot = StructuredASTSnapshot8616(
         root.addr, encoded, hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoder.node_visits,
     )
     return StructuredASTObservation8616(snapshot)
+
+
+def _fast_json_dumps_8616(payload: object) -> str:
+    """Serialize a snapshot payload with the fastest available JSON encoder."""
+    try:
+        import orjson
+
+        return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode("utf-8")
+    except ImportError:
+        return json.dumps(payload, sort_keys=True, allow_nan=False)
