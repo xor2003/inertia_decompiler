@@ -311,8 +311,12 @@ def build_semantic_function_ssa_8616(
     ir_artifact: IRFunctionArtifact | None = None,
 ) -> tuple[CallStackEffectArtifact8616, CallOutputArtifact8616, SSAFunctionArtifact]:
     """Build function SSA only after exact CALL effects have typed outcomes."""
+    from inertia.ir.vex_import import (
+        build_x86_16_ir_function_artifact_identity_stable_8616 as _stable_build,
+    )
+
     raw_ir = (
-        build_x86_16_ir_function_artifact(project, function)
+        _stable_build(project, function)
         if ir_artifact is None
         else ir_artifact
     )

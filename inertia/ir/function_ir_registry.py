@@ -318,12 +318,15 @@ def publish_function_ir_artifact_8616(
                     function_addr,
                     FunctionIRArtifactFailure8616.SOURCE_REVISION_CONFLICT,
                 )
-            registry[function_addr] = artifact
-            _bind_accepted_ir_lifecycle_8616(project, artifact, observed)
+            # Identity-stable publication: equal content keeps the registered
+            # object. Every consumer that already holds the registered
+            # artifact (CSE projection, body-digest memo, observation walks)
+            # keeps its memo entries live instead of recomputing against a
+            # freshly minted equal-content copy.
             return FunctionIRArtifactResolution8616(
                 function_addr,
                 FunctionIRArtifactVerdict8616.PROVEN,
-                artifact,
+                existing,
                 None,
             )
         if not stale:

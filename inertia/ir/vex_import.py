@@ -2408,7 +2408,16 @@ def _deadline_refused_ir_import_8616(surface: _X86_16ImportedSurface8616) -> IRF
     )
 
 
-@cython.ccall
+#: Retained builder products keyed by (id(project), function_addr); each
+#: entry pins its project and artifact and records the exact loaded image
+#: bytes of the function extent, so a repeat build over unchanged bytes
+#: returns the identical artifact object — identity-stable regeneration:
+#: consumers keep their body-digest and observation memo entries alive
+#: instead of recomputing against a freshly minted equal-content copy. A
+#: changed image re-builds through the ordinary builder.
+_IDENTITY_STABLE_BUILDER_CACHE_8616: dict[object, object] = {}
+
+
 def build_x86_16_ir_function_artifact(project: object, function: object) -> IRFunctionArtifact:
     """Retain the native owner before decoding, then build from fresh facts."""
     from .function_readiness_contracts import bind_function_source_owner_8616
@@ -2418,6 +2427,49 @@ def build_x86_16_ir_function_artifact(project: object, function: object) -> IRFu
     bind_function_source_owner_8616(project, function)
     with native_import_request_8616():
         return _build_x86_16_ir_function_artifact_8616(project, function)
+
+
+@cython.ccall
+def build_x86_16_ir_function_artifact_identity_stable_8616(
+    project: object, function: object,
+) -> IRFunctionArtifact:
+    """Return the retained artifact while the function's image bytes match.
+
+    Identity-stability contract: the retained artifact observes the exact
+    loaded bytes recorded at build time; as long as those bytes are
+    unchanged, the artifact is content-current and its identity is reused.
+    Any mismatch (or missing/unreadable extent) falls back to the ordinary
+    builder and refreshes the entry.
+    """
+    try:
+        function_addr = function.addr
+    except AttributeError:
+        return build_x86_16_ir_function_artifact(project, function)
+    if not isinstance(function_addr, int):
+        return build_x86_16_ir_function_artifact(project, function)
+    cache_key = (id(project), function_addr)
+    cached = _IDENTITY_STABLE_BUILDER_CACHE_8616.get(cache_key)
+    if cached is not None and cached[0] is project:
+        _project, retained, image_bytes, _start = cached
+        try:
+            size = retained.byte_count
+            if isinstance(size, int) and size > 0:
+                if bytes(project.loader.memory.load(function_addr, size)) == image_bytes:
+                    return retained
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+    artifact = build_x86_16_ir_function_artifact(project, function)
+    snapshot = b""
+    try:
+        size = artifact.byte_count
+        if isinstance(size, int) and size > 0:
+            snapshot = bytes(project.loader.memory.load(function_addr, size))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        snapshot = b""
+    if len(_IDENTITY_STABLE_BUILDER_CACHE_8616) > 16:
+        _IDENTITY_STABLE_BUILDER_CACHE_8616.clear()
+    _IDENTITY_STABLE_BUILDER_CACHE_8616[cache_key] = (project, artifact, snapshot, function_addr)
+    return artifact
 
 
 def _census_raw_native_blocks_8616(project: object, function: object) -> object:
