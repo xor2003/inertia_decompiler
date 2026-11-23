@@ -841,6 +841,9 @@ def _run_array_expression_matching_8616(
         if getattr(codegen, "cfunc", None) is None:
             return False
 
+        import os as _am_os, time as _am_time
+        _am_marks = []
+        _am_t0 = _am_time.perf_counter()
         try:
             # Dynamic codegen boundary: project and function address live on third-party angr objects.
             project = getattr(codegen, "project", None)
@@ -848,6 +851,7 @@ def _run_array_expression_matching_8616(
             bridge = None
             if project is not None:
                 bridge = load_storage_object_bridge(project, function_addr, codegen=codegen)
+            _am_marks.append(("bridge", _am_time.perf_counter()))
             lowerable_arrays = (
                 {}
                 if bridge is None
@@ -884,8 +888,19 @@ def _run_array_expression_matching_8616(
                 "refused_arrays": len(refused_arrays),
                 "string_arrays": len(typed_string_candidates),
             }
+            _am_marks.append(("metadata", _am_time.perf_counter()))
 
             changed = rewrite_step(codegen)
+            _am_marks.append(("rewrite", _am_time.perf_counter()))
+            if _am_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+                with open(_am_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _am_f:
+                    parts = ["start=%.2f" % _am_t0]
+                    prev = _am_t0
+                    for name, wall in _am_marks:
+                        parts.append("%s=%.2f" % (name, wall - prev))
+                        prev = wall
+                    parts.append("total=%.2f" % (prev - _am_t0))
+                    _am_f.write("[pass] AM %s\n" % " ".join(parts))
             logger.debug("Array expression matching pass completed")
             return changed
         except Exception as ex:
