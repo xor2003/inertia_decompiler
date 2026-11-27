@@ -100,6 +100,7 @@ from inertia.lowering.condition_argument_type_facts import (
 )
 from inertia.lowering.condition_scalar_types import apply_condition_scalar_types_8616
 from inertia.lowering.condition_transfer import transfer_typed_conditions_to_codegen_8616
+from inertia.structuring.condition_transfer_failure import publish_typed_condition_transfer_failure_8616
 from inertia.lowering.dead_register_carriers import prune_unread_stack_lowered_register_carriers_8616
 from inertia.lowering.direct_stack_replay import (
     DirectStackReplayGeneration8616,
@@ -5467,8 +5468,13 @@ def _ensure_structuring_typed_conditions_transferred_8616(project: AngrProjectSu
         return
     func_addr = getattr(getattr(codegen, "cfunc", None), "addr", None)
     if isinstance(func_addr, int):
-        with contextlib.suppress(Exception):
+        try:
             transfer_typed_conditions_to_codegen_8616(project, func_addr, codegen)
+        except Exception as error:
+            # Evidence attachment must not abort structuring, but a refused
+            # transfer is published with its cause: the function then carries
+            # no typed conditions and its guards render through the flags.
+            publish_typed_condition_transfer_failure_8616(codegen, func_addr, error)
     codegen._inertia_typed_conditions_transferred = True
 
 
