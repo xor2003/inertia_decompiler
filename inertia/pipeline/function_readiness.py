@@ -19,18 +19,22 @@ Do not recover semantic facts or perform IR, alias, widening, lowering/materiali
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
 import json
+import operator
+import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from os import getpid
 from typing import Protocol, cast
+
+import cython
 
 from inertia.ir.core import IRCallStackEffect8616, IRValue
 from inertia.ir.function_artifact import IRFunctionArtifact
@@ -71,9 +75,7 @@ from inertia.pipeline.structured_ast_output import (
 )
 
 from .errors import PipelineHardError
-import dataclasses
-import operator
-import builtins
+
 KeyT = typing.TypeVar("KeyT")
 
 __all__ = [

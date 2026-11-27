@@ -69,13 +69,13 @@ class ConditionalCaseRequest:
 
 def _addresses_8616(addresses: object) -> str:
     """Render function addresses for a refusal detail."""
-    return '[' + ','.join(hex(address) for address in iter(addresses or ())) + ']'
+    return '[' + ','.join(f'{address:#x}' for address in iter(addresses or ())) + ']'
 
 
 def _callsites_8616(callsites: object) -> str:
     """Render (caller, callsite) pairs for a refusal detail."""
     return '[' + ','.join(
-        f'{hex(caller)}:{hex(site)}' for caller, site in iter(callsites or ())
+        f'{caller:#x}:{site:#x}' for caller, site in iter(callsites or ())
     ) + ']'
 
 
@@ -120,11 +120,9 @@ def prepare_conditional_case_request(
         return ConditionalCaseRequest(
             ConditionalCaseRequestStatus.CLOSURE_REFUSED,
             detail='declared closure discovery returned no result' if discovery is None
-            else 'declared closure %s: pending_heads=%s unresolved_callsites=%s' % (
-                discovery.status.value,
-                _addresses_8616(discovery.pending_heads),
-                _callsites_8616(discovery.unresolved_callsites),
-            ),
+            else f'declared closure {discovery.status.value}: pending_heads='
+                 f'{_addresses_8616(discovery.pending_heads)} unresolved_callsites='
+                 f'{_callsites_8616(discovery.unresolved_callsites)}',
         )
     specs = tuple(declaration.function_entries)
     declared_addresses = tuple(sorted((s.spec.entry_segment << 4) + s.spec.entry_offset for s in specs))
@@ -134,10 +132,9 @@ def prepare_conditional_case_request(
         missing = tuple(address for address in declared_addresses if address not in discovery.heads)
         return ConditionalCaseRequest(
             ConditionalCaseRequestStatus.CLOSURE_REFUSED,
-            detail='declared closure heads disagree with the declaration: roots=%s declared=%s missing=%s' % (
-                _addresses_8616(discovery.roots), _addresses_8616(declared_addresses),
-                _addresses_8616(missing),
-            ),
+            detail='declared closure heads disagree with the declaration: '
+                   f'roots={_addresses_8616(discovery.roots)} declared='
+                   f'{_addresses_8616(declared_addresses)} missing={_addresses_8616(missing)}',
         )
     selected = tuple(BinaryFunctionTarget(f'sub_{head:x}', head) for head in discovery.heads)
     first_spec = specs[0].spec

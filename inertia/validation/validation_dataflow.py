@@ -15,16 +15,18 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
 import os
+import typing
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -67,8 +69,6 @@ from .status_flag_preservation import PackedStatusFlagPreservationEvidence8616
 from .validation_indexed_bytes import indexed_scalar_byte_view_8616
 from .validation_predicates import PredicateToken8616, invert_predicate_token_8616
 from .validation_stack_projection import validated_stack_projection_fact_8616
-import dataclasses
-import builtins
 
 __all__ = [
     "DefUseCallOutputDefinition8616",

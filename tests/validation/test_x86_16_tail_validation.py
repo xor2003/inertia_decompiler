@@ -8572,8 +8572,8 @@ def test_tail_validation_compare_suppresses_unresolved_call_argument_precision_s
         _CALL_ARGUMENT_BEFORE,
         _CALL_ARGUMENT_AFTER,
         tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE),
-        tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER)
-        + (f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x1f60",),
+        (*(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER),
+         f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x1f60"),
         _CALL_ARGUMENT_HELPERS,
     )
 
@@ -8620,9 +8620,10 @@ def test_tail_validation_keeps_call_argument_delta_with_other_observable_change(
     before = X86_16TailValidationSummary(helper_calls=_CALL_ARGUMENT_HELPERS,
                                          conditions=_CALL_ARGUMENT_BEFORE,
                                          control_flow_effects=tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE), **empty)
-    after = X86_16TailValidationSummary(helper_calls=_CALL_ARGUMENT_HELPERS + ("addr:0x232c",),
+    after = X86_16TailValidationSummary(helper_calls=(*_CALL_ARGUMENT_HELPERS, "addr:0x232c"),
                                         conditions=_CALL_ARGUMENT_AFTER,
-                                        control_flow_effects=effects + (f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x232c",), **empty)
+                                        control_flow_effects=(*effects,
+                                                             f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x232c"), **empty)
 
     diff = compare_x86_16_tail_validation_summaries(before, after)
 

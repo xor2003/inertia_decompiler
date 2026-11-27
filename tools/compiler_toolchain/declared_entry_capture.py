@@ -15,6 +15,10 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntrySpec8616
 
 DEFAULT_DOSBOX = Path("/home/xor/dosbox-staging/build/debug-linux/dosbox")
 DEFAULT_GDB = Path("/usr/bin/gdb")
@@ -309,35 +313,21 @@ def _entry_registers(record: dict[str, object]) -> dict[str, int]:
     return registers
 
 
-def build_declared_input(plan: CapturePlan) -> Path:
-    """Authenticate the captured phases and write the declared-input document.
+def _require_restored_probe(plan: CapturePlan, module: bytes, main_memory: bytes, base: int) -> None:
+    """Require the main probe byte to be the executable's and restored before the snapshot."""
+    instrumentation = json.loads((plan.capture_dir / "initial/breakpoint-instrumentation.json").read_text())
+    offset = plan.main.offset
+    expected = module[offset:offset + 1]
+    if instrumentation["original_byte"] != expected.hex():
+        raise ValueError("the main probe byte does not match the executable image")
+    if main_memory[base + offset:base + offset + 1] != expected:
+        raise ValueError("the main probe byte was not restored before the snapshot")
 
-    The loader entry becomes the initialized-program environment; ``main``
-    and every callee become conditional function entries bound to the exact
-    executable bytes, their captured registers, the near-return word on the
-    stack and (for callees) the argument window. Each entry's return address
-    must sit right behind a near ``CALL`` whose displacement targets the
-    entry. The finished document is re-read through the declared-input owner.
-    """
-    from inertia.frontend.x86_16.declared_function_entry import (
-        DeclaredEntryMemory8616,
-        DeclaredEntryReturn8616,
-        DeclaredEntryReturnKind8616,
-        DeclaredFunctionEntrySpec8616,
-    )
+
+def _program_environment(plan: CapturePlan, source: bytes, identities: dict[str, str]) -> dict[str, object]:
+    """Turn the loader-entry capture into the initialized-program environment."""
     from tools.compiler_toolchain.capture_real16_entry import convert_capture
-    from tools.dosunit.catalog.real16_declared_input import (
-        declared_environment_digest_8616,
-        mz_invocation_source_8616,
-        read_declared_real16_input_8616,
-    )
-    from tools.dosunit.reporting.real16_program_manifest import parse_program_manifest
-    from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
 
-    source = plan.exe.read_bytes()
-    identities = json.loads(plan.identities_path.read_text())
-    if identities["source"] != _sha256(source):
-        raise ValueError("the executable changed since the capture was planned")
     initial, initial_memory = _load_capture(plan.capture_dir, "initial", identities)
     program = convert_capture(source, initial, initial_memory, identities)
     vector = initial_memory[0x21 * 4:0x21 * 4 + 4]
@@ -347,61 +337,104 @@ def build_declared_input(plan: CapturePlan) -> Path:
             "offset": int.from_bytes(vector[:2], "little"),
         }
     }
-    main_record, main_memory = _load_capture(plan.capture_dir, "main", identities)
-    if main_record["loader"]["load_segment"] != initial["loader"]["load_segment"]:
-        raise ValueError("main was captured under a different load segment")
-    if main_record["segments"]["cs"] != initial["segments"]["cs"]:
-        raise ValueError("main was captured under a different code segment")
+    return program
+
+
+def _loaded_module(source: bytes, program: dict[str, object]) -> tuple[bytes, int, str]:
+    """Return the relocated module, its linear base and the environment digest."""
+    from tools.dosunit.catalog.real16_declared_input import (
+        declared_environment_digest_8616,
+        mz_invocation_source_8616,
+    )
+    from tools.dosunit.reporting.real16_program_manifest import parse_program_manifest
+    from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
+
     boot = program_from_mz_bytes(source, parse_program_manifest(program).environment)
     module = mz_invocation_source_8616(source, boot.image.load_segment).module
-    base = boot.image.load_segment << 4
-    environment_digest = declared_environment_digest_8616(boot.environment)
-    instrumentation = json.loads((plan.capture_dir / "initial/breakpoint-instrumentation.json").read_text())
-    if instrumentation["original_byte"] != module[plan.main.offset:plan.main.offset + 1].hex():
-        raise ValueError("the main probe byte does not match the executable image")
-    if main_memory[base + plan.main.offset:base + plan.main.offset + 1] != module[plan.main.offset:plan.main.offset + 1]:
-        raise ValueError("the main probe byte was not restored before the snapshot")
+    return module, boot.image.load_segment << 4, declared_environment_digest_8616(boot.environment)
 
-    def spec(record: dict[str, object], memory: bytes, extent: EntryExtent, *, arguments: bool) -> DeclaredFunctionEntrySpec8616:
-        """Authenticate one entry state and bind it to its exact image bytes."""
-        if record["segments"]["cs"] != main_record["segments"]["cs"] or record["eip"] != extent.offset:
-            raise ValueError(f"capture {extent.phase} did not stop at its entry")
-        start, end = base + extent.offset, base + extent.end
-        if memory[start:end] != module[extent.offset:extent.end]:
-            raise ValueError(f"capture {extent.phase} image bytes differ from the executable")
-        registers = _entry_registers(record)
-        stack = (registers["ss"] << 4) + registers["sp"]
-        return_word = memory[stack:stack + 2]
-        return_ip = int.from_bytes(return_word, "little")
-        _require_near_call_return_8616(module, return_ip, extent)
-        declared_memory = [DeclaredEntryMemory8616(stack, return_word)]
-        if arguments:
-            declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
-        return DeclaredFunctionEntrySpec8616(
-            version=1,
-            source_sha256=_sha256(source),
-            relocated_sha256=_sha256(module),
-            load_segment=boot.image.load_segment,
-            entry_segment=record["segments"]["cs"],
-            entry_offset=extent.offset,
-            range_start=start,
-            range_end=end,
-            native_sha256=_sha256(memory[start:end]),
-            environment_sha256=environment_digest,
-            use_environment_memory=False,
-            registers=tuple(sorted(registers.items())),
-            memory=tuple(declared_memory),
-            return_boundary=DeclaredEntryReturn8616(
-                DeclaredEntryReturnKind8616.NEAR, record["segments"]["cs"], return_ip),
-        )
 
-    if main_record["eip"] != plan.main.offset:
+def _entry_spec(
+    plan: CapturePlan, source: bytes, module: bytes, base: int, environment_digest: str,
+    identities: dict[str, str], extent: EntryExtent, *, arguments: bool, code_segment: int,
+) -> DeclaredFunctionEntrySpec8616:
+    """Authenticate one entry capture and bind it to its exact image bytes.
+
+    The captured state must stop at the entry with the main capture's code
+    segment, the entry's image bytes must equal the executable's, and the
+    near-return word on the stack must sit behind a near CALL to the entry.
+    Callees also declare the six argument bytes above the return word.
+    """
+    from inertia.frontend.x86_16.declared_function_entry import (
+        DeclaredEntryMemory8616,
+        DeclaredEntryReturn8616,
+        DeclaredEntryReturnKind8616,
+        DeclaredFunctionEntrySpec8616,
+    )
+
+    record, memory = _load_capture(plan.capture_dir, extent.phase, identities)
+    if record["segments"]["cs"] != code_segment or record["eip"] != extent.offset:
+        raise ValueError(f"capture {extent.phase} did not stop at its entry")
+    start, end = base + extent.offset, base + extent.end
+    if memory[start:end] != module[extent.offset:extent.end]:
+        raise ValueError(f"capture {extent.phase} image bytes differ from the executable")
+    registers = _entry_registers(record)
+    stack = (registers["ss"] << 4) + registers["sp"]
+    return_word = memory[stack:stack + 2]
+    return_ip = int.from_bytes(return_word, "little")
+    _require_near_call_return_8616(module, return_ip, extent)
+    declared_memory = [DeclaredEntryMemory8616(stack, return_word)]
+    if arguments:
+        declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
+    return DeclaredFunctionEntrySpec8616(
+        version=1,
+        source_sha256=_sha256(source),
+        relocated_sha256=_sha256(module),
+        load_segment=base >> 4,
+        entry_segment=code_segment,
+        entry_offset=extent.offset,
+        range_start=start,
+        range_end=end,
+        native_sha256=_sha256(memory[start:end]),
+        environment_sha256=environment_digest,
+        use_environment_memory=False,
+        registers=tuple(sorted(registers.items())),
+        memory=tuple(declared_memory),
+        return_boundary=DeclaredEntryReturn8616(DeclaredEntryReturnKind8616.NEAR, code_segment, return_ip),
+    )
+
+
+def build_declared_input(plan: CapturePlan) -> Path:
+    """Authenticate the captured phases and write the declared-input document.
+
+    The loader entry becomes the initialized-program environment; ``main``
+    and every callee become conditional function entries bound to the exact
+    executable bytes, their captured registers, the near-return word on the
+    stack and (for callees) the argument window. The finished document is
+    re-read through the declared-input owner.
+    """
+    from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+
+    source = plan.exe.read_bytes()
+    identities = json.loads(plan.identities_path.read_text())
+    if identities["source"] != _sha256(source):
+        raise ValueError("the executable changed since the capture was planned")
+    program = _program_environment(plan, source, identities)
+    module, base, environment_digest = _loaded_module(source, program)
+    main_record, main_memory = _load_capture(plan.capture_dir, plan.main.phase, identities)
+    initial = json.loads((plan.capture_dir / "initial/capture.json").read_text())
+    if main_record["loader"]["load_segment"] != initial["loader"]["load_segment"]:
+        raise ValueError("main was captured under a different load segment")
+    code_segment = initial["segments"]["cs"]
+    if main_record["segments"]["cs"] != code_segment or main_record["eip"] != plan.main.offset:
         raise ValueError("the main capture did not stop at main's entry")
-    main_spec = spec(main_record, main_memory, plan.main, arguments=False)
-    callee_specs = []
-    for callee in plan.callees:
-        record, memory = _load_capture(plan.capture_dir, callee.phase, identities)
-        callee_specs.append(spec(record, memory, callee, arguments=True))
+    _require_restored_probe(plan, module, main_memory, base)
+    common = (plan, source, module, base, environment_digest, identities)
+    main_spec = _entry_spec(*common, plan.main, arguments=False, code_segment=code_segment)
+    callee_specs = [
+        _entry_spec(*common, callee, arguments=True, code_segment=code_segment)
+        for callee in plan.callees
+    ]
     document = {
         "schema": _INPUT_SCHEMA,
         "source_sha256": _sha256(source),

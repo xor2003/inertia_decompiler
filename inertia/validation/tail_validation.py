@@ -13,21 +13,24 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
+import operator
 import os
 import re
 import time
+import typing
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, MutableMapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, field, replace
 from typing import Any, cast
 
+import cython
 from angr.ailment.expression import VirtualVariableCategory
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
@@ -93,7 +96,6 @@ from inertia.semantics.callsite_summary import (
 from inertia.semantics.compiler_helpers import is_x86_16_stack_probe_helper_at_8616
 from inertia.structuring.canonical_for_loops import canonical_loop_validation_shape_8616
 from inertia.structuring.indexed_stack_ranges import (
-    IndexedStackReadProof8616,
     collect_indexed_stack_read_proofs_8616,
 )
 from inertia.structuring.loop_break_jcc import (
@@ -208,9 +210,7 @@ from .validation_storage import (
     StorageIdentityValidationReport8616,
     validate_storage_identities_8616,
 )
-import dataclasses
-import operator
-import builtins
+
 T = typing.TypeVar("T")
 
 StructuredAstValue = typing.TypeAliasType("StructuredAstValue", Any)
@@ -890,8 +890,8 @@ def callsite_resolved_indirect_helper_control_delta_8616(control_delta: Mapping[
         normalized = re.sub(r"name:addr:0x[0-9a-fA-F]+", "name:<resolved>", token)
         return normalized.replace("name:<indirect>", "name:<resolved>")
 
-    added = Counter(normalized for normalized in iter((_normalize(token) for token in iter(added_control))) if normalized)
-    removed = Counter(normalized for normalized in iter((_normalize(token) for token in iter(removed_nonhash))) if normalized)
+    added = Counter(normalized for normalized in iter(_normalize(token) for token in iter(added_control)) if normalized)
+    removed = Counter(normalized for normalized in iter(_normalize(token) for token in iter(removed_nonhash)) if normalized)
     if not added or added != removed:
         return False
     return all(isinstance(token, str) and "name:addr:0x" in token for token in iter(added_control)) and all(
@@ -1021,12 +1021,12 @@ def callsite_far_pointer_remnant_prune_delta_8616(pruned_count: cython.longlong,
         removed_control = _boundary_tuple_8616(control_delta.get("removed") or ())
         normalized_added = Counter(
             normalized
-            for normalized in iter((_strip_stack_slot_write_fragments_8616(token) for token in iter(added_control)))
+            for normalized in iter(_strip_stack_slot_write_fragments_8616(token) for token in iter(added_control))
             if isinstance(normalized, str)
         )
         normalized_removed = Counter(
             normalized
-            for normalized in iter((_strip_stack_slot_write_fragments_8616(token) for token in iter(removed_control)))
+            for normalized in iter(_strip_stack_slot_write_fragments_8616(token) for token in iter(removed_control))
             if isinstance(normalized, str)
         )
         if normalized_added != normalized_removed:
@@ -1237,12 +1237,12 @@ def callsite_stack_arg_slot_alias_condition_delta_8616(
         removed = _boundary_tuple_8616(field_delta.get("removed") or ())
         normalized_added = Counter(
             token
-            for token in iter((_canonicalize_stack_arg_alias_token_8616(value, aliases) for value in iter(added)))
+            for token in iter(_canonicalize_stack_arg_alias_token_8616(value, aliases) for value in iter(added))
             if isinstance(token, str)
         )
         normalized_removed = Counter(
             token
-            for token in iter((_canonicalize_stack_arg_alias_token_8616(value, aliases) for value in iter(removed)))
+            for token in iter(_canonicalize_stack_arg_alias_token_8616(value, aliases) for value in iter(removed))
             if isinstance(token, str)
         )
         if normalized_added != normalized_removed:
@@ -3191,7 +3191,7 @@ def _node_boundary_stmt_fingerprint_8616(
                     contextual_call_fingerprints,
                     contextual_call_summaries,
                 )
-                for stmt in iter((getattr(node, "statements", ()) or ()))
+                for stmt in iter(getattr(node, "statements", ()) or ())
             ),
         )
     return None
@@ -3345,7 +3345,7 @@ def _call_node_boundary_fingerprint_8616(
                 contextual_call_fingerprints,
                 contextual_call_summaries,
             )
-            for arg in iter((getattr(node, "args", ()) or ()))
+            for arg in iter(getattr(node, "args", ()) or ())
         ),
     )
 
@@ -3370,7 +3370,7 @@ def _structured_node_boundary_fingerprint_8616(
                             body, project, contextual_call_fingerprints, contextual_call_summaries
                         ),
                     )
-                    for cond, body in iter((node.condition_and_nodes or ()))
+                    for cond, body in iter(node.condition_and_nodes or ())
                 ),
                 _node_boundary_fingerprint(
                     node.else_node, project, contextual_call_fingerprints, contextual_call_summaries
@@ -5582,7 +5582,7 @@ class _PrunableSegmentScanRun8616:
         )
         explicit_arg_count = len(_boundary_tuple_8616(getattr(call, "args", ()) or ()))
         carrier_backed_args = any(
-            _expr_mentions_temp_carrier_8616(arg) for arg in iter((getattr(call, "args", ()) or ()))
+            _expr_mentions_temp_carrier_8616(arg) for arg in iter(getattr(call, "args", ()) or ())
         )
         missing_arg_count = (
             expected_arg_count - explicit_arg_count if isinstance(expected_arg_count, int) else 0
@@ -8639,14 +8639,34 @@ def _call_argument_segments_8616(token: str) -> tuple:
 
 
 @cython.ccall
+def _call_argument_comparison_8616(removed_argument: str, added_argument: str) -> cython.longlong:
+    """Compare one call argument of two fingerprints.
+
+    Returns 0 when identical, 1 when an unresolved ``virtual:tmp_N`` carrier
+    resolved to a concrete value (an argument that is itself a call is
+    compared the same way and must have resolved), -1 on any other change.
+    """
+    if operator.eq(removed_argument, added_argument):
+        return 0
+    if "call:" in removed_argument or "call:" in added_argument:
+        return 1 if _unresolved_arguments_resolved_8616(removed_argument, added_argument) else -1
+    if (
+        _UNRESOLVED_CALL_ARGUMENT_RE_8616.fullmatch(removed_argument) is None
+        or "virtual:tmp_" in added_argument
+    ):
+        return -1
+    return 1
+
+
+@cython.ccall
 def _unresolved_arguments_resolved_8616(removed: str, added: str) -> cython.bint:
     """Return whether two fingerprints differ only by unresolved call arguments resolving.
 
     Both must split into the same literals and call lanes with equally many
-    arguments. Each argument is either identical, or an unresolved
-    ``virtual:tmp_N`` carrier on the removed side against a concrete value
-    on the added side; an argument that itself contains a call is compared
-    the same way. At least one argument must have resolved.
+    arguments. Each argument is identical, or an unresolved ``virtual:tmp_N``
+    carrier on the removed side against a concrete value on the added side;
+    an argument that itself contains a call is compared the same way. At
+    least one argument must have resolved.
     """
     removed_segments = _call_argument_segments_8616(removed)
     added_segments = _call_argument_segments_8616(added)
@@ -8663,22 +8683,22 @@ def _unresolved_arguments_resolved_8616(removed: str, added: str) -> cython.bint
         if isinstance(right, str) or operator.ne(len(left), len(right)):
             return False
         for position in range(len(left)):
-            removed_argument = left[position]
-            added_argument = right[position]
-            if operator.eq(removed_argument, added_argument):
-                continue
-            if "call:" in removed_argument or "call:" in added_argument:
-                if not _unresolved_arguments_resolved_8616(removed_argument, added_argument):
-                    return False
-                resolved = True
-                continue
-            if (
-                _UNRESOLVED_CALL_ARGUMENT_RE_8616.fullmatch(removed_argument) is None
-                or "virtual:tmp_" in added_argument
-            ):
+            outcome = _call_argument_comparison_8616(left[position], right[position])
+            if outcome < 0:
                 return False
-            resolved = True
+            resolved = resolved or outcome == 1
     return resolved
+
+
+@cython.ccall
+def _first_unresolved_argument_match_8616(removed_token: str, added: tuple, used: list) -> int:
+    """Return the first unused added fingerprint pairing with ``removed_token``, else -1."""
+    index = 0
+    while index < len(added):
+        if not used[index] and _unresolved_arguments_resolved_8616(removed_token, added[index]):
+            return index
+        index += 1
+    return -1
 
 
 @cython.ccall
@@ -8688,20 +8708,14 @@ def _unresolved_argument_precision_pair_8616(removed: tuple, added: tuple) -> cy
     Every removed item must pair with one unused added item; nothing may be
     left over, so nothing on either side is ignored.
     """
-    used: list[cython.bint] = []
     removed_token: str
     index: int
     if operator.ne(len(removed), len(added)):
         return False
-    for index in range(len(added)):
-        used.append(False)
+    used = [False] * len(added)
     for removed_token in builtins.iter(removed):
-        index = 0
-        while index < len(added):
-            if not used[index] and _unresolved_arguments_resolved_8616(removed_token, added[index]):
-                break
-            index += 1
-        if index >= len(added):
+        index = _first_unresolved_argument_match_8616(removed_token, added, used)
+        if index < 0:
             return False
         used[index] = True
     return True
@@ -8724,71 +8738,34 @@ def _split_condition_control_effect_8616(token: str) -> object:
 
 
 @cython.ccall
-def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: object) -> None:
-    """Classify call arguments resolving from carriers to values inside branch conditions.
-
-    The pre-structuring surface names a pushed call argument by an unresolved
-    temporary carrier (``call:addr:f(virtual:tmp_44)``); structuring recovers
-    the stored value and the same condition reads ``call:addr:f(const:7)``.
-    This is comparison precision only. It is accepted only when every changed
-    condition and every ``if``/``if-body-calls`` effect pairs that way, each
-    added side is concrete, an effect added without a counterpart is an
-    ``if-body-calls`` membership of a paired condition, and the helper-call
-    multiset and every other observable field are unchanged.
-    """
-    after: object
-    before: object
-    condition_delta: object
-    control_delta: object
-    delta: object
-    precision: object
-    delta = diff.get("delta")
-    precision = diff.get("precision_improvements")
-    before = diff.get("before")
-    after = diff.get("after")
-    if (
-        not isinstance(delta, dict)
-        or not isinstance(precision, dict)
-        or not isinstance(before, Mapping)
-        or not isinstance(after, Mapping)
-    ):
-        return
-    condition_delta = delta.get("conditions")
-    control_delta = delta.get("control_flow_effects")
-    if not isinstance(condition_delta, dict) or not isinstance(control_delta, dict):
-        return
-    removed_list: list[str] = []
-    added_list: list[str] = []
-    added_parts: list[object] = []
-    removed_parts: list[object] = []
-    remaining_added: list[object] = []
-    part: object
+def _condition_fingerprint_strings_8616(field_delta: object) -> tuple:
+    """Return the removed and added fingerprint strings of one conditions delta."""
+    removed: list[str] = []
+    added: list[str] = []
     value: object
-    for value in builtins.iter(_boundary_tuple_8616(condition_delta.get("removed", ()) or ())):
-        removed_list.append(str(value))
-    for value in builtins.iter(_boundary_tuple_8616(condition_delta.get("added", ()) or ())):
-        added_list.append(str(value))
-    removed_conditions = tuple(removed_list)
-    added_conditions = tuple(added_list)
-    if not removed_conditions:
-        return
-    if not _unresolved_argument_precision_pair_8616(removed_conditions, added_conditions):
-        return
-    if not _delta_other_fields_stable_8616(delta, frozenset({"conditions", "control_flow_effects"})):
-        return
-    control_added, control_removed = _membership_control_parts_8616(control_delta)
-    for value in builtins.iter(control_added):
-        added_parts.append(_split_condition_control_effect_8616(value))
-    for value in builtins.iter(control_removed):
-        removed_parts.append(_split_condition_control_effect_8616(value))
-    for part in builtins.iter(added_parts):
+    for value in builtins.iter(_boundary_tuple_8616(field_delta.get("removed", ()) or ())):
+        removed.append(str(value))
+    for value in builtins.iter(_boundary_tuple_8616(field_delta.get("added", ()) or ())):
+        added.append(str(value))
+    return tuple(removed), tuple(added)
+
+
+@cython.ccall
+def _split_control_effects_8616(tokens: tuple) -> object:
+    """Split ``if``/``if-body-calls`` effects, or return None for any other kind."""
+    parts: list[object] = []
+    part: object
+    for token in builtins.iter(tokens):
+        part = _split_condition_control_effect_8616(token)
         if part is None:
-            return
-        remaining_added.append(part)
-    for part in builtins.iter(removed_parts):
-        if part is None:
-            return
-    paired_conditions = frozenset(added_conditions)
+            return None
+        parts.append(part)
+    return parts
+
+
+@cython.ccall
+def _removed_effects_pair_8616(removed_parts: list, remaining_added: list) -> cython.bint:
+    """Pair every removed effect with an added one of its kind and calls that resolved its condition."""
     for kind, condition, suffix in builtins.iter(removed_parts):
         match = -1
         for index in range(len(remaining_added)):
@@ -8801,12 +8778,74 @@ def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: ob
                 match = index
                 break
         if match < 0:
-            return
+            return False
         remaining_added.pop(match)
-    for kind, condition, suffix in builtins.iter(remaining_added):
+    return True
+
+
+@cython.ccall
+def _added_effects_are_paired_memberships_8616(added_parts: list, paired_conditions: frozenset) -> cython.bint:
+    """Return whether every effect without a counterpart is an if-body-calls membership."""
+    for kind, condition, _suffix in builtins.iter(added_parts):
         if kind != "if-body-calls" or condition not in paired_conditions:
-            return
-    if remaining_added and not _helper_multiset_stable_gate_8616(delta.get("helper_calls"), before, after):
+            return False
+    return True
+
+
+@cython.ccall
+def _tail_delta_views_8616(diff: object) -> tuple:
+    """Return (delta, precision, before, after) of a comparison diff, or empties when malformed."""
+    delta = diff.get("delta")
+    precision = diff.get("precision_improvements")
+    before = diff.get("before")
+    after = diff.get("after")
+    if (
+        not isinstance(delta, dict)
+        or not isinstance(precision, dict)
+        or not isinstance(before, Mapping)
+        or not isinstance(after, Mapping)
+    ):
+        return (), (), (), ()
+    return delta, precision, before, after
+
+
+@cython.ccall
+def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: object) -> None:
+    """Classify call arguments resolving from carriers to values inside branch conditions.
+
+    The pre-structuring surface names a pushed call argument by an unresolved
+    temporary carrier (``call:addr:f(virtual:tmp_44)``); structuring recovers
+    the stored value and the same condition reads ``call:addr:f(const:7)``.
+    This is comparison precision only. It is accepted only when every changed
+    condition and every ``if``/``if-body-calls`` effect pairs that way, each
+    added side is concrete, an effect added without a counterpart is an
+    ``if-body-calls`` membership of a paired condition, and the helper-call
+    multiset and every other observable field are unchanged.
+    """
+    delta, precision, before, after = _tail_delta_views_8616(diff)
+    if not delta:
+        return
+    condition_delta = delta.get("conditions")
+    control_delta = delta.get("control_flow_effects")
+    if not isinstance(condition_delta, dict) or not isinstance(control_delta, dict):
+        return
+    removed_conditions, added_conditions = _condition_fingerprint_strings_8616(condition_delta)
+    if not removed_conditions:
+        return
+    if not _unresolved_argument_precision_pair_8616(removed_conditions, added_conditions):
+        return
+    if not _delta_other_fields_stable_8616(delta, frozenset({"conditions", "control_flow_effects"})):
+        return
+    control_added, control_removed = _membership_control_parts_8616(control_delta)
+    added_parts = _split_control_effects_8616(control_added)
+    removed_parts = _split_control_effects_8616(control_removed)
+    if added_parts is None or removed_parts is None:
+        return
+    if not _removed_effects_pair_8616(removed_parts, added_parts):
+        return
+    if not _added_effects_are_paired_memberships_8616(added_parts, frozenset(added_conditions)):
+        return
+    if added_parts and not _helper_multiset_stable_gate_8616(delta.get("helper_calls"), before, after):
         return
     precision["unresolved_call_argument_precision_structuring"] = {
         "conditions": {"added": added_conditions, "removed": removed_conditions},

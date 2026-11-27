@@ -18,21 +18,24 @@ late cleanup code.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 import re
 import sys
 import time
+import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import (
     SimStruct,
@@ -286,9 +289,6 @@ from .storage_identity_facts import (
 from .wide_call_output_assignment_replay import (
     classify_authoritative_wide_call_output_projection_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 AngrProjectValue = typing.TypeAliasType("AngrProjectValue", Any)
 StructuredCodegenValue = typing.TypeAliasType("StructuredCodegenValue", Any)
@@ -5204,28 +5204,20 @@ def _callee_frame_lhs_identity_8616(stmt: StructuredAstValue) -> object:
     return _callee_frame_storage_identity_8616(lhs.variable)
 
 
-def _callee_frame_live_bookkeeping_8616(
+def _callee_frame_bookkeeping_8616(
     statements: object, prune: _CalleeSavedSpillPrune8616,
-) -> frozenset:
-    """Return the identities of the frame bookkeeping a surviving statement still needs.
+) -> tuple:
+    """Return (outside reads, frame bookkeeping) of a tree.
 
-    A frame PUSH/POP also carries SP and register bookkeeping. A statement
-    outside the frame pair may still read a carrier that bookkeeping defines
-    (an ``add sp`` restore after a call reads the SP captured after the
-    push). Bookkeeping whose storage reaches such a read stays, together
-    with the bookkeeping defining what it reads; the rest of the pair is
-    pruned as before. Every reference counts as a read: an uncertain
-    carrier is kept, never dropped.
+    Statements outside the frame pair contribute every storage they
+    reference; a frame bookkeeping assignment contributes its identity, the
+    storage it defines and the storage it reads. Frame stores contribute
+    nothing: they are pruned unconditionally.
     """
     reads: set[tuple] = set()
     bookkeeping: list[tuple[cython.longlong, object, frozenset]] = []
-    keep: set[cython.longlong] = set()
     own_reads: set[tuple]
-    defined: object
-    referenced: frozenset
-    stmt_id: cython.longlong
     node: object
-    changed: cython.bint = True
     frame_owner: object
     for stmt in _iter_callee_frame_statements_8616(statements):
         if prune.is_frame_statement(stmt):
@@ -5246,6 +5238,28 @@ def _callee_frame_live_bookkeeping_8616(
         for node in _iter_c_nodes_deep_8616(stmt):
             if isinstance(node, structured_c.CVariable):
                 reads.add(_callee_frame_storage_identity_8616(node.variable))
+    return reads, bookkeeping
+
+
+def _callee_frame_live_bookkeeping_8616(
+    statements: object, prune: _CalleeSavedSpillPrune8616,
+) -> frozenset:
+    """Return the identities of the frame bookkeeping a surviving statement still needs.
+
+    A frame PUSH/POP also carries SP and register bookkeeping. A statement
+    outside the frame pair may still read a carrier that bookkeeping defines
+    (an ``add sp`` restore after a call reads the SP captured after the
+    push). Bookkeeping whose storage reaches such a read stays, together
+    with the bookkeeping defining what it reads; the rest of the pair is
+    pruned as before. Every reference counts as a read: an uncertain
+    carrier is kept, never dropped.
+    """
+    reads, bookkeeping = _callee_frame_bookkeeping_8616(statements, prune)
+    keep: set[cython.longlong] = set()
+    stmt_id: cython.longlong
+    defined: object
+    referenced: frozenset
+    changed: cython.bint = True
     while changed:
         changed = False
         for stmt_id, defined, referenced in bookkeeping:
@@ -12067,11 +12081,11 @@ class _TaggedCallReplacer8616:
         """Record one statement's call names and shape for the debug dump."""
         call_names = tuple(
             name
-            for name in iter((
+            for name in iter(
                 _function_call_name_8616(call_node)
                 for call_node in builtins.iter(_iter_structured_c_nodes_8616(stmt))
                 if isinstance(call_node, structured_c.CFunctionCall)
-            ))
+            )
             if isinstance(name, str)
         )
         if call_names:
@@ -18165,9 +18179,9 @@ class _DoWhileBodyStartInserter8616:
         """Merge instruction ranges of the body tail after the repeated prefix."""
         body_ranges = tuple(
             candidate_range
-            for statement in iter((
+            for statement in iter(
                 body_statements[repeated_prefix_count:] if isinstance(body_statements, list) else ()
-            ))
+            )
             if (
                 candidate_range := _instruction_addr_range_in_node_8616(
                     statement,

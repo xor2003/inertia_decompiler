@@ -9,13 +9,15 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import os
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
+import os
+import typing
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimType, SimTypeBottom, SimTypeNum
 from angr.sim_variable import SimTemporaryVariable
@@ -23,7 +25,7 @@ from angr.sim_variable import SimTemporaryVariable
 from inertia.alias.call_stack_positions import CallStackPosition8616, prove_call_stack_position_8616
 from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
 from inertia.alias.scoped_call_stack_positions import prove_scoped_call_stack_position_8616
-from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
+from inertia.ir.core import IRBlock, IRFunctionArtifact
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
 from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputFailure8616,
@@ -32,8 +34,8 @@ from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputStatus8616,
 )
 from inertia.pipeline.errors import PipelineHardError
+from inertia.semantics.callsite_summary import structured_callsite_addr_8616
 from inertia.semantics.compiler_helpers import is_x86_16_registered_stack_probe_target_8616
-from inertia.semantics.callsite_summary import CallsiteMachineFrameKind8616, structured_callsite_addr_8616
 
 from .c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616, _same_c_expression_8616
 from .call_stack_input_contracts import (
@@ -50,25 +52,21 @@ from .call_stack_input_contracts import (
     direct_call_target_8616,
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
+from .entry_stack_pointer_capture import (
+    EntryStackPointerCapture8616,
+    ScopedCallPositionAuthority8616,
+    StackPointerCaptureFunction8616,
+    entry_stack_pointer_projection_8616,
+    prepare_entry_stack_pointer_capture_8616,
+    revalidate_entry_stack_pointer_capture_8616,
+)
+from .gp_register_state import runtime_gp_state_assignment_8616
 from .runtime_sp_ownership import (
     RuntimeSPOwnershipScope8616,
     runtime_sp_ownership_scope_8616,
     unowned_runtime_sp_observations_8616,
 )
-from .entry_stack_pointer_capture import (
-    EntryStackPointerCapture8616,
-    revalidate_entry_stack_pointer_capture_8616,
-    ScopedCallPositionAuthority8616,
-    StackPointerCaptureFunction8616,
-    entry_stack_pointer_projection_8616,
-    observe_entry_stack_pointer_capture_8616,
-    prepare_entry_stack_pointer_capture_8616,
-)
-from .gp_register_state import runtime_gp_state_assignment_8616
 from .semantic_cast import CSemanticCast8616
-import dataclasses
-import operator
-import builtins
 
 
 class _CodegenBindings8616(Protocol):
@@ -100,7 +98,8 @@ class _CallPlan8616:
 
 def _csi_log_8616(label: object, sites: cython.longlong, plans: cython.longlong) -> None:
     """Log one lowering decision when pass-time diagnostics are enabled."""
-    import os as _csi_os, time as _csi_time
+    import os as _csi_os
+    import time as _csi_time
 
     if _csi_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(_csi_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _csi_f:

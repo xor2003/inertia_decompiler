@@ -9,13 +9,12 @@ through the register owner's runtime view.
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
 import builtins
 import dataclasses
 import operator
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_variable import SimMemoryVariable
 
@@ -78,6 +77,29 @@ def capture_backed_esp_lane_8616(
     )
 
 
+def _explicitly_owned_ids_8616(allowed: object) -> set:
+    """Return the identities of every node under an explicitly allowed owner."""
+    allowed_ids: set[cython.longlong] = set()
+    node: object
+    item: object
+    for item in builtins.iter(allowed):
+        for node in builtins.iter(_iter_c_nodes_deep_8616(item)):
+            allowed_ids.add(id(node))
+    return allowed_ids
+
+
+def _lowering_owned_ids_8616(gp_owned_nodes: object) -> set:
+    """Return the identities of the nodes the GP-lowering owner materialized."""
+    gp_owned_ids: set[cython.longlong] = set()
+    inner: object
+    pinned: object
+    for pinned in builtins.iter(gp_owned_nodes):
+        gp_owned_ids.add(id(pinned))
+        for inner in builtins.iter(_iter_c_nodes_deep_8616(pinned)):
+            gp_owned_ids.add(id(inner))
+    return gp_owned_ids
+
+
 @cython.ccall
 def unowned_runtime_sp_observations_8616(
     root: object, allowed: object, scope: RuntimeSPOwnershipScope8616,
@@ -93,20 +115,10 @@ def unowned_runtime_sp_observations_8616(
     that observation and refuses unsafe current-state reads. Anything else
     still requires its own owner.
     """
-    allowed_ids: set[cython.longlong] = set()
-    gp_owned_ids: set[cython.longlong] = set()
+    allowed_ids = _explicitly_owned_ids_8616(allowed)
+    gp_owned_ids = _lowering_owned_ids_8616(scope.gp_owned_nodes)
     unowned: list[object] = []
     node: object
-    item: object
-    inner: object
-    pinned: object
-    for item in builtins.iter(allowed):
-        for node in builtins.iter(_iter_c_nodes_deep_8616(item)):
-            allowed_ids.add(id(node))
-    for pinned in builtins.iter(scope.gp_owned_nodes):
-        gp_owned_ids.add(id(pinned))
-        for inner in builtins.iter(_iter_c_nodes_deep_8616(pinned)):
-            gp_owned_ids.add(id(inner))
     for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
         if id(node) in allowed_ids or not isinstance(node, c.CVariable):
             continue
@@ -120,6 +132,6 @@ def unowned_runtime_sp_observations_8616(
         if id(node) in gp_owned_ids:
             continue
         unowned.append(node)
-        if len(unowned) >= limit:
+        if operator.eq(len(unowned), limit):
             break
     return tuple(unowned)

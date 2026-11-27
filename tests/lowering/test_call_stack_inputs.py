@@ -1,4 +1,3 @@
-import operator
 """Execute and independently validate real source-bound call SP contexts."""
 import shutil
 import subprocess
@@ -330,8 +329,8 @@ def test_displaced_entry_capture_still_refuses_inside_loop():
     from angr.sim_variable import SimMemoryVariable
 
     from inertia.lowering.entry_stack_pointer_capture import (
-        EntryStackPointerCapture8616,
         _CAPTURE_TAG,
+        EntryStackPointerCapture8616,
         _existing_capture_value_8616,
     )
 
@@ -408,7 +407,7 @@ def test_unbound_declared_call_identity_uses_ledger_at_gate():
     without a ledger record, and passes the identity check once the CLI
     ledger names the authority-proved target for the exact site.
     """
-    codegen, bound = _fixture()
+    codegen, _bound = _fixture()
     project = codegen.project
     function = codegen._func
     project._inertia_current_decompile_function_8616 = function

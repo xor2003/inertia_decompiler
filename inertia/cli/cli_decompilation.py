@@ -9,17 +9,22 @@ Dynamic attributes in this CLI boundary are limited to third-party angr/codegen 
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
 import copy
+import dataclasses
 import hashlib
 import json
 import logging
+import operator
 import os
 import re
-_PRUNED_SLOT_TOKEN_RE_8616 = re.compile(r"stack_slot:SS:BP([+-])0x([0-9a-fA-F]+):size(\d+)")
 import sys
+
+import cython
+
+_PRUNED_SLOT_TOKEN_RE_8616 = re.compile(r"stack_slot:SS:BP([+-])0x([0-9a-fA-F]+):size(\d+)")
 import threading
 import time
 import traceback as traceback
@@ -28,7 +33,6 @@ import typing as _cli_compat_typing
 import weakref as weakref
 from collections import Counter as Counter
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
-from dataclasses import dataclass
 from enum import Enum
 from enum import StrEnum as StrEnum
 from pathlib import Path
@@ -83,9 +87,6 @@ from inertia.cli.runtime_support import (
 from inertia.cli.runtime_support import (
     analysis_timeout as _analysis_timeout,
 )
-import dataclasses
-import operator
-import builtins
 
 # Static named reexports keep the legacy CLI facade's names explicit for type checkers; runtime bindings and __all__ are unchanged.
 if _cli_compat_typing.TYPE_CHECKING:
@@ -7617,7 +7618,7 @@ def _recorded_block_complexity_8616(
 ) -> object:
     """Compute (block_count, byte_size) for a bounded block list and cache it."""
     block_addrs = tuple(
-        sorted(addr for addr in iter((getattr(block, "addr", None) for block in iter(blocks))) if isinstance(addr, int))
+        sorted(addr for addr in iter(getattr(block, "addr", None) for block in iter(blocks)) if isinstance(addr, int))
     )
     total_bytes = sum(
         int(getattr(block, "size", 0) or len(getattr(block, fallback_len_attr, b"") or b"")) for block in iter(blocks)
@@ -8703,7 +8704,7 @@ def _maybe_debug_function_blocks_8616(function: Any) -> None:
     if not os.environ.get("INERTIA_DEBUG_FUNCTION_BLOCKS"):
         return
     try:
-        blocks = sorted(int(a) for a in iter((getattr(function, "block_addrs_set", ()) or ())) if isinstance(a, int))
+        blocks = sorted(int(a) for a in iter(getattr(function, "block_addrs_set", ()) or ()) if isinstance(a, int))
         print(
             f"[dbg] function-blocks fn={function.addr:#x} count={len(blocks)} first={blocks[:8]}",
             file=sys.stderr,

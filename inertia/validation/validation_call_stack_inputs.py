@@ -10,14 +10,15 @@ Owns canonical equivalence checking and validation diagnostics
 Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-backed proof
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from copy import copy
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 import z3
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimTypeInt
@@ -41,10 +42,6 @@ from inertia.lowering.call_stack_input_contracts import (
     direct_call_target_8616,
 )
 from inertia.lowering.call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
-from inertia.lowering.runtime_sp_ownership import (
-    runtime_sp_ownership_scope_8616,
-    unowned_runtime_sp_observations_8616,
-)
 from inertia.lowering.entry_stack_pointer_capture import (
     EntryStackPointerCaptureObservation8616,
     ScopedCallPositionAuthority8616,
@@ -52,10 +49,11 @@ from inertia.lowering.entry_stack_pointer_capture import (
     observe_entry_stack_pointer_capture_8616,
 )
 from inertia.lowering.gp_register_state import runtime_gp_expression_view_8616
+from inertia.lowering.runtime_sp_ownership import (
+    runtime_sp_ownership_scope_8616,
+    unowned_runtime_sp_observations_8616,
+)
 from inertia.semantics.callsite_summary import structured_callsite_addr_8616
-import dataclasses
-import operator
-import builtins
 
 
 class _ActualCodegenRoot8616(Protocol):
@@ -352,7 +350,7 @@ def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputObserv
         source = None
     raw = (sum(instruction.op == "CALL" for block in iter(source.blocks) for instruction in iter(block.instrs))
            if isinstance(source, IRFunctionArtifact) else 0)
-    issues = tuple((CallStackInputIssue8616(CallStackInputIssueKind8616.SOURCE, None),)) if raw else tuple(())
+    issues = (CallStackInputIssue8616(CallStackInputIssueKind8616.SOURCE, None),) if raw else ()
     return _CallStackInputObservation8616(root, raw, 0, issues)
 
 

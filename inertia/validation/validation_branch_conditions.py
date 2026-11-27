@@ -11,14 +11,15 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -73,9 +74,6 @@ from .validation_condition_identity import (
 )
 from .validation_condition_precision import condition_precision_evidence_8616, condition_precision_token_8616
 from .validation_terminal_wide_conditions import TerminalWideValidation8616, validate_terminal_wide_condition_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "BranchConditionIssue8616",
@@ -313,6 +311,92 @@ def _bound_call_8616(operand: object) -> object:
     return None
 
 
+def _call_return_operands_8616(fact: ConditionIR, candidate: object) -> tuple:
+    """Classify the compared operands, or name the gate refusing them.
+
+    Returns either ``(gate,)`` with the refusing gate, or ``(None, zero-input
+    projection, call operands, constant operands)`` for one direct call
+    compared against one integer constant.
+    """
+    from inertia.ir.condition_zero_input import project_register_zero_input_8616
+
+    if not isinstance(candidate, CBinaryOp) or candidate.op not in {"CmpEQ", "CmpNE"}:
+        return (CallReturnProofGate8616.CANDIDATE_SHAPE,)
+    input_projection = project_register_zero_input_8616(fact)
+    if fact.op not in {"eq", "ne"} and input_projection is None:
+        return (CallReturnProofGate8616.FACT_FAMILY,)
+    operands = (candidate.lhs, candidate.rhs)
+    calls = tuple(
+        call for call in (_bound_call_8616(operand) for operand in iter(operands))
+        if call is not None
+    )
+    constants = tuple(operand for operand in iter(operands) if isinstance(operand, CConstant))
+    if len(calls) != 1 or len(constants) != 1 or not isinstance(constants[0].value, int):
+        return (CallReturnProofGate8616.OPERANDS,)
+    return (None, input_projection, calls, constants)
+
+
+def _bound_call_summary_8616(
+    codegen: object, fact: ConditionIR, call: object, callsite_addr: object,
+) -> tuple:
+    """Bind the call's summary to this condition, or name the gate refusing it.
+
+    Returns either ``(gate,)``, or ``(None, summary, return register
+    slice)`` when the summary uses the return register under this
+    condition's block and callsite.
+    """
+    surface = cast(_TypedConditionCodegen8616, codegen)
+    try:
+        summary = surface._inertia_callsite_summaries.get(id(call))
+        if summary is None and isinstance(callsite_addr, int):
+            summary = surface._inertia_callsite_summary_inventory_8616.get(callsite_addr)
+        registers = surface.project.arch.registers
+    except AttributeError:
+        return (CallReturnProofGate8616.CODEGEN_SURFACE,)
+    if not isinstance(summary, CallsiteSummary8616):
+        return (CallReturnProofGate8616.SUMMARY_MISSING,)
+    if summary.return_used is not True:
+        return (CallReturnProofGate8616.RETURN_UNUSED,)
+    if summary.return_use_kind is not CallsiteReturnUseKind8616.CONDITION:
+        return (CallReturnProofGate8616.RETURN_USE_KIND,)
+    if operator.ne(summary.return_addr, fact.block_addr):
+        return (CallReturnProofGate8616.RETURN_ADDRESS,)
+    if operator.ne(callsite_addr, summary.callsite_addr):
+        return (CallReturnProofGate8616.CALLSITE_ADDRESS,)
+    if not isinstance(summary.return_register, str):
+        return (CallReturnProofGate8616.RETURN_REGISTER_TYPE,)
+    register = registers.get(summary.return_register.lower())
+    if register is None:
+        return (CallReturnProofGate8616.REGISTER_UNKNOWN,)
+    return (None, summary, register)
+
+
+def _tested_storage_matches_8616(
+    fact: ConditionIR, register: object, projection: object, constant: object,
+) -> CallReturnProofGate8616:
+    """Check the tested storage against the return register and the compared constant."""
+    values = (fact.lhs, fact.rhs)
+    register_matches = any(
+        isinstance(value, IRValue)
+        and value.space is MemSpace.REG
+        and (int(value.offset), int(value.size or register[1])) == (int(register[0]), int(register[1]))
+        for value in iter(values)
+    )
+    if not register_matches:
+        return CallReturnProofGate8616.REGISTER_MISMATCH
+    constant_matches = (
+        projection is not None and operator.eq(projection.constant, constant)
+    ) or any(
+        isinstance(value, IRValue)
+        and value.space is MemSpace.CONST
+        and operator.eq(value.const, constant)
+        for value in iter(values)
+    )
+    if not constant_matches:
+        return CallReturnProofGate8616.CONSTANT_MISMATCH
+    return CallReturnProofGate8616.PROVEN
+
+
 def _call_return_proof_gate_8616(
     codegen: object,
     fact: ConditionIR,
@@ -328,72 +412,15 @@ def _call_return_proof_gate_8616(
     (``inc``/``dec``) projects the zero test onto the call result; an
     equality fact carries its constant itself.
     """
-    input_projection: object
-    register: object
-    summary: object
-    from inertia.ir.condition_zero_input import project_register_zero_input_8616
-
-    if (
-        not isinstance(candidate, CBinaryOp)
-        or candidate.op not in {"CmpEQ", "CmpNE"}
-    ):
-        return CallReturnProofGate8616.CANDIDATE_SHAPE
-    input_projection = project_register_zero_input_8616(fact)
-    if fact.op not in {"eq", "ne"} and input_projection is None:
-        return CallReturnProofGate8616.FACT_FAMILY
-    operands = (candidate.lhs, candidate.rhs)
-    calls = tuple(
-        call for call in (_bound_call_8616(operand) for operand in iter(operands))
-        if call is not None
-    )
-    constants = tuple(operand for operand in iter(operands) if isinstance(operand, CConstant))
-    if len(calls) != 1 or len(constants) != 1 or not isinstance(constants[0].value, int):
-        return CallReturnProofGate8616.OPERANDS
-    surface = cast(_TypedConditionCodegen8616, codegen)
+    operands = _call_return_operands_8616(fact, candidate)
+    if operands[0] is not None:
+        return operands[0]
+    input_projection, calls, constants = operands[1], operands[2], operands[3]
     callsite_addr = structured_callsite_addr_8616(calls[0])
-    try:
-        summary = surface._inertia_callsite_summaries.get(id(calls[0]))
-        if summary is None and isinstance(callsite_addr, int):
-            summary = surface._inertia_callsite_summary_inventory_8616.get(callsite_addr)
-        registers = surface.project.arch.registers
-    except AttributeError:
-        return CallReturnProofGate8616.CODEGEN_SURFACE
-    if not isinstance(summary, CallsiteSummary8616):
-        return CallReturnProofGate8616.SUMMARY_MISSING
-    if summary.return_used is not True:
-        return CallReturnProofGate8616.RETURN_UNUSED
-    if summary.return_use_kind is not CallsiteReturnUseKind8616.CONDITION:
-        return CallReturnProofGate8616.RETURN_USE_KIND
-    if operator.ne(summary.return_addr, fact.block_addr):
-        return CallReturnProofGate8616.RETURN_ADDRESS
-    if operator.ne(callsite_addr, summary.callsite_addr):
-        return CallReturnProofGate8616.CALLSITE_ADDRESS
-    if not isinstance(summary.return_register, str):
-        return CallReturnProofGate8616.RETURN_REGISTER_TYPE
-    register = registers.get(summary.return_register.lower())
-    if register is None:
-        return CallReturnProofGate8616.REGISTER_UNKNOWN
-    values = (fact.lhs, fact.rhs)
-    register_matches = any(
-        isinstance(value, IRValue)
-        and value.space is MemSpace.REG
-        and (int(value.offset), int(value.size or register[1])) == (int(register[0]), int(register[1]))
-        for value in iter(values)
-    )
-    if not register_matches:
-        return CallReturnProofGate8616.REGISTER_MISMATCH
-    constant_matches = (
-        input_projection is not None
-        and operator.eq(input_projection.constant, constants[0].value)
-    ) or any(
-        isinstance(value, IRValue)
-        and value.space is MemSpace.CONST
-        and operator.eq(value.const, constants[0].value)
-        for value in iter(values)
-    )
-    if not constant_matches:
-        return CallReturnProofGate8616.CONSTANT_MISMATCH
-    return CallReturnProofGate8616.PROVEN
+    bound = _bound_call_summary_8616(codegen, fact, calls[0], callsite_addr)
+    if bound[0] is not None:
+        return bound[0]
+    return _tested_storage_matches_8616(fact, bound[2], input_projection, constants[0].value)
 
 
 def _proven_call_return_condition_8616(
@@ -766,7 +793,7 @@ def _projected_reload_fingerprints_8616(
     replacement: object
     token: object
     projected = expected
-    for token, replacement in sorted(tuple(replacements.items())):
+    for token, replacement in sorted(replacements.items()):
         projected = projected.replace(token, replacement)
     normalized = _normalized_fingerprint_8616(projected, normalizer)
     inverted_raw = invert_condition_fingerprint_string_8616(projected)
@@ -1101,7 +1128,7 @@ def _validate_jcc_surface_8616(
         expected=views.expected,
         actual=views.actual,
         precision_candidates=tuple(
-            sorted(tuple(vctx.precision_after_by_jcc.get(jcc_addr, set())))
+            sorted(vctx.precision_after_by_jcc.get(jcc_addr, set()))
         ),
     )
 
@@ -1139,7 +1166,7 @@ def validate_materialized_branch_conditions_8616(
     classified_count = 0
     materialized_count = 0
     issues: list[BranchConditionIssue8616] = []
-    for jcc_addr, candidates in sorted(tuple(surfaces_by_jcc.items())):
+    for jcc_addr, candidates in sorted(surfaces_by_jcc.items()):
         classified_count += 1
         if len(candidates) != 1:
             issues.append(
