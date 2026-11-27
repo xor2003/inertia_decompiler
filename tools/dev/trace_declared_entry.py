@@ -19,6 +19,7 @@ on an uninstrumented run.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import runpy
@@ -141,10 +142,91 @@ def _install_declared_entry_tracing() -> None:
 
     dep.prove_declared_selector_invariant_8616 = _timed("selector_invariant", "prove_declared_selector_invariant_8616", _invariant_fields)(
         dep.prove_declared_selector_invariant_8616)
-    dep.prove_fresh_real16_declared_function_entry_domain_8616 = _timed("entry_domain_scope", "prove_fresh_real16_declared_function_entry_domain_8616", _scope_fields)(
-        dep.prove_fresh_real16_declared_function_entry_domain_8616)
+    original_scope = dep.prove_fresh_real16_declared_function_entry_domain_8616
+
+    def wrapped_scope(project: object, surface: object, callsite_addr: object, **kwargs: object) -> object:
+        started = time.monotonic()
+        result = original_scope(project, surface, callsite_addr, **kwargs)
+        record: dict[str, object] = {
+            "owner": "prove_fresh_real16_declared_function_entry_domain_8616",
+            "elapsed": round(time.monotonic() - started, 3),
+            "head": callsite_addr,
+            "result": type(result).__name__ if result is not None else None,
+            "records": len(kwargs.get("entry_call_preservations") or ()),
+        }
+        if result is None and type(surface).__name__ == "DeclaredFunctionEntryLink8616":
+            try:
+                record.update(_traversal_snapshot(surface))
+            except (AttributeError, TypeError, ValueError) as error:
+                record["projection_error"] = _bounded(error)
+        _emit("entry_domain_scope", **record)
+        return result
+
+    dep.prove_fresh_real16_declared_function_entry_domain_8616 = wrapped_scope
     rid._derive_construction_target_8616 = _timed("domain_derivation", "_derive_construction_target_8616", _derivation_fields)(
         rid._derive_construction_target_8616)
+
+
+def _traversal_snapshot(subject: object) -> dict[str, object]:
+    """Project the shared census ledger an entry-domain derivation will be admitted against.
+
+    These are the resource gates ``_consume_invocation_admission_8616``
+    applies to a declared construction: the same (project, function,
+    callsite) construction must not already be active, the census deadline
+    and the shared work limit must not be exceeded, and closure slots and
+    chain depth must remain. Dynamic boundary: the construction and the
+    traversal are third-party-agnostic owner records read by attribute.
+    """
+    from inertia.ir.segment_call_preservation import (
+        DeclaredInvocationConstructionKey8616,
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        identity = DeclaredInvocationConstructionKey8616(
+            id(_field(subject, "project")), _field(_field(subject, "artifact"), "function_addr"),
+            _field(subject, "callsite_addr"),
+        )
+        deadline = traversal.effective_census_deadline_8616
+        units, limit = traversal.census_work_units, traversal.census_work_limit
+        remaining, depth = traversal.remaining_domains, len(traversal.active_domains)
+        reentrant = identity in traversal.active_domains
+    return {
+        "function": identity.function_addr,
+        "units": units,
+        "limit": limit,
+        "remaining_domains": remaining,
+        "depth": depth,
+        "reentrant": reentrant,
+        "deadline_left": None if deadline is None else round(deadline - time.monotonic(), 3),
+        "ledger_exhausted": units > limit,
+    }
+
+
+def _install_census_limit_override(limit: int) -> None:
+    """Open the declared-entry traversal scope with another census work limit (experiment only).
+
+    The pipeline module resolves this scope by name at call time, so the
+    substitution reaches ``prepare_declared_entry_pipeline_8616`` without a
+    rebuild; the selector batch limit and the 50 s deadline are unchanged.
+    """
+    import inertia.ir.segment_call_preservation as scp
+
+    @contextlib.contextmanager
+    def scope() -> object:
+        with scp.segment_call_dependency_traversal_scope_8616(
+            census_work_limit=limit, selector_batch_work_limit=25000, inherit_existing_limits=True,
+        ) as traversal:
+            deadline = time.monotonic() + 50.0
+            traversal.census_deadline = (
+                deadline if traversal.census_deadline is None
+                else min(deadline, traversal.census_deadline)
+            )
+            yield traversal
+
+    import inertia.ir.declared_entry_pipeline as dep
+
+    dep.declared_entry_dependency_traversal_scope_8616 = scope
 
 
 def _install_readiness_tracing(limit: int = 4) -> None:
@@ -301,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if "all" in selected or "declared_entry" in selected:
         _install_declared_entry_tracing()
+    override = os.environ.get("INERTIA_TRACE_CENSUS_WORK_LIMIT", "").strip()
+    if override:
+        _install_census_limit_override(int(override))
     if "all" in selected or "readiness" in selected:
         _install_readiness_tracing()
     if "all" in selected or "branch_conditions" in selected:
