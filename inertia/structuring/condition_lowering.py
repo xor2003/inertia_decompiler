@@ -621,50 +621,79 @@ def _reaching_register_candidates_8616(
     return raw_count, classified_count, candidates
 
 
+@dataclasses.dataclass(frozen=True, )
+class RegisterStorageCarrier8616:
+    """One C storage identity assigned by every represented write of a register lane."""
+
+    #: ``SimMemoryVariable`` in the runtime GP state, or a mutable ``SimRegisterVariable``.
+    variable: object
+    #: Architectural GP name of a runtime-state carrier; ``None`` for a register local.
+    runtime_name: object
+    #: Declared C type of a register local, retained for its returned view.
+    variable_type: object = None
+
+
 @cython.ccall
 def _runtime_storage_write_census_8616(
     index: SameBlockRegisterAssignmentIndex8616, offset: cython.longlong, size: cython.longlong,
 ) -> object:
-    """Require represented assignments to one exact owned runtime carrier."""
+    """Require represented assignments to one exact owned carrier of the lane.
+
+    The carrier is either the runtime-state variable of a GP register or a
+    mutable register local: a variable that different writes keep assigning,
+    such as a loop counter held in one register across the whole loop. A
+    register local must own exactly the requested lane; a wider local would
+    need a projection this census does not prove.
+    """
     parent: object
     _block: object
     assignment: object
     assignments: object
     from angr.analyses.decompiler.structured_codegen.c import CVariable
-    from angr.sim_variable import SimMemoryVariable
+    from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
 
     writes: set[cython.longlong] = set()
-    identities: set[tuple[object, ...]] = set()
+    carriers: dict[object, RegisterStorageCarrier8616] = {}
     duplicates: set[cython.longlong] = set()
     for _block, assignments in index.assignments_by_block:
         for assignment in assignments:
             if operator.ne(assignment.register_offset, offset) or assignment.register_size < size:
                 continue
-            if not assignment.use_stored_value or not isinstance(assignment.lhs, CVariable):
+            if not isinstance(assignment.lhs, CVariable):
                 continue
             variable = assignment.lhs.variable
             parent = runtime_gp_name_for_variable_8616(variable)
-            if parent is None or not isinstance(variable, SimMemoryVariable):
+            if parent is not None and isinstance(variable, SimMemoryVariable) and assignment.use_stored_value:
+                key: object = (parent, variable.addr, variable.size, variable.region)
+            elif (
+                isinstance(variable, SimRegisterVariable) and not assignment.use_stored_value
+                and operator.eq(assignment.register_size, size)
+            ):
+                key = variable
+            else:
                 continue
-            identities.add((parent, variable.addr, variable.size, variable.region))
+            carriers.setdefault(key, RegisterStorageCarrier8616(
+                variable, parent, assignment.lhs.variable_type,
+            ))
             if assignment.instruction_addr in writes:
                 duplicates.add(assignment.instruction_addr)
             writes.add(assignment.instruction_addr)
-    if len(identities) != 1 or not writes or duplicates:
+    if len(carriers) != 1 or not writes or duplicates:
         return None
-    return next(iter(identities)), frozenset(writes)
+    return next(iter(builtins.iter(carriers.values()))), frozenset(writes)
 
 
 @cython.ccall
-def _materialized_runtime_register_storage_8616(
+def _materialized_register_storage_8616(
     index: SameBlockRegisterAssignmentIndex8616,
     value: IRValue, condition: ConditionIR, project: object, codegen: object,
 ) -> object | None:
-    """Read retained runtime state only after Alias proves all-path write coverage."""
+    """Read retained register state only after Alias proves all-path write coverage."""
+    carrier: object
     census: object
     resolved: object
     from angr.analyses.decompiler.structured_codegen.c import CVariable
-    from angr.sim_variable import SimMemoryVariable
+    from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
 
     resolved = codegen_function_8616(project, codegen)
     if resolved is None or not isinstance(value.name, str):
@@ -674,7 +703,7 @@ def _materialized_runtime_register_storage_8616(
     census = _runtime_storage_write_census_8616(index, offset, size)
     if census is None:
         return None
-    identity, writes = census
+    carrier, writes = census
     bind = condition.operand_bind_insn if condition.operand_bind_insn is not None else condition.producer_insn
     if not isinstance(bind, int) or not isinstance(condition.src_insn, int):
         return None
@@ -686,15 +715,23 @@ def _materialized_runtime_register_storage_8616(
     )
     if proof.verdict is not RegisterReachingSourceVerdict8616.PROVEN:
         return None
+    if carrier.runtime_name is None:
+        # A mutable register local: the proven carrier is the lane's own view.
+        if not isinstance(carrier.variable, SimRegisterVariable):
+            return None
+        return cast(object, CVariable(
+            carrier.variable, variable_type=carrier.variable_type, codegen=codegen,
+        ))
     # Return the existing carrier's view, retaining its function storage region.
-    region = identity[3]
+    region = carrier.variable.region
     if not isinstance(region, int) or operator.ne(region, inventory.function_addr):
         return None
-    parent_expression = runtime_gp_state_expr_8616(str(identity[0]), codegen=codegen, function_addr=region)
+    parent_expression = runtime_gp_state_expr_8616(str(carrier.runtime_name), codegen=codegen, function_addr=region)
     if not isinstance(parent_expression, CVariable) or not isinstance(parent_expression.variable, SimMemoryVariable):
         return None
     canonical = parent_expression.variable
-    if operator.ne((canonical.addr, canonical.size, canonical.region), identity[1:]):
+    if operator.ne((canonical.addr, canonical.size, canonical.region),
+                   (carrier.variable.addr, carrier.variable.size, carrier.variable.region)):
         return None
     return cast(object, runtime_gp_state_expr_8616(value.name, codegen=codegen, function_addr=region))
 
@@ -713,9 +750,10 @@ def materialize_reaching_register_projection_8616(
     structured AST, so cross-block values such as a captured call result can
     qualify. The Alias reaching-definition join must then prove the candidate's
     instruction is the unique definition reaching the condition bind point on
-    every path. If distinct definitions join, a retained runtime storage view
-    may qualify through separate all-path write coverage and an unchanged
-    producer-to-branch interval. Missing writes and clobbers still refuse.
+    every path. If distinct definitions join, a retained mutable carrier — the
+    runtime-state view or one register local — may qualify through separate
+    all-path write coverage and an unchanged producer-to-branch interval.
+    Missing writes and clobbers still refuse.
     Returned expressions never contain calls or replay assignment effects.
     """
     expression: object
@@ -774,7 +812,7 @@ def materialize_reaching_register_projection_8616(
         size=requested_size,
     )
     if expression is None:
-        expression = _materialized_runtime_register_storage_8616(
+        expression = _materialized_register_storage_8616(
             active_index, value, condition, project, codegen,
         )
     if (

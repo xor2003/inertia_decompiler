@@ -30,6 +30,7 @@ from inertia.semantics.register_source_block_inventory import (
     RegisterSourceBlockInventory8616,
 )
 from inertia.structuring.condition_lowering import (
+    SameBlockRegisterProjectionVerdict8616,
     condition_origin_tags_8616,
     lower_ir_value_to_c_expr_8616,
     materialize_reaching_register_projection_8616,
@@ -652,3 +653,48 @@ def test_loop_guard_reads_proven_runtime_storage(monkeypatch, damage):
         assert view is not None and view.register_name == "dx"
     else:
         assert result.expression is None
+
+
+@pytest.mark.parametrize("damage", [None, "missing", "partial", "call", "foreign", "late_write", "split"])
+def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
+    """A mutable register local carries a loop counter under the same coverage proof.
+
+    BC++ keeps the induction variable in a register: one local is assigned by
+    the entry clear and by the body increment, and the header compares it.
+    The lane is current at the compare only when those represented writes
+    cover every path and nothing else touches the register in between.
+    """
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, update, compare = REACH_FUNC_ADDR, 0x3100, 0x3200
+    carrier = SimRegisterVariable(8, 2)
+    # ``foreign``: the C assigns the increment to another local, leaving the
+    # machine write to dx unrepresented. ``split``: a second local version
+    # carries the update, so no single storage is current.
+    updated = SimRegisterVariable(8, 2, ident=7) if damage == "split" else carrier
+    other = SimRegisterVariable(12, 2) if damage == "foreign" else updated
+    first = CVariable(carrier, variable_type=SimTypeShort(False), codegen=codegen)
+    second = CVariable(other, variable_type=SimTypeShort(False), codegen=codegen)
+    statements = [CAssignment(first, CConstant(0, SimTypeShort(False), codegen=codegen),
+                             codegen=codegen, tags={"ins_addr": entry, "vex_block_addr": entry})]
+    if damage != "missing":
+        statements.append(CAssignment(second, CBinaryOp("Add", second, CConstant(1, SimTypeShort(False), codegen=codegen), codegen=codegen),
+                                      codegen=codegen, tags={"ins_addr": update, "vex_block_addr": update}))
+    codegen.cfunc.statements = CStatements(tuple(statements), codegen=codegen)
+    update_bytes = {"partial": b"\xfe\xc2", "call": b"\xe8\x00\x00"}.get(damage, b"\x42")
+    late = b"\xba\x63\x00" if damage == "late_write" else b""
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (), b"\x31\xd2"),
+        (update, (compare,), update_bytes),
+        (compare, (entry, update), b"\x3b\x56\x04" + late + b"\x7c\x00"),
+    ))
+    condition = ConditionIR("slt", IRValue(MemSpace.REG, name="dx", size=2),
+                            IRValue(MemSpace.SS, name="bp", offset=4, size=2), width_bits=16,
+                            producer_insn=compare, src_insn=compare + 3 + len(late), block_addr=compare)
+    result = materialize_reaching_register_projection_8616(condition.lhs, condition, project, codegen)
+    if damage is not None:
+        assert result.expression is None
+        return
+    assert isinstance(result.expression, CVariable)
+    assert result.expression.variable == carrier
+    assert result.verdict is SameBlockRegisterProjectionVerdict8616.MATERIALIZED
