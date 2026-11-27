@@ -27,17 +27,20 @@ consumers are migrated, keep this API and replace the delegates.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 import time
+import typing
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -67,7 +70,7 @@ from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVa
 
 from inertia.alias.condition_register_bindings import condition_operand_storage_binding_8616
 from inertia.ir.condition_ir import ConditionIR
-from inertia.ir.core import IRValue, MemSpace
+from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 from inertia.ir.function_ssa_registry import registered_function_ssa_artifact_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.lowering.c_ast_utils import (
@@ -115,6 +118,7 @@ from .branch_return_expressions import (
     sole_return_statement_8616,
 )
 from .composite_pretest_conditions import CompositePretestStats8616, materialize_composite_pretest_conditions_8616
+from .condition_binary_value import materialize_binary_ir_value_8616
 from .condition_binding import select_unique_condition_by_expression_8616
 from .condition_chain_provenance import bind_condition_chain_provenance_8616
 from .condition_evidence_closure import (
@@ -199,15 +203,54 @@ from .wide_stack_return_predicates import (
     wide_stack_return_predicate_materialized_8616,
 )
 from .wide_stack_single_branches import recover_wide_stack_single_body_condition_8616
-import dataclasses
-import operator
-import builtins
 
 log: logging.Logger = logging.getLogger(__name__)
 
 
-def materialize_condition_ir_expression_8616(
+@cython.ccall
+def _project_condition_registers_8616(
+    bound_condition: ConditionIR,
     project: object,
+    codegen: object,
+    projected_operands: dict[cython.longlong, CExpression],
+    *,
+    assignment_index: SameBlockRegisterAssignmentIndex8616 | None,
+) -> list:
+    """Prove a C view for every register operand of one bound condition.
+
+    Operands are taken at the top level and, for a masked operand such as
+    ``test reg, mask``, at the leaves of its binary value. Proven views are
+    stored by operand identity; the returned list carries the projection stats.
+    """
+    value: object
+    register_operands: list[object] = []
+    for value in (bound_condition.lhs, bound_condition.rhs):
+        if isinstance(value, IRBinaryValue):
+            for leaf in (value.lhs, value.rhs):
+                if isinstance(leaf, IRValue):
+                    register_operands.append(leaf)
+        elif isinstance(value, IRValue):
+            register_operands.append(value)
+    projection_stats: list = []
+    for value in register_operands:
+        projection = materialize_same_block_register_projection_8616(
+            value, bound_condition, project, codegen, assignment_index=assignment_index,
+        )
+        projection_stats.append(projection.stats)
+        if not isinstance(projection.expression, CExpression):
+            # A cross-block reaching definition (e.g. a captured call
+            # result) may still prove this operand when no same-block
+            # candidate exists; the Alias join remains the sole arbiter.
+            projection = materialize_reaching_register_projection_8616(
+                value, bound_condition, project, codegen, assignment_index=assignment_index,
+            )
+            projection_stats.append(projection.stats)
+        if isinstance(projection.expression, CExpression):
+            projected_operands[id(value)] = projection.expression
+    return projection_stats
+
+
+def materialize_condition_ir_expression_8616(    project: object,
     codegen: object,
     condition: ConditionIR,
     *,
@@ -218,32 +261,19 @@ def materialize_condition_ir_expression_8616(
     The historical expression builder remains a compatibility implementation
     detail while its register-expression lookup moves into Structuring. Callers
     must provide the exact typed condition selected from CFG ownership; this
-    function performs no condition discovery or instruction decoding.
+    function performs no condition discovery or instruction decoding. A
+    register leaf of a masked operand (``test reg, mask``) takes the same
+    projection as a top-level operand: its definitions may join on one storage.
     """
-    value: object
     bound_condition = replace(
         condition,
         lhs=condition_operand_storage_binding_8616(condition, condition.lhs),
         rhs=condition_operand_storage_binding_8616(condition, condition.rhs),
     )
-    projection_stats = []
     projected_operands: dict[cython.longlong, CExpression] = {}
-    for value in (bound_condition.lhs, bound_condition.rhs):
-        if isinstance(value, IRValue):
-            projection = materialize_same_block_register_projection_8616(
-                value, bound_condition, project, codegen, assignment_index=assignment_index,
-            )
-            projection_stats.append(projection.stats)
-            if not isinstance(projection.expression, CExpression):
-                # A cross-block reaching definition (e.g. a captured call
-                # result) may still prove this operand when no same-block
-                # candidate exists; the Alias join remains the sole arbiter.
-                projection = materialize_reaching_register_projection_8616(
-                    value, bound_condition, project, codegen, assignment_index=assignment_index,
-                )
-                projection_stats.append(projection.stats)
-            if isinstance(projection.expression, CExpression):
-                projected_operands[id(value)] = projection.expression
+    projection_stats = _project_condition_registers_8616(
+        bound_condition, project, codegen, projected_operands, assignment_index=assignment_index,
+    )
 
     def build_operand(value: object) -> object | None:
         """Use a proven view before attempting the general register binding."""
@@ -251,6 +281,8 @@ def materialize_condition_ir_expression_8616(
         projected = projected_operands.get(id(value))
         if projected is not None:
             return cast(object, projected)
+        if isinstance(value, IRBinaryValue):
+            return materialize_binary_ir_value_8616(value, codegen, build_operand)
         expression: object | None = _legacy_typed_conditions._build_c_expr_for_operand(
             project, value, codegen, bound_condition,
         )
@@ -4033,7 +4065,8 @@ def cleanup_structuring_conditions_after_replay_8616(
     detail, but keeps the sequencing and evidence accounting at the
     structuring condition boundary instead of in CLI orchestration.
     """
-    import os as _cm_os, time as _cm_time
+    import os as _cm_os
+    import time as _cm_time
     _cm_probe = _cm_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     materialization = materialize_structuring_conditions_8616(project, codegen)
     if _cm_probe:

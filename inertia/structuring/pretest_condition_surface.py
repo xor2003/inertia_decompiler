@@ -3,7 +3,8 @@
 
 Layer: Structuring.
 Responsibility: project a pretest loop's explicit header and unique leading
-break guard as typed C expressions for Structuring consumers.
+break guard as typed C expressions for Structuring consumers, and locate that
+guard when it stands behind the flag effects of its own condition block.
 This module identifies only C-AST shape. It does not infer condition meaning,
 invert predicates, recover values or types, or perform rewrite cleanup.
 
@@ -14,12 +15,15 @@ work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
+import typing
 from dataclasses import dataclass
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
     CBreak,
     CExpression,
     CForLoop,
@@ -28,7 +32,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
     CWhileLoop,
 )
-import dataclasses
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -99,3 +102,54 @@ def pretest_condition_surface_8616(
     if leading is not None and all(leading[0] is not item for item in iter(conditions)):
         conditions.append(leading[0])
     return PretestConditionSurface8616(tuple(conditions), guard)
+
+
+def block_pretest_guard_8616(
+    loop: CForLoop | CWhileLoop,
+    key: tuple[cython.longlong, cython.longlong],
+    producer_insn: object,
+) -> CIfBreak | CIfElse | None:
+    """Return the pretest break guard of ``key`` behind its producer's own effects.
+
+    A condition block computes the flag effects of its compare and then
+    branches. When those assignments precede the guard, the guard is still the
+    loop's pretest. Every statement before it must be an assignment produced by
+    the condition's own producer instruction inside the guard's block: a
+    compare reads its operands, so its effects cannot define them. Any other
+    statement may define what the condition reads and keeps the body guard.
+    """
+    statement: object
+    guard: object
+    tags: object
+    guard_tags: object
+    ins_addr, block_addr = key
+    if not isinstance(producer_insn, int):
+        return None
+    # Statement-list wrappers are transparent; a control node is not.
+    pending: list[object] = []
+    statements = loop.body.statements if isinstance(loop.body, CStatements) else (loop.body,)
+    pending.extend(reversed(tuple(statements)))
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, CStatements):
+            pending.extend(reversed(tuple(statement.statements or ())))
+            continue
+        if isinstance(statement, CAssignment):
+            # Dynamic boundary: angr C nodes carry provenance tags optionally.
+            tags = getattr(statement, "tags", None)
+            if not isinstance(tags, dict):
+                return None
+            if operator.ne(tags.get("vex_block_addr"), block_addr) or operator.ne(tags.get("ins_addr"), producer_insn):
+                return None
+            continue
+        if not isinstance(statement, (CIfBreak, CIfElse)):
+            return None
+        guard = _leading_break_condition_8616(statement)
+        if guard is None:
+            return None
+        # Dynamic boundary: angr C nodes carry provenance tags optionally.
+        guard_tags = getattr(statement, "tags", None)
+        if isinstance(guard_tags, dict) and isinstance(guard_tags.get("ins_addr"), int):
+            return statement if operator.eq(guard_tags["ins_addr"], ins_addr) else None
+        return statement if operator.eq(guard[0].tags.get("ins_addr"), ins_addr) else None
+    return None

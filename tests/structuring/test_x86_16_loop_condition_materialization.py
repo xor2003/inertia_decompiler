@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -13,6 +14,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CReturn,
     CStatements,
     CVariable,
+    CWhileLoop,
 )
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimRegisterVariable
@@ -558,3 +560,147 @@ def test_plain_loop_binds_dirty_counter_read_for_nonunit_stride() -> None:
     assert isinstance(decrement.rhs, CBinaryOp)
     assert isinstance(decrement.rhs.lhs, CVariable)
     assert decrement.rhs.lhs.variable.ident == "inertia-register-cx"
+
+
+_PRETEST_BLOCK = 0x10120  # ``cmp i, 4`` at +4, its JCC at +6
+_PRETEST_BODY = 0x10128  # JCC fallthrough: the loop body
+_PRETEST_EXIT = 0x1012B  # JCC taken: leaves the loop
+_PRETEST_LATCH = 0x10093  # body tail returning to the condition block
+
+
+def _pretest_statement(codegen: _Codegen, *, ins_addr: int) -> CAssignment:
+    """Build one assignment produced by the instruction at ``ins_addr`` in the condition block."""
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    return CAssignment(
+        CVariable(SimRegisterVariable(0, 2, ident="flags", region=0x1000, name="flags"), value_type, codegen=codegen),
+        CConstant(0, value_type, codegen=codegen),
+        codegen=codegen,
+        tags={"ins_addr": ins_addr, "vex_block_addr": _PRETEST_BLOCK},
+    )
+
+
+def _pretest_loop_fixture(*, before: tuple[int, ...] = ()) -> tuple[_Codegen, CWhileLoop, CStatements, ConditionIR]:
+    """Build ``while (1) { *before; if (i >= 4) break; }`` over one typed condition.
+
+    ``before`` lists the producer addresses of condition-block assignments.
+    """
+    codegen = _Codegen()
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    effects = tuple(_pretest_statement(codegen, ins_addr=ins_addr) for ins_addr in before)
+    guard = CIfBreak(
+        CBinaryOp(
+            "CmpGE",
+            CConstant(1, value_type, codegen=codegen),
+            CConstant(4, value_type, codegen=codegen),
+            codegen=codegen,
+            tags={"ins_addr": 0x10126, "vex_block_addr": _PRETEST_BLOCK},
+        ),
+        codegen=codegen,
+    )
+    loop = CWhileLoop(
+        CConstant(1, value_type, codegen=codegen),
+        CStatements([*effects, guard], codegen=codegen),
+        codegen=codegen,
+    )
+    root = CStatements([loop], codegen=codegen)
+    typed = ConditionIR(
+        op="sge",
+        lhs=1,
+        rhs=4,
+        src_insn=0x10126,
+        block_addr=_PRETEST_BLOCK,
+        producer_insn=0x10124,
+        taken_target=_PRETEST_EXIT,
+        fallthrough_target=_PRETEST_BODY,
+    )
+    return codegen, loop, root, typed
+
+
+def _pretest_successors() -> dict[int, tuple[int, ...]]:
+    """The body entry returns to the condition block; the taken edge leaves the loop."""
+    return {
+        _PRETEST_BLOCK: (_PRETEST_EXIT, _PRETEST_BODY),
+        _PRETEST_BODY: (_PRETEST_LATCH,),
+        _PRETEST_LATCH: (_PRETEST_BLOCK,),
+        _PRETEST_EXIT: (),
+    }
+
+
+def _lower_pretest_condition(codegen: _Codegen) -> object:
+    """Lower the typed condition exactly as the fixture guard renders it."""
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    return lambda _condition: CBinaryOp(
+        "CmpGE",
+        CConstant(1, value_type, codegen=codegen),
+        CConstant(4, value_type, codegen=codegen),
+        codegen=codegen,
+    )
+
+
+def test_leading_pretest_guard_is_consumed_into_the_header() -> None:
+    """A constant-guard loop carries its typed condition once: in the header."""
+    codegen, loop, root, typed = _pretest_loop_fixture(before=())
+
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), _pretest_successors(), _lower_pretest_condition(codegen),
+    )
+
+    assert stats.materialized_count == 1
+    assert stats.failure_count == 0
+    assert isinstance(loop.condition, CBinaryOp)
+    assert loop.condition.op == "CmpLT"
+    assert not any(isinstance(statement, CIfBreak) for statement in loop.body.statements)
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_pretest_guard_behind_its_producer_effects_is_consumed_into_the_header(wrapped: bool) -> None:
+    """The compare's own flag effects precede its guard; both belong to the pretest."""
+    codegen, loop, root, typed = _pretest_loop_fixture(before=(0x10124, 0x10124))
+    effects = tuple(loop.body.statements[:2])
+    if wrapped:
+        # The structurer may group the effects in a nested statement block.
+        loop.body = CStatements(
+            [CStatements(list(loop.body.statements[:-1]), codegen=codegen), loop.body.statements[-1]],
+            codegen=codegen,
+        )
+        root = CStatements([loop], codegen=codegen)
+
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), _pretest_successors(), _lower_pretest_condition(codegen),
+    )
+
+    assert stats.materialized_count == 1
+    assert stats.failure_count == 0
+    assert isinstance(loop.condition, CBinaryOp)
+    assert loop.condition.op == "CmpLT"
+    assert not any(isinstance(statement, CIfBreak) for statement in loop.body.statements)
+    flattened = [
+        inner
+        for statement in loop.body.statements
+        for inner in (statement.statements if isinstance(statement, CStatements) else (statement,))
+    ]
+    assert all(any(statement is effect for statement in flattened) for effect in effects)
+
+
+def test_pretest_guard_behind_another_instruction_keeps_the_body_guard() -> None:
+    """An earlier instruction of the block may define the operands: no header copy."""
+    codegen, loop, root, typed = _pretest_loop_fixture(before=(0x10122,))
+    lowered = []
+
+    def _record_lowering(condition: ConditionIR) -> CBinaryOp:
+        lowered.append(condition)
+        return _lower_pretest_condition(codegen)(condition)
+
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), _pretest_successors(), _record_lowering,
+    )
+
+    # The body branch keeps the only surface; the fact stays an unmaterialized
+    # loop guard, exactly like any other refusal of this pass.
+    assert stats.normalized_fact_count == 1
+    assert stats.classified_fact_count == 0
+    assert stats.materialized_count == 0
+    assert stats.failure_count == 1
+    assert lowered == []
+    assert isinstance(loop.condition, CConstant)
+    assert any(isinstance(statement, CIfBreak) for statement in loop.body.statements)

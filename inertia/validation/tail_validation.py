@@ -60,6 +60,7 @@ from angr.sim_variable import SimMemoryVariable
 from inertia.cli.telemetry import span
 from inertia.ir.condition_ir import (
     _INVERTED_COMPARISON_OPS_8616,
+    ConditionIR,
     _split_fingerprint_args_8616,
     _split_fingerprint_call_8616,
     canonicalize_condition_storage_fingerprint_8616,
@@ -102,6 +103,7 @@ from inertia.structuring.loop_break_jcc import (
     LoopHeaderDuplicateGuardRemovalFact8616,
     loop_branch_guard_facts_8616,
 )
+from inertia.structuring.pretest_condition_surface import block_pretest_guard_8616
 from inertia.structuring.return_chains import (
     ExpressionFingerprintCallbacks8616,
     identical_assignment_arm_condition_8616,
@@ -145,7 +147,7 @@ from .tail_validation_selector_returns import (
     compact_selector_return_fingerprint_8616,
 )
 from .tail_validation_stack_policy import StackObservedLocations8616, include_x86_16_tail_validation_stack_write
-from .validation_branch_conditions import validate_materialized_branch_conditions_8616
+from .validation_branch_conditions import _typed_conditions_8616, validate_materialized_branch_conditions_8616
 from .validation_call_multiplicity import (
     CallsiteMultiplicityValidationReport8616,
     validate_required_callsite_multiplicity_8616,
@@ -2416,6 +2418,52 @@ def _loop_break_prefix_call_gate_8616(
 
 
 @cython.ccall
+@cython.ccall
+def _producer_effect_pretest_guard_8616(loop: TailValidationValue, codegen: object) -> object:
+    """Return the pretest guard when only its producer's own effects precede it.
+
+    The typed fact of the guard's JCC names the instruction that produced the
+    condition. Structuring's pretest rule then proves that every assignment
+    ahead of the guard is an effect of that instruction inside the guard's
+    block: the guard is the loop's pretest although it does not lead the body.
+    """
+    statement: object
+    fact: object
+    guard: object
+    tags: object
+    ins_addr: object
+    pending: list[object] = []
+    guard = None
+    # Statement-list wrappers are transparent; the first other statement is
+    # the candidate guard.
+    pending.extend(reversed(_boundary_tuple_8616(getattr(getattr(loop, "body", None), "statements", ()) or ())))
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, CStatements):
+            pending.extend(reversed(_boundary_tuple_8616(getattr(statement, "statements", ()) or ())))
+            continue
+        if isinstance(statement, CAssignment):
+            continue
+        guard = statement
+        break
+    if not isinstance(guard, (CIfBreak, CIfElse)):
+        return None
+    tags = getattr(guard, "tags", None)
+    ins_addr = tags.get("ins_addr") if isinstance(tags, dict) else None
+    if not isinstance(ins_addr, int):
+        return None
+    for fact in _typed_conditions_8616(codegen):
+        if (
+            isinstance(fact, ConditionIR)
+            and operator.eq(fact.src_insn, ins_addr)
+            and isinstance(fact.block_addr, int)
+            and isinstance(fact.producer_insn, int)
+        ):
+            found = block_pretest_guard_8616(loop, (fact.src_insn, fact.block_addr), fact.producer_insn)
+            return found if found is guard else None
+    return None
+
+
 def _extract_loop_break_guard_normalization_8616(
     loop: TailValidationValue, project: TailValidationValue, contextual_condition_fingerprints: Mapping[cython.longlong, str]
 ) -> object:
@@ -7021,7 +7069,13 @@ class _TailSummaryBuildRun8616:
                     continue
                 if not isinstance(node, (CWhileLoop, CForLoop)):
                     continue
-                canonical_shape = canonical_loop_validation_shape_8616(node)
+                canonical_shape = canonical_loop_validation_shape_8616(
+                    node,
+                    pretest_guard=(
+                        _producer_effect_pretest_guard_8616(node, self.codegen)
+                        if isinstance(node, CWhileLoop) else None
+                    ),
+                )
                 if canonical_shape is not None:
                     self.normalized_loop_conditions[id(node)] = self.contextual_condition_fingerprints.get(
                         id(canonical_shape.condition),

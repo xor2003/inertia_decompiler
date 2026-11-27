@@ -20,6 +20,7 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.core import (
     SEGMENTED_LOAD_ADDRESS_TAG_8616,
+    IRBinaryValue,
     IRCondition,
     IRValue,
     MemSpace,
@@ -698,3 +699,47 @@ def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
     assert isinstance(result.expression, CVariable)
     assert result.expression.variable == carrier
     assert result.verdict is SameBlockRegisterProjectionVerdict8616.MATERIALIZED
+
+
+def test_masked_register_test_reads_proven_register_local(monkeypatch):
+    """The register leaf of ``(reg & mask)`` binds under the same coverage proof.
+
+    BC++ tests a register-carried loop counter in place (``test dx, 1``): the
+    register is a leaf of the masked value, not a top-level condition operand,
+    and its definitions still join on one register local.
+    """
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, update, compare = REACH_FUNC_ADDR, 0x3100, 0x3200
+    carrier = SimRegisterVariable(8, 2)
+    counter = CVariable(carrier, variable_type=SimTypeShort(False), codegen=codegen)
+    statements = [
+        CAssignment(counter, CConstant(0, SimTypeShort(False), codegen=codegen),
+                    codegen=codegen, tags={"ins_addr": entry, "vex_block_addr": entry}),
+        CAssignment(counter, CBinaryOp("Add", counter, CConstant(1, SimTypeShort(False), codegen=codegen), codegen=codegen),
+                    codegen=codegen, tags={"ins_addr": update, "vex_block_addr": update}),
+    ]
+    codegen.cfunc.statements = CStatements(tuple(statements), codegen=codegen)
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (), b"\x31\xd2"),
+        (update, (compare,), b"\x42"),
+        (compare, (entry, update), b"\xf7\xc2\x01\x00\x75\x00"),
+    ))
+    masked = IRBinaryValue(
+        op="and",
+        lhs=IRValue(MemSpace.REG, name="dx", size=2),
+        rhs=IRValue(MemSpace.CONST, const=1, size=2),
+        size=2,
+    )
+    condition = ConditionIR("nonzero", masked, width_bits=16,
+                            producer_insn=compare, src_insn=compare + 4, block_addr=compare)
+
+    expression = materialize_condition_ir_expression_8616(project, codegen, condition)
+
+    assert isinstance(expression, CBinaryOp)
+    assert expression.op == "CmpNE"
+    masked_expression = expression.lhs
+    assert isinstance(masked_expression, CBinaryOp)
+    assert masked_expression.op == "And"
+    assert isinstance(masked_expression.lhs, CVariable)
+    assert masked_expression.lhs.variable == carrier

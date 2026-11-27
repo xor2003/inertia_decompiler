@@ -13,16 +13,19 @@ and leaves the existing loop condition unchanged.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
+import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -54,13 +57,12 @@ from inertia.lowering.c_ast_utils import (
 from .condition_lowering import lower_ir_value_to_c_expr_8616
 from .loop_condition_identity import loop_condition_keys_8616
 from .loop_condition_ownership import (
+    CompositeLoopExitOwnership8616,
     CompositeLoopExitOwnershipStatus8616,
+    body_keeps_tagged_branch_8616,
     classify_composite_loop_exit_ownership_8616,
 )
-from .pretest_condition_surface import pretest_condition_surface_8616
-import dataclasses
-import operator
-import builtins
+from .pretest_condition_surface import block_pretest_guard_8616, pretest_condition_surface_8616
 
 log: logging.Logger = logging.getLogger(__name__)
 
@@ -986,6 +988,46 @@ def _sole_unowned_body_exit_8616(
 
 
 @cython.ccall
+def _body_branch_keeps_condition_8616(
+    loop: _LoopBoundary8616,
+    key: object,
+    selection: _LoopKeySelection8616,
+    composite_ownership: CompositeLoopExitOwnership8616,
+) -> cython.bint:
+    """Return whether a body branch keeps this condition as its only surface.
+
+    No exit is owned elsewhere, the header carries no copy, and a branch of the
+    loop scope still carries the condition's tags while no pretest guard can be
+    consumed: a header copy would put one JCC on two surfaces.
+    """
+    return bool(
+        composite_ownership.status is CompositeLoopExitOwnershipStatus8616.NONE
+        and not selection.current_keys
+        and body_keeps_tagged_branch_8616(loop.body, key)
+    )
+
+
+@cython.ccall
+def _loop_guard_unowned_8616(
+    current: CExpression,
+    condition: ConditionIR,
+    key: object,
+    selection: _LoopKeySelection8616,
+    composite_ownership: CompositeLoopExitOwnership8616,
+) -> cython.bint:
+    """Return whether the loop offers no owned or sole exit for this condition."""
+    return bool(
+        composite_ownership.status is CompositeLoopExitOwnershipStatus8616.AMBIGUOUS
+        or (
+            not selection.current_keys
+            and composite_ownership.status is not CompositeLoopExitOwnershipStatus8616.UNIQUE
+            and not _loop_header_carries_condition_register_8616(current, condition)
+            and not _sole_unowned_body_exit_8616(key, selection)
+        )
+    )
+
+
+@cython.ccall
 def _materialize_loop_guard_8616(
     root: object,
     loop: _LoopBoundary8616,
@@ -1014,12 +1056,10 @@ def _materialize_loop_guard_8616(
         tally.materialized += 1
         tally.composite_owned += 1
         return
-    if composite_ownership.status is CompositeLoopExitOwnershipStatus8616.AMBIGUOUS or (
-        not selection.current_keys
-        and composite_ownership.status is not CompositeLoopExitOwnershipStatus8616.UNIQUE
-        and not _loop_header_carries_condition_register_8616(current, condition)
-        and not _sole_unowned_body_exit_8616(key, selection)
-    ):
+    if _body_branch_keeps_condition_8616(loop, key, selection, composite_ownership):
+        # The condition stays unmaterialized here, as for any refusal.
+        return
+    if _loop_guard_unowned_8616(current, condition, key, selection, composite_ownership):
         return
     edge = _continuation_edge_8616(
         condition,
@@ -1142,6 +1182,11 @@ def _process_loop_node_8616(
     candidates = conditions_by_key[key]
     if len(candidates) != 1:
         return
+    if selection.leading_break_guard is None:
+        # The guard may stand behind the flag effects of its own producer.
+        selection.leading_break_guard = block_pretest_guard_8616(
+            node, key, candidates[0].producer_insn,
+        )
     tally.normalized += 1
     _materialize_loop_guard_8616(
         root,

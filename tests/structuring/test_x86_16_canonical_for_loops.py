@@ -762,3 +762,49 @@ def test_applicability_skip_publishes_noop_recovery_diagnostics() -> None:
         == executed._inertia_canonical_for_loop_recovery_stats_8616
         == CanonicalForLoopRecoveryStats8616()
     )
+
+
+def test_validation_shape_accepts_guard_behind_its_producer_effects() -> None:
+    """A proven pretest guard may stand behind the condition producer's effects."""
+    codegen = _Codegen()
+    induction = _local(-4, codegen)
+    guard = CIfBreak(
+        CBinaryOp(
+            "CmpLE",
+            _const(8, codegen),
+            induction,
+            codegen=codegen,
+        ),
+        codegen=codegen,
+    )
+    iterator = CAssignment(
+        _local(-4, codegen),
+        CBinaryOp(
+            "Add",
+            _local(-4, codegen),
+            _const(1, codegen),
+            codegen=codegen,
+        ),
+        codegen=codegen,
+    )
+    payload = CAssignment(_local(-8, codegen), induction, codegen=codegen)
+    effects = CAssignment(_local(-12, codegen), _const(0, codegen), codegen=codegen)
+    loop = CWhileLoop(
+        _const(1, codegen),
+        CStatements([effects, guard, payload, iterator], codegen=codegen),
+        codegen=codegen,
+    )
+    root = CStatements([loop], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=root)
+
+    # Without the proof the guard does not lead the body and nothing is proven.
+    assert canonical_loop_validation_shape_8616(loop) is None
+    validation_shape = canonical_loop_validation_shape_8616(loop, pretest_guard=guard)
+    assert validation_shape is not None
+    # The continuation is the guard's inverse, rebuilt for the constant header.
+    assert (validation_shape.condition.op, validation_shape.condition.lhs.value) == ("CmpGT", 8)
+    assert validation_shape.suppressed_control_node_ids
+    assert validation_shape.suppressed_body_write_node_ids == frozenset({id(iterator)})
+    # The caller must name a guard of this loop body.
+    foreign = CIfBreak(_const(0, codegen), codegen=codegen)
+    assert canonical_loop_validation_shape_8616(loop, pretest_guard=foreign) is None

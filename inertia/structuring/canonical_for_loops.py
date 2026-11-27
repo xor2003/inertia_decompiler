@@ -349,14 +349,22 @@ def _guarded_pretest_components_8616(
 @cython.ccall
 def _pretest_loop_components_8616(
     loop: CWhileLoop,
+    pretest_guard: CStatement | None = None,
 ) -> object:
     """Prove a direct or break-guarded pretest with an affine iterator."""
     direct: object
+    location: object
     if not isinstance(loop.body, CStatements):
         return None
     body_locations = _linear_statement_locations_8616(loop.body)
     if not body_locations:
         return None
+    if pretest_guard is not None:
+        for location in body_locations:
+            if location.statement is pretest_guard:
+                break
+        else:
+            return None
     iterator = body_locations[-1].statement
     if (
         not isinstance(iterator, CAssignment)
@@ -365,7 +373,7 @@ def _pretest_loop_components_8616(
     ):
         return None
     induction = iterator.lhs
-    guard = body_locations[0].statement
+    guard = body_locations[0].statement if pretest_guard is None else pretest_guard
     guard_condition = _pretest_break_condition_8616(guard)
     direct = _direct_pretest_components_8616(
         loop, guard_condition, induction, iterator,
@@ -404,8 +412,16 @@ def _for_loop_induction_8616(loop: CForLoop) -> CVariable | None:
 @cython.ccall
 def canonical_loop_validation_shape_8616(
     loop: CWhileLoop | CForLoop,
+    *,
+    pretest_guard: CStatement | None = None,
 ) -> CanonicalLoopValidationShape8616 | None:
-    """Prove the canonical semantic surface shared by while and for forms."""
+    """Prove the canonical semantic surface shared by while and for forms.
+
+    ``pretest_guard`` names a guard the caller proved to stand behind the flag
+    effects of its own producer instruction; it then takes the place of the
+    leading statement as the pretest. Those effects stay body statements in
+    both loop forms.
+    """
     components: object
     guard: object
     induction: object
@@ -427,7 +443,7 @@ def canonical_loop_validation_shape_8616(
             frozenset(),
             frozenset(),
         )
-    components = _pretest_loop_components_8616(loop)
+    components = _pretest_loop_components_8616(loop, pretest_guard)
     if components is None or _contains_current_loop_continue_8616(loop.body):
         return None
     induction, continuation, guard, iterator = components

@@ -218,6 +218,21 @@ def _typed_pretest_exit_8616(
 
 
 @cython.ccall
+def body_keeps_tagged_branch_8616(body: object, key: object) -> cython.bint:
+    """Return whether a branch of the current loop scope still carries ``key``.
+
+    Such a branch is a second C surface of the same JCC. Unless it is consumed
+    as the pretest guard, a loop-header copy would duplicate the condition.
+    Counter updates and other statements tagged with the block are not surfaces.
+    """
+    node: object
+    for node in _iter_current_loop_scope_nodes_8616(body):
+        if isinstance(node, (CIfBreak, CIfElse)) and operator.eq(_condition_tag_pairs_8616(node), {key}):
+            return True
+    return False
+
+
+@cython.ccall
 def classify_composite_loop_exit_ownership_8616(
     body: object,
     key: object,
