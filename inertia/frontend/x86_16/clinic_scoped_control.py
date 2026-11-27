@@ -20,6 +20,7 @@ from .clinic_entry_jump_transport import ClinicConvertedBlockCapture8616, _captu
 from .clinic_terminal_control import (
     _bound_next_operand_8616,
     _terminal_instruction_mark_8616,
+    rebind_terminal_indirect_jump_8616,
     rebind_terminal_jump_8616,
 )
 import dataclasses
@@ -139,6 +140,7 @@ def transport_clinic_scoped_control_8616(
     ):
         raise PipelineHardError("scoped Clinic successor census differs", layer="frontend")
     converted = _bound_blocks_8616(boundary, entry, projection.applied, captures, nodes)
+    converted = _bound_indirect_targets_8616(boundary, entry, captures, converted, nodes)
     _bind_call_targets_8616(boundary, projection.call_targets, captures, converted, nodes)
     for source, target in edges:
         if not graph.has_edge(nodes[source], nodes[target]):
@@ -182,6 +184,42 @@ def _bound_blocks_8616(
             raise PipelineHardError("scoped Clinic terminal binding refused", layer="frontend",
                                     details={"refusal": binding.refusal, "detail": binding.detail})
         converted[(record.addr, record.size)] = block
+    return converted
+
+
+@cython.ccall
+def _bound_indirect_targets_8616(
+    boundary: _Clinic8616, entry: DeclaredEntryPipeline8616 | NativeNearCallPipeline8616,
+    captures: object, converted: object, nodes: object,
+) -> object:
+    """Stage a copy of each discovered dispatch block bound to its conditional target.
+
+    The indirect-target view already replayed its discovery under the
+    consuming entry; this only points the converted terminal at that
+    singleton, exactly like the relative admissions beside it. A view
+    without a discovery, or a terminal that is not the discovered
+    instruction's own ``next``-carrying ``Jump``, refuses the whole
+    transport before anything is published.
+    """
+    from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
+
+    if type(entry.view) is not ScopedIndirectTargetView8616:
+        return converted
+    discovery = entry.view.discovery
+    node = nodes.get(discovery.block_addr)
+    record = None if node is None else captures.get((node.addr, node.size))
+    if record is None:
+        raise PipelineHardError("scoped Clinic indirect block is absent", layer="frontend")
+    original = cast("ailment.Block", record.converted)
+    block = original.copy(statements=list(original.statements))
+    binding = rebind_terminal_indirect_jump_8616(
+        block, record.vex, discovery.instruction_addr, discovery.target,
+        next_atom=boundary._ail_manager.next_atom,
+    )
+    if not binding.applied:
+        raise PipelineHardError("scoped Clinic indirect terminal binding refused", layer="frontend",
+                                details={"refusal": binding.refusal, "detail": binding.detail})
+    converted[(record.addr, record.size)] = block
     return converted
 
 

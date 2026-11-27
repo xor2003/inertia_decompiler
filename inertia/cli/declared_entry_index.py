@@ -96,13 +96,23 @@ def _native_descendants_8616(
 @cython.ccall
 def _declared_or_mapped_boundary_8616(
     project: object, head: cython.longlong,
-    roots: object,
+    roots: object, boot: object, boot_recompute: object,
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Keep declared bounds authoritative and decode descendants without premises."""
     entry: object
+    resolved: object
     entry = roots.get(head)
     if entry is None:
         return mapped_entry_function_boundary_8616(project, head)
+    if boot is not None:
+        # Deferred import: the boundary resolver consumes the IR discovery owners.
+        from inertia.ir.declared_entry_boundary import declared_entry_boundary_8616
+
+        resolved = declared_entry_boundary_8616(
+            project, entry, boot=boot, boot_recompute=boot_recompute,
+        )
+        if resolved is not None:
+            return resolved.boundary
     return bounded_entry_function_boundary_8616(
         project, head, entry.spec.range_start, entry.spec.range_end,
     )
@@ -114,13 +124,18 @@ def build_declared_entry_index_8616(
     entries: object,
     resolver: DirectCallTargetResolver8616,
     budget: InvocationInventoryBudget8616 | None,
+    boot: object = None,
+    boot_recompute: object = None,
 ) -> tuple[DecodedDirectCallsiteIndex8616, tuple[cython.longlong, ...]]:
     """Collect declared callers and native near-call descendants under shared caps.
 
     Each head is attempted once. Failed and unattempted heads stay pending;
     closed descendant rows establish caller bytes only, never startup or entry
     state. Explicit roots keep their declared extents even when called again.
-    No invocation proof, conditional boundary, or callee effect is fabricated.
+    No invocation proof or callee effect is fabricated. A declared root whose
+    extent stays open without premises is indexed under the conditional
+    indirect edge its own declared entry proves when ``boot`` is supplied;
+    that edge closes decoding only and never certifies reachability.
     """
     boundary: object
     head: object
@@ -136,7 +151,7 @@ def build_declared_entry_index_8616(
     for position, head in enumerate(queue):
         if position >= limits.max_boundaries:
             break
-        boundary = _declared_or_mapped_boundary_8616(project, head, roots)
+        boundary = _declared_or_mapped_boundary_8616(project, head, roots, boot, boot_recompute)
         if boundary is None:
             continue
         if boundary.project is not project or operator.ne(boundary.addr, head):

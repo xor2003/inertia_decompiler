@@ -3,7 +3,8 @@
 
 Layer: IR.
 Responsibility: evaluate an acyclic native prefix using the existing scalar and
-path-memory semantics. A result is conditional discovery, never closed function
+path-memory semantics, from a caller's transported call-row state or from a
+declared entry's own seed. A result is conditional discovery, never closed function
 coverage or permission to register a universal successor.
 Owns typed Value, Address, Condition, instruction facts, and lossless normalization
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
@@ -13,9 +14,12 @@ from __future__ import annotations
 import typing
 import cython
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Protocol, cast
 
+from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
 from inertia.semantics.direct_near_call_target_binding import prove_direct_near_call_target_binding_from_decoded_8616
 
@@ -76,6 +80,18 @@ class InvocationIndirectTarget8616:
     native_spans: object
 
 
+@dataclasses.dataclass(frozen=True, )
+class DeclaredEntryIndirectTarget8616:
+    """One replayable conditional edge of a declared entry, without function authority."""
+
+    admission: DeclaredFunctionEntryAdmission8616
+    function_addr: cython.longlong
+    block_addr: cython.longlong
+    instruction_addr: cython.longlong
+    target: cython.longlong
+    native_spans: object
+
+
 @cython.ccall
 def discover_invocation_indirect_target_8616(
     invocation: census.Real16InvocationDomain8616,
@@ -88,6 +104,81 @@ def discover_invocation_indirect_target_8616(
     """
     with segment_call_dependency_traversal_scope_8616():
         return _discover(invocation, decoded_call)
+
+
+def discover_declared_entry_indirect_target_8616(
+    project: object,
+    admission: DeclaredFunctionEntryAdmission8616,
+    boot: object,
+    boot_recompute: Callable[[object], object] | None,
+) -> DeclaredEntryIndirectTarget8616 | None:
+    """Discover the declared entry's own pending indirect terminal under its seed.
+
+    The entry's registers, return frame, declared overlays and unknown-memory
+    policy are the identical authenticated state its later census replays, so
+    no caller, transport or completed domain is required. The result is one
+    conditional inventory edge — a switch table read is CS-relative data, so
+    nothing here is universal. Unknown table bytes, an unknown index or a
+    path that never reaches an indirect terminal refuse.
+    """
+    with segment_call_dependency_traversal_scope_8616():
+        return _discover_declared(project, admission, boot, boot_recompute)
+
+
+def _discover_declared(
+    project: object,
+    admission: DeclaredFunctionEntryAdmission8616,
+    boot: object,
+    boot_recompute: Callable[[object], object] | None,
+) -> DeclaredEntryIndirectTarget8616 | None:
+    """Authenticate the declaration, seed its state, then evaluate the prefix."""
+    selector: object
+    evidence: object
+    seeded: object
+    walked: object
+    if not _producers_current() or type(admission) is not DeclaredFunctionEntryAdmission8616:
+        return None
+    evidence = census._invocation_boot_evidence_8616(boot)
+    if isinstance(evidence, census.Real16InvocationFailure8616):
+        return None
+    if (
+        census._recompute_validated_boot_8616(boot, boot_recompute) is not None
+        or operator.ne(sha256(evidence.source).hexdigest(), evidence.image.file_sha256)
+    ):
+        return None
+    initial_memory = census._invocation_initial_memory_for_authority_8616(evidence, admission)
+    seeded = census._declared_entry_state_8616(project, evidence, admission)
+    if initial_memory is None or isinstance(seeded, census.Real16InvocationFailure8616):
+        return None
+    selector, state = seeded[0], seeded[1]
+    seed_authority = _declared_seed_authority_8616(project, admission, boot, boot_recompute)
+    if seed_authority is None:
+        return None
+    # The discovery context carries no consuming link: the pending terminal's
+    # successor is exactly what this walk computes. The later census re-runs
+    # the transfer under the same declared seed and demands the edge target.
+    ctx = census._PathCensusContext8616(
+        project=project, selector=selector, image=evidence.image,
+        boot=boot, chain=None, call_preservations=(),
+        entry_call_preservations=(), declared_services=(),
+        environment_digest=evidence.environment_digest, environment=evidence.environment,
+        arena=evidence.arena, service_consumptions=[], stop_block_addr=None,
+        callsite_addr=None, callsite_call_state=None, callsite_memory=None,
+        manifest={(base, len(data)) for base, data in iter(evidence.image.chunks)},
+        machine_bytes={}, native_blocks={}, checked_stores=0, censused_callees=set(),
+        raw_facts=set(), normalized_facts=set(), classified_facts=set(), materialized_facts=set(),
+        failures=0, work_units=0, work_limit=census._CENSUS_WORK_LIMIT_8616,
+        deadline=census._census_deadline_8616(), initial_memory=initial_memory,
+    )
+    specification = admission.spec
+    head = (specification.entry_segment << 4) + specification.entry_offset
+    walked = _walk(ctx, head, state)
+    if walked is None:
+        return None
+    return _seal_declared_8616(
+        ctx, admission, boot, boot_recompute, seed_authority,
+        walked[0], walked[1], walked[2], walked[3],
+    )
 
 
 def _discover(
@@ -142,16 +233,36 @@ def _discover(
     state = census._PathState8616(registers, restore_path_memory_8616(invocation.callsite_memory))
     if operator.ne(_seed_authority(invocation), seed_authority):
         return None
-    return _walk(ctx, invocation, decoded_call, binding.target_addr, state, seed_authority)
+    return _walk_sealed_8616(ctx, invocation, decoded_call, binding.target_addr, state, seed_authority)
 
 
 @cython.ccall
-def _walk(
+def _walk_sealed_8616(
     ctx: census._PathCensusContext8616, invocation: census.Real16InvocationDomain8616,
     decoded_call: DecodedDirectCallsite8616, head: cython.longlong, state: census._PathState8616,
     seed_authority: object,
 ) -> InvocationIndirectTarget8616 | None:
-    """Visit a bounded unique native path, preserving all scalar/store checks."""
+    """Evaluate the callee prefix from the transported call-row state and seal it."""
+    walked: object
+    walked = _walk(ctx, head, state)
+    if walked is None:
+        return None
+    return _seal(
+        ctx, invocation, decoded_call, walked[0], walked[1], walked[2], walked[3], seed_authority,
+    )
+
+
+@cython.ccall
+def _walk(
+    ctx: census._PathCensusContext8616, head: cython.longlong, state: census._PathState8616,
+) -> tuple | None:
+    """Visit a bounded unique native path, preserving all scalar/store checks.
+
+    Returns ``(head, block, target, spans)`` at the first pending indirect
+    terminal whose destination the live state determines, else ``None``.
+    Every visited block must end in a ``CJMP``/``JMP`` the state resolves, so
+    the path to the pending terminal is unique and carries no CALL.
+    """
     native: object
     visited: set[cython.longlong] = set()
     spans: dict[cython.longlong, bytes] = {}
@@ -183,7 +294,7 @@ def _walk(
         if type(target) is not int:
             return None
         if pending:
-            return _seal(ctx, invocation, decoded_call, head, block, target, spans, seed_authority)
+            return (head, block, target, spans)
         current, state = target, result
     return None
 
@@ -259,6 +370,53 @@ def _seal(
         return None
     return InvocationIndirectTarget8616(
         invocation, decoded_call, head, block.addr, terminal.addr, target, tuple(sorted(tuple(spans.items()))),
+    )
+
+
+@cython.ccall
+def _seal_declared_8616(
+    ctx: census._PathCensusContext8616, admission: DeclaredFunctionEntryAdmission8616,
+    boot: object, boot_recompute: Callable[[object], object] | None, seed_authority: object,
+    head: cython.longlong, block: IRBlock, target: cython.longlong, spans: object,
+) -> DeclaredEntryIndirectTarget8616 | None:
+    """Keep the declaration's fresh authority and closed resource/effect accounting."""
+    terminal = block.instrs[-1]
+    if not isinstance(terminal.args[0], IRValue) or type(terminal.addr) is not int:
+        return None
+    if not (ctx.selector << 4) <= target < (ctx.selector << 4) + 0x10000:
+        return None
+    decoded = census._machine_census_8616(ctx, target)
+    if isinstance(decoded, census.Real16InvocationFailure8616) or target not in decoded:
+        return None
+    size, encoded = decoded[target]
+    if operator.ne(census._loaded_bytes_8616(ctx.project, target, size), encoded):
+        return None
+    if not _producers_current() or census._census_resource_failure_8616(ctx) is not None:
+        return None
+    for addr, data in builtins.iter(spans.items()):
+        if operator.ne(census._loaded_bytes_8616(ctx.project, addr, len(data)), data):
+            return None
+    if operator.ne(_declared_seed_authority_8616(ctx.project, admission, boot, boot_recompute), seed_authority):
+        return None
+    if ctx.failures or operator.ne(ctx.classified_facts, ctx.materialized_facts):
+        return None
+    return DeclaredEntryIndirectTarget8616(
+        admission, head, block.addr, terminal.addr, target, tuple(sorted(spans.items())),
+    )
+
+
+def _declared_seed_authority_8616(
+    project: object, admission: DeclaredFunctionEntryAdmission8616,
+    boot: object, boot_recompute: Callable[[object], object] | None,
+) -> object:
+    """Detach the declaration's actual scalar/memory inputs so replay cannot replace them."""
+    evidence: object
+    evidence = census._invocation_boot_evidence_8616(boot)
+    if isinstance(evidence, census.Real16InvocationFailure8616):
+        return None
+    return (
+        id(project), admission, id(boot), evidence.source, evidence.environment_digest,
+        evidence.image.chunks, census._recompute_validated_boot_8616(boot, boot_recompute) is None,
     )
 
 

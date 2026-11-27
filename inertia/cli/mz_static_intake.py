@@ -882,7 +882,9 @@ def install_mz_static_invocation_source_8616(
     if not declared_entries_current_8616(function_entries, projection, environment_digest):
         return _refusal_8616(project, MzStaticIntakeStatus8616.DECLARED_REFUSED)
     if function_entries:
-        index, pending = build_declared_entry_index_8616(project, function_entries, resolver, budget)
+        index, pending = build_declared_entry_index_8616(
+            project, function_entries, resolver, budget, boot, boot_recompute,
+        )
         install_real16_invocation_source_8616(project, Real16InvocationSource8616(
             boot=boot, boot_recompute=boot_recompute, callsite_index=index,
             pending_targets=pending, declared_services=services, function_entries=function_entries,

@@ -87,6 +87,7 @@ def exact_function_range_boundary_8616(
     end: cython.longlong,
     *,
     premise: NearCallFramePremise8616 | None = None,
+    conditional_edges: object = (),
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Materialize a range only when every reachable block is classified.
 
@@ -100,10 +101,13 @@ def exact_function_range_boundary_8616(
     premise-derived artifact rides the returned boundary so IR import
     and the scoped continuation view can re-authenticate the identical
     provenance without re-deriving it.
+    ``conditional_edges`` supplies the caller's independently
+    authenticated indirect-edge assumptions; they complete the decoding
+    inventory only and ride the boundary for pending raw IR import.
     """
     if not isinstance(start, int) or not isinstance(end, int) or end <= start:
         return None
-    return _bounded_entry_function_boundary_8616(project, start, start, end, premise)
+    return _bounded_entry_function_boundary_8616(project, start, start, end, premise, conditional_edges)
 
 
 @cython.ccall

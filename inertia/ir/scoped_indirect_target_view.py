@@ -3,7 +3,8 @@
 
 Layer: IR.
 Responsibility: retain conditional raw input and expose a freshly authenticated
-CFG projection only under its exact consuming call-chain entry.
+CFG projection only under its exact consuming call-chain entry, or under the
+declared entry whose own seed discovered the edge.
 Owns typed Value, Address, Condition, instruction facts, and lossless normalization
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
@@ -26,12 +27,21 @@ from .entry_jump_domain import (
     apply_entry_jump_domain_8616,
     prove_entry_jump_domains_8616,
 )
+from .entry_projection_mode import EntryProjectionMode8616
 from .invocation_indirect_target import (
+    DeclaredEntryIndirectTarget8616,
     InvocationIndirectTarget8616,
+    _declared_seed_authority_8616,
     _seed_authority,
+    discover_declared_entry_indirect_target_8616,
     discover_invocation_indirect_target_8616,
 )
-from .real16_invocation_domain import Real16CallChainLink8616, Real16InvocationDomain8616, same_real16_entry_scope_8616
+from .real16_invocation_domain import (
+    DeclaredFunctionEntryLink8616,
+    Real16CallChainLink8616,
+    Real16InvocationDomain8616,
+    same_real16_entry_scope_8616,
+)
 from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 from .vex_import import IRImportRefusalReason8616, raw_x86_16_import_bundle_for_artifact_8616
@@ -54,7 +64,7 @@ class ScopedIndirectTargetView8616:
     project: object = field(compare=False, repr=False)
     source_artifact: IRFunctionArtifact
     boundary: ExactFunctionRangeBoundary8616
-    discovery: InvocationIndirectTarget8616
+    discovery: InvocationIndirectTarget8616 | DeclaredEntryIndirectTarget8616
     invocation_scope: Real16InvocationDomain8616
     terminal_evidence: Mapping[cython.longlong, TerminalJumpEvidence8616]
     invocation_resolver: Callable[[int], Real16InvocationDomain8616 | None] | None
@@ -81,8 +91,16 @@ class ScopedIndirectTargetView8616:
             },
         }
 
-    def cfg_projection_for(self, invocation: object) -> ScopedFunctionCFGProjection8616 | None:
-        """Reauthenticate the indirect theorem and relative obligations each use."""
+    def cfg_projection_for(
+        self, invocation: object, *,
+        mode: EntryProjectionMode8616 = EntryProjectionMode8616.CONTROL_ONLY,
+    ) -> ScopedFunctionCFGProjection8616 | None:
+        """Reauthenticate the indirect theorem and relative obligations each use.
+
+        ``mode`` keeps the consuming interface shared with the ordinary scoped
+        views; this view always projects control only, so its projection
+        carries no admitted CALL targets.
+        """
         if invocation is None or self.failure is not None:
             return None
         with segment_call_dependency_traversal_scope_8616():
@@ -92,7 +110,8 @@ class ScopedIndirectTargetView8616:
 @cython.ccall
 def prove_scoped_indirect_target_view_8616(
     project: object, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
-    discovery: InvocationIndirectTarget8616, invocation_scope: Real16InvocationDomain8616,
+    discovery: InvocationIndirectTarget8616 | DeclaredEntryIndirectTarget8616,
+    invocation_scope: Real16InvocationDomain8616,
     terminal_evidence: Mapping[cython.longlong, TerminalJumpEvidence8616], *,
     invocation_resolver: Callable[[int], Real16InvocationDomain8616 | None] | None = None,
 ) -> ScopedIndirectTargetView8616:
@@ -115,20 +134,65 @@ def prove_scoped_indirect_target_view_8616(
 
 @cython.ccall
 def _bound_scope(view: ScopedIndirectTargetView8616, scope: Real16InvocationDomain8616) -> cython.bint:
-    """Bind the same exact native CALL and raw callee, then replay entry authority."""
+    """Bind the same exact consuming entry and raw surface, then replay entry authority.
+
+    A call-chained scope binds the same native CALL and raw callee. A declared
+    scope binds the same declaration, artifact and boundary its own seed
+    discovered the edge under; either way the scope must be the view's own.
+    """
     if type(scope) is not Real16InvocationDomain8616 or scope.project is not view.project:
         return False
     chain = scope.chain
+    if type(chain) is DeclaredFunctionEntryLink8616:
+        discovery = view.discovery
+        return bool(
+            type(discovery) is DeclaredEntryIndirectTarget8616
+            and view.boundary.project is view.project and scope.coverage is None
+            and discovery.admission is chain.admission
+            and chain.artifact is view.source_artifact
+            and chain.boundary is view.boundary
+            and same_real16_entry_scope_8616(scope, view.invocation_scope)
+        )
     if type(chain) is not Real16CallChainLink8616:
         return False
+    discovery = view.discovery
     return bool(
-        view.boundary.project is view.project and scope.coverage is None
-        and chain.parent is view.discovery.invocation
-        and chain.callsite is view.discovery.decoded_call
+        type(discovery) is InvocationIndirectTarget8616
+        and view.boundary.project is view.project and scope.coverage is None
+        and chain.parent is discovery.invocation
+        and chain.callsite is discovery.decoded_call
         and chain.callee_artifact is view.source_artifact
         and chain.callee_boundary is view.boundary
         and same_real16_entry_scope_8616(scope, view.invocation_scope)
     )
+
+
+@cython.ccall
+def _discovery_seed_authority_8616(view: ScopedIndirectTargetView8616) -> object:
+    """Detach the discovery's actual scalar/memory inputs by its own route."""
+    discovery = view.discovery
+    if type(discovery) is InvocationIndirectTarget8616:
+        return _seed_authority(discovery.invocation)
+    if type(discovery) is DeclaredEntryIndirectTarget8616:
+        return _declared_seed_authority_8616(
+            view.project, discovery.admission,
+            view.invocation_scope.boot, view.invocation_scope.boot_recompute,
+        )
+    return None
+
+
+@cython.ccall
+def _rediscover_8616(view: ScopedIndirectTargetView8616) -> object:
+    """Replay the discovery under its retained authority; a foreign shape refuses."""
+    discovery = view.discovery
+    if type(discovery) is InvocationIndirectTarget8616:
+        return discover_invocation_indirect_target_8616(discovery.invocation, discovery.decoded_call)
+    if type(discovery) is DeclaredEntryIndirectTarget8616:
+        return discover_declared_entry_indirect_target_8616(
+            view.project, discovery.admission,
+            view.invocation_scope.boot, view.invocation_scope.boot_recompute,
+        )
+    return None
 
 
 def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact | None:
@@ -168,7 +232,9 @@ def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact 
     ))
 
 
-def _effective_block(block: IRBlock, receipt: InvocationIndirectTarget8616) -> IRBlock | None:
+def _effective_block(
+    block: IRBlock, receipt: InvocationIndirectTarget8616 | DeclaredEntryIndirectTarget8616,
+) -> IRBlock | None:
     """Keep the native origin and all effects while binding the proved control value."""
     if not block.instrs or operator.ne(block.successor_addrs, (receipt.target,)):
         return None
@@ -194,13 +260,13 @@ def _projection(
     seed: object
     if not _bound_scope(view, scope):
         return None
-    seed = _seed_authority(view.discovery.invocation)
+    seed = _discovery_seed_authority_8616(view)
     if seed is None:
         return None
     native = raw_x86_16_import_bundle_for_artifact_8616(view.project, view.boundary, view.source_artifact)
     if native is None:
         return None
-    fresh = discover_invocation_indirect_target_8616(view.discovery.invocation, view.discovery.decoded_call)
+    fresh = _rediscover_8616(view)
     if operator.ne(fresh, view.discovery):
         return None
     effective = _effective_source(view)
@@ -220,7 +286,7 @@ def _projection(
         return None
     # Later relative-proof/native callbacks must not invalidate the earlier
     # singleton's explicit data premise while leaving callee entry unchanged.
-    if operator.ne(_seed_authority(view.discovery.invocation), seed):
+    if operator.ne(_discovery_seed_authority_8616(view), seed):
         return None
     successors = {block.addr: block.successor_addrs for block in iter(blocks)}
     predecessors = {address: tuple(block.addr for block in iter(blocks) if address in block.successor_addrs) for address in iter(successors)}

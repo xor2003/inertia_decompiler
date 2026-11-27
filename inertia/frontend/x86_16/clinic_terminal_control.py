@@ -6,7 +6,10 @@ Responsibility: at the Clinic VEX-to-AIL conversion boundary, bind the
 per-block terminal direct-jump destination already proven by
 ``terminal_direct_jump_evidence_8616`` onto the exact ``Jump`` statement that
 carries this block's own ``next`` operand, replacing only that operand with
-the proven loader-linear ``Expr.Const``. Execution VEX is never mutated;
+the proven loader-linear ``Expr.Const``. A discovered indirect terminal — a
+switch dispatch whose singleton target an invocation-bound discovery
+evaluated under the consuming entry — is bound the same way by its owner.
+Execution VEX is never mutated;
 absent proof, byte/shape/segment mismatches, selector-window refusals,
 non-native callers, and non-matching AIL terminals keep the symbolic operand
 and are recorded as typed non-results under closed counters. No alias, type,
@@ -43,6 +46,7 @@ __all__ = (
     "ClinicTerminalControlRefusal8616",
     "ClinicTerminalControlStats8616",
     "ClinicTerminalTransport8616",
+    "rebind_terminal_indirect_jump_8616",
     "rebind_terminal_jump_8616",
     "record_clinic_terminal_transport_8616",
     "transport_terminal_direct_jump_8616",
@@ -403,6 +407,82 @@ def rebind_terminal_jump_8616(
                 f"proven target 0x{target:x} disagrees with "
                 f"the decoded edge destination 0x{decoded_target:x}"
             ),
+        )
+    bits = cast(int, jump.target.bits)
+    statements[-1] = ailment.Stmt.Jump(
+        jump.idx,
+        ailment.Expr.Const(next_atom(), target, bits),
+        target_idx=cast(int | None, jump.target_idx),
+        **dict(jump.tags),
+    )
+    converted.statements = statements
+    return ClinicTerminalBinding8616(applied=True, refusal=None, detail="")
+
+
+@cython.ccall
+def rebind_terminal_indirect_jump_8616(
+    converted: object,
+    vex: object,
+    instruction_addr: cython.longlong,
+    target: cython.longlong,
+    *,
+    next_atom: Callable[[], cython.longlong],
+) -> ClinicTerminalBinding8616:
+    """Repoint a discovered indirect terminal ``Jump`` at its conditional ``target``.
+
+    The caller supplies the destination its discovery owner evaluated under
+    the consuming entry — a declared seed or a transported call row — so
+    every check here is a binding obligation, not a proof. No decoded
+    relative edge exists for this terminal: the converted terminal must be
+    the ``Jump`` carrying this block's own ``next`` operand, and the VEX
+    instruction mark, the AIL tag and the discovery must name the same
+    instruction site. Anything else keeps the symbolic operand under a
+    typed refusal.
+    """
+    bound: object
+    mark: object
+    if not isinstance(converted, ailment.Block):
+        return ClinicTerminalBinding8616(
+            applied=False,
+            refusal=ClinicTerminalControlRefusal8616.TERMINAL_STATEMENT_NOT_JUMP,
+            detail="converted terminal statement is not a Jump",
+        )
+    statements = list(converted.statements)
+    terminal = statements[-1] if statements else None
+    if not isinstance(terminal, ailment.Stmt.Jump):
+        return ClinicTerminalBinding8616(
+            applied=False,
+            refusal=ClinicTerminalControlRefusal8616.TERMINAL_STATEMENT_NOT_JUMP,
+            detail="converted terminal statement is not a Jump",
+        )
+    jump = cast(ailment.Stmt.Jump, terminal)
+    bound = _bound_next_operand_8616(
+        jump, cast(_VexExitBoundary8616, vex).next,
+        cast(_VexExitBoundary8616, vex).tyenv,
+    )
+    if bound is None:
+        return ClinicTerminalBinding8616(
+            applied=False,
+            refusal=ClinicTerminalControlRefusal8616.NEXT_OPERAND_UNBOUND,
+            detail="next operand kind carries no bindable AIL identity",
+        )
+    if not bound:
+        return ClinicTerminalBinding8616(
+            applied=False,
+            refusal=ClinicTerminalControlRefusal8616.AIL_TARGET_MISMATCH,
+            detail="AIL terminal operand is not this block's next expression",
+        )
+    mark = _terminal_instruction_mark_8616(vex)
+    if (
+        operator.ne(converted.addr, cast(_VexExitBoundary8616, vex).addr)
+        or mark is None
+        or operator.ne(jump.tags.get("ins_addr"), mark[0])
+        or operator.ne(mark[0], instruction_addr)
+    ):
+        return ClinicTerminalBinding8616(
+            applied=False,
+            refusal=ClinicTerminalControlRefusal8616.AIL_SOURCE_MISMATCH,
+            detail="AIL block or terminal instruction differs from the discovered instruction",
         )
     bits = cast(int, jump.target.bits)
     statements[-1] = ailment.Stmt.Jump(

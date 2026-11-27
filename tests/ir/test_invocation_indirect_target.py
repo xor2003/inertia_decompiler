@@ -28,8 +28,8 @@ SWITCH = bytes.fromhex(
 )
 
 
-def _fixture(argument: int, *, table: bool = True, known_argument: bool = True):
-    """Declare a genuine CALL prefix, without declaring callee effects."""
+def _switch_world(argument: int, *, known_argument: bool = True):
+    """Build one image holding a declared caller and the guarded CS switch table."""
     _, original, old = _world()
     setup = b"\xb8" + argument.to_bytes(2, "little") if known_argument else bytes.fromhex("a10008")
     caller = setup + bytes.fromhex("50e8e30259c3")
@@ -52,11 +52,16 @@ def _fixture(argument: int, *, table: bool = True, known_argument: bool = True):
     project = angr.Project(io.BytesIO(module), main_opts={
         "backend": "blob", "arch": Arch86_16(), "base_addr": 0x1000, "entry_point": 0x1000,
     }, auto_load_libs=False)
+    return project, boot, old, caller, module, census.declared_environment_digest_8616(environment)
+
+
+def _fixture(argument: int, *, table: bool = True, known_argument: bool = True):
+    """Declare a genuine CALL prefix, without declaring callee effects."""
+    project, boot, old, caller, module, digest = _switch_world(argument, known_argument=known_argument)
     boundary = exact_function_range_boundary_8616(project, 0x1020, 0x1020 + len(caller))
     assert boundary is not None
     artifact = census.real16_native_census_import_8616(project, boundary)
     assert artifact is not None
-    digest = census.declared_environment_digest_8616(environment)
     spec = replace(
         old.admission.spec, source_sha256=hashlib.sha256(boot.source).hexdigest(),
         relocated_sha256=hashlib.sha256(module).hexdigest(),

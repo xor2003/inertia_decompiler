@@ -1585,16 +1585,18 @@ def _import_declared_function_premise_8616(
     """Import only the declared extent without publishing conditional code."""
     artifact: object
     boundary: object
+    from .declared_entry_boundary import declared_entry_boundary_8616
     from .real16_invocation_domain import real16_native_census_import_8616
 
     start, end = admission.spec.range_start, admission.spec.range_end
     if type(start) is not int or type(end) is not int or not 0 <= start < end <= 0x100000:
         return None
-    boundary = exact_function_range_boundary_8616(
-        project, start, end,
+    resolved = declared_entry_boundary_8616(
+        project, admission, boot=source.boot, boot_recompute=source.boot_recompute,
     )
-    if boundary is None:
+    if resolved is None:
         return None
+    boundary = resolved.boundary
     artifact = real16_native_census_import_8616(project, boundary)
     if artifact is None:
         return None
@@ -2567,10 +2569,15 @@ def _declared_boundary_for_8616(
     A matching retained census keeps its exact identity. Conflicting retained
     bounds or an undecodable declaration refuse rather than rediscovering a
     wider mapped or CFG surface. Consumers still authenticate the declaration
-    and native evidence through the ordinary fresh entry-domain proof.
+    and native evidence through the ordinary fresh entry-domain proof. An
+    extent that stays open without premises closes under the conditional
+    indirect edge the declared entry's own seed proves; a caller-transported
+    consumer must then re-derive that edge under its own call-row state
+    before consuming it, exactly as for any conditional-edge boundary.
     """
     boundary: object
     retained: object
+    source: object
     start, end = admission.spec.range_start, admission.spec.range_end
     if type(start) is not int or type(end) is not int or not 0 <= start < end:
         return None
@@ -2584,6 +2591,16 @@ def _declared_boundary_for_8616(
             return None
         return retained_boundary
     boundary = exact_function_range_boundary_8616(project, start, end)
+    if boundary is None:
+        from .declared_entry_boundary import declared_entry_boundary_8616
+
+        source = _invocation_premise_source_8616(project)
+        if source is None:
+            return None
+        resolved = declared_entry_boundary_8616(
+            project, admission, boot=source.boot, boot_recompute=source.boot_recompute,
+        )
+        boundary = None if resolved is None else resolved.boundary
     if boundary is None or boundary.project is not project or operator.ne(boundary.addr, function_addr):
         return None
     return boundary

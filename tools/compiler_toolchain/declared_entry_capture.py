@@ -66,6 +66,31 @@ class EntryExtent:
 
 
 @dataclass(frozen=True)
+class DataSpan:
+    """One observed data window an entry reads from its code segment.
+
+    A switch dispatch reads CS-relative table words the source image shows as
+    non-instruction bytes; the declared seed starts with unknown memory, so
+    such a window is declared explicitly from the authenticated capture.
+    """
+
+    phase: str
+    offset: int
+    size: int
+
+    @classmethod
+    def parse(cls, text: str) -> DataSpan:
+        """Parse ``phase:offset:size``; the window must be a non-empty 16-bit range."""
+        parts = text.split(":")
+        if len(parts) != 3 or not parts[0]:
+            raise ValueError(f"data span must be phase:offset:size, got {text!r}")
+        offset, size = _parse_offset(parts[1]), _parse_offset(parts[2])
+        if size == 0 or offset + size > 0x10000:
+            raise ValueError(f"data span must be a non-empty 16-bit range: {text!r}")
+        return cls(parts[0], offset, size)
+
+
+@dataclass(frozen=True)
 class CapturePlan:
     """Everything the capture and the build need for one executable."""
 
@@ -74,6 +99,7 @@ class CapturePlan:
     target_stem: str
     main: EntryExtent
     callees: tuple[EntryExtent, ...]
+    data_spans: tuple[DataSpan, ...] = ()
     dosbox: Path = DEFAULT_DOSBOX
     gdb: Path = DEFAULT_GDB
 
@@ -386,6 +412,19 @@ def _entry_spec(
     declared_memory = [DeclaredEntryMemory8616(stack, return_word)]
     if arguments:
         declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
+    for span in plan.data_spans:
+        # Declared data windows are observed bytes outside the native extent:
+        # the entry census refuses an overlay over the function it proves.
+        if span.phase != extent.phase:
+            continue
+        span_start, span_end = base + span.offset, base + span.offset + span.size
+        if start < span_end and span_start < end:
+            raise ValueError(
+                f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps the native extent")
+        if any(item.address < span_end and span_start < item.address + len(item.data)
+               for item in declared_memory):
+            raise ValueError(f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps declared memory")
+        declared_memory.append(DeclaredEntryMemory8616(span_start, memory[span_start:span_end]))
     return DeclaredFunctionEntrySpec8616(
         version=1,
         source_sha256=_sha256(source),
@@ -455,6 +494,7 @@ def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
         target_stem=args.target_stem,
         main=EntryExtent.parse(args.main),
         callees=callees,
+        data_spans=tuple(DataSpan.parse(text) for text in args.data_span),
         dosbox=args.dosbox,
         gdb=args.gdb,
     )
@@ -472,6 +512,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--target-stem", required=True, help="DOS executable stem, e.g. SIMPLE")
         command.add_argument("--main", required=True, help="phase-less extent phase:offset:end of main, e.g. main:0xfa:0x193")
         command.add_argument("--callee", action="append", default=[], help="callee extent phase:offset:end; repeatable")
+        command.add_argument("--data-span", action="append", default=[], dest="data_span",
+                             help="observed data window phase:offset:size an entry reads from its code "
+                                  "segment (e.g. a switch table); repeatable")
         command.add_argument("--dosbox", type=Path, default=DEFAULT_DOSBOX)
         command.add_argument("--gdb", type=Path, default=DEFAULT_GDB)
     script.add_argument("--mount-dir", type=Path, required=True, help="guest directory mounted as C:")

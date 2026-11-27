@@ -1,0 +1,277 @@
+"""A declared entry closes its own CS-indexed switch table conditionally.
+
+The switch body has no premise-free boundary: its table dispatch is an
+indirect ``jmp`` whose targets are CS-relative words. A declared entry
+supplies its own seed (registers, stack window and the observed table
+bytes), so the pending terminal evaluates to one target under that premise.
+The boundary stays conditional, the census re-evaluates the transfer, and
+nothing is published as universal.
+"""
+
+import hashlib
+from dataclasses import replace
+from types import SimpleNamespace
+
+import networkx as nx
+import pytest
+from angr import ailment
+from angr.codenode import BlockNode
+
+from inertia.cli.declared_entry_index import build_declared_entry_index_8616
+from inertia.frontend.x86_16.clinic_entry_jump_transport import begin_clinic_entry_jump_conversion_8616
+from inertia.frontend.x86_16.clinic_scoped_control import (
+    prepare_clinic_scoped_partition_8616,
+    transport_clinic_scoped_control_8616,
+)
+from inertia.frontend.x86_16.declared_function_entry import (
+    DeclaredEntryMemory8616,
+    DeclaredEntryReturn8616,
+    DeclaredEntryReturnKind8616,
+    admit_declared_function_entry_8616,
+)
+from inertia.frontend.x86_16.frontend_direct_callsite_index import build_boundary_direct_callsite_index_8616
+from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
+from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
+from inertia.ir import declared_entry_pipeline as pipeline
+from inertia.ir import entry_domain_call_preservation as call_owner
+from inertia.ir import real16_invocation_domain as census
+from inertia.ir.declared_entry_boundary import declared_entry_boundary_8616
+from inertia.ir.function_ir_registry import FunctionIRArtifactVerdict8616, registered_function_ir_artifact_8616
+from inertia.ir.real16_boot_entry_link import RawBootEntrySurface8616, declared_entry_surface_pending_8616
+from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616, prove_scoped_indirect_target_view_8616
+from inertia.ir.vex_import import (
+    IRImportRefusalReason8616,
+    raw_x86_16_import_bundle_for_artifact_8616,
+)
+from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+from inertia.semantics.direct_near_call_target_binding import _consume_direct_near_call_target_binding_from_decoded_8616
+from tests.frontend.test_x86_16_clinic_terminal_control import _clinic_stub, _convert
+from tests.ir.test_declared_function_entry_domain import _recompute
+from tests.ir.test_invocation_indirect_target import SWITCH, _switch_world
+
+pytestmark = pytest.mark.decompiler
+
+HEAD, TABLE, CODE_END = 0x130A, 0x1339, 0x130A + 47
+DISPATCH_BLOCK, DISPATCH_INSTRUCTION = 0x1317, 0x1319
+
+
+def _switch_entry(argument: int, *, table: bool = True, known_argument: bool = True):
+    """Build the switch world and declare the switch's own entry."""
+    project, boot, old, _caller, module, digest = _switch_world(argument, known_argument=known_argument)
+    admission = _switch_admission(boot, old, module, digest, argument, table=table, known_argument=known_argument)
+    return project, boot, admission
+
+
+def _switch_admission(boot, old, module, digest, argument: int, *, table: bool = True, known_argument: bool = True):
+    """Declare the switch's own entry as its CALLer left it, without caller effects."""
+    frame = (0x1027).to_bytes(2, "little") + (argument.to_bytes(2, "little") if known_argument else b"")
+    registers = (("ds", 0x100), ("sp", 0x7C), ("ss", 0x200))
+    spec = replace(
+        old.admission.spec, source_sha256=hashlib.sha256(boot.source).hexdigest(),
+        relocated_sha256=hashlib.sha256(module).hexdigest(),
+        native_sha256=hashlib.sha256(SWITCH[:47]).hexdigest(), environment_sha256=digest,
+        entry_offset=0x30A, range_start=HEAD, range_end=CODE_END,
+        registers=(("ax", argument), *registers) if known_argument else registers,
+        memory=(DeclaredEntryMemory8616(0x207C, frame),
+                *((DeclaredEntryMemory8616(TABLE, SWITCH[-8:]),) if table else ())),
+        return_boundary=DeclaredEntryReturn8616(DeclaredEntryReturnKind8616.NEAR, 0x100, 0x1027),
+    )
+    admission = admit_declared_function_entry_8616(
+        spec, source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert admission.complete
+    return admission
+
+
+@pytest.mark.parametrize("argument,target", [(0, 0x131E), (1, 0x1323), (2, 0x1323), (3, 0x132A)])
+def test_declared_entry_closes_its_own_conditional_indirect_boundary(argument: int, target: int) -> None:
+    project, boot, admission = _switch_entry(argument)
+    # The universal route stays refused: table targets are CS-relative words.
+    assert exact_function_range_boundary_8616(project, HEAD, CODE_END) is None
+    resolved = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert resolved is not None
+    assert resolved.indirect_target is not None
+    assert resolved.indirect_target.admission is admission
+    assert resolved.indirect_target.target == target
+    edge = ConditionalIndirectEdge8616(DISPATCH_BLOCK, DISPATCH_INSTRUCTION, target)
+    assert resolved.boundary.conditional_edges == (edge,)
+    assert (resolved.boundary.addr, resolved.boundary.size) == (HEAD, CODE_END - HEAD)
+
+
+@pytest.mark.parametrize("mutation", ["missing_table", "unknown_argument", "native", "default"])
+def test_unproved_table_target_never_supplies_a_boundary(mutation: str) -> None:
+    argument = 4 if mutation == "default" else 2
+    project, boot, admission = _switch_entry(
+        argument, table=mutation != "missing_table", known_argument=mutation != "unknown_argument",
+    )
+    if mutation == "native":
+        project.loader.memory.store(DISPATCH_INSTRUCTION, b"\x90")
+    assert declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute) is None
+
+
+def test_declared_census_reevaluates_the_conditional_transfer() -> None:
+    project, boot, admission = _switch_entry(2)
+    resolved = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert resolved is not None and resolved.indirect_target is not None
+    artifact = census.real16_native_census_import_8616(project, resolved.boundary)
+    assert artifact is not None
+    dispatch = next(block for block in artifact.blocks if block.addr == DISPATCH_BLOCK)
+    assert dispatch.successor_addrs == (0x1323,)
+    assert [refusal.kind for refusal in dispatch.refusals] == [IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING]
+    surface = RawBootEntrySurface8616(artifact, resolved.boundary)
+    assert declared_entry_surface_pending_8616(surface)
+    # A marker outside the retained conditional edge is not a pending gate.
+    elsewhere = replace(artifact, blocks=(
+        *(replace(block, refusals=(*block.refusals, dispatch.refusals[0])) if block.addr == 0x1337 else block
+          for block in artifact.blocks),
+    ))
+    assert not declared_entry_surface_pending_8616(RawBootEntrySurface8616(elsewhere, resolved.boundary))
+    link = census.DeclaredFunctionEntryLink8616(admission, artifact, resolved.boundary)
+    domain = census.prove_real16_declared_function_entry_domain_8616(
+        project, link, HEAD, boot=boot, boot_recompute=_recompute,
+    )
+    assert domain.complete, domain.failure
+    bundle = raw_x86_16_import_bundle_for_artifact_8616(project, resolved.boundary, artifact)
+    view = prove_scoped_indirect_target_view_8616(
+        project, artifact, resolved.boundary, resolved.indirect_target, domain, bundle.terminal_evidence,
+    )
+    assert view.failure is None, view.to_dict()
+    projection = view.cfg_projection_for(domain)
+    assert projection is not None
+    assert projection.successors[DISPATCH_BLOCK] == (0x1323,)
+    assert not any(projection.pending.values())
+    # A foreign scope or changed native bytes withdraw the projection.
+    assert view.cfg_projection_for(replace(domain, project=object())) is None
+    project.loader.memory.store(DISPATCH_INSTRUCTION, b"\x90")
+    assert view.cfg_projection_for(domain) is None
+
+
+def _installed_switch_entry(argument: int):
+    """Admit and install the switch's declared entry over its conditional boundary."""
+    project, boot, admission = _switch_entry(argument)
+    resolved = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert resolved is not None and resolved.indirect_target is not None
+    artifact = census.real16_native_census_import_8616(project, resolved.boundary)
+    assert artifact is not None
+    index = build_boundary_direct_callsite_index_8616(
+        resolved.boundary,
+        direct_target_resolver=lambda instruction: resolve_direct_call_target_from_instruction_8616(project, instruction),
+    )
+    call_owner.install_real16_invocation_source_8616(
+        project, call_owner.Real16InvocationSource8616(
+            boot, _recompute, index, function_entries=(admission,),
+        ),
+    )
+    return project, admission, resolved
+
+
+def test_declared_pipeline_proves_the_switch_head_through_its_indirect_view() -> None:
+    project, _admission, _resolved = _installed_switch_entry(2)
+    entry = pipeline.prepare_declared_entry_pipeline_8616(project, object(), HEAD)
+    assert type(entry) is pipeline.DeclaredEntryPipeline8616
+    assert type(entry.view) is ScopedIndirectTargetView8616
+    assert entry.view.failure is None
+    assert entry.view.invocation_scope is entry.scope
+    projection = entry.view.cfg_projection_for(entry.scope)
+    assert projection is not None
+    assert projection.successors[DISPATCH_BLOCK] == (0x1323,)
+    assert projection.call_targets == ()
+
+
+def test_declared_switch_entry_binds_its_dispatch_terminal_in_private_clinic_control() -> None:
+    """The converted AIL dispatch block follows the conditional edge, not the table read."""
+    project, _admission, _resolved = _installed_switch_entry(2)
+    entry = pipeline.prepare_declared_entry_pipeline_8616(project, object(), HEAD)
+    assert type(entry) is pipeline.DeclaredEntryPipeline8616
+    boundary = entry.view.boundary
+    graph = nx.DiGraph()
+    nodes = {block.addr: BlockNode(block.addr, block.size) for block in boundary.blocks}
+    graph.add_nodes_from(nodes.values())
+    clinic = _clinic_stub(project)
+    clinic.function = SimpleNamespace(addr=boundary.addr, graph=graph)
+    clinic._func_graph = graph
+    clinic._blocks_by_addr_and_size = {}
+    prepare_clinic_scoped_partition_8616(clinic, entry)
+    begin_clinic_entry_jump_conversion_8616(clinic)
+    for native in boundary.blocks:
+        block = project.factory.block(native.addr, size=native.size)
+        clinic._blocks_by_addr_and_size[(block.addr, block.size)] = _convert(clinic, block)
+    transport_clinic_scoped_control_8616(clinic, entry)
+    dispatch = clinic._blocks_by_addr_and_size[(DISPATCH_BLOCK, DISPATCH_INSTRUCTION - DISPATCH_BLOCK + 5)]
+    assert isinstance(dispatch.statements[-1].target, ailment.Expr.Const)
+    assert dispatch.statements[-1].target.value == 0x1323
+    projected = entry.view.cfg_projection_for(entry.scope)
+    assert projected is not None
+    assert {(a.addr, b.addr) for a, b in clinic._func_graph.edges} == {
+        (a, b) for a, successors in projected.successors.items() for b in successors
+    }
+    assert graph is not clinic._func_graph
+    assert not list(graph.edges)
+
+
+def test_caller_route_reaches_a_declared_switch_callees_conditional_bounds() -> None:
+    """A caller-transported consumer gets the callee's declared bounds and re-derives the edge."""
+    project, boot, old, caller, module, digest = _switch_world(2)
+    switch = _switch_admission(boot, old, module, digest, 2)
+    caller_admission = admit_declared_function_entry_8616(
+        replace(
+            old.admission.spec, source_sha256=hashlib.sha256(boot.source).hexdigest(),
+            relocated_sha256=hashlib.sha256(module).hexdigest(),
+            native_sha256=hashlib.sha256(caller).hexdigest(), environment_sha256=digest,
+            range_end=0x1020 + len(caller),
+            registers=(("ds", 0x100), ("sp", 0x80), ("ss", 0x200)),
+            memory=(DeclaredEntryMemory8616(0x2080, bytes.fromhex("7000")),
+                    DeclaredEntryMemory8616(TABLE, SWITCH[-8:])),
+        ),
+        source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert caller_admission.complete
+
+    def resolver(instruction: object) -> object:
+        return resolve_direct_call_target_from_instruction_8616(project, instruction)
+
+    # The closure index closes the switch head under its own conditional edge.
+    index, pending = build_declared_entry_index_8616(
+        project, (caller_admission, switch), resolver, None, boot, _recompute,
+    )
+    assert pending == ()
+    call_owner.install_real16_invocation_source_8616(
+        project, call_owner.Real16InvocationSource8616(
+            boot, _recompute, index, function_entries=(caller_admission, switch),
+        ),
+    )
+    source = call_owner._invocation_premise_source_8616(project)
+    caller_boundary = exact_function_range_boundary_8616(project, 0x1020, 0x1020 + len(caller))
+    caller_artifact = census.real16_native_census_import_8616(project, caller_boundary)
+    with pipeline.native_import_request_8616(), pipeline.segment_call_dependency_traversal_scope_8616():
+        # The declared bounds stay authoritative: the callee's lookup returns
+        # the conditional boundary its own seed closed, never a wider surface.
+        boundary = call_owner._exact_boundary_for_8616(project, HEAD)
+        assert boundary is not None and boundary.conditional_edges
+        caller_scope = call_owner._declared_function_premise_8616(
+            project, source, caller_admission, caller_artifact, caller_boundary, 0x1024,
+        )
+        assert caller_scope.complete, caller_scope.failure
+        call_block = census._callsite_block_8616(caller_artifact, 0x1024)
+        instruction = next(row for row in call_block.instrs if row.op == "CALL")
+        decoded = index.for_target(HEAD)[0]
+        binding = _consume_direct_near_call_target_binding_from_decoded_8616(
+            project, block=call_block, instruction=instruction, decoded=decoded,
+            invocation=caller_scope, consumer=lambda current: current.complete,
+        )
+        assert binding.complete
+        route, callee_scope = call_owner._raw_callee_call_scope_8616(
+            project, HEAD, decoded, caller_scope, binding,
+        )
+        # The transported call-row state re-discovers the same singleton.
+        assert route is call_owner._RawCalleeRoute8616.SCOPED_BODY
+        assert callee_scope is not None and callee_scope.complete, callee_scope.failure
+        assert callee_scope.chain.callee_boundary is boundary
+        closure, failure = call_owner._callee_closure_8616(
+            project, HEAD, call_owner._CalleeResolution8616(resolver),
+            invocation_scope=callee_scope, callsite=decoded,
+        )
+        assert closure is not None and failure is None
+        assert closure.complete_for(callee_scope), closure.failure
+    # The callee keeps its universal refusal: nothing was published for it.
+    assert registered_function_ir_artifact_8616(project, HEAD).verdict is not FunctionIRArtifactVerdict8616.PROVEN

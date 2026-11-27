@@ -15,13 +15,11 @@ import cython
 
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
-from inertia.frontend.x86_16.frontend_function_boundary import (
-    ExactFunctionRangeBoundary8616,
-    exact_function_range_boundary_8616,
-)
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.pipeline.errors import PipelineHardError
 
 from .declared_selector_call_preservation import collect_declared_selector_call_preservations_8616
@@ -43,6 +41,7 @@ from .real16_invocation_domain import (
     real16_native_census_import_8616,
 )
 from .scoped_function_ir_view import ScopedFunctionIRView8616
+from .scoped_indirect_target_view import ScopedIndirectTargetView8616
 from .segment_call_preservation import (
     declared_entry_dependency_traversal_scope_8616,
     segment_call_dependency_traversal_scope_8616,
@@ -82,7 +81,9 @@ class DeclaredEntryPipeline8616:
     admission: DeclaredFunctionEntryAdmission8616
     bundle: RawIRFunctionImportBundle8616
     scope: Real16InvocationDomain8616
-    view: ScopedFunctionIRView8616
+    #: The ordinary scoped CFG view, or the indirect-target view when the
+    #: entry's own conditional dispatch edge closed the native surface.
+    view: ScopedFunctionIRView8616 | ScopedIndirectTargetView8616
     selector_scope: DeclaredSegmentInvariant | None = None
     premise: DeclaredEntryPremise8616 = field(
         default=DeclaredEntryPremise8616.PROVEN_CONDITIONAL, init=False
@@ -370,6 +371,35 @@ def _universal_pending_control_complete_8616(
             and not application.refusals and operator.eq(len(application.applied), len(pending)))
 
 
+def _scoped_view_refusal_details_8616(view: object, scope: Real16InvocationDomain8616) -> dict[str, object]:
+    """Carry the typed refusal surface of whichever scoped view refused the entry."""
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+
+    if type(view) is ScopedIndirectTargetView8616:
+        return {
+            "failure": view.failure,
+            "detail": "conditional dispatch edge did not reauthenticate under the consuming entry",
+            "indirect_edge": {
+                "block_addr": view.discovery.block_addr,
+                "instruction_addr": view.discovery.instruction_addr,
+                "target": view.discovery.target,
+            },
+            "materialized_count": view.materialized_count,
+            "failure_count": view.failure_count,
+        }
+    return {
+        "failure": view.failure,
+        "detail": view.detail,
+        "jump_stats": view.proof.stats.to_dict(),
+        "jump_refusals": tuple(refusal.to_dict() for refusal in iter(view.proof.refusals)),
+        "proof_scope_is_consuming": view.proof.invocation_scope is scope,
+        "application_status": None if view.application is None else view.application.status,
+        "call_target_status": None if view.application is None else view.application.call_target_status,
+        "call_target_stats": (None if view.application is None
+                              else view.application.call_target_stats.to_dict()),
+    }
+
+
 def _prepare_native_entry_8616(
     project: object, source: Real16InvocationSource8616, admission: DeclaredFunctionEntryAdmission8616,
 ) -> DeclaredEntryInput8616:
@@ -379,6 +409,9 @@ def _prepare_native_entry_8616(
     bundle: object
     scope: object
     selector_scope: object
+    from .declared_entry_boundary import declared_entry_boundary_8616
+    from .entry_domain_call_preservation import entry_domain_invocation_premise_8616
+    from .scoped_indirect_target_view import prove_scoped_indirect_target_view_8616
     from .vex_import import (
         prove_scoped_x86_16_ir_function_view_8616,
         raw_x86_16_import_bundle_for_artifact_8616,
@@ -388,7 +421,10 @@ def _prepare_native_entry_8616(
     if operator.ne((spec.entry_segment << 4) + spec.entry_offset, spec.range_start):
         raise PipelineHardError("initial pipeline requires a declared function-head entry", layer="ir",
                                 function_addr=(spec.entry_segment << 4) + spec.entry_offset)
-    boundary = exact_function_range_boundary_8616(project, spec.range_start, spec.range_end)
+    resolved = declared_entry_boundary_8616(
+        project, admission, boot=source.boot, boot_recompute=source.boot_recompute,
+    )
+    boundary = None if resolved is None else resolved.boundary
     artifact = None if boundary is None else real16_native_census_import_8616(project, boundary)
     if boundary is None or artifact is None:
         raise PipelineHardError("declared entry native surface is incomplete", layer="ir", function_addr=spec.range_start)
@@ -432,30 +468,36 @@ def _prepare_native_entry_8616(
                                     function_addr=spec.range_start, details={"failure": None})
         view = prove_scoped_x86_16_ir_function_view_8616(project, bundle, boundary, invocation_scope=None)
         return UnprovedDeclaredEntry8616(source, admission, bundle, view, selector_scope)
-    view = prove_scoped_x86_16_ir_function_view_8616(
-        project, bundle, boundary, invocation_scope=scope,
-        call_preservations=(records if selector_scope is not None
-                            and selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else None),
+    call_preservations = (
+        records if selector_scope is not None
+        and selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else None
     )
+    if resolved.indirect_target is not None:
+        # The entry's own conditional dispatch edge closed the surface; its
+        # indirect-target view replays the discovery and composes the same
+        # relative-jump discharge under this exact scope.
+        view = prove_scoped_indirect_target_view_8616(
+            project, artifact, boundary, resolved.indirect_target, scope, bundle.terminal_evidence,
+            invocation_resolver=partial(
+                entry_domain_invocation_premise_8616, project, artifact, boundary,
+                entry_call_preservations=records,
+            ),
+        )
+    else:
+        view = prove_scoped_x86_16_ir_function_view_8616(
+            project, bundle, boundary, invocation_scope=scope, call_preservations=call_preservations,
+        )
     if view.failure is not None:
         raise PipelineHardError(
             "declared entry scoped CFG is unproved", layer="ir", function_addr=spec.range_start,
             details={
-                "failure": view.failure,
-                "detail": view.detail,
-                "jump_stats": view.proof.stats.to_dict(),
-                "jump_refusals": tuple(refusal.to_dict() for refusal in iter(view.proof.refusals)),
+                **_scoped_view_refusal_details_8616(view, scope),
                 "selector_status": None if selector_scope is None else selector_scope.status,
                 "call_preservations": tuple({
                     "callsite_addr": record.callsite_addr,
                     "failure": record.failure,
                     "selector_projection": record.selector_projection is not None,
                 } for record in iter(records)),
-                "proof_scope_is_consuming": view.proof.invocation_scope is scope,
-                "application_status": None if view.application is None else view.application.status,
-                "call_target_status": None if view.application is None else view.application.call_target_status,
-                "call_target_stats": (None if view.application is None
-                                      else view.application.call_target_stats.to_dict()),
                 "native_refusals": tuple(
                     {"block_addr": refusal.block_addr, "kind": refusal.kind}
                     for refusals in iter((artifact.refusals, ) + tuple((block.refusals for block in iter(artifact.blocks))))

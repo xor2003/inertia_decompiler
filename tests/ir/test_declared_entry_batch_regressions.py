@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir import declared_entry_pipeline as pipeline
 from inertia.ir import declared_selector_call_preservation as collector
 from inertia.ir import entry_domain_call_preservation as records_owner
@@ -24,7 +25,7 @@ def test_native_head_census_excludes_only_suffix_calls(entry: int) -> None:
     """CS-only records suffice before CALL, but never substitute its effects afterward."""
     project, source, admission = _native_entry_world()
     with native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
-        boundary = pipeline.exact_function_range_boundary_8616(
+        boundary = exact_function_range_boundary_8616(
             project, admission.spec.range_start, admission.spec.range_end)
         artifact = pipeline.real16_native_census_import_8616(project, boundary)
         link = domain.DeclaredFunctionEntryLink8616(admission, artifact, boundary)

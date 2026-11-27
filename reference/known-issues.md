@@ -744,3 +744,51 @@ budget (MDALIAS, STRVAL; both also have later semantic gates); (3) BITNBR main's
 families; (4) the declared closure owner has no discharge for indirect calls (FPTR, by design);
 (5) csmith_seed2 has no declared input yet. The plan's whole-program acceptance count stays
 0/118: every pass this session is conditional on declared entry premises.
+
+**DECLARED CONDITIONAL INDIRECT EDGE — BC31 SWITCH TABLES (2026-11-27, fixed):** every
+BC++ 3.1 switch compiles to a CS-indexed table (`cmp bx,3; ja; shl bx,1; jmp word ptr
+cs:[bx+table]`, table words after the function's `ret`), so the function has no premise-free
+boundary and the declared lane refused it twice: the closure index left the head pending
+(`declared closure incomplete: pending_heads=[0x225a]`) and the entry preparation raised
+`declared entry native surface is incomplete` (the open "scoped callee-boundary integration
+point" of 2026-11-11). A declared entry carries its own seed, so the pending terminal
+evaluates under it: `discover_declared_entry_indirect_target_8616`
+(`inertia/ir/invocation_indirect_target.py`) runs the existing prefix engine from the
+declaration-only state (`_declared_entry_state_8616`, factored out of the census seed);
+`declared_entry_boundary_8616` (`inertia/ir/declared_entry_boundary.py`) returns the
+premise-free boundary or the one closed under that single `ConditionalIndirectEdge8616`;
+`declared_entry_surface_pending_8616` lets the census accept the retained
+`indirect_terminal_pending` marker on exactly that block and re-evaluate the transfer
+(it already did so for declared chains);
+`ScopedIndirectTargetView8616` now also binds a declared-entry scope;
+`transport_clinic_scoped_control_8616` rebinds the dispatch block's AIL terminal through
+`rebind_terminal_indirect_jump_8616`; the callee premise import, the declared-bound lookup
+of the caller route and the closure index use the resolver. The table words are CS-relative
+data the declared seed does not know by design, so the capture tool grew
+`--data-span phase:offset:size` (observed bytes outside the native extent); bc31 SIMPLE
+declares them for `switch_fold` and for `main` (the caller route re-derives the edge under
+the transported call-row state and needs them in its memory).
+Evidence: `.cache/decl-SIMPLE-bc31/declared-simple.json` (extent `callee_30a:0x30a:0x339` —
+the earlier extent ended at 0x337 and cut off `pop bp; ret`), `.cache/sw-bl-bc31-decl2`,
+reproducers `.cache/bl-entry-repro/declared_prepare2.py` / `selector_probe.py` /
+`records_probe.py`. All four heads prepare as proven declared pipelines (classify 0.47 s,
+sum_to 0.3 s, switch_fold 0.55 s, main 11.3 s; main's selector invariant
+`proven_conditional`, 17.8k work units, its `switch_fold` record carries the caller-route
+indirect view). The suite accepts the closure and all four functions decompile to
+validation. Tests: `tests/ir/test_declared_entry_indirect_boundary.py` (12: boundary per
+argument, refusals, census re-evaluation, pipeline, Clinic AIL binding, caller route);
+related files' failure sets are identical to the compiled-HEAD baseline obtained by
+installing HEAD builds temporarily (10 pre-existing: inspect-frame/`sys.monitoring` tests
+on compiled functions). branches_loops@msc51-small still passes (`.cache/sw-bl-decl10`).
+Remaining gates of branches_loops@bc31-small (each a function-level owner item, independent
+of the switch): sum_to 0x223a `Pipeline contract violation: classified loop-exit condition
+jcc=0x2252 could not be lowered` (1.9 s); switch_fold 0x225a `structuring=failed;
+postprocess=failed` (5.7 s); classify 0x2212 `structuring=changed` (conditions and
+control-flow effects, 13 s); main 0x2291 `postprocess=changed` — `call_interfaces: call
+stack input positions unproven` (100 s, inside the budget). Observation, not root-caused:
+in the synthetic test world a declared caller whose CALL target binds universally gets the
+`UNIVERSAL_BODY` route for a conditional declared callee and its record ends
+`entry_domain_call_callee_unresolved` (the direct scoped route is complete there); the
+real binary resolves through the scoped route. Limits by design: one dispatch per function
+(the first pending terminal on the unique path), and an entry whose dispatch never runs
+under its premise (e.g. the default arm) keeps `None`.

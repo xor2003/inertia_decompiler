@@ -190,6 +190,7 @@ from .ir_boundary_cfg import (
 )
 from .real16_boot_entry_link import (
     RawBootEntrySurface8616,
+    declared_entry_surface_pending_8616,
     raw_boot_entry_surface_pending_8616,
 )
 from .real16_census_fact_ownership import (
@@ -8150,7 +8151,7 @@ def _census_link_surface_8616(
     if type(chain) is DeclaredFunctionEntryLink8616:
         pending = RawBootEntrySurface8616(chain.artifact, chain.boundary)
         refusals = (*chain.artifact.refusals, *(row for block in iter(chain.artifact.blocks) for row in iter(block.refusals)))
-        if refusals and not raw_boot_entry_surface_pending_8616(pending):
+        if refusals and not declared_entry_surface_pending_8616(pending):
             return Real16InvocationFailure8616.COVERAGE_UNBOUND
         return (chain.artifact, chain.boundary, chain.artifact, chain.boundary,
                 Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN)
@@ -8261,6 +8262,67 @@ def _derive_census_surface_8616(
 
 
 @cython.ccall
+def _declared_entry_state_8616(
+    project: object,
+    evidence: _BootEvidence8616,
+    admission: object,
+) -> object:
+    """Authenticate declared application state for one explicit entry extent.
+
+    Source image bytes authenticate native instructions, not writable data at
+    the application entry. Only the explicit baseline premise and overlays
+    initialize memory; absent register lanes remain unknown. The state is
+    derived from the declaration alone, so a consumer that must run before a
+    census surface exists — the entry's own conditional indirect edge —
+    seeds from the identical authentication the later census replays.
+    """
+    span: object
+    from inertia.frontend.x86_16.declared_function_entry import (
+        DeclaredFunctionEntryAdmission8616,
+        revalidate_declared_function_entry_8616,
+    )
+
+    if type(admission) is not DeclaredFunctionEntryAdmission8616:
+        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
+    specification = admission.spec
+    chunks = evidence.image.chunks
+    if len(chunks) != 1 or operator.ne(chunks[0][0], evidence.load_segment << _SEGMENT_SHIFT_8616):
+        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
+    base, module = chunks[0]
+    if (
+        evidence.environment_digest is None
+        or not revalidate_declared_function_entry_8616(
+            admission, source=evidence.source, loaded_module=module,
+            environment_sha256=evidence.environment_digest,
+        )
+    ):
+        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
+    if (
+        operator.ne(_loaded_bytes_8616(project, base, len(module)), module)
+        or operator.ne(specification.load_segment, evidence.load_segment)
+    ):
+        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
+    registers = dict(specification.registers)
+    registers["cs"] = specification.entry_segment
+    memory = path_memory_initial_8616()
+    for span in specification.memory:
+        # Declared application memory may override writable module data, but
+        # must not overlay this complete native function. Every fetched callee
+        # is checked separately against the same original declaration.
+        if span.address < specification.range_end and specification.range_start < span.address + len(span.data):
+            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+        memory.apply_write(span.address, len(span.data), span.data)
+    return (
+        specification.entry_segment, _PathState8616(registers, memory),
+        specification.entry_segment, specification.entry_offset,
+        registers["ss"], registers["sp"],
+        (Real16InvocationAssumption8616.DECLARED_FUNCTION_ENTRY,
+         Real16InvocationAssumption8616.DECLARED_CODE_SCOPE,
+         Real16InvocationAssumption8616.REPLAY_CORROBORATION),
+    )
+
+
+@cython.ccall
 def _declared_function_entry_seed_8616(
     project: object,
     artifact: IRFunctionArtifact,
@@ -8272,59 +8334,18 @@ def _declared_function_entry_seed_8616(
 
     Source image bytes authenticate native instructions, not writable data at
     the application entry. Only the explicit baseline premise and overlays
-    initialize memory; absent register lanes remain unknown.
+    initialize memory; absent register lanes remain unknown. The census
+    surface must first be the declaration's own extent.
     """
-    span: object
-    from inertia.frontend.x86_16.declared_function_entry import (
-        DeclaredFunctionEntryAdmission8616,
-        revalidate_declared_function_entry_8616,
-    )
-
-    if type(link.admission) is not DeclaredFunctionEntryAdmission8616:
-        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
     specification = link.admission.spec
-    chunks = evidence.image.chunks
-    if len(chunks) != 1 or operator.ne(chunks[0][0], evidence.load_segment << _SEGMENT_SHIFT_8616):
-        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
-    base, module = chunks[0]
     if (
-        evidence.environment_digest is None
-        or not revalidate_declared_function_entry_8616(
-            link.admission, source=evidence.source, loaded_module=module,
-            environment_sha256=evidence.environment_digest,
-        )
-    ):
-        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
-    if (
-        operator.ne(_loaded_bytes_8616(project, base, len(module)), module)
-        or operator.ne(specification.load_segment, evidence.load_segment)
-        or operator.ne(specification.range_start, boundary.addr)
+        operator.ne(specification.range_start, boundary.addr)
         or operator.ne(specification.range_end, boundary.addr + boundary.size)
-    ):
-        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
-    if (
-        operator.ne((specification.entry_segment << _SEGMENT_SHIFT_8616) + specification.entry_offset, artifact.function_addr)
+        or operator.ne((specification.entry_segment << _SEGMENT_SHIFT_8616) + specification.entry_offset, artifact.function_addr)
         or link.artifact is not artifact or link.boundary is not boundary
     ):
         return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
-    registers = dict(specification.registers)
-    registers["cs"] = specification.entry_segment
-    memory = path_memory_initial_8616()
-    for span in specification.memory:
-        # Declared application memory may override writable module data, but
-        # must not overlay this complete native function. Every fetched callee
-        # is checked separately against the same original declaration.
-        if span.address < boundary.addr + boundary.size and boundary.addr < span.address + len(span.data):
-            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
-        memory.apply_write(span.address, len(span.data), span.data)
-    return (
-        specification.entry_segment, _PathState8616(registers, memory),
-        specification.entry_segment, specification.entry_offset,
-        registers["ss"], registers["sp"],
-        (Real16InvocationAssumption8616.DECLARED_FUNCTION_ENTRY,
-         Real16InvocationAssumption8616.DECLARED_CODE_SCOPE,
-         Real16InvocationAssumption8616.REPLAY_CORROBORATION),
-    )
+    return _declared_entry_state_8616(project, evidence, link.admission)
 
 
 @cython.ccall
@@ -8500,10 +8521,18 @@ def _invocation_initial_memory_for_entry_8616(
     resurrect undeclared module/global bytes from the original loader state.
     """
     authority: object
-    initialized: object
     authority = _declared_entry_authority_8616(chain)
     if isinstance(authority, Real16InvocationFailure8616):
         return None
+    return _invocation_initial_memory_for_authority_8616(evidence, authority)
+
+
+def _invocation_initial_memory_for_authority_8616(
+    evidence: _BootEvidence8616,
+    authority: object,
+) -> InvocationInitialMemory8616 | None:
+    """Apply one declared root's unknown-memory policy to its initial overlays."""
+    initialized: object
     initialized = invocation_initial_memory_8616(
         evidence.environment, evidence.environment_digest, evidence.image.chunks,
     )
