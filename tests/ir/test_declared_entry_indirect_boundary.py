@@ -136,10 +136,18 @@ def test_declared_census_reevaluates_the_conditional_transfer() -> None:
         project, artifact, resolved.boundary, resolved.indirect_target, domain, bundle.terminal_evidence,
     )
     assert view.failure is None, view.to_dict()
+    assert view.detail == "" and view.complete_for(domain)
     projection = view.cfg_projection_for(domain)
     assert projection is not None
     assert projection.successors[DISPATCH_BLOCK] == (0x1323,)
     assert not any(projection.pending.values())
+    # A receipt that no longer matches the retained edge is a described refusal.
+    forged = replace(resolved.indirect_target, target=0x132A)
+    refused = prove_scoped_indirect_target_view_8616(
+        project, artifact, resolved.boundary, forged, domain, bundle.terminal_evidence,
+    )
+    assert refused.failure is not None and refused.detail
+    assert not refused.complete_for(domain)
     # A foreign scope or changed native bytes withdraw the projection.
     assert view.cfg_projection_for(replace(domain, project=object())) is None
     project.loader.memory.store(DISPATCH_INSTRUCTION, b"\x90")

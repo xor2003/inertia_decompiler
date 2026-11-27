@@ -75,6 +75,9 @@ class ScopedIndirectTargetView8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
+    #: Human-readable form of ``failure``; the same surface the sibling
+    #: scoped views expose to the consumers that report a declared entry.
+    detail: object = ""
 
     def to_dict(self) -> dict[str, object]:
         """Report only edges reauthenticated under this view's retained entry."""
@@ -84,6 +87,7 @@ class ScopedIndirectTargetView8616:
             "function_addr": self.source_artifact.function_addr,
             "boundary_addr": self.boundary.addr,
             "failure": None if self.failure is None else self.failure.value,
+            "detail": self.detail,
             "authenticated": projection is not None,
             "successors": {} if projection is None else {
                 str(addr): list(targets)
@@ -106,6 +110,12 @@ class ScopedIndirectTargetView8616:
         with segment_call_dependency_traversal_scope_8616():
             return _projection(self, invocation)
 
+    def complete_for(
+        self, consuming_scope: Real16InvocationDomain8616 | None
+    ) -> cython.bint:
+        """Return whether the offered entry reauthenticates this view's edge."""
+        return self.cfg_projection_for(consuming_scope) is not None
+
 
 @cython.ccall
 def prove_scoped_indirect_target_view_8616(
@@ -126,7 +136,10 @@ def prove_scoped_indirect_target_view_8616(
     with segment_call_dependency_traversal_scope_8616():
         projection = _projection(view, invocation_scope)
     if projection is None:
-        return replace(view, failure=ScopedIndirectTargetFailure8616.UNPROVED)
+        return replace(
+            view, failure=ScopedIndirectTargetFailure8616.UNPROVED,
+            detail="conditional indirect edge did not reauthenticate under the consuming entry",
+        )
     count = 1 + len(projection.applied)
     return replace(view, raw_fact_count=count, normalized_fact_count=count,
                    classified_fact_count=count, materialized_count=count, failure_count=0)

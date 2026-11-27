@@ -20,6 +20,7 @@ from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.near_call_jump_scope import NearCallJumpScope8616
 from inertia.ir.real16_invocation_domain import DeclaredFunctionEntryLink8616, Real16InvocationKind8616
 from inertia.ir.scoped_function_ir_view import ScopedFunctionIRView8616
+from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
 from inertia.ir.segment_state import SegmentStateArtifact
 from inertia.ir.source_graph_binding import canonical_source_graph_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
@@ -107,7 +108,11 @@ def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremise
     view = state.scoped_view
     if scope is None and view is None:
         return refused if state.summary.get('scoped_view_bound') else None
-    if scope is None or not isinstance(view, ScopedFunctionIRView8616):
+    # A declared entry whose conditional indirect edge closed its surface
+    # carries the indirect-target view; it reauthenticates the same way.
+    if scope is None or not isinstance(
+        view, (ScopedFunctionIRView8616, ScopedIndirectTargetView8616)
+    ):
         return refused
     if scope.kind is not Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY:
         # Other scoped authorities are not silently converted to unconditional evidence.
