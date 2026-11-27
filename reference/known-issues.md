@@ -849,3 +849,53 @@ empty body), CMP16 0x22b2/0x22c9 before the fixes (now conditional), struct_valu
 `postprocess=failed`: SIMPLE sum_to and main, multidim_alias 0x222e, struct_value_abi 0x225d,
 0x2432; gcc pointer assignment: array_pointer_writes 0x224f; `Cannot reopen unproved call
 contexts`: bitfield main (its other three functions are conditional).
+
+**MAIN ENTRY PROOF ON MANY-CALL MAINS — MEASURED COST STRUCTURE (2026-11-27, open,
+owner-level):** reproducer `.cache/bl-entry-repro/ledger_probe.py <exe> <declared.json> <head>`
+(≈10 s) on word_comparisons@bc31 main 0x22f3 (20 CALL sites). The selector invariant's one
+record collection derives MAIN's own entry domain once per call site, each in a fresh census
+context (cap 20000 units) charging the shared ledger (cap 128000). Ledger units per derivation:
++567, +6384, +10547, +16111, +20001 (per-context cap hit at call site 5; every later site refused
+`census_work_exceeded` with zero rows), total 130306 > 128000. Phase ledger (native blocks /
+feasibility walk / callee closures / simulation): call 1: 259/0/100/200; call 2: 537/2742/1703/
+1374; call 3: 728/4875/2004/2878; call 4: 903/7966/2289/4856; call 5: 1102/13215/3499/capped.
+All three growing phases restart from main's entry for every call site, so the collection is
+quadratic in the call count: the feasibility walk (`invocation_feasible_scope_8616`) re-proves
+every interior CALL "fresh per crossing" (`_feasibility_call_scratch_8616`: scratch context
+copy sized by the path so far, full callee re-simulation) and runs before the prefix extension
+applies; `_census_feasible_path_callees_8616` re-censuses callee bytes per site; the simulation
+re-walks the prefix. Native block copies are minor. Raising the ledger cap does not help: with
+512000 every derivation is still refused at main's own call 0x2316, and consumers re-derive each
+record's `required_scope.complete` from scratch, so the quadratic cost repeats at every
+consumption. bae65be58 covers only the coverage re-validation charger. A fix needs incremental
+feasibility over the previous stop's prefix, memoised interior-call effects keyed by equal
+incoming state with byte re-authentication on hit, and per-callsite domains sharing one
+traversal. Affected: array_pointer_writes 0x22aa, word_comparisons 0x22f3, multidim_alias
+0x226d, struct_value_abi 0x2281 (bc31), POINT and CMP16 mains (msc51). Mains with ≤4 calls
+(SIMPLE, bitfield) pass the entry proof but spend 60–100 s in the pipeline.
+
+**`callsite_summary.py` WAS UNREBUILDABLE UNDER CYTHON 3.3.1 (2026-11-27, fixed):** HEAD fails
+with `non-default argument 'insns' follows default argument in dataclass __init__` because
+`_RegisterSourceScan8616` declared `max_skips: ClassVar[int] = 8` before its instance fields; the
+installed extension predated the Cython upgrade, so any edit to this owner could not land. The
+class constant now sits after the instance fields (no change to dataclass semantics). The
+comparison baseline for this module is therefore HEAD plus that field-order fix, not bare HEAD.
+
+**BITFIELD MAIN `Cannot reopen unproved call contexts … type_unproven` (2026-11-27, open):**
+after `call flags_add_level(&flags, step)` BC++ emits `mov al,[bp-0xe]; mov cl,3; shr ax,cl;
+and ax,0x1f` — the shift reads the AH the void callee left behind, and the mask then discards
+those bits; `flags_disarm` is followed by `mov al,[bp-0xd]; and ax,1`. The caller-return-use
+census treats the partial write `mov al,…` as a full clobber (UNUSED) and also stops with UNUSED at
+the first instruction that does not touch AX (`mov cl,3`), so both callees are void; the call-input
+gate then refuses the IR's VALUE use of a void call (pinned by
+`test_void_call_cannot_supply_a_required_value`). A byte-precise census was tried and reverted:
+it correctly reports both results USED (and `main` then passes the gate and stops at `indexed-address
+Alias evidence is missing before Lowering parity census`), but the callees become non-void with
+nothing to return — `flags_disarm` never writes AX, so its "result" is the caller's own pre-call
+AX — and `flags_disarm` went from conditional to `gcc: control reaches end of non-void function`
+(net regression). A real fix needs either bit-precise deadness of the return register (the mask
+kills the leftover bits → UNUSED, plus a caller-side expression that drops the call's register) or a
+caller-side model of a void callee's leftover register as an indeterminate value admitted by the
+call-input gate. Reproducer: `.cache/bl-entry-repro/csi_dump.py` (wraps
+`call_stack_value_size_8616` / `call_stack_argument_value_type_8616`; the refusal is
+`size 0 <- type SimTypeBottom void`).

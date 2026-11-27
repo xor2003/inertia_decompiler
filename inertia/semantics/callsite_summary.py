@@ -2192,8 +2192,6 @@ class _RegisterScanStep8616:
 class _RegisterSourceScan8616:
     """Backward scan state for decoded register-source tracing."""
 
-    max_skips: ClassVar[int] = 8
-
     insns: object
     reg_name: object
     depth: cython.longlong
@@ -2201,6 +2199,9 @@ class _RegisterSourceScan8616:
     skipped: cython.longlong = 0
     ops: object = field(default_factory=list)
     source_regs: object = field(init=False)
+    # A class constant takes no __init__ argument; Cython admits it only
+    # after the instance fields.
+    max_skips: ClassVar[int] = 8
 
     def __post_init__(self) -> None:
         self.source_regs = {self.reg_name}
