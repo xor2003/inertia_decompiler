@@ -258,6 +258,39 @@ def write_capture_script(plan: CapturePlan) -> Path:
     return plan.script_path
 
 
+def _near_call_instruction_length_8616(module: bytes, return_ip: int) -> int | None:
+    """Return the length of the near CALL that ends at ``return_ip``, or ``None``.
+
+    A direct ``E8 rel16`` is recognized by its target; an indirect near call
+    is the unprefixed ``FF /2`` form whose ModRM implies exactly the bytes
+    in front of the return address (register, ``[bp+d8]``, ``[+d16]`` forms).
+    The target of an indirect call is not in the bytes: the captured state
+    itself is the witness that this entry was reached under that return.
+    Anything else, including prefixed or longer forms, refuses.
+    """
+    for length in (2, 3, 4):
+        opcode = return_ip - length
+        if opcode < 0 or module[opcode] != 0xFF or module[opcode + 1] >> 3 & 7 != 2:
+            continue
+        modrm = module[opcode + 1]
+        mode, rm = modrm >> 6, modrm & 7
+        implied = {0: 4 if rm == 6 else 2, 1: 3, 2: 4, 3: 2}[mode]
+        if implied == length:
+            return length
+    return None
+
+
+def _require_near_call_return_8616(module: bytes, return_ip: int, extent: EntryExtent) -> None:
+    """Require the captured return address to sit right behind a near CALL to the entry."""
+    if 3 <= return_ip <= len(module) and module[return_ip - 3] == 0xE8:
+        displacement = int.from_bytes(module[return_ip - 2:return_ip], "little", signed=True)
+        if (return_ip + displacement) & 0xFFFF != extent.offset:
+            raise ValueError(f"capture {extent.phase} return CALL does not target the entry")
+        return
+    if _near_call_instruction_length_8616(module, return_ip) is None:
+        raise ValueError(f"capture {extent.phase} return address does not follow a near CALL")
+
+
 def _load_capture(capture_dir: Path, phase: str, identities: dict[str, str]) -> tuple[dict[str, object], bytes]:
     """Return one phase's record and guest memory after authenticating both."""
     record = json.loads((capture_dir / phase / "capture.json").read_text())
@@ -340,11 +373,7 @@ def build_declared_input(plan: CapturePlan) -> Path:
         stack = (registers["ss"] << 4) + registers["sp"]
         return_word = memory[stack:stack + 2]
         return_ip = int.from_bytes(return_word, "little")
-        if module[return_ip - 3] != 0xE8:
-            raise ValueError(f"capture {extent.phase} return address does not follow a near CALL")
-        displacement = int.from_bytes(module[return_ip - 2:return_ip], "little", signed=True)
-        if (return_ip + displacement) & 0xFFFF != extent.offset:
-            raise ValueError(f"capture {extent.phase} return CALL does not target the entry")
+        _require_near_call_return_8616(module, return_ip, extent)
         declared_memory = [DeclaredEntryMemory8616(stack, return_word)]
         if arguments:
             declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
