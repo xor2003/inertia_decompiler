@@ -6,6 +6,25 @@ Current blockers, diagnostic gaps and closure criteria are tracked in
 [known issues](known-issues.md). A passing focused test or worker report does not
 close a whole-program acceptance item.
 
+Latest checkpoint (2026-11-27): **branches_loops@msc51-small round trip passed with
+conditional proof** — `outcome=passed`, `coverage_scope=full_program`,
+`proof_discharge=conditional` (acceptance still requires unconditional proof, so
+`full_program_accepted` stays false). The original runs with exit 255; the decompiled
+set (main, classify, sum_to, switch_fold) is recompiled and the rebuilt program runs
+with exit 255. Receipts: `.cache/sw-bl-decl8/case-000/coverage-result.json` (199 s),
+`.cache/sw-bl-decl8/case-000/report.json`. The entry premise comes from live captures
+(`tools/compiler_toolchain/declared_entry_capture.py`); functions with an indirect
+jump (switch_fold) need their own declared entry, otherwise the near-call entry
+pipeline refuses `entry_unproved`. main and two callees are `conditional` (≈16–73 s
+each), sum_to is unconditional `ok`. Eight defects that each masked the next were
+fixed to reach this; they are listed in known-issues under the 2026-11-23/27 headings
+(def-use walk of multi-statement expressions, readiness fingerprint scheme, CLI
+argument replay outside the call-context protocol, validation stricter than the
+runtime-SP ownership gate, callee-saved spill prune dropping live SP bookkeeping,
+call contexts named differently on the two compared sides, call arguments resolving
+from carriers to values). The emitted main is still ugly (a leftover push-di byte
+store, `inertia_ebp` prologue arithmetic, an unused `si`).
+
 Latest work (2026-11-17): CMP16 function splitting, returning-SP proof repair,
 and an audit of whole-program acceptance. Earlier dated status sections below
 are historical checkpoints.
