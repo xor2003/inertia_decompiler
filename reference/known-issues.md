@@ -1015,3 +1015,11 @@ committed builds.
 staging cache (`.cache/bl-entry-repro/stage_build.py`, `head_src_build*.py`) and run the files serially with
 them preloaded in dependency order (`pytest_preload.py`); xdist workers do not inherit preloads. Compare test
 id sets, not counts. The content-keyed staging cache is safe to build while tests run.
+
+**Pending re-check on the final tree (990a594bf):** `branches_loops@msc51-small` — callees keep their
+verdicts (classify 18.5 s conditional, sum_to 43 s ok, switch_fold 28 s conditional) and the main is exit 5
+conditional on the direct lane (93 s at probe 1.01; 69 s on eef05ea1c). Two suite attempts timed the main out
+at 110 s while another session's build saturated the host (probe 1.07 → 2.39 and worse). Whether the main
+really gained ~20 s from the typed TEST/or conditions is NOT yet measured: rerun the suite and one
+`/usr/bin/time` direct-lane run when the probe is ≤ 1.1 s before and after; if the gain is real, profile with
+`INERTIA_OTEL_SPANS=1 INERTIA_OTEL_FULL_JSONL=1 INERTIA_OTEL_SPAN_FILE=…` (structuring stage first).
