@@ -42,6 +42,7 @@
   "guide": "tools/compiler_toolchain/README.md",
   "tests": [
     "tools/compiler_toolchain/tests/test_declared_entry_transport.py",
+    "tools/compiler_toolchain/tests/test_declared_entry_extents.py",
     "tools/compiler_toolchain/tests/test_build_msc6_artifact_names.py",
     "tests/integration/test_build_msc6_examples.py",
     "tests/integration/test_conditional_case_composition.py",
@@ -124,6 +125,7 @@
   "routine_tests": [
     "tools/compiler_toolchain/tests/test_kvikdos_profile_mode.py",
     "tools/compiler_toolchain/tests/test_declared_entry_transport.py",
+    "tools/compiler_toolchain/tests/test_declared_entry_extents.py",
     "tools/compiler_toolchain/tests/test_compatibility.py",
     "tools/compiler_toolchain/tests/test_compiler_coverage_runner.py::test_invalid_deadline_rejected_before_creating_artifacts",
     "tools/compiler_toolchain/tests/test_compiler_coverage_runner.py::test_existing_artifacts_cannot_be_reused",
