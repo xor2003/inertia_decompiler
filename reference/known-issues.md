@@ -959,3 +959,59 @@ inertia.frontend.x86_16.lift_86_16` and `tools/dev/build_cython_vex.py` (refresh
 test_structuring_condition_replay_cleanup_bool_entrypoint, test_structuring_replays_high_byte_projection_into_typed_condition}`;
 `tests/cli/test_x86_16_cli.py::test_decompile_cli_reports_monoprin_partial_validation_without_source_fallback`
 passes quiet and fails under load (10 s budget; `_mset_pos` has no TEST instruction).
+
+### Suite state on a quiet host (2026-11-27 20:40–21:01, tree eef05ea1c)
+
+| case | result |
+|---|---|
+| branches_loops@msc51-small | **passed**, conditional proof, full program (classify 15.5 s, sum_to 34 s ok, switch_fold 19.8 s, main 69.3 s) |
+| branches_loops@bc31-small | sum_to + switch_fold conditional; classify `structuring=changed`; main timed out |
+| word_comparisons@bc31-small | 6/6 callees conditional; main: entry proof refuses at 49.8 s |
+| array_pointer_writes@bc31-small | 5/5 callees conditional (was 4/6); main: entry proof refuses at 48.9 s |
+| bitfield_neighbors@bc31-small | 3/3 callees conditional; main: void-leftover call-context gate (63.1 s) |
+
+### Flag-clearing producers type every JCC; two hidden defects behind `classify` (2026-11-27 night)
+
+`or dx, dx; jge` recorded nothing: the typed TEST builder answered only `je/jne`. OR, AND, XOR and TEST
+clear CF and OF and take SF/ZF from the result, so their flags are exactly those of `cmp result, 0`;
+`build_condition_from_test_8616(compare_with_zero=True)` now builds any JCC as that comparison, and the
+caller passes the flag only when `flags_equal_compare_with_zero_8616(producer)` holds (never for INC/DEC,
+which keep CF). `test reg, reg` (the usual zero/null check) had no shape either; `test_reg_reg8/16` added.
+Pure sign branches keep the IR's own form (`op="compare"`, mnemonic in `source`).
+
+With all three branches typed, `classify` still rendered `if (flags_2 & 128 != flags_2 & 0x800)`: the typed
+conditions never reached the codegen. `transfer_typed_conditions_to_codegen_8616` raised
+`TypeError('Expected list, got tuple')` in `_carrier_seeds/normalize` — `by_block.get(block, ())` on a
+`dict[int, list[...]]` (the documented compiled-tree landmine) whenever a self-test seed walks into a block
+that owns no condition — and `_ensure_structuring_typed_conditions_transferred_8616` wrapped the transfer in
+`contextlib.suppress(Exception)` and then marked it transferred. Both fixed at their owners: membership reads
+(`condition_register_carriers.py`), and the stage now publishes
+`TypedConditionTransferFailure8616` on the codegen with a warning naming the innermost project frame
+(`inertia/structuring/condition_transfer_failure.py`). Result: bc31 `classify` exit 5 conditional —
+`if (arg_4 < 0) return -1; if (!(unsigned short)arg_4) return 0; else if (arg_4 < 10) return 1; else return 2;`.
+**Three of four SIMPLE@bc31 functions are conditional.**
+
+**Last gate on SIMPLE@bc31 — the main (0x2291):** `call_interfaces: call stack input positions unproven`.
+`INERTIA_DEBUG_PASS_TIMES` names it: `CSI refusal site=0x22b1 … [sp-delta-unproven
+refusals=caller_cleanup_unproven,callee_terminal_evidence_incomplete,callee_stack_effect_unproven]` — the
+call `switch_fold(2)`. `_CleanupScan8616` (semantics/terminal_stack_cleanup.py) follows direct successors
+only, so the callee's CS-indexed dispatch is an incomplete edge, its return census never closes and every
+caller refuses that call. The caller route already holds the proof
+(`call_owner._exact_boundary_for_8616(project, HEAD).conditional_edges`, see
+`test_caller_route_reaches_a_declared_switch_callees_conditional_bounds`). Scoped fix, not done: an IR-owned
+accessor returns the declared extent surface (block inventory + conditional indirect targets) for a declared
+head; the cleanup scan follows a conditional target in place of the refusal. Under load the main needs ~190 s.
+
+**Hardware verification depended on import order (fixed).** `verification_80286/80386` never imported the
+lifter; the x86-16 lifter registers with pyvex only when `lift_86_16` is imported. A process that imported the
+verifier first verified the 80386 records against pyvex's stock lifter:
+`tests/frontend/test_x86_16_80386_stack_imul_edges.py` gave 152 failures alone and 7 under xdist (whichever
+worker had imported a lifter test first). Both verifiers now import the lifter; the file gives its 8 known
+failures in any order (`test_x86_16_verification_imports_lifter.py` runs the check in a fresh interpreter).
+The lifter corpus suites (80286/80386 borrow corpora, verifier): 3 pre-existing failures, identical on the
+committed builds.
+
+**Regression method that works on this tree:** build the committed sources of the changed modules into a
+staging cache (`.cache/bl-entry-repro/stage_build.py`, `head_src_build*.py`) and run the files serially with
+them preloaded in dependency order (`pytest_preload.py`); xdist workers do not inherit preloads. Compare test
+id sets, not counts. The content-keyed staging cache is safe to build while tests run.
