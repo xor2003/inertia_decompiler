@@ -904,3 +904,58 @@ caller-side model of a void callee's leftover register as an indeterminate value
 call-input gate. Reproducer: `.cache/bl-entry-repro/csi_dump.py` (wraps
 `call_stack_value_size_8616` / `call_stack_argument_value_type_8616`; the refusal is
 `size 0 <- type SimTypeBottom void`).
+
+### Register-carried loop counters in BC++: scan regression, phantom timeout, typed TEST (2026-11-27 evening)
+
+**Scan-limit regression (fixed, 83098c207).** f7dee4d92 made `callsite_summary` rebuildable by moving a
+`ClassVar` after the instance fields. Under Cython 3.3.1 that is not a class constant: the dataclass turn
+makes it an instance attribute of the base and lists it in `__dataclass_fields__`; the stdlib-dataclass
+subclass `_PushArgSourceScan8616` then drops it as a `ClassVar`, its `__init__` never sets it, and the
+compiled base method reads `None` — every pushed-register scan raised
+`TypeError: '<' not supported between instances of 'int' and 'NoneType'` and the caller fell back
+(msc51 `branches_loops`: three of four functions `error`). The limit is now a typed module constant returned
+by `_max_skips()`, pinned by `tests/frontend/test_callsite_complement_sources.py` (8 and 6). The consumer
+baseline taken right after that first rebuild had accepted 311 failures as "pre-existing"; 59 of them were
+this bug. A freshly-first-compiled module has no valid baseline: grep such logs for `TypeError` first.
+
+**Phantom "main no longer proves".** After the fix the msc51 main reported `timeout` at 127 s where it had
+passed in 69–79 s. Not code: the same command measured 79 s and 163 s CPU twenty minutes apart. The host is
+a 15 W i7-10610U (4C/8T, `intel_pstate` powersave) shared with the ZCode renderer (~130 % CPU), a VM and a
+disk image; the job needs 70–80 s quiet and 140–165 s busy. Small `--timeout` values therefore time out and
+large ones pass, which looks exactly like a budget-dependent route. The main stays semantically accepted
+(direct lane, `--timeout 300`, exit 5). The suite's `--decompile-timeout 120` is the acceptance contract and
+is not raised; a suite `timeout` under load is INCONCLUSIVE and must be rerun on a quiet machine.
+
+**`test reg, imm` produced no typed condition (fixed).** `_match_test_semantics_8616` matched only
+memory/absolute TEST shapes. BC++ keeps loop counters in registers, so `test dx, 1; jne` stayed untyped and
+rendered through the stored flags word (`v8 = (v19 & 63274) | …; if (v8 & 64)`). That kept the flags live and
+materialized the flag stores of every compare in the loop, including the loop guard's own `cmp`, ahead of the
+guard; the typed loop pass then put the guard's JCC on two surfaces (`duplicate-surface:jcc=0x2252`). Fixes,
+each red/green at its owner:
+- lifter: `test_reg_imm8/16` shapes; the JCC zero constant is typed like the operand (byte lanes were
+  ill-typed in VEX before: `CmpEQ8(t, 0x0000)`);
+- Structuring lowerer: register leaves of a binary operand (`(dx & 1)`) take the same reaching-definition /
+  storage projections as top-level operands — without it the two-arm replacement lowered to `None` and the
+  new fact failed `missing-surface`;
+- loop owner: a pretest guard that stands behind assignments produced by its own producer instruction inside
+  its block is consumable (`block_pretest_guard_8616`, statement-list wrappers transparent), and a header is
+  never materialized over a body branch that keeps the condition's tags (`body_keeps_tagged_branch_8616`);
+- tail validation: the canonical pretest shape accepts that proven guard (`pretest_guard=`), so the baseline
+  `while (1) { …; if (…) break; … }` pairs with the promoted loop.
+
+Result: bc31 SIMPLE `sum_to` exit 5 conditional — `for (dx = 0; (short)dx < arg_4; dx += 1) { if (!(dx & 1))
+bx += dx; else bx -= 1; }`. `tests/structuring` + `tests/validation`: 116 failures before and after, the sets
+identical; the only difference is the five new tests.
+
+**After editing `lift_86_16.py` two builds are mandatory:** `tools/dev/build_cython_module.py
+inertia.frontend.x86_16.lift_86_16` and `tools/dev/build_cython_vex.py` (refreshes
+`.cache/cython-vex/active.json`). Without the second, lifter startup through `LifterImportFinder` raises
+`ImportError: Cython VEX build missing or stale` in every CLI lane.
+
+**Pre-existing failures met on the way (fail on committed HEAD builds too):**
+`tests/structuring/test_x86_16_loop_condition_body_refusal.py::test_body_only_condition_cannot_replace_constant_true_loop_header`
+(the header is replaced by a body-only tagged statement list; also with the session-start build);
+`tests/structuring/test_x86_16_structuring_condition_materialization.py::{test_multi_arm_diagnostics_only_walk_bodies_when_enabled[True],
+test_structuring_condition_replay_cleanup_bool_entrypoint, test_structuring_replays_high_byte_projection_into_typed_condition}`;
+`tests/cli/test_x86_16_cli.py::test_decompile_cli_reports_monoprin_partial_validation_without_source_fallback`
+passes quiet and fails under load (10 s budget; `_mset_pos` has no TEST instruction).
