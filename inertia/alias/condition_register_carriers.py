@@ -259,6 +259,16 @@ def _dedupe_seeds_8616(candidates: object) -> tuple[list[_CarrierSeed8616], cyth
 
 
 @cython.ccall
+def _block_conditions_8616(by_block: object, block_addr: cython.longlong) -> object:
+    """Return the conditions one block owns, or an empty tuple.
+
+    ``by_block`` is a typed dict with list values: a ``dict.get(key, ())``
+    default is coerced to the declared list type and raises
+    ``TypeError: Expected list, got tuple`` in the compiled module.
+    """
+    return by_block[block_addr] if block_addr in by_block else ()  # noqa: SIM401
+
+
 def _carrier_seeds_8616(
     conditions: object,
     by_block: object,
@@ -322,7 +332,7 @@ def _next_dec_block_8616(
             operator.eq(candidate.width_bits, width_bits)
             and (semantics := _dec_semantics_8616(candidate)) is not None
             and operator.eq(semantics[0], register_name)
-            for _index, candidate in builtins.iter(by_block.get(target, ()))
+            for _index, candidate in builtins.iter(_block_conditions_8616(by_block, target))
         ):
             candidates.append(target)
     if len(candidates) > 1:
@@ -360,7 +370,7 @@ def normalize_condition_register_carriers_8616(
             visited.add(block_addr)
             dec_candidates = [
                 (index, condition, semantics)
-                for index, condition in builtins.iter(by_block.get(block_addr, ()))
+                for index, condition in builtins.iter(_block_conditions_8616(by_block, block_addr))
                 if (semantics := _dec_semantics_8616(condition)) is not None
             ]
             identities = {

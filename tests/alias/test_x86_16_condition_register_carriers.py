@@ -7,7 +7,7 @@ import pytest
 from inertia.alias.condition_register_carriers import (
     normalize_condition_register_carriers_8616,
 )
-from inertia.ir.condition_ir import ConditionIR
+from inertia.ir.condition_ir import ConditionIR, ConditionRegisterBindingIR
 from inertia.ir.core import IRValue, MemSpace
 from inertia.lowering.condition_transfer import (
     _condition_matches_current_owner_8616,
@@ -288,3 +288,35 @@ def test_decrement_dispatch_refuses_a_different_register() -> None:
     assert result.stats.classified_fact_count == 0
     assert result.stats.materialized_count == 0
     assert result.stats.failure_count == 1
+
+
+def test_self_test_chain_without_decrement_successors_keeps_its_facts() -> None:
+    """Neither self-test successor owns a DEC condition: nothing to bind, nothing to drop.
+
+    BC++ ``classify``: ``or dx, dx; jge`` / ``or dx, dx; jne`` / ``cmp dx, 10; jge``.
+    """
+    argument = IRValue(MemSpace.SS, name="bp", offset=4, size=2)
+    register = IRValue(MemSpace.REG, name="dx", offset=8, size=2)
+    binding = ConditionRegisterBindingIR(register_name="dx", value=argument)
+    sign = ConditionIR(
+        op="sge", lhs=argument, rhs=IRValue(MemSpace.CONST, const=0, size=2),
+        source=("cmp", "jge"), src_insn=0x221A, block_addr=0x2212, producer_insn=0x2218,
+        taken_target=0x2221, fallthrough_target=0x221C,
+        producer_semantics=("or_reg_reg16", "dx", "dx"), register_bindings=(binding,),
+    )
+    zero = ConditionIR(
+        op="nonzero", lhs=register, rhs=None,
+        source=("test", "jne"), src_insn=0x2223, block_addr=0x2221, producer_insn=0x2221,
+        taken_target=0x2229, fallthrough_target=0x2225,
+        producer_semantics=("or_reg_reg16", "dx", "dx"), register_bindings=(binding,),
+    )
+    bound = ConditionIR(
+        op="sge", lhs=register, rhs=IRValue(MemSpace.CONST, const=10, size=2),
+        source=("cmp", "jge"), src_insn=0x222C, block_addr=0x2229, producer_insn=0x2229,
+        taken_target=0x2233, fallthrough_target=0x222E,
+        producer_semantics=("cmp_reg_imm16", "dx", 10), register_bindings=(binding,),
+    )
+
+    result = normalize_condition_register_carriers_8616([sign, zero, bound])
+
+    assert sorted(condition.src_insn for condition in result.conditions) == [0x221A, 0x2223, 0x222C]
