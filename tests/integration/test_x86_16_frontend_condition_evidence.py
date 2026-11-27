@@ -614,3 +614,71 @@ def test_conditionless_blocks_do_not_force_repeated_condition_relifts() -> None:
         Instruction_ANY._inertia_condition_reg_value_state_8616 = original_values
 
     assert conditions == [fresh]
+
+
+def _register_lane(register: str, size: int) -> IRValue:
+    """Build the typed register lane exactly as the lifter names it."""
+    return IRValue(
+        MemSpace.REG,
+        name=register,
+        offset=Arch86_16().registers[register][0],
+        size=size,
+        expr=("cmp-reg",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("machine_code", "producer_size", "producer_kind", "branch_op", "expected_lhs"),
+    (
+        ("09d27d0290c3", 2, "or_reg_reg16", "sge", _register_lane("dx", 2)),
+        ("85d2740290c3", 2, "test_reg_reg16", "zero", _register_lane("dx", 2)),
+        ("84c0750290c3", 2, "test_reg_reg8", "nonzero", _register_lane("al", 1)),
+        (
+            "f7c20080780290c3",
+            4,
+            "test_reg_imm16",
+            "compare",
+            IRBinaryValue(
+                op="and",
+                lhs=_register_lane("dx", 2),
+                rhs=IRValue(MemSpace.CONST, const=0x8000, size=2, expr=("cmp-imm",)),
+                size=2,
+            ),
+        ),
+    ),
+)
+def test_logical_flag_producer_types_every_branch(
+    monkeypatch, machine_code: str, producer_size: int, producer_kind: str, branch_op: str, expected_lhs: object,
+) -> None:
+    """OR/AND/XOR/TEST flags are those of a compare with zero: every JCC is typed."""
+    monkeypatch.setattr(Instruction_ANY, "_inertia_module_condition_cache", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_pending_condition_sources_by_addr", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_value_state_8616", {})
+
+    pyvex.lift(bytes.fromhex(machine_code), 0x4000, Arch86_16(), opt_level=0)
+
+    [condition] = [
+        recorded for recorded in Instruction_ANY._inertia_module_condition_cache[0x4000]
+        if isinstance(recorded, ConditionIR)
+    ]
+    assert condition.op == branch_op
+    assert condition.src_insn == CODE_BASE + producer_size
+    assert condition.producer_insn == CODE_BASE
+    assert condition.producer_semantics[0] == producer_kind
+    assert condition.lhs == expected_lhs
+
+
+def test_increment_branch_keeps_its_own_typed_form(monkeypatch) -> None:
+    """INC is not a compare with zero: its typed branch is unchanged by the TEST rule."""
+    monkeypatch.setattr(Instruction_ANY, "_inertia_module_condition_cache", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_pending_condition_sources_by_addr", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_value_state_8616", {})
+
+    pyvex.lift(bytes.fromhex("427d0290c3"), 0x4000, Arch86_16(), opt_level=0)
+
+    [condition] = [
+        recorded for recorded in Instruction_ANY._inertia_module_condition_cache[0x4000]
+        if isinstance(recorded, ConditionIR)
+    ]
+    assert condition.op == "sge"
+    assert condition.producer_semantics == ("inc_reg16", "dx", 1)

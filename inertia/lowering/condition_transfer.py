@@ -8,12 +8,13 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import cython
 
-import typing
+import builtins
 import dataclasses
 import operator
-import builtins
+import typing
+
+import cython
 
 # Input: ConditionIR from IR lifting
 # Output: materialized C condition nodes (CBinaryOp/CUnaryOp in C AST)
@@ -76,6 +77,7 @@ from inertia.ir.condition_ir import (
     build_condition_from_cmp_8616,
     build_condition_from_test_8616,
     deduplicate_conditions_8616,
+    flags_equal_compare_with_zero_8616,
 )
 from inertia.ir.core import IRValue, MemSpace
 from inertia.ir.function_ssa_registry import (
@@ -667,6 +669,7 @@ def _condition_from_pending_source_8616(
             operand_bind_insn=src_insn if source.bind_operand_at_jcc else None,
             producer_semantics=source.semantics,
             register_bindings=source.register_bindings,
+            compare_with_zero=flags_equal_compare_with_zero_8616(source.semantics),
         )
     else:
         return None
@@ -874,7 +877,8 @@ def _collect_typed_condition_artifacts_8616(
         module_cache, pending_sources, lifter_available = _seed_lifter_condition_caches_8616()
         condition_block_addrs = sorted(ownership.conditional_owners) or block_addrs
 
-        import os as _ct_os, time as _ct_time
+        import os as _ct_os
+        import time as _ct_time
         _ct_probe = _ct_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
         _ct_t0 = _ct_time.perf_counter()
         relift_artifact, relift_stats = _resolve_condition_relift_artifact_8616(

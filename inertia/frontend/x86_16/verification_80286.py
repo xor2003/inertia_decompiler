@@ -24,6 +24,9 @@ import angr
 from angr import options as o
 from capstone.x86_const import X86_OP_MEM, X86_OP_REG
 
+# The x86-16 lifter registers with pyvex only when its module is imported.
+# Verification must not depend on which module happens to import it first.
+from . import lift_86_16  # noqa: F401
 from .arch_86_16 import Arch86_16
 from .control_coordinates import ControlAddressDomain
 import operator

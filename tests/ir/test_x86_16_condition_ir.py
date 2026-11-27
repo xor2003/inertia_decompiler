@@ -20,6 +20,7 @@ from inertia.ir.condition_ir import (
     build_condition_ir_8616,
     canonicalize_condition_storage_fingerprint_8616,
     condition_compare_symbol_8616,
+    flags_equal_compare_with_zero_8616,
     inverted_comparison_op_8616,
     is_condition_compare_family_8616,
     is_condition_truth_test_8616,
@@ -400,3 +401,64 @@ class TestRecoveredConditionProperties:
         recovered = RecoveredCondition(condition=cond, confidence=ConditionConfidence.GUESSED)
         assert not recovered.is_proven
         assert not recovered.is_likely
+
+
+class TestCompareWithZeroFlagProducers:
+    """OR, AND, XOR and TEST set the flags of comparing their result with zero."""
+
+    @pytest.mark.parametrize(
+        ("jcc", "op"),
+        (("jge", "sge"), ("jl", "slt"), ("js", "compare"), ("jns", "compare"), ("jg", "sgt"), ("ja", "ugt"), ("jbe", "ule")),
+    )
+    def test_sign_and_unsigned_branches_are_typed_for_flag_clearing_producers(self, jcc, op):
+        operand = IRValue(MemSpace.REG, name="dx", offset=8, size=2)
+
+        condition = build_condition_from_test_8616(
+            operand, jcc, compare_with_zero=True, src_insn=0x2002, producer_insn=0x2000,
+        )
+
+        assert isinstance(condition, ConditionIR)
+        assert condition.op == op
+        # A pure sign branch keeps the mnemonic as its compare form.
+        assert condition.source == ("cmp", jcc)
+        assert condition.lhs is operand
+        assert condition.rhs.space is MemSpace.CONST
+        assert condition.rhs.const == 0
+        assert condition.rhs.size == 2
+        assert condition.src_insn == 0x2002
+        assert condition.producer_insn == 0x2000
+
+    def test_sign_branch_stays_refused_without_the_flag_producer(self):
+        operand = IRValue(MemSpace.REG, name="dx", offset=8, size=2)
+
+        condition = build_condition_from_test_8616(operand, "jge")
+
+        assert not isinstance(condition, ConditionIR)
+        assert condition.reason == "unsupported_test_jcc"
+
+    def test_equality_branches_keep_their_zero_test_form(self):
+        operand = IRValue(MemSpace.REG, name="dx", offset=8, size=2)
+
+        condition = build_condition_from_test_8616(operand, "jne", compare_with_zero=True)
+
+        assert isinstance(condition, ConditionIR)
+        assert condition.op == "nonzero"
+        assert condition.lhs is operand
+
+    @pytest.mark.parametrize(
+        ("producer", "expected"),
+        (
+            (("test_reg_imm16", "dx", 1), True),
+            (("test_reg_reg16", "dx", "dx"), True),
+            (("or_reg_reg16", "dx", "dx"), True),
+            (("and_reg_imm16", "ax", 0x8000), True),
+            (("xor_reg_reg16", "ax", "ax"), True),
+            (("logical-result", "or"), True),
+            (("update_eflags_inc",), False),
+            (("cmp_reg_imm16", "ax", 1), False),
+            (None, False),
+        ),
+    )
+    def test_only_flag_clearing_producers_compare_with_zero(self, producer, expected):
+        # INC and DEC keep CF: their unsigned branches are not a compare with zero.
+        assert bool(flags_equal_compare_with_zero_8616(producer)) is expected

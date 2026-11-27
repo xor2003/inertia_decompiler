@@ -54,6 +54,7 @@ from inertia.ir.condition_ir import (
     ConditionSource,
     build_condition_from_cmp_8616,
     build_condition_from_test_8616,
+    flags_equal_compare_with_zero_8616,
     condition_sort_key_8616,
 )
 from inertia.ir.condition_register_bindings import snapshot_condition_register_bindings_8616
@@ -397,14 +398,23 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             "test_mem_imm16",
             "test_reg_imm8",
             "test_reg_imm16",
+            "test_reg_reg8",
+            "test_reg_reg16",
         }:
             return False
         _kind, location, immediate = cast(tuple[str, object, int], self.simple_semantics)
-        width_bits = 8 if kind.endswith("imm8") else 16
+        width_bits = 8 if kind.endswith(("imm8", "reg8")) else 16
+        mask: object = None
         if kind.startswith("test_mem_"):
             memory = cast(_BPMemorySpec8616, location)
             value = self._load_mem8(memory) if width_bits == 8 else self._load_mem16(memory)
             typed_value = self._condition_stack_value_8616(memory, width_bits=width_bits)
+        elif kind.startswith("test_reg_reg"):
+            # A register tested with itself keeps its own value under the mask.
+            register = cast(str, location)
+            value = self._get_reg16(register) if width_bits == 16 else self.get(register, Type.int_8)
+            typed_value = self._condition_reg_value_8616(register, width_bits=width_bits)
+            mask = value
         elif kind.startswith("test_reg_"):
             # A register lane is its own typed value: the mask tests the register.
             register = cast(str, location)
@@ -416,9 +426,12 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             typed_value = self._condition_direct_ds_value_8616(offset, width_bits=width_bits)
         if typed_value is None:
             return False
-        mask = self.constant(immediate, Type.int_8) if width_bits == 8 else self._const16(immediate)
+        if mask is None:
+            mask = self.constant(immediate, Type.int_8) if width_bits == 8 else self._const16(immediate)
+            typed_mask = self._condition_const_value_8616(immediate, width_bits=width_bits)
+        else:
+            typed_mask = typed_value
         result = value & mask
-        typed_mask = self._condition_const_value_8616(immediate, width_bits=width_bits)
         normalized = IRBinaryValue(op="and", lhs=typed_value, rhs=typed_mask, size=width_bits // 8)
         self._record_test_condition_source(
             result,
@@ -1828,6 +1841,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
                 producer_insn=producer_insn if isinstance(producer_insn, int) else None,
                 taken_target=taken_target,
                 fallthrough_target=fallthrough_target,
+                compare_with_zero=flags_equal_compare_with_zero_8616(condition.expr),
             )
         return None
 
@@ -3335,7 +3349,9 @@ def _match_early_binary_semantics_8616(
 def _match_test_semantics_8616(
     self: Instruction_ANY,
     dst_reg16: object,
+    src_reg16: object,
     dst_reg8: object,
+    src_reg8: object,
     dst_mem8: object,
     src_imm8: object,
     dst_mem: object,
@@ -3343,7 +3359,11 @@ def _match_test_semantics_8616(
     dst_abs_mem8: object,
     dst_abs_mem: object,
 ) -> object:
-    """Match ``test reg/mem, imm`` shapes once a simple JCC is known to follow."""
+    """Match ``test reg/mem, imm`` and register self-test shapes before a JCC."""
+    if dst_reg16 is not None and src_reg16 is not None and dst_reg16 == src_reg16:
+        return ("test_reg_reg16", dst_reg16, src_reg16)
+    if dst_reg8 is not None and src_reg8 is not None and dst_reg8 == src_reg8:
+        return ("test_reg_reg8", dst_reg8, src_reg8)
     if dst_reg16 is not None and src_imm is not None:
         return ("test_reg_imm16", dst_reg16, src_imm)
     if dst_reg8 is not None and src_imm8 is not None:
@@ -3596,6 +3616,7 @@ def _build_jcc_cond_ir_8616(
             operand_bind_insn=self.addr if source.bind_operand_at_jcc else None,
             producer_semantics=source.semantics,
             register_bindings=source.register_bindings,
+            compare_with_zero=flags_equal_compare_with_zero_8616(source.semantics),
         )
     return ConditionFailure(
         "unknown_condition_source_kind",
@@ -3703,7 +3724,7 @@ def _match_simple_binary_semantics_8616(self: Instruction_ANY, ops: Any) -> obje
         return cmp_sem
     if mnemonic == "test" and self._next_instruction_is_simple_jcc_from_bytes_8616():
         return _match_test_semantics_8616(self, 
-            dst_reg, dst_reg8, dst_mem8, src_imm8, dst_mem, src_imm, dst_abs_mem8, dst_abs_mem
+            dst_reg, src_reg, dst_reg8, src_reg8, dst_mem8, src_imm8, dst_mem, src_imm, dst_abs_mem8, dst_abs_mem
         )
     if mnemonic == "xor" and dst_reg8 and src_mem8 is not None:
         return ("xor_reg_mem8", dst_reg8, src_mem8)

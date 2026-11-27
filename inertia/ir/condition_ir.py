@@ -10,19 +10,21 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 import re
+import typing
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+import cython
+
 from .condition_fingerprint_masks import normalize_condition_full_width_masks_8616
 from .condition_fingerprint_syntax import split_condition_fingerprint_arguments_8616
-from .core import IRBinaryValue, IRCondition, IRValue
-import dataclasses
-import operator
-import builtins
+from .core import IRBinaryValue, IRCondition, IRValue, MemSpace
+
 DecodedRelativeEdge = typing.TypeVar("DecodedRelativeEdge")
 
 if TYPE_CHECKING:
@@ -57,6 +59,7 @@ __all__ = (
     "condition_compare_symbol_8616",
     "condition_sort_key_8616",
     "deduplicate_conditions_8616",
+    "flags_equal_compare_with_zero_8616",
     "harmonize_condition_args_8616",
     "invert_condition_fingerprint_string_8616",
     "inverted_comparison_op_8616",
@@ -332,11 +335,17 @@ def build_condition_from_test_8616(
     producer_semantics: object = None,
     register_bindings: object = (),
     relative_edge: DecodedRelativeEdge | None = None,
+    compare_with_zero: cython.bint = False,
 ) -> ConditionResult:
     """Build a ConditionIR from TEST/OR/AND self-test + JCC mnemonic.
 
     test ax, ax  (or: or ax, ax / and ax, ax where both operands same)
     jz label  →  ConditionIR(ZERO, ax)
+
+    ``compare_with_zero`` states that the producer cleared CF and OF (OR, AND,
+    XOR, TEST): its flags are then exactly those of ``cmp result, 0``, so sign
+    and unsigned branches are typed as that comparison. INC and DEC keep CF
+    and must not claim it; their other branches stay a typed refusal.
     """
     if (
         isinstance(value, IRBinaryValue)
@@ -377,11 +386,50 @@ def build_condition_from_test_8616(
             register_bindings=register_bindings,
             relative_edge=relative_edge,
         )
+    if compare_with_zero:
+        size = value.size if isinstance(value, (IRValue, IRBinaryValue)) else max(1, width_bits // 8)
+        return build_condition_from_cmp_8616(
+            value,
+            IRValue(MemSpace.CONST, const=0, size=size, expr=("cmp-imm",)),
+            jcc,
+            width_bits=width_bits,
+            src_insn=src_insn,
+            block_addr=block_addr,
+            producer_insn=producer_insn,
+            taken_target=taken_target,
+            fallthrough_target=fallthrough_target,
+            operand_bind_insn=operand_bind_insn,
+            producer_semantics=producer_semantics,
+            register_bindings=register_bindings,
+            relative_edge=relative_edge,
+        )
     return ConditionFailure(
         "unsupported_test_jcc",
         source=("test", jcc),
         detail=f"TEST JCC '{jcc}' not supported (only je/jz/jne/jnz)",
     )
+
+
+_FLAG_CLEARING_PRODUCER_PREFIXES_8616: tuple[str, ...] = ("test_", "or_", "and_", "xor_")
+
+
+def flags_equal_compare_with_zero_8616(producer: object) -> cython.bint:
+    """Return whether a producer's status flags equal those of ``cmp result, 0``.
+
+    ``producer`` is a producer-semantics tuple (``("test_reg_imm16", "dx", 1)``,
+    ``("or_reg_reg16", "dx", "dx")``) or a consumed-condition expression
+    (``("logical-result", "or")``). OR, AND, XOR and TEST clear CF and OF and
+    take SF/ZF from the result. INC and DEC keep CF and are excluded.
+    """
+    kind: object
+    if not isinstance(producer, tuple) or not producer:
+        return False
+    kind = producer[0]
+    if kind == "logical-result" and len(producer) > 1:
+        kind = f"{producer[1]}_"
+    if not isinstance(kind, str):
+        return False
+    return kind.startswith(_FLAG_CLEARING_PRODUCER_PREFIXES_8616)
 
 
 @cython.ccall

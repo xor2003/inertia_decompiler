@@ -26,6 +26,9 @@ from inertia.frontend.x86_16.verification_80286 import (
     _state_reg_set_8616,
     _step_with_lock_retry,
 )
+# The x86-16 lifter registers with pyvex only when its module is imported.
+# Verification must not depend on which module happens to import it first.
+from . import lift_86_16  # noqa: F401
 import operator
 import builtins
 
