@@ -792,3 +792,60 @@ in the synthetic test world a declared caller whose CALL target binds universall
 real binary resolves through the scoped route. Limits by design: one dispatch per function
 (the first pending terminal on the unique path), and an entry whose dispatch never runs
 under its premise (e.g. the default arm) keeps `None`.
+
+**BC31 SWEEP WITH DECLARED INPUTS (2026-11-27):** `first16.json` is eight constructs × two
+profiles, so the bc31-small cases count directly. Every bc31 case now builds, captures and
+authenticates a declared input without a listing: `.cache/bl-entry-repro/bc31_sweep.py` drives
+build (the suite's own command, decompile skipped) → `declared_entry_extents --map` → gdb capture
+→ declared input → suite. Inputs: `.cache/decl-bc31-{cmp16,point,strval,bitnbr,mdalias}/`.
+`call_composition` is refused at closure (indirect calls, by design); `csmith_seed2` has none yet.
+Gate map before the two fixes below: loop condition not materialized ×4 (array_pointer_writes
+×3, SIMPLE sum_to), main entry unproved ×4, `structuring=failed; postprocess=failed` ×4,
+`postprocess=failed` ×4, gcc syntax ×2, `Cannot reopen unproved call contexts` ×1 (bitfield main).
+
+**REGISTER-CARRIED LOOP COUNTER IN A TYPED GUARD (2026-11-27, fixed, cf66ca7c8):** BC++ keeps
+the induction variable in a register (`xor dx,dx` before the loop, `inc dx` in the body block,
+`cmp dx,[bp+N]` at the header), so the guard's register operand has two reaching definitions and
+no value expression; the reaching projection accepted only the runtime-state carrier
+(`_runtime_storage_write_census_8616`) and the typed loop pass raised `classified typed loop
+condition was not materialized` / `... loop-exit condition ... could not be lowered`. The census
+now also admits a mutable register local owning exactly the lane (`RegisterStorageCarrier8616`),
+the same all-path write-coverage proof runs, and the carrier's view is returned
+(`inertia/structuring/condition_lowering.py`; test `test_loop_guard_reads_proven_register_local`
+with missing/partial/call/foreign/late-write/split controls). Result: `for (dx = 0; (short)dx <
+arg_8; dx += 1)`; sum_words passes conditionally, three more functions advanced.
+
+**VOID FUNCTIONS TYPED NON-VOID (2026-11-27, fixed, 9925399f1):** `gcc: control reaches end of
+non-void function`. The binary caller-return-use census (`collect_caller_return_use_evidence_8616`)
+frames callers from the functions below the program entry — true for MSC images, false for BC++
+whose entry precedes the application code — so no evidence was recorded and the leftover result
+register became the return type. When no startup-bounded catalog exists, the declared entries'
+extents now bound the corpus (`_declared_function_ranges_8616` in `cli_function_discovery.py`;
+`tests/cli/test_declared_caller_return_use.py`: unused, used, no corpus, foreign entries).
+Result: `void sub_2212(unsigned char *arg_4, unsigned char arg_6, short arg_8)`.
+Suite state after both fixes: word_comparisons 6/7 conditional, array_pointer_writes 4/6
+(remaining: 0x224f gcc pointer assignment; main 0x22aa IR unknown_refuse), word_comparisons
+main 0x22f3 IR unknown_refuse, SIMPLE sum_to now `postprocess=failed`.
+
+**POINTER ACCESS THROUGH A COMPUTED OFFSET LOSES ITS INDEX (2026-11-27, open, correctness):**
+`offset_copy` (`dst[i] = src[i] + 1`): `mov bx,[bp+6]; add bx,dx; mov ax,[bx]; inc ax` lowers to
+`bx = low16(arg_6) + (cx << 1); ax = arg_6[0] + 1;` — the load reads element 0 instead of `i`,
+while the store `mov [bx],ax` is right (`SEG_U8(inertia_ds, bx_2) = ax; ... = ax >> 8`).
+`fill_bytes`: `mov bx,[bp+4]; add bx,dx; mov [bx],al` lowers to `arg_4[0] = arg_6` (store, index
+dropped). Both pass validation conditionally: the tail validation compares C surfaces before and
+after structuring/postprocess, and the final guard families (def_use, control_flow,
+call_argument_classes, call_interfaces) do not compare memory access addresses against the IR, so
+a wrong IR→C lowering of a pointer access is invisible to it. Evidence:
+`.cache/agent-tool-output/bc31-direct-point-{2212,2271}-rt*.log`. Owner not yet located
+(candidates: the typed-pointer access lowering that builds `CIndexedVariable`, the postprocess
+`_materialize_pointer_arg_indirect_loads_8616`).
+
+**Remaining bc31 gates by frequency (2026-11-27):** main's declared entry unproved
+(`IR evidence is unknown_refuse` / `scoped CFG is unproved`): array_pointer_writes 0x22aa,
+word_comparisons 0x22f3, multidim_alias 0x226d, struct_value_abi 0x2281 — the family root-caused
+for MSC above; `structuring=failed; postprocess=failed`: SIMPLE switch_fold (the Clinic
+simplification empties every case block and returns `Return ()`, so angr's structurer emits an
+empty body), CMP16 0x22b2/0x22c9 before the fixes (now conditional), struct_value_abi 0x2212;
+`postprocess=failed`: SIMPLE sum_to and main, multidim_alias 0x222e, struct_value_abi 0x225d,
+0x2432; gcc pointer assignment: array_pointer_writes 0x224f; `Cannot reopen unproved call
+contexts`: bitfield main (its other three functions are conditional).
