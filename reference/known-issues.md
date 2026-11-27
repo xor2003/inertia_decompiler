@@ -654,3 +654,44 @@ fail compiled). Build the previous revision into a cache only
 and preload it under the real dotted name (`/tmp/pytest_with_module.py <module> <artifact>
 <pytest args>`). real_mode_linear at 364188aed: 33 failed/255 passed — identical to the rebuilt
 module, i.e. the spill-prune fix changed no test outcome.
+
+**FIRST16 msc51-small WITH DECLARED INPUTS (2026-11-27):**
+- branches_loops (SIMPLE): **round trip passed, conditional proof** (see the plan checkpoint).
+- array_pointer_writes (POINT): declared input captured/authenticated with
+  `tools/compiler_toolchain/declared_entry_capture.py` + `declared_entry_extents.py`
+  (`.cache/decl-POINT/`); all 5 callees `conditional` (10–33 s); main 0x205d **timeout 127.6 s**
+  against the 120 s per-function budget, no tail-validation evidence (`.cache/sw-point-decl1`).
+- multidim_alias (MDALIAS): callees `conditional` (11 s, 42 s); main 0x1ab8 **timeout 127.9 s**
+  (`.cache/sw-md-decl9`). Given time (direct lane, 900 s) main fails earlier than that with
+  `Pipeline contract violation: classified direct stack move branch was not materialized` (198 s).
+- word_comparisons (CMP16): all 6 callees `conditional` (9–31 s); main 0x211d `validation_failed`
+  at 48 s with empty tail validation: `Alias consumption refused: IR evidence is unknown_refuse
+  (verdict=unknown_refuse, blocking_stage=IR, failure=stage_not_produced)` — the IR-stage readiness
+  is UNTRACKED for main in the worker lane (no registered IR/SSA body and no retained declared
+  intake at that moment). In the direct lane with 900 s the same function instead reaches
+  `structuring=changed` (563 s with instrumentation) (`.cache/sw-cmp-decl1`).
+- call_composition (FPTR): declared input captured and authenticated (two callees are first entered
+  through `call WORD PTR [bp+4]`; the capture tool now accepts the `FF /2` return form). The suite
+  refuses before running: `declared closure incomplete: unresolved_callsites=[0x1f90:0x1f9e,
+  0x1f90:0x1faa]` — `declared_discovery_from_index_8616` treats every indirect CALL as an
+  unresolved obligation and the declared-closure owner has no discharge for indirect calls. This is
+  the designed refusal, not a defect; closing it needs typed evidence for indirect targets
+  (address-taken constants belonging to declared heads, or declared site-to-callee relations).
+- struct_value_abi (STRVAL): declared input captured and authenticated
+  (`.cache/decl-STRVAL`); callee 0x1fb6 `conditional` (37 s), callee 0x1f60 `validation_failed`
+  at 3.3 s with empty tail validation, main 0x1fdf **timeout 127.9 s**
+  (`.cache/sw-strval-decl1`).
+- bitfield_neighbors (BITNBR): declared input captured and authenticated
+  (`.cache/decl-BITNBR`); callees 0x1f60 and 0x1f94 `conditional` (28 s, 45 s); callee 0x1fac
+  `validation_failed` at 36 s although both stages read `conditional`; main 0x1ff2
+  `validation_failed` at 67 s — final semantic guard: def_use=2 (uninitialized stack-local
+  `SS:BP-0xe`), call_argument_classes=5 (`call-argument-source:stack-dependency-mismatch`
+  at callsite 0x205b → 0x1fac), control_flow=2 (`.cache/sw-bitnbr-decl1`). This main fits the
+  time budget; its blockers are semantic.
+- csmith_seed2: not attempted yet (needs the runtime header/source build arguments from the suite).
+
+**Dominant remaining blocker for mains:** wall time. Every function above fits its budget except
+the mains of the larger programs, which need 128 s or more of serial work against a 120 s budget
+(attributed in the 2026-11-23 session as ~25 phases with no single dominator). The second blocker
+is per-case semantic gates reached once time allows (MDALIAS: direct stack move branch contract;
+CMP16: structuring delta / worker-lane IR readiness).
