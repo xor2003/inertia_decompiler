@@ -19,7 +19,9 @@ import sys
 from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
-CACHE: Path = ROOT / ".cache/cython-tree"
+# The content-keyed cache holds multi-megabyte generated C and objects per module;
+# a full home partition must be able to move it to another filesystem.
+CACHE: Path = Path(os.environ.get("INERTIA_CYTHON_MODULE_CACHE") or ROOT / ".cache/cython-tree")
 
 
 def module_source(module: str) -> Path:
@@ -58,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"Module outside the compiled tree: {name}")
         installed = install_module(name, force=args.force)
         print(f"INSTALLED {installed} {installed.stat().st_size}")
+    for cohort in CACHE.glob("*/"):
+        # Generated C and objects are rebuilt from the receipt-verified extension;
+        # keeping them would hold tens of megabytes per module for nothing.
+        shutil.rmtree(cohort / "cgen", ignore_errors=True)
+        shutil.rmtree(cohort / "temp", ignore_errors=True)
     return 0
 
 

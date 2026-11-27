@@ -1,0 +1,437 @@
+"""Layer: compiler tooling.
+Responsibility: turn live real-mode entry captures of one DOS MZ executable
+(loader entry, ``main`` entry, callee entries) into an authenticated
+``inertia.real16_declared_input.v1`` document for the declared decompile lane.
+A capture is taken with a generated GDB script against a debug DOSBox build;
+every number in the document is read from the captured state and authenticated
+by the declared-input owners before it is written. Nothing is synthesized:
+a missing phase, a changed image byte or a broken near-return chain refuses.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_DOSBOX = Path("/home/xor/dosbox-staging/build/debug-linux/dosbox")
+DEFAULT_GDB = Path("/usr/bin/gdb")
+_CAPTURE_SCHEMA = "inertia.real16_entry_capture.v1"
+_INPUT_SCHEMA = "inertia.real16_declared_input.v1"
+_GUEST_MEMORY_BYTES = 0x100000
+#: GDB stops at the top of the decode loop, before the instruction executes.
+_DECODE_LOOP_LOCATION = "core_normal.cpp:137"
+_LOADER_LOCATION = "dos_execute.cpp:549"
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _parse_offset(text: str) -> int:
+    """Parse one module offset written in decimal or ``0x`` hexadecimal."""
+    try:
+        value = int(text, 0)
+    except ValueError as error:
+        raise ValueError(f"module offset must be an integer: {text!r}") from error
+    if not 0 <= value <= 0xFFFF:
+        raise ValueError(f"module offset must be a 16-bit value: {text!r}")
+    return value
+
+
+@dataclass(frozen=True)
+class EntryExtent:
+    """One declared function entry: its capture phase and module byte extent."""
+
+    phase: str
+    offset: int
+    end: int
+
+    @classmethod
+    def parse(cls, text: str) -> EntryExtent:
+        """Parse ``phase:offset:end``; the extent must be non-empty and ordered."""
+        parts = text.split(":")
+        if len(parts) != 3 or not parts[0]:
+            raise ValueError(f"entry extent must be phase:offset:end, got {text!r}")
+        extent = cls(parts[0], _parse_offset(parts[1]), _parse_offset(parts[2]))
+        if extent.offset >= extent.end:
+            raise ValueError(f"entry extent must be non-empty: {text!r}")
+        return extent
+
+
+@dataclass(frozen=True)
+class CapturePlan:
+    """Everything the capture and the build need for one executable."""
+
+    exe: Path
+    capture_dir: Path
+    target_stem: str
+    main: EntryExtent
+    callees: tuple[EntryExtent, ...]
+    dosbox: Path = DEFAULT_DOSBOX
+    gdb: Path = DEFAULT_GDB
+
+    @property
+    def config_path(self) -> Path:
+        """Return the DOSBox configuration used for the capture run."""
+        return self.capture_dir / "capture.conf"
+
+    @property
+    def script_path(self) -> Path:
+        """Return the generated GDB script."""
+        return self.capture_dir / "capture.gdb"
+
+    @property
+    def identities_path(self) -> Path:
+        """Return the recorded identities of every capture input."""
+        return self.capture_dir / "identities.json"
+
+    @property
+    def output_path(self) -> Path:
+        """Return the declared-input document written by :func:`build_declared_input`."""
+        return self.capture_dir / f"declared-{self.target_stem.lower()}.json"
+
+
+def capture_identities(plan: CapturePlan) -> dict[str, str]:
+    """Hash every explicit capture input and name the guest target."""
+    if not plan.config_path.is_file():
+        raise ValueError(f"capture configuration is missing: {plan.config_path}")
+    identities = {
+        name: _sha256(path.read_bytes())
+        for name, path in (
+            ("source", plan.exe),
+            ("native_exe", plan.dosbox),
+            ("gdb", plan.gdb),
+            ("config", plan.config_path),
+        )
+    }
+    identities["target_stem"] = plan.target_stem
+    return identities
+
+
+def write_capture_config(plan: CapturePlan, mount_dir: Path) -> Path:
+    """Write a headless fixed-cycle DOSBox configuration that runs the target once."""
+    plan.capture_dir.mkdir(parents=True, exist_ok=True)
+    plan.config_path.write_text(
+        "[sdl]\nfullscreen=false\n[dosbox]\nmemsize=16\n[cpu]\ncore=normal\n"
+        "cputype=386\ncycles=fixed 10000\n[mixer]\nnosound=true\n[autoexec]\n"
+        f"mount c {mount_dir}\nc:\n{plan.target_stem}.EXE\nexit\n"
+    )
+    return plan.config_path
+
+
+def capture_script(plan: CapturePlan, identities: dict[str, str]) -> str:
+    """Return the GDB script taking one snapshot per phase in a single guest run.
+
+    Phases: ``initial`` at the loader entry, ``main`` at ``main``'s first
+    instruction through a restored ``int 3`` probe, then the first entry of
+    each callee through an address condition. A snapshot is taken before the
+    entry instruction executes; the probe byte is restored first.
+    """
+    settings = json.dumps(
+        {
+            "target": plan.target_stem,
+            "output": str(plan.capture_dir.resolve()),
+            "identities": identities,
+            "main_offset": plan.main.offset,
+            "callee_offsets": [callee.offset for callee in plan.callees],
+        }
+    )
+    return f'''set pagination off
+set confirm off
+python
+import gdb, hashlib, json, pathlib
+original_holder = [b""]
+settings = json.loads({settings!r})
+remaining = [len(settings["callee_offsets"])]
+def note(name, text):
+    with open(settings["output"] + "/" + name, "a") as fh:
+        fh.write(text + "\\n")
+def number(expression):
+    return int(gdb.parse_and_eval(expression))
+class Entry(gdb.Breakpoint):
+    def __init__(self, coordinates, phase):
+        super().__init__("{_DECODE_LOOP_LOCATION}", internal=False)
+        self.phase = phase
+        self.coordinates = coordinates
+        self.condition = None
+        if phase.startswith("callee_"):
+            expected = (coordinates["cs"] << 4) + coordinates["ip"]
+            self.condition = "core.cseip == %d && Segs.val[1] == %d" % (expected, coordinates["cs"])
+    def snapshot(self):
+        output = pathlib.Path(settings["output"]) / self.phase
+        output.mkdir(exist_ok=True)
+        lazy_before = number("lflags.type")
+        memory = bytes(gdb.selected_inferior().read_memory(number("MemBase"), 0x100000))
+        registers = {{name: number("cpu_regs.regs[%d].dword[0]" % index)
+                     for index, name in enumerate(("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"))}}
+        registers["eflags"] = number("cpu_regs.flags")
+        segments = {{name: number("Segs.val[%d]" % index)
+                    for index, name in enumerate(("es", "cs", "ss", "ds", "fs", "gs"))}}
+        record = {{"schema": "{_CAPTURE_SCHEMA}", "identities": settings["identities"],
+                  "memory_sha256": hashlib.sha256(memory).hexdigest(), "registers": registers,
+                  "segments": segments, "eip": number("cpu_regs.ip.dword[0]"),
+                  "lazy_flags_type": number("lflags.type"), "loader": self.coordinates}}
+        (output / "memory.bin").write_bytes(memory)
+        (output / "capture.json").write_text(json.dumps(record, indent=2) + "\\n")
+        (output / "capture-abi.json").write_text(json.dumps({{"lazy_flags_before": lazy_before, "flags_materialized": False, "phase": self.phase}}, indent=2))
+        return output
+    def stop(self):
+        try:
+            coordinates = self.coordinates
+            expected = (coordinates["cs"] << 4) + coordinates["ip"]
+            cseip = number("core.cseip")
+            seg1 = number("Segs.val[1]")
+            if self.phase == "initial":
+                if cseip != expected or seg1 != coordinates["cs"] or number("cpu_regs.ip.dword[0]") != coordinates["ip"]:
+                    return False
+                self.enabled = False
+                out = self.snapshot()
+                nxt = dict(coordinates)
+                nxt["ip"] = settings["main_offset"]
+                address = number("MemBase") + (nxt["cs"] << 4) + nxt["ip"]
+                original = bytes(gdb.selected_inferior().read_memory(address, 1))
+                gdb.selected_inferior().write_memory(address, b"\\xcc")
+                (out / "breakpoint-instrumentation.json").write_text(json.dumps({{"module_offset": settings["main_offset"], "original_byte": original.hex(), "patched_byte": "cc", "restored_before_main_snapshot": True}}, indent=2))
+                note("chain-trace.txt", "initial ok; main Entry ip=%x" % nxt["ip"])
+                original_holder[0] = original
+                Entry(nxt, "main")
+                return False
+            if self.phase == "main":
+                if seg1 != coordinates["cs"] or cseip not in (expected, expected + 1):
+                    return False
+                inferior = gdb.selected_inferior()
+                actual = bytes(inferior.read_memory(number("MemBase") + expected, 1))
+                if actual != b"\\xcc":
+                    return False
+                inferior.write_memory(number("MemBase") + expected, original_holder[0])
+                self.snapshot()
+                self.enabled = False
+                note("chain-trace.txt", "main captured eip=%x" % number("cpu_regs.ip.dword[0]"))
+                for offset in settings["callee_offsets"]:
+                    Entry(dict(coordinates, ip=offset), "callee_%x" % offset)
+                return False
+            if cseip != expected or seg1 != coordinates["cs"]:
+                return False
+            self.snapshot()
+            self.enabled = False
+            note("chain-trace.txt", "%s captured eip=%x" % (self.phase, number("cpu_regs.ip.dword[0]")))
+            remaining[0] -= 1
+            if remaining[0] <= 0:
+                gdb.execute("quit")
+            return False
+        except Exception as exc:
+            note("chain-trace.txt", "EXC %r" % (exc,))
+            return False
+class Loader(gdb.Breakpoint):
+    def stop(self):
+        coordinates = {{name: number(expression) for name, expression in
+                       (("load_segment", "loadseg"), ("cs", "(csip >> 16)"), ("ip", "(csip & 65535)"),
+                        ("ss", "(sssp >> 16)"), ("sp", "(sssp & 65535)"))}}
+        self.enabled = False
+        note("chain-trace.txt", "loader %r" % (coordinates,))
+        Entry(coordinates, "initial")
+        return False
+loader_stop = Loader("{_LOADER_LOCATION}", internal=False)
+loader_stop.enabled = False
+class ExecuteStart(gdb.Breakpoint):
+    def stop(self):
+        name = gdb.parse_and_eval("name").string()
+        if name.replace("/", chr(92)).split(chr(92))[-1].upper() == settings["target"] + ".EXE":
+            loader_stop.enabled = True
+            self.enabled = False
+        return False
+ExecuteStart("DOS_Execute", internal=False)
+end
+run
+'''
+
+
+def write_capture_script(plan: CapturePlan) -> Path:
+    """Write the capture identities and the GDB script; return the script path."""
+    identities = capture_identities(plan)
+    plan.capture_dir.mkdir(parents=True, exist_ok=True)
+    plan.identities_path.write_text(json.dumps(identities, indent=2) + "\n")
+    plan.script_path.write_text(capture_script(plan, identities))
+    return plan.script_path
+
+
+def _load_capture(capture_dir: Path, phase: str, identities: dict[str, str]) -> tuple[dict[str, object], bytes]:
+    """Return one phase's record and guest memory after authenticating both."""
+    record = json.loads((capture_dir / phase / "capture.json").read_text())
+    memory = (capture_dir / phase / "memory.bin").read_bytes()
+    if record["identities"] != identities:
+        raise ValueError(f"capture {phase} was taken under different input identities")
+    if len(memory) != _GUEST_MEMORY_BYTES or _sha256(memory) != record["memory_sha256"]:
+        raise ValueError(f"capture {phase} memory does not match its record")
+    return record, memory
+
+
+def _entry_registers(record: dict[str, object]) -> dict[str, int]:
+    """Project the captured general and segment registers as 16-bit constraints."""
+    registers = {name: record["registers"]["e" + name] & 0xFFFF for name in ("ax", "bx", "cx", "dx", "sp", "bp", "si", "di")}
+    registers.update({name: record["segments"][name] for name in ("ss", "ds", "es", "fs", "gs")})
+    return registers
+
+
+def build_declared_input(plan: CapturePlan) -> Path:
+    """Authenticate the captured phases and write the declared-input document.
+
+    The loader entry becomes the initialized-program environment; ``main``
+    and every callee become conditional function entries bound to the exact
+    executable bytes, their captured registers, the near-return word on the
+    stack and (for callees) the argument window. Each entry's return address
+    must sit right behind a near ``CALL`` whose displacement targets the
+    entry. The finished document is re-read through the declared-input owner.
+    """
+    from inertia.frontend.x86_16.declared_function_entry import (
+        DeclaredEntryMemory8616,
+        DeclaredEntryReturn8616,
+        DeclaredEntryReturnKind8616,
+        DeclaredFunctionEntrySpec8616,
+    )
+    from tools.compiler_toolchain.capture_real16_entry import convert_capture
+    from tools.dosunit.catalog.real16_declared_input import (
+        declared_environment_digest_8616,
+        mz_invocation_source_8616,
+        read_declared_real16_input_8616,
+    )
+    from tools.dosunit.reporting.real16_program_manifest import parse_program_manifest
+    from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
+
+    source = plan.exe.read_bytes()
+    identities = json.loads(plan.identities_path.read_text())
+    if identities["source"] != _sha256(source):
+        raise ValueError("the executable changed since the capture was planned")
+    initial, initial_memory = _load_capture(plan.capture_dir, "initial", identities)
+    program = convert_capture(source, initial, initial_memory, identities)
+    vector = initial_memory[0x21 * 4:0x21 * 4 + 4]
+    program["environment"]["dos_vectors"] = {
+        "dos_entry": {
+            "segment": int.from_bytes(vector[2:], "little"),
+            "offset": int.from_bytes(vector[:2], "little"),
+        }
+    }
+    main_record, main_memory = _load_capture(plan.capture_dir, "main", identities)
+    if main_record["loader"]["load_segment"] != initial["loader"]["load_segment"]:
+        raise ValueError("main was captured under a different load segment")
+    if main_record["segments"]["cs"] != initial["segments"]["cs"]:
+        raise ValueError("main was captured under a different code segment")
+    boot = program_from_mz_bytes(source, parse_program_manifest(program).environment)
+    module = mz_invocation_source_8616(source, boot.image.load_segment).module
+    base = boot.image.load_segment << 4
+    environment_digest = declared_environment_digest_8616(boot.environment)
+    instrumentation = json.loads((plan.capture_dir / "initial/breakpoint-instrumentation.json").read_text())
+    if instrumentation["original_byte"] != module[plan.main.offset:plan.main.offset + 1].hex():
+        raise ValueError("the main probe byte does not match the executable image")
+    if main_memory[base + plan.main.offset:base + plan.main.offset + 1] != module[plan.main.offset:plan.main.offset + 1]:
+        raise ValueError("the main probe byte was not restored before the snapshot")
+
+    def spec(record: dict[str, object], memory: bytes, extent: EntryExtent, *, arguments: bool) -> DeclaredFunctionEntrySpec8616:
+        """Authenticate one entry state and bind it to its exact image bytes."""
+        if record["segments"]["cs"] != main_record["segments"]["cs"] or record["eip"] != extent.offset:
+            raise ValueError(f"capture {extent.phase} did not stop at its entry")
+        start, end = base + extent.offset, base + extent.end
+        if memory[start:end] != module[extent.offset:extent.end]:
+            raise ValueError(f"capture {extent.phase} image bytes differ from the executable")
+        registers = _entry_registers(record)
+        stack = (registers["ss"] << 4) + registers["sp"]
+        return_word = memory[stack:stack + 2]
+        return_ip = int.from_bytes(return_word, "little")
+        if module[return_ip - 3] != 0xE8:
+            raise ValueError(f"capture {extent.phase} return address does not follow a near CALL")
+        displacement = int.from_bytes(module[return_ip - 2:return_ip], "little", signed=True)
+        if (return_ip + displacement) & 0xFFFF != extent.offset:
+            raise ValueError(f"capture {extent.phase} return CALL does not target the entry")
+        declared_memory = [DeclaredEntryMemory8616(stack, return_word)]
+        if arguments:
+            declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
+        return DeclaredFunctionEntrySpec8616(
+            version=1,
+            source_sha256=_sha256(source),
+            relocated_sha256=_sha256(module),
+            load_segment=boot.image.load_segment,
+            entry_segment=record["segments"]["cs"],
+            entry_offset=extent.offset,
+            range_start=start,
+            range_end=end,
+            native_sha256=_sha256(memory[start:end]),
+            environment_sha256=environment_digest,
+            use_environment_memory=False,
+            registers=tuple(sorted(registers.items())),
+            memory=tuple(declared_memory),
+            return_boundary=DeclaredEntryReturn8616(
+                DeclaredEntryReturnKind8616.NEAR, record["segments"]["cs"], return_ip),
+        )
+
+    if main_record["eip"] != plan.main.offset:
+        raise ValueError("the main capture did not stop at main's entry")
+    main_spec = spec(main_record, main_memory, plan.main, arguments=False)
+    callee_specs = []
+    for callee in plan.callees:
+        record, memory = _load_capture(plan.capture_dir, callee.phase, identities)
+        callee_specs.append(spec(record, memory, callee, arguments=True))
+    document = {
+        "schema": _INPUT_SCHEMA,
+        "source_sha256": _sha256(source),
+        "program": program,
+        "services": [],
+        "function_entries": [main_spec.to_dict()] + [callee.to_dict() for callee in callee_specs],
+    }
+    plan.output_path.write_text(json.dumps(document, indent=2) + "\n")
+    read_declared_real16_input_8616(plan.output_path, source)
+    return plan.output_path
+
+
+def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
+    callees = tuple(EntryExtent.parse(text) for text in args.callee)
+    return CapturePlan(
+        exe=args.exe.resolve(strict=True),
+        capture_dir=args.capture_dir,
+        target_stem=args.target_stem,
+        main=EntryExtent.parse(args.main),
+        callees=callees,
+        dosbox=args.dosbox,
+        gdb=args.gdb,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the capture script, or build the declared input from a finished capture."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    script = commands.add_parser("script", help="write capture.conf, identities.json and capture.gdb")
+    build = commands.add_parser("build", help="authenticate captures and write the declared input")
+    for command in (script, build):
+        command.add_argument("--exe", type=Path, required=True, help="the DOS MZ executable to capture")
+        command.add_argument("--capture-dir", type=Path, required=True)
+        command.add_argument("--target-stem", required=True, help="DOS executable stem, e.g. SIMPLE")
+        command.add_argument("--main", required=True, help="phase-less extent phase:offset:end of main, e.g. main:0xfa:0x193")
+        command.add_argument("--callee", action="append", default=[], help="callee extent phase:offset:end; repeatable")
+        command.add_argument("--dosbox", type=Path, default=DEFAULT_DOSBOX)
+        command.add_argument("--gdb", type=Path, default=DEFAULT_GDB)
+    script.add_argument("--mount-dir", type=Path, required=True, help="guest directory mounted as C:")
+    args = parser.parse_args(argv)
+    plan = _plan_from_args(args)
+    if plan.main.phase != "main":
+        parser.error("the main extent phase must be 'main': the capture writes that directory")
+    phases = [plan.main.phase] + [callee.phase for callee in plan.callees]
+    if len(set(phases)) != len(phases):
+        parser.error("capture phases must be unique")
+    for callee in plan.callees:
+        if not callee.phase.startswith("callee_"):
+            parser.error(f"callee phase must start with 'callee_': {callee.phase}")
+        if callee.phase != f"callee_{callee.offset:x}":
+            parser.error(f"callee phase must be callee_<offset in hex>: {callee.phase}")
+    if args.command == "script":
+        write_capture_config(plan, args.mount_dir)
+        print(write_capture_script(plan))
+        return 0
+    print(build_declared_input(plan))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
