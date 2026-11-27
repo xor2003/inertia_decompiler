@@ -626,3 +626,31 @@ value-based (temporary number, register, stack slot, runtime-state lane), never 
 -O2 (9.4 MB extension). `inertia/lowering/call_stack_input_contracts.py` is pathological for
 Cython (no C output after 15 min at HEAD) — do not rebuild it; add new shared contracts in a small
 new module instead (as `runtime_sp_ownership.py`).
+
+**STRUCTURING DELTA FROM CALL-CONTEXT REPRESENTATION (2026-11-27):** for a declared
+(conditional) function both tail-validation stages must be `conditional` under one entry
+premise; branches_loops main ended `structuring=changed` on exactly this delta:
+conditions `+CmpEQ(call:addr:0x1f60(const:65532),const:65535)`
+`-CmpEQ(<wrapper-or-call>(virtual:tmp_44),const:65535)` and `+if-body-calls:…:addr:0x1f60`.
+Two causes, both representation, not semantics:
+1. `collect_x86_16_tail_validation_summary` observes `architectural_inputs.root`, the logical
+   view (wrappers → original calls) only when contexts verify. On the structuring baseline the
+   entry-SP capture does not exist yet, so the raw tree was fingerprinted (`CMultiStatementExpression`
+   operands, calls hidden from the `if-body-calls` collector). Fixed: `_validate_call_inputs_8616`
+   projects every owned wrapper whose layout parses to its original call whether or not it
+   verifies (`_syntactic_call_projection_8616`, naming only; issues unchanged).
+2. The baseline wrapper's "original argument" is the unresolved pushed-value carrier
+   (`tmp_49 = tmp_38`); structuring recovers the stored constant (`tmp_70 = 7`). Fixed:
+   `_suppress_unresolved_call_argument_precision_structuring_delta_8616` accepts a conditions /
+   `if` / `if-body-calls` delta in which every removed fingerprint pairs with an added one that
+   differs only by `virtual:tmp_N` call arguments resolving to concrete values, every other
+   observable field and the helper-call multiset being unchanged (the same precision policy the
+   `returns` family already has).
+
+**COMPILED BASELINES:** the tree extension of a module is overwritten by a rebuild, so a test
+baseline taken afterwards must not be run interpreted (monkeypatch tests pass interpreted and
+fail compiled). Build the previous revision into a cache only
+(`/tmp/build_head_module.py <module> <revision>` via `build_cython_vex.build`, never installed)
+and preload it under the real dotted name (`/tmp/pytest_with_module.py <module> <artifact>
+<pytest args>`). real_mode_linear at 364188aed: 33 failed/255 passed — identical to the rebuilt
+module, i.e. the spill-prune fix changed no test outcome.

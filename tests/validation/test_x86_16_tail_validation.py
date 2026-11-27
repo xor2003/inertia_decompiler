@@ -8538,6 +8538,127 @@ def test_tail_validation_suppresses_added_only_if_body_call_membership_structuri
     assert "if_body_call_membership_structuring" in diff["precision_improvements"]
 
 
+def _call_argument_precision_summaries(before_conditions, after_conditions, before_effects, after_effects, helpers):
+    """Build before/after summaries around call-argument conditions and helper calls."""
+    empty = {"register_writes": (), "stack_writes": (), "global_writes": (), "segmented_writes": (), "returns": ()}
+    before = X86_16TailValidationSummary(helper_calls=helpers, conditions=before_conditions,
+                                         control_flow_effects=before_effects, **empty)
+    after = X86_16TailValidationSummary(helper_calls=helpers, conditions=after_conditions,
+                                        control_flow_effects=after_effects, **empty)
+    return before, after
+
+
+_CALL_ARGUMENT_HELPERS = ("addr:0x2059", "addr:0x2066", "addr:0x2073", "addr:0x2080", "addr:0x2092")
+_CALL_ARGUMENT_BEFORE = (
+    "CmpEQ(call:addr:0x1f60(virtual:tmp_44),const:65535)",
+    "CmpNE(call:addr:0x1f60(virtual:tmp_46),const:0)",
+)
+_CALL_ARGUMENT_AFTER = (
+    "CmpEQ(call:addr:0x1f60(const:65532),const:65535)",
+    "CmpNE(call:addr:0x1f60(const:0),const:0)",
+)
+
+
+def test_tail_validation_compare_suppresses_unresolved_call_argument_precision_structuring_bundle():
+    """A pushed call argument resolving from its carrier to its value is comparison precision.
+
+    The pre-structuring surface names the argument by an unresolved temporary
+    carrier; structuring recovers the stored value (branches_loops main:
+    ``if (classify(0xfffc) == 0xffff)``). Paired conditions, their ``if``
+    effects and a membership added for a paired condition are accepted; the
+    helper-call multiset and all other fields are unchanged.
+    """
+    before, after = _call_argument_precision_summaries(
+        _CALL_ARGUMENT_BEFORE,
+        _CALL_ARGUMENT_AFTER,
+        tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE),
+        tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER)
+        + (f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x1f60",),
+        _CALL_ARGUMENT_HELPERS,
+    )
+
+    diff = compare_x86_16_tail_validation_summaries(before, after)
+
+    assert diff["changed"] is False
+    assert diff["status"] == "stable"
+    assert diff["delta"]["conditions"] == {"added": (), "removed": ()}
+    precision = diff["precision_improvements"]["unresolved_call_argument_precision_structuring"]
+    assert precision["conditions"]["removed"] == _CALL_ARGUMENT_BEFORE
+    assert precision["conditions"]["added"] == _CALL_ARGUMENT_AFTER
+
+
+@pytest.mark.parametrize(
+    "after_conditions",
+    [
+        # the compared constant changed: not the same condition
+        ("CmpEQ(call:addr:0x1f60(const:65532),const:0)", "CmpNE(call:addr:0x1f60(const:0),const:0)"),
+        # the other call changed its callee
+        ("CmpEQ(call:addr:0x1f60(const:65532),const:65535)", "CmpNE(call:addr:0x1fa4(const:0),const:0)"),
+        # the added side still carries an unresolved argument
+        ("CmpEQ(call:addr:0x1f60(virtual:tmp_70),const:65535)", "CmpNE(call:addr:0x1f60(const:0),const:0)"),
+    ],
+)
+def test_tail_validation_keeps_unpaired_call_argument_condition_delta(after_conditions):
+    """Only a same-condition carrier-to-value argument change is precision."""
+    before, after = _call_argument_precision_summaries(
+        _CALL_ARGUMENT_BEFORE, after_conditions,
+        tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE),
+        tuple(f"if:{condition}" for condition in after_conditions),
+        _CALL_ARGUMENT_HELPERS,
+    )
+
+    diff = compare_x86_16_tail_validation_summaries(before, after)
+
+    assert diff["changed"] is True
+    assert "unresolved_call_argument_precision_structuring" not in diff["precision_improvements"]
+
+
+def test_tail_validation_keeps_call_argument_delta_with_other_observable_change():
+    """A helper call added next to the argument precision is a real change."""
+    empty = {"register_writes": (), "stack_writes": (), "global_writes": (), "segmented_writes": (), "returns": ()}
+    effects = tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER)
+    before = X86_16TailValidationSummary(helper_calls=_CALL_ARGUMENT_HELPERS,
+                                         conditions=_CALL_ARGUMENT_BEFORE,
+                                         control_flow_effects=tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE), **empty)
+    after = X86_16TailValidationSummary(helper_calls=_CALL_ARGUMENT_HELPERS + ("addr:0x232c",),
+                                        conditions=_CALL_ARGUMENT_AFTER,
+                                        control_flow_effects=effects + (f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x232c",), **empty)
+
+    diff = compare_x86_16_tail_validation_summaries(before, after)
+
+    assert diff["changed"] is True
+
+
+def test_tail_validation_call_argument_resolution_targets_only_call_arguments():
+    """Resolution is limited to ``virtual:tmp_N`` call arguments; other carriers stay."""
+    from inertia.validation.tail_validation import _unresolved_arguments_resolved_8616
+
+    assert _unresolved_arguments_resolved_8616(
+        "CmpEQ(call:addr:0x1f60(virtual:tmp_44),const:65535)",
+        "CmpEQ(call:addr:0x1f60(const:65532),const:65535)",
+    )
+    # A carrier outside any call argument must be identical on both sides.
+    assert _unresolved_arguments_resolved_8616(
+        "CmpEQ(Add(call:addr:0x1f60(virtual:tmp_44),virtual:tmp_2),const:65535)",
+        "CmpEQ(Add(call:addr:0x1f60(const:7),virtual:tmp_2),const:65535)",
+    )
+    assert not _unresolved_arguments_resolved_8616(
+        "CmpEQ(Add(call:addr:0x1f60(virtual:tmp_44),virtual:tmp_2),const:65535)",
+        "CmpEQ(Add(call:addr:0x1f60(const:7),const:9),const:65535)",
+    )
+    # An argument that is itself a call is compared the same way.
+    assert _unresolved_arguments_resolved_8616(
+        "CmpEQ(call:addr:0x1f60(call:addr:0x1fa4(virtual:tmp_46)),const:1)",
+        "CmpEQ(call:addr:0x1f60(call:addr:0x1fa4(const:2)),const:1)",
+    )
+    # Nothing resolved is not a precision pair: identical, or carrier to carrier.
+    assert not _unresolved_arguments_resolved_8616("CmpEQ(const:1,const:1)", "CmpEQ(const:1,const:1)")
+    assert not _unresolved_arguments_resolved_8616(
+        "CmpEQ(call:addr:0x1f60(virtual:tmp_44),const:65535)",
+        "CmpEQ(call:addr:0x1f60(virtual:tmp_70),const:65535)",
+    )
+
+
 def test_tail_validation_suppresses_removed_only_if_else_body_membership_structuring_bundle():
     before = X86_16TailValidationSummary(
         helper_calls=("addr:0x10e70", "addr:0x10f38"),

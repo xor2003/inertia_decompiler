@@ -177,6 +177,36 @@ def test_context_cannot_borrow_a_different_scope_or_declaration(scope):
     assert report.issues and report.materialized_count == 0
 
 
+def test_unverified_contexts_still_project_their_original_calls():
+    """Summary families name an owned context by its original call whether or not it verifies.
+
+    A compared boundary can verify its contexts on one side only (the entry-SP
+    capture is not published yet on the baseline). The wrapper and its
+    original call are one value in two representations, so the observed tree
+    must not depend on which side could verify; the issues still are.
+    """
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+
+    codegen, _ = _fixture()
+    lower_call_stack_inputs_8616(codegen)
+    root = codegen.cfunc.statements
+    assert call_stack_context_layout_8616(_wrapper(codegen)) is not None
+    manager = codegen.cfunc.variable_manager
+    codegen.cfunc.variable_manager = SimpleNamespace(set_variable_type=manager.set_variable_type,
+        get_variable_type=lambda _variable: SimTypeInt(False).with_arch(codegen.project.arch))
+
+    report = validate_call_stack_inputs_8616(codegen, root)
+
+    assert report.issues and report.materialized_count == 0
+    assert report.root is not root
+    projected = list(_iter_c_nodes_deep_8616(report.root))
+    assert [node for node in projected if isinstance(node, c.CMultiStatementExpression)] == []
+    calls = [node for node in projected if isinstance(node, c.CFunctionCall)]
+    assert len(calls) == 1 and calls[0].args == []
+    # The projection is a view: the live tree keeps its wrapper.
+    assert isinstance(_wrapper(codegen), c.CMultiStatementExpression)
+
+
 def test_binding_metadata_is_part_of_actual_output_snapshot():
     """Source context changes remain visible even when the rendered C is unchanged."""
     from inertia.pipeline.structured_ast_output import observe_structured_ast_output_8616

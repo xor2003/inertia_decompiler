@@ -293,6 +293,34 @@ class _VerifiedContext8616:
     logical_call: c.CFunctionCall
 
 
+@dataclasses.dataclass(frozen=True, )
+class _SyntacticCallProjection8616:
+    """Original-call projection of one owned context whose verification refused.
+
+    Naming only: the wrapper's layout parses, so the summary families see the
+    same call the verified view shows, whichever side of a compared boundary
+    could verify its contexts. It grants no authority; the wrapper's
+    verification issues are reported unchanged.
+    """
+
+    wrapper: c.CMultiStatementExpression
+    logical_call: c.CFunctionCall
+
+
+def _syntactic_call_projection_8616(wrapper: c.CMultiStatementExpression) -> object:
+    """Project one unverified owned wrapper to its original call when its layout parses.
+
+    ``call_stack_context_layout_8616`` without a value use is syntax
+    inspection only; the returned projection is never a verified context.
+    """
+    layout = call_stack_context_layout_8616(wrapper)
+    if layout is None:
+        return None
+    logical = copy(layout.call)
+    logical.args = list(layout.original_arguments)
+    return _SyntacticCallProjection8616(wrapper, logical)
+
+
 def _logical_view(root: object, contexts: object) -> object:
     """Copy only the declared C graph, retaining immutable external metadata."""
     replacements = {id(item.wrapper): item.logical_call for item in iter(contexts)}
@@ -359,8 +387,10 @@ def _validate_call_inputs_8616(
         scoped_caller_scope=scoped_caller_scope)
         if wrappers else None)
     contexts: list[_VerifiedContext8616] = []
+    projections: list[object] = []
     issues: list[CallStackInputIssue8616] = []
     value_uses = call_stack_value_uses_8616(root)
+    projection: object
     for wrapper in wrappers:
         verified = _verify_context(codegen, wrapper, source, capture,
                                    value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN),
@@ -368,8 +398,12 @@ def _validate_call_inputs_8616(
                                    scoped_caller_scope=scoped_caller_scope)
         if verified is None:
             issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None))
+            projection = _syntactic_call_projection_8616(wrapper)
         else:
             contexts.append(verified)
+            projection = verified
+        if projection is not None:
+            projections.append(projection)
     for call in calls:
         count = sum(
             item.marker.position is not None
@@ -379,7 +413,10 @@ def _validate_call_inputs_8616(
             issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.MISSING, call.addr))
     if contexts and _unowned_sp_use(codegen, function.addr, root, capture, contexts):
         issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None))
-    logical = _logical_view(root, contexts) if contexts else root
+    # The observed tree names every parseable owned context by its original
+    # call, verified or not, so no summary family depends on which side of a
+    # compared boundary could verify; the issues above stay the verdict.
+    logical = _logical_view(root, projections) if projections else root
     return _CallStackInputObservation8616(logical, len(calls), len(contexts), tuple(issues))
 
 
