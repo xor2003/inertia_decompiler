@@ -10733,6 +10733,104 @@ def test_apply_runtime_segment_lowering_joins_register_carrier_by_instruction_fa
     assert isinstance(codegen.cfunc.functy.args[0], SimTypePointer)
 
 
+def _pointer_carrier_world(adjust: bool):
+    """``mov bx,[bp+6]`` (optionally ``add bx,dx``) then one word access through ``bx``."""
+    project, codegen = _project()
+    scalar_type = SimTypeShort(False).with_arch(project.arch)
+    argv = CVariable(
+        SimStackVariable(6, 2, base="bp", name="argv", region=0x4010),
+        variable_type=scalar_type,
+        codegen=codegen,
+    )
+    index = CVariable(
+        SimStackVariable(-2, 2, base="bp", name="index", region=0x4010),
+        variable_type=scalar_type,
+        codegen=codegen,
+    )
+    bx = _reg(project, "bx", codegen)
+    ax = _reg(project, "ax", codegen)
+    codegen.cfunc.arg_list = [argv]
+    codegen.cfunc.functy = SimTypeFunction(
+        [scalar_type], SimTypeShort(False), arg_names=["argv"]
+    ).with_arch(project.arch)
+    load_argv = SimpleNamespace(
+        address=0x4014, id=X86_INS_MOV,
+        operands=(_reg_operand(X86_REG_BX), _bp_mem_operand(6)),
+    )
+    adjust_bx = SimpleNamespace(
+        address=0x4017, id=X86_INS_ADD,
+        operands=(_reg_operand(X86_REG_BX), _reg_operand(X86_REG_DX)),
+    )
+    dereference = SimpleNamespace(
+        address=0x4019, id=X86_INS_MOV,
+        operands=(_reg_operand(X86_REG_AX), _reg_indirect_mem_operand(X86_REG_BX)),
+    )
+    insns = [SimpleNamespace(insn=load_argv)]
+    encodings = {0x4014: bytes.fromhex("8b5e06")}
+    carrier_rhs: object = argv
+    access_addr = 0x4017
+    if adjust:
+        insns.append(SimpleNamespace(insn=adjust_bx))
+        encodings[0x4017] = bytes.fromhex("03da")
+        carrier_rhs = CBinaryOp("Add", argv, index, codegen=codegen)
+        access_addr = 0x4019
+    dereference.address = access_addr
+    insns.append(SimpleNamespace(insn=dereference))
+    encodings[access_addr] = bytes.fromhex("8b07")
+    helper = CFunctionCall(
+        "SEG_U16",
+        None,
+        [_reg(project, "ds", codegen), bx],
+        codegen=codegen,
+        tags={
+            "inertia_x86_16_runtime_segment_helper": "SEG_U16",
+            "inertia_source_instruction_addrs": (access_addr,),
+        },
+    )
+    codegen.cfunc.statements.statements.extend(
+        [CAssignment(bx, carrier_rhs, codegen=codegen), CAssignment(ax, helper, codegen=codegen)]
+    )
+    function = SimpleNamespace(
+        blocks=(SimpleNamespace(addr=0x4014, capstone=SimpleNamespace(insns=tuple(insns))),)
+    )
+    _bind_function_fixture(project, function, codegen.cfunc.addr, encodings)
+    return codegen, argv, index
+
+
+def test_apply_runtime_segment_lowering_reads_element_zero_through_an_exact_carrier():
+    """An unchanged carrier holds the argument itself: the load reads element 0."""
+    codegen, argv, _index = _pointer_carrier_world(adjust=False)
+
+    apply_runtime_segment_lowering_8616(codegen)
+
+    load = codegen.cfunc.statements.statements[-1]
+    assert isinstance(load.rhs, CIndexedVariable)
+    assert load.rhs.variable is argv
+    assert isinstance(load.rhs.index, CConstant) and load.rhs.index.value == 0
+
+
+def test_apply_runtime_segment_lowering_keeps_the_index_of_an_adjusted_carrier():
+    """A carrier adjusted past its pointer proves pointer use, not the argument's value.
+
+    BC++ indexes arrays by adding to the pointer register (``add bx,dx``) before
+    the access. Replacing such a carrier with ``argv[0]`` would read element 0
+    on every iteration.
+    """
+    codegen, argv, index = _pointer_carrier_world(adjust=True)
+
+    apply_runtime_segment_lowering_8616(codegen)
+
+    load = codegen.cfunc.statements.statements[-1]
+    lowered = load.rhs
+    reads_element_zero = isinstance(lowered, CIndexedVariable) and isinstance(lowered.index, CConstant) and lowered.index.value == 0
+    assert not reads_element_zero, lowered
+    # Either the explicit helper survives through the carrier, or the index is kept.
+    if isinstance(lowered, CIndexedVariable):
+        assert lowered.variable is argv and lowered.index is index
+    else:
+        assert isinstance(lowered, CFunctionCall) and lowered.callee_target == "SEG_U16"
+
+
 def test_apply_runtime_segment_lowering_consumes_typed_pointer_register_store_carrier():
     project, codegen = _project()
     scalar_type = SimTypeShort(False).with_arch(project.arch)

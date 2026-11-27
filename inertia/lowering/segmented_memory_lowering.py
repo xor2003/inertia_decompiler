@@ -1468,6 +1468,28 @@ def _near_pointer_indexed_access_8616(
     )
 
 
+@cython.ccall
+def _carrier_holds_argument_8616(facts: object) -> cython.bint:
+    """Return whether every selected fact proves the carrier holds the argument value.
+
+    A pointer argument's carrier register equals the argument only while no
+    instruction adjusted it after its load and its source stayed unchanged.
+    Missing carrier metadata proves pointer use alone and never authorizes
+    substituting the carrier with the argument.
+    """
+    fact: object
+    if not facts:
+        return False
+    for fact in iter(facts):
+        # Explicit loop: a generator here would close over ccall locals.
+        if not (
+            fact.carrier_value_is_exact and fact.carrier_register_name is not None
+            and operator.eq(fact.source_version_delta, 0) and not fact.source_update_ins_addrs
+        ):
+            return False
+    return True
+
+
 def _near_pointer_zero_plus_access_8616(
     matched: SegmentedMemoryExpr,
     codegen: object,
@@ -1485,6 +1507,12 @@ def _near_pointer_zero_plus_access_8616(
         # An unparsed scale or index must remain explicit instead of silently
         # becoming pointer[0].
         if _zero_plus_cvar_8616(matched.offset_expr) is None:
+            return None
+        # What remains is a carrier standing for the argument. Replace it with
+        # the argument only while the facts prove the carrier still holds the
+        # argument's value: a carrier adjusted after its load (``add bx,dx``
+        # before the access) proves pointer use, never the value.
+        if not _carrier_holds_argument_8616(facts):
             return None
         pointer_arg = _materialize_binary_proven_near_pointer_argument_8616(
             matched,
