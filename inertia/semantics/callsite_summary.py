@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum, StrEnum
 from types import SimpleNamespace
-from typing import Any, ClassVar, Protocol, cast
+from typing import Any, Protocol, cast
 
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimTypeBottom, SimTypeFunction
@@ -2188,6 +2188,12 @@ class _RegisterScanStep8616:
     result: _CallsiteTuple8616 | None = None
 
 
+#: Unrelated instructions the register-source scan may step over.
+_REGISTER_SOURCE_SCAN_MAX_SKIPS: cython.longlong = 8
+#: The pushed-register scan stops sooner: each crossed PUSH can own another argument.
+_PUSH_ARG_SOURCE_SCAN_MAX_SKIPS: cython.longlong = 6
+
+
 @cython.dataclasses.dataclass()
 class _RegisterSourceScan8616:
     """Backward scan state for decoded register-source tracing."""
@@ -2199,12 +2205,18 @@ class _RegisterSourceScan8616:
     skipped: cython.longlong = 0
     ops: object = field(default_factory=list)
     source_regs: object = field(init=False)
-    # A class constant takes no __init__ argument; Cython admits it only
-    # after the instance fields.
-    max_skips: ClassVar[int] = 8
 
     def __post_init__(self) -> None:
         self.source_regs = {self.reg_name}
+
+    def _max_skips(self) -> cython.longlong:
+        """Count of unrelated instructions this scan may step over.
+
+        A Cython dataclass turns an annotated class-body assignment into an
+        instance attribute, so a per-class limit is a method: a ``ClassVar``
+        here would be unset on instances built by a stdlib dataclass subclass.
+        """
+        return _REGISTER_SOURCE_SCAN_MAX_SKIPS
 
     @cython.ccall
     def _folded(self, source: _CallsiteTuple8616) -> _RegisterScanStep8616:
@@ -2215,7 +2227,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _cwd_high_word_arm(
-        self, insn, mnemonic: object, operands,
+        self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616 | None:
         ax_source: object
         del insn, operands
@@ -2235,7 +2247,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _cbw_low_byte_arm(
-        self, insn, mnemonic: object, operands,
+        self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616 | None:
         del insn, operands
         if self.reg_name != "ax" or mnemonic not in {"cbw", "cwde"}:
@@ -2268,7 +2280,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _zero_source_arm(
-        self, insn: object, mnemonic, operands,
+        self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616 | None:
         zero_source: object
         del mnemonic, operands
@@ -2383,7 +2395,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _fallback_step(
-        self, insn: object, mnemonic: object, operands,
+        self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616:
         """Resolve a scan step for instructions matched by no arm."""
         del operands
@@ -2416,7 +2428,8 @@ class _RegisterSourceScan8616:
     @cython.ccall
     def run(self) -> _CallsiteTuple8616 | None:
         """Scan backward until a source is proven or evidence runs out."""
-        while self.scan >= 0 and self.skipped < self.max_skips:
+        max_skips: cython.longlong = self._max_skips()
+        while self.scan >= 0 and self.skipped < max_skips:
             step = self._step(self.insns[self.scan])
             if not step.advance:
                 return step.result
@@ -2429,7 +2442,9 @@ class _RegisterSourceScan8616:
 class _PushArgSourceScan8616(_RegisterSourceScan8616):
     """Backward scan for a pushed register, with push/call-aware barriers."""
 
-    max_skips: ClassVar[int] = 6
+    def _max_skips(self) -> cython.longlong:
+        """Count of unrelated instructions this scan may step over."""
+        return _PUSH_ARG_SOURCE_SCAN_MAX_SKIPS
 
     def _mov_dest_arm(
         self, insn: object, mnemonic: object, operands: object,

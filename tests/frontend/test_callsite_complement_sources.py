@@ -46,3 +46,23 @@ def test_complement_does_not_hide_earlier_push(monkeypatch):
 @pytest.mark.parametrize("code", ["f7 d4", "f7 d5", "f7 16 00 20"])
 def test_stack_frame_or_memory_complement_is_not_transparent(code):
     assert not summaries._transparent_between_push_args_8616(_instructions(code)[0])
+
+
+def _definition_behind(skips, register):
+    """``mov <register>, 0x1234``, ``skips`` unrelated instructions, ``push <register>``."""
+    instructions = _instructions({"cx": "b9", "ax": "b8"}[register] + " 34 12" + " 90" * skips + {"cx": "51", "ax": "50"}[register])
+    return instructions, len(instructions) - 1
+
+
+@pytest.mark.parametrize(("skips", "expected"), [(7, ("imm", 0x1234)), (8, None)])
+def test_register_source_scan_stops_after_eight_unrelated_instructions(skips, expected):
+    instructions, push_idx = _definition_behind(skips, "cx")
+    assert summaries._register_source_from_context_8616(instructions, push_idx, "cx") == expected
+
+
+@pytest.mark.parametrize(("skips", "expected"), [(5, ("imm", 0x1234)), (6, None)])
+def test_pushed_register_scan_stops_after_six_unrelated_instructions(skips, expected):
+    """The pushed-register scan owns a tighter limit than its register-source base."""
+    instructions, push_idx = _definition_behind(skips, "cx")
+    function = SimpleNamespace(project=None)
+    assert summaries._local_push_arg_source_8616(function, instructions, push_idx) == expected
