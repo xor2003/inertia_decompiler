@@ -4534,6 +4534,11 @@ def record_direct_target_caller_return_use_evidence_8616(
     )
     function_ranges = _pre_entry_source_function_ranges_8616(project, source_seeds)
     if not function_ranges:
+        # No startup-bounded catalog frames a caller: an image may place its
+        # entry before the application code. Declared entries then bound the
+        # corpus — each is an exact authenticated extent of the application.
+        function_ranges = _declared_function_ranges_8616(project)
+    if not function_ranges:
         return None
     target_aliases = (
         (target_addr,)
@@ -4553,13 +4558,35 @@ def record_direct_target_caller_return_use_evidence_8616(
             evidence_target,
             replace(evidence, target_addr=evidence_target),
         )
-    if binary_path is not None:
+    if binary_path is not None and source_seeds:
         _store_catalog_address_cache_addrs_8616(
             project,
             binary_path,
             source_seeds,
         )
     return replace(evidence, target_addr=target_addr)
+
+
+def _declared_function_ranges_8616(project: object) -> object:
+    """Return the declared function entries' exact extents, or an empty tuple.
+
+    The project carries its deferred intake request at the third-party
+    boundary. Only retained declared admissions bound the corpus; the declared
+    owner authenticates each extent before any consumer relies on it.
+    """
+    from inertia.cli.mz_static_intake import MzStaticIntakeRequest8616
+    from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
+
+    ranges: list[tuple[cython.longlong, cython.longlong]] = []
+    # Dynamic third-party project boundary: the loader owns this optional slot.
+    request = getattr(project, "_inertia_mz_static_invocation_request_8616", None)
+    for entry in iter(request.function_entries if isinstance(request, MzStaticIntakeRequest8616) else ()):
+        if type(entry) is not DeclaredFunctionEntryAdmission8616:
+            continue
+        spec = entry.spec
+        if type(spec.range_start) is int and type(spec.range_end) is int and 0 <= spec.range_start < spec.range_end:
+            ranges.append((spec.range_start, spec.range_end))
+    return tuple(dict.fromkeys(ranges))
 
 
 def attach_direct_target_argument_evidence_context_8616(
