@@ -695,3 +695,36 @@ the mains of the larger programs, which need 128 s or more of serial work agains
 (attributed in the 2026-11-23 session as ~25 phases with no single dominator). The second blocker
 is per-case semantic gates reached once time allows (MDALIAS: direct stack move branch contract;
 CMP16: structuring delta / worker-lane IR readiness).
+
+**WHY LARGER MAINS END `IR evidence is unknown_refuse (stage_not_produced)` (2026-11-27, root-caused,
+not fixed):** the readiness refusal is downstream of the declared entry being *unproved*. Chain,
+measured on the direct `--addr` lane with in-process tracing of the declared entry owners
+(`.cache/bl-branch-proof/declared_trace.py`, `authority_dump.py`, `domain_trace.py`):
+1. `_prepare_native_entry_8616` proves the declared selector invariant first, with a 35 s share
+   (`prove_declared_selector_invariant_8616(..., deadline_seconds=35.0)`) inside
+   `declared_entry_dependency_traversal_scope_8616` (census work cap 128000 units, 50 s deadline).
+2. POINT main (13 CALLs): the invariant stops at `budget_exceeded` after 131146 shared units
+   (23 s). SIMPLE main (6 CALLs) stops `refused` at 28170 units with real obligations
+   (`callee_missing` for the stack-probe helper, `fetch_out_of_window`).
+3. The entry-domain proof then needs an admission from the same ledger: for SIMPLE main it
+   derives a scope in 0.18 s even though the invariant is refused; for POINT main the derivation
+   is never attempted (`_derive_construction_target_8616` not called for head 0x205d) → scope
+   `None` → `UnprovedDeclaredEntry8616` retained on the codegen → nothing registered or retained
+   → `function_stage_readiness(IR)` is `UNTRACKED` → `Alias consumption refused`.
+4. Raising the census cap (128000 → 512000, tried and reverted) lets the invariant finish
+   (9785 units, 165773 shared, 24 s) with the same obligation kinds as SIMPLE, but the
+   entry-domain admission still refuses: the ledger load, not the obligation kinds, blocks it.
+CMP16 main fails the same way in the worker lane. Closing this needs either a cheaper selector
+invariant for many-CALL roots or an admission policy for the entry-domain proof that is not
+starved by the preceding invariant; both are owner-level design changes in
+`inertia/ir/declared_selector_invariant.py` / `real16_invocation_domain.py`.
+In the suite lane (budget 120 s) these mains instead run the unproved path until the timeout,
+which is why the suite reports `timeout` rather than the contract violation.
+
+**BITNBR main 0x1ff2 (fits the time budget, 67 s) — final semantic guard, typed:**
+`def_use=2` (uninitialized stack-local `SS:BP-0xe` at `root.stmt7.stmt1.stmt9.rhs`),
+`call_argument_classes=5` (`call-argument-source:stack-dependency-mismatch` at callsites
+0x205b/0x2112 → 0x1fac arg 0, 0x2076 → 0x1f60 args 0/1, 0x20bc → 0x1f94 arg 0: expected
+`bp=-0xe`/`-0x8`, actual none), `control_flow=2` (`invalid-fingerprint:jcc=0x211b:cause=candidate_shape`,
+`missing-surface:jcc=0x20ef:block=0x20ea`). Callee 0x1fac is `validation_failed` with both
+stages `conditional` (acceptance stage, not yet diagnosed).
