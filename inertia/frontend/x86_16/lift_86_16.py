@@ -388,13 +388,15 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
         return count
 
     def _lift_simple_test_8616(self, kind: object) -> cython.bint:
-        """Lift a direct or frame-relative TEST into typed masked-condition evidence."""
+        """Lift a register, direct or frame-relative TEST into typed masked-condition evidence."""
         typed_value: object
         if kind not in {
             "test_abs_imm8",
             "test_abs_imm16",
             "test_mem_imm8",
             "test_mem_imm16",
+            "test_reg_imm8",
+            "test_reg_imm16",
         }:
             return False
         _kind, location, immediate = cast(tuple[str, object, int], self.simple_semantics)
@@ -403,6 +405,11 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             memory = cast(_BPMemorySpec8616, location)
             value = self._load_mem8(memory) if width_bits == 8 else self._load_mem16(memory)
             typed_value = self._condition_stack_value_8616(memory, width_bits=width_bits)
+        elif kind.startswith("test_reg_"):
+            # A register lane is its own typed value: the mask tests the register.
+            register = cast(str, location)
+            value = self._get_reg16(register) if width_bits == 16 else self.get(register, Type.int_8)
+            typed_value = self._condition_reg_value_8616(register, width_bits=width_bits)
         else:
             offset = cast(int, location)
             value = self._load_abs8(offset) if width_bits == 8 else self._load_abs16(offset)
@@ -3327,6 +3334,8 @@ def _match_early_binary_semantics_8616(
 @cython.ccall
 def _match_test_semantics_8616(
     self: Instruction_ANY,
+    dst_reg16: object,
+    dst_reg8: object,
     dst_mem8: object,
     src_imm8: object,
     dst_mem: object,
@@ -3334,7 +3343,11 @@ def _match_test_semantics_8616(
     dst_abs_mem8: object,
     dst_abs_mem: object,
 ) -> object:
-    """Match ``test mem, imm`` shapes once a simple JCC is known to follow."""
+    """Match ``test reg/mem, imm`` shapes once a simple JCC is known to follow."""
+    if dst_reg16 is not None and src_imm is not None:
+        return ("test_reg_imm16", dst_reg16, src_imm)
+    if dst_reg8 is not None and src_imm8 is not None:
+        return ("test_reg_imm8", dst_reg8, src_imm8)
     if dst_mem8 is not None and src_imm8 is not None:
         return ("test_mem_imm8", dst_mem8, src_imm8)
     if dst_mem is not None and src_imm is not None:
@@ -3690,7 +3703,7 @@ def _match_simple_binary_semantics_8616(self: Instruction_ANY, ops: Any) -> obje
         return cmp_sem
     if mnemonic == "test" and self._next_instruction_is_simple_jcc_from_bytes_8616():
         return _match_test_semantics_8616(self, 
-            dst_mem8, src_imm8, dst_mem, src_imm, dst_abs_mem8, dst_abs_mem
+            dst_reg, dst_reg8, dst_mem8, src_imm8, dst_mem, src_imm, dst_abs_mem8, dst_abs_mem
         )
     if mnemonic == "xor" and dst_reg8 and src_mem8 is not None:
         return ("xor_reg_mem8", dst_reg8, src_mem8)

@@ -217,21 +217,42 @@ _JCC_COMPARE_OPS_8616: frozenset[str] = frozenset(
 
 
 @cython.ccall
+def _zero_constant_8616(instruction: _ConditionInstruction, args_local: object) -> object:
+    """Return a zero typed like the widest operand of one condition.
+
+    A byte register or temp lane must meet a byte zero: a wider constant
+    makes the comparison ill-typed in VEX.
+    """
+    bits: cython.longlong = 0
+    arg: object
+    for arg in args_local:
+        if isinstance(arg, IRValue):
+            bits = max(bits, int(arg.size or 0) * 8)
+    if bits <= 8:
+        return instruction.constant(0, Type.int_8)
+    if bits <= 16:
+        return instruction.constant(0, Type.int_16)
+    return instruction.constant(0, Type.int_32)
+
+
+@cython.ccall
 def _masked_zero_result(
     instruction: _ConditionInstruction, kind: object, args_local: object
 ) -> object | None:
     """Build the masked-zero equality/inequality comparison for one arg pair."""
     lhs: object
     rhs: object
+    zero: object
     lhs = _condition_value_from_ir_value_8616(instruction, args_local[0])
     rhs = _condition_value_from_ir_value_8616(instruction, args_local[1]) if len(args_local) == 2 else None
     if lhs is None:
         return None
     masked = lhs if rhs is None else lhs & rhs
+    zero = _zero_constant_8616(instruction, args_local)
     if kind in JCC_EQ_MNEMONICS_8616:
-        return operator.eq(masked, instruction.constant(0, Type.int_16))
+        return operator.eq(masked, zero)
     if kind in JCC_NE_MNEMONICS_8616:
-        return operator.ne(masked, instruction.constant(0, Type.int_16))
+        return operator.ne(masked, zero)
     return None
 
 
@@ -263,7 +284,7 @@ def _unary_zero_result(
     value = _condition_value_from_ir_value_8616(instruction, args_local[0])
     if value is None:
         return None
-    zero = instruction.constant(0, Type.int_16)
+    zero = _zero_constant_8616(instruction, args_local)
     if op == "zero":
         return (
             operator.eq(value, zero)

@@ -44,6 +44,56 @@ def test_direct_byte_test_mask_is_classified_before_a_jcc() -> None:
     assert instruction.simple_semantics == ("test_abs_imm8", 0x1234, 1)
 
 
+@pytest.mark.parametrize(
+    ("machine_code", "producer_size", "register", "size", "mask", "branch_op"),
+    (
+        ("f7c20100750290c3", 4, "dx", 2, 1, "nonzero"),
+        ("a955aa740290c3", 3, "ax", 2, 0xAA55, "zero"),
+        ("f6c001740290c3", 3, "al", 1, 1, "zero"),
+        ("f6c202750290c3", 3, "dl", 1, 2, "nonzero"),
+    ),
+)
+def test_register_test_mask_emits_exact_typed_condition(
+    monkeypatch, machine_code: str, producer_size: int, register: str, size: int, mask: int, branch_op: str,
+) -> None:
+    """A register TEST before a JCC names the masked register lane, never a flag word."""
+    monkeypatch.setattr(Instruction_ANY, "_inertia_module_condition_cache", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_pending_condition_sources_by_addr", {})
+    monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_value_state_8616", {})
+
+    pyvex.lift(bytes.fromhex(machine_code), 0x4000, Arch86_16(), opt_level=0)
+
+    [condition] = Instruction_ANY._inertia_module_condition_cache[0x4000]
+    assert isinstance(condition, ConditionIR)
+    assert condition.op == branch_op
+    assert condition.width_bits == size * 8
+    assert condition.src_insn == CODE_BASE + producer_size
+    assert condition.producer_insn == CODE_BASE
+    assert condition.producer_semantics == (f"test_reg_imm{size * 8}", register, mask)
+    assert condition.lhs == IRBinaryValue(
+        op="and",
+        lhs=IRValue(
+            MemSpace.REG,
+            name=register,
+            offset=Arch86_16().registers[register][0],
+            size=size,
+            expr=("cmp-reg",),
+        ),
+        rhs=IRValue(MemSpace.CONST, const=mask, size=size, expr=("cmp-imm",)),
+        size=size,
+    )
+
+
+def test_register_test_mask_is_classified_before_a_jcc() -> None:
+    instruction = Instruction_ANY(
+        bitstring.ConstBitStream(bytes=bytes.fromhex("f7c201007502")),
+        Arch86_16(),
+        0x4000,
+    )
+
+    assert instruction.simple_semantics == ("test_reg_imm16", "dx", 1)
+
+
 def test_frame_byte_test_mask_is_classified_before_a_jcc() -> None:
     instruction = Instruction_ANY(
         bitstring.ConstBitStream(bytes=b"\xf6\x46\xfc\x01\x74\x02"),
