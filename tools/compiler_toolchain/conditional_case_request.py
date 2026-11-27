@@ -67,6 +67,18 @@ class ConditionalCaseRequest:
     detail: str = ''
 
 
+def _addresses_8616(addresses: object) -> str:
+    """Render function addresses for a refusal detail."""
+    return '[' + ','.join(hex(address) for address in iter(addresses or ())) + ']'
+
+
+def _callsites_8616(callsites: object) -> str:
+    """Render (caller, callsite) pairs for a refusal detail."""
+    return '[' + ','.join(
+        f'{hex(caller)}:{hex(site)}' for caller, site in iter(callsites or ())
+    ) + ']'
+
+
 def prepare_conditional_case_request(
     *, binary_path: Path, declaration_path: Path,
     compiler_context: FrozenCompilerContext, observations: bytes,
@@ -105,13 +117,28 @@ def prepare_conditional_case_request(
     except (OSError, ValueError) as error:
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.INPUT_REFUSED, detail=str(error))
     if discovery is None or discovery.status is not DeclaredDiscoveryStatus8616.CLOSED:
-        return ConditionalCaseRequest(ConditionalCaseRequestStatus.CLOSURE_REFUSED)
+        return ConditionalCaseRequest(
+            ConditionalCaseRequestStatus.CLOSURE_REFUSED,
+            detail='declared closure discovery returned no result' if discovery is None
+            else 'declared closure %s: pending_heads=%s unresolved_callsites=%s' % (
+                discovery.status.value,
+                _addresses_8616(discovery.pending_heads),
+                _callsites_8616(discovery.unresolved_callsites),
+            ),
+        )
     specs = tuple(declaration.function_entries)
     declared_addresses = tuple(sorted((s.spec.entry_segment << 4) + s.spec.entry_offset for s in specs))
     if discovery.roots != declared_addresses or any(
         address not in discovery.heads for address in declared_addresses
     ):
-        return ConditionalCaseRequest(ConditionalCaseRequestStatus.CLOSURE_REFUSED)
+        missing = tuple(address for address in declared_addresses if address not in discovery.heads)
+        return ConditionalCaseRequest(
+            ConditionalCaseRequestStatus.CLOSURE_REFUSED,
+            detail='declared closure heads disagree with the declaration: roots=%s declared=%s missing=%s' % (
+                _addresses_8616(discovery.roots), _addresses_8616(declared_addresses),
+                _addresses_8616(missing),
+            ),
+        )
     selected = tuple(BinaryFunctionTarget(f'sub_{head:x}', head) for head in discovery.heads)
     first_spec = specs[0].spec
     entry_address = (first_spec.entry_segment << 4) + first_spec.entry_offset
