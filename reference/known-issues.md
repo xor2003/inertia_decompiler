@@ -836,9 +836,14 @@ dropped). Both pass validation conditionally: the tail validation compares C sur
 after structuring/postprocess, and the final guard families (def_use, control_flow,
 call_argument_classes, call_interfaces) do not compare memory access addresses against the IR, so
 a wrong IR→C lowering of a pointer access is invisible to it. Evidence:
-`.cache/agent-tool-output/bc31-direct-point-{2212,2271}-rt*.log`. Owner not yet located
-(candidates: the typed-pointer access lowering that builds `CIndexedVariable`, the postprocess
-`_materialize_pointer_arg_indirect_loads_8616`).
+`.cache/agent-tool-output/bc31-direct-point-{2212,2271}-rt*.log`. Two owners, both fixed the same day: (1) the zero-offset fallback of the near-pointer
+access lowering (`segmented_memory_lowering.py`) replaced an adjusted carrier with the argument
+(abd674240); (2) the CLI's late stack canonicalization (`inertia/lowering/stack_lowering_impl.py`,
+`_cvar_alias_expr_8616`) treated every BP-based stack variable as a stack-pointer alias to its
+own slot, so a pointer argument's dereference `arg[0]` — and `*arg` — became the bare `arg` (three
+consecutive `_canonicalize_stack_cvar_expr` calls stripped one `[0]` each in `swap_ptrs`). Only an
+array object decays to its own slot now. That module also never imported `SimTypeArray`, which its
+pre-existing use at the own-slot check needed (a `NameError` whenever that branch ran).
 
 **Remaining bc31 gates by frequency (2026-11-27):** main's declared entry unproved
 (`IR evidence is unknown_refuse` / `scoped CFG is unproved`): array_pointer_writes 0x22aa,

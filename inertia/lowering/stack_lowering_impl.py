@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypePointer, SimTypeShort
+from angr.sim_type import SimTypeArray, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.alias_model_impl import AliasStorageFacts, _StackSlotIdentity
@@ -1676,6 +1676,11 @@ class _StackCvarCanonicalize8616:
         if base_var is not None and id(base_var) in self._stack_alias_result_8616().refused:
             return None
         if isinstance(base_var, SimStackVariable) and getattr(base_var, "base", None) == "bp":
+            # Only an array object decays to its own slot. A scalar stack
+            # variable used as an address is a pointer value: its dereference
+            # reads through it and is never the variable's own slot.
+            if not self._cvar_is_array_object_8616(base_ref):
+                return None
             return base_ref, 0
         if self._is_sp_virtual_register(base_var):
             return self._synthetic_sp_anchor_cvar(), 0
@@ -1687,6 +1692,13 @@ class _StackCvarCanonicalize8616:
                 seen_varids=seen_varids,
             )
         return None
+
+    def _cvar_is_array_object_8616(self, cvar: Any) -> cython.bint:
+        """Return whether a stack C variable is an array object (it decays to its slot)."""
+        variable_type = getattr(cvar, "variable_type", None)
+        if variable_type is None:
+            variable_type = getattr(getattr(cvar, "variable", None), "type", None)
+        return isinstance(variable_type, SimTypeArray)
 
     def _binop_alias_expr_8616(
         self, base_ref: Any, *, seen_expr_ids: object = None, seen_varids: object = None

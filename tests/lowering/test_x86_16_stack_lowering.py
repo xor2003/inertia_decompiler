@@ -10,7 +10,7 @@ argument list proves they are arguments.
 from types import SimpleNamespace
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeChar, SimTypeLong, SimTypeShort
+from angr.sim_type import SimTypeArray, SimTypeChar, SimTypeLong, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.alias_model_impl import (
@@ -31,6 +31,7 @@ from inertia.lowering.stack_lowering_from_facts import (
     build_stack_variable_bindings_from_alias_facts_8616,
 )
 from inertia.lowering.stack_lowering_impl import (
+    _canonicalize_stack_cvar_expr,
     _prefer_bound_stack_cvar_8616,
     _resolve_stack_cvar_at_offset,
 )
@@ -600,3 +601,51 @@ class TestStackPointerAliasResult:
         assert canonicalizer._stack_pointer_aliases() == {}
         assert canonicalizer._resolve_stack_pointer_alias_expr(p_cvar) is None
         assert id(p_var) in codegen._inertia_stack_pointer_aliases_for_cvars.refused
+
+
+def _canonicalize(expr: object, codegen: _StackResolutionCodegen) -> object:
+    """Run the CLI's stack canonicalization over one expression."""
+    def resolve(current: object, offset: int, preferred_size: int | None = None) -> object:
+        return _resolve_stack_cvar_at_offset(
+            current, offset, stack_slot_identity_for_variable=_stack_slot_identity, preferred_size=preferred_size,
+        )
+
+    def materialize(current: object, offset: int, size: int) -> object:
+        return resolve(current, offset, size)
+
+    return _canonicalize_stack_cvar_expr(
+        expr,
+        codegen,
+        unwrap_c_casts=lambda inner: inner,
+        resolve_stack_cvar_at_offset=resolve,
+        materialize_stack_cvar_at_offset=materialize,
+    )
+
+
+def test_pointer_argument_dereference_is_not_the_argument_itself() -> None:
+    """``*left`` reads through the pointer; it never names the pointer's own slot."""
+    codegen = _StackResolutionCodegen()
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    pointer = _stack_cvar(codegen, 4, 2, "left", SimTypePointer(word).with_arch(codegen.project.arch))
+    zero = structured_c.CConstant(0, word, codegen=codegen)
+    for dereference in (structured_c.CIndexedVariable(pointer, zero, codegen=codegen),
+                        structured_c.CUnaryOp("Dereference", pointer, codegen=codegen)):
+        result = _canonicalize(dereference, codegen)
+
+        assert result is dereference, result
+
+
+def test_array_stack_object_still_decays_to_its_own_slot() -> None:
+    """A stack array indexed at zero still names the array's own slot."""
+    codegen = _StackResolutionCodegen()
+    char = SimTypeChar(False).with_arch(codegen.project.arch)
+    array = _stack_cvar(codegen, -8, 4, "buf", SimTypeArray(char, 4).with_arch(codegen.project.arch))
+    first = _canonicalize(
+        structured_c.CIndexedVariable(
+            array, structured_c.CConstant(0, char, codegen=codegen), codegen=codegen,
+        ),
+        codegen,
+    )
+
+    assert first is array
+
