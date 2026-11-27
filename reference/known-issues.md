@@ -728,3 +728,19 @@ which is why the suite reports `timeout` rather than the contract violation.
 `bp=-0xe`/`-0x8`, actual none), `control_flow=2` (`invalid-fingerprint:jcc=0x211b:cause=candidate_shape`,
 `missing-surface:jcc=0x20ef:block=0x20ea`). Callee 0x1fac is `validation_failed` with both
 stages `conditional` (acceptance stage, not yet diagnosed).
+
+**SESSION CLOSE (2026-11-27):** branches_loops@msc51-small round trip passes on the rebuilt tree
+(`.cache/sw-bl-decl9`: original exit 255, decompiled set recompiled, rebuilt program exit 255;
+main 67 s, classify/switch_fold conditional, sum_to unconditional ok; proof=conditional, so
+`full_program_accepted` stays false). Gates on the final tree: ruff findings on lines changed
+this session 0; changed non-test types ratchet clean; tests/validation failure set identical to
+HEAD (55 pre-existing); the three lowering-order files identical to the compiled-HEAD baseline
+(33 pre-existing); CLI regeneration 4 pre-existing (compiled-monkeypatch family); readiness
+observation scope 2 pre-existing. `make test-pipeline` / `quality-hard` were not run this session.
+Open items, in the order that blocks the most cases: (1) the declared entry of a many-CALL main
+is unproved because the selector invariant exhausts its census share (POINT, CMP16; root cause
+above, tracing with `tools/dev/trace_declared_entry.py`); (2) main wall time against the 120 s
+budget (MDALIAS, STRVAL; both also have later semantic gates); (3) BITNBR main's final-guard
+families; (4) the declared closure owner has no discharge for indirect calls (FPTR, by design);
+(5) csmith_seed2 has no declared input yet. The plan's whole-program acceptance count stays
+0/118: every pass this session is conditional on declared entry premises.
