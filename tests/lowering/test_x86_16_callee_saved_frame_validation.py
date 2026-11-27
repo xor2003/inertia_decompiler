@@ -13,7 +13,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypePointer, SimTypeShort
-from angr.sim_variable import SimRegisterVariable
+from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
 from capstone.x86_const import (
     X86_INS_POP,
     X86_INS_PUSH,
@@ -292,3 +292,74 @@ def test_structuring_consumes_only_exact_frame_prune_delta() -> None:
     assert validation["status"] == "stable"
     assert "delta" not in validation
     assert codegen._inertia_structuring_callee_saved_frame_validation_accepts_8616 == 1
+
+
+def _push_bookkeeping(project: SimpleNamespace, codegen: _Codegen, *, ins_addr: int) -> tuple[CAssignment, ...]:
+    """Build the SP bookkeeping of one frame PUSH: capture the new SP, then publish it."""
+    word = SimTypeShort(False).with_arch(project.arch)
+    captured = CVariable(SimTemporaryVariable(7, 2), variable_type=word, codegen=codegen)
+    before = CVariable(SimTemporaryVariable(6, 2), variable_type=word, codegen=codegen)
+    capture = CAssignment(
+        captured,
+        CBinaryOp("Sub", before, CConstant(2, word, codegen=codegen), codegen=codegen),
+        codegen=codegen,
+        tags={"ins_addr": ins_addr},
+    )
+    publish = CAssignment(
+        _register(project, codegen, "sp"), captured, codegen=codegen, tags={"ins_addr": ins_addr}
+    )
+    return capture, publish
+
+
+def test_lowering_keeps_frame_bookkeeping_a_survivor_still_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frame PUSH/POP bookkeeping stays while a statement outside the pair reads its carrier.
+
+    The prune used to drop every assignment tagged with the frame instruction,
+    SP bookkeeping included. An ``add sp`` restore after a call reads the SP
+    captured after the push, so dropping the capture left that read dangling
+    (branches_loops main: four ``inertia_sp = tmp_7`` without a definition).
+    """
+    project, codegen = _project_codegen()
+    store = _segmented_sp_store(project, codegen, ins_addr=0x4014)
+    capture, publish = _push_bookkeeping(project, codegen, ins_addr=0x4014)
+    restore = CAssignment(
+        _register(project, codegen, "sp"),
+        capture.lhs,
+        codegen=codegen,
+        tags={"ins_addr": 0x4050},
+    )
+    codegen.cfunc.statements.statements.extend((store, capture, publish, restore))
+    monkeypatch.setattr(
+        real_mode_linear,
+        "_decode_function_insns_8616",
+        lambda *_args, **_kwargs: _frame_instructions(),
+    )
+
+    assert real_mode_linear.prune_callee_saved_stack_spills_8616(codegen, project) is True
+
+    # The dead store goes; the bookkeeping the restore depends on stays.
+    assert codegen.cfunc.statements.statements == [capture, publish, restore]
+    record = codegen._inertia_callee_saved_frame_prune_record_8616
+    assert record.segmented_stack_write_evidence == (_prune_fact(),)
+    assert tuple(record.evidence) == (_prune_fact(),)
+
+
+def test_lowering_prunes_the_whole_frame_pair_when_nothing_outside_reads_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without an outside reader the pair is pruned completely, bookkeeping included."""
+    project, codegen = _project_codegen()
+    store = _segmented_sp_store(project, codegen, ins_addr=0x4014)
+    capture, publish = _push_bookkeeping(project, codegen, ins_addr=0x4014)
+    codegen.cfunc.statements.statements.extend((store, capture, publish))
+    monkeypatch.setattr(
+        real_mode_linear,
+        "_decode_function_insns_8616",
+        lambda *_args, **_kwargs: _frame_instructions(),
+    )
+
+    assert real_mode_linear.prune_callee_saved_stack_spills_8616(codegen, project) is True
+
+    assert codegen.cfunc.statements.statements == []

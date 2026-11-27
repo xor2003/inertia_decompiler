@@ -610,3 +610,19 @@ GP-lowering owner's pinned materializations. Trees the gate built were refused a
 without the tree's `(-O2, -g0)`; modules rebuilt with it were several times larger and
 slower, distorting timing-sensitive budget measurements made after such rebuilds.
 Use `tools/dev/build_cython_module.py` (shared build truth, content-keyed cache).
+
+**CALLEE-SAVED SPILL PRUNE DROPPED LIVE SP BOOKKEEPING (2026-11-27, fixed):**
+`_CalleeSavedSpillPrune8616.is_prunable` (inertia/lowering/real_mode_linear.py) pruned every
+assignment tagged with a frame PUSH/POP instruction, SP/register bookkeeping included. The
+carrier that bookkeeping defines can stay live outside the pair: an ``add sp,2`` after a
+callee-cleanup call restores SP to the value captured after ``push si``. branches_loops main then
+emitted four ``inertia_sp = tmp_7`` with no definition of ``tmp_7`` (def_use=4 on the final guard).
+The prune now runs a liveness fixpoint (`_callee_frame_live_bookkeeping_8616`): bookkeeping whose
+storage is referenced by a statement outside the frame pair stays, together with the bookkeeping
+defining what it reads; a pair nobody outside reads is still pruned completely. Storage identity is
+value-based (temporary number, register, stack slot, runtime-state lane), never object identity.
+
+**BUILDS:** `inertia/lowering/real_mode_linear.py` takes ≈44 s of Cython plus ≈9–10 min of gcc at
+-O2 (9.4 MB extension). `inertia/lowering/call_stack_input_contracts.py` is pathological for
+Cython (no C output after 15 min at HEAD) — do not rebuild it; add new shared contracts in a small
+new module instead (as `runtime_sp_ownership.py`).

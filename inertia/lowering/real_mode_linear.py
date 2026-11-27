@@ -44,7 +44,13 @@ from angr.sim_type import (
     SimTypePointer,
     SimTypeShort,
 )
-from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable, SimVariable
+from angr.sim_variable import (
+    SimMemoryVariable,
+    SimRegisterVariable,
+    SimStackVariable,
+    SimTemporaryVariable,
+    SimVariable,
+)
 from capstone import CS_AC_WRITE
 from capstone.x86_const import (
     X86_GRP_JUMP,
@@ -188,6 +194,7 @@ from .global_declarations import (
 from .gp_register_state import (
     runtime_gp_expression_view_8616,
     runtime_gp_live_in_name_8616,
+    runtime_gp_name_for_variable_8616,
     runtime_gp_state_names_8616,
 )
 from .instruction_bp_stack_access import (
@@ -5127,6 +5134,130 @@ def _callee_saved_prune_stats_8616(codegen: StructuredCodegenValue) -> object:
     return stats
 
 
+def _iter_callee_frame_statements_8616(statements: object) -> object:
+    """Yield each statement in order, descending into the child containers."""
+    value: object
+    body: object
+    item: object
+    for stmt in builtins.iter(statements):
+        yield stmt
+        for attr in ("statements", "body", "else_node"):
+            value = getattr(stmt, attr, None)
+            if isinstance(value, structured_c.CStatements):
+                yield from _iter_callee_frame_statements_8616(value.statements)
+            elif isinstance(value, list):
+                yield from _iter_callee_frame_statements_8616(value)
+        for item in builtins.iter(getattr(stmt, "condition_and_nodes", None) or ()):
+            if isinstance(item, tuple) and len(item) >= 2:
+                body = item[1]
+                if isinstance(body, structured_c.CStatements):
+                    yield from _iter_callee_frame_statements_8616(body.statements)
+
+
+@cython.ccall
+def _callee_frame_storage_identity_8616(variable: object) -> tuple:
+    """Return the value identity of one C variable, independent of node instances.
+
+    Frame bookkeeping and its readers rarely share a variable object, so
+    identity is taken from what the variable denotes: a temporary number, a
+    register, a stack slot or a runtime-state memory lane. A variable of any
+    other kind keeps its object identity, which never merges two storages.
+    """
+    if isinstance(variable, SimTemporaryVariable):
+        return ("tmp", variable.tmp_id)
+    if isinstance(variable, SimRegisterVariable):
+        return ("reg", variable.reg, variable.size)
+    if isinstance(variable, SimStackVariable):
+        return ("stack", variable.base, variable.offset, variable.size)
+    if isinstance(variable, SimMemoryVariable):
+        return ("mem", variable.addr, variable.size, variable.region, variable.category)
+    return ("var", id(variable))
+
+
+@cython.ccall
+def _callee_frame_stmt_defines_pair_register_8616(
+    stmt: StructuredAstValue, register_name: object,
+) -> cython.bint:
+    """Return whether a frame assignment rewrites the pair's own register.
+
+    The register restore at a POP keeps its original contract: the pair
+    semantics already prove whether the restored value survives
+    (``RESTORED_BEFORE_UPDATE`` prunes it even though a later statement
+    rewrites the register). Only SP and temporary bookkeeping is left for
+    the survivor liveness to decide about.
+    """
+    lhs = _strip_casts_8616(stmt.lhs)
+    if not isinstance(lhs, structured_c.CVariable):
+        return False
+    name = runtime_gp_name_for_variable_8616(lhs.variable)
+    if name is None:
+        name = getattr(lhs.variable, "name", None)
+    return isinstance(name, str) and operator.eq(name.lower(), str(register_name).lower())
+
+
+@cython.ccall
+def _callee_frame_lhs_identity_8616(stmt: StructuredAstValue) -> object:
+    """Return the storage one frame assignment defines; ``None`` if not a plain variable."""
+    lhs = _strip_casts_8616(stmt.lhs)
+    if not isinstance(lhs, structured_c.CVariable):
+        return None
+    return _callee_frame_storage_identity_8616(lhs.variable)
+
+
+def _callee_frame_live_bookkeeping_8616(
+    statements: object, prune: _CalleeSavedSpillPrune8616,
+) -> frozenset:
+    """Return the identities of the frame bookkeeping a surviving statement still needs.
+
+    A frame PUSH/POP also carries SP and register bookkeeping. A statement
+    outside the frame pair may still read a carrier that bookkeeping defines
+    (an ``add sp`` restore after a call reads the SP captured after the
+    push). Bookkeeping whose storage reaches such a read stays, together
+    with the bookkeeping defining what it reads; the rest of the pair is
+    pruned as before. Every reference counts as a read: an uncertain
+    carrier is kept, never dropped.
+    """
+    reads: set[tuple] = set()
+    bookkeeping: list[tuple[cython.longlong, object, frozenset]] = []
+    keep: set[cython.longlong] = set()
+    own_reads: set[tuple]
+    defined: object
+    referenced: frozenset
+    stmt_id: cython.longlong
+    node: object
+    changed: cython.bint = True
+    frame_owner: object
+    for stmt in _iter_callee_frame_statements_8616(statements):
+        if prune.is_frame_statement(stmt):
+            frame_owner = prune.frame_instruction_roles.get(_statement_ins_addr_8616(stmt))
+            if (
+                not prune.is_store_candidate(stmt)
+                and frame_owner is not None
+                and not _callee_frame_stmt_defines_pair_register_8616(stmt, frame_owner[0].register_name)
+            ):
+                own_reads = set()
+                for node in _iter_c_nodes_deep_8616(stmt):
+                    if isinstance(node, structured_c.CVariable):
+                        own_reads.add(_callee_frame_storage_identity_8616(node.variable))
+                bookkeeping.append(
+                    (id(stmt), _callee_frame_lhs_identity_8616(stmt), frozenset(own_reads))
+                )
+            continue
+        for node in _iter_c_nodes_deep_8616(stmt):
+            if isinstance(node, structured_c.CVariable):
+                reads.add(_callee_frame_storage_identity_8616(node.variable))
+    while changed:
+        changed = False
+        for stmt_id, defined, referenced in bookkeeping:
+            if operator.contains(keep, stmt_id) or defined is None:
+                continue
+            if operator.contains(reads, defined):
+                keep.add(stmt_id)
+                reads.update(referenced)
+                changed = True
+    return frozenset(keep)
+
+
 @cython.dataclasses.dataclass
 class _CalleeSavedSpillPrune8616:
     """Remove exact push/pop-proven callee-save spill assignments."""
@@ -5140,6 +5271,8 @@ class _CalleeSavedSpillPrune8616:
     prior_facts: StructuredAstValue
     function_addr: cython.longlong
     changed: cython.bint = False
+    #: Identities of the frame bookkeeping assignments a survivor still reads.
+    live_bookkeeping: object = frozenset()
 
     @cython.ccall
     def carrier_storage(
@@ -5186,6 +5319,33 @@ class _CalleeSavedSpillPrune8616:
         )
 
     @cython.ccall
+    def is_frame_statement(self, stmt: StructuredAstValue) -> cython.bint:
+        """Return whether an assignment is tagged with a frame-pair instruction."""
+        ins_addr: object
+        if not isinstance(stmt, structured_c.CAssignment):
+            return False
+        ins_addr = _statement_ins_addr_8616(stmt)
+        return isinstance(ins_addr, int) and ins_addr in self.frame_instruction_roles
+
+    @cython.ccall
+    def is_store_candidate(self, stmt: StructuredAstValue) -> cython.bint:
+        """Return whether a statement is a frame-pair store, without recording a fact."""
+        if not isinstance(stmt, structured_c.CAssignment):
+            return False
+        ins_addr = _statement_ins_addr_8616(stmt)
+        if not isinstance(ins_addr, int):
+            return False
+        frame_owner = self.frame_instruction_roles.get(ins_addr)
+        if frame_owner is None:
+            return False
+        pair, role = frame_owner
+        carrier_kind, _displacement, _width = self.carrier_storage(stmt, pair, role)
+        return carrier_kind in {
+            CalleeSavedFrameCarrierKind8616.STACK_SLOT_WRITE,
+            CalleeSavedFrameCarrierKind8616.SEGMENTED_STACK_WRITE,
+        }
+
+    @cython.ccall
     def is_prunable(self, stmt: StructuredAstValue) -> cython.bint:
         """Check whether a statement is a proven frame spill to drop."""
         frame_owner: object
@@ -5203,6 +5363,19 @@ class _CalleeSavedSpillPrune8616:
                 else CalleeSavedFramePairSemantics8616.RESTORED_BEFORE_UPDATE
             )
             carrier_kind, displacement, access_width = self.carrier_storage(stmt, pair, role)
+            if (
+                carrier_kind is CalleeSavedFrameCarrierKind8616.FRAME_BOOKKEEPING
+                and operator.contains(self.live_bookkeeping, id(stmt))
+            ):
+                # The frame pair's SP/register bookkeeping defines a carrier a
+                # surviving statement still reads (an ``add sp`` restore after
+                # a call reads the SP captured after the push). Dropping it
+                # would leave that read dangling, so the bookkeeping stays and
+                # the emulated SP keeps tracking the machine's.
+                self.stats["kept_live_bookkeeping"] = int(
+                    self.stats.get("kept_live_bookkeeping", 0) or 0
+                ) + 1
+                return False
             self.stats["raw_fact_count"] = int(self.stats.get("raw_fact_count", 0) or 0) + 1
             self.stats["normalized_fact_count"] = int(self.stats.get("normalized_fact_count", 0) or 0) + 1
             self.stats["classified_fact_count"] = int(self.stats.get("classified_fact_count", 0) or 0) + 1
@@ -5324,6 +5497,13 @@ def _remove_callee_saved_stack_spills_8616(
     )
 
     root = getattr(getattr(codegen, "cfunc", None), "statements", None)
+    if isinstance(root, structured_c.CStatements):
+        frame_statements = root.statements
+    elif isinstance(root, list):
+        frame_statements = root
+    else:
+        frame_statements = ()
+    prune.live_bookkeeping = _callee_frame_live_bookkeeping_8616(frame_statements, prune)
     if isinstance(root, structured_c.CStatements):
         prune.rewrite_statement_list(root.statements)
     elif isinstance(root, list):

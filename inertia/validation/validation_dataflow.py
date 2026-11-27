@@ -1702,9 +1702,12 @@ def _debug_assignment_read_8616(node: CAssignment, context: object) -> None:
     lhs_name = lhs_variable.name if isinstance(lhs_variable, SimStackVariable) else None
     lhs_offset = lhs_variable.offset if isinstance(lhs_variable, SimStackVariable) else None
     rhs_op = node.rhs.op if isinstance(node.rhs, CUnaryOp) else None
+    rendered = node.c_repr()
+    if len(rendered) > 200:
+        rendered = rendered[:200] + "..."
     logging.getLogger(__name__).warning(
         "def-use assignment context=%s lhs=%s lhs_type=%s lhs_variable=%r "
-        "offset=%s rhs=%s rhs_op=%s tags=%r",
+        "offset=%s rhs=%s rhs_op=%s tags=%r rendered=%s",
         context,
         lhs_name,
         type(node.lhs).__name__,
@@ -1713,6 +1716,7 @@ def _debug_assignment_read_8616(node: CAssignment, context: object) -> None:
         type(node.rhs).__name__,
         rhs_op,
         node.tags,
+        rendered,
     )
 
 
