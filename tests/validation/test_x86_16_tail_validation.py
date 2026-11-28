@@ -125,8 +125,8 @@ class _DummyCodegen:
         return name
 
 
-def test_call_output_definitions_rebind_regenerated_call_by_exact_tag() -> None:
-    """Tail validation must consume exact call-output facts after AST cloning."""
+def _call_output_world() -> tuple[_DummyCodegen, CFunctionCall, tuple[object, ...]]:
+    """One call carrying a stack-object output fact: ``(codegen, call, its definition)``."""
     codegen = _DummyCodegen()
     output_variable = SimStackVariable(
         -8,
@@ -180,18 +180,49 @@ def test_call_output_definitions_rebind_regenerated_call_by_exact_tag() -> None:
         ),
     )
 
-    definitions = tail_validation_module._def_use_call_output_definitions_8616(
-        codegen,
-    )
-
-    assert definitions == {
-        id(call): (
-            tail_validation_module.DefUseCallOutputDefinition8616(
-                base_offset=-8,
-                width=4,
-            ),
+    definition = (
+        tail_validation_module.DefUseCallOutputDefinition8616(
+            base_offset=-8,
+            width=4,
         ),
+    )
+    return codegen, call, definition
+
+
+def test_call_output_definitions_rebind_regenerated_call_by_exact_tag() -> None:
+    """Tail validation must consume exact call-output facts after AST cloning."""
+    codegen, call, definition = _call_output_world()
+
+    assert tail_validation_module._def_use_call_output_definitions_8616(codegen) == {
+        id(call): definition,
     }
+
+
+def test_call_output_definitions_follow_the_validated_logical_root() -> None:
+    """Once call contexts verify, the validator hands back a logical copy; the join must read that tree."""
+    from copy import copy
+
+    from inertia.lowering.c_ast_utils import _replace_c_children_8616
+    from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616
+
+    codegen, call, definition = _call_output_world()
+    statement = codegen.cfunc.statements.statements[0]
+    # The validator's logical view: ancestors of a replaced call context are
+    # copied and the context is replaced by its original call.
+    logical_call = copy(call)
+    logical_statement = copy(statement)
+    _replace_c_children_8616(logical_statement, lambda node: logical_call if node is call else node)
+    logical_root = copy(codegen.cfunc.statements)
+    _replace_c_children_8616(logical_root, lambda node: logical_statement if node is statement else node)
+    index = StructuredAstQueryIndex8616.build(logical_root)
+    assert index.calls == (logical_call,) and logical_call is not call
+
+    # An index built on the logical view does not belong to the codegen's own tree.
+    with pytest.raises(ValueError, match="different root"):
+        tail_validation_module._def_use_call_output_definitions_8616(codegen, index)
+
+    assert tail_validation_module._def_use_call_output_definitions_8616(
+        codegen, index, logical_root) == {id(logical_call): definition}
 
 
 def _project():

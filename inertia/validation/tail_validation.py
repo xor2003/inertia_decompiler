@@ -6432,22 +6432,31 @@ def _def_use_call_output_facts_8616(
 def _def_use_call_output_definitions_8616(
     codegen: TailValidationValue,
     query_index: StructuredAstQueryIndex8616 | None = None,
+    root: TailValidationValue | None = None,
 ) -> object:
     """Join lowering-owned output facts to exact current structured calls.
 
     Structuring may regenerate a call node after Lowering records its output
     object. Reconnect that clone only through the typed machine-call tag and
     authoritative callsite inventory; target names and AST order are not
-    evidence of identity.
+    evidence of identity. ``root`` is the tree ``query_index`` was built for:
+    the codegen's own tree, or the logical view the call-input validator hands
+    back once it verified call contexts (a copy that replaces each call
+    context by its original call). The codegen tree is read only when no root
+    is supplied; definitions are keyed by the call nodes of that same tree.
     """
     summary: object
     node: object
     try:
         raw_facts = codegen._inertia_call_output_stack_object_facts_8616
         summary_map = codegen._inertia_callsite_summaries
-        root = codegen.cfunc.statements
     except AttributeError:
         return {}
+    if root is None:
+        try:
+            root = codegen.cfunc.statements
+        except AttributeError:
+            return {}
     if query_index is not None:
         query_index.require_root(root)
     if not isinstance(summary_map, Mapping):
@@ -6726,7 +6735,8 @@ def refresh_x86_16_final_semantic_validation_8616(
     )
     def_use_report = validate_structured_def_use_8616(
         root,
-        call_output_definitions=_def_use_call_output_definitions_8616(codegen, query_index),
+        call_output_definitions=_def_use_call_output_definitions_8616(
+            codegen, query_index, root),
         indexed_stack_read_proofs=_def_use_indexed_stack_read_proofs_8616(
             codegen,
             root,
@@ -6900,7 +6910,8 @@ def _summary_validation_reports_8616(
     return _SummaryValidationReports8616(
         def_use_report=validate_structured_def_use_8616(
             root,
-            call_output_definitions=_def_use_call_output_definitions_8616(codegen, query_index),
+            call_output_definitions=_def_use_call_output_definitions_8616(
+            codegen, query_index, root),
             indexed_stack_read_proofs=_def_use_indexed_stack_read_proofs_8616(
                 codegen,
                 root,
