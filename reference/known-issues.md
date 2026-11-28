@@ -1092,6 +1092,38 @@ context), `tests/lowering/test_scoped_call_stack_inputs.py` (rescue on a real `D
 no-budget refusal, malformed budget, single attempt, expired overlay). The fixture world yields a real
 pipeline in 1.4 s via `prepare_declared_entry_pipeline_8616` with the invocation source reinstalled.
 
+**The SIMPLE@bc31 main's valueless returns were a stale-binary type-inference defect (2026-11-28):** after
+`cb8257db5`, `7e965612d` and `8ddc350fc` the main clears every semantic gate (four validation walks, all five
+contexts each; `structuring=conditional`, `postprocess=conditional`) and fails only the recompile: the emitted
+`sub_2291` had six bare `return;` where the source returns 1, 2, 3, 4, 5 and 255, and the rewriter then renders the
+bare returns as empty blocks (control falls through). Tracked statement by statement: the `Return` statement leaves
+the Clinic's return-site stage with `ret_exprs=[]` and stays empty through every later stage. Inertia's ReturnMaker
+compatibility handler `_empty_ret_exprs_arm_8616` (`frontend/x86_16/decompiler_return_compat.py`) routes a guessed
+prototype by the caller-use verdict — True → prototype arm, False → unused arm, None → the reaching-definition arm,
+which proves AX across the `jmp epilogue` trampoline (`_return_compat_unknown_caller_reaching_register_proven_8616`
+is True on this graph). In the installed binary that verdict was lost: `guessed_caller_use = X(function) if guessed
+else True` made the compiled module infer a plain `bool` for the local, so `None` became `False` and every
+function whose callers are not censused took the unused arm. The source is right — loading only that module from
+source makes the main emit `return 1; … return 0xff;` and the direct lane exit 5. Called directly at the handler's
+moment: `_guessed_unknown_caller_ret_stmt_8616` → `ret_exprs=[reg0<16>]`, `_empty_ret_exprs_arm_8616` → `[]`.
+- Why the verdict is `None` here and `True` for the msc51 main: the caller-return-use census
+  (`collect_caller_return_use_evidence_8616` over `build_caller_return_use_program_evidence_8616`) decodes only the
+  discovered function ranges that prove a caller entry identity — for bc31 exactly the three callees and `main`; the
+  runtime start that calls `main` (`0x20a8 → 0x2291`, `call main; push ax; call exit`, the same use as msc51's
+  `0x2171`) is not a discovered function, so `main` has no censused caller (`('unknown', (), 0, 0, 0, 0)` versus
+  msc51's `('used', (0x2171,), 1, 0, 0, 0)`). Diagnostics: `INERTIA_DEBUG_RETURN_COMPAT=1`,
+  `INERTIA_DEBUG_RETURN_TYPE_EVIDENCE=1`.
+- Fix: the local is an explicit `bool | None` assigned in an `if/else` (no conditional expression), pinned by
+  `tests/frontend/test_x86_16_return_compat_unknown_caller.py` (red on the stale binary, green after rebuild). An AST
+  scan of `inertia/` finds no other conditional expression that mixes a `bool | None` call with a bool literal and no
+  local that takes both an optional-bool call and a bool value.
+- **Stale compiled tree:** Cython 3.3.1 entered the venv on 2026-11-17, but 1136 installed modules were built on
+  2026-11-14 with the previous toolchain (35 on 11-17, the rest later). A fresh build of the *same HEAD source* of
+  this module already behaves correctly (17 failed / 340 passed on the return family with both builds, my new test
+  included), so the coercion lived in the old binary, not in today's compiler. Every not-yet-rebuilt module may
+  carry the same kind of divergence from its source; rebuilding a module swaps one compiler's inference for another's
+  and must be A/B-tested (HEAD build versus fresh build of the same source), not only source-tested.
+
 **Typed cause of the "later `context_unbound`" (2026-11-28, tree 947af0788, reproduced 5×):** it is not a loss of
 evidence — the consumer runs outside the lift view the evidence was produced in. Timeline in one codegen on the real
 main (`PYTHONHASHSEED=0 INERTIA_SCOPED_CALL_RESCUE_BUDGET=1500 --timeout 1500`, hooks

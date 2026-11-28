@@ -13,19 +13,21 @@ An existing native dereference is a return value, not a missing-value placeholde
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
 import logging
+import operator
 import os
 import struct
 import sys
 import typing
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+import cython
 from angr import ailment
 from angr.ailment.expression import BasePointerOffset, Expression, StackBaseOffset
 from angr.analyses.decompiler.return_maker import ReturnMaker
@@ -87,9 +89,6 @@ from .ailment_variant_access import (
 )
 from .calling_convention_compat import collect_wide_stack_argument_width_evidence_8616
 from .msvc_x87_interrupts import msvc_x87_escape_opcode_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "apply_x86_16_decompiler_return_compatibility",
@@ -2797,16 +2796,21 @@ def _empty_ret_exprs_arm_8616(
             self_dynamic, stmt_idx, stmt_dynamic, block_dynamic, "fallback skipped"
         )
 
-    guessed_caller_use = (
-        _return_compat_function_caller_return_use_8616(function)
-        if _return_compat_prototype_is_guessed_8616(function)
-        else True
-    )
+    # Three-valued on purpose: True (callers use the result), False (provably
+    # unused), None (unknown). The local keeps its optional type explicitly —
+    # in a conditional expression with a ``True`` branch the compiled module
+    # infers a plain bool and turns an unknown verdict into "unused", which
+    # strips the return value of every function whose callers are not censused.
+    guessed_caller_use: bool | None
+    if _return_compat_prototype_is_guessed_8616(function):
+        guessed_caller_use = _return_compat_function_caller_return_use_8616(function)
+    else:
+        guessed_caller_use = True
     if guessed_caller_use is False:
         return _guessed_unused_caller_ret_stmt_8616(
             self, stmt, block, function_dynamic, prototype, calling_convention
         )
-    if guessed_caller_use is not True:
+    if guessed_caller_use is None:
         handled = _guessed_unknown_caller_ret_stmt_8616(
             self, stmt, block, function_dynamic, prototype, calling_convention
         )

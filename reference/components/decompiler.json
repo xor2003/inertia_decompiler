@@ -794,6 +794,7 @@
     "tests/frontend/test_x86_16_native_load_binding.py",
     "tests/frontend/test_x86_16_native_segment_live_out.py",
     "tests/frontend/test_x86_16_native_stack_anchor.py",
+    "tests/frontend/test_x86_16_return_compat_unknown_caller.py",
     "tests/frontend/test_x86_16_native_terminal_return_values.py",
     "tests/frontend/test_x86_16_native_unsigned_constant_casts.py",
     "tests/frontend/test_x86_16_ne_realworld.py",
