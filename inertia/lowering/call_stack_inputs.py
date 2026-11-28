@@ -746,7 +746,34 @@ def lower_call_stack_inputs_8616(
     the offered context and caller domain before any argument, temporary or
     AST change — scoped evidence is never projected through the universal
     path.
+
+    A lowering that proves positions under scoped inputs is one declared-entry
+    dependency request: its fifteen proofs (capture revalidation, the plan
+    collection and the capture preparation) re-validate the same caller and
+    callee domains and recall those verdicts after the first proof. The
+    universal lowering opens no request and is unchanged.
     """
+    source = current_call_stack_source_8616(codegen)
+    scoped_context, scoped_caller_scope = effective_scoped_call_inputs_8616(
+        codegen, source, scoped_context, scoped_caller_scope)
+    if scoped_context is None:
+        return _lower_call_stack_inputs_under_request_8616(codegen, None, None)
+    # Deferred: the traversal owner imports this package's IR consumers lazily.
+    from inertia.ir.segment_call_preservation import (
+        declared_entry_dependency_traversal_scope_8616,
+    )
+
+    with declared_entry_dependency_traversal_scope_8616():
+        return _lower_call_stack_inputs_under_request_8616(
+            codegen, scoped_context, scoped_caller_scope)
+
+
+def _lower_call_stack_inputs_under_request_8616(
+    codegen: object,
+    scoped_context: ScopedCallStackContext8616 | None,
+    scoped_caller_scope: Real16InvocationDomain8616 | None,
+) -> CallStackInputResult8616 | None:
+    """The lowering body under already resolved scoped inputs."""
     capture: object
     captured: object
     failure: object
@@ -763,8 +790,6 @@ def lower_call_stack_inputs_8616(
              if instruction.op == "CALL"]
     if not sites:
         return None
-    scoped_context, scoped_caller_scope = effective_scoped_call_inputs_8616(
-        codegen, source, scoped_context, scoped_caller_scope)
     nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
     wrappers = [node for node in iter(nodes) if isinstance(node, c.CMultiStatementExpression)
                 and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]

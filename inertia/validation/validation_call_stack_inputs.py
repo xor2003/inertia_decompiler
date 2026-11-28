@@ -384,6 +384,30 @@ def _logical_view(root: object, contexts: object) -> object:
 
 
 
+def _validate_call_inputs_8616(
+    codegen: object, root: object,
+    scoped_context: ScopedCallStackContext8616 | None,
+    scoped_caller_scope: Real16InvocationDomain8616 | None,
+) -> _CallStackInputWalk8616:
+    """Run the walk; a scoped walk is one declared-entry dependency request.
+
+    Every context of a scoped walk re-proves its position, and each proof
+    re-validates the same caller and callee domains. Inside one request those
+    verdicts are recalled after the first proof instead of being re-derived ten
+    times; the universal walk opens no request and is unchanged.
+    """
+    if scoped_context is None:
+        return _validate_call_inputs_under_request_8616(codegen, root, None, None)
+    # Deferred: the traversal owner imports this package's IR consumers lazily.
+    from inertia.ir.segment_call_preservation import (
+        declared_entry_dependency_traversal_scope_8616,
+    )
+
+    with declared_entry_dependency_traversal_scope_8616():
+        return _validate_call_inputs_under_request_8616(
+            codegen, root, scoped_context, scoped_caller_scope)
+
+
 def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputWalk8616:
     """Keep failed source authentication visible instead of treating it as no calls."""
     try:
@@ -396,7 +420,7 @@ def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputWalk86
     return _CallStackInputWalk8616(root, raw, 0, issues)
 
 
-def _validate_call_inputs_8616(
+def _validate_call_inputs_under_request_8616(
     codegen: object, root: object,
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
