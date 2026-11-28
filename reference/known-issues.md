@@ -1231,9 +1231,10 @@ probe — hook pure-Python angr classes (Clinic stage methods, `CFunctionCall.__
 
 Not swept on this tree: `word_comparisons`, `bitfield_neighbors`, `struct_value_abi`, `multidim_alias` at bc31, both
 `call_composition` cells (indirect calls refused by design) and both csmith cells (no declared inputs). Every swept case
-has all its callees `conditional`; the main is the only failure in seven of eight. The msc51 bitfield main finishes with
-`status=ok` in 193–247 s on the direct lane when allowed the time (thread / fork lane, loaded host): its blocker is the
-120 s budget, not semantics.
+has all its callees `conditional`; the main is the only failure in seven of eight. **Corrected 2026-11-28 evening:** the
+msc51 bitfield main did *not* finish `ok` in 193–247 s — direct-lane exit 4 is `validation_failed` (the
+`direct.decompile_job status=ok` span only means the job ran); every run before the three fixes below ended
+`postprocess=failed` through the discard + salvage path, which is where most of its wall time went.
 
 **Pre-existing failures (A/B identical with HEAD builds of the modules rebuilt today):** seven tests in
 `tests/integration/test_x86_16_package_exports.py` (`test_x86_16_decompiler_entry_runs_core_inside_flag_context[*]`,
@@ -1241,3 +1242,74 @@ has all its callees `conditional`; the main is the only failure in seven of eigh
 decompilers lack `func` / `codegen` / `cfunc` when the pipeline reaches the core; and
 `tools/dev/tests/test_decompiler_architecture_check.py::test_current_decompiler_architecture_contract_is_clean`
 reports 221 violations tree-wide (none in the files changed today).
+
+### The msc51 bitfield main: four owner defects behind one `validation_failed` (2026-11-28 evening)
+
+Direct-lane exit codes of this lane: 5 = conditional (accepted under the declared-entry premise), 4 = `validation_failed`,
+3 = timeout. A span `direct.decompile_job status=ok` only means the job ran. Diagnose a main by its
+`[tail-validation] verdict[...]` families, never by its wall time: a discard ("Postprocess validation changed —
+discarding postprocessed C") is followed by seven isolated salvage steps at about four seconds each, so a failing main
+spends roughly fifty seconds on salvage alone.
+
+| commit | owner | defect | effect on main `0x1ff2` |
+|---|---|---|---|
+| `8f9f9b6ef` | lowering | the `_INSERT` pseudo-call lost its AIL widths | callee `0x1fac` emitted `_INSERT(...)` that did not recompile |
+| `67a0ac771` | pipeline | each typed node re-digested the architecture | 193–247 s → 156 s (observation digest memo) |
+| `ae11a534f` | structuring | a matched comparison that needs no register projection was counted nowhere | `missing-surface` for JCC `0x20ef` |
+| `aefaa2490` | IR + validation | a faithful read of `[bp-0xe]` before any store failed the absolute `def_use` guard | machine-uninitialized read is now typed evidence |
+| `8c74e9ab2` | validation | the final guard judged call families on the raw tree, not the call-stack-input logical view | `call_argument_classes` refused a wrapper's carrier temp |
+| `b9ad9b7d1` | lowering | two packed-FLAGS live-in initializers (`ir_12`, `ir_8`) survived every pass unread | `extern unsigned short inertia_flags;` → `LINK : error L2029: Unresolved externals: _inertia_flags` |
+
+After the first five: direct lane exit 5 in 85 s; in the suite all four functions `conditional`, main 82.8 s (inside the
+120 s budget). After the sixth the suite links the rebuilt program.
+
+**Why the live-ins survived (measured on the live AST at render 3 with `.cache/bl-entry-repro/pf_probe.py`).** The early
+lowering materializes eight initializers `ir_N = inertia_flags`. Six have a dirty-expression target and die in DCE's
+dirty arm. Two have a register-variable target: DCE's ladder reports `observable=True` for them
+(`has_architectural_register_storage_8616`), so they are kept; `prune_unread_flag_definitions_8616` returns `False`
+because `_pure_value` refuses the runtime-state `CVariable`; and the final projection replay, which is the last pass to
+run, only rematerializes. The owner now re-proves its own initializers against the Lowering whole-function read census
+(`flag_read_keys_8616`) at every pass and expires the unread ones (`PackedFlagsLiveInExpiryStats8616`); an unkeyed target
+or an opaque census keeps the initializer and counts as a typed failure. The `extern` line disappears with them: the CLI
+emits a recorded global declaration only for a name with a standalone use in the body
+(`_global_declaration_name_has_standalone_use_8616`).
+
+**Side finding:** `tests/frontend/test_x86_16_packed_flags_state.py::test_packed_flags_live_in_expires_only_after_its_consumer`
+had been red in all three parametrizations (it asserted that DCE removes the dead initializer). It now asserts the real
+contract: DCE keeps the register write, the owner's next pass expires it.
+
+**Still cosmetic:** in the suite lane the main keeps an unused declaration `unsigned short flags;  // flags` for the expired
+variable; the direct lane drops both declarations.
+
+### The fixture CRT entry never mirrored the segment registers (tooling, fixed `d416e7884`) (2026-11-28)
+
+`msc6_runtime_support_source` defines `inertia_cs/ds/es/ss` and `inertia_init_segments()`, but
+`bind_msc6_fixture_entrypoint` appended `int main(void) { return (int)sub_XXXX(); }` without calling the initializer, so
+every `SEG_U16(inertia_ds, off)` in a rebuilt program read real-mode `0000:off`. No earlier accepted case dereferenced
+through a segment register, so it never showed. Both wrappers now declare and call `inertia_init_segments()` before the
+entry; `EntryBinding.segment_state_initialized` is recorded in the profile (a source that already defines `main` stays
+byte-for-byte and reports `false`). The fallback source builder already called it.
+
+### OPEN: an address-taken frame object is split into scalars, so the rebuilt frame is not the machine frame (2026-11-28)
+
+`bitfield_neighbors@msc51-small` now links and runs, and fails behavior: exit 1 instead of 255. Measured with
+`.cache/bl-entry-repro/seginit_experiment.py` (the suite's generated C recompiled with and without the initializer, then
+instrumented): the bitfield word reads back right (`0x14d`), the tag read `*(word *)(arg_4 + 2)` returns `0x148` instead of
+`0x234`.
+
+* Machine: `struct FlagBits flags` lives at `[bp-0xe..-0xb]` (bitfield word `[bp-0xe]`, tag `[bp-0xc]`); `main` passes
+  `lea ax,[bp-0xe]` to `flags_add_level` (writes `[bx]`), `flags_disarm` (writes `[bx]`) and `flags_score` (reads `[bx]`
+  and `[bx+2]`).
+* Generated caller: two independent scalars `local_e; // [bp-0x10]` and `local_c; // [bp-0xe]` (the direct-lane frame is
+  two bytes below the raw frame), and `&local_e` as the argument. Generated callees: raw `SEG_U16(inertia_ds,
+  PTR_U32(arg_4) + off)`.
+* In the rebuilt program MS C lays `local_c` wherever it likes, so the callee's raw read at `+2` does not hit it. Tail
+  validation cannot see this: it compares the machine model, not the rebuilt layout.
+
+The decompiler has callee evidence only for **writes** through pointer parameters (the Semantics → Alias → Widening →
+Lowering pointer-output chain, consumed by `call_output_stack_objects`); no contract records the bytes a callee **reads**
+through a pointer parameter. A correct fix needs that read-extent evidence, a caller-side frame object that spans every
+byte any callee accesses through the escaped address (here `[bp-0x10, -0xc)`), and direct slots inside the extent
+expressed as members of that object. Writing `unsigned short inertia_flags` into the harness runtime would be wrong for the
+same reason the SORTD gate rejects the name: the two reads were dead. Owner: lowering (object recovery) with a new callee
+evidence contract; `struct_value_abi` and the bc31 bitfield cell are the next cells of this class.
