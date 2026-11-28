@@ -38,12 +38,20 @@ from inertia.ir.scoped_function_ir_view import (
     ScopedFunctionCFGProjection8616,
     ScopedFunctionIRView8616,
 )
+from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
 from inertia.semantics.register_value_preservation import register_value_family_8616
 
 from .callee_stack_pointer import _word_delta_8616
 from .segment_stack_restore import _solve_stack_states
 from .stack_pointer_snapshots import _GENERAL_WORD_REGISTERS
 
+#: Every scoped view kind the IR coverage owner retains, each projecting the
+#: control surface its entry reauthenticates; a body solve needs nothing else.
+_SCOPED_BODY_VIEWS_8616: tuple[type, ...] = (
+    ScopedNearReturnContinuationView8616,
+    ScopedFunctionIRView8616,
+    ScopedIndirectTargetView8616,
+)
 _EXTERNAL_OPS_8616 = frozenset({"CALL", "INT", "INTERRUPT", "SYSCALL", "IRET"})
 _SEEDABLE_REGISTERS_8616 = frozenset(
     member
@@ -263,7 +271,7 @@ def _scoped_projection_8616(
     if coverage_failure is not None:
         return None, ScopedCalleeStackPointerFailure8616.COVERAGE_INCOMPLETE
     view = coverage.scoped_view
-    if type(view) not in (ScopedNearReturnContinuationView8616, ScopedFunctionIRView8616):
+    if type(view) not in _SCOPED_BODY_VIEWS_8616:
         return None, ScopedCalleeStackPointerFailure8616.SCOPE_UNBOUND
     if projection is None:
         return None, ScopedCalleeStackPointerFailure8616.PROJECTION_REFUSED

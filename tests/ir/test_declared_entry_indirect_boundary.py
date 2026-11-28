@@ -221,8 +221,8 @@ def test_declared_switch_entry_binds_its_dispatch_terminal_in_private_clinic_con
     assert not list(graph.edges)
 
 
-def test_caller_route_reaches_a_declared_switch_callees_conditional_bounds() -> None:
-    """A caller-transported consumer gets the callee's declared bounds and re-derives the edge."""
+def _caller_route_switch_closure() -> tuple[object, object, object, object]:
+    """Reach a declared switch callee from its caller: ``(project, caller scope, callee scope, closure)``."""
     project, boot, old, caller, module, digest = _switch_world(2)
     switch = _switch_admission(boot, old, module, digest, 2)
     caller_admission = admit_declared_function_entry_8616(
@@ -285,8 +285,28 @@ def test_caller_route_reaches_a_declared_switch_callees_conditional_bounds() -> 
         )
         assert closure is not None and failure is None
         assert closure.complete_for(callee_scope), closure.failure
+    return project, caller_scope, callee_scope, closure
+
+
+def test_caller_route_reaches_a_declared_switch_callees_conditional_bounds() -> None:
+    """A caller-transported consumer gets the callee's declared bounds and re-derives the edge."""
+    project, _caller_scope, _callee_scope, _closure = _caller_route_switch_closure()
     # The callee keeps its universal refusal: nothing was published for it.
     assert registered_function_ir_artifact_8616(project, HEAD).verdict is not FunctionIRArtifactVerdict8616.PROVEN
+
+
+def test_caller_route_closure_proves_the_switch_callees_scoped_stack_effect() -> None:
+    """The scoped body proof accepts the indirect-target view a caller route retains."""
+    from inertia.alias.scoped_callee_stack_pointer import prove_scoped_callee_stack_pointer_8616
+
+    _project, caller_scope, callee_scope, closure = _caller_route_switch_closure()
+
+    body = prove_scoped_callee_stack_pointer_8616(closure.coverage, callee_scope)
+
+    assert body.failure is None, (body.failure, body.detail)
+    assert body.complete_for(callee_scope)
+    # The callee's own declared-entry scope is a different provenance.
+    assert not body.complete_for(caller_scope)
 
 
 @pytest.mark.parametrize("argument,target", [(1, 0x1323), (3, 0x132A)])
