@@ -1313,3 +1313,66 @@ byte any callee accesses through the escaped address (here `[bp-0x10, -0xc)`), a
 expressed as members of that object. Writing `unsigned short inertia_flags` into the harness runtime would be wrong for the
 same reason the SORTD gate rejects the name: the two reads were dead. Owner: lowering (object recovery) with a new callee
 evidence contract; `struct_value_abi` and the bc31 bitfield cell are the next cells of this class.
+
+### Sweep 2026-11-28 evening, tree `b9ad9b7d1` (all fourteen sweepable cases, quiet-gated) (2026-11-28)
+
+Runner `.cache/agent-tool-output/sweep1128b.sh`, artifacts `.cache/sweep-1128b/`, table script
+`.cache/bl-entry-repro/sweep_table.py`. Not swept: both `call_composition` cells (indirect calls) and both csmith cells
+have no declared input yet; csmith was attempted without one and timed out.
+
+| case | callees | main | family (direct lane, `--timeout 300`) |
+|---|---|---|---|
+| `branches_loops@msc51-small` | 3 conditional, 1 ok | **passed**, 79 s | — |
+| `bitfield_neighbors@msc51-small` | 3 conditional | conditional 84 s | `behavior_failed`: frame object split + unsigned byte declared `char` (below) |
+| `branches_loops@bc31-small` | 3 conditional | `0x2291` timeout 128 s | budget (needs ≈146 s with the rescue) |
+| `multidim_alias@msc51-small` | 2 conditional | `0x1ab8` timeout 128 s | budget |
+| `struct_value_abi@msc51-small` | `0x1f60` validation_failed 3 s, 1 conditional | `0x1fdf` timeout 128 s | callee: `declared entry scoped CFG is unproved (layer=ir)` |
+| `array_pointer_writes@msc51-small` | 5 conditional | `0x205d` validation_failed 31 s | `Alias consumption refused: IR evidence is unknown_refuse` |
+| `array_pointer_writes@bc31-small` | 5 conditional | `0x22aa` validation_failed 23 s | same |
+| `word_comparisons@msc51-small` | 6 conditional | `0x211d` validation_failed 28 s | same |
+| `word_comparisons@bc31-small` | 6 conditional | `0x22f3` validation_failed 22 s | same |
+| `multidim_alias@bc31-small` | 2 conditional | `0x226d` validation_failed 9 s | `declared entry scoped CFG is unproved (layer=ir; APPLICATION_EMPTY: the retained proof admitted no edge for the scope to carry)` |
+| `bitfield_neighbors@bc31-small` | 3 conditional | `0x2273` validation_failed 29 s | `Cannot reopen unproved call contexts (layer=types:call_stack_inputs; failure: type_unproven)` |
+| `struct_value_abi@bc31-small` | `0x2212` error, 3 validation_failed, 2 ok | — | `0x2281`: scoped CFG `APPLICATION_EMPTY`; `0x225d`: `def_use` uninitialized-read `BP+0x7:size2`, `BP+0x5:size2` (words of a by-value struct argument); `0x2212`: clean-process error, exit 1 |
+| `csmith_seed2@msc51-small` / `@bc31-small` | 4 ok, 6 / 11 validation_failed of the first 10 / 15 | timed_out | no declared input; families not diagnosed |
+
+So the first batch is 1 of 16. The blocking families, by case count: budget (3), `IR unknown_refuse` mains (4),
+scoped CFG `APPLICATION_EMPTY` (3 functions), call-context `type_unproven` (1), frame object / byte signedness (1, the
+only cell whose four functions are all `conditional` on msc51), by-value struct argument words (1), csmith runtime
+boundary and declared inputs (2), indirect calls (2).
+
+### An unsigned byte local was declared `char` (fixed, uncommitted at the time of writing) (2026-11-28)
+
+angr renders every `SimTypeChar` as `char` whatever its signed flag (`SimTypeChar(False).c_repr(name="v")` is
+`char v`), and MS C's `char` is signed. The bitfield main keeps the loaded byte of the flags word in a temporary typed
+`SimTypeChar(False)`; the declaration said `char v69;`, and `((v69 | (v70 << 8)) & 0xfff8) >> 8` sign-extended the
+`0x85` byte, so `flags.mode = flags.mode + 1` produced the word `0xff86` instead of `0x0086` (instrumented run with
+`.cache/bl-entry-repro/seginit_experiment.py`). angr's `MakeTypecastsImplicit` had already removed the
+`(unsigned char)` widening casts because the node type is unsigned; only the declaration text disagreed.
+Callees were not hit because their byte temporaries receive the labelled type
+`SimTypeChar(False, label="unsigned char")` from the segmented-load lowering.
+
+The owner of byte signedness rendering is `inertia/lowering/semantic_cast.py`: `explicit_byte_type_8616` returns the
+labelled unsigned byte type; the CLI render binding (`_bind_codegen_render_variable_types_8616`) now binds it for
+locals, and `_normalize_signed_char_function_signature_text` names unsigned byte results and arguments as well.
+The direct-lane main now declares `unsigned char v30/v31/v65/v69/v70`.
+`branches_loops@msc51-small` still passes the whole case on the rebuilt tree (292 s on a loaded host).
+
+**A rebuilt CLI module is not test-equivalent to the one it replaces.** `inertia/cli/cli_decompilation.py` had a binary
+older than its source and toolchain; after rebuilding it, the focused files `tests/cli/test_cli_call_inventory.py`,
+`test_cli_rollback_snapshot.py`, `test_cli_semantic_rollback.py` and
+`tests/lowering/test_near_pointer_helper_call_guard.py` show 33 failures under xdist and three of them overflow the
+stack when run serially. A fresh build of the same module at HEAD without this change behaves the same (33 failures,
+the same segfaults; six tests flip between runs under xdist), so this is debt of the fresh build, not of this change:
+the tests bind methods of `_DecompileRun8616`, a `cython.cclass`, onto `SimpleNamespace` states, which the older
+binary tolerated. Any module rebuilt from now on should be compared this way (`.cache/bl-entry-repro/baseline/
+build_head_module.py` plus `.cache/agent-tool-output/swap_run.sh`) before its test differences are attributed.
+
+**Pre-existing failures seen while validating (not caused by this work):** `make ruff` is red tree-wide
+(`cli_decompilation.py` alone carries 218 findings, 209 of them `E402` because a regex constant precedes its import
+block; every new import in that file adds one more); the focused set of `cli_decompilation.py` /
+`cli_c_text_postprocess.py` / `semantic_cast.py` has nine failures with the modules loaded from source (seven
+`tests/integration/test_x86_16_package_exports.py` mocks, the 221-violation architecture check, and
+`tests/cli/test_cli_semantic_rollback.py::test_x86_retry_falls_back_to_pure_binary_clean_worker[True]`, which fails
+on the compiled tree too); three harness mocks (`_DecompileValidateOptions` lacks `decompile_declared_input`, a
+`rebuild()` stub lacks `entry_premise`, a `SimpleNamespace` lacks `codegen`).
