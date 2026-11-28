@@ -721,6 +721,82 @@ def test_structuring_replays_high_byte_projection_into_typed_condition(monkeypat
     assert typed.lhs.rhs.value == 0xFF
 
 
+def test_structuring_tags_matched_comparison_that_needs_no_projection() -> None:
+    """A typed comparison with nothing to project still owns its JCC fact.
+
+    A storage/constant compare matches its unique typed condition by key and
+    operator, but no register projection fires for it. It must still carry the
+    condition's origin tags: coverage reads those tags to find the JCC's owner.
+    """
+    from inertia.structuring.condition_evidence_closure import (
+        classify_condition_evidence_closure_8616,
+    )
+
+    codegen = _Codegen()
+    slot = CVariable(
+        SimStackVariable(-0xC, 2, ident="local_c", region=0x2000, name="local_c"),
+        codegen=codegen,
+    )
+    comparison = CBinaryOp(
+        "CmpNE",
+        slot,
+        CConstant(564, SimTypeShort(False), codegen=codegen),
+        codegen=codegen,
+        tags={"ins_addr": 0x20EF, "vex_block_addr": 0x20EA},
+    )
+    carrier = CVariable(
+        SimRegisterVariable(0, 2, ident="ir_ax", region=0x2000, name="ax"),
+        codegen=codegen,
+    )
+    root = CStatements([CAssignment(carrier, comparison, codegen=codegen)], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x1FF2, statements=root)
+    condition = ConditionIR(
+        op="ne",
+        lhs=IRValue(
+            MemSpace.SS,
+            name="bp",
+            offset=-12,
+            size=2,
+            expr=("cmp-stack", "bp"),
+            memory_access_size=2,
+            memory_access_insn=0x20EA,
+        ),
+        rhs=IRValue(MemSpace.CONST, const=564, size=2),
+        width_bits=16,
+        source=("cmp", "jne"),
+        src_insn=0x20EF,
+        block_addr=0x20EA,
+        producer_insn=0x20EA,
+        taken_target=0x20F4,
+        fallthrough_target=0x20F1,
+    )
+    before = classify_condition_evidence_closure_8616(root, (condition,), {})
+    assert not before.complete
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (condition,),
+    )
+
+    assert comparison.lhs is slot
+    assert comparison.tags["typed_condition"] is True
+    assert comparison.tags["ins_addr"] == 0x20EF
+    assert comparison.tags["vex_block_addr"] == 0x20EA
+    assert comparison.tags["condition_producer_insn"] == 0x20EA
+    assert stats == condition_materialization.SameBlockConditionRegisterProjectionStats8616(
+        raw_fact_count=1,
+        normalized_fact_count=1,
+        classified_fact_count=1,
+        materialized_count=1,
+        changed_count=0,
+    )
+    after = classify_condition_evidence_closure_8616(root, (condition,), {})
+    assert after.complete
+    assert after.materialized_keys == frozenset({(0x20EF, 0x20EA)})
+
+
 def test_structuring_preserves_noncanonical_duplicate_instruction_surface(monkeypatch) -> None:
     """One typed owner must prevent a second internal exit claiming the same fact."""
     codegen = _Codegen()

@@ -34,9 +34,8 @@ import logging
 import operator
 import os
 import time
-import typing
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 
@@ -147,7 +146,6 @@ from .condition_provenance import (
     structured_loop_segment_provenance_surface_8616,
 )
 from .condition_replay import (
-    StructuringConditionReplayFact8616,
     bind_condition_replay_identity_8616,
     condition_replay_facts_8616,
     record_condition_replay_fact_8616,
@@ -757,11 +755,19 @@ def _project_binary_condition_node_8616(
             node.rhs = replacement
         delta.changed += 1
         projected = True
-    if projected:
-        node.tags = {
-            **tags,
-            **condition_origin_tags_8616(condition),
-        }
+    if not projected:
+        # The matched comparison needed no operand projection (a storage or
+        # constant operand has no register to project). It is still the final
+        # surface of its typed fact: count it and record the origin, or
+        # condition coverage cannot find the JCC's owner.
+        delta.raw += 1
+        delta.normalized += 1
+        delta.classified += 1
+        delta.materialized += 1
+    node.tags = {
+        **tags,
+        **condition_origin_tags_8616(condition),
+    }
     return delta
 
 
