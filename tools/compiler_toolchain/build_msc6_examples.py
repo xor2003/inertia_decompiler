@@ -4159,6 +4159,62 @@ def _compose_retained_sweep(
     )
 
 
+def _cross_head_deferred_names_8616(source_text: str) -> set[str] | None:
+    """Return the callee names whose non-defining declaration defers to its definition.
+
+    ``None`` means the text does not parse and the caller leaves it unchanged.
+    A material count or value/pointer-class conflict raises an evidence error.
+    """
+    from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
+
+    try:
+        parsed = _parse_generated_c(source_text)
+    except ValueError:
+        return None
+    definitions: dict[str, object] = {}
+    for node in parsed.ext:
+        if isinstance(node, c_ast.FuncDef):
+            definitions[node.decl.name] = node
+    deferred_names: set[str] = set()
+    for node in parsed.ext:
+        if not isinstance(node, c_ast.Decl) or not isinstance(node.type, c_ast.FuncDecl):
+            continue
+        # Dynamic third-party pycparser node boundary.
+        if getattr(node, "func_body", None) is not None:
+            continue
+        name = node.name
+        if name not in definitions or not isinstance(name, str):
+            continue
+        conflict = _declaration_definition_conflict_8616(node, definitions[name])
+        if conflict is not None:
+            raise ValueError(f"cross-head signature conflict for {name}: {conflict}")
+        deferred_names.add(name)
+    return deferred_names
+
+
+def _drop_one_prototype_line_per_name_8616(source_text: str, deferred_names: set[str]) -> str:
+    """Remove exactly one unambiguous prototype line per deferred name."""
+    lines = source_text.splitlines()
+    retained: list[str] = []
+    removed: set[str] = set()
+    for line in builtins.iter(lines):
+        stripped = line.strip()
+        dropped = False
+        if stripped.endswith(";") and "{" not in stripped and "(" in stripped:
+            for name in builtins.iter(tuple(deferred_names)):
+                if re.search(rf"\b{re.escape(name)}\s*\(", stripped) and name not in removed:
+                    removed.add(name)
+                    dropped = True
+                    break
+        if not dropped:
+            retained.append(line)
+    if builtins.len(removed) != builtins.len(deferred_names):
+        # A name without exactly one unambiguous prototype line stays
+        # untouched; MS C will surface any true conflict itself.
+        return source_text
+    return "\n".join(retained) + ("\n" if source_text.endswith("\n") else "")
+
+
 def _reconcile_cross_head_declarations_8616(source_text: str) -> str:
     """Defer non-defining callee declarations to the joined definitions.
 
@@ -4173,50 +4229,10 @@ def _reconcile_cross_head_declarations_8616(source_text: str) -> str:
     value/pointer-class conflict raises an evidence error instead of a
     text patch.
     """
-    from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
-
-    try:
-        parsed = _parse_generated_c(source_text)
-    except ValueError:
-        return source_text
-    definitions: dict[str, object] = {}
-    for node in parsed.ext:
-        if isinstance(node, c_ast.FuncDef):
-            definitions[node.decl.name] = node
-    deferred_names: set[str] = set()
-    for node in parsed.ext:
-        if not isinstance(node, c_ast.Decl) or not isinstance(node.type, c_ast.FuncDecl):
-            continue
-        if getattr(node, "func_body", None) is not None:
-            continue
-        name = node.name
-        if name not in definitions or not isinstance(name, str):
-            continue
-        conflict = _declaration_definition_conflict_8616(node, definitions[name])
-        if conflict is not None:
-            raise ValueError(f"cross-head signature conflict for {name}: {conflict}")
-        deferred_names.add(name)
+    deferred_names = _cross_head_deferred_names_8616(source_text)
     if not deferred_names:
         return source_text
-    lines = source_text.splitlines()
-    retained: list[str] = []
-    removed: set[str] = set()
-    for line in builtins.iter(lines):
-        stripped = line.strip()
-        dropped = False
-        if stripped.endswith(";") and "{" not in stripped and "(" in stripped:
-            for name in builtins.iter(tuple(deferred_names)):
-                if re.search(r"\b%s\s*\(" % re.escape(name), stripped) and name not in removed:
-                    removed.add(name)
-                    dropped = True
-                    break
-        if not dropped:
-            retained.append(line)
-    if builtins.len(removed) != builtins.len(deferred_names):
-        # A name without exactly one unambiguous prototype line stays
-        # untouched; MS C will surface any true conflict itself.
-        return source_text
-    return "\n".join(retained) + ("\n" if source_text.endswith("\n") else "")
+    return _drop_one_prototype_line_per_name_8616(source_text, deferred_names)
 
 
 def _declaration_definition_conflict_8616(declaration: object, definition: object) -> object:
@@ -4228,9 +4244,9 @@ def _declaration_definition_conflict_8616(declaration: object, definition: objec
     def_params = list(def_args.params if def_args is not None else ())
     if operator.ne(len(decl_params), len(def_params)):
         return f"parameter count {len(decl_params)} != {len(def_params)}"
-    index = 0
-    for decl_param, def_param in builtins.zip(decl_params, def_params):
-        index += 1
+    for index, (decl_param, def_param) in builtins.enumerate(
+        builtins.zip(decl_params, def_params, strict=True), start=1,
+    ):
         decl_pointer = isinstance(_strip_typename_8616(decl_param), c_ast.PtrDecl)
         def_pointer = isinstance(_strip_typename_8616(def_param), c_ast.PtrDecl)
         if decl_pointer is not def_pointer:
@@ -4969,6 +4985,7 @@ def _rebuild_and_run(
     decompile_profile["entrypoint_binding"] = {
         "status": entry.status.value, "symbol": entry.symbol, "detail": entry.detail,
         "kind": entry.kind.value,
+        "segment_state_initialized": entry.segment_state_initialized,
     }
     emitted_addresses = sorted(
         int(name[4:], 16) for name in entry.defined_symbols

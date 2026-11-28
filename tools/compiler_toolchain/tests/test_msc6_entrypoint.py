@@ -10,10 +10,33 @@ def test_entry_wrapper_preserves_generated_source_and_calls_exact_entry():
     result = bind_msc6_fixture_entrypoint(source, main_address=0x1234)
     assert result.status is EntryBindingStatus.BOUND
     assert result.source.startswith(source)
-    assert "int main(void) { return (int)sub_1234(); }" in result.source
+    assert "int main(void) { inertia_init_segments(); return (int)sub_1234(); }" in result.source
     again = bind_msc6_fixture_entrypoint(result.source, main_address=0x1234)
     assert again.status is EntryBindingStatus.EXISTING
     assert again.source == result.source
+
+
+@pytest.mark.parametrize("premise", [None, {"memory": [{"address": 100, "data": "27010500"}]}])
+def test_entry_wrapper_mirrors_the_segment_registers_before_the_entry(premise):
+    """The CRT stand-in establishes the runtime segment state the generated code reads.
+
+    Generated code addresses memory through the runtime objects
+    ``inertia_cs``, ``inertia_ds``, ``inertia_es`` and ``inertia_ss``. Left at
+    their static zero they address real-mode ``0000:0000`` instead of the
+    program's own segments, so every wrapper initializes them first.
+    """
+    source = "int sub_1234(int argument) { return argument; }\nunsigned short sub_1235(void) { return 255; }\n"
+    if premise is None:
+        result = bind_msc6_fixture_entrypoint(source, main_address=0x1235)
+    else:
+        result = bind_msc6_fixture_entrypoint(
+            source, main_address=0x1234, entry_premise=premise, expected_exit_code=255
+        )
+    assert result.status is EntryBindingStatus.BOUND
+    wrapper = result.source[len(source):]
+    assert "void inertia_init_segments(void);" in wrapper
+    assert wrapper.index("inertia_init_segments();") < wrapper.index("sub_123" + ("5" if premise is None else "4") + "(")
+    assert result.segment_state_initialized is True
 
 
 @pytest.mark.parametrize("address", [None, 0x4321, -1])

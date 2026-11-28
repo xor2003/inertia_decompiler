@@ -3,7 +3,10 @@
 Layer: Tooling/gates.
 Responsibility: append only a CRT entry wrapper around an existing generated
 function. The fixture builder supplies its same-build main label address;
-neither function behavior nor argument values are recovered here.
+neither function behavior nor argument values are recovered here. The wrapper
+stands in for the startup code the original program ran before its main: it
+mirrors the live segment registers into the runtime state the generated code
+reads, then invokes the entry.
 """
 
 from __future__ import annotations
@@ -17,6 +20,10 @@ from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
 
 _INTEGER_TYPE_WORDS: frozenset[str] = frozenset({"signed", "unsigned", "char", "short", "int", "long"})
 _PONTERLESS_SHIM_BUFFER_COMMENT = "premise-declared entry arguments; values from the authenticated declaration"
+# Defined by the harness runtime support (msc6_runtime_support_source), which
+# every fixture rebuild links as INERTIA.C.
+_SEGMENT_STATE_PROTOTYPE = "void inertia_init_segments(void);"
+_SEGMENT_STATE_INIT = "inertia_init_segments();"
 
 
 class EntryBindingStatus(StrEnum):
@@ -46,7 +53,13 @@ class EntryBindingKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class EntryBinding:
-    """Unchanged generated source plus an optional explicit fixture wrapper."""
+    """Unchanged generated source plus an optional explicit fixture wrapper.
+
+    ``segment_state_initialized`` records whether the wrapper mirrors the live
+    segment registers into the runtime state before the entry runs. Only an
+    appended wrapper does; a source that already defines ``main`` is kept
+    byte-for-byte and leaves the runtime segment state at its static zero.
+    """
 
     source: str
     status: EntryBindingStatus
@@ -54,6 +67,7 @@ class EntryBinding:
     detail: str | None = None
     kind: EntryBindingKind = EntryBindingKind.REFUSED
     defined_symbols: tuple[str, ...] = ()
+    segment_state_initialized: bool = False
 
 
 def _zero_argument_integer_function(function: c_ast.FuncDef) -> bool:
@@ -125,11 +139,7 @@ def _premise_parameter_initializer(parameter: object, word_value: int) -> str | 
     if isinstance(parameter, c_ast.Typename) and isinstance(parameter.type, c_ast.PtrDecl):
         return f"((void *){word_value})"
     names: list[str] = []
-    if isinstance(parameter, c_ast.Decl) and isinstance(parameter.type, c_ast.TypeDecl):
-        identifier = parameter.type.type
-        if isinstance(identifier, c_ast.IdentifierType):
-            names = list(identifier.names)
-    elif isinstance(parameter, c_ast.Typename) and isinstance(parameter.type, c_ast.TypeDecl):
+    if (isinstance(parameter, c_ast.Decl) and isinstance(parameter.type, c_ast.TypeDecl)) or (isinstance(parameter, c_ast.Typename) and isinstance(parameter.type, c_ast.TypeDecl)):
         identifier = parameter.type.type
         if isinstance(identifier, c_ast.IdentifierType):
             names = list(identifier.names)
@@ -198,13 +208,39 @@ def bind_msc6_fixture_entrypoint(
             defined_symbols=tuple(node.decl.name for node in definitions),
         )
     entry = matches[0]
+    defined_symbols = tuple(node.decl.name for node in definitions)
     if _zero_argument_integer_function(entry):
-        wrapper = f"\n/* Fixture CRT entry; generated function body remains unchanged. */\nint main(void) {{ return (int){symbol}(); }}\n"
+        wrapper = (
+            "\n/* Fixture CRT entry; generated function body remains unchanged. */\n"
+            f"{_SEGMENT_STATE_PROTOTYPE}\n"
+            f"int main(void) {{ {_SEGMENT_STATE_INIT} return (int){symbol}(); }}\n"
+        )
         return EntryBinding(
             source + wrapper, EntryBindingStatus.BOUND, symbol,
             kind=EntryBindingKind.RESULT_PROPAGATING,
-            defined_symbols=tuple(node.decl.name for node in definitions),
+            defined_symbols=defined_symbols,
+            segment_state_initialized=True,
         )
+    return _bind_premise_adapter_entry(
+        source, symbol, entry, defined_symbols, entry_premise, expected_exit_code,
+    )
+
+
+def _bind_premise_adapter_entry(
+    source: str,
+    symbol: str,
+    entry: c_ast.FuncDef,
+    defined_symbols: tuple[str, ...],
+    entry_premise: dict | None,
+    expected_exit_code: int | None,
+) -> EntryBinding:
+    """Bind a parameterized entry from the authenticated declared entry words.
+
+    Every argument initializer comes from one declared stack word behind the
+    near return address and the wrapper returns the harvested exit expectation.
+    A missing premise, a missing word, an unsupported parameter shape or a
+    missing expectation refuses; nothing about arguments or exit codes is guessed.
+    """
     if entry_premise is None:
         return EntryBinding(source, EntryBindingStatus.REFUSED, symbol, "expected one zero-argument integer entry definition")
     words = _declared_entry_words(entry_premise)
@@ -243,10 +279,12 @@ def bind_msc6_fixture_entrypoint(
     wrapper = (
         "\n/* Fixture CRT entry; generated function body remains unchanged. "
         "Arguments come from the authenticated declared entry stack words. */\n"
-        f"int main(void) {{ (void){call}; return {expected_exit_code}; }}\n"
+        f"{_SEGMENT_STATE_PROTOTYPE}\n"
+        f"int main(void) {{ {_SEGMENT_STATE_INIT} (void){call}; return {expected_exit_code}; }}\n"
     )
     return EntryBinding(
         source + wrapper, EntryBindingStatus.BOUND, symbol,
         kind=EntryBindingKind.PREMISE_ADAPTER,
-        defined_symbols=tuple(node.decl.name for node in definitions),
+        defined_symbols=defined_symbols,
+        segment_state_initialized=True,
     )
