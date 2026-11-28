@@ -1182,3 +1182,62 @@ disabled; passes at probe ≤ 1.0.
 address-space limit, not a test (the same test passes alone with and without the limit). Use `-n`; for
 committed-build comparisons swap the builds in (`baseline/swap_two.sh` pattern), since xdist workers do not
 inherit preloads.
+
+### `_INSERT` pseudo-call kept its AIL widths; the msc51 bitfield callee closes (2026-11-28)
+
+`bitfield_neighbors@msc51-small`, callee `0x1fac` (`flags_score`) failed the recompile: `generated.c:131:10:
+error: implicit declaration of function '_INSERT'` — `cx = _INSERT(0x800, 1, (SEG_U16(..) >> 8) & 1)` for `mov ch, dl`.
+
+- Chain, verified in place (`.cache/bl-entry-repro/ail_dump_probe.py`): SSA level 0 composes the 16-bit register from its
+  byte lanes: `vvar_32{r4|2b} = Insert((8<8> Concat 0<8>), 1<64>, Extract(x, 8bits@0))`. angr's codegen renders the
+  generic Insert as `_INSERT(base, 1, (char)x)`. angr's post-codegen `MakeTypecastsImplicit.handle_CFunctionCall` then
+  collapses that cast: an unprototyped call's `prototype` is synthesized from the argument types, so the parameter type
+  equals the cast target. The value is now typed 16 bits; the typed lowering read the field width from the C type,
+  saw `shift 8 + 16 > 16`, and refused, so the pseudo-call stayed in the C.
+- Fix (`8f9f9b6ef`): `apply_codegen_insert_widths_8616` (installed by the x86-16 bootstrap) wraps
+  `CStructuredCodeGenerator._handle_Expr_Insert` and copies the AIL `Insert.bits` / `value.bits` onto the node as typed
+  tags. `lower_structured_insert_call_8616` reads them first (a C result width that disagrees refuses; a constant `Concat`
+  base that angr typed after its first lane gets the width-matching result type) and keeps the C-typed path, with its
+  refusals, for untagged nodes. Pinned by `tests/lowering/test_x86_16_structured_intrinsics.py`.
+- Result: `0x1fac` is `conditional` (was `validation_failed`); the C is `v10 = ((SEG_U16(..) >> 8) & 1 & 0xff) << 8;
+  v11 = v10 & 0xff00;`, which is the source's `flags->armed * 256U`.
+- Open: the constant base prints as `0x0800` (harmless here, both lanes are overwritten). Which `Concat` lane is `cl` and
+  which is `ch` must be checked on a one-lane overwrite before constant bases are trusted.
+
+### Direct-lane probes: the default signature catalog costs minutes (2026-11-28)
+
+Without `--signature-catalog` the CLI substitutes `default_signature_catalog_path()` and authenticates it in interpreted
+Python (`tools/signatures/omf_pat.py`, `_authenticated_library_patterns` → `_generate_pat_lines_from_omf_blob`) inside
+`_prepare_main_project_8616`, before any decompilation: more than 100 s per cold process on this host. The coverage suite's
+workers carry `INERTIA_SIGNATURE_MATCH_READ_ONLY_8616`, so suite timings never included it, but every manual direct-lane
+run did: the earlier "pre-lowering" / "unattributed ≈60 s" figures from manual bc31-main probes are inflated by it.
+Manual probes must set `INERTIA_DISABLE_SIGNATURES=1` (plus `INERTIA_ENABLE_TAIL_VALIDATION=1 INERTIA_DISABLE_TIMING=1` to
+match the suite). Hook traps in the same note: compiled `ccall` functions and module constants cannot be patched from a
+probe — hook pure-Python angr classes (Clinic stage methods, `CFunctionCall.__init__`, the post-codegen walkers);
+`CFunctionCall.__init__` takes `(callee_target, callee_func, args, *, codegen)`.
+
+### Sweep 2026-11-28, tree `371918dbc` (quiet-gated, paused at 9 of 16: the host stayed busy) (2026-11-28)
+
+| case | callees | main | family |
+|---|---|---|---|
+| `branches_loops@msc51-small` | 3 conditional, 1 ok | ok — **passed**, conditional, full program | — |
+| `branches_loops@bc31-small` | 3 conditional | `0x2291` timeout 127.6 s | budget (needs ≈146 s with the rescue) |
+| `array_pointer_writes@msc51-small` | 5 conditional | `0x205d` validation_failed 38.8 s | `Alias consumption refused: IR evidence is unknown_refuse` |
+| `array_pointer_writes@bc31-small` | 5 conditional | `0x22aa` validation_failed 38.5 s | same |
+| `word_comparisons@msc51-small` | 6 conditional | `0x211d` validation_failed 28.5 s | same |
+| `struct_value_abi@msc51-small` | `0x1fb6` conditional | `0x1fdf` timeout 127.3 s; callee `0x1f60` validation_failed 3.3 s | budget; `declared entry scoped CFG is unproved (layer=ir)` |
+| `multidim_alias@msc51-small` | 2 conditional | `0x1ab8` timeout 128.1 s | budget |
+| `bitfield_neighbors@msc51-small` | 3 conditional (after `8f9f9b6ef`) | `0x1ff2` timeout 127.4 s | budget |
+
+Not swept on this tree: `word_comparisons`, `bitfield_neighbors`, `struct_value_abi`, `multidim_alias` at bc31, both
+`call_composition` cells (indirect calls refused by design) and both csmith cells (no declared inputs). Every swept case
+has all its callees `conditional`; the main is the only failure in seven of eight. The msc51 bitfield main finishes with
+`status=ok` in 193–247 s on the direct lane when allowed the time (thread / fork lane, loaded host): its blocker is the
+120 s budget, not semantics.
+
+**Pre-existing failures (A/B identical with HEAD builds of the modules rebuilt today):** seven tests in
+`tests/integration/test_x86_16_package_exports.py` (`test_x86_16_decompiler_entry_runs_core_inside_flag_context[*]`,
+`test_x86_16_validation_acceptance_keeps_explicit_function`, `test_post_switch_cleanup_finalizer_*`) — their mock
+decompilers lack `func` / `codegen` / `cfunc` when the pipeline reaches the core; and
+`tools/dev/tests/test_decompiler_architecture_check.py::test_current_decompiler_architecture_contract_is_clean`
+reports 221 violations tree-wide (none in the files changed today).
