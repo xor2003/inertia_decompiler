@@ -66,6 +66,15 @@ from .runtime_sp_ownership import (
     runtime_sp_ownership_scope_8616,
     unowned_runtime_sp_observations_8616,
 )
+from .scoped_call_overlay import (
+    ScopedCallRescueAttempt8616,
+    ScopedCallRescueStatus8616,
+    effective_scoped_call_inputs_8616,
+    rescue_budget_seconds_8616,
+    rescue_scoped_call_overlay_8616,
+    retain_scoped_call_overlay_8616,
+    retain_scoped_call_rescue_attempt_8616,
+)
 from .semantic_cast import CSemanticCast8616
 
 
@@ -148,12 +157,13 @@ def _csi_refusal_detail_8616(
     else:
         call = block.instrs[index]
         binding = scoped_context.for_callsite(call.addr)
-        if binding is None:
+        if binding is None and not scoped_context.universal_transfers:
             cause = "scoped-binding-none"
         else:
             result = prove_scoped_call_stack_position_8616(
                 source, block.addr, index, scoped_caller_scope,
-                binding.callee_scope, context=scoped_context,
+                None if binding is None else binding.callee_scope,
+                context=scoped_context,
             )
             failure = result.failure
             cause = "scoped-prove-failed failure=%s" % (
@@ -518,16 +528,23 @@ def _site_authority_8616(
     scoped_context: object,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
 ) -> CallStackInputAuthority8616 | None:
-    """Authenticate one CALL's position under universal or scoped evidence."""
+    """Authenticate one CALL's position under universal or scoped evidence.
+
+    Under a context, a bound callsite proves through its scoped carrier and
+    any other callsite only under the context's universal-transfer policy,
+    on the scoped solve either way; a complete context refuses an unbound
+    callsite here and the gate keeps its universal refusal.
+    """
     binding: object
     if scoped_context is None:
         return prove_call_stack_position_8616(source, block.addr, index).proof
     call = block.instrs[index]
     binding = scoped_context.for_callsite(call.addr)
-    if binding is None:
+    if binding is None and not scoped_context.universal_transfers:
         return None
     result = prove_scoped_call_stack_position_8616(
-        source, block.addr, index, scoped_caller_scope, binding.callee_scope,
+        source, block.addr, index, scoped_caller_scope,
+        None if binding is None else binding.callee_scope,
         context=scoped_context,
     )
     if result.failure is not None or result.proof is None:
@@ -673,6 +690,45 @@ def _collect_plans_8616(
     return tuple(plans), None, probe_consumed
 
 
+def _rescue_unproven_positions_8616(
+    codegen: object, source: IRFunctionArtifact, nodes: object, sites: object,
+    value_uses: object, plans: object, failure: object, probe_consumed: cython.longlong,
+) -> tuple[ScopedCallStackContext8616 | None, Real16InvocationDomain8616 | None, object, object, cython.longlong]:
+    """Collect the plans again under the rescue overlay a declared-lane codegen can build.
+
+    The result is ``(context, caller scope, plans, failure, consumed)``. The
+    rescue runs only under a configured budget and keeps the overlay only
+    when every CALL proves under it; otherwise the inputs come back
+    unchanged, so the universal refusal stands and nothing retries.
+    """
+    budget: cython.double
+    expired: object
+    overlay: object
+    budget = rescue_budget_seconds_8616()
+    if budget <= 0.0:
+        _csi_log_8616("rescue-disabled", len(sites), len(plans))
+        return None, None, plans, failure, probe_consumed
+    overlay = rescue_scoped_call_overlay_8616(codegen, source, budget=budget)
+    if overlay is None:
+        _csi_log_8616("rescue-unavailable", len(sites), len(plans))
+        return None, None, plans, failure, probe_consumed
+    plans, failure, probe_consumed = _collect_plans_8616(
+        codegen, source, nodes, sites, value_uses, overlay.context, overlay.caller_scope)
+    expired = overlay.context.expired_8616
+    if failure is not None:
+        retain_scoped_call_rescue_attempt_8616(codegen, ScopedCallRescueAttempt8616(
+            source,
+            ScopedCallRescueStatus8616.EXPIRED if expired else ScopedCallRescueStatus8616.REFUSED,
+            failure,
+        ))
+        _csi_log_8616("rescue:%s%s" % (failure, " deadline" if expired else ""),
+                      len(sites), len(plans))
+        return None, None, plans, failure, probe_consumed
+    retain_scoped_call_overlay_8616(codegen, overlay)
+    _csi_log_8616("rescue:None", len(sites), len(plans))
+    return overlay.context, overlay.caller_scope, plans, failure, probe_consumed
+
+
 def lower_call_stack_inputs_8616(
     codegen: object,
     *,
@@ -681,10 +737,15 @@ def lower_call_stack_inputs_8616(
 ) -> CallStackInputResult8616 | None:
     """Preflight the entire function, keeping unknown input trees unchanged.
 
-    Without scoped inputs the universal position proof applies. With them,
-    every source CALL must authenticate through the offered context and
-    caller domain before any argument, temporary or AST change — scoped
-    evidence is never projected through the universal path.
+    Without scoped inputs the universal position proof applies first. When
+    it refuses positions, a codegen that carries a proven conditional
+    declared entry may rescue the function: the overlay built from its
+    retained call records is retained again on that codegen and every later
+    call without explicit inputs reuses it while it names the same source.
+    With explicit scoped inputs, every source CALL must authenticate through
+    the offered context and caller domain before any argument, temporary or
+    AST change — scoped evidence is never projected through the universal
+    path.
     """
     capture: object
     captured: object
@@ -702,10 +763,8 @@ def lower_call_stack_inputs_8616(
              if instruction.op == "CALL"]
     if not sites:
         return None
-    scoped = (type(scoped_context) is ScopedCallStackContext8616
-              and type(scoped_caller_scope) is Real16InvocationDomain8616)
-    if not scoped:
-        scoped_context, scoped_caller_scope = None, None
+    scoped_context, scoped_caller_scope = effective_scoped_call_inputs_8616(
+        codegen, source, scoped_context, scoped_caller_scope)
     nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
     wrappers = [node for node in iter(nodes) if isinstance(node, c.CMultiStatementExpression)
                 and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
@@ -752,6 +811,13 @@ def lower_call_stack_inputs_8616(
     plans, failure, probe_consumed = _collect_plans_8616(
         codegen, source, nodes, sites, value_uses, scoped_context, scoped_caller_scope)
     _ph_collect = _ph_time.perf_counter() - _ph_t0
+    if failure is CallStackInputFailure8616.POSITION_UNPROVEN and scoped_context is None:
+        # Universal first: only a refused universal proof asks the declared
+        # lane for a rescue, and only a complete one changes the outcome.
+        (scoped_context, scoped_caller_scope, plans, failure, probe_consumed,
+         ) = _rescue_unproven_positions_8616(
+            codegen, source, nodes, sites, value_uses, plans, failure, probe_consumed)
+        _ph_collect = _ph_time.perf_counter() - _ph_t0
     if failure is not None:
         _csi_log_8616("collect-failure:%s" % failure, len(sites), len(plans))
         return _outcome(len(sites), len(plans) + probe_consumed, failure)

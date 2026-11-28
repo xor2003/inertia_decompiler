@@ -6,21 +6,25 @@ Responsibility: derive caller-before, callee-entry and caller-after word-SP
 positions for one exact CALL through the canonical must-state stack solver,
 with the callee's caller-visible SP effect supplied by a callsite-keyed
 ``ScopedCallStackContext8616`` overlay instead of universal effect fields.
-The raw caller artifact is never mutated or re-sealed — the overlay lives
-outside the instruction. A position projects only while the carrier's dual
-scopes re-authenticate and its physical source still matches this exact
-CALL; SP-only evidence never upgrades BP or stack-byte proof.
+A callsite the context admits without a binding takes its own transfer
+from the universal effect fields, but its position still comes from the
+overlay solve. The raw caller artifact is never mutated or re-sealed — the
+overlay lives outside the instruction. A position projects only while the
+carrier's dual scopes re-authenticate and its physical source still matches
+this exact CALL; SP-only evidence never upgrades BP or stack-byte proof.
 Owns storage identity. Do not perform semantics decoding, IR production,
 lowering, structuring, rewrite, postprocess, or CLI/reporting work here.
 Do not perform lowering, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
 from inertia.ir.real16_invocation_domain import (
@@ -33,6 +37,7 @@ from inertia.ir.scoped_call_stack_coordinates import (
 
 from .call_stack_positions import (
     CallStackPosition8616,
+    _call_coordinates,
     _CallObserver,
     _predecessor_map,
 )
@@ -46,8 +51,6 @@ from .stack_restore_state import (
     StackRestoreState8616,
     join_stack_restore_states_8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "ScopedCallStackPositionFailure8616",
@@ -64,8 +67,10 @@ class ScopedCallStackPositionFailure8616(StrEnum):
     INVALID_SOURCE = "invalid_source"
     INVALID_CALL = "invalid_call"
     CONTEXT_UNBOUND = "context_unbound"
+    CONTEXT_EXPIRED = "context_expired"
     SOURCE_MISMATCH = "source_mismatch"
     DELTA_UNPROVEN = "delta_unproven"
+    TRANSFER_UNPROVEN = "transfer_unproven"
     UNKNOWN_POSITION = "unknown_position"
     FRAME_MISMATCH = "frame_mismatch"
 
@@ -79,6 +84,11 @@ class ScopedCallStackPositionResult8616:
     position requires ``position_for(caller_scope, callee_scope)``, which
     re-runs the same scoped proof under the offered domains and requires an
     identical result.
+
+    A bound callsite retains its carrier and callee domain. A callsite the
+    context admitted without a binding keeps both ``None``: its own transfer
+    is the universal effect fields, but its position was solved on the
+    scoped overlay, so it is no more a universal proof than a bound one.
     """
 
     artifact: IRFunctionArtifact | None = field(
@@ -135,6 +145,8 @@ class ScopedCallStackPositionResult8616:
         The offered scopes must share provenance with both retained domains,
         and a fresh solve under the retained context must reproduce the
         retained position exactly — source drift or foreign scopes refuse.
+        A universal-transfer site has no retained callee domain, so the
+        offered one must be absent too.
         """
         if not self._retained_position_is_accepted() or self.proof is None:
             return False
@@ -142,11 +154,16 @@ class ScopedCallStackPositionResult8616:
             return False
         if type(offered_caller_scope) is not Real16InvocationDomain8616:
             return False
-        if type(offered_callee_scope) is not Real16InvocationDomain8616:
+        if self.callee_scope is None:
+            # Only a universal-transfer site retains no callee domain.
+            if self.carrier is not None or offered_callee_scope is not None:
+                return False
+        elif type(offered_callee_scope) is not Real16InvocationDomain8616:
             return False
         if not (
             same_real16_entry_scope_8616(offered_caller_scope, self.caller_scope)
-            and same_real16_entry_scope_8616(offered_callee_scope, self.callee_scope)
+            and (self.callee_scope is None or same_real16_entry_scope_8616(
+                offered_callee_scope, self.callee_scope))
         ):
             return False
         fresh = prove_scoped_call_stack_position_8616(
@@ -267,6 +284,81 @@ def solve_scoped_stack_states_8616(
     return _solve_stack_states(artifact, call_deltas=deltas)
 
 
+@cython.ccall
+def _bound_transfer_8616(
+    call: IRInstr,
+    context: ScopedCallStackContext8616,
+    caller_scope: Real16InvocationDomain8616,
+    callee_scope: Real16InvocationDomain8616 | None,
+) -> tuple[object, object, object, ScopedCallStackPositionFailure8616 | None]:
+    """Authenticate a bound callsite's transfer: ``(carrier, net, coordinates, failure)``."""
+    carrier: object
+    coordinates: object
+    evidence_failure: object
+    net: object
+    if type(callee_scope) is not Real16InvocationDomain8616:
+        return None, None, None, ScopedCallStackPositionFailure8616.SCOPE_ABSENT
+    carrier, net, evidence_failure = _scoped_position_evidence_8616(
+        call, context, caller_scope, callee_scope,
+    )
+    if evidence_failure is not None or carrier is None or net is None:
+        return (carrier, None, None,
+                evidence_failure or ScopedCallStackPositionFailure8616.DELTA_UNPROVEN)
+    coordinates = carrier.coordinates
+    if (coordinates is None or coordinates.return_addr is None
+            or coordinates.return_frame_bytes is None
+            or coordinates.target_addr is None):
+        return carrier, None, None, ScopedCallStackPositionFailure8616.DELTA_UNPROVEN
+    return carrier, net, coordinates, None
+
+
+@cython.ccall
+def _universal_transfer_8616(
+    call: IRInstr,
+) -> tuple[object, object, ScopedCallStackPositionFailure8616 | None]:
+    """Read an unbound callsite's own transfer from the universal effect fields.
+
+    The admission is the universal owner's: an authenticated frame and a
+    proven net delta attached to this exact CALL row. The result is
+    ``(net, coordinates, failure)``.
+    """
+    coordinates: object
+    coordinates = _call_coordinates(call)
+    if (coordinates is None or coordinates.return_addr is None
+            or coordinates.return_frame_bytes is None
+            or coordinates.net_sp_delta is None
+            or coordinates.target_addr is None):
+        return None, None, ScopedCallStackPositionFailure8616.TRANSFER_UNPROVEN
+    return coordinates.net_sp_delta, coordinates, None
+
+
+def _scoped_observed_positions_8616(
+    artifact: IRFunctionArtifact, block: object, block_addr: cython.longlong,
+    instruction_index: cython.longlong, call: object,
+    caller_scope: Real16InvocationDomain8616, context: ScopedCallStackContext8616,
+) -> tuple[object, object, ScopedCallStackPositionFailure8616 | None]:
+    """Solve the caller's stack state under the overlay: ``(before, entry, failure)``."""
+    states: object
+    states = solve_scoped_stack_states_8616(artifact, caller_scope, context=context)
+    if states is None:
+        return None, None, ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND
+    predecessors = _predecessor_map(artifact)
+    incoming = tuple(states[pred] for pred in iter(predecessors[block_addr]))
+    if operator.eq(block_addr, artifact.function_addr):
+        incoming = (StackRestoreState8616(0), *incoming)
+    if not incoming:
+        return None, None, ScopedCallStackPositionFailure8616.UNKNOWN_POSITION
+    observer = _CallObserver(call)
+    _transfer_block(
+        block_addr, block.instrs[:instruction_index + 1],
+        join_stack_restore_states_8616(incoming),
+        call_observer=observer.observe,
+    )
+    if observer.caller_before is None or observer.callee_entry is None:
+        return None, None, ScopedCallStackPositionFailure8616.UNKNOWN_POSITION
+    return observer.caller_before, observer.callee_entry, None
+
+
 def prove_scoped_call_stack_position_8616(
     artifact: IRFunctionArtifact,
     block_addr: cython.longlong,
@@ -279,11 +371,14 @@ def prove_scoped_call_stack_position_8616(
     """Reproduce one CALL's scoped positions from current CFG and scopes.
 
     Authentication order mirrors the universal owner: exact source artifact,
-    exact CALL row, callsite-keyed scoped binding with physical source
-    match, projected net delta under both scopes, then the shared solver
-    with that single callsite's overlay delta. The solver applies the
-    callee's caller-visible effect at the exact instruction — downstream
-    instructions see the real post-call SP.
+    exact CALL row, then the callsite's transfer. A bound callsite
+    authenticates its scoped binding — physical source match and projected
+    net delta under both scopes. A callsite the context admits without a
+    binding takes its own transfer from the universal effect fields exactly
+    as the universal owner proves it (``callee_scope`` is then ignored); a
+    context without that policy refuses it. Either way the position comes
+    from the shared solver run with the context's overlay deltas, so
+    downstream instructions see the real post-call SP.
     """
     before: object
     block: object
@@ -292,17 +387,24 @@ def prove_scoped_call_stack_position_8616(
     carrier: object
     coordinates: object
     entry: object
-    evidence_failure: object
     net: object
-    states: object
+    position_failure: object
+    transfer_failure: object
     if (
         type(caller_scope) is not Real16InvocationDomain8616
-        or type(callee_scope) is not Real16InvocationDomain8616
         or type(context) is not ScopedCallStackContext8616
     ):
         return _failure_result_8616(
             artifact, None, block_addr, instruction_index,
             ScopedCallStackPositionFailure8616.SCOPE_ABSENT,
+        )
+    if context.expired_8616:
+        # The overlay's cooperative deadline elapsed: refuse before any
+        # re-validation, so a rescue never outlives the share it was given.
+        return _failure_result_8616(
+            artifact, None, block_addr, instruction_index,
+            ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED,
+            caller_scope=caller_scope, context=context,
         )
     block, call, call_failure = _scoped_call_target_8616(
         artifact, block_addr, instruction_index,
@@ -313,58 +415,32 @@ def prove_scoped_call_stack_position_8616(
             call_failure or ScopedCallStackPositionFailure8616.INVALID_CALL,
             caller_scope=caller_scope, callee_scope=callee_scope, context=context,
         )
-    carrier, net, evidence_failure = _scoped_position_evidence_8616(
-        call, context, caller_scope, callee_scope,
+    if context.for_callsite(call.addr) is None:
+        if not context.universal_transfers:
+            return _failure_result_8616(
+                artifact, call, block_addr, instruction_index,
+                ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND,
+                caller_scope=caller_scope, context=context,
+            )
+        net, coordinates, transfer_failure = _universal_transfer_8616(call)
+        carrier, callee_scope = None, None
+    else:
+        carrier, net, coordinates, transfer_failure = _bound_transfer_8616(
+            call, context, caller_scope, callee_scope,
+        )
+    if transfer_failure is not None:
+        return _failure_result_8616(
+            artifact, call, block_addr, instruction_index, transfer_failure,
+            caller_scope=caller_scope, callee_scope=callee_scope,
+            carrier=carrier, context=context,
+        )
+    before, entry, position_failure = _scoped_observed_positions_8616(
+        artifact, block, block_addr, instruction_index, call,
+        caller_scope, context,
     )
-    if evidence_failure is not None or carrier is None or net is None:
+    if position_failure is not None:
         return _failure_result_8616(
-            artifact, call, block_addr, instruction_index,
-            evidence_failure or ScopedCallStackPositionFailure8616.DELTA_UNPROVEN,
-            caller_scope=caller_scope, callee_scope=callee_scope,
-            carrier=carrier, context=context,
-        )
-    coordinates = carrier.coordinates
-    if (coordinates is None or coordinates.return_addr is None
-            or coordinates.return_frame_bytes is None
-            or coordinates.target_addr is None):
-        return _failure_result_8616(
-            artifact, call, block_addr, instruction_index,
-            ScopedCallStackPositionFailure8616.DELTA_UNPROVEN,
-            caller_scope=caller_scope, callee_scope=callee_scope,
-            carrier=carrier, context=context,
-        )
-    states = solve_scoped_stack_states_8616(
-        artifact, caller_scope, context=context,
-    )
-    if states is None:
-        return _failure_result_8616(
-            artifact, call, block_addr, instruction_index,
-            ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND,
-            caller_scope=caller_scope, callee_scope=callee_scope,
-            carrier=carrier, context=context,
-        )
-    predecessors = _predecessor_map(artifact)
-    incoming = tuple(states[pred] for pred in iter(predecessors[block_addr]))
-    if operator.eq(block_addr, artifact.function_addr):
-        incoming = (StackRestoreState8616(0), *incoming)
-    if not incoming:
-        return _failure_result_8616(
-            artifact, call, block_addr, instruction_index,
-            ScopedCallStackPositionFailure8616.UNKNOWN_POSITION,
-            caller_scope=caller_scope, callee_scope=callee_scope,
-            carrier=carrier, context=context,
-        )
-    observer = _CallObserver(call)
-    _transfer_block(
-        block_addr, block.instrs[:instruction_index + 1],
-        join_stack_restore_states_8616(incoming),
-        call_observer=observer.observe,
-    )
-    before, entry = observer.caller_before, observer.callee_entry
-    if before is None or entry is None:
-        return _failure_result_8616(
-            artifact, call, block_addr, instruction_index,
-            ScopedCallStackPositionFailure8616.UNKNOWN_POSITION,
+            artifact, call, block_addr, instruction_index, position_failure,
             caller_scope=caller_scope, callee_scope=callee_scope,
             carrier=carrier, context=context,
         )

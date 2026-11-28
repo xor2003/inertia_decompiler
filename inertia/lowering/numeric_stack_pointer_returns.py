@@ -9,13 +9,15 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import asdict, dataclass
+import builtins
+import dataclasses
+import operator
+from dataclasses import asdict
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 
 from inertia.pipeline.errors import PipelineHardError
@@ -35,9 +37,7 @@ from .entry_stack_pointer_capture import (
     is_entry_stack_pointer_projection_8616,
     prepare_entry_stack_pointer_capture_8616,
 )
-import dataclasses
-import operator
-import builtins
+from .scoped_call_overlay import effective_scoped_call_inputs_8616
 
 
 class NumericStackPointerLoweringStatus8616(StrEnum):
@@ -172,6 +172,8 @@ def lower_numeric_stack_pointer_returns_8616(
     captured: object
     function: object
     inventory: object
+    scoped_caller_scope: object
+    scoped_context: object
     inventory = numeric_stack_pointer_return_inventory_8616(codegen)
     function = cast(_Codegen8616, codegen).cfunc
     if inventory is None or function is None:
@@ -184,7 +186,11 @@ def lower_numeric_stack_pointer_returns_8616(
     if not numeric_stack_pointer_return_inventory_is_current_8616(inventory):
         return plans.outcome(NumericStackPointerLoweringFailure8616.SOURCE_CHANGED)
     proofs = tuple(proof for _, proof in iter(plans.entries))
-    captured = prepare_entry_stack_pointer_capture_8616(codegen, inventory.source_ir, proofs)
+    scoped_context, scoped_caller_scope = effective_scoped_call_inputs_8616(
+        codegen, inventory.source_ir, None, None)
+    captured = prepare_entry_stack_pointer_capture_8616(
+        codegen, inventory.source_ir, proofs,
+        scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
     if captured is None:
         return plans.outcome()
     failures = {

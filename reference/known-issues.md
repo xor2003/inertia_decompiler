@@ -1053,29 +1053,44 @@ boundary carries its pending markers by design (`INDIRECT_TERMINAL_PENDING` on t
 `terminal_jump_selector_window_unproved` on the default arm's jump) and `publish_function_ir_artifact_8616`
 refuses it (`ir_unavailable`). Only a scope-aware coverage closes such an artifact.
 
-**The sound route exists and is unwired — the scoped call-input overlay:**
-- `alias/scoped_call_stack_context.py`: `ScopedCallEntryBinding8616(carrier, caller_scope, callee_scope)`,
-  `ScopedCallStackContext8616`, `prove_scoped_call_stack_context_8616` — **no production caller**;
-- `semantics/scoped_call_stack_coordinates.prove_scoped_call_stack_coordinates_8616(project, summary, *,
-  instruction, block, return_frame, caller_scope, callee_scope, coverage)` → carrier
-  (`IRScopedCallStackCoordinates8616`); its body proof `prove_scoped_direct_callee_stack_effect_8616` takes the
-  coverage closed under the callee scope;
-- `alias/scoped_call_stack_positions.prove_scoped_call_stack_position_8616`, consumed by
-  `lowering/call_stack_inputs._site_authority_8616` when a context is offered;
-- `validation/validation_call_stack_inputs.validate_scoped_call_stack_inputs_8616` — **no production caller**.
-Every input is retained on the function's declared pipeline (`codegen._inertia_declared_entry_pipeline_8616`):
-`.scope` (caller domain) and `.view.proof.call_preservations[]`, each record carrying `.instruction/.block`,
-`.callee.coverage` and `.callee.state.invocation_scope` (the callee domain with its `Real16CallChainLink8616`).
-Wiring points: `decompiler_structuring_stage.py` ~3291 `apply_call_stack_input_lowering_8616(codegen)`;
-`validation_calls.py:1754` and `tail_validation.py:7313` `validate_call_stack_inputs_8616(codegen, root)`;
-the entry-SP capture revalidation and the call-input replays (`call_stack_input_replay.py`). Policy that keeps
-every accepted case on today's path: universal first; build and retain the scoped context only when the
-universal outcome is `POSITION_UNPROVEN` and every record with a callee closure binds; otherwise keep the
-universal refusal. Open contract question: `ScopedCallStackInputValidation8616` is a distinct type from
-`CallStackInputValidation8616` ("scope-restricted complete, never a universal pass") — tail validation must map
-it to the lane's `conditional` verdict rather than treat it as a universal pass or a failure.
-A fallback that mixes scoped evidence into the universal position proof is forbidden by the owner's contract
-("scoped evidence is never projected through the universal path").
+**The scoped call-input overlay is wired (opt-in, bounded) — and it is a cost problem now (2026-11-28):**
+- Landed: `lowering/scoped_call_overlay.py` owns the rescue policy. The gate stays universal-first; on
+  `POSITION_UNPROVEN` a declared-lane codegen may rescue: `rescue_scoped_call_overlay_8616` binds every
+  entry-domain call record whose callee closed under an invocation domain (`chain_artifact` = the artifact the
+  callee chain bound; `chain_projection` = the codegen's `CallSemanticProjection8616` when the solved artifact
+  is its output), the context admits the remaining calls under `universal_transfers` (own transfer from the
+  universal effect fields, position from the scoped solve — the bc31 main's `0x22bc`/`0x22cd` need exactly this
+  and no callee scope), the overlay is retained on the codegen and resolved by every capture consumer
+  (`effective_scoped_call_inputs_8616`: the gate, `numeric_stack_pointer_returns`, the validator).
+  `validate_call_stack_inputs_8616` validates under the retained overlay and returns a typed
+  `CallStackInputValidationScope8616` (`bound_callsites` / `transfer_callsites`); the verdict stays
+  `conditional` through the declared entry premise.
+- Found on the way: the Semantics projection appends `CALL_OUTPUT` rows at the callsite address after the
+  physical `CALL` (constant target, no origin); the context now matches `CALL` rows only. The solved artifact
+  is not row-identical to the chain-bound one (332 `op` / 459 `args` differences, 5 raw refusals resolved), so
+  the derivation is authenticated through the typed projection, never structurally.
+- Measured on the real main with `--timeout 900`: the rescue plans and **materializes all five calls**
+  (`CSI rescue:None sites=5 plans=5`, `CSI materialized sites=5 plans=5`) — collect 113 s, capture 105 s. One
+  scoped re-validation costs ≈15 s: `net_sp_delta_for` runs two complete re-proofs of the callee body (≈7 s
+  each; `same_real16_entry_scope_8616` ≈0.7 s, three per re-proof). The 120 s budget has ≈26 s of headroom
+  over the 94 s refusal baseline, so the default stays **off**: `INERTIA_SCOPED_CALL_RESCUE_BUDGET=<seconds>`
+  is the opt-in cooperative share; it rides on the context (`deadline`, `CONTEXT_EXPIRED`), every consumer
+  refuses past it, and a refused or expired rescue is attempted once per codegen and source
+  (`ScopedCallRescueAttempt8616`). With a 15 s budget the main proves one site, stops at the next with a typed
+  `context_expired` (lowering 20.6 s) and ends as the same clean `validation_failed`; with no budget the main
+  is on its previous path (`rescue-disabled`, lowering 0.01–0.04 s).
+- Next levers, in order: (1) make scoped re-validation affordable — the universal path settles a proven
+  revalidation per ambient request (`ambient_complete_revalidation_8616`) and memoizes the body solve; the
+  scoped body result does neither, and `net_sp_delta_for` re-proves twice; (2) behind the gate, tail validation
+  raises `structured AST query index belongs to a different root` in `_def_use_call_output_definitions_8616`
+  (the index is built on the validator's logical root while the def-use consumer requires
+  `codegen.cfunc.statements`; angr's resilience swallows it and the stage ends `unknown_refuse`);
+  (3) a later lowering on the same codegen refused `context_unbound` for the retained overlay — the scoped
+  evidence stops re-validating in that phase (not yet diagnosed).
+Tests: `tests/alias/test_scoped_call_stack_positions.py` (chain projection, universal transfer, expired
+context), `tests/lowering/test_scoped_call_stack_inputs.py` (rescue on a real `DeclaredEntryPipeline8616`,
+no-budget refusal, malformed budget, single attempt, expired overlay). The fixture world yields a real
+pipeline in 1.4 s via `prepare_declared_entry_pipeline_8616` with the invocation source reinstalled.
 
 **Load-induced refusal, not a regression:** under a saturated host (probe ≥ 2.4 s) the main's entry view fails
 with `application_refused: retained dependencies do not close over the source CALL census`. The final

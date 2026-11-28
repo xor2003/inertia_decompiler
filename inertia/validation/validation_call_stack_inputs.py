@@ -15,6 +15,7 @@ import builtins
 import dataclasses
 import operator
 from copy import copy
+from dataclasses import field
 from enum import StrEnum
 from typing import Protocol, cast
 
@@ -53,6 +54,7 @@ from inertia.lowering.runtime_sp_ownership import (
     runtime_sp_ownership_scope_8616,
     unowned_runtime_sp_observations_8616,
 )
+from inertia.lowering.scoped_call_overlay import retained_scoped_call_overlay_8616
 from inertia.semantics.callsite_summary import structured_callsite_addr_8616
 
 
@@ -99,8 +101,48 @@ class _CallStackInputObservation8616:
 
 
 @dataclasses.dataclass(frozen=True, )
+class _CallStackInputWalk8616(_CallStackInputObservation8616):
+    """One validation walk, naming which verified contexts needed a scoped proof."""
+
+    bound_callsites: tuple[cython.longlong, ...] = ()
+    transfer_callsites: tuple[cython.longlong, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True, )
+class CallStackInputValidationScope8616:
+    """The retained scoped overlay a scope-restricted verdict revalidated under.
+
+    ``bound_callsites`` name the CALLs proven through a scoped carrier and
+    ``transfer_callsites`` those proven on the scoped solve with their own
+    universal transfer. A verdict carrying this scope is never a universal
+    pass, whatever its issues say: the caller is accepted only under its
+    declared entry.
+    """
+
+    caller_scope: Real16InvocationDomain8616 = field(compare=False, repr=False)
+    context: ScopedCallStackContext8616 = field(compare=False, repr=False)
+    bound_callsites: tuple[cython.longlong, ...]
+    transfer_callsites: tuple[cython.longlong, ...]
+
+
+@dataclasses.dataclass(frozen=True, )
 class CallStackInputValidation8616(_CallStackInputObservation8616):
-    """Pure logical view and the census that authorizes each projected context."""
+    """Pure logical view and the census that authorizes each projected context.
+
+    ``scope`` is ``None`` for a universal verdict. Set, it names the retained
+    overlay every verified context revalidated under: the verdict is then
+    scope-restricted by construction and stays conditional through the
+    caller's declared entry premise.
+    """
+
+    scope: CallStackInputValidationScope8616 | None = field(
+        default=None, compare=False, repr=False,
+    )
+
+    @property
+    def scope_restricted(self) -> cython.bint:
+        """Return whether the verified contexts needed the retained scoped overlay."""
+        return self.scope is not None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -342,7 +384,7 @@ def _logical_view(root: object, contexts: object) -> object:
 
 
 
-def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputObservation8616:
+def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputWalk8616:
     """Keep failed source authentication visible instead of treating it as no calls."""
     try:
         source = cast(_ActualCodegenRoot8616, codegen)._inertia_vex_ir_artifact
@@ -351,14 +393,14 @@ def _unknown_source_8616(codegen: object, root: object) -> _CallStackInputObserv
     raw = (sum(instruction.op == "CALL" for block in iter(source.blocks) for instruction in iter(block.instrs))
            if isinstance(source, IRFunctionArtifact) else 0)
     issues = (CallStackInputIssue8616(CallStackInputIssueKind8616.SOURCE, None),) if raw else ()
-    return _CallStackInputObservation8616(root, raw, 0, issues)
+    return _CallStackInputWalk8616(root, raw, 0, issues)
 
 
 def _validate_call_inputs_8616(
     codegen: object, root: object,
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
-) -> _CallStackInputObservation8616:
+) -> _CallStackInputWalk8616:
     """Shared validation walk parameterized by the offered context and domain."""
     function: object
     source: object
@@ -376,7 +418,7 @@ def _validate_call_inputs_8616(
         calls = [instruction for instruction in iter(calls) if instruction.addr not in consumed_probe]
     function = cast(_ActualCodegenRoot8616, codegen).cfunc
     if calls and (function is None or function.statements is not root):
-        return _CallStackInputObservation8616(root, len(calls), 0,
+        return _CallStackInputWalk8616(root, len(calls), 0,
             (CallStackInputIssue8616(CallStackInputIssueKind8616.SOURCE, None),))
     wrappers = [node for node in builtins.iter(_iter_c_nodes_deep_8616(root))
                 if isinstance(node, c.CMultiStatementExpression) and CALL_STACK_INPUT_BINDING_TAG_8616 in node.tags]
@@ -415,16 +457,50 @@ def _validate_call_inputs_8616(
     # call, verified or not, so no summary family depends on which side of a
     # compared boundary could verify; the issues above stay the verdict.
     logical = _logical_view(root, projections) if projections else root
-    return _CallStackInputObservation8616(logical, len(calls), len(contexts), tuple(issues))
+    scoped_sites = tuple(
+        (item.marker.position.callsite_addr, item.marker.authority)
+        for item in iter(contexts)
+        if item.marker.position is not None
+        and type(item.marker.authority) is ScopedCallPositionAuthority8616
+    )
+    return _CallStackInputWalk8616(
+        logical, len(calls), len(contexts), tuple(issues),
+        tuple(sorted(site for site, authority in iter(scoped_sites)
+                     if authority.result.carrier is not None)),
+        tuple(sorted(site for site, authority in iter(scoped_sites)
+                     if authority.result.carrier is None)),
+    )
 
 
 @cython.ccall
 def validate_call_stack_inputs_8616(codegen: object, root: object) -> CallStackInputValidation8616:
-    """Require one independently verified architectural input per real source CALL."""
-    observed = _validate_call_inputs_8616(codegen, root, None, None)
+    """Require one independently verified architectural input per real source CALL.
+
+    A codegen that retained a scoped overlay for its current source — a
+    declared-lane caller the universal proof refused — is validated under
+    that overlay, and the verdict names the scope it needed. Such a verdict
+    is scope-restricted, never a universal pass.
+    """
+    overlay: object
+    scope: object
+    source = current_call_stack_source_8616(codegen)
+    overlay = None if source is None else retained_scoped_call_overlay_8616(codegen, source)
+    if overlay is None:
+        observed = _validate_call_inputs_8616(codegen, root, None, None)
+        return CallStackInputValidation8616(
+            observed.root, observed.raw_fact_count,
+            observed.materialized_count, observed.issues)
+    observed = _validate_call_inputs_8616(
+        codegen, root, overlay.context, overlay.caller_scope)
+    scope = None
+    if observed.materialized_count:
+        scope = CallStackInputValidationScope8616(
+            overlay.caller_scope, overlay.context,
+            observed.bound_callsites, observed.transfer_callsites,
+        )
     return CallStackInputValidation8616(
-        observed.root, observed.raw_fact_count,
-        observed.materialized_count, observed.issues)
+        observed.root, observed.raw_fact_count, observed.materialized_count,
+        observed.issues, scope)
 
 
 @dataclasses.dataclass(frozen=True, )

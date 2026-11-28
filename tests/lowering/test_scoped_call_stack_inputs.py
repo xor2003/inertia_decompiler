@@ -17,6 +17,7 @@ import copy
 import json
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from itertools import count
@@ -30,16 +31,23 @@ from angr.analyses.decompiler.structured_codegen import c
 from angr.knowledge_plugins.functions.function import Function
 from angr.sim_type import SimTypeFunction, SimTypeInt, SimTypeShort
 
+import inertia.ir.entry_domain_call_preservation as call_owner
 from inertia.alias.scoped_call_stack_context import (
     ScopedCallEntryBinding8616,
     ScopedCallStackContext8616,
     prove_scoped_call_stack_context_8616,
 )
 from inertia.frontend.x86_16.lift_86_16 import Lifter86_16  # noqa: F401
+from inertia.ir.declared_entry_pipeline import (
+    DeclaredEntryPipeline8616,
+    prepare_declared_entry_pipeline_8616,
+    retain_declared_entry_pipeline_8616,
+)
 from inertia.ir.function_artifact import IRFunctionArtifact
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
 from inertia.ir.scoped_call_stack_coordinates import IRScopedCallStackCoordinates8616
+from inertia.ir.ssa_function import build_x86_16_function_ssa
 from inertia.lowering.call_stack_input_contracts import (
     CALL_STACK_INPUT_BINDING_TAG_8616,
 )
@@ -53,6 +61,15 @@ from inertia.lowering.entry_stack_pointer_capture import (
     observe_entry_stack_pointer_capture_8616,
     prepare_entry_stack_pointer_capture_8616,
 )
+from inertia.lowering.scoped_call_overlay import (
+    ScopedCallRescueStatus8616,
+    ScopedCallStackOverlay8616,
+    effective_scoped_call_inputs_8616,
+    rescue_scoped_call_overlay_8616,
+    retain_scoped_call_overlay_8616,
+    retained_scoped_call_overlay_8616,
+    retained_scoped_call_rescue_attempt_8616,
+)
 from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputFailure8616,
     CallStackInputStatus8616,
@@ -61,7 +78,10 @@ from inertia.pipeline.errors import PipelineHardError
 from inertia.pipeline.structured_ast_output import (
     observe_structured_ast_output_8616,
 )
+from inertia.semantics.call_outputs import materialize_call_outputs_8616
 from inertia.semantics.call_return_segment import ReturnSegmentFrame8616
+from inertia.semantics.call_stack_effect_pipeline import CallSemanticProjection8616
+from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.scoped_call_stack_coordinates import (
     prove_scoped_call_stack_coordinates_8616,
@@ -72,6 +92,7 @@ from inertia.validation.validation_call_stack_inputs import (
     validate_call_stack_inputs_8616,
     validate_scoped_call_stack_inputs_8616,
 )
+from tests.alias.test_call_stack_positions import _fixture as _universal_fixture
 from tests.pipeline.test_structured_ast_output import _actual_ast
 from tests.support.scoped_stack_fixture import (
     CALL2_RET_1,
@@ -653,3 +674,278 @@ def test_scoped_snapshot_is_diagnostic_not_restored_authority() -> None:
         codegen, codegen.cfunc.statements, scoped_context=context,
         scoped_caller_scope=caller_scope)
     assert verdict.complete
+
+
+def _near_summary(callsite: int, return_addr: int) -> CallsiteSummary8616:
+    """Describe the fixture's one near call to the declared callee."""
+    return CallsiteSummary8616(
+        callsite_addr=callsite, target_addr=CALLEE, return_addr=return_addr,
+        kind="near", arg_count=0, arg_widths=(), stack_cleanup=None,
+        return_register=None, return_used=None,
+    )
+
+
+def _codegen_for(
+    project: angr.Project, function_addr: int, callsites: tuple[int, ...],
+    callee_addr: int = CALLEE,
+) -> SimpleNamespace:
+    """Angr-facing codegen namespace with one bound structured call per callsite."""
+    counter = count()
+    codegen = SimpleNamespace(
+        project=project, next_node_idx=lambda: next(counter),
+        next_ident=lambda name: name, display_vvar_ids=False,
+        cstyle_null_cmp=False, stmt_comments={}, expr_comments={},
+        display_block_addrs=False, use_compound_assignments=False,
+        prettify_thiscall=False, show_casts=True, const_formats={},
+        max_str_len=2048, kb=project.kb, _func=None,
+        default_simtype_from_bits=lambda bits, signed=False: None,
+    )
+    root = c.CStatements([], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=function_addr, statements=root, variables_in_use={},
+        variable_manager=project.kb.variables[function_addr], refresh=lambda: None)
+    codegen._variables_in_use = codegen.cfunc.variables_in_use
+    calls: list[Any] = []
+    for site in callsites:
+        target = Function(project.kb.functions, callee_addr, name="callee")
+        target.prototype = SimTypeFunction([], SimTypeShort(False)).with_arch(
+            project.arch)
+        calls.append(c.CFunctionCall(
+            "callee", target, [], tags={"ins_addr": site}, codegen=codegen))
+    if len(calls) == 1:
+        root.statements = [c.CReturn(c.CBinaryOp(
+            "Add", calls[0], c.CConstant(1, SimTypeInt(False), codegen=codegen),
+            codegen=codegen), codegen=codegen)]
+    else:
+        root.statements = [
+            c.CExpressionStatement(calls[0], codegen=codegen),
+            c.CReturn(c.CBinaryOp(
+                "Add", calls[1], c.CConstant(1, SimTypeInt(False), codegen=codegen),
+                codegen=codegen), codegen=codegen)]
+    return codegen
+
+
+def _declared_lane_codegen(
+    ax_seed: int, callsites: tuple[int, ...] = (CALLSITE,),
+) -> tuple[SimpleNamespace, CallSemanticProjection8616]:
+    """Caller codegen carrying a real proven declared entry and its projection as source.
+
+    The fixture installs its invocation source only while it builds; the
+    entry pipeline needs it installed, so it is reinstalled for exactly that
+    preparation. The solved source is then the real call-Semantics projection
+    of the pipeline's raw artifact — the same shape the decompiler exposes.
+    """
+    parts = build_scoped_stack_parts_8616(ax_seed, CALLEE_LOOP, two_calls=len(callsites) == 2)
+    project = cast(angr.Project, parts["project"])
+    codegen = _codegen_for(project, CALLER, callsites)
+    call_owner.install_real16_invocation_source_8616(
+        project, call_owner.Real16InvocationSource8616(
+            boot=parts["boot"], boot_recompute=parts["recompute"],
+            callsite_index=parts["index"], function_entries=(parts["admission"],)))
+    try:
+        entry = prepare_declared_entry_pipeline_8616(project, codegen, CALLER)
+        assert isinstance(entry, DeclaredEntryPipeline8616)
+    finally:
+        call_owner.install_real16_invocation_source_8616(project, None)
+    retain_declared_entry_pipeline_8616(codegen, entry)
+    raw = entry.bundle.artifact
+    effects = materialize_call_stack_effects_8616(raw, {}, project=project)
+    outputs = materialize_call_outputs_8616(effects.function, {})
+    ssa = build_x86_16_function_ssa(outputs.function)
+    projection = CallSemanticProjection8616(raw, effects, outputs, ssa)
+    returns = {CALLSITE: RETURN_ADDR, CALL2_SITE_1: CALL2_RET_1, CALL2_SITE_2: CALL2_RET_2}
+    codegen._inertia_callsite_summary_inventory_8616 = {
+        site: _near_summary(site, returns[site]) for site in callsites}
+    codegen._inertia_vex_ir_artifact = projection.outputs.function
+    codegen._inertia_vex_ir_function_ssa = ssa
+    codegen._inertia_call_semantic_projection_8616 = projection
+    return codegen, projection
+
+
+def test_declared_caller_rescues_through_its_retained_records(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Universal first: the refused caller is rescued, retained and revalidated in scope."""
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, projection = _declared_lane_codegen(4)
+    solved = projection.outputs.function
+    assert retained_scoped_call_overlay_8616(codegen) is None
+
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None and result.status is CallStackInputStatus8616.MATERIALIZED
+    overlay = retained_scoped_call_overlay_8616(codegen, solved)
+    assert overlay is not None and overlay.bound_callsites == (CALLSITE,)
+    assert overlay.context.universal_transfers
+    assert overlay.context.chain_artifact is projection.source_ir
+    assert overlay.context.chain_projection is projection
+    verdict = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+    assert not verdict.issue_tokens() and verdict.materialized_count == 1
+    assert verdict.scope_restricted
+    assert verdict.scope is not None
+    assert verdict.scope.context is overlay.context
+    assert verdict.scope.bound_callsites == (CALLSITE,)
+    assert verdict.scope.transfer_callsites == ()
+    # The rescued caller keeps the AX=4 net -4 transfer through materialization.
+    assert _compile_and_run(codegen, tmp_path / 'rescued.c', 0x8000) == (
+        (0x8000 - 1) & 0xffff, 1, (0x8000 - 4) & 0xffff, 0x8000 >> 16)
+    # The overlay names the artifact it was built for; another source reuses nothing.
+    assert retained_scoped_call_overlay_8616(codegen, replace(solved)) is None
+
+
+def test_gate_without_a_declared_entry_keeps_the_universal_refusal() -> None:
+    """No proven declared entry on the codegen: nothing is rescued or retained."""
+    _parts, artifact, codegen, calls, _context, _d = _world(0)
+    original = codegen.cfunc.statements
+
+    assert rescue_scoped_call_overlay_8616(codegen, artifact, budget=60.0) is None
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None
+    assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN
+    assert retained_scoped_call_overlay_8616(codegen) is None
+    assert codegen.cfunc.statements is original and calls[0].args == []
+
+
+def test_rescued_overlay_refuses_a_derivation_without_its_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A solved artifact derived from the chain-bound one needs the projection naming both."""
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, projection = _declared_lane_codegen(4)
+    solved = projection.outputs.function
+    codegen._inertia_call_semantic_projection_8616 = None
+
+    assert rescue_scoped_call_overlay_8616(codegen, solved, budget=60.0) is None
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None
+    assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN
+    assert retained_scoped_call_overlay_8616(codegen) is None
+
+
+def test_policy_never_admits_a_call_without_any_transfer() -> None:
+    """One binding among two scoped-only calls leaves the other refused, tree untouched."""
+    parts, _artifact, codegen, calls, context, _d = _world(4, two_calls=True)
+    caller_scope = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    original = codegen.cfunc.statements
+    partial = ScopedCallStackContext8616(context.bindings[:1], universal_transfers=True)
+
+    result = lower_call_stack_inputs_8616(
+        codegen, scoped_context=partial, scoped_caller_scope=caller_scope)
+
+    assert result is not None
+    assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN
+    assert codegen.cfunc.statements is original
+    assert [tuple(call.args or []) for call in calls] == [(), ()]
+    # Both bindings together still lower the same tree.
+    complete = lower_call_stack_inputs_8616(
+        codegen, scoped_context=context, scoped_caller_scope=caller_scope)
+    assert complete is not None
+    assert complete.status is CallStackInputStatus8616.MATERIALIZED
+
+
+def test_universal_transfer_call_materializes_as_scope_restricted(tmp_path: Path) -> None:
+    """A call with a proven universal transfer lowers and validates on the retained solve."""
+    parts, _artifact, _scoped_codegen, _calls, _context, _d = _world(0)
+    caller_scope = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    project, solved, _block, _index = _universal_fixture(
+        "e80500 83c001 c3 90 89e0 c3", 0x1000)
+    # ``e8 05 00`` at 0x1000 returns into 0x1003, so the callee is ``mov ax,sp; ret`` at 0x1008.
+    codegen = _codegen_for(
+        cast(angr.Project, project), 0x1000, (0x1000,), callee_addr=0x1008)
+    codegen._inertia_vex_ir_artifact = solved
+    retain_scoped_call_overlay_8616(codegen, ScopedCallStackOverlay8616(
+        ScopedCallStackContext8616((), universal_transfers=True), caller_scope, solved))
+
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None and result.status is CallStackInputStatus8616.MATERIALIZED
+    verdict = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+    assert not verdict.issue_tokens() and verdict.materialized_count == 1
+    assert verdict.scope_restricted
+    assert verdict.scope is not None
+    assert verdict.scope.bound_callsites == ()
+    assert verdict.scope.transfer_callsites == (0x1000,)
+    # The explicit scoped API binds nothing here and refuses the same tree.
+    explicit = validate_scoped_call_stack_inputs_8616(
+        codegen, codegen.cfunc.statements,
+        scoped_context=ScopedCallStackContext8616(), scoped_caller_scope=caller_scope)
+    assert not explicit.complete and explicit.issue_tokens()
+
+
+def test_rescue_is_off_without_a_configured_budget() -> None:
+    """No budget configured: even a rescued-shaped caller keeps its universal refusal."""
+    codegen, _projection = _declared_lane_codegen(4)
+    original = codegen.cfunc.statements
+
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None
+    assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN
+    assert retained_scoped_call_overlay_8616(codegen) is None
+    assert retained_scoped_call_rescue_attempt_8616(
+        codegen, cast(IRFunctionArtifact, codegen._inertia_vex_ir_artifact)) is None
+    assert codegen.cfunc.statements is original
+
+
+def test_malformed_rescue_budget_is_an_operator_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A budget that is not a number is raised, never read as off or as unlimited."""
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "soon")
+    codegen, _projection = _declared_lane_codegen(4)
+
+    with pytest.raises(ValueError, match="INERTIA_SCOPED_CALL_RESCUE_BUDGET"):
+        lower_call_stack_inputs_8616(codegen)
+
+
+def test_refused_rescue_is_attempted_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rescue that refused is retained as refused; the next lowering does not retry it."""
+    import inertia.lowering.scoped_call_overlay as overlay_module
+    from inertia.ir.scoped_call_stack_coordinates import (
+        ScopedCallStackCoordinateFailure8616,
+    )
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _projection = _declared_lane_codegen(4)
+    solved = cast(IRFunctionArtifact, codegen._inertia_vex_ir_artifact)
+    prove = overlay_module.prove_scoped_call_stack_coordinates_8616
+    attempts: list[int] = []
+
+    def refusing_carrier(*args: Any, **kwargs: Any) -> Any:
+        attempts.append(1)
+        return replace(
+            prove(*args, **kwargs),
+            failure=ScopedCallStackCoordinateFailure8616.EFFECT_REFUSED)
+
+    monkeypatch.setattr(
+        overlay_module, "prove_scoped_call_stack_coordinates_8616", refusing_carrier)
+    for _ in range(2):
+        result = lower_call_stack_inputs_8616(codegen)
+        assert result is not None
+        assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN
+
+    attempt = retained_scoped_call_rescue_attempt_8616(codegen, solved)
+    assert attempt is not None
+    assert attempt.status is ScopedCallRescueStatus8616.REFUSED
+    assert attempts == [1]
+    assert retained_scoped_call_overlay_8616(codegen) is None
+
+
+def test_expired_overlay_resolves_to_nothing() -> None:
+    """An overlay past its budget is not retained evidence for any consumer."""
+    parts, artifact, codegen, _calls, context, _d = _world(0)
+    caller_scope = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    expired = prove_scoped_call_stack_context_8616(
+        context.bindings, deadline=time.monotonic() - 1.0)
+    assert expired is not None and expired.expired_8616
+
+    retain_scoped_call_overlay_8616(
+        codegen, ScopedCallStackOverlay8616(expired, caller_scope, artifact))
+
+    assert retained_scoped_call_overlay_8616(codegen, artifact) is None
+    assert effective_scoped_call_inputs_8616(codegen, artifact, None, None) == (None, None)
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result is not None
+    assert result.failure is CallStackInputFailure8616.POSITION_UNPROVEN

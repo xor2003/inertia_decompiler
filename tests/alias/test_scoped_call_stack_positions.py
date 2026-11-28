@@ -8,8 +8,11 @@ every refusal path revokes rather than defaults.
 
 from __future__ import annotations
 
+import operator
+from copy import copy
 from dataclasses import replace
 from pathlib import Path
+from time import monotonic
 from typing import cast
 
 import angr
@@ -36,11 +39,16 @@ from inertia.ir.function_artifact import IRFunctionArtifact
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
 from inertia.ir.scoped_call_stack_coordinates import IRScopedCallStackCoordinates8616
+from inertia.ir.ssa_function import build_x86_16_function_ssa
+from inertia.semantics.call_outputs import materialize_call_outputs_8616
 from inertia.semantics.call_return_segment import ReturnSegmentFrame8616
+from inertia.semantics.call_stack_effect_pipeline import CallSemanticProjection8616
+from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.scoped_call_stack_coordinates import (
     prove_scoped_call_stack_coordinates_8616,
 )
+from tests.alias.test_call_stack_positions import _fixture as _universal_fixture
 from tests.support.scoped_stack_fixture import (
     CALL2_RET_1,
     CALL2_RET_2,
@@ -400,3 +408,132 @@ def test_foreign_secondary_call_refuses(tmp_path: Path) -> None:
     assert context2 is not None
     assert solve_scoped_stack_states_8616(
         artifact, parts["caller_domain"], context=context2) is not None
+
+
+def _projected_world(
+    ax_seed: int,
+) -> tuple[
+    dict[str, object], IRFunctionArtifact, CallSemanticProjection8616,
+    ScopedCallStackContext8616,
+]:
+    """Build the declared world and a real call-Semantics projection of its caller."""
+    parts, raw, _block, _index, _instr, _carrier, context = _world(ax_seed)
+    effects = materialize_call_stack_effects_8616(
+        raw, {}, project=cast(angr.Project, parts["project"]))
+    outputs = materialize_call_outputs_8616(effects.function, {})
+    ssa = build_x86_16_function_ssa(outputs.function)
+    projection = CallSemanticProjection8616(raw, effects, outputs, ssa)
+    assert projection.outputs.function is not raw
+    return parts, raw, projection, context
+
+
+def test_chain_projection_reaches_exactly_its_output_artifact(tmp_path: Path) -> None:
+    """A derived artifact is solved only through the projection naming the chain-bound source."""
+    parts, raw, projection, context = _projected_world(4)
+    caller = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    callee = cast(Real16InvocationDomain8616, parts["callee_domain"])
+    projected = projection.outputs.function
+
+    # The chains bound the raw artifact: the unlinked context refuses the projected one.
+    assert context.call_deltas_for(caller, projected) is None
+    assert solve_scoped_stack_states_8616(projected, caller, context=context) is None
+    linked = prove_scoped_call_stack_context_8616(
+        context.bindings, chain_artifact=raw, chain_projection=projection)
+    assert linked is not None and linked.chain_artifact is raw
+    assert linked.call_deltas_for(caller, raw) == context.call_deltas_for(
+        caller, raw) == {CALLSITE: -4}
+    assert linked.call_deltas_for(caller, projected) == {CALLSITE: -4}
+    # Nothing else is that derivation: a copy of the raw artifact, or the
+    # projected artifact named as what the chains bound.
+    assert linked.call_deltas_for(caller, copy(raw)) is None
+    assert prove_scoped_call_stack_context_8616(
+        context.bindings, chain_artifact=projected, chain_projection=projection) is None
+    assert prove_scoped_call_stack_context_8616(
+        context.bindings, chain_artifact=copy(raw), chain_projection=projection) is None
+    assert prove_scoped_call_stack_context_8616(
+        context.bindings, chain_projection=projection) is None
+
+    block_addr, index, call, block = _call_site(projected)
+    result = prove_scoped_call_stack_position_8616(
+        projected, block_addr, index, caller, callee, context=linked)
+    assert result.failure is None, result.failure
+    proof = result.position_for(caller, callee)
+    assert proof is not None
+    assert (proof.caller_before_offset, proof.callee_entry_offset,
+            proof.caller_after_offset) == (0, -2, -4)
+
+    # The decompiler's projection appends call-output rows at the callsite
+    # address after the physical CALL; they never hide the CALL row.
+    object.__setattr__(block, "instrs", (
+        *block.instrs, IRInstr("CALL_OUTPUT", None, (), addr=call.addr)))
+    assert linked.call_deltas_for(caller, projected) == {CALLSITE: -4}
+    after = prove_scoped_call_stack_position_8616(
+        projected, block_addr, index, caller, callee, context=linked)
+    assert after.failure is None, after.failure
+    assert operator.eq(after.proof, proof)
+
+
+def test_unbound_callsite_needs_its_own_universal_transfer(tmp_path: Path) -> None:
+    """Under the rescue policy an unbound CALL proves only with a universal transfer of its own."""
+    parts, _raw, projection, _context = _projected_world(4)
+    caller = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    policy = ScopedCallStackContext8616((), universal_transfers=True)
+    complete = ScopedCallStackContext8616()
+
+    # The selector-loop callee's transfer is universally unproven: without a
+    # binding there is no evidence, so the policy refuses instead of guessing.
+    block_addr, index, _call, _block = _call_site(projection.outputs.function)
+    refused = prove_scoped_call_stack_position_8616(
+        projection.outputs.function, block_addr, index, caller, None, context=policy)
+    assert refused.failure is ScopedCallStackPositionFailure8616.TRANSFER_UNPROVEN
+    # A context without the policy refuses the unbound callsite first.
+    unbound = prove_scoped_call_stack_position_8616(
+        projection.outputs.function, block_addr, index, caller, None, context=complete)
+    assert unbound.failure is ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND
+
+    # A plain near call to a `ret` callee carries a proven universal transfer:
+    # the policy admits it without any binding, and it stays scope-restricted.
+    _project, solved, block, index = _universal_fixture(
+        "e80500 83c001 c3 90 89e0 c3", 0x1000)
+    block_addr = block.addr
+    admitted = prove_scoped_call_stack_position_8616(
+        solved, block_addr, index, caller, None, context=policy)
+    assert admitted.failure is None, admitted.failure
+    assert admitted.carrier is None and admitted.callee_scope is None
+    proof = admitted.position_for(caller, None)
+    assert proof is not None
+    assert (proof.caller_before_offset, proof.callee_entry_offset,
+            proof.caller_after_offset) == (0, -2, 0)
+    # No callee domain may be offered for a site that retained none.
+    assert admitted.position_for(
+        caller, cast(Real16InvocationDomain8616, parts["callee_domain"])) is None
+    assert admitted.complete_for(caller, None)
+    # Without the policy the same proof is unavailable through the scoped path.
+    assert prove_scoped_call_stack_position_8616(
+        solved, block_addr, index, caller, None, context=complete,
+    ).failure is ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND
+
+
+def test_expired_context_proves_nothing(tmp_path: Path) -> None:
+    """Past its cooperative deadline an overlay refuses before any re-validation."""
+    parts, artifact, block_addr, index, _instr, _carrier, context = _world(4)
+    caller = cast(Real16InvocationDomain8616, parts["caller_domain"])
+    callee = cast(Real16InvocationDomain8616, parts["callee_domain"])
+    live = prove_scoped_call_stack_context_8616(
+        context.bindings, deadline=monotonic() + 60.0)
+    expired = prove_scoped_call_stack_context_8616(
+        context.bindings, deadline=monotonic() - 1.0)
+    assert live is not None and not live.expired_8616
+    assert expired is not None and expired.expired_8616
+    # The deadline itself is typed: anything but a float refuses the context.
+    assert prove_scoped_call_stack_context_8616(context.bindings, deadline=1) is None
+
+    assert live.call_deltas_for(caller, artifact) == {CALLSITE: -4}
+    assert expired.call_deltas_for(caller, artifact) is None
+    assert solve_scoped_stack_states_8616(artifact, caller, context=expired) is None
+    refused = prove_scoped_call_stack_position_8616(
+        artifact, block_addr, index, caller, callee, context=expired)
+    assert refused.failure is ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED
+    assert refused.proof is None
+    assert (refused.raw_fact_count, refused.classified_fact_count,
+            refused.materialized_count, refused.failure_count) == (1, 0, 0, 1)

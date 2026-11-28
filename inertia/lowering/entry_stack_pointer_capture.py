@@ -9,14 +9,16 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import MutableMapping
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimType, SimTypeInt, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimTemporaryVariable, SimVariable
@@ -36,9 +38,6 @@ from inertia.semantics.numeric_stack_pointer_returns import (
 
 from .c_ast_utils import _iter_c_nodes_deep_8616
 from .gp_register_state import _record_runtime_gp_global_8616, runtime_gp_state_expr_8616
-import dataclasses
-import operator
-import builtins
 
 _CAPTURE_TAG = "inertia_entry_sp_capture_8616"
 _WORD_MASK = 0xffff
@@ -111,15 +110,36 @@ class ScopedCallPositionAuthority8616:
         if scoped_context is None or type(scoped_context) is not ScopedCallStackContext8616:
             return False
         binding = scoped_context.for_callsite(position.callsite_addr)
+        if result.carrier is None:
+            # A universal-transfer site keeps no carrier and no callee domain;
+            # no binding may have appeared for it, and its own retained
+            # context must reproduce the position before any offered one does.
+            if binding is not None or result.callee_scope is not None:
+                return False
+            if operator.ne(result.position_for(scoped_caller_scope, None), position):
+                return False
+            return bool(
+                scoped_context is result.context
+                or self._fresh_under(source, scoped_context, scoped_caller_scope, None)
+            )
         if binding is None or binding.carrier is not result.carrier:
             return False
         if operator.ne(result.position_for(scoped_caller_scope, binding.callee_scope), position):
             return False
         if scoped_context is result.context:
             return True
+        return self._fresh_under(source, scoped_context, scoped_caller_scope, binding.callee_scope)
+
+    def _fresh_under(
+        self, source: IRFunctionArtifact, scoped_context: ScopedCallStackContext8616,
+        scoped_caller_scope: Real16InvocationDomain8616 | None,
+        callee_scope: Real16InvocationDomain8616 | None,
+    ) -> cython.bint:
+        """Re-run the scoped proof under the offered context; require the retained position."""
+        position = self.position
         fresh = prove_scoped_call_stack_position_8616(
-            source, result.block_addr, result.instruction_index,
-            scoped_caller_scope, binding.callee_scope, context=scoped_context,
+            source, self.result.block_addr, self.result.instruction_index,
+            scoped_caller_scope, callee_scope, context=scoped_context,
         )
         return fresh.failure is None and operator.eq(fresh.proof, position)
 
@@ -532,7 +552,7 @@ def revalidate_entry_stack_pointer_capture_8616(
     scoped_context: ScopedCallStackContext8616 | None = None,
     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
     preferred_tmp_id: cython.longlong = -1,
-) -> "EntryStackPointerCaptureObservation8616 | None":
+) -> EntryStackPointerCaptureObservation8616 | None:
     """Observe the capture, or re-publish it from this owner's own record.
 
     Regeneration rebuilds the structured tree and drops the published capture
