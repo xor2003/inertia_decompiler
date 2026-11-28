@@ -1877,3 +1877,21 @@ def test_normalize_pointer_param_numeric_view_text_no_pointer_params_noop():
 }
 """
     assert _normalize_pointer_param_numeric_view_text(c_text) == c_text
+
+
+def test_normalize_unsigned_char_function_signature_uses_typed_prototype():
+    c_text = """\
+char rotate_left(char value, char count)
+{
+    return (char)((value << count) | (value >> (8 - count)));
+}
+"""
+    prototype = SimTypeFunction([SimTypeChar(False), SimTypeChar(False)], SimTypeChar(False))
+    codegen = SimpleNamespace(cfunc=SimpleNamespace(functy=prototype))
+    function = SimpleNamespace(name="rotate_left")
+
+    rewritten = _normalize_signed_char_function_signature_text(c_text, function, codegen)
+
+    assert "unsigned char rotate_left(unsigned char value, unsigned char count)" in rewritten
+    assert "return (char)((value << count)" in rewritten
+

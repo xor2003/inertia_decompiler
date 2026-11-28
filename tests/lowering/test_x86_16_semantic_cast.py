@@ -12,6 +12,7 @@ from angr.sim_variable import SimStackVariable
 from archinfo import ArchX86
 
 import inertia.lowering.real_mode_linear as real_mode_linear
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.segmented_memory_lowering import (
     materialize_runtime_helper_segment_carriers_8616,
@@ -19,6 +20,7 @@ from inertia.lowering.segmented_memory_lowering import (
 from inertia.lowering.semantic_cast import (
     CSemanticCast8616,
     RequiredAssignmentCastReconcileStatus8616,
+    explicit_byte_type_8616,
     reconcile_required_assignment_cast_8616,
 )
 from inertia.lowering.stack_lowering import (
@@ -305,3 +307,46 @@ def test_runtime_segment_carrier_pass_keeps_plain_narrowing_value(tmp_path: Path
     after = execute('after')
     assert before == after == 0x2345
     assert not changed and returned.retval is required
+
+
+@pytest.mark.parametrize("char_default", ["-fsigned-char", "-funsigned-char"])
+def test_explicit_byte_type_declares_an_unsigned_byte_independent_of_plain_char(tmp_path, char_default):
+    """A variable proven to hold an unsigned byte is declared ``unsigned char``.
+
+    angr renders every ``SimTypeChar`` as ``char`` whatever its signed flag. Under
+    MS C, and under ``-fsigned-char``, a plain ``char`` sign-extends at every
+    widening use, so a byte recomposed from such variables loses its high bit.
+    """
+    compiler = shutil.which("gcc")
+    assert compiler is not None, "gcc is required for explicit byte type execution"
+    declared = explicit_byte_type_8616(SimTypeChar(False)).c_repr(name="value")
+    assert declared == "unsigned char value"
+    program = (
+        f"int main(void) {{ {declared}; unsigned char high; int low; int up;"
+        " for (low = 0; low < 256; ++low) { value = (unsigned char)low;"
+        " for (up = 0; up < 256; ++up) { high = (unsigned char)up;"
+        " int actual = ((value | (high << 8)) & 0xfff8) >> 8;"
+        " int expected = (((unsigned short)value | ((unsigned short)high << 8)) & 0xfff8) >> 8;"
+        " if (actual != expected) return 1; } } return 0; }"
+    )
+    executable = tmp_path / "explicit-byte-type"
+    compiled = subprocess.run(
+        [compiler, "-std=c99", "-Wall", "-Werror", "-O2", char_default, "-x", "c", "-", "-o", str(executable)],
+        input=program, text=True, capture_output=True, check=False,
+    )
+    assert compiled.returncode == 0, compiled.stderr + program
+    assert subprocess.run([str(executable)], check=False).returncode == 0, program
+
+
+def test_explicit_byte_type_leaves_signed_labelled_and_non_byte_types_alone() -> None:
+    arch = Arch86_16()
+    signed = SimTypeChar(True)
+    labelled = SimTypeChar(False, label="uint8_t")
+    word = SimTypeShort(False)
+    assert explicit_byte_type_8616(signed) is signed
+    assert explicit_byte_type_8616(labelled) is labelled
+    assert explicit_byte_type_8616(word) is word
+    bound = explicit_byte_type_8616(SimTypeChar(False).with_arch(arch))
+    # Dynamic angr type boundary: the arch binding is a private third-party field.
+    assert getattr(bound, "_arch", None) is arch
+    assert bound.c_repr(name="value") == "unsigned char value"

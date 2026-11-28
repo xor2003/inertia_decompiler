@@ -41,7 +41,7 @@ from typing import TypedDict as TypedDict
 
 import angr
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeBottom, SimTypeShort
+from angr.sim_type import SimTypeBottom, SimTypeChar, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.cli.c_text_cleanup import normalize_unresolved_c_text
@@ -335,6 +335,7 @@ from inertia.lowering.segmented_memory_lowering import (
 from inertia.lowering.segmented_memory_reasoning import (
     apply_x86_16_segmented_memory_reasoning as apply_x86_16_segmented_memory_reasoning,
 )
+from inertia.lowering.semantic_cast import explicit_byte_type_8616
 from inertia.lowering.stack_aggregate_objects import (
     reapply_stack_aggregate_object_facts_8616 as reapply_stack_aggregate_object_facts_8616,
 )
@@ -1179,6 +1180,10 @@ def _bind_codegen_render_variable_types_8616(codegen: object) -> None:
                 return SimTypeShort(False).with_arch(arch)
             except Exception:
                 return SimTypeShort(False)
+        # A byte proven unsigned keeps its signed flag only through the label:
+        # angr declares every SimTypeChar as ``char``, which MS C reads as signed.
+        if isinstance(type_, SimTypeChar):
+            type_ = explicit_byte_type_8616(type_)
         if type_ is None or getattr(type_, "_arch", None) is not None or not hasattr(type_, "with_arch"):
             return type_
         try:

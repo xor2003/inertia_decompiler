@@ -11,22 +11,19 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimType, SimTypeChar, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeShort
-from angr.sim_variable import SimVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
-import dataclasses
-import operator
-import builtins
 
 
 class CSemanticCast8616(
@@ -36,8 +33,8 @@ class CSemanticCast8616(
 
     def c_repr_chunks(
         self,
-        indent = 0,
-        asexpr = False,
+        indent: int = 0,
+        asexpr: bool = False,
     ) -> Iterator[tuple[str, object]]:
         """Render the required C conversion independently of ``show_casts``."""
         del indent, asexpr
@@ -59,6 +56,29 @@ class CSemanticCast8616(
         yield from structured_c.CExpression._try_c_repr_chunks(self.expr)
         if wrap_expression:
             yield ")", parenthesis
+
+
+#: The C name of a byte proven unsigned. angr renders every ``SimTypeChar`` as
+#: ``char``; the label carries the signed flag into the declaration text.
+_UNSIGNED_BYTE_NAME_8616: str = "unsigned char"
+
+
+@cython.ccall
+def explicit_byte_type_8616(type_: SimType) -> SimType:
+    """Return the unsigned byte type whose C declaration names its signedness.
+
+    angr renders every ``SimTypeChar`` as ``char`` whatever its signed flag, and
+    plain ``char`` is signed under MS C. A local, argument or result proven to
+    hold an unsigned byte must be declared ``unsigned char``, or every widening
+    use sign-extends it. Signed, already labelled and non-byte types are
+    returned unchanged.
+    """
+    if type(type_) is not SimTypeChar or type_.label is not None or type_.signed is not False:
+        return type_
+    explicit = SimTypeChar(False, label=_UNSIGNED_BYTE_NAME_8616)
+    # Dynamic angr type boundary: the arch binding is a private third-party field.
+    arch = getattr(type_, "_arch", None)
+    return explicit if arch is None else explicit.with_arch(arch)
 
 
 class RequiredAssignmentCastReconcileStatus8616(StrEnum):

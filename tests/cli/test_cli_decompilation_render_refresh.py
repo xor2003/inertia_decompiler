@@ -8,7 +8,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
     CVariable,
 )
-from angr.sim_type import SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 import inertia.postprocess.decompiler_postprocess as postprocess
@@ -1266,3 +1266,50 @@ def test_x86_16_clinic_policy_disables_ite_diamonds_only_for_straightline_cfgs()
         ("rewrite_ites_to_diamonds", False),
     ]
     assert enforce_x86_16_clinic_options_8616(options, function=branching) == options
+
+
+def test_render_binding_declares_unsigned_bytes_explicitly() -> None:
+    """The render binding names the signedness of a proven unsigned byte local.
+
+    angr renders ``SimTypeChar(False)`` as ``char``; under MS C that declares a
+    signed byte, so every widening use of the local sign-extends it.
+    """
+    class _Codegen(SimpleNamespace):
+        def __init__(self):
+            super().__init__()
+            self._idx = 0
+
+        def next_idx(self, _name):
+            self._idx += 1
+            return self._idx
+        def next_node_idx(self) -> int:
+            return self.next_idx("")
+        def next_ident(self, name: str) -> str:
+            return name
+
+    node_codegen = _Codegen()
+    node_codegen.project = SimpleNamespace(arch=Arch86_16())
+    byte = CVariable(
+        SimStackVariable(-2, 1, base="bp", name="byte_value"),
+        variable_type=SimTypeChar(False),
+        codegen=node_codegen,
+    )
+    word = CVariable(
+        SimStackVariable(-4, 2, base="bp", name="word_value"),
+        variable_type=SimTypeShort(False),
+        codegen=node_codegen,
+    )
+    cfunc = SimpleNamespace(
+        variables_in_use={byte.variable: byte, word.variable: word},
+        unified_local_vars={
+            byte.variable: {(byte, SimTypeChar(False))},
+            word.variable: {(word, SimTypeShort(False))},
+        },
+    )
+    cli_decompilation._bind_codegen_render_variable_types_8616(
+        SimpleNamespace(project=node_codegen.project, cfunc=cfunc)
+    )
+
+    assert byte.variable_type.c_repr(name="value") == "unsigned char value"
+    assert next(iter(cfunc.unified_local_vars[byte.variable]))[1].c_repr(name="value") == "unsigned char value"
+    assert word.variable_type.c_repr(name="value") == "unsigned short value"

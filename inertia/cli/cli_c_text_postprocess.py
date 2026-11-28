@@ -7,18 +7,20 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
+import operator
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import angr
+import cython
 from angr.sim_type import SimTypeChar, SimTypeShort
 
 from inertia.cli.cli_output import (
@@ -40,9 +42,6 @@ from .cli_c_ast_rewrites import (
     _normalize_16bit_signed_offset,
 )
 from .cli_interrupt_modeling import _interrupt_wrapper_call_text as _interrupt_wrapper_call_text
-import dataclasses
-import operator
-import builtins
 
 print: Any = _timestamped_print
 __all__ = [
@@ -3154,8 +3153,22 @@ def _replace_header_and_join_8616(
     return _join_lines_like_input_8616(lines, c_text)
 
 
+def _byte_signature_name_8616(type_: SimTypeChar, text: str) -> str:
+    """Prefix a ``char`` signature type with the byte's proven signedness.
+
+    angr renders every ``SimTypeChar`` as ``char``, and plain ``char`` is signed
+    under MS C, so a byte whose signed flag is known must name it.
+    """
+    signed = _dynamic_text_attr(type_, "signed", True)
+    if signed is False:
+        return f"unsigned {text}"
+    if signed is True:
+        return f"signed {text}"
+    return text
+
+
 def _normalize_signed_char_function_signature_text(c_text: object, function: object, codegen: object) -> object:
-    """Render typed signed-byte function signatures explicitly as ``signed char``."""
+    """Render typed byte function signatures with their proven signedness."""
     located: object
     arg_text: object
     index: object
@@ -3174,8 +3187,8 @@ def _normalize_signed_char_function_signature_text(c_text: object, function: obj
     lines, match, header_index = located
 
     ret_text = match.group("ret").strip()
-    if isinstance(return_type, SimTypeChar) and bool(_dynamic_text_attr(return_type, "signed", True)) and ret_text == "char":
-        ret_text = "signed char"
+    if isinstance(return_type, SimTypeChar) and ret_text == "char":
+        ret_text = _byte_signature_name_8616(return_type, ret_text)
 
     args = _split_args_8616(match.group("args"))
     rewritten_args: list[str] = []
@@ -3183,8 +3196,8 @@ def _normalize_signed_char_function_signature_text(c_text: object, function: obj
     for index, arg_text in enumerate(args):
         arg_type = arg_types[index] if index < len(arg_types) else None
         stripped = arg_text.strip()
-        if isinstance(arg_type, SimTypeChar) and bool(_dynamic_text_attr(arg_type, "signed", True)) and stripped.startswith("char "):
-            rewritten_args.append(f"signed {stripped}")
+        if isinstance(arg_type, SimTypeChar) and stripped.startswith("char "):
+            rewritten_args.append(_byte_signature_name_8616(arg_type, stripped))
             changed = True
             continue
         rewritten_args.append(arg_text)
@@ -4688,8 +4701,8 @@ def _sorted_metadata_stack_aliases(
     if not aliases:
         return []
     if negatives_last:
-        return sorted(tuple(aliases.items()), key=lambda item: (item[0] < 0, item[0], str(item[1])))
-    return sorted(tuple(aliases.items()), key=lambda item: (item[0], str(item[1])))
+        return sorted(aliases.items(), key=lambda item: (item[0] < 0, item[0], str(item[1])))
+    return sorted(aliases.items(), key=lambda item: (item[0], str(item[1])))
 
 
 @cython.ccall
@@ -5935,7 +5948,7 @@ def _apply_interrupt_replacements_8616(interrupt_replacements: Mapping[str, Sequ
     source_replacements: object
 
     for source_name, source_replacements in sorted(
-        tuple(interrupt_replacements.items()), key=lambda item: len(item[0]), reverse=True
+        interrupt_replacements.items(), key=lambda item: len(item[0]), reverse=True
     ):
         for replacement in source_replacements:
             c_text, count = re.subn(
@@ -5965,7 +5978,7 @@ def _format_known_helper_calls(
         name: object
         nonlocal c_text
         mappings = _helper_literal_mappings_8616(project)
-        for literal, name in sorted(tuple(mappings.items()), key=lambda item: len(item[0]), reverse=True):
+        for literal, name in sorted(mappings.items(), key=lambda item: len(item[0]), reverse=True):
             c_text = re.sub(rf"(?<![A-Za-z_]){re.escape(literal)}(?=\s*\()", name, c_text)
 
         c_text = _apply_wrapper_calls_8616(project, function, c_text)
