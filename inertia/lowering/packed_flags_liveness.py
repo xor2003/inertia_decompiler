@@ -12,11 +12,13 @@ SSA values remain consumers. Unknown identities and side effects are retained.
 """
 
 from __future__ import annotations
+
+import builtins
+import dataclasses
+import operator
 import typing
+
 import cython
-
-from dataclasses import dataclass
-
 from angr.ailment.expression import VirtualVariable
 from angr.analyses.decompiler.structured_codegen import c as c
 from angr.sim_variable import SimRegisterVariable
@@ -34,11 +36,10 @@ from inertia.semantics.expression_analysis import (
 
 from .packed_flags_calls import call_has_no_implicit_status_inputs_8616, flag_artifact_for_structured_root_8616
 from .physical_registers import physical_register_offset_8616
-import dataclasses
-import operator
-import builtins
 
-_ValueKey = typing.TypeAliasType("_ValueKey", tuple[str, int | str, int | str | None])
+_ValueKey = typing.TypeAliasType(  # noqa: UP040 - PEP 695 `type` is not compilable by Cython
+    "_ValueKey", tuple[str, int | str, int | str | None]
+)
 
 
 @cython.ccall
@@ -100,6 +101,24 @@ def _read_keys(
             value = getattr(node, attribute, None)
             work.extend(_iter_c_node_children_8616(value))
     return reads
+
+
+@cython.ccall
+def flag_value_keys_8616(node: object) -> frozenset[_ValueKey]:
+    """Return the exact SSA and shared emitted-storage keys of one FLAGS-shaped leaf."""
+    return _value_keys(node)
+
+
+@cython.ccall
+def flag_read_keys_8616(root: object, flags_offset: cython.longlong) -> object:
+    """Return the whole-function read keys of FLAGS-shaped values.
+
+    The result is a ``frozenset`` of the keys ``flag_value_keys_8616`` yields,
+    or ``None`` when the tree holds a payload the census cannot inspect. Every
+    structured scope contributes and an assignment's plain write target does
+    not, so a consumer treats only a disjoint key set as proof of "unread".
+    """
+    return _read_keys(root, flags_offset)
 
 
 @cython.ccall
