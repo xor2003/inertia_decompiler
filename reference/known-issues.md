@@ -1023,3 +1023,67 @@ at 110 s while another session's build saturated the host (probe 1.07 → 2.39 a
 really gained ~20 s from the typed TEST/or conditions is NOT yet measured: rerun the suite and one
 `/usr/bin/time` direct-lane run when the probe is ≤ 1.1 s before and after; if the gain is real, profile with
 `INERTIA_OTEL_SPANS=1 INERTIA_OTEL_FULL_JSONL=1 INERTIA_OTEL_SPAN_FILE=…` (structuring stage first).
+
+### Final-tree state on a quiet host (2026-11-28 02:45–02:58, tree ac8dcd1b8, probe 0.9–1.0)
+
+| case | result |
+|---|---|
+| branches_loops@msc51-small | **passed**, conditional proof, full program — classify 13.4 s, sum_to 22.6 s ok, switch_fold 21.1 s, main 69.2 s |
+| branches_loops@bc31-small | classify 8.8 s, sum_to 8.3 s, switch_fold 11.6 s conditional; main 94.3 s `validation_failed` (`structuring=conditional; postprocess=changed`) |
+
+The msc51 main did not get slower: 69.2 s here, 69.3 s at 20:44. The 93 s seen at 01:38 was host load. An
+`INERTIA_OTEL_FULL_JSONL=1` direct-lane run took 229 s wall while its own `direct.decompile_job` span says
+75.8 s — full JSONL tracing is not a timing instrument; read span durations, never the wall clock of a
+traced run.
+
+### Declared switch callee: return census closes; the caller's last gate is the scoped stack effect (2026-11-28)
+
+`ac8dcd1b8`: `_CleanupScan8616` follows the dispatch target a declared head proved
+(`declared_extent_surface_8616`, reading only the boundary the IR owner already retains). In the caller's
+process the switch callee's census now closes (one return, purge 0) and the entry view passes; a quiet-host A/B
+with the route disabled shows the old verdict unchanged, so the change is safe. At the call site the refusals
+went from three (`caller_cleanup_unproven, callee_terminal_evidence_incomplete, callee_stack_effect_unproven`)
+to two; `callee_stack_effect_unproven` is the real one (the caller-cleanup refusal cascades from it).
+
+**Why it remains:** `prove_call_stack_coordinates_8616` needs the callee's body SP effect through the universal
+pipeline (`callee_stack_effects._body_stack_proof_8616`): boundary → registered/built artifact → publication →
+`prove_ir_boundary_coverage_8616` → SP solver. For a switch callee the universal boundary lookup has nothing
+(`boundary_missing`). Feeding it the declared conditional boundary does not help: the raw IR of a conditional
+boundary carries its pending markers by design (`INDIRECT_TERMINAL_PENDING` on the dispatch block,
+`terminal_jump_selector_window_unproved` on the default arm's jump) and `publish_function_ir_artifact_8616`
+refuses it (`ir_unavailable`). Only a scope-aware coverage closes such an artifact.
+
+**The sound route exists and is unwired — the scoped call-input overlay:**
+- `alias/scoped_call_stack_context.py`: `ScopedCallEntryBinding8616(carrier, caller_scope, callee_scope)`,
+  `ScopedCallStackContext8616`, `prove_scoped_call_stack_context_8616` — **no production caller**;
+- `semantics/scoped_call_stack_coordinates.prove_scoped_call_stack_coordinates_8616(project, summary, *,
+  instruction, block, return_frame, caller_scope, callee_scope, coverage)` → carrier
+  (`IRScopedCallStackCoordinates8616`); its body proof `prove_scoped_direct_callee_stack_effect_8616` takes the
+  coverage closed under the callee scope;
+- `alias/scoped_call_stack_positions.prove_scoped_call_stack_position_8616`, consumed by
+  `lowering/call_stack_inputs._site_authority_8616` when a context is offered;
+- `validation/validation_call_stack_inputs.validate_scoped_call_stack_inputs_8616` — **no production caller**.
+Every input is retained on the function's declared pipeline (`codegen._inertia_declared_entry_pipeline_8616`):
+`.scope` (caller domain) and `.view.proof.call_preservations[]`, each record carrying `.instruction/.block`,
+`.callee.coverage` and `.callee.state.invocation_scope` (the callee domain with its `Real16CallChainLink8616`).
+Wiring points: `decompiler_structuring_stage.py` ~3291 `apply_call_stack_input_lowering_8616(codegen)`;
+`validation_calls.py:1754` and `tail_validation.py:7313` `validate_call_stack_inputs_8616(codegen, root)`;
+the entry-SP capture revalidation and the call-input replays (`call_stack_input_replay.py`). Policy that keeps
+every accepted case on today's path: universal first; build and retain the scoped context only when the
+universal outcome is `POSITION_UNPROVEN` and every record with a callee closure binds; otherwise keep the
+universal refusal. Open contract question: `ScopedCallStackInputValidation8616` is a distinct type from
+`CallStackInputValidation8616` ("scope-restricted complete, never a universal pass") — tail validation must map
+it to the lane's `conditional` verdict rather than treat it as a universal pass or a failure.
+A fallback that mixes scoped evidence into the universal position proof is forbidden by the owner's contract
+("scoped evidence is never projected through the universal path").
+
+**Load-induced refusal, not a regression:** under a saturated host (probe ≥ 2.4 s) the main's entry view fails
+with `application_refused: retained dependencies do not close over the source CALL census`. The final
+re-collection re-authenticates each callee scope (`record.preserved_registers_for(scope)` returns no effects on
+refusal); a slow host makes those authentications miss their internal deadlines. Reproduced with the new route
+disabled; passes at probe ≤ 1.0.
+
+**Testing note:** a long serial pytest run of `tests/semantics` dies silently around its 21st file — the 6 GB
+address-space limit, not a test (the same test passes alone with and without the limit). Use `-n`; for
+committed-build comparisons swap the builds in (`baseline/swap_two.sh` pattern), since xdist workers do not
+inherit preloads.
