@@ -7,6 +7,7 @@ bytes the machine program reads before any BP-relative store writes them on
 every path from the function entry. Validation consumes the result as typed
 evidence that a structured read of an undefined local reproduces the machine
 program instead of introducing a read the machine never makes.
+Owns typed Value, Address, Condition, instruction facts, and lossless normalization.
 Only negative machine-BP offsets of STABLE SS addresses take part. Stores
 through other addresses (pointers, SP-relative pushes, callees) are not
 credited here, exactly as the structured def-use walk cannot see them, so the

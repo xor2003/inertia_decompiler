@@ -5252,3 +5252,8 @@ QA_PYTEST_TARGETS += tests/ir/test_real16_census_fact_ownership.py
 
 # Reviewed evidence owners in the development typing cohort.
 LINTERS_DEV_MYPY_FILES += inertia/alias/stack_pointer_alias_map.py inertia/postprocess/optimization/rule_runtime.py tools/dosunit/recursive_proofs/recursive_joint_identity.py
+
+# Machine-uninitialized frame reads: IR evidence the def-use walk consumes.
+QA_TYPED_FILES += inertia/ir/machine_uninitialized_stack_reads.py
+QA_RUFF_TARGETS += inertia/ir/machine_uninitialized_stack_reads.py tests/ir/test_machine_uninitialized_stack_reads.py
+QA_PYTEST_TARGETS += tests/ir/test_machine_uninitialized_stack_reads.py

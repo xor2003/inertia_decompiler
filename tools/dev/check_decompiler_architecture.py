@@ -1576,6 +1576,7 @@ _PROMOTED_TYPED_FILES = (
     "inertia/ir/indexed_induction_write_census.py",
     "inertia/ir/ir_boundary_cfg.py",
     "inertia/ir/logical_constant_word_receipt.py",
+    "inertia/ir/machine_uninitialized_stack_reads.py",
     "inertia/ir/memory_offset_word_value.py",
     "inertia/ir/no_effect_instructions.py",
     "inertia/ir/real16_invocation_domain.py",
