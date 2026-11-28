@@ -359,16 +359,15 @@ def _scoped_observed_positions_8616(
     return observer.caller_before, observer.callee_entry, None
 
 
-def prove_scoped_call_stack_position_8616(
+def _prove_scoped_call_stack_position_under_traversal_8616(
     artifact: IRFunctionArtifact,
     block_addr: cython.longlong,
     instruction_index: cython.longlong,
     caller_scope: Real16InvocationDomain8616 | None,
     callee_scope: Real16InvocationDomain8616 | None,
-    *,
     context: ScopedCallStackContext8616 | None,
 ) -> ScopedCallStackPositionResult8616:
-    """Reproduce one CALL's scoped positions from current CFG and scopes.
+    """Body of one scoped position proof; the public owner supplies the traversal.
 
     Authentication order mirrors the universal owner: exact source artifact,
     exact CALL row, then the callsite's transfer. A bound callsite
@@ -460,3 +459,38 @@ def prove_scoped_call_stack_position_8616(
         artifact, call, carrier, caller_scope, callee_scope, context,
         block_addr, instruction_index, proof, None, "", 1, 1, 1, 1, 0,
     )
+
+
+def prove_scoped_call_stack_position_8616(
+    artifact: IRFunctionArtifact,
+    block_addr: cython.longlong,
+    instruction_index: cython.longlong,
+    caller_scope: Real16InvocationDomain8616 | None,
+    callee_scope: Real16InvocationDomain8616 | None,
+    *,
+    context: ScopedCallStackContext8616 | None,
+) -> ScopedCallStackPositionResult8616:
+    """Reproduce one CALL's scoped positions from current CFG and scopes.
+
+    One proof is one declared-entry dependency request. The entry scope
+    comparisons, the callee coverage re-validation and the body solve it
+    performs then recall their per-traversal verdicts instead of re-deriving
+    the same caller and callee domains for every check, under the same
+    resource policy the declared-entry preparation used (the universal default
+    ledger cannot hold one proof's caller and callee derivations together).
+    Every public proof is its own fresh request — an ambient one is inherited
+    with its limits unchanged — so no verdict outlives the proof that produced
+    it. Nothing is admitted that the separate checks would have refused: each
+    check keeps its own gates, per-derivation budget and fresh body solve.
+    """
+    # Deferred: the traversal owner imports this package's IR consumers lazily,
+    # and a module-level edge would close that cycle.
+    from inertia.ir.segment_call_preservation import (
+        declared_entry_dependency_traversal_scope_8616,
+    )
+
+    with declared_entry_dependency_traversal_scope_8616():
+        return _prove_scoped_call_stack_position_under_traversal_8616(
+            artifact, block_addr, instruction_index,
+            caller_scope, callee_scope, context,
+        )
