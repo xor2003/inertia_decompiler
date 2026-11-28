@@ -1079,14 +1079,24 @@ refuses it (`ir_unavailable`). Only a scope-aware coverage closes such an artifa
   (`ScopedCallRescueAttempt8616`). With a 15 s budget the main proves one site, stops at the next with a typed
   `context_expired` (lowering 20.6 s) and ends as the same clean `validation_failed`; with no budget the main
   is on its previous path (`rescue-disabled`, lowering 0.01–0.04 s).
-- Next levers, in order: (1) make scoped re-validation affordable — the universal path settles a proven
-  revalidation per ambient request (`ambient_complete_revalidation_8616`) and memoizes the body solve; the
-  scoped body result does neither, and `net_sp_delta_for` re-proves twice; (2) behind the gate, tail validation
-  raises `structured AST query index belongs to a different root` in `_def_use_call_output_definitions_8616`
-  (the index is built on the validator's logical root while the def-use consumer requires
-  `codegen.cfunc.statements`; angr's resilience swallows it and the stage ends `unknown_refuse`);
-  (3) closed — the later `context_unbound` is the post-exception phase re-validating outside the status-flag
-  lift view; see the typed cause below.
+- Levers landed 2026-11-28 (each measured on this main, verdicts unchanged): (1) `net_sp_delta_for` proved the
+  callee body twice back to back (`7e965612d`): lowering 212.6 → 86.6 s, a validation walk ≈205 → 81 s;
+  (2) one scoped position proof is one declared-entry dependency request (`8ddc350fc`) — the IR owner's scope for
+  later fresh consumers; the universal default ledger (20000) cannot hold one proof's caller+callee derivations
+  (≈30000 units): fresh site proof 8.5–18 s → 1.5–1.9 s, lowering 28 s, a walk 17.8 s; (3) a scoped validation
+  walk and a scoped lowering are each one request (`371918dbc`): a walk 17–20 → 6.3–6.6 s, a stable lowering
+  22 → 5.8 s.
+- Where the materializing lowering still spends its 22 s (measured through the gate module's imported globals):
+  the rescue's carrier proof 5.9 s, five position proofs at 1.4 s each and the capture preparation 8.65 s (five
+  more fresh proofs) — no verdict recall on this first lowering, unlike the stable path. A recall still pays the
+  enrolled-verdict currency check (`_enrolled_verdict_current_8616`: coverage census re-binding to live bytes),
+  ≈0.45 s per proof.
+- Budget arithmetic for this main (standard 120 s): Clinic core 19.6 s after CORE begin, pre-lowering 14.9 s,
+  the baseline block ≈12.7 s (one walk + other reports), four more validation-bearing blocks of 8–21 s and two
+  tail blocks of ≈17 s; the function clock starts ≈17 s before CORE begin. ≈146 s after CORE begin versus ≈103 s
+  available — ≈30 % over, and ≈48 s of that is rescue overhead. Even a zero-cost rescue leaves it at the edge:
+  this main needs general main speed, not only overlay cost (see `main-entry-proof-cost-structure`).
+- The opt-in stays off by default for this reason; behind the gate nothing semantic remains for the main.
 Tests: `tests/alias/test_scoped_call_stack_positions.py` (chain projection, universal transfer, expired
 context), `tests/lowering/test_scoped_call_stack_inputs.py` (rescue on a real `DeclaredEntryPipeline8616`,
 no-budget refusal, malformed budget, single attempt, expired overlay). The fixture world yields a real
