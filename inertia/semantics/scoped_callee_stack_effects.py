@@ -20,11 +20,13 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from inertia.alias.scoped_callee_stack_pointer import (
     ScopedCalleeStackPointerResult8616,
@@ -45,8 +47,6 @@ from inertia.ir.real16_invocation_domain import (
 
 from .callsite_summary import CallsiteMachineFrameKind8616
 from .direct_ret_call_effect import direct_call_target_is_bound_8616
-import dataclasses
-import operator
 
 __all__ = [
     "ScopedCalleeStackCallFailure8616",
@@ -205,11 +205,17 @@ class ScopedCalleeStackCallResult8616:
         offered_caller_scope: object,
         offered_callee_scope: object,
     ) -> int | None:
-        """Project the displacement only under both authenticated scopes."""
+        """Project the displacement only under both authenticated scopes.
+
+        The completeness check above already re-solved the body under the
+        offered callee scope and matched it against the retained transfers,
+        so the retained displacement is read directly: a second identical
+        proof of the same body would add no evidence.
+        """
         if not self.complete_for(offered_caller_scope, offered_callee_scope):
             return None
         assert self.body is not None
-        return self.body.return_sp_delta_for(offered_callee_scope)
+        return self.body.observed_return_sp_delta
 
 
 @cython.ccall

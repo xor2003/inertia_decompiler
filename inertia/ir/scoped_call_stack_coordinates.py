@@ -19,19 +19,19 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from inertia.semantics.scoped_callee_stack_effects import (
     ScopedCalleeStackCallResult8616,
 )
 
 from .call_stack_coordinates import IRCallStackCoordinates8616
-import dataclasses
-import operator
 
 __all__ = [
     "IRScopedCallStackCoordinates8616",
@@ -125,15 +125,19 @@ class IRScopedCallStackCoordinates8616:
         offered_caller_scope: object,
         offered_callee_scope: object,
     ) -> int | None:
-        """Return signed16(body delta - return frame) under both scopes."""
+        """Return signed16(body delta - return frame) under both scopes.
+
+        ``complete_for`` just re-authenticated both scopes, the physical
+        record and the effect, whose own check re-solved the body under the
+        offered callee scope; the retained body displacement is therefore
+        read directly instead of proving the same body a second time.
+        """
         delta: object
         frame: object
         if not self.complete_for(offered_caller_scope, offered_callee_scope):
             return None
         assert self.effect is not None and self.coordinates is not None
-        delta = self.effect.return_sp_delta_for(
-            offered_caller_scope, offered_callee_scope,
-        )
+        delta = self.effect.observed_return_sp_delta
         frame = self.coordinates.return_frame_bytes
         if delta is None or frame is None:
             return None
