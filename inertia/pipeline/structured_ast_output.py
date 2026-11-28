@@ -11,17 +11,19 @@ Do not recover semantic facts or perform IR, alias, widening, lowering/materiali
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
 import json
+import operator
 import struct
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, field
 from enum import Enum, StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr import ailment
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.knowledge_plugins.functions.function import Function
@@ -41,9 +43,6 @@ from inertia.lowering.codegen_return_origin import ReturnValueOrigin8616
 from inertia.lowering.stack_variable_binding import StackVariableBinding
 from inertia.structuring.condition_chain_provenance import ConditionChainProvenance8616
 from inertia.widening.segmented_load_identity import SegmentedLoadIdentity8616
-import dataclasses
-import operator
-import builtins
 
 
 class _NativeTagsBoundary8616(Protocol):
@@ -244,7 +243,7 @@ def _boundary_fields_8616(value: object, path: object) -> object:
                 result[name] = getattr(value, name)
             except AttributeError as error:
                 raise _SnapshotBoundaryError8616(
-                    StructuredASTFailure8616.FIELD_UNAVAILABLE, tuple(path) + (name,),
+                    StructuredASTFailure8616.FIELD_UNAVAILABLE, (*path, name),
                 ) from error
     return result
 
@@ -266,6 +265,7 @@ class _StructuredASTEncoder8616:
 
     active: object = field(default_factory=dict)
     node_visits: cython.longlong = 0
+    architecture_digests: object = field(default_factory=dict)
 
     @cython.ccall
     def encode(self, value: object, path: object) -> object:
@@ -292,13 +292,13 @@ class _StructuredASTEncoder8616:
     def _compound(self, value: object, path: object) -> object:
         """Dispatch declared boundary interfaces without guessing unknown objects."""
         if isinstance(value, (tuple, list)):
-            return [self.encode(item, tuple(path) + (str(index),)) for index, item in builtins.iter(enumerate(value))]
+            return [self.encode(item, (*path, str(index))) for index, item in builtins.iter(enumerate(value))]
         if isinstance(value, Tags):
             return self.encode(cast(_NativeTagsBoundary8616, value).to_dict(), path)
         if isinstance(value, dict):
-            return {"mapping": [[self.encode(key, tuple(path) + ("key",)), self.encode(item, tuple(path) + ("value",))] for key, item in builtins.iter(value.items())]}
+            return {"mapping": [[self.encode(key, (*path, "key")), self.encode(item, (*path, "value"))] for key, item in builtins.iter(value.items())]}
         if isinstance(value, (set, frozenset)):
-            items = [self.encode(item, tuple(path) + ("item",)) for item in iter(value)]
+            items = [self.encode(item, (*path, "item")) for item in iter(value)]
             return {"set": sorted(items, key=lambda item: json.dumps(item, sort_keys=True))}
         if isinstance(value, structured_c.CConstruct):
             return self._node(value, path)
@@ -332,7 +332,7 @@ class _StructuredASTEncoder8616:
             "tags": value.tags,
         }
         return {"ail_virtual_variable": {
-            name: self.encode(item, tuple(path) + (name,)) for name, item in builtins.iter(fields.items())
+            name: self.encode(item, (*path, name)) for name, item in builtins.iter(fields.items())
         }}
 
     @cython.ccall
@@ -345,9 +345,7 @@ class _StructuredASTEncoder8616:
         if isinstance(value, type) and issubclass(value, Arch):
             return {"architecture_class": f"{value.__module__}.{value.__qualname__}"}
         if isinstance(value, Arch):
-            key = self.encode(_architecture_key_8616(value), path)
-            encoded = json.dumps(key, sort_keys=True, allow_nan=False)
-            return {"architecture_digest": hashlib.sha256(encoded.encode("utf-8")).hexdigest()}
+            return self._architecture_digest_8616(value, path)
         owned_fact = self._owned_fact(value, path)
         if owned_fact is not None:
             return owned_fact
@@ -360,8 +358,27 @@ class _StructuredASTEncoder8616:
             if digest is not None:
                 return {"ir_body": _qualified_kind_8616(value), "digest": digest}
         if isinstance(value, Function):
-            return {"function": value.addr, "name": value.name, "demangled_name": value.demangled_name, "prototype": self.encode(value.prototype, tuple(path) + ("prototype",))}
+            return {"function": value.addr, "name": value.name, "demangled_name": value.demangled_name, "prototype": self.encode(value.prototype, (*path, "prototype"))}
         raise _SnapshotBoundaryError8616(StructuredASTFailure8616.FIELD_UNSUPPORTED, path)
+
+    @cython.ccall
+    def _architecture_digest_8616(self, value: Arch, path: object) -> object:
+        """Digest one architecture object once per observation.
+
+        Every typed node carries the same architecture object, and recomputing
+        its key, encoding and digest per node dominated a whole observation.
+        The memo is keyed by object identity and lives only for the one
+        synchronous observation that created it; it never survives the walk.
+        """
+        marker = id(value)
+        cached = self.architecture_digests.get(marker)
+        if cached is not None and cached[0] is value:
+            return {"architecture_digest": cached[1]}
+        key = self.encode(_architecture_key_8616(value), path)
+        encoded = json.dumps(key, sort_keys=True, allow_nan=False)
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        self.architecture_digests[marker] = (value, digest)
+        return {"architecture_digest": digest}
 
     @cython.ccall
     def _owned_fact(self, value: object, path: object) -> object:
@@ -391,7 +408,7 @@ class _StructuredASTEncoder8616:
             return {"entry_sp_capture": self.encode(asdict(value), path)}
         if type(value) is ConditionChainProvenance8616:
             return {"condition_chain_provenance": {
-                "jcc_addrs": self.encode(value.jcc_addrs, tuple(path) + ("jcc_addrs",)),
+                "jcc_addrs": self.encode(value.jcc_addrs, (*path, "jcc_addrs")),
             }}
         if type(value) is StackVariableBinding:
             return {"stack_binding": self.encode(value.to_dict(), path)}
@@ -405,7 +422,7 @@ class _StructuredASTEncoder8616:
             }}
         if type(value) is SegmentedLoadIdentity8616:
             return {"segmented_load_identity": {
-                "space": self.encode(value.space, tuple(path) + ("space",)),
+                "space": self.encode(value.space, (*path, "space")),
                 "offset": value.offset,
                 "width": value.width,
                 "region": value.region,
@@ -413,7 +430,7 @@ class _StructuredASTEncoder8616:
         if type(value) is CarryBorrowBitLoweringFact8616:
             return {"carry_borrow_bit_lowering": {
                 "function_addr": value.function_addr,
-                "kind": self.encode(value.kind, tuple(path) + ("kind",)),
+                "kind": self.encode(value.kind, (*path, "kind")),
                 "low_block_addr": value.low_block_addr,
                 "low_ins_addr": value.low_ins_addr,
                 "high_block_addr": value.high_block_addr,
@@ -432,7 +449,7 @@ class _StructuredASTEncoder8616:
         if isinstance(value, structured_c.CFunction):
             fields.pop("variable_manager", None)
             fields["declaration_context"] = self._declarations(value, path)
-        return {"node": _qualified_kind_8616(value), "fields": {name: self.encode(item, tuple(path) + (name,)) for name, item in builtins.iter(sorted(tuple(fields.items())))}}
+        return {"node": _qualified_kind_8616(value), "fields": {name: self.encode(item, (*path, name)) for name, item in builtins.iter(sorted(fields.items()))}}
 
     @cython.ccall
     def _type(self, value: SimType, path: object) -> object:
@@ -440,14 +457,14 @@ class _StructuredASTEncoder8616:
         sizing = _type_sizing_8616(value)
         fields = _boundary_fields_8616(value, path)
         fields["observed_sizing"] = sizing
-        return {"type": _qualified_kind_8616(value), "fields": {name: self.encode(item, tuple(path) + (name,)) for name, item in builtins.iter(sorted(tuple(fields.items())))}}
+        return {"type": _qualified_kind_8616(value), "fields": {name: self.encode(item, (*path, name)) for name, item in builtins.iter(sorted(fields.items()))}}
 
     @cython.ccall
     def _variable(self, value: SimVariable, path: object) -> object:
         """Capture storage identities and names without Python hash memo state."""
         fields = _boundary_fields_8616(value, path)
         fields.pop("_hash", None)  # Derived Python hash cache is not variable data.
-        return {"variable": _qualified_kind_8616(value), "fields": {name: self.encode(item, tuple(path) + (name,)) for name, item in builtins.iter(sorted(tuple(fields.items())))}}
+        return {"variable": _qualified_kind_8616(value), "fields": {name: self.encode(item, (*path, name)) for name, item in builtins.iter(sorted(fields.items()))}}
 
     @cython.ccall
     def _declarations(self, root: structured_c.CFunction, path: object) -> object:

@@ -464,3 +464,42 @@ def test_failed_publication_requires_explicit_new_producer_record() -> None:
     assert publication.current_snapshot() is None
     assert publication.handoff_to_rewrite(generator) is StructuredASTFailure8616.FIELD_UNSUPPORTED
     assert publish_structured_ast_output_8616(generator).current_snapshot() is not None
+
+
+def test_architecture_is_digested_once_per_observation() -> None:
+    """A shared architecture object is digested once per observation, with the direct digest."""
+    import hashlib
+    import json
+
+    from inertia.pipeline import structured_ast_output as output
+
+    generator, constant = _actual_ast()
+    # Third-party SimType keeps its architecture in a private field.
+    arch = constant.type._arch
+    encoder = output._StructuredASTEncoder8616()
+    encoded = encoder.encode(generator.cfunc, ("cfunc",))
+
+    reference = output._StructuredASTEncoder8616()
+    expected = hashlib.sha256(
+        json.dumps(
+            reference.encode(output._architecture_key_8616(arch), ("key",)),
+            sort_keys=True, allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert [(entry[0] is arch, entry[1]) for entry in encoder.architecture_digests.values()] == [(True, expected)]
+    assert output._StructuredASTEncoder8616().architecture_digests == {}
+    observation = observe_structured_ast_output_8616(generator)
+    assert observation.snapshot is not None
+    assert observation.snapshot.payload_json == output._fast_json_dumps_8616(encoded)
+
+
+def test_distinct_architecture_objects_keep_their_own_digests() -> None:
+    """The memo is keyed by object identity: a second architecture gets its own entry."""
+    from inertia.pipeline import structured_ast_output as output
+
+    encoder = output._StructuredASTEncoder8616()
+    first = encoder.encode(SimTypeShort(signed=False).with_arch(Arch86_16()), ("first",))
+    second = encoder.encode(SimTypeShort(signed=False).with_arch(Arch86_16()), ("second",))
+
+    assert len(encoder.architecture_digests) == 2
+    assert first == second
