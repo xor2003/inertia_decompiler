@@ -24,10 +24,14 @@ from inertia.validation.validation_call_stack_inputs import validate_call_stack_
 from tests.semantics.test_call_stack_coordinates import _world
 
 
-def _fixture(*, returns_call_value: bool = True):
+def _fixture(*, returns_call_value: bool = True, code: bytes | None = None, callsite: int = 0x1000,
+             argument=None, target_addr: int = 0x1008, target_arguments=()):
+    """``argument`` is a C expression or, when it needs the codegen, a callable of it."""
     after_call = "83c001" if returns_call_value else "b80700"
-    project, function, source, summary = _world(bytes.fromhex(f"e80500 {after_call} c3 90 89e0c3"), 0x1000)
-    source = materialize_call_stack_effects_8616(source, {0x1000: summary}, project=project).function
+    if code is None:
+        code = bytes.fromhex(f"e80500 {after_call} c3 90 89e0c3")
+    project, function, source, summary = _world(code, callsite)
+    source = materialize_call_stack_effects_8616(source, {callsite: summary}, project=project).function
     indices = count()
     codegen = SimpleNamespace(project=project, next_node_idx=lambda: next(indices),
         next_ident=lambda name: name, display_vvar_ids=False, cstyle_null_cmp=False,
@@ -42,9 +46,11 @@ def _fixture(*, returns_call_value: bool = True):
     codegen._inertia_vex_ir_artifact = source
     # This frontend may retain a conditional call target outside CFG discovery.
     # Keep native project identity without changing the CFG's function census.
-    target = Function(project.kb.functions, 0x1008, name="callee")
-    target.prototype = SimTypeFunction([], SimTypeShort(False)).with_arch(project.arch)
-    invoked = c.CFunctionCall("callee", target, [], tags={"ins_addr": 0x1000}, codegen=codegen)
+    target = Function(project.kb.functions, target_addr, name="callee")
+    target.prototype = SimTypeFunction(list(target_arguments), SimTypeShort(False)).with_arch(project.arch)
+    codegen.test_summary = summary
+    invoked = c.CFunctionCall("callee", target, [] if argument is None else [argument(codegen) if callable(argument) else argument],
+                             tags={"ins_addr": callsite}, codegen=codegen)
     root.statements = [c.CReturn(c.CBinaryOp("Add", invoked,
         c.CConstant(1, SimTypeInt(False), codegen=codegen), codegen=codegen), codegen=codegen)]
     if not returns_call_value:
@@ -468,3 +474,62 @@ def test_consumed_probe_callsite_is_counted_not_refused_at_gate():
     assert result.stats.probe_consumed_count == 1
     assert result.stats.materialized_count == 1
     assert result.status is CallStackInputStatus8616.MATERIALIZED
+
+
+def _pointer_argument_fixture():
+    """A caller passing `&local` (`lea ax,[bp-4]; push ax; call`) with the callee purging two bytes."""
+    from angr.sim_type import SimTypePointer
+    from angr.sim_variable import SimStackVariable
+
+    from inertia.lowering.stack_variable_coordinates import (
+        record_stack_variable_coordinate_projection_8616,
+    )
+
+    code = bytes.fromhex("55 8bec 8d46fc 50 e80600 8be5 5d c3")
+    code += bytes(0x1010 - 0x1000 - len(code)) + bytes.fromhex("c20200")
+
+    def argument(codegen):
+        """`&local` with the local's machine-BP projection recorded on the codegen."""
+        variable = SimStackVariable(-4, 2, base="bp", name="local")
+        local = c.CVariable(variable, variable_type=SimTypeShort(False), codegen=codegen)
+        record_stack_variable_coordinate_projection_8616(
+            codegen, variable=variable, cvar=local, bp_offset=-4, entry_sp_offset=-4, size=2,
+        )
+        return c.CUnaryOp("Reference", local, codegen=codegen)
+
+    codegen, call = _fixture(returns_call_value=False, code=code, callsite=0x1007, argument=argument,
+                             target_addr=0x1010, target_arguments=[SimTypePointer(SimTypeShort(False))])
+    return codegen, call, codegen.test_summary
+
+
+def test_final_guard_judges_the_call_a_wrapper_makes():
+    """The absolute final guard names an owned call context by its original call.
+
+    The wrapper evaluates `&local` into a carrier and calls with the carrier.
+    The argument-source family must see the call the wrapper makes (the BP
+    address), the same logical view the summary collector uses; the raw tree
+    shows only the carrier and refuses every such call.
+    """
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+    from inertia.validation.tail_validation import refresh_x86_16_final_semantic_validation_8616
+    from inertia.validation.validation_call_argument_sources import call_argument_source_stack_dependencies_8616
+    from inertia.validation.validation_call_stack_inputs import validate_call_stack_inputs_8616
+
+    codegen, call, summary = _pointer_argument_fixture()
+    codegen._inertia_callsite_summaries = {id(call): summary}
+    assert call_argument_source_stack_dependencies_8616(summary) == ((-4,),)
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result is not None and result.status is CallStackInputStatus8616.MATERIALIZED
+    wrappers = [node for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements)
+                if isinstance(node, c.CMultiStatementExpression)]
+    assert len(wrappers) == 1
+    layout = call_stack_context_layout_8616(wrappers[0])
+    assert layout is not None
+    # The live tree passes a carrier; the BP address is only the carrier's source.
+    assert isinstance(layout.call.args[0], c.CVariable)
+    assert validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements).materialized_count == 1
+
+    report = refresh_x86_16_final_semantic_validation_8616(codegen.project, codegen, persist_failures=False)
+
+    assert report.call_argument_classes.passed
+    assert report.call_argument_classes.materialized_count == 1

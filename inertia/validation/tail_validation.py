@@ -69,6 +69,11 @@ from inertia.ir.condition_ir import (
     normalize_condition_fingerprint_string_8616,
 )
 from inertia.ir.core import SegmentOrigin
+from inertia.ir.function_artifact import IRFunctionArtifact
+from inertia.ir.machine_uninitialized_stack_reads import (
+    MachineUninitializedStackReads8616,
+    collect_machine_uninitialized_stack_reads_8616,
+)
 from inertia.ir.segment_state import SegmentStateArtifact, SegmentValueKind8616
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.call_output_stack_objects import CallOutputStackObjectFact8616
@@ -1460,6 +1465,9 @@ class X86_16TailValidationSummary:
     callsite_multiplicity_issues: tuple[str, ...] = ()
     exposed_stack_values: tuple[str, ...] = ()
     unproven_goto_target_identities: tuple[str, ...] = ()
+    #: Undefined local reads the machine program makes too (IR-proven). They
+    #: are evidence, never a failure family, so comparison ignores them.
+    def_use_machine_reads: tuple[str, ...] = ()
 
     entry_premise: EntryPremiseReceipt8616 | None = None
 
@@ -6500,6 +6508,33 @@ def _def_use_entry_registers_8616(codegen: TailValidationValue) -> tuple[object,
         return ()
 
 
+#: Identity-pinned evidence per IR artifact object. The artifact is immutable
+#: and the entry pins it, so a recycled id can never alias a live artifact.
+_MACHINE_UNINITIALIZED_READS_CACHE_8616: dict[cython.longlong, tuple[object, MachineUninitializedStackReads8616]] = {}
+_MACHINE_UNINITIALIZED_READS_CACHE_LIMIT_8616 = 64
+
+
+@cython.ccall
+def _def_use_machine_uninitialized_reads_8616(codegen: TailValidationValue) -> object:
+    """Return the IR owner's machine-uninitialized frame reads of the codegen's artifact."""
+    artifact: object
+    cached: object
+    try:
+        artifact = codegen._inertia_vex_ir_artifact
+    except AttributeError:
+        return None
+    if not isinstance(artifact, IRFunctionArtifact):
+        return None
+    cached = _MACHINE_UNINITIALIZED_READS_CACHE_8616.get(id(artifact))
+    if cached is not None and cached[0] is artifact:
+        return cached[1]
+    evidence = collect_machine_uninitialized_stack_reads_8616(artifact)
+    if len(_MACHINE_UNINITIALIZED_READS_CACHE_8616) >= _MACHINE_UNINITIALIZED_READS_CACHE_LIMIT_8616:
+        _MACHINE_UNINITIALIZED_READS_CACHE_8616.clear()
+    _MACHINE_UNINITIALIZED_READS_CACHE_8616[id(artifact)] = (artifact, evidence)
+    return evidence
+
+
 def _def_use_indexed_stack_read_proofs_8616(
     codegen: TailValidationValue,
     root: object,
@@ -6742,6 +6777,7 @@ def refresh_x86_16_final_semantic_validation_8616(
             root,
         ),
         entry_defined_stack_ranges=entry_stack_ranges_from_codegen_8616(codegen).ranges,
+        machine_uninitialized_reads=_def_use_machine_uninitialized_reads_8616(codegen),
         entry_defined_registers=_def_use_entry_registers_8616(codegen),
         segment_register_offsets=_def_use_segment_register_offsets_8616(project),
         entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
@@ -6755,27 +6791,41 @@ def refresh_x86_16_final_semantic_validation_8616(
             variable,
         ),
     )
+    # The call families judge the call each owned call-stack-input wrapper
+    # makes: its original arguments, the same logical view the summary
+    # collector gives them. The live tree shows only the wrapper's carriers.
+    call_root = validate_call_stack_inputs_8616(codegen, root).root
+    if call_root is root:
+        call_query_index = query_index
+        call_surface = required_call_surface
+    else:
+        call_query_index = StructuredAstQueryIndex8616.build(call_root)
+        call_surface = build_required_call_validation_surface_8616(
+            codegen,
+            call_root,
+            query_index=call_query_index,
+        )
     required_call_report = validate_required_callsites_8616(
         codegen,
-        root,
-        query_index=query_index,
-        surface=required_call_surface,
+        call_root,
+        query_index=call_query_index,
+        surface=call_surface,
     )
     callsite_multiplicity_report = validate_required_callsite_multiplicity_8616(
         codegen,
-        root,
+        call_root,
     )
     call_interface_report = validate_call_interfaces_8616(
         codegen,
-        root,
-        query_index=query_index,
-        surface=required_call_surface,
+        call_root,
+        query_index=call_query_index,
+        surface=call_surface,
     )
     call_argument_class_report = validate_call_argument_classes_8616(
         codegen,
-        root,
-        query_index=query_index,
-        surface=required_call_surface,
+        call_root,
+        query_index=call_query_index,
+        surface=call_surface,
     )
     function_parameter_report = validate_function_parameters_8616(project, codegen)
     function_return_class_report = validate_function_return_class_8616(project, codegen)
@@ -6917,6 +6967,7 @@ def _summary_validation_reports_8616(
                 root,
             ),
             entry_defined_stack_ranges=entry_stack_ranges_from_codegen_8616(codegen).ranges,
+            machine_uninitialized_reads=_def_use_machine_uninitialized_reads_8616(codegen),
             entry_defined_registers=_def_use_entry_registers_8616(codegen),
             segment_register_offsets=_def_use_segment_register_offsets_8616(project),
             entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
@@ -7203,6 +7254,9 @@ class _TailSummaryBuildRun8616:
                 _compact_tail_validation_observables_8616("control_flow_effects", self.control_flow_effects)
             ),
             def_use_issues=self.reports.def_use_report.semantic_issue_tokens(),
+            def_use_machine_reads=tuple(
+                dict.fromkeys(self.reports.def_use_report.machine_read_tokens())
+            ),
             missing_required_calls=self.reports.required_call_report.missing_calls,
             callsite_multiplicity_issues=self.reports.callsite_multiplicity_report.issue_tokens(),
             call_interface_issues=self.reports.call_interface_report.issue_tokens(),
