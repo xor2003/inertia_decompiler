@@ -1085,12 +1085,50 @@ refuses it (`ir_unavailable`). Only a scope-aware coverage closes such an artifa
   raises `structured AST query index belongs to a different root` in `_def_use_call_output_definitions_8616`
   (the index is built on the validator's logical root while the def-use consumer requires
   `codegen.cfunc.statements`; angr's resilience swallows it and the stage ends `unknown_refuse`);
-  (3) a later lowering on the same codegen refused `context_unbound` for the retained overlay — the scoped
-  evidence stops re-validating in that phase (not yet diagnosed).
+  (3) closed — the later `context_unbound` is the post-exception phase re-validating outside the status-flag
+  lift view; see the typed cause below.
 Tests: `tests/alias/test_scoped_call_stack_positions.py` (chain projection, universal transfer, expired
 context), `tests/lowering/test_scoped_call_stack_inputs.py` (rescue on a real `DeclaredEntryPipeline8616`,
 no-budget refusal, malformed budget, single attempt, expired overlay). The fixture world yields a real
 pipeline in 1.4 s via `prepare_declared_entry_pipeline_8616` with the invocation source reinstalled.
+
+**Typed cause of the "later `context_unbound`" (2026-11-28, tree 947af0788, reproduced 5×):** it is not a loss of
+evidence — the consumer runs outside the lift view the evidence was produced in. Timeline in one codegen on the real
+main (`PYTHONHASHSEED=0 INERTIA_SCOPED_CALL_RESCUE_BUDGET=1500 --timeout 1500`, hooks
+`.cache/bl-entry-repro/validation_phase_probe.py` + `phase_steps.py`): lowering #2 materializes five contexts →
+validation #1 and #2 (the structuring baseline, inside the attempt) each verify all five under the retained overlay
+(≈205 s, no issues) → tail validation raises the root mismatch below (swallowed by angr's resilience) → the CLI's
+post-exception handling runs validation #3/#4 in 0.2 s: `call_stack_input_invalid@unknown` ×5,
+`call_stack_input_missing@<site>` ×5. The first big run's "later lowering" (`ESP observe-none`,
+`republish source_changed`, `context_unbound` 1–2 s after the second swallowed error) is this phase seen through the
+gate.
+- Step attribution there (source, raw, chain, projection identities unchanged; overlay not expired; no
+  direct-evidence deadline; no ambient traversal; invocation premise source installed; project/factory/engine,
+  patches and session records unchanged): the chain link's caller domain (`declared_function_entry`, callsite
+  `0x22b1`) re-derives to `Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN` at refusal site
+  (0x2291, 0x2291, 0x2291) — the entry row, before any call is crossed — because its two universal preservation
+  records (`0x229b`→`0x2212`, `0x22a6`→`0x223a`) fail `_operand_target_failure_8616`:
+  **`DirectNearCallTargetBinding8616.complete` turned False → `EntryDomainCallPreservationFailure8616.TARGET_MISMATCH`**
+  (True and `None` in-attempt). Their callee closures, callsite windows and registry identity stay current. Cascade:
+  `parent.complete` False → `callee.complete` `CHAIN_LINK_UNPROVEN` → `same_real16_entry_scope_8616` False on both
+  pairs → `coverage.complete_for` `SCOPED_VIEW_REFUSED` → body solve `COVERAGE_INCOMPLETE` → `net_sp_delta_for`
+  None → `call_deltas_for` None in 0.10 s → positions `context_unbound` (unbound sites) / `source_mismatch` (bound
+  site) → capture uses not current. The body solve, the coverage and the scope comparison only *report* it.
+- Mechanism: `_decompile_8616` runs everything inside `active_status_flag_lift_context_8616(project, function)`,
+  which publishes the function's CFG dead-flag decisions to the frontend lift (two suppression candidates for this
+  main) and clears the lift cache on enter and exit. Retained rows carry those optimized statement/temporary
+  coordinates. The post-exception phase runs with no active lift session, so every re-validation re-lifts in the
+  architectural view and the retained rows no longer bind. Verified in place: re-evaluated inside the context,
+  `parent.complete`/`callee.complete` are True, both bindings complete, `call_deltas_for` is `{0x22b1: 0}`, the
+  bound site proves and the capture observes all five uses (122 s); on leaving it every check refuses again in
+  ≈0.1 s.
+- Consequences: (1) the phase is entered only through the root-mismatch exception — fixing that keeps the flow
+  inside the lift view; (2) any consumer of scoped evidence that runs after `_decompile_8616` exits (the CLI's
+  tail-validation detail collection when the summary cache misses) must either re-enter the owning lift view or
+  report a typed "lift view inactive" instead of `invalid`/`missing` — today the operator sees
+  `Rewrite consumption refused: Structuring evidence is unknown_refuse` where the real cause is the logged
+  `structured AST query index belongs to a different root`; (3) the overlay should retain the lift-view identity it
+  was built under so `retained_scoped_call_overlay_8616` can refuse with a typed status when it does not match.
 
 **Load-induced refusal, not a regression:** under a saturated host (probe ≥ 2.4 s) the main's entry view fails
 with `application_refused: retained dependencies do not close over the source CALL census`. The final
