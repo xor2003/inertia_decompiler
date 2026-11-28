@@ -35,7 +35,11 @@ from inertia.frontend.x86_16.frontend_instruction_reachability import Conditiona
 from inertia.ir import declared_entry_pipeline as pipeline
 from inertia.ir import entry_domain_call_preservation as call_owner
 from inertia.ir import real16_invocation_domain as census
-from inertia.ir.declared_entry_boundary import declared_entry_boundary_8616
+from inertia.ir.declared_entry_boundary import (
+    declared_conditional_boundary_8616,
+    declared_entry_boundary_8616,
+    declared_extent_surface_8616,
+)
 from inertia.ir.function_ir_registry import FunctionIRArtifactVerdict8616, registered_function_ir_artifact_8616
 from inertia.ir.real16_boot_entry_link import RawBootEntrySurface8616, declared_entry_surface_pending_8616
 from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616, prove_scoped_indirect_target_view_8616
@@ -283,3 +287,40 @@ def test_caller_route_reaches_a_declared_switch_callees_conditional_bounds() -> 
         assert closure.complete_for(callee_scope), closure.failure
     # The callee keeps its universal refusal: nothing was published for it.
     assert registered_function_ir_artifact_8616(project, HEAD).verdict is not FunctionIRArtifactVerdict8616.PROVEN
+
+
+@pytest.mark.parametrize("argument,target", [(1, 0x1323), (3, 0x132A)])
+def test_declared_extent_surface_names_the_extent_and_its_conditional_dispatch(argument: int, target: int) -> None:
+    """The declared head exposes its exact block inventory and the proven dispatch target."""
+    project, _admission, resolved = _installed_switch_entry(argument)
+
+    surface = declared_extent_surface_8616(project, HEAD)
+
+    assert surface is not None
+    assert surface.function_addr == HEAD
+    assert surface.extent == (HEAD, CODE_END) == (resolved.boundary.addr, resolved.boundary.addr + resolved.boundary.size)
+    assert surface.extent[0] <= DISPATCH_BLOCK < surface.extent[1]
+    assert surface.extent[0] <= target < surface.extent[1]
+    assert surface.conditional_targets == {(DISPATCH_BLOCK, DISPATCH_INSTRUCTION): target}
+    # A caller whose own extent has no conditional edge exposes no such surface.
+    assert declared_extent_surface_8616(project, 0x1020) is None
+
+
+def test_declared_extent_surface_needs_an_installed_premise() -> None:
+    """Without the installed invocation source nothing is declared: no surface."""
+    project, _boot, _admission = _switch_entry(1)
+
+    assert declared_extent_surface_8616(project, HEAD) is None
+
+
+def test_declared_conditional_boundary_is_the_retained_extent_edge() -> None:
+    """The boundary of a declared switch head carries its proven dispatch edge."""
+    project, _admission, resolved = _installed_switch_entry(1)
+
+    boundary = declared_conditional_boundary_8616(project, HEAD)
+
+    assert boundary is not None
+    assert (boundary.addr, boundary.addr + boundary.size) == (HEAD, CODE_END)
+    assert boundary.conditional_edges == resolved.boundary.conditional_edges
+    # Premise-free extents and foreign functions are not declared conditional boundaries.
+    assert declared_conditional_boundary_8616(project, 0x1020) is None

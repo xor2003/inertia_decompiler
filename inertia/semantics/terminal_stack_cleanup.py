@@ -16,6 +16,7 @@ import cython
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
+import operator
 from typing import Any, Protocol, cast
 
 from angr.errors import SimEngineError, SimTranslationError
@@ -39,6 +40,7 @@ __all__ = [
     "TerminalStackCleanupEvidence8616",
     "collect_terminal_stack_cleanup_evidence_8616",
     "terminal_stack_cleanup_at_address_8616",
+    "terminal_stack_cleanup_over_extent_8616",
 ]
 
 
@@ -82,6 +84,15 @@ class _ReachableFunctionSurface8616:
 
     addr: cython.longlong
     block_addrs_set: object
+
+
+@dataclasses.dataclass(frozen=True, )
+class _ExtentSurface8616:
+    """A recovered function's block inventory with no proved indirect target."""
+
+    block_addrs: object
+    extent: object = None
+    conditional_targets: object = field(default_factory=dict)
 
 
 @cython.ccall
@@ -133,6 +144,16 @@ def _fallthrough_8616(insn: object) -> int | None:
         except AttributeError:
             return None
     return address + size if isinstance(address, int) and isinstance(size, int) and size > 0 else None
+
+
+@cython.ccall
+def _instruction_address_8616(insn: object) -> int | None:
+    """Return the instruction address across the Capstone boundary."""
+    try:
+        address = cast(Any, insn).address
+    except AttributeError:
+        address = cast(Any, _inner_instruction_8616(insn)).address
+    return address if isinstance(address, int) else None
 
 
 @cython.ccall
@@ -205,8 +226,37 @@ def collect_terminal_stack_cleanup_evidence_8616(
     if not isinstance(entry_addr, int) or entry_addr not in block_addrs:
         return TerminalStackCleanupEvidence8616(frozenset(), 1, 0, 0, 0, 1)
 
-    scan = _CleanupScan8616(project=project, block_addrs=block_addrs)
+    return terminal_stack_cleanup_over_extent_8616(
+        project, entry_addr, _ExtentSurface8616(block_addrs),
+    )
+
+
+def terminal_stack_cleanup_over_extent_8616(
+    project: object,
+    entry_addr: cython.longlong,
+    surface: object,
+) -> TerminalStackCleanupEvidence8616:
+    """Collect cleanup amounts along every return reachable inside one extent.
+
+    ``surface`` names the extent's block inventory, or for a declared extent
+    its closed address range, and the indirect jumps whose single target its
+    owner proved (``conditional_targets`` keyed by block and instruction
+    address). A successor outside the extent, or an indirect jump without a
+    proven target, stays an incomplete edge.
+    """
+    scan = _CleanupScan8616(
+        project=project,
+        block_addrs=surface.block_addrs,
+        extent=surface.extent,
+        conditional_targets=surface.conditional_targets,
+    )
     scan.follow(entry_addr)
+    return _scan_evidence_8616(scan)
+
+
+@cython.ccall
+def _scan_evidence_8616(scan: _CleanupScan8616) -> TerminalStackCleanupEvidence8616:
+    """Close one cleanup scan into its evidence record."""
     return TerminalStackCleanupEvidence8616(
         cleanup_amounts=frozenset(scan.amounts),
         raw_fact_count=scan.counts[0],
@@ -225,6 +275,10 @@ class _CleanupScan8616:
 
     project: object
     block_addrs: object
+    #: Closed ``[start, end)`` range of a declared extent, or ``None``.
+    extent: object = None
+    #: ``(block address, indirect jump address)`` -> the single proven target.
+    conditional_targets: object = field(default_factory=dict)
     amounts: object = field(default_factory=set)
     frame_kinds: object = field(default_factory=set)
     operand_bits: object = field(default_factory=set)
@@ -270,20 +324,36 @@ class _CleanupScan8616:
             if not insns:
                 self.record_failure()
                 continue
-            if any(self._follow_insn(insn, pending) for insn in iter(insns)):
+            if any(self._follow_insn(insn, pending, block_addr) for insn in iter(insns)):
                 continue
             self._enqueue_successor(_fallthrough_8616(insns[-1]), pending)
 
     @cython.ccall
     def _enqueue_successor(self, successor: int | None, pending: object) -> None:
-        """Queue a mapped successor or retain an incomplete-edge refusal."""
-        if isinstance(successor, int) and successor in self.block_addrs:
+        """Queue a successor inside the extent or retain an incomplete-edge refusal."""
+        if isinstance(successor, int) and (
+            operator.contains(self.block_addrs, successor)
+            or (
+                self.extent is not None
+                and self.extent[0] <= successor < self.extent[1]
+            )
+        ):
             pending.append(successor)
         else:
             self.record_failure()
 
     @cython.ccall
-    def _follow_insn(self, insn: object, pending: object) -> cython.bint:
+    def _jump_successor_8616(self, insn: object, block_addr: cython.longlong) -> int | None:
+        """Return a jump's direct target, else the target proven for its dispatch."""
+        successor = _direct_target_8616(insn)
+        if successor is None:
+            address = _instruction_address_8616(insn)
+            if address is not None:
+                successor = self.conditional_targets.get((block_addr, address))
+        return successor
+
+    @cython.ccall
+    def _follow_insn(self, insn: object, pending: object, block_addr: cython.longlong) -> cython.bint:
         """Handle one instruction; return True when its control edge was consumed."""
         frame_kind: object
         successor: object
@@ -301,7 +371,7 @@ class _CleanupScan8616:
                 self.record_failure()
             return True
         if mnemonic in {"jmp", "jmpw", "ljmp"}:
-            self._enqueue_successor(_direct_target_8616(insn), pending)
+            self._enqueue_successor(self._jump_successor_8616(insn, block_addr), pending)
             return True
         if _is_conditional_branch_8616(mnemonic):
             successors = tuple(dict.fromkeys((_direct_target_8616(insn), _fallthrough_8616(insn))))
@@ -353,9 +423,48 @@ def terminal_stack_cleanup_at_address_8616(
     if reachable is not None:
         cache[address] = reachable
         return reachable
+    declared = _declared_extent_cleanup_evidence_8616(project, address)
+    if declared is not None:
+        cache[address] = declared
+        return declared
     if known is not None:
         return known
     return TerminalStackCleanupEvidence8616(frozenset(), 1, 0, 0, 0, 1)
+
+
+class _ProjectExtentMemoSurface8616(Protocol):
+    """Owned project extension memoizing declared-extent lookups by address."""
+
+    _inertia_terminal_declared_extent_memo_8616: object
+
+
+def _declared_extent_cleanup_evidence_8616(
+    project: object, address: cython.longlong,
+) -> TerminalStackCleanupEvidence8616 | None:
+    """Close the census over the declared extent surface, when the entry proves one.
+
+    Runs only after the universal routes stayed incomplete. The IR owner
+    decides whether ``address`` is a declared head with a conditional indirect
+    edge; an absent or open surface is memoized as ``None`` so an unproved
+    callee is not looked up again for every call site.
+    """
+    surface = cast(_ProjectExtentMemoSurface8616, project)
+    try:
+        memo = surface._inertia_terminal_declared_extent_memo_8616
+    except AttributeError:
+        memo = {}
+        surface._inertia_terminal_declared_extent_memo_8616 = memo
+    if not isinstance(memo, dict):
+        raise TypeError("terminal declared-extent memo must be a dict")
+    if address in memo:
+        return memo[address]
+    # Deferred import: the boundary owner sits in the IR layer.
+    from inertia.ir.declared_entry_boundary import declared_extent_surface_8616
+
+    extent = declared_extent_surface_8616(project, address)
+    evidence = None if extent is None else terminal_stack_cleanup_over_extent_8616(project, address, extent)
+    memo[address] = evidence
+    return evidence
 
 
 def _direct_body_cleanup_evidence_8616(

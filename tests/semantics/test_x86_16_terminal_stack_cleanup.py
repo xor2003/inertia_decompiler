@@ -4,10 +4,12 @@ from types import SimpleNamespace
 
 from angr.errors import SimEngineError
 
+from inertia.ir.declared_entry_boundary import DeclaredExtentSurface8616
 from inertia.semantics.terminal_stack_cleanup import (
     TerminalReturnFrameKind8616,
     collect_terminal_stack_cleanup_evidence_8616,
     terminal_stack_cleanup_at_address_8616,
+    terminal_stack_cleanup_over_extent_8616,
 )
 
 
@@ -275,3 +277,69 @@ def test_registered_synthetic_stub_never_certifies_physical_cleanup() -> None:
         assert marked.complete is False
         assert marked.consistent_cleanup is None
         assert marked.failure_count == 1
+
+
+def _dispatch_world() -> tuple[dict[int, object], object]:
+    """A switch extent: a conditional guard, an indirect dispatch and one return."""
+    blocks = {
+        0x1000: SimpleNamespace(
+            capstone=SimpleNamespace(insns=(_insn(0x1000, "je", size=2, target=0x1020),))
+        ),
+        # ``jmp word ptr cs:[bx + table]``: no direct target.
+        0x1002: SimpleNamespace(capstone=SimpleNamespace(insns=(_insn(0x1002, "jmp", size=2),))),
+        0x1020: SimpleNamespace(capstone=SimpleNamespace(insns=(_ret(0x1020, 4),))),
+    }
+    return blocks, SimpleNamespace(factory=_Factory(blocks))
+
+
+def test_extent_cleanup_follows_the_proven_conditional_dispatch() -> None:
+    """A declared extent closes its switch dispatch through the proven target."""
+    _blocks, project = _dispatch_world()
+    surface = DeclaredExtentSurface8616(0x1000, (0x1000, 0x1030), {(0x1002, 0x1002): 0x1020})
+
+    evidence = terminal_stack_cleanup_over_extent_8616(project, 0x1000, surface)
+
+    assert evidence.complete is True
+    assert evidence.consistent_cleanup == 4
+    assert evidence.raw_fact_count == evidence.materialized_count == 1
+
+
+def test_extent_cleanup_keeps_an_indirect_jump_incomplete_without_a_proven_target() -> None:
+    """No conditional target: the dispatch stays an incomplete edge."""
+    _blocks, project = _dispatch_world()
+    surface = DeclaredExtentSurface8616(0x1000, (0x1000, 0x1030), {})
+
+    evidence = terminal_stack_cleanup_over_extent_8616(project, 0x1000, surface)
+
+    assert evidence.complete is False
+    assert evidence.consistent_cleanup is None
+    assert evidence.failure_count == 1
+
+
+def test_bodyless_cleanup_closes_over_a_declared_extent_and_is_cached(monkeypatch) -> None:
+    """A callee without a recovered function closes through its declared extent surface."""
+    import inertia.ir.declared_entry_boundary as boundary_owner
+
+    _blocks, project = _dispatch_world()
+    surface = DeclaredExtentSurface8616(0x1000, (0x1000, 0x1030), {(0x1002, 0x1002): 0x1020})
+    lookups: list[int] = []
+
+    def _surface(_project: object, address: int) -> object:
+        lookups.append(address)
+        return surface if address == 0x1000 else None
+
+    monkeypatch.setattr(boundary_owner, "declared_extent_surface_8616", _surface)
+
+    first = terminal_stack_cleanup_at_address_8616(project, 0x1000)
+    second = terminal_stack_cleanup_at_address_8616(project, 0x1000)
+
+    assert first.complete is True
+    assert first.consistent_cleanup == 4
+    assert second is first
+    assert lookups == [0x1000]
+    # An address without a declared surface keeps the bodyless refusal, uncached.
+    foreign = terminal_stack_cleanup_at_address_8616(project, 0x1040)
+    assert foreign.complete is False
+    assert foreign.raw_fact_count == 1 and foreign.materialized_count == 0
+    assert lookups == [0x1000, 0x1040]
+
