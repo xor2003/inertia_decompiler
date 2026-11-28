@@ -60,6 +60,7 @@
     "tests/ir/test_census_data_disjoint.py",
     "tests/ir/test_ssa_binding_count.py",
     "tests/ir/test_invocation_order.py",
+    "tests/ir/test_machine_uninitialized_stack_reads.py",
     "tests/ir/test_native_call_feasibility.py",
     "tests/ir/test_ordinary_call_feasibility.py",
     "tests/ir/test_sparse_code_write_guard.py",

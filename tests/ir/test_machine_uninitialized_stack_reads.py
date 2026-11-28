@@ -1,0 +1,189 @@
+"""Machine-uninitialized BP-relative stack reads of an IR function artifact."""
+
+from __future__ import annotations
+
+from inertia.ir.core import (
+    AddressStatus,
+    IRAddress,
+    IRBlock,
+    IRInstr,
+    MemSpace,
+    SegmentOrigin,
+)
+from inertia.ir.function_artifact import IRFunctionArtifact
+from inertia.ir.machine_uninitialized_stack_reads import (
+    MachineUninitializedStackReadsStats8616,
+    collect_machine_uninitialized_stack_reads_8616,
+    empty_machine_uninitialized_stack_reads_8616,
+)
+
+
+def _frame(
+    offset: int,
+    size: int = 1,
+    *,
+    base: tuple[str, ...] = ("bp",),
+    status: AddressStatus = AddressStatus.STABLE,
+    space: MemSpace = MemSpace.SS,
+) -> IRAddress:
+    return IRAddress(
+        space=space,
+        base=base,
+        offset=offset,
+        size=size,
+        status=status,
+        segment_origin=SegmentOrigin.PROVEN,
+        expr=("segmented_linear", "ss", base[0] if base else ""),
+    )
+
+
+def _load(addr: int, offset: int, size: int = 1, **kwargs) -> IRInstr:
+    return IRInstr(op="LOAD", dst=None, args=(_frame(offset, size, **kwargs),), size=size, addr=addr)
+
+
+def _store(addr: int, offset: int, size: int = 1, **kwargs) -> IRInstr:
+    return IRInstr(op="STORE", dst=None, args=(_frame(offset, size, **kwargs), None), size=size, addr=addr)
+
+
+def _artifact(blocks: list[IRBlock]) -> IRFunctionArtifact:
+    return IRFunctionArtifact(function_addr=blocks[0].addr, blocks=tuple(blocks))
+
+
+def test_straight_line_read_before_the_first_store_is_machine_uninitialized() -> None:
+    """A frame word read before any store to it is read uninitialized, until the store."""
+    artifact = _artifact(
+        [
+            IRBlock(
+                addr=0x1000,
+                instrs=(
+                    _load(0x1000, -14, 2),
+                    _load(0x1010, -14, 2),
+                    _store(0x1020, -14, 2),
+                    _load(0x1030, -14, 2),
+                ),
+                successor_addrs=(),
+            )
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert reads.function_addr == 0x1000
+    assert reads.block_addrs == (0x1000,)
+    assert reads.stats == MachineUninitializedStackReadsStats8616(4, 4, 4, 4, 0)
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x1000, (-14, -13))
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x101F, (-14, -13))
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1020, (-14, -13))
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1030, (-14, -13))
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1000, (-14, -12))
+    assert not reads.reads_uninitialized_before_8616(0x2000, 0x1000, (-14,))
+
+
+def test_read_after_a_store_on_only_one_path_is_machine_uninitialized() -> None:
+    """A byte stored on one branch only is not assigned at the join."""
+    artifact = _artifact(
+        [
+            IRBlock(addr=0x1000, instrs=(), successor_addrs=(0x1010, 0x1020)),
+            IRBlock(addr=0x1010, instrs=(_store(0x1010, -14),), successor_addrs=(0x1030,)),
+            IRBlock(addr=0x1020, instrs=(), successor_addrs=(0x1030,)),
+            IRBlock(addr=0x1030, instrs=(_load(0x1030, -14),), successor_addrs=()),
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert reads.block_addrs == (0x1000, 0x1010, 0x1020, 0x1030)
+    assert reads.reads_uninitialized_before_8616(0x1030, 0x1030, (-14,))
+
+
+def test_read_after_a_store_on_every_path_is_not_reported() -> None:
+    """A byte stored on both branches is assigned at the join."""
+    artifact = _artifact(
+        [
+            IRBlock(addr=0x1000, instrs=(), successor_addrs=(0x1010, 0x1020)),
+            IRBlock(addr=0x1010, instrs=(_store(0x1010, -14),), successor_addrs=(0x1030,)),
+            IRBlock(addr=0x1020, instrs=(_store(0x1020, -14),), successor_addrs=(0x1030,)),
+            IRBlock(addr=0x1030, instrs=(_load(0x1030, -14),), successor_addrs=()),
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert not reads.reads_uninitialized_before_8616(0x1030, 0x1030, (-14,))
+
+
+def test_loop_body_store_does_not_hide_the_first_iteration_read() -> None:
+    """A store inside the loop body is not on every path to the loop head."""
+    artifact = _artifact(
+        [
+            IRBlock(addr=0x1000, instrs=(), successor_addrs=(0x1010,)),
+            IRBlock(addr=0x1010, instrs=(_load(0x1010, -14),), successor_addrs=(0x1020, 0x1040)),
+            IRBlock(addr=0x1020, instrs=(_store(0x1020, -14),), successor_addrs=(0x1010,)),
+            IRBlock(addr=0x1040, instrs=(), successor_addrs=()),
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert reads.reads_uninitialized_before_8616(0x1010, 0x1010, (-14,))
+
+
+def test_non_frame_addresses_are_refused_without_becoming_evidence() -> None:
+    """Unknown, positive and non-SS addresses take no part in the analysis."""
+    artifact = _artifact(
+        [
+            IRBlock(
+                addr=0x1000,
+                instrs=(
+                    _load(0x1000, -14, status=AddressStatus.UNKNOWN),
+                    _load(0x1004, 4),
+                    _load(0x1008, -14, space=MemSpace.DS),
+                    _store(0x100C, -14, base=("sp",)),
+                ),
+                successor_addrs=(),
+            )
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert reads.stats == MachineUninitializedStackReadsStats8616(4, 0, 0, 0, 4)
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x100C, (-14,))
+
+
+def test_artifact_without_its_entry_block_is_a_typed_non_result() -> None:
+    """No entry block means no evidence, never an empty proof of uninitialized reads."""
+    artifact = IRFunctionArtifact(
+        function_addr=0x1000,
+        blocks=(IRBlock(addr=0x2000, instrs=(_load(0x2004, -14),)),),
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads == empty_machine_uninitialized_stack_reads_8616(0x1000, failure_count=1)
+    assert not reads.complete
+    assert reads.function_addr == 0x1000
+    assert reads.stats.failure_count == 1
+    assert not reads.reads_uninitialized_before_8616(0x2000, 0x2004, (-14,))
+
+
+def test_block_containing_returns_the_latest_block_at_or_before_the_address() -> None:
+    artifact = _artifact(
+        [
+            IRBlock(addr=0x1000, instrs=(_load(0x1000, -14),), successor_addrs=(0x1010,)),
+            IRBlock(addr=0x1010, instrs=(), successor_addrs=()),
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.block_containing_8616(0x0FFF) is None
+    assert reads.block_containing_8616(0x1000) == 0x1000
+    assert reads.block_containing_8616(0x100F) == 0x1000
+    assert reads.block_containing_8616(0x1010) == 0x1010
+    assert reads.block_containing_8616(0x2000) == 0x1010

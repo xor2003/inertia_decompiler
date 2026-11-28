@@ -52,6 +52,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 from angr.sim_type import SimType, SimTypeArray, SimTypeFixedSizeArray
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
+from inertia.ir.machine_uninitialized_stack_reads import MachineUninitializedStackReads8616
 from inertia.lowering.c_ast_utils import (
     _iter_c_node_children_8616,
     _structured_codegen_node_8616,
@@ -200,6 +201,35 @@ class DefUseIssue8616:
 
 
 @dataclasses.dataclass(frozen=True, order=True, )
+class DefUseMachineRead8616:
+    """One structured read of an undefined local that the machine program makes too.
+
+    The IR owner proved that the machine reads the same frame bytes at the
+    same instruction before any BP-relative store on every entry path. The
+    read reproduces the program instead of introducing a new undefined read,
+    so it is reported as evidence and never counted as a failure.
+    """
+
+    storage: DefUseStorageKey8616
+    context: object
+    instruction_addr: cython.longlong
+
+    def token(self) -> str:
+        """Return a deterministic validation fingerprint for this read."""
+        return (
+            f"machine-uninitialized-read:{self.storage.token()}"
+            f":{self.context}@{self.instruction_addr:#x}"
+        )
+
+    def semantic_token(self) -> str:
+        """Return the storage and instruction identity of the machine read."""
+        return (
+            f"machine-uninitialized-read:{self.storage.token()}"
+            f"@{self.instruction_addr:#x}"
+        )
+
+
+@dataclasses.dataclass(frozen=True, order=True, )
 class DefUseCallOutputDefinition8616:
     """One lowering-proven stack range defined by a specific call node."""
 
@@ -245,15 +275,16 @@ class DefUseValidationReport8616:
     classified_fact_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
     issues: tuple[DefUseIssue8616, ...] = ()
+    machine_reads: tuple[DefUseMachineRead8616, ...] = ()
 
     @property
     def failure_count(self) -> cython.longlong:
-        """Return the number of reads without a proven prior definition."""
+        """Return the number of reads the machine program does not make undefined."""
         return len(self.issues)
 
     @property
     def passed(self) -> cython.bint:
-        """Return whether every classified read has a proven definition."""
+        """Return whether every classified read has a definition or a machine counterpart."""
         return self.failure_count == 0
 
     def issue_tokens(self) -> tuple[str, ...]:
@@ -264,6 +295,10 @@ class DefUseValidationReport8616:
         """Return issue identities without representation-specific AST paths."""
         return tuple(issue.semantic_token() for issue in iter(self.issues))
 
+    def machine_read_tokens(self) -> tuple[str, ...]:
+        """Return stable fingerprints of the undefined reads the machine program makes."""
+        return tuple(read.token() for read in iter(self.machine_reads))
+
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-compatible closed-loop evidence report."""
         return {
@@ -273,6 +308,7 @@ class DefUseValidationReport8616:
             "materialized_count": self.materialized_count,
             "failure_count": self.failure_count,
             "issues": list(self.issue_tokens()),
+            "machine_reads": list(self.machine_read_tokens()),
         }
 
 
@@ -285,6 +321,7 @@ class _MutableDefUseReport8616:
     classified_fact_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
     issues: object = field(default_factory=list)
+    machine_reads: object = field(default_factory=list)
 
     @cython.ccall
     def freeze(self) -> DefUseValidationReport8616:
@@ -295,6 +332,7 @@ class _MutableDefUseReport8616:
             classified_fact_count=self.classified_fact_count,
             materialized_count=self.materialized_count,
             issues=tuple(self.issues),
+            machine_reads=tuple(self.machine_reads),
         )
 
 
@@ -898,6 +936,57 @@ def _value_read_keys_8616(
     return tuple(reads)
 
 
+@cython.ccall
+def _tagged_location_8616(node: object, inherited: object) -> tuple[object, object]:
+    """Return the instruction and block of one node, falling back to what its ancestor carried."""
+    instruction_addr = inherited[0]
+    block_addr = inherited[1]
+    # Dynamic third-party angr boundary: tags are a plain dictionary on C nodes.
+    tags = getattr(node, "tags", None)
+    if isinstance(tags, dict):
+        value = tags.get("ins_addr")
+        if isinstance(value, int) and not isinstance(value, bool):
+            instruction_addr = value
+        value = tags.get("vex_block_addr")
+        if isinstance(value, int) and not isinstance(value, bool):
+            block_addr = value
+    return instruction_addr, block_addr
+
+
+@cython.ccall
+def _inherited_instruction_addresses_8616(expr: object) -> object:
+    """Map each value node identity to the instruction and block of its nearest tagged ancestor.
+
+    A structured read node rarely owns tags; the expression that consumes it
+    does. The nearest tagged ancestor-or-self is the machine instruction the
+    read belongs to.
+    """
+    inherited: dict[cython.longlong, tuple[object, object]] = {}
+    if not _structured_codegen_node_8616(expr):
+        return inherited
+    active: set[cython.longlong] = set()
+    stack: list[tuple[object, object]] = [(expr, (None, None))]
+    while stack:
+        node, carried = stack.pop()
+        if not _structured_codegen_node_8616(node):
+            continue
+        node_id = id(node)
+        if node_id in active:
+            continue
+        active.add(node_id)
+        location = _tagged_location_8616(node, carried)
+        inherited[node_id] = location
+        for attr in _structured_slot_names_8616(node):
+            try:
+                # Dynamic third-party angr boundary: child slots vary by node class.
+                value = getattr(node, attr)
+            except AttributeError:
+                continue
+            for child in _iter_c_node_children_8616(value, set()):
+                stack.append((child, location))
+    return inherited
+
+
 def _storage_bytes_8616(key: DefUseStorageKey8616) -> frozenset[_DefUseStorageByte8616]:
     """Expand one alias-proven storage view into its covered byte identities."""
     return frozenset(
@@ -1205,6 +1294,7 @@ class _DefUseWalker8616:
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None
     include_virtual_carriers: cython.bint
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None
+    machine_uninitialized_reads: object = None
     break_exit_scopes: object = field(default_factory=list)
 
     @cython.ccall
@@ -1219,6 +1309,8 @@ class _DefUseWalker8616:
         """Record issues for reads not proven defined on this path."""
         instruction_address: object
         read: object
+        machine_addr: object
+        inherited: object = None
         try:
             instruction_address = expr.tags.get("ins_addr")
         except AttributeError:
@@ -1243,9 +1335,48 @@ class _DefUseWalker8616:
         for read in reads:
             if self._read_is_defined_8616(read, defined, architectural_live_in_register_offsets):
                 self.report.materialized_count += 1
-            else:
-                _debug_def_use_event_8616("issue", read.storage, defined, context=context)
-                self.report.issues.append(DefUseIssue8616(storage=read.storage, context=context))
+                continue
+            if inherited is None:
+                inherited = _inherited_instruction_addresses_8616(expr)
+            machine_addr = self._machine_read_instruction_8616(read, inherited)
+            if machine_addr is not None:
+                # The machine program reads the same frame bytes undefined at the
+                # same instruction: the structured read reproduces it.
+                self.report.materialized_count += 1
+                self.report.machine_reads.append(
+                    DefUseMachineRead8616(
+                        storage=read.storage, context=context, instruction_addr=machine_addr,
+                    )
+                )
+                continue
+            _debug_def_use_event_8616("issue", read.storage, defined, context=context)
+            self.report.issues.append(DefUseIssue8616(storage=read.storage, context=context))
+
+    @cython.ccall
+    def _machine_read_instruction_8616(self, read: _DefUseValueRead8616, inherited: object) -> int | None:
+        """Return the instruction of a frame read the machine program makes uninitialized, else None."""
+        evidence = self.machine_uninitialized_reads
+        key = read.storage
+        if (
+            not isinstance(evidence, MachineUninitializedStackReads8616)
+            or not evidence.complete
+            or key.kind is not DefUseStorageKind8616.STACK_LOCAL
+            or key.offset >= 0
+            or not key.definition_trackable
+        ):
+            return None
+        located = inherited.get(id(read.node)) if isinstance(inherited, Mapping) else None
+        if not isinstance(located, tuple) or not isinstance(located[0], int):
+            return None
+        instruction_addr = located[0]
+        block_addr = located[1] if isinstance(located[1], int) else evidence.block_containing_8616(instruction_addr)
+        if not isinstance(block_addr, int):
+            return None
+        if evidence.reads_uninitialized_before_8616(
+            block_addr, instruction_addr, range(key.offset, key.offset + key.width),
+        ):
+            return instruction_addr
+        return None
 
     @cython.ccall
     def _read_is_defined_8616(
@@ -1733,6 +1864,7 @@ def validate_structured_def_use_8616(
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None = None,
     include_virtual_carriers: cython.bint = False,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
+    machine_uninitialized_reads: object = None,
 ) -> DefUseValidationReport8616:
     """Validate definitely assigned stack and register reads in structured C.
 
@@ -1747,6 +1879,11 @@ def validate_structured_def_use_8616(
     be definitely assigned; a dynamic store never defines the complete array.
     Virtual carriers are opt-in because legal lowering regenerates their SSA
     identities; the final emission guard enables them after mutation stops.
+
+    ``machine_uninitialized_reads`` is the IR owner's typed evidence of frame
+    bytes the machine program reads before any BP-relative store. A structured
+    read of such a byte at that instruction is reported in ``machine_reads``
+    instead of ``issues``; without the evidence every undefined read is an issue.
     """
     key: object
     register_node: object
@@ -1761,6 +1898,7 @@ def validate_structured_def_use_8616(
         packed_status_flag_preservation=packed_status_flag_preservation,
         include_virtual_carriers=include_virtual_carriers,
         stack_variable_offset_resolver=stack_variable_offset_resolver,
+        machine_uninitialized_reads=machine_uninitialized_reads,
     )
     entry_defined: set[_DefUseStorageByte8616] = set()
     for stack_range in entry_defined_stack_ranges:

@@ -20,7 +20,19 @@ from angr.sim_type import SimTypeChar, SimTypeFixedSizeArray, SimTypePointer, Si
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from archinfo import ArchX86
 
-from inertia.ir.core import SegmentOrigin
+from inertia.ir.core import (
+    AddressStatus,
+    IRAddress,
+    IRBlock,
+    IRInstr,
+    MemSpace,
+    SegmentOrigin,
+)
+from inertia.ir.function_artifact import IRFunctionArtifact
+from inertia.ir.machine_uninitialized_stack_reads import (
+    collect_machine_uninitialized_stack_reads_8616,
+    empty_machine_uninitialized_stack_reads_8616,
+)
 from inertia.ir.segment_state import SegmentRegisterState, SegmentStateArtifact
 from inertia.lowering.semantic_cast import CSemanticCast8616
 from inertia.validation.status_flag_preservation import (
@@ -1442,3 +1454,151 @@ def test_final_semantic_refresh_refuses_dynamic_read_of_partial_stack_array() ->
         "materialized_count": 1,
         "failure_count": 1,
     }
+
+
+def _machine_reads_frame_word_before_its_store() -> IRFunctionArtifact:
+    """An IR function whose machine code reads BP-0xe at 0x2016 and first stores it at 0x2024."""
+    def frame(offset: int) -> IRAddress:
+        return IRAddress(
+            space=MemSpace.SS,
+            base=("bp",),
+            offset=offset,
+            size=1,
+            status=AddressStatus.STABLE,
+            segment_origin=SegmentOrigin.PROVEN,
+        )
+
+    def load(addr: int, offset: int) -> IRInstr:
+        return IRInstr(op="LOAD", dst=None, args=(frame(offset),), size=1, addr=addr)
+
+    def store(addr: int, offset: int) -> IRInstr:
+        return IRInstr(op="STORE", dst=None, args=(frame(offset), None), size=1, addr=addr)
+
+    return IRFunctionArtifact(
+        function_addr=0x1FFB,
+        blocks=(
+            IRBlock(
+                addr=0x1FFB,
+                instrs=(
+                    load(0x2016, -14),
+                    load(0x2016, -13),
+                    store(0x2024, -14),
+                    store(0x2024, -13),
+                    load(0x2027, -14),
+                ),
+            ),
+        ),
+    )
+
+
+def _masked_read_root(
+    codegen: _Codegen, instruction_addr: int | None, *, block_addr: int | None = 0x1FFB
+) -> CStatements:
+    """`local = local & 0xfff8` whose read expression carries the machine instruction tags."""
+    local = _local(-14, codegen, "flags")
+    tags: dict[str, object] = {}
+    if instruction_addr is not None:
+        tags["ins_addr"] = instruction_addr
+    if block_addr is not None:
+        tags["vex_block_addr"] = block_addr
+    read = CBinaryOp("And", local, _const(0xFFF8, codegen), codegen=codegen, tags=tags)
+    return CStatements([CAssignment(local, read, codegen=codegen)], codegen=codegen)
+
+
+def test_def_use_reads_the_machine_program_makes_uninitialized_are_evidence() -> None:
+    """A read of an undefined local that the machine program makes too is not a decompiler defect."""
+    codegen = _codegen()
+    root = _masked_read_root(codegen, 0x2016)
+    evidence = collect_machine_uninitialized_stack_reads_8616(
+        _machine_reads_frame_word_before_its_store()
+    )
+
+    refused = validate_structured_def_use_8616(root)
+    accepted = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert refused.failure_count == 1
+    assert not refused.passed
+    assert refused.machine_reads == ()
+    assert accepted.passed
+    assert accepted.failure_count == 0
+    assert accepted.issues == ()
+    assert accepted.raw_fact_count == accepted.classified_fact_count == 1
+    assert accepted.materialized_count == 1
+    assert accepted.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP-0xe:size2:root.stmt0.rhs@0x2016",
+    )
+    assert accepted.to_dict()["machine_reads"] == list(accepted.machine_read_tokens())
+
+
+def test_def_use_machine_read_needs_the_read_to_precede_the_machine_store() -> None:
+    """A structured read after the machine stored the slot has no machine counterpart."""
+    codegen = _codegen()
+    root = _masked_read_root(codegen, 0x1027)
+    evidence = collect_machine_uninitialized_stack_reads_8616(
+        _machine_reads_frame_word_before_its_store()
+    )
+
+    report = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert not report.passed
+    assert report.machine_reads == ()
+    assert report.issue_tokens() == ("uninitialized-read:stack-local:SS:BP-0xe:size2:root.stmt0.rhs",)
+
+
+def test_def_use_machine_read_needs_an_instruction_and_a_complete_proof() -> None:
+    """Without an instruction tag, or with incomplete IR evidence, the read stays an issue."""
+    evidence = collect_machine_uninitialized_stack_reads_8616(
+        _machine_reads_frame_word_before_its_store()
+    )
+    untagged = CStatements(
+        [
+            CAssignment(
+                _local(-14, _codegen(), "flags"),
+                CBinaryOp(
+                    "And",
+                    _local(-14, _codegen(), "flags"),
+                    _const(0xFFF8, _codegen()),
+                    codegen=_codegen(),
+                ),
+                codegen=_codegen(),
+            )
+        ],
+        codegen=_codegen(),
+    )
+    for root, proof in (
+        (untagged, evidence),
+        (_masked_read_root(_codegen(), 0x2016), None),
+        (
+            _masked_read_root(_codegen(), 0x2016),
+            empty_machine_uninitialized_stack_reads_8616(0x1FFB),
+        ),
+    ):
+        report = validate_structured_def_use_8616(root, machine_uninitialized_reads=proof)
+
+        assert not report.passed
+        assert report.failure_count == 1
+        assert report.machine_reads == ()
+
+
+def test_def_use_machine_read_comes_from_the_nearest_tagged_ancestor() -> None:
+    """The read node itself is untagged; the consuming expression names the instruction."""
+    codegen = _codegen()
+    local = _local(-14, codegen, "flags")
+    nested = CBinaryOp(
+        "Or",
+        CBinaryOp("And", local, _const(0xFF, codegen), codegen=codegen),
+        _const(1, codegen),
+        codegen=codegen,
+        tags={"ins_addr": 0x2016, "vex_block_addr": 0x1FFB},
+    )
+    root = CStatements([CAssignment(local, nested, codegen=codegen)], codegen=codegen)
+    evidence = collect_machine_uninitialized_stack_reads_8616(
+        _machine_reads_frame_word_before_its_store()
+    )
+
+    report = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert report.passed
+    assert report.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP-0xe:size2:root.stmt0.rhs@0x2016",
+    )
