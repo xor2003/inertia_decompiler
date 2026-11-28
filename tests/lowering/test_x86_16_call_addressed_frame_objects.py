@@ -1,0 +1,365 @@
+"""Call-addressed frame objects take the byte extent their callees reach."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
+    CBinaryOp,
+    CConstant,
+    CFunctionCall,
+    CIfElse,
+    CIndexedVariable,
+    CReturn,
+    CStatements,
+    CTypeCast,
+    CUnaryOp,
+    CVariable,
+    CVariableField,
+)
+from angr.sim_type import SimStruct, SimTypeChar, SimTypePointer, SimTypeShort
+from angr.sim_variable import SimStackVariable
+
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering import call_addressed_frame_objects as objects
+from inertia.lowering.call_addressed_frame_objects import (
+    CallAddressedFrameObjectFailure8616,
+    lower_call_addressed_frame_objects_8616,
+)
+from inertia.lowering.stack_variable_coordinates import (
+    machine_bp_offset_for_stack_variable_8616,
+    record_stack_variable_coordinate_projection_8616,
+)
+from inertia.semantics.callsite_summary import CallsiteSummary8616
+from inertia.semantics.pointer_parameter_access_spans import (
+    PointerParameterAccessSpan8616,
+    PointerParameterAccessSpanEvidence8616,
+    PointerParameterAccessSpanFailure8616,
+    PointerParameterAccessSpanStats8616,
+)
+
+_CALLEE = 0x3000
+_CALLSITE = 0x1035
+_BASE_BP = -14
+_TAG_BP = -12
+
+
+class _Types:
+    def __init__(self):
+        self.values = {}
+
+    def __setitem__(self, name, value):
+        self.values[name] = value
+
+
+class _VariableManager:
+    def __init__(self):
+        self.types = _Types()
+        self.variable_types = {}
+
+    def set_variable_type(self, variable, type_, **_kwargs):
+        self.variable_types[variable] = type_
+
+
+class _CFunction:
+    def __init__(self, statements, variables_in_use):
+        self.addr = 0x1000
+        self.statements = statements
+        self.variables_in_use = variables_in_use
+        self.unified_local_vars = {}
+        self.variable_manager = _VariableManager()
+        self.refresh_count = 0
+
+    def refresh(self):
+        self.refresh_count += 1
+
+
+class _Codegen:
+    def __init__(self):
+        self._next_idx = 0
+        self.project = SimpleNamespace(arch=Arch86_16(), _inertia_pointer_parameter_access_spans_8616={})
+        self.cstyle_null_cmp = False
+        self.show_local_types = False
+        self.show_casts = False
+        self.stmt_comments = {}
+        self.ins_comments = {}
+        self.expr_comments = {}
+        self.display_vvar_ids = False
+        self.use_compound_assignments = False
+        self.const_formats = {}
+
+    def next_idx(self, _name):
+        self._next_idx += 1
+        return self._next_idx
+    def next_node_idx(self) -> int:
+        return self.next_idx("")
+    def next_ident(self, name: str) -> str:
+        return name
+
+
+def _complete(*spans: PointerParameterAccessSpan8616, count: int = 12) -> PointerParameterAccessSpanEvidence8616:
+    return PointerParameterAccessSpanEvidence8616(
+        function_addr=_CALLEE,
+        spans=tuple(spans),
+        stats=PointerParameterAccessSpanStats8616(
+            raw_fact_count=sum(span.loads + span.stores for span in spans) or 1,
+            normalized_fact_count=sum(span.loads + span.stores for span in spans) or 1,
+            classified_fact_count=sum(span.loads + span.stores for span in spans) or 1,
+            materialized_count=len(spans),
+        ),
+        instruction_count=count,
+    )
+
+
+def _fixture(*, span_end: int = 4, push_sources=(("bp_addr", _BASE_BP),), arg_count: int = 1):
+    """A caller whose word and tag slots are passed to a callee by address.
+
+    The angr variables use entry-SP offsets two bytes above their machine-BP
+    coordinates, as the real pipeline's frame does.
+    """
+    codegen = _Codegen()
+    base_variable = SimStackVariable(_BASE_BP + 2, 2, base="bp", name="local_e", region=0x1000)
+    tag_variable = SimStackVariable(_TAG_BP + 2, 2, base="bp", name="local_c", region=0x1000)
+    word_type = SimTypeShort(False)
+    base = CVariable(base_variable, variable_type=word_type, codegen=codegen)
+    tag = CVariable(tag_variable, variable_type=word_type, codegen=codegen)
+    byte_pointer = SimTypePointer(SimTypeChar(False)).with_arch(codegen.project.arch)
+    call = CFunctionCall(
+        "sub_3000", None, [CUnaryOp("Reference", base, codegen=codegen)], codegen=codegen,
+    )
+    statements = CStatements(
+        [
+            CAssignment(tag, CConstant(564, word_type, codegen=codegen), codegen=codegen),
+            CAssignment(
+                CIndexedVariable(
+                    CTypeCast(None, byte_pointer, CUnaryOp("Reference", base, codegen=codegen), codegen=codegen),
+                    CConstant(1, SimTypeChar(False), codegen=codegen),
+                    codegen=codegen,
+                ),
+                CConstant(0x85, SimTypeChar(False), codegen=codegen),
+                codegen=codegen,
+            ),
+            call,
+            CIfElse(
+                [(
+                    CBinaryOp("CmpEQ", tag, CConstant(564, word_type, codegen=codegen), codegen=codegen),
+                    CStatements([CReturn(CConstant(255, word_type, codegen=codegen), codegen=codegen)], codegen=codegen),
+                )],
+                codegen=codegen,
+            ),
+        ],
+        codegen=codegen,
+    )
+    codegen.cfunc = _CFunction(statements, {base_variable: base, tag_variable: tag})
+    for variable, cvar, bp_offset in ((base_variable, base, _BASE_BP), (tag_variable, tag, _TAG_BP)):
+        record_stack_variable_coordinate_projection_8616(
+            codegen, variable=variable, cvar=cvar, bp_offset=bp_offset, entry_sp_offset=variable.offset,
+            size=variable.size,
+        )
+    codegen._inertia_callsite_summaries = {
+        id(call): CallsiteSummary8616(
+            callsite_addr=_CALLSITE, target_addr=_CALLEE, return_addr=0x103A, kind="near", arg_count=arg_count,
+            arg_widths=(2,) * arg_count, stack_cleanup=2 * arg_count, return_register="ax", return_used=False,
+            push_arg_sources=tuple(push_sources),
+        ),
+    }
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(
+        PointerParameterAccessSpan8616(4, 0, span_end, 3, 1),
+    )
+    return codegen, base_variable, tag_variable
+
+
+def _walk(root):
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+
+    return list(_iter_c_nodes_deep_8616(root))
+
+
+def _fields(codegen, base_variable) -> list[CVariableField]:
+    return [
+        node for node in _walk(codegen.cfunc.statements)
+        if isinstance(node, CVariableField) and node.variable.variable is base_variable
+    ]
+
+
+def test_the_word_and_tag_slots_become_one_object_the_callee_reaches() -> None:
+    codegen, base_variable, tag_variable = _fixture()
+
+    changed = lower_call_addressed_frame_objects_8616(codegen)
+
+    assert changed is True
+    fields = _fields(codegen, base_variable)
+    assert sorted(node.field.offset for node in fields) == [0, 0, 2, 2]
+    struct_type = codegen.cfunc.variable_manager.variable_types[base_variable]
+    assert isinstance(struct_type, SimStruct)
+    arch_bound = struct_type.with_arch(codegen.project.arch)
+    assert [(name, offset) for name, offset in arch_bound.offsets.items()] == [("field_0", 0), ("field_2", 2)]
+    assert [field.size for field in arch_bound.fields.values()] == [16, 16]
+    assert arch_bound.size == 32
+    assert base_variable.size == 4
+    assert tag_variable not in codegen.cfunc.variables_in_use
+    assert base_variable in codegen.cfunc.variables_in_use
+    assert codegen.show_local_types is True
+    store, byte_store, call_node, branch = codegen.cfunc.statements.statements
+    assert store.c_repr().strip() == "local_e.field_2 = 564;"
+    assert byte_store.c_repr().strip() == "(&local_e.field_0)[1] = 133;"
+    assert call_node.c_repr().strip() == "sub_3000(&local_e.field_0)"
+    assert branch.condition_and_nodes[0][0].c_repr() == "local_e.field_2 == 564"
+    stats = codegen._inertia_call_addressed_frame_object_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count) == (1, 1, 1)
+    assert stats.materialized_count == 1
+    assert stats.failure_count == 0
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+    assert len(codegen._inertia_call_output_stack_object_facts_8616) == 1
+
+
+def test_a_second_run_changes_nothing() -> None:
+    codegen, base_variable, _tag_variable = _fixture()
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+    before = [statement.c_repr() for statement in codegen.cfunc.statements.statements[:3]]
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert [statement.c_repr() for statement in codegen.cfunc.statements.statements[:3]] == before
+    assert len(codegen._inertia_call_output_stack_object_facts_8616) == 1
+    assert len(_fields(codegen, base_variable)) == 4
+
+
+def test_an_extent_the_base_fills_alone_leaves_the_frame_alone() -> None:
+    codegen, base_variable, tag_variable = _fixture(span_end=2)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert codegen.cfunc.variable_manager.variable_types == {}
+    assert tag_variable in codegen.cfunc.variables_in_use
+    assert base_variable.size == 2
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+
+
+def test_an_extent_that_cuts_a_slot_refuses_and_keeps_the_slots() -> None:
+    codegen, _base_variable, tag_variable = _fixture(span_end=3)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    refusal = codegen._inertia_call_addressed_frame_object_refusals_8616[0]
+    assert refusal.failure is CallAddressedFrameObjectFailure8616.SLOT_STRADDLES_OBJECT
+    assert (refusal.callsite_addr, refusal.callee_addr, refusal.base_offset) == (_CALLSITE, _CALLEE, _BASE_BP)
+    assert tag_variable in codegen.cfunc.variables_in_use
+    assert codegen.cfunc.variable_manager.variable_types == {}
+
+
+@pytest.mark.parametrize(
+    ("span", "failure"),
+    [
+        (PointerParameterAccessSpan8616(4, 2, 4, 1, 0), CallAddressedFrameObjectFailure8616.OBJECT_BELOW_ADDRESS),
+    ],
+)
+def test_a_callee_reaching_below_the_address_refuses(span, failure) -> None:
+    codegen, _base_variable, tag_variable = _fixture()
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(span)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616[0].failure is failure
+    assert tag_variable in codegen.cfunc.variables_in_use
+
+
+def test_an_unproven_callee_extent_keeps_the_slots_and_names_the_cause() -> None:
+    codegen, _base_variable, tag_variable = _fixture()
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = PointerParameterAccessSpanEvidence8616(
+        function_addr=_CALLEE, failure=PointerParameterAccessSpanFailure8616.INDEXED_ACCESS,
+        stats=PointerParameterAccessSpanStats8616(raw_fact_count=1, normalized_fact_count=1, failure_count=1),
+        instruction_count=9,
+    )
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    refusal = codegen._inertia_call_addressed_frame_object_refusals_8616[0]
+    assert refusal.failure is CallAddressedFrameObjectFailure8616.CALLEE_EXTENT_UNPROVEN
+    assert refusal.cause is PointerParameterAccessSpanFailure8616.INDEXED_ACCESS
+    assert tag_variable in codegen.cfunc.variables_in_use
+
+
+def test_a_callee_that_never_dereferences_the_argument_changes_nothing() -> None:
+    codegen, _base_variable, tag_variable = _fixture()
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(count=6)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+    assert tag_variable in codegen.cfunc.variables_in_use
+
+
+def _rebind(codegen, **changes) -> None:
+    """Replace the call's callsite summary in place."""
+    call = next(
+        node for node in _walk(codegen.cfunc.statements)
+        if isinstance(node, CFunctionCall)
+    )
+    summary = next(iter(codegen._inertia_callsite_summaries.values()))
+    del codegen._inertia_callsite_summaries[id(call)]
+    codegen._inertia_callsite_summaries[id(call)] = replace(summary, **changes)
+
+
+def test_the_pushed_address_binds_to_the_callee_argument_word() -> None:
+    """Pushes are in push order, so the last push is the callee's first argument."""
+    codegen, base_variable, _tag_variable = _fixture(
+        push_sources=(("bp", _BASE_BP - 4, 2), ("bp_addr", _BASE_BP)), arg_count=2,
+    )
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(
+        PointerParameterAccessSpan8616(6, 0, 4, 3, 1),
+    )
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(
+        PointerParameterAccessSpan8616(4, 0, 4, 3, 1),
+    )
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    assert len(_fields(codegen, base_variable)) == 4
+
+
+def test_an_address_of_the_callers_own_argument_is_refused() -> None:
+    codegen, _base_variable, _tag_variable = _fixture(push_sources=(("bp_addr", 8),))
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616[0].failure is CallAddressedFrameObjectFailure8616.ARGUMENT_OBJECT
+
+
+def test_a_call_without_a_direct_target_is_a_typed_refusal() -> None:
+    codegen, _base_variable, tag_variable = _fixture()
+    _rebind(codegen, target_addr=None)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is False
+
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616[0].failure is CallAddressedFrameObjectFailure8616.CALL_TARGET_UNPROVEN
+    assert tag_variable in codegen.cfunc.variables_in_use
+
+
+def test_callee_extents_are_computed_once_per_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    codegen, _base_variable, _tag_variable = _fixture()
+    del codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE]
+    calls: list[int] = []
+    evidence = _complete(PointerParameterAccessSpan8616(4, 0, 2, 1, 0), count=5)
+    monkeypatch.setattr(
+        objects, "collect_pointer_parameter_access_spans_8616",
+        lambda project, address: calls.append(address) or evidence,
+    )
+
+    first = objects.callee_pointer_access_spans_8616(codegen.project, _CALLEE)
+    second = objects.callee_pointer_access_spans_8616(codegen.project, _CALLEE)
+
+    assert first is second is evidence
+    assert calls == [_CALLEE]
+
+
+def test_the_object_keeps_the_machine_bp_coordinates_of_its_members() -> None:
+    codegen, base_variable, _tag_variable = _fixture()
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert machine_bp_offset_for_stack_variable_8616(codegen, base_variable) == _BASE_BP

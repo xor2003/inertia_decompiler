@@ -2699,6 +2699,8 @@ _PROMOTED_TYPED_FILES = (
     "inertia/lowering/packed_flags_state.py",
     "inertia/lowering/packed_flags_liveness.py",
     "inertia/lowering/packed_flags_calls.py",
+    "inertia/lowering/call_addressed_frame_objects.py",
+    "inertia/semantics/pointer_parameter_access_spans.py",
     "inertia/lowering/project_callee_callsite_collection.py",
     "inertia/lowering/project_global_object_source_collection.py",
     "inertia/lowering/segment_stack_restore_carriers.py",

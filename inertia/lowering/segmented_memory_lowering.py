@@ -11,17 +11,19 @@ codegen boundary, where upstream classes expose version-dependent attributes.
 """
 
 from __future__ import annotations
-import cython
 
 import builtins
 import contextlib
+import dataclasses
 import functools
+import operator
 import typing
 from collections.abc import Callable, MutableMapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimType, SimTypeChar, SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
@@ -40,6 +42,7 @@ from inertia.widening.segmented_load_identity import SegmentedLoadIdentity8616, 
 from .assignment_lvalue_casts import normalize_scalar_assignment_lvalues_8616
 from .authoritative_function_prototypes import publish_codegen_function_prototype_8616
 from .balanced_memory_stack_restore import materialize_balanced_immediate_register_restores_8616
+from .call_addressed_frame_objects import lower_call_addressed_frame_objects_8616
 from .direction_flag_state import lower_direction_flag_state_8616
 from .gp_register_state import (
     GPRegisterStateLoweringStats8616,
@@ -98,8 +101,7 @@ from .stack_prototype_materialization import (
 )
 from .stack_value_projection import normalize_pointer_scalar_temporaries_8616
 from .stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
-import dataclasses
-import operator
+
 DirectSegmentedGlobalLoadEvidence8616 = typing.TypeVar("DirectSegmentedGlobalLoadEvidence8616")
 DirectSegmentedGlobalStoreEvidence8616 = typing.TypeVar("DirectSegmentedGlobalStoreEvidence8616")
 
@@ -2474,8 +2476,6 @@ def _direct_global_offsets_for_segment_proof_8616(
         from inertia.structuring.simple_loop_recovery import _function_instruction_summaries_8616
 
         from .segmented_global_loads import (
-            DirectSegmentedGlobalLoadEvidence8616,
-            DirectSegmentedGlobalStoreEvidence8616,
             _collect_direct_global_symbol_refs_8616,
             _collect_synthetic_direct_global_symbol_refs_8616,
             _merge_direct_global_symbol_refs_8616,
@@ -2988,10 +2988,17 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
     exists; do not infer new semantics at this orchestration boundary.
     """
     flags_changed = bool(lower_packed_flags_live_in_8616(codegen))
+    frame_objects_changed = bool(lower_call_addressed_frame_objects_8616(codegen))
     scalar_values_changed = normalize_pointer_scalar_temporaries_8616(codegen)
     gp_state_changed = bool(lower_architectural_gp_register_state_8616(codegen))
     gp_stack_changed = bool(materialize_gp_stack_restores_8616(codegen))
-    return flags_changed or scalar_values_changed or gp_state_changed or gp_stack_changed
+    return (
+        flags_changed
+        or frame_objects_changed
+        or scalar_values_changed
+        or gp_state_changed
+        or gp_stack_changed
+    )
 
 
 @cython.ccall

@@ -1,0 +1,431 @@
+# cython: language_level=3, infer_types=True
+"""Give a call-addressed frame object the byte extent its callees reach.
+
+Layer: Types/Lowering.
+Responsibility: join each direct call's proven BP-address argument with the
+callee's Semantics-owned pointer-argument access spans, and make every caller
+frame slot inside the reached extent one packed struct object: the addressed
+slot's variable takes the object type and the interior slots become its fields.
+An address whose reached extent is not proven leaves the frame unchanged and
+records a typed refusal. Object identity and field offsets are decided here
+from machine-BP coordinates; no callee is identified by name, source text, or
+rendered C, and this module does not infer bounds or render C.
+Consumes alias, widening, and typed facts.
+Do not recover semantics from COD, source, assembly, or rendered C text.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import typing
+from enum import StrEnum
+from typing import Protocol, cast
+
+import cython
+from angr.analyses.decompiler.structured_codegen import c as structured_c
+from angr.sim_variable import SimStackVariable
+
+from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616
+from inertia.lowering.call_output_stack_objects import (
+    CallOutputStackObjectFact8616,
+    _nonoverlapping_fields_8616,
+    _prepare_object_type_8616,
+    _replace_stack_fields_8616,
+    _struct_type_for_fact_8616,
+    prune_materialized_call_output_stack_carriers_8616,
+)
+from inertia.lowering.stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
+from inertia.semantics.callsite_summary import CallsitePushSourceKind8616
+from inertia.semantics.pointer_parameter_access_spans import (
+    PointerParameterAccessSpanEvidence8616,
+    PointerParameterAccessSpanFailure8616,
+    collect_pointer_parameter_access_spans_8616,
+    pointer_parameter_access_spans_by_offset_8616,
+)
+
+__all__ = [
+    "CallAddressedFrameObjectFailure8616",
+    "CallAddressedFrameObjectRefusal8616",
+    "CallAddressedFrameObjectStats8616",
+    "callee_pointer_access_spans_8616",
+    "lower_call_addressed_frame_objects_8616",
+]
+
+#: The callee's BP displacement of the first near-call argument word.
+_FIRST_ARGUMENT_OFFSET_8616: cython.longlong = 4
+_WORD_BYTES_8616: cython.longlong = 2
+
+#: One caller frame slot: machine-BP offset, byte size, its variable and its node.
+_Member8616 = typing.TypeAliasType(  # noqa: UP040 - PEP 695 `type` is not compilable by Cython
+    "_Member8616", tuple[int, int, SimStackVariable, object]
+)
+
+
+class CallAddressedFrameObjectFailure8616(StrEnum):
+    """Stable reasons an addressed frame keeps its separate slots."""
+
+    CALL_TARGET_UNPROVEN = "call_target_unproven"
+    ARGUMENT_SOURCES_INCOMPLETE = "argument_sources_incomplete"
+    CALLEE_EXTENT_UNPROVEN = "callee_extent_unproven"
+    ARGUMENT_OBJECT = "argument_object"
+    OBJECT_BELOW_ADDRESS = "object_below_address"
+    BASE_SLOT_UNAVAILABLE = "base_slot_unavailable"
+    BASE_SLOT_AMBIGUOUS = "base_slot_ambiguous"
+    SLOT_STRADDLES_OBJECT = "slot_straddles_object"
+
+
+@dataclasses.dataclass(frozen=True, )
+class CallAddressedFrameObjectRefusal8616:
+    """One typed refusal to merge an addressed frame's slots."""
+
+    callsite_addr: cython.longlong
+    callee_addr: cython.longlong | None
+    base_offset: cython.longlong | None
+    failure: CallAddressedFrameObjectFailure8616
+    cause: PointerParameterAccessSpanFailure8616 | None = None
+
+
+@dataclasses.dataclass(frozen=True, )
+class CallAddressedFrameObjectStats8616:
+    """Closed evidence accounting for one caller's addressed frame objects."""
+
+    raw_fact_count: cython.longlong = 0
+    normalized_fact_count: cython.longlong = 0
+    classified_fact_count: cython.longlong = 0
+    materialized_count: cython.longlong = 0
+    failure_count: cython.longlong = 0
+
+    def merged(self, other: CallAddressedFrameObjectStats8616) -> CallAddressedFrameObjectStats8616:
+        """Return component-wise accumulated evidence counts."""
+        return CallAddressedFrameObjectStats8616(
+            raw_fact_count=self.raw_fact_count + other.raw_fact_count,
+            normalized_fact_count=self.normalized_fact_count + other.normalized_fact_count,
+            classified_fact_count=self.classified_fact_count + other.classified_fact_count,
+            materialized_count=self.materialized_count + other.materialized_count,
+            failure_count=self.failure_count + other.failure_count,
+        )
+
+
+class _FrameObjectCodegen8616(Protocol):
+    """Dynamic codegen fields consumed and produced by this lowering pass."""
+
+    cfunc: object
+    project: object
+    _inertia_callsite_summaries: object
+    _inertia_call_output_stack_object_facts_8616: object
+    _inertia_call_addressed_frame_object_stats_8616: CallAddressedFrameObjectStats8616
+    _inertia_call_addressed_frame_object_refusals_8616: tuple[CallAddressedFrameObjectRefusal8616, ...]
+
+
+class _SpanRegistryProject8616(Protocol):
+    """Project-level registry of callee extents, keyed by callee address."""
+
+    _inertia_pointer_parameter_access_spans_8616: dict
+
+
+def callee_pointer_access_spans_8616(
+    project: object, callee_addr: cython.longlong,
+) -> PointerParameterAccessSpanEvidence8616:
+    """Return one callee's pointer-argument access spans, computed once per project."""
+    boundary = cast(_SpanRegistryProject8616, project)
+    try:
+        registry = boundary._inertia_pointer_parameter_access_spans_8616
+    except AttributeError:
+        registry = {}
+        boundary._inertia_pointer_parameter_access_spans_8616 = registry
+    if not isinstance(registry, dict):
+        raise TypeError("pointer-parameter access span registry must be a dict")
+    evidence = registry.get(callee_addr)
+    if evidence is None:
+        evidence = collect_pointer_parameter_access_spans_8616(project, callee_addr)
+        registry[callee_addr] = evidence
+    return evidence
+
+
+@cython.ccall
+def _address_argument_offset_8616(source: object) -> cython.longlong | None:
+    """Return the machine-BP offset of one pushed BP-address argument source."""
+    if (
+        isinstance(source, tuple)
+        and len(source) == 2
+        and source[0] == CallsitePushSourceKind8616.BP_ADDRESS.value
+        and isinstance(source[1], int)
+        and not isinstance(source[1], bool)
+    ):
+        return source[1]
+    return None
+
+
+@cython.ccall
+def _replaced_node_8616(codegen: object, field_map: object, node: object) -> object:
+    """Replace stack variables inside one node with fields of their object."""
+    return _replace_stack_fields_8616(node, codegen, field_map)[0]
+
+
+@cython.ccall
+def _descends_into_fields_8616(parent: object, attribute: object) -> cython.bint:
+    """Return whether a replacement descends into one node's children.
+
+    A field expression's base is the object variable itself. Descending into
+    it would wrap the base in a fresh field again and again.
+    """
+    del attribute
+    return not isinstance(parent, (structured_c.CVariableField, structured_c.CStructField))
+
+
+def _member_slots_8616(
+    codegen: object, base_offset: cython.longlong, boundary_offset: cython.longlong,
+) -> object:
+    """Return the maximal frame slots inside ``[base_offset, boundary_offset)`` or a refusal.
+
+    A slot contained in another slot's range is a narrower view of the same
+    storage and is dropped. A slot that only partly overlaps the extent is not
+    the object's alone and refuses it.
+    """
+    cfunc = codegen.cfunc
+    members: dict[tuple[cython.longlong, cython.longlong], _Member8616] = {}
+    for variable, cvar in cfunc.variables_in_use.items():
+        if (
+            not isinstance(variable, SimStackVariable)
+            or variable.base != "bp"
+            or not isinstance(variable.size, int)
+            or not isinstance(cvar, structured_c.CVariable)
+        ):
+            continue
+        machine = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+        if not isinstance(machine, int):
+            continue
+        end = machine + variable.size
+        if machine >= boundary_offset or end <= base_offset:
+            continue
+        if machine < base_offset or end > boundary_offset:
+            return CallAddressedFrameObjectFailure8616.SLOT_STRADDLES_OBJECT
+        members.setdefault((machine, variable.size), (machine, variable.size, variable, cvar))
+    ordered = tuple(members[key] for key in sorted(members))
+    return tuple(
+        member
+        for member in ordered
+        if not any(
+            other[0] <= member[0]
+            and member[0] + member[1] <= other[0] + other[1]
+            and (other[0] < member[0] or other[1] > member[1])
+            for other in ordered
+        )
+    )
+
+
+def _frame_object_fact_8616(
+    codegen: object,
+    *,
+    callsite_addr: cython.longlong,
+    base_offset: cython.longlong,
+    boundary_offset: cython.longlong,
+) -> object:
+    """Return the object fact for one addressed extent, ``None`` when nothing changes, or a refusal."""
+    members = _member_slots_8616(codegen, base_offset, boundary_offset)
+    if isinstance(members, CallAddressedFrameObjectFailure8616):
+        return members
+    bases = tuple(member for member in members if member[0] == base_offset)
+    if not bases:
+        return CallAddressedFrameObjectFailure8616.BASE_SLOT_UNAVAILABLE
+    widest = max(member[1] for member in bases)
+    candidates = tuple(member for member in bases if member[1] == widest)
+    if len(candidates) != 1:
+        return CallAddressedFrameObjectFailure8616.BASE_SLOT_AMBIGUOUS
+    extent = boundary_offset - base_offset
+    if len(members) == 1 and widest == extent:
+        return None
+    fields = _nonoverlapping_fields_8616(
+        tuple((member[0], member[1]) for member in members), base_offset,
+    )
+    if not fields:
+        return CallAddressedFrameObjectFailure8616.SLOT_STRADDLES_OBJECT
+    base = candidates[0]
+    return CallOutputStackObjectFact8616(
+        callsite_addr=callsite_addr,
+        base_offset=base_offset,
+        boundary_offset=boundary_offset,
+        base_variable=base[2],
+        base_cvar=base[3],
+        fields=fields,
+    )
+
+
+def _fact_key_8616(fact: CallOutputStackObjectFact8616) -> tuple:
+    """Return the identity two runs of this pass agree on."""
+    return (fact.callsite_addr, fact.base_offset, fact.boundary_offset, fact.fields)
+
+
+def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> cython.bint:
+    """Type the base as the packed object and turn every member slot use into a field."""
+    boundary = cast(_FrameObjectCodegen8616, codegen)
+    struct_type = _struct_type_for_fact_8616(fact)
+    _prepare_object_type_8616(codegen, fact, struct_type)
+    base_variable = fact.base_variable
+    extent = fact.boundary_offset - fact.base_offset
+    if isinstance(base_variable.size, int) and base_variable.size < extent:
+        base_variable.size = extent
+    field_map = {field.absolute_offset: (fact, field, struct_type) for field in fact.fields}
+    changed = _replace_c_children_8616(
+        boundary.cfunc.statements, functools.partial(_replaced_node_8616, codegen, field_map),
+        should_process_child=_descends_into_fields_8616,
+    )
+    try:
+        previous = tuple(boundary._inertia_call_output_stack_object_facts_8616 or ())
+    except AttributeError:
+        previous = ()
+    retained = tuple(item for item in previous if _fact_key_8616(item) != _fact_key_8616(fact))
+    boundary._inertia_call_output_stack_object_facts_8616 = (*retained, fact)
+    return changed
+
+
+def _refused_extent_8616(
+    refusals: list[CallAddressedFrameObjectRefusal8616], summary: object, target: object, offset: object,
+    failure: CallAddressedFrameObjectFailure8616, cause: object = None,
+) -> None:
+    """Record one typed refusal for a callsite."""
+    refusals.append(CallAddressedFrameObjectRefusal8616(summary.callsite_addr, target, offset, failure, cause))
+
+
+def _extent_argument_8616(
+    refusals: list[CallAddressedFrameObjectRefusal8616], summary: object, index: int, source: object,
+    evidence: PointerParameterAccessSpanEvidence8616,
+) -> tuple[cython.longlong, cython.longlong] | None:
+    """Return ``(base offset, end)`` for one pushed BP-address argument, or ``None`` when nothing is reached."""
+    offset = _address_argument_offset_8616(source)
+    if offset is None:
+        return None
+    target = summary.target_addr
+    count = summary.arg_count
+    slot = _FIRST_ARGUMENT_OFFSET_8616 + _WORD_BYTES_8616 * (count - 1 - index)
+    by_offset = pointer_parameter_access_spans_by_offset_8616(evidence)
+    if by_offset is None:
+        _refused_extent_8616(
+            refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.CALLEE_EXTENT_UNPROVEN,
+            evidence.failure,
+        )
+        return None
+    span = by_offset.get(slot)
+    if span is None:
+        return None
+    if offset >= 0:
+        _refused_extent_8616(refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.ARGUMENT_OBJECT)
+        return None
+    if span.start != 0:
+        _refused_extent_8616(refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.OBJECT_BELOW_ADDRESS)
+        return None
+    return offset, offset + span.end
+
+
+def _addressed_extents_8616(
+    codegen: object, project: object, summary_map: object,
+) -> tuple[dict[cython.longlong, list], list[CallAddressedFrameObjectRefusal8616], int, int]:
+    """Return the reached extent per addressed base slot, the refusals, and the fact counts."""
+    extents: dict[cython.longlong, list] = {}
+    refusals: list[CallAddressedFrameObjectRefusal8616] = []
+    raw = 0
+    normalized = 0
+    for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements):
+        if not isinstance(node, structured_c.CFunctionCall):
+            continue
+        summary = summary_map.get(id(node))
+        if summary is None:
+            continue
+        raw += 1
+        target = summary.target_addr
+        sources = summary.push_arg_sources
+        if not isinstance(target, int) or isinstance(target, bool):
+            _refused_extent_8616(refusals, summary, None, None, CallAddressedFrameObjectFailure8616.CALL_TARGET_UNPROVEN)
+            continue
+        if not isinstance(sources, (tuple, list)) or not isinstance(summary.arg_count, int) or len(sources) != summary.arg_count:
+            _refused_extent_8616(
+                refusals, summary, target, None, CallAddressedFrameObjectFailure8616.ARGUMENT_SOURCES_INCOMPLETE,
+            )
+            continue
+        evidence = callee_pointer_access_spans_8616(project, target)
+        for index, source in enumerate(sources):
+            if _address_argument_offset_8616(source) is None:
+                continue
+            normalized += 1
+            reached = _extent_argument_8616(refusals, summary, index, source, evidence)
+            if reached is None:
+                continue
+            offset, end = reached
+            previous = extents.get(offset)
+            if previous is None or end > previous[0]:
+                extents[offset] = [end, summary.callsite_addr, target]
+    return extents, refusals, raw, normalized
+
+
+def _materialize_extents_8616(
+    codegen: object, extents: dict[cython.longlong, list], refusals: list[CallAddressedFrameObjectRefusal8616],
+) -> tuple[cython.bint, int]:
+    """Turn every reached extent into one object; return whether the function changed and how many."""
+    materialized = 0
+    changed = False
+    for base_offset in sorted(extents):
+        end, callsite_addr, target = extents[base_offset]
+        fact = _frame_object_fact_8616(
+            codegen, callsite_addr=callsite_addr, base_offset=base_offset, boundary_offset=end,
+        )
+        if fact is None:
+            continue
+        if isinstance(fact, CallAddressedFrameObjectFailure8616):
+            refusals.append(CallAddressedFrameObjectRefusal8616(callsite_addr, target, base_offset, fact))
+            continue
+        changed = _materialize_frame_object_8616(codegen, fact) or changed
+        materialized += 1
+    if materialized:
+        changed = bool(prune_materialized_call_output_stack_carriers_8616(codegen)) or changed
+    return changed, materialized
+
+
+def _publish_stats_8616(
+    codegen: object, extents: dict[cython.longlong, list], refusals: list[CallAddressedFrameObjectRefusal8616],
+    raw: int, normalized: int, materialized: int,
+) -> None:
+    """Accumulate this pass's evidence and refusals on the codegen."""
+    boundary = cast(_FrameObjectCodegen8616, codegen)
+    stats = CallAddressedFrameObjectStats8616(
+        raw_fact_count=raw,
+        normalized_fact_count=normalized,
+        classified_fact_count=len(extents),
+        materialized_count=materialized,
+        failure_count=len(refusals),
+    )
+    try:
+        previous_stats = boundary._inertia_call_addressed_frame_object_stats_8616
+    except AttributeError:
+        previous_stats = CallAddressedFrameObjectStats8616()
+    boundary._inertia_call_addressed_frame_object_stats_8616 = previous_stats.merged(stats)
+    try:
+        previous_refusals = boundary._inertia_call_addressed_frame_object_refusals_8616
+    except AttributeError:
+        previous_refusals = ()
+    boundary._inertia_call_addressed_frame_object_refusals_8616 = tuple(
+        dict.fromkeys(tuple(previous_refusals) + tuple(refusals))
+    )
+
+
+def lower_call_addressed_frame_objects_8616(codegen: object) -> cython.bint:
+    """Merge the frame slots each direct callee reaches through a BP-address argument.
+
+    Return whether the function changed. A refusal is recorded on the codegen
+    with its typed cause and the frame keeps its separate slots.
+    """
+    boundary = cast(_FrameObjectCodegen8616, codegen)
+    cfunc = boundary.cfunc
+    project = boundary.project
+    if cfunc is None or project is None:
+        return False
+    try:
+        summary_map = boundary._inertia_callsite_summaries
+    except AttributeError:
+        summary_map = {}
+    if not summary_map:
+        return False
+    extents, refusals, raw, normalized = _addressed_extents_8616(codegen, project, summary_map)
+    changed, materialized = _materialize_extents_8616(codegen, extents, refusals)
+    _publish_stats_8616(codegen, extents, refusals, raw, normalized, materialized)
+    return changed

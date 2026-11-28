@@ -5257,3 +5257,8 @@ LINTERS_DEV_MYPY_FILES += inertia/alias/stack_pointer_alias_map.py inertia/postp
 QA_TYPED_FILES += inertia/ir/machine_uninitialized_stack_reads.py
 QA_RUFF_TARGETS += inertia/ir/machine_uninitialized_stack_reads.py tests/ir/test_machine_uninitialized_stack_reads.py
 QA_PYTEST_TARGETS += tests/ir/test_machine_uninitialized_stack_reads.py
+
+# Call-addressed frame objects: callee pointer-argument extents (Semantics) and the caller's struct.
+QA_TYPED_FILES += inertia/semantics/pointer_parameter_access_spans.py inertia/lowering/call_addressed_frame_objects.py
+QA_RUFF_TARGETS += inertia/semantics/pointer_parameter_access_spans.py inertia/lowering/call_addressed_frame_objects.py tests/semantics/test_x86_16_pointer_parameter_access_spans.py tests/lowering/test_x86_16_call_addressed_frame_objects.py
+QA_PYTEST_TARGETS += tests/semantics/test_x86_16_pointer_parameter_access_spans.py tests/lowering/test_x86_16_call_addressed_frame_objects.py
