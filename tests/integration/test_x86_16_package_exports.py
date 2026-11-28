@@ -897,6 +897,7 @@ def test_x86_16_bootstrap_module_description():
         "apply_x86_16_decompiler_return_compatibility",
         "apply_native_integer_constant_values_8616",
         "apply_x86_16_clinic_option_policy_8616",
+        "apply_codegen_insert_widths_8616",
         "apply_x86_16_decompiler_structuring",
         "apply_x86_16_decompiler_postprocess",
     )

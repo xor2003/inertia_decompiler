@@ -6,9 +6,11 @@ Forbidden: owning decompiler semantics or adding source-backed recovery during s
 """
 
 from __future__ import annotations
+
 import cython
 
 from inertia.lowering.native_integer_constants import apply_native_integer_constant_values_8616
+from inertia.lowering.structured_intrinsics import apply_codegen_insert_widths_8616
 from inertia.postprocess.decompiler_postprocess_stage import apply_x86_16_decompiler_postprocess
 from inertia.structuring.clinic_option_policy import apply_x86_16_clinic_option_policy_8616
 from inertia.structuring.decompiler_structuring_stage import apply_x86_16_decompiler_structuring
@@ -41,6 +43,7 @@ def describe_x86_16_bootstrap() -> tuple[str, ...]:
         "apply_x86_16_decompiler_return_compatibility",
         "apply_native_integer_constant_values_8616",
         "apply_x86_16_clinic_option_policy_8616",
+        "apply_codegen_insert_widths_8616",
         "apply_x86_16_decompiler_structuring",
         "apply_x86_16_decompiler_postprocess",
     )
@@ -48,7 +51,7 @@ def describe_x86_16_bootstrap() -> tuple[str, ...]:
 
 @cython.ccall
 def apply_x86_16_bootstrap() -> None:
-    """Install x86-16 frontend compatibility, structuring, return, and cleanup hooks."""
+    """Install x86-16 frontend compatibility, structuring, return, and cleanup bootstrap hooks."""
     apply_pyvex_runtime_compatibility()
     apply_x86_16_calling_convention_compatibility()
     apply_x86_16_compatibility()
@@ -60,5 +63,6 @@ def apply_x86_16_bootstrap() -> None:
     apply_x86_16_decompiler_return_compatibility()
     apply_native_integer_constant_values_8616()
     apply_x86_16_clinic_option_policy_8616()
+    apply_codegen_insert_widths_8616()
     apply_x86_16_decompiler_structuring()
     apply_x86_16_decompiler_postprocess()
