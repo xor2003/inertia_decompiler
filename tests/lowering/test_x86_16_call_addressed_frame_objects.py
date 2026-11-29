@@ -25,6 +25,7 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering import call_addressed_frame_objects as objects
 from inertia.lowering.call_addressed_frame_objects import (
     CallAddressedFrameObjectFailure8616,
+    CalleeWrittenFrameRange8616,
     call_addressed_frame_objects_materialized_8616,
     lower_call_addressed_frame_objects_8616,
     stack_range_inside_frame_object_8616,
@@ -40,6 +41,8 @@ from inertia.semantics.pointer_parameter_access_spans import (
     PointerParameterAccessSpanEvidence8616,
     PointerParameterAccessSpanFailure8616,
     PointerParameterAccessSpanStats8616,
+    PointerParameterStore8616,
+    PointerParameterStoreEvidence8616,
 )
 
 _CALLEE = 0x3000
@@ -420,3 +423,128 @@ def test_only_ranges_inside_the_object_are_its_members() -> None:
     assert stack_range_inside_frame_object_8616(codegen, -12, 0) is False
     assert stack_range_inside_frame_object_8616(codegen, -16, 2) is False
     assert stack_range_inside_frame_object_8616(codegen, -10, 2) is False
+
+
+def _store_evidence(
+    slots: dict, *, failure: PointerParameterAccessSpanFailure8616 | None = None,
+) -> PointerParameterStoreEvidence8616:
+    """Build one callee's closed store evidence: ``{argument word or None: store sites}``, or its refusal."""
+    kept = len(slots)
+    return PointerParameterStoreEvidence8616(
+        function_addr=_CALLEE,
+        stores=tuple(
+            PointerParameterStore8616(slot, count) for slot, count in slots.items() if slot is not None
+        ),
+        derived_stores=slots.get(None, 0),
+        failure=failure,
+        stats=PointerParameterAccessSpanStats8616(
+            raw_fact_count=sum(slots.values()),
+            normalized_fact_count=sum(slots.values()),
+            classified_fact_count=kept,
+            materialized_count=0 if failure is not None else kept,
+            failure_count=1 if failure is not None else 0,
+        ),
+        instruction_count=5,
+    )
+
+
+def _refused_span(failure: PointerParameterAccessSpanFailure8616) -> PointerParameterAccessSpanEvidence8616:
+    return PointerParameterAccessSpanEvidence8616(
+        function_addr=_CALLEE, failure=failure,
+        stats=PointerParameterAccessSpanStats8616(failure_count=1), instruction_count=3,
+    )
+
+
+def _install_store_evidence(codegen, stores, spans=None) -> None:
+    codegen.project._inertia_pointer_parameter_stores_8616 = {_CALLEE: stores}
+    if spans is not None:
+        codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = spans
+
+
+def test_a_proven_storing_span_yields_the_exact_written_range() -> None:
+    """A callee that stores through the addressed word writes exactly the span it reaches."""
+    codegen, _base, _tag = _fixture(span_end=4)
+    _install_store_evidence(codegen, _store_evidence({4: 1}))
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert codegen._inertia_callee_written_frame_ranges_8616 == (
+        CalleeWrittenFrameRange8616(_CALLSITE, _CALLEE, _BASE_BP, _BASE_BP + 4, True),
+    )
+    stats = codegen._inertia_callee_written_frame_range_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count) == (1, 1, 1)
+    assert stats.materialized_count == 1 and stats.failure_count == 0
+
+
+def test_an_unbounded_store_through_the_word_runs_to_the_frame_pointer() -> None:
+    """``dst[i] = v`` names its word but no extent: the range is the addressed byte up to BP."""
+    codegen, _base, _tag = _fixture()
+    _install_store_evidence(
+        codegen, _store_evidence({4: 1}),
+        _refused_span(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS),
+    )
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert codegen._inertia_callee_written_frame_ranges_8616 == (
+        CalleeWrittenFrameRange8616(_CALLSITE, _CALLEE, _BASE_BP, 0, False),
+    )
+
+
+def test_a_store_through_an_unnamed_argument_word_covers_every_address_argument() -> None:
+    """A pointer the callee bumps loses its word; each addressed argument may then be the one written."""
+    codegen, _base, _tag = _fixture()
+    _install_store_evidence(
+        codegen, _store_evidence({None: 1}),
+        _refused_span(PointerParameterAccessSpanFailure8616.DERIVED_BASE),
+    )
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert codegen._inertia_callee_written_frame_ranges_8616 == (
+        CalleeWrittenFrameRange8616(_CALLSITE, _CALLEE, _BASE_BP, 0, False),
+    )
+
+
+def test_a_load_only_span_is_no_written_range_even_with_a_complete_extent() -> None:
+    """Reaching bytes is not writing them: a callee that only loads defines nothing."""
+    codegen, _base, _tag = _fixture(span_end=4)
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE] = _complete(
+        PointerParameterAccessSpan8616(4, 0, 4, 3, 0),
+    )
+    _install_store_evidence(codegen, _store_evidence({}))
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert codegen._inertia_callee_written_frame_ranges_8616 == ()
+    stats = codegen._inertia_callee_written_frame_range_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count) == (1, 1, 1)
+    assert stats.materialized_count == 0 and stats.failure_count == 0
+
+
+def test_an_unproven_store_evidence_is_a_counted_failure_not_a_range() -> None:
+    codegen, _base, _tag = _fixture()
+    _install_store_evidence(
+        codegen, _store_evidence({}, failure=PointerParameterAccessSpanFailure8616.INDIRECT_CONTROL),
+    )
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert codegen._inertia_callee_written_frame_ranges_8616 == ()
+    stats = codegen._inertia_callee_written_frame_range_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.materialized_count, stats.failure_count) == (1, 0, 0, 1)
+
+
+def test_a_store_through_another_argument_word_names_no_range() -> None:
+    """The callee writes through its second pointer only: the first argument's bytes stay unchecked-by-us."""
+    codegen, _base, _tag = _fixture(
+        push_sources=(("bp_addr", _BASE_BP), ("bp_addr", _TAG_BP)), arg_count=2,
+    )
+    _install_store_evidence(codegen, _store_evidence({4: 1}))
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    # Argument index 1 is the callee's first word (BP+4); the fixture's span for it stores bytes 0..3.
+    assert codegen._inertia_callee_written_frame_ranges_8616 == (
+        CalleeWrittenFrameRange8616(_CALLSITE, _CALLEE, _TAG_BP, _TAG_BP + 4, True),
+    )

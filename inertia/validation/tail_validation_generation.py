@@ -44,6 +44,7 @@ _CODEGEN_EVIDENCE_FIELDS_8616 = (
     "_inertia_call_output_stack_object_facts_8616",
     "_inertia_callsite_summaries",
     "_inertia_callsite_summary_inventory_8616",
+    "_inertia_callee_written_frame_ranges_8616",
     "_inertia_direct_stack_move_facts_8616",
     "_inertia_function_parameter_width_facts_8616",
     "_inertia_global_storage_identity_facts_8616",

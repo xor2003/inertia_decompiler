@@ -11,6 +11,7 @@ from capstone.x86_const import (
     X86_REG_AX,
     X86_REG_BP,
     X86_REG_BX,
+    X86_REG_CX,
     X86_REG_DI,
     X86_REG_INVALID,
     X86_REG_SI,
@@ -21,8 +22,11 @@ import inertia.semantics.pointer_parameter_access_spans as spans
 from inertia.semantics.pointer_parameter_access_spans import (
     PointerParameterAccessSpan8616,
     PointerParameterAccessSpanFailure8616,
+    PointerParameterStore8616,
     collect_pointer_parameter_access_spans_8616,
+    collect_pointer_parameter_stores_8616,
     pointer_parameter_access_spans_by_offset_8616,
+    pointer_parameter_store_slots_8616,
 )
 
 _ENTRY = 0x100
@@ -401,3 +405,189 @@ def test_real_callee_bytes_of_the_bitfield_score_function(monkeypatch: pytest.Mo
     assert evidence.complete is True, (evidence.failure, evidence.stats, evidence.instruction_count)
     assert evidence.spans == (PointerParameterAccessSpan8616(4, 0, 4, 4, 0),)
     assert evidence.instruction_count == 33
+
+
+def _stores(program: _Program):
+    """Walk tolerantly and fold the access log into the store evidence."""
+    return spans._stores_evidence_8616(_ENTRY, spans._walk_log_8616(_ENTRY, program.decoder(), 4096, 20000, True))
+
+
+def _byte_register(register: int, access: int = CS_AC_READ) -> SimpleNamespace:
+    return SimpleNamespace(type=X86_OP_REG, reg=register, access=access, size=1, imm=0)
+
+
+def test_an_indexed_store_through_the_argument_word_names_that_word() -> None:
+    """``mov [bx+si], al`` with SI the argument and BX a counter stores through that word at no known extent."""
+    program = _Program()
+    program.prologue()
+    program.add("mov", 3, _reg(X86_REG_BX, CS_AC_WRITE), _imm(0))
+    _load(program, X86_REG_SI, 4)
+    program.add("mov", 2, _mem(X86_REG_BX, index=X86_REG_SI, access=CS_AC_WRITE, size=1), _byte_register(X86_REG_AX))
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True and evidence.failure is None
+    assert evidence.stores == (PointerParameterStore8616(4, 1),)
+    assert evidence.derived_stores == 0
+    assert evidence.stats.raw_fact_count == evidence.stats.classified_fact_count == 1
+    assert evidence.stats.materialized_count == 1 and evidence.stats.failure_count == 0
+    assert pointer_parameter_store_slots_8616(evidence) == {4: 1}
+    # The extent stays unknown to the strict walk.
+    assert _walk(program).failure is PointerParameterAccessSpanFailure8616.INDEXED_ACCESS
+
+
+def test_an_argument_word_in_the_index_register_is_named_too() -> None:
+    """``mov [counter + dst], al``: the word may be the index while the base is a plain counter."""
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_SI, 6)
+    program.add("mov", 3, _reg(X86_REG_BX, CS_AC_WRITE), _imm(4))
+    program.add("mov", 2, _mem(X86_REG_BX, index=X86_REG_SI, access=CS_AC_WRITE, size=1), _byte_register(X86_REG_AX))
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True
+    assert evidence.stores == (PointerParameterStore8616(6, 1),)
+
+
+def test_a_pointer_bumped_in_a_loop_stores_through_an_unnamed_word() -> None:
+    """The exact first-iteration store keeps its word; the later store through the bumped pointer is derived."""
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    program.add("mov", 3, _reg(X86_REG_CX, CS_AC_WRITE), _imm(4))
+    body = program.add("mov", 2, _mem(X86_REG_BX, access=CS_AC_WRITE, size=1), _byte_register(X86_REG_AX))
+    program.add("inc", 1, _reg(X86_REG_BX, CS_AC_READ | CS_AC_WRITE))
+    program.add("dec", 1, _reg(X86_REG_CX, CS_AC_READ | CS_AC_WRITE))
+    branch = program.add("jne", 2, _imm(0))
+    program.epilogue()
+    program.retarget(branch, body)
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True and evidence.failure is None
+    assert evidence.stores == (PointerParameterStore8616(4, 1),)
+    assert evidence.derived_stores == 1
+    assert pointer_parameter_store_slots_8616(evidence) == {4: 1, None: 1}
+    assert _walk(program).failure is PointerParameterAccessSpanFailure8616.DERIVED_BASE
+
+
+def test_a_callee_that_only_loads_through_the_pointer_proves_no_store() -> None:
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    _read(program, 0)
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True
+    assert evidence.stores == () and evidence.derived_stores == 0
+    assert pointer_parameter_store_slots_8616(evidence) == {}
+
+
+def test_exact_stores_keep_their_argument_words_and_sites() -> None:
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    _load(program, X86_REG_SI, 6)
+    program.add("mov", 2, _mem(X86_REG_BX, access=CS_AC_WRITE), _reg(X86_REG_AX))
+    program.add("mov", 2, _mem(X86_REG_SI, disp=2, access=CS_AC_WRITE), _reg(X86_REG_AX))
+    program.add("mov", 2, _mem(X86_REG_SI, access=CS_AC_READ), _reg(X86_REG_AX))
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.stores == (PointerParameterStore8616(4, 1), PointerParameterStore8616(6, 1))
+    assert evidence.derived_stores == 0
+    assert evidence.stats.raw_fact_count == 2 and evidence.stats.materialized_count == 2
+
+
+def test_a_string_store_through_a_carrier_names_its_word() -> None:
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_DI, 4)
+    program.add("stosb", 1)
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True
+    assert evidence.stores == (PointerParameterStore8616(4, 1),)
+
+
+@pytest.mark.parametrize(
+    ("mnemonic", "operands", "failure"),
+    [
+        ("jmp", (_reg(X86_REG_AX),), PointerParameterAccessSpanFailure8616.INDIRECT_CONTROL),
+        ("lar", (_reg(X86_REG_AX, CS_AC_WRITE), _reg(X86_REG_BX)), PointerParameterAccessSpanFailure8616.UNKNOWN_INSTRUCTION),
+    ],
+)
+def test_any_other_refusal_keeps_the_store_evidence_unknown(mnemonic: str, operands: tuple, failure) -> None:
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    program.add(mnemonic, 2, *operands)
+
+    evidence = _stores(program)
+
+    assert evidence.complete is False and evidence.failure is failure
+    assert evidence.stores == ()
+    assert pointer_parameter_store_slots_8616(evidence) is None
+
+
+def test_the_store_collector_refuses_a_request_without_an_entry() -> None:
+    evidence = collect_pointer_parameter_stores_8616(object(), -1)
+
+    assert evidence.complete is False
+    assert evidence.failure is PointerParameterAccessSpanFailure8616.ENTRY_UNDECODABLE
+    assert pointer_parameter_store_slots_8616(evidence) is None
+
+
+def test_the_store_collector_decodes_the_real_callee(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``mov si,[bp+4]; mov [bx+si], al`` — the msc51 ``fill_bytes`` store shape over real bytes."""
+    code = bytes.fromhex(
+        "558bec"              # push bp; mov bp,sp
+        "8b7604"              # mov si,[bp+4]
+        "8b4efc"              # mov cx,[bp-4]
+        "8804"                # mov [si], al
+        "46"                  # inc si
+        "49"                  # dec cx
+        "75fa"                # jne -6
+        "5dc3"                # pop bp; ret
+    )
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    decoded = list(decoder.disasm(code, _ENTRY))
+    leaders = {_ENTRY}
+    for index, insn in enumerate(decoded):
+        if insn.mnemonic not in _CONTROL:
+            continue
+        leaders.add(insn.address)
+        if index + 1 < len(decoded):
+            leaders.add(decoded[index + 1].address)
+        leaders.update(operand.imm for operand in insn.operands if operand.type == X86_OP_IMM)
+    blocks: dict[int, list] = {}
+    current: list = []
+    for insn in decoded:
+        if insn.address in leaders and current:
+            blocks[current[0].address] = tuple(current)
+            current = []
+        current.append(insn)
+    if current:
+        blocks[current[0].address] = tuple(current)
+    monkeypatch.setattr(
+        spans, "decoded_block_instructions_8616",
+        lambda _project, address, opt_level=0: blocks.get(address, ()),
+    )
+
+    evidence = collect_pointer_parameter_stores_8616(object(), _ENTRY)
+
+    assert evidence.complete is True, (evidence.failure, evidence.stats)
+    assert evidence.stores == (PointerParameterStore8616(4, 1),)
+    assert evidence.derived_stores == 1
+    assert pointer_parameter_store_slots_8616(evidence) == {4: 1, None: 1}
+    strict = collect_pointer_parameter_access_spans_8616(object(), _ENTRY)
+    assert strict.failure is PointerParameterAccessSpanFailure8616.DERIVED_BASE

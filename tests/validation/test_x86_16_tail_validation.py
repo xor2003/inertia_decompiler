@@ -38,6 +38,7 @@ import inertia.validation.tail_validation_condition_context as condition_context
 import inertia.validation.tail_validation_fingerprint as tail_validation_fingerprint_module
 from inertia.cli.tail_validation import tail_validation_snapshot_for_function_run
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering.call_addressed_frame_objects import CalleeWrittenFrameRange8616
 from inertia.lowering.call_output_stack_objects import (
     CallOutputStackObjectFact8616,
 )
@@ -207,6 +208,34 @@ def test_a_frame_object_fact_never_makes_its_call_a_definition() -> None:
 
     assert tail_validation_module._def_use_call_output_definitions_8616(codegen) == {}
     assert call is codegen.cfunc.statements.statements[0].expr
+
+
+def test_a_callee_written_frame_range_makes_its_call_define_those_bytes() -> None:
+    """Bytes a callee may write through the call's address argument are no uninitialized read."""
+    codegen, call, definition = _call_output_world()
+    codegen._inertia_callee_written_frame_ranges_8616 = (
+        CalleeWrittenFrameRange8616(0x1035, 0x3000, -12, 0, False),
+    )
+
+    assert tail_validation_module._def_use_call_output_definitions_8616(codegen) == {
+        id(call): (
+            *definition,
+            tail_validation_module.DefUseCallOutputDefinition8616(base_offset=-12, width=12),
+        ),
+    }
+
+
+def test_a_malformed_callee_written_range_is_ignored() -> None:
+    """Only a negative, non-empty machine-BP range from the lowering owner is evidence."""
+    codegen, _call, _definition = _call_output_world()
+    del codegen._inertia_call_output_stack_object_facts_8616
+    codegen._inertia_callee_written_frame_ranges_8616 = (
+        CalleeWrittenFrameRange8616(0x1035, 0x3000, 8, 12, False),
+        CalleeWrittenFrameRange8616(0x1035, 0x3000, -12, -12, False),
+        CalleeWrittenFrameRange8616(0x1036, 0x3000, -12, 0, False),
+    )
+
+    assert tail_validation_module._def_use_call_output_definitions_8616(codegen) == {}
 
 
 def test_call_output_definitions_follow_the_validated_logical_root() -> None:

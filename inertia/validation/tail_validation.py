@@ -76,6 +76,7 @@ from inertia.ir.machine_uninitialized_stack_reads import (
 )
 from inertia.ir.segment_state import SegmentStateArtifact, SegmentValueKind8616
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.call_addressed_frame_objects import CalleeWrittenFrameRange8616
 from inertia.lowering.call_output_stack_objects import CallOutputStackObjectFact8616
 from inertia.lowering.indexed_global_evidence import IndexedSegmentedGlobalEvidence8616
 from inertia.lowering.real_mode_linear import DirectStackMoveFact8616
@@ -6460,6 +6461,10 @@ def _def_use_call_output_definitions_8616(
         summary_map = codegen._inertia_callsite_summaries
     except AttributeError:
         return {}
+    try:
+        written_ranges = codegen._inertia_callee_written_frame_ranges_8616
+    except AttributeError:
+        written_ranges = ()
     if root is None:
         try:
             root = codegen.cfunc.statements
@@ -6471,6 +6476,7 @@ def _def_use_call_output_definitions_8616(
         return {}
     inventory = callsite_summary_inventory_8616(codegen)
     facts_by_callsite = _def_use_call_output_facts_8616(raw_facts)
+    ranges_by_callsite = _def_use_callee_written_ranges_8616(written_ranges)
     definitions: dict[cython.longlong, tuple[DefUseCallOutputDefinition8616, ...]] = {}
     nodes = query_index.nodes if query_index is not None else _iter_c_nodes_deep_8616(root)
     for node in nodes:
@@ -6485,11 +6491,29 @@ def _def_use_call_output_definitions_8616(
                 base_offset=fact.base_offset,
                 width=fact.boundary_offset - fact.base_offset,
             )
-            for fact in builtins.iter(facts_by_callsite.get(summary.callsite_addr, ()))
+            for fact in (
+                *facts_by_callsite.get(summary.callsite_addr, ()),
+                *ranges_by_callsite.get(summary.callsite_addr, ()),
+            )
         )
         if call_definitions:
             definitions[call_node_id] = call_definitions
     return definitions
+
+
+def _def_use_callee_written_ranges_8616(
+    written_ranges: TailValidationValue,
+) -> dict[cython.longlong, list[CalleeWrittenFrameRange8616]]:
+    """Group the frame ranges callees may write through BP-address arguments by callsite address."""
+    ranges: dict[cython.longlong, list[CalleeWrittenFrameRange8616]] = {}
+    for written in builtins.iter(_boundary_tuple_8616(written_ranges)):
+        if (
+            isinstance(written, CalleeWrittenFrameRange8616)
+            and written.base_offset < 0
+            and written.boundary_offset > written.base_offset
+        ):
+            ranges.setdefault(written.callsite_addr, []).append(written)
+    return ranges
 
 
 @cython.ccall

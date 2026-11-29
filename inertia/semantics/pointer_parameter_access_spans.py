@@ -11,8 +11,12 @@ to that argument slot. An operand that may reach an argument-derived address
 without an exact constant offset refuses the whole result: an unknown extent
 must stay unknown, never read as a small one. A value loaded through a carrier
 is derived, because the pointed object may hold a pointer into itself, and so
-is the value a call leaves in AX. This module does not create Alias identities,
-choose C types, mutate codegen, or render C, and it names no callee by symbol.
+is the value a call leaves in AX. A second evidence keeps only what such a refusal still proves for a caller
+that asks a narrower question: which argument words the callee stores through
+at all, whatever the extent — an access whose base is exactly an argument word
+still names that word when its index is unknown. The module does not create
+Alias identities, choose C types, mutate codegen, or render C, and it names no
+callee by symbol.
 Owns instruction effects, flags, branch meaning, and expression interpretation.
 Do not perform alias-state ownership, widening, lowering/materialization,
 structuring, rewrite, postprocess, or CLI/reporting work here.
@@ -58,8 +62,12 @@ __all__ = [
     "PointerParameterAccessSpanEvidence8616",
     "PointerParameterAccessSpanFailure8616",
     "PointerParameterAccessSpanStats8616",
+    "PointerParameterStore8616",
+    "PointerParameterStoreEvidence8616",
     "collect_pointer_parameter_access_spans_8616",
+    "collect_pointer_parameter_stores_8616",
     "pointer_parameter_access_spans_by_offset_8616",
+    "pointer_parameter_store_slots_8616",
 ]
 
 _AX8616: int = 0
@@ -208,6 +216,43 @@ class PointerParameterAccessSpanEvidence8616:
         )
 
 
+@dataclasses.dataclass(frozen=True, )
+class PointerParameterStore8616:
+    """One argument word a callee stores through, at an extent the walk cannot bound."""
+
+    parameter_offset: cython.longlong
+    stores: cython.longlong
+
+
+@dataclasses.dataclass(frozen=True, )
+class PointerParameterStoreEvidence8616:
+    """Which argument words a callee stores through, bounding no extent.
+
+    ``stores`` names each argument word whose exact carrier is the base of a
+    store; ``derived_stores`` counts stores through a base or index that may
+    descend from an argument word without a tracked one. The ledger is closed
+    over store sites only: a site that only loads proves nothing for a caller
+    asking what a call may write. Any other refusal keeps the whole result.
+    """
+
+    function_addr: cython.longlong
+    stores: tuple[PointerParameterStore8616, ...] = ()
+    derived_stores: cython.longlong = 0
+    failure: PointerParameterAccessSpanFailure8616 | None = None
+    stats: PointerParameterAccessSpanStats8616 = PointerParameterAccessSpanStats8616()
+    instruction_count: cython.longlong = 0
+
+    @property
+    def complete(self) -> cython.bint:
+        """Return whether the walk covered the callee and every store site closed."""
+        return bool(
+            self.failure is None
+            and self.instruction_count > 0
+            and self.stats.complete
+            and self.stats.materialized_count == len(self.stores) + (1 if self.derived_stores else 0)
+        )
+
+
 class _Operand8616:
     """One decoded operand in the interpreter's own terms."""
 
@@ -265,6 +310,28 @@ class _FlowState8616:
         clone.frame = self.frame
         clone.slots_unknown = self.slots_unknown
         return clone
+
+
+class _AccessLog8616:
+    """Every memory access through an argument word that one walk observed.
+
+    ``sites`` holds the accesses at an exact constant offset, keyed by argument
+    slot and site; ``unknown`` the accesses whose base is exactly an argument
+    word but whose extent is not a constant, keyed by slot; ``derived`` the
+    accesses whose address may descend from an argument word without naming
+    one. Each record is ``[reads, writes]`` as 0 or 1. ``tolerant`` walks record
+    the unknown and derived accesses and continue; a strict walk refuses.
+    """
+
+    __slots__ = ("derived", "failure", "instruction_count", "sites", "tolerant", "unknown")
+
+    def __init__(self, tolerant: cython.bint = False) -> None:
+        self.sites: dict[tuple[int, tuple], list[int]] = {}
+        self.unknown: dict[int, list[int]] = {}
+        self.derived: list[int] = [0, 0]
+        self.tolerant: cython.bint = tolerant
+        self.failure: PointerParameterAccessSpanFailure8616 | None = None
+        self.instruction_count: int = 0
 
 
 class _Refusal8616(Exception):
@@ -337,14 +404,20 @@ def _set_register_8616(state: _FlowState8616, register: int, size: int, value: o
         state.registers[parent[0]] = _DERIVED
 
 
-def _indexed_8616(state: _FlowState8616, operand: _Operand8616) -> bool:
-    """Return whether an index register is present; refuse one that may descend from an argument."""
+def _indexed_8616(state: _FlowState8616, operand: _Operand8616, sites: _AccessLog8616) -> tuple[cython.bint, cython.bint]:
+    """Return whether an index register is present and whether it may descend from an argument.
+
+    A strict walk refuses such an index outright; a tolerant walk keeps it as a
+    derived access, because the store still goes through some argument word.
+    """
     if operand.index == X86_REG_INVALID:
-        return False
+        return False, False
     index_parent = _PARENTS_8616.get(operand.index)
     if index_parent is None or state.registers.get(index_parent[0]) is not None:
-        _refuse_8616(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS)
-    return True
+        if not sites.tolerant:
+            _refuse_8616(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS)
+        return True, True
+    return True, False
 
 
 def _clean_base_site_8616(
@@ -370,9 +443,9 @@ def _record_site_8616(sites: object, slot: int, site: tuple, offset: int, size: 
     writes = 1 if access & CS_AC_WRITE else 0
     if not reads and not writes:
         reads = writes = 1
-    entry = sites.get((slot, site))
+    entry = sites.sites.get((slot, site))
     if entry is None:
-        sites[(slot, site)] = [offset, offset + size, reads, writes]
+        sites.sites[(slot, site)] = [offset, offset + size, reads, writes]
         return
     entry[0] = min(entry[0], offset)
     entry[1] = max(entry[1], offset + size)
@@ -386,29 +459,79 @@ def _memory_site_8616(state: _FlowState8616, operand: _Operand8616, sites: objec
     The site kinds are ``0`` for an access through a carrier (recorded), ``1``
     for a frame slot, ``2`` for memory whose loaded value is not a tracked
     frame slot (a stack read above the return address, or any indexed
-    address), ``3`` for memory no argument word can address, and ``4`` for a
-    frame slot an index selects, whose stores hide the other slots.
+    address), ``3`` for memory no argument word can address, ``4`` for a
+    frame slot an index selects, whose stores hide the other slots, and ``5``
+    for an access through an argument word whose extent is no constant — a
+    tolerant walk records it by argument word and continues.
     """
     if operand.size not in (1, 2):
         _refuse_8616(PointerParameterAccessSpanFailure8616.UNSUPPORTED_WIDTH)
-    indexed = _indexed_8616(state, operand)
+    indexed, index_derived = _indexed_8616(state, operand, sites)
     base_parent = _PARENTS_8616.get(operand.base) if operand.base != X86_REG_INVALID else None
     base_value = None
     if base_parent is not None:
         base_value = state.registers.get(base_parent[0])
     elif operand.base != X86_REG_INVALID:
         _refuse_8616(PointerParameterAccessSpanFailure8616.UNKNOWN_BASE_REGISTER)
+    index_value = None
+    if indexed and operand.index in _PARENTS_8616:
+        index_value = state.registers.get(_PARENTS_8616[operand.index][0])
     if base_value is None:
+        if index_derived:
+            # The address descends from an argument through the index register.
+            return _unknown_site_8616(
+                sites, PointerParameterAccessSpanFailure8616.INDEXED_ACCESS,
+                _carrier_of_8616(index_value), operand.access,
+            )
         return _clean_base_site_8616(state, operand, indexed, base_parent)
     if indexed:
-        _refuse_8616(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS)
+        # Either register may be the argument word the access goes through.
+        return _unknown_site_8616(
+            sites, PointerParameterAccessSpanFailure8616.INDEXED_ACCESS,
+            _carrier_of_8616(base_value) or _carrier_of_8616(index_value), operand.access,
+        )
     if base_value[0] != _CARRIER_8616:
-        _refuse_8616(PointerParameterAccessSpanFailure8616.DERIVED_BASE)
+        return _unknown_site_8616(sites, PointerParameterAccessSpanFailure8616.DERIVED_BASE, base_value, operand.access)
     offset = base_value[2] + operand.disp
     if offset < 0:
-        _refuse_8616(PointerParameterAccessSpanFailure8616.NEGATIVE_ACCESS)
+        return _unknown_site_8616(sites, PointerParameterAccessSpanFailure8616.NEGATIVE_ACCESS, base_value, operand.access)
     _record_site_8616(sites, base_value[1], site, offset, operand.size, operand.access)
     return 0
+
+
+@cython.ccall
+def _carrier_of_8616(value: object) -> object:
+    """Return ``value`` when it is exactly an argument word plus a constant, else ``None``."""
+    if value is not None and value[0] == _CARRIER_8616:
+        return value
+    return None
+
+
+def _unknown_site_8616(
+    sites: _AccessLog8616, failure: PointerParameterAccessSpanFailure8616,
+    base_value: object, access: int,
+) -> int:
+    """Refuse an access without a constant extent, or record it for a tolerant walk.
+
+    A base that is exactly an argument word names that word whatever the index
+    or displacement; any other argument-derived address is recorded without a
+    word. The kind ``5`` tells the caller the loaded value is derived and a
+    store touches no tracked frame slot.
+    """
+    entry: object
+    reads = 1 if access & CS_AC_READ else 0
+    writes = 1 if access & CS_AC_WRITE else 0
+    if not sites.tolerant:
+        _refuse_8616(failure)
+    if base_value is not None and base_value[0] == _CARRIER_8616:
+        entry = sites.unknown.get(base_value[1])
+        if entry is None:
+            sites.unknown[base_value[1]] = entry = [0, 0]
+    else:
+        entry = sites.derived
+    entry[0] |= reads
+    entry[1] |= writes
+    return 5
 
 
 def _slot_value_8616(state: _FlowState8616, offset: int) -> object:
@@ -423,7 +546,7 @@ def _slot_value_8616(state: _FlowState8616, offset: int) -> object:
 def _load_memory_8616(state: _FlowState8616, operand: _Operand8616, sites: object, site: tuple) -> object:
     """Return the value loaded through one memory operand."""
     kind = _memory_site_8616(state, operand, sites, site)
-    if kind in (0, 2, 4):
+    if kind in (0, 2, 4, 5):
         return _DERIVED
     if kind == 1:
         current = _slot_value_8616(state, operand.disp)
@@ -505,10 +628,26 @@ def _apply_call_8616(state: _FlowState8616) -> None:
     state.registers.pop(_DX8616, None)
 
 
-def _apply_string_8616(state: _FlowState8616, mnemonic: str) -> None:
-    """Refuse string transfers through argument-derived SI or DI; LODS loads a clean value."""
-    if state.registers.get(_SI8616) is not None or state.registers.get(_DI8616) is not None:
-        _refuse_8616(PointerParameterAccessSpanFailure8616.STRING_ACCESS)
+def _apply_string_8616(state: _FlowState8616, mnemonic: str, sites: object) -> None:
+    """Refuse string transfers through argument-derived SI or DI; LODS loads a clean value.
+
+    A tolerant walk records the store of ``stos``/``movs`` through DI and the
+    load of ``lods``/``movs``/``scas``/``cmps`` through SI or DI by argument word.
+    """
+    reads_si = mnemonic.startswith(("lods", "movs", "cmps"))
+    reads_di = mnemonic.startswith(("scas", "cmps"))
+    writes_di = mnemonic.startswith(("stos", "movs"))
+    failure = PointerParameterAccessSpanFailure8616.STRING_ACCESS
+    access_si = CS_AC_READ if reads_si else 0
+    access_di = (CS_AC_READ if reads_di else 0) | (CS_AC_WRITE if writes_di else 0)
+    for register, access in ((_SI8616, access_si), (_DI8616, access_di)):
+        value = state.registers.get(register)
+        if value is None:
+            continue
+        if not sites.tolerant:
+            _refuse_8616(failure)
+        if access:
+            _unknown_site_8616(sites, failure, value, access)
     if mnemonic.startswith("lods"):
         if mnemonic == "lodsb":
             _set_register_8616(state, X86_REG_AL, 1, None)
@@ -605,8 +744,8 @@ def _apply_lahf_8616(state: _FlowState8616, instruction: _Instruction8616, sites
 
 def _apply_xlat_8616(state: _FlowState8616, instruction: _Instruction8616, sites: object) -> None:
     """Interpret ``xlat``: the table is addressed by BX and AL."""
-    del instruction, sites
-    if state.registers.get(_BX8616) is not None:
+    del instruction
+    if state.registers.get(_BX8616) is not None and not sites.tolerant:
         _refuse_8616(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS)
     _set_register_8616(state, X86_REG_AL, 1, None)
 
@@ -654,7 +793,7 @@ def _apply_class_effects_8616(state: _FlowState8616, instruction: _Instruction86
     elif control in (_TERMINAL, _BRANCH, _JUMP) or mnemonic in _NO_EFFECT_8616:
         return
     elif mnemonic in _STRINGS_8616:
-        _apply_string_8616(state, mnemonic)
+        _apply_string_8616(state, mnemonic, sites)
     elif mnemonic in _COMPARE_8616 or mnemonic == "push":
         _apply_reads_8616(state, instruction, sites)
     elif mnemonic in _BINARY_8616:
@@ -809,25 +948,32 @@ def _meet_into_8616(states: dict[int, _FlowState8616], address: int, state: _Flo
     return changed
 
 
-def _refused_8616(function_addr: int, failure: PointerParameterAccessSpanFailure8616, sites: object, count: int) -> PointerParameterAccessSpanEvidence8616:
+def _undecodable_log_8616() -> _AccessLog8616:
+    """Return the empty walk log of a request that names no decodable entry."""
+    log = _AccessLog8616()
+    log.failure = PointerParameterAccessSpanFailure8616.ENTRY_UNDECODABLE
+    return log
+
+
+def _refused_8616(function_addr: int, log: _AccessLog8616) -> PointerParameterAccessSpanEvidence8616:
     """Return one atomic refusal without publishing a partial extent."""
     return PointerParameterAccessSpanEvidence8616(
         function_addr=function_addr,
         spans=(),
-        failure=failure,
+        failure=log.failure,
         stats=PointerParameterAccessSpanStats8616(
-            raw_fact_count=len(sites),
-            normalized_fact_count=len(sites),
+            raw_fact_count=len(log.sites),
+            normalized_fact_count=len(log.sites),
             failure_count=1,
         ),
-        instruction_count=count,
+        instruction_count=log.instruction_count,
     )
 
 
-def _merge_sites_8616(sites: object) -> tuple[PointerParameterAccessSpan8616, ...]:
+def _merge_sites_8616(log: _AccessLog8616) -> tuple[PointerParameterAccessSpan8616, ...]:
     """Fold per-site records into one span per argument slot."""
     merged: dict[int, list[int]] = {}
-    for (slot, _site), entry in sorted(sites.items(), key=lambda item: item[0]):
+    for (slot, _site), entry in sorted(log.sites.items(), key=lambda item: item[0]):
         span = merged.get(slot)
         if span is None:
             merged[slot] = [entry[0], entry[1], entry[2], entry[3]]
@@ -889,30 +1035,71 @@ def _decode_block_once_8616(
     return block
 
 
-def _closed_8616(entry: int, sites: object, count: int) -> PointerParameterAccessSpanEvidence8616:
+def _closed_8616(entry: int, log: _AccessLog8616) -> PointerParameterAccessSpanEvidence8616:
     """Return the complete evidence of a walk that reached every path's end."""
-    spans = _merge_sites_8616(sites)
+    spans = _merge_sites_8616(log)
     return PointerParameterAccessSpanEvidence8616(
         function_addr=entry,
         spans=spans,
         stats=PointerParameterAccessSpanStats8616(
-            raw_fact_count=len(sites),
-            normalized_fact_count=len(sites),
-            classified_fact_count=len(sites),
+            raw_fact_count=len(log.sites),
+            normalized_fact_count=len(log.sites),
+            classified_fact_count=len(log.sites),
             materialized_count=len(spans),
         ),
-        instruction_count=count,
+        instruction_count=log.instruction_count,
     )
 
 
-def _walk_8616(
+def _stores_evidence_8616(function_addr: int, log: _AccessLog8616) -> PointerParameterStoreEvidence8616:
+    """Return the store evidence of one tolerant walk: its closed result, or its typed refusal."""
+    if log.failure is not None:
+        return PointerParameterStoreEvidence8616(
+            function_addr=function_addr, failure=log.failure,
+            stats=PointerParameterAccessSpanStats8616(failure_count=1),
+            instruction_count=log.instruction_count,
+        )
+    return _closed_stores_8616(function_addr, log)
+
+
+def _closed_stores_8616(entry: int, log: _AccessLog8616) -> PointerParameterStoreEvidence8616:
+    """Return the store evidence of a tolerant walk that reached every path's end."""
+    stores: dict[int, int] = {}
+    raw = 0
+    for (slot, _site), record in sorted(log.sites.items()):
+        if record[3]:
+            stores[slot] = stores.get(slot, 0) + 1
+            raw += 1
+    for slot, record in sorted(log.unknown.items()):
+        if record[1]:
+            stores[slot] = stores.get(slot, 0) + 1
+            raw += 1
+    materialized = len(stores) + (1 if log.derived[1] else 0)
+    return PointerParameterStoreEvidence8616(
+        function_addr=entry,
+        stores=tuple(
+            PointerParameterStore8616(slot, count) for slot, count in sorted(stores.items())
+        ),
+        derived_stores=1 if log.derived[1] else 0,
+        stats=PointerParameterAccessSpanStats8616(
+            raw_fact_count=raw + log.derived[1],
+            normalized_fact_count=raw + log.derived[1],
+            classified_fact_count=raw + log.derived[1],
+            materialized_count=materialized,
+        ),
+        instruction_count=log.instruction_count,
+    )
+
+
+def _walk_log_8616(
     entry: int,
     decode: Callable[[int], tuple[object, ...] | None],
     window: int,
     work_limit: int,
-) -> PointerParameterAccessSpanEvidence8616:
-    """Interpret every entry-reachable instruction once per state change."""
-    sites: dict[tuple[int, tuple], list[int]] = {}
+    tolerant: cython.bint = False,
+) -> _AccessLog8616:
+    """Interpret every entry-reachable instruction once per state change and return the access log."""
+    sites = _AccessLog8616(tolerant)
     states: dict[int, _FlowState8616] = {entry: _FlowState8616()}
     blocks: dict[int, tuple[_Instruction8616, ...]] = {}
     pending: list[int] = [entry]
@@ -940,8 +1127,22 @@ def _walk_8616(
                 if _meet_into_8616(states, target, state):
                     pending.append(target)
     except _Refusal8616 as refusal:
-        return _refused_8616(entry, refusal.failure, sites, count)
-    return _closed_8616(entry, sites, count)
+        sites.failure = refusal.failure
+    sites.instruction_count = count
+    return sites
+
+
+def _walk_8616(
+    entry: int,
+    decode: Callable[[int], tuple[object, ...] | None],
+    window: int,
+    work_limit: int,
+) -> PointerParameterAccessSpanEvidence8616:
+    """Interpret every entry-reachable instruction once per state change; refuse any unknown extent."""
+    log = _walk_log_8616(entry, decode, window, work_limit)
+    if log.failure is not None:
+        return _refused_8616(entry, log)
+    return _closed_8616(entry, log)
 
 
 def collect_pointer_parameter_access_spans_8616(
@@ -953,8 +1154,34 @@ def collect_pointer_parameter_access_spans_8616(
 ) -> PointerParameterAccessSpanEvidence8616:
     """Return the byte extents a near-call callee reaches through each pointer argument."""
     if function_addr < 0 or window <= 0 or work_limit <= 0:
-        return _refused_8616(function_addr, PointerParameterAccessSpanFailure8616.ENTRY_UNDECODABLE, {}, 0)
+        return _refused_8616(int(function_addr), _undecodable_log_8616())
     return _walk_8616(int(function_addr), functools.partial(_decode_block_8616, project), int(window), int(work_limit))
+
+
+def collect_pointer_parameter_stores_8616(
+    project: object,
+    function_addr: cython.longlong,
+    *,
+    window: cython.longlong = _WINDOW_BYTES_8616,
+    work_limit: cython.longlong = _WORK_LIMIT_8616,
+) -> PointerParameterStoreEvidence8616:
+    """Return which argument words a near-call callee stores through, bounding no extent.
+
+    The walk tolerates every access whose extent is not a constant — it asks
+    only which argument words a call may write through — and refuses on any
+    other reason, keeping the whole result unknown then.
+    """
+    refused = PointerParameterStoreEvidence8616(
+        function_addr=int(function_addr), failure=PointerParameterAccessSpanFailure8616.ENTRY_UNDECODABLE,
+        stats=PointerParameterAccessSpanStats8616(failure_count=1),
+    )
+    if function_addr < 0 or window <= 0 or work_limit <= 0:
+        return refused
+    log = _walk_log_8616(
+        int(function_addr), functools.partial(_decode_block_8616, project), int(window), int(work_limit),
+        tolerant=True,
+    )
+    return _stores_evidence_8616(int(function_addr), log)
 
 
 @cython.ccall
@@ -965,3 +1192,21 @@ def pointer_parameter_access_spans_by_offset_8616(
     if not evidence.complete:
         return None
     return {span.parameter_offset: span for span in evidence.spans}
+
+
+@cython.ccall
+def pointer_parameter_store_slots_8616(
+    evidence: PointerParameterStoreEvidence8616,
+) -> object:
+    """Return ``{callee BP offset of the argument word: store count}``, or ``None`` when incomplete.
+
+    A callee that stores through an argument-derived address without a tracked
+    word may write through any pointer argument: the result then carries the
+    sentinel ``None`` key beside the named words.
+    """
+    if not evidence.complete:
+        return None
+    slots: dict[object, int] = {store.parameter_offset: store.stores for store in evidence.stores}
+    if evidence.derived_stores:
+        slots[None] = evidence.derived_stores
+    return slots

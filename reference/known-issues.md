@@ -1607,3 +1607,49 @@ final token `ss << 4`. This is the `storage.pointer_write` obligation of the pla
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
 QA_RUFF_TARGETS" there, while the full `make ruff` / `make mypy` still see them. New promotion lines belong before
 the snapshots; moving the late blocks is open Makefile debt.
+
+### Bytes a callee writes through a pointer argument are no uninitialized read (2026-11-29)
+
+**Symptom.** Both `array_pointer_writes` mains failed the absolute final guard on the `bytes[k]` reads after
+`fill_bytes(...)`: bc31 main `0x22aa` six `uninitialized-read:stack-local` (`BP-0x8`…`BP-0x1`), msc51 main
+`0x205d` three (`BP-0xc`, `BP-0xb`). The bytes are written by the callee through its pointer argument; no callee
+store evidence reached the def-use walk. This is the plan's `storage.pointer_write` obligation.
+
+**Evidence chain (three owners, one concept).**
+- Semantics, `pointer_parameter_access_spans.py`: the strict walk refuses an access whose extent is no constant
+  (`INDEXED_ACCESS`, `DERIVED_BASE`, `NEGATIVE_ACCESS`, `STRING_ACCESS`). A second walk asks only which argument
+  words the callee *stores* through and tolerates exactly those: a base that is an argument word still names it
+  (`mov [bx+si], al` with SI the argument, or the argument in the index register); any other argument-derived
+  address is counted as a derived store without a word. Every other refusal keeps the result unknown.
+  `collect_pointer_parameter_stores_8616`, `pointer_parameter_store_slots_8616` (the sentinel ``None`` key marks a
+  derived store); closed ledger over store sites. Measured: msc51 `fill_bytes` `0x1f60` → `{4: 1}`;
+  bc31 `0x2212` → `{None: 1}` (BC++ bumps the pointer); bc31 `swap_ptrs` `0x224f` → `{4: 1, 6: 1}`;
+  `select_word` `0x2297` → `{}` (loads only).
+- Lowering, `call_addressed_frame_objects.py`: for each call argument that is a frame address
+  (`push_arg_sources` ``bp_addr`` below BP) whose callee word is stored through, a `CalleeWrittenFrameRange8616`:
+  the callee's proven span when a complete storing span exists, otherwise the addressed byte up to the frame
+  pointer; a derived store covers every addressed argument. Published as
+  `_inertia_callee_written_frame_ranges_8616` (registered in `_CODEGEN_EVIDENCE_FIELDS_8616`), apart from the
+  call-output facts: a range is what a call may define, never what it kills (the D1 trap).
+- Validation, `tail_validation.py`: the def-use join adds the ranges of a call's callsite as definitions after the
+  call. Reads of those bytes stop being reported; nothing is deleted.
+
+**Effect.** Direct lane, bc31 main: `def_use=6` gone — the whole-tail validation is now `conditional` and the run
+stops at the portable-flat gcc check: `assignment to 'char *' from incompatible pointer type 'short unsigned int *'`
+at three wrapper temporaries (`char *tmp_40 = &local_8`, …): the callee prototype says `char *` (`fill_bytes`),
+while the byte slots `bytes[0..2]` are declared `unsigned short`. msc51 main: `def_use=3` gone; remaining
+`control_flow=6` (six `branch-condition:missing-surface`, the byte compares `0x21bd`…`0x220b`) and the forbidden
+`ss << 4` token; on the suite lane the main now times out at 127 s (direct lane ≈200 s) — it joined the
+stage-budget family.
+
+**Tests.** `tests/semantics/test_x86_16_pointer_parameter_access_spans.py` (32, ten new: indexed store, index
+register carrier, bumped pointer, load-only, exact stores, `stosb`, other refusals, no entry, real bytes).
+`tests/lowering/test_x86_16_call_addressed_frame_objects.py` (22, six new). Two def-use join tests in
+`tests/validation/test_x86_16_tail_validation.py`. A/B of `tests/semantics` + `tests/lowering` + `tests/validation`
+against `1195442d9` builds of the four modules: every failure on the tree is in the earlier HEAD-identical set
+(the HEAD run cannot collect the three test files that import the new names). `branches_loops@msc51-small`
+(163 s) and `bitfield_neighbors@msc51-small` (155 s) still pass their round trips.
+
+**Next gates.** bc31: pointer-argument type compatibility between a callee prototype's pointee and the addressed
+frame slot (Types/Lowering). msc51: the six byte-compare condition surfaces and the `ss << 4` leak, then the stage
+budget.

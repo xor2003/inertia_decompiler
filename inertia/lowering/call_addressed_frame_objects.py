@@ -51,16 +51,21 @@ from inertia.semantics.callsite_summary import CallsitePushSourceKind8616
 from inertia.semantics.pointer_parameter_access_spans import (
     PointerParameterAccessSpanEvidence8616,
     PointerParameterAccessSpanFailure8616,
+    PointerParameterStoreEvidence8616,
     collect_pointer_parameter_access_spans_8616,
+    collect_pointer_parameter_stores_8616,
     pointer_parameter_access_spans_by_offset_8616,
+    pointer_parameter_store_slots_8616,
 )
 
 __all__ = [
     "CallAddressedFrameObjectFailure8616",
     "CallAddressedFrameObjectRefusal8616",
     "CallAddressedFrameObjectStats8616",
+    "CalleeWrittenFrameRange8616",
     "call_addressed_frame_objects_materialized_8616",
     "callee_pointer_access_spans_8616",
+    "callee_pointer_stores_8616",
     "frame_object_fact_for_range_8616",
     "lower_call_addressed_frame_objects_8616",
     "stack_range_inside_frame_object_8616",
@@ -87,6 +92,24 @@ class CallAddressedFrameObjectFailure8616(StrEnum):
     BASE_SLOT_UNAVAILABLE = "base_slot_unavailable"
     BASE_SLOT_AMBIGUOUS = "base_slot_ambiguous"
     SLOT_STRADDLES_OBJECT = "slot_straddles_object"
+
+
+@dataclasses.dataclass(frozen=True, )
+class CalleeWrittenFrameRange8616:
+    """One caller frame byte range a call may write through a BP-address argument.
+
+    ``base_offset`` is the machine-BP offset of the addressed byte and
+    ``boundary_offset`` its exclusive end: the callee's proven extent, or the
+    frame pointer (``0``) when the callee stores through that argument word at
+    no bounded extent. A range is what a call may define, never what it kills:
+    it answers "may the callee have written this byte", nothing more.
+    """
+
+    callsite_addr: cython.longlong
+    callee_addr: cython.longlong
+    base_offset: cython.longlong
+    boundary_offset: cython.longlong
+    extent_proven: cython.bint
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -130,12 +153,15 @@ class _FrameObjectCodegen8616(Protocol):
     _inertia_call_addressed_frame_object_facts_8616: object
     _inertia_call_addressed_frame_object_stats_8616: CallAddressedFrameObjectStats8616
     _inertia_call_addressed_frame_object_refusals_8616: tuple[CallAddressedFrameObjectRefusal8616, ...]
+    _inertia_callee_written_frame_ranges_8616: tuple[CalleeWrittenFrameRange8616, ...]
+    _inertia_callee_written_frame_range_stats_8616: CallAddressedFrameObjectStats8616
 
 
 class _SpanRegistryProject8616(Protocol):
-    """Project-level registry of callee extents, keyed by callee address."""
+    """Project-level registries of callee extents and callee stores, keyed by callee address."""
 
     _inertia_pointer_parameter_access_spans_8616: dict
+    _inertia_pointer_parameter_stores_8616: dict
 
 
 def callee_pointer_access_spans_8616(
@@ -155,6 +181,97 @@ def callee_pointer_access_spans_8616(
         evidence = collect_pointer_parameter_access_spans_8616(project, callee_addr)
         registry[callee_addr] = evidence
     return evidence
+
+
+def callee_pointer_stores_8616(
+    project: object, callee_addr: cython.longlong,
+) -> PointerParameterStoreEvidence8616:
+    """Return one callee's pointer-argument store evidence, computed once per project."""
+    boundary = cast(_SpanRegistryProject8616, project)
+    try:
+        registry = boundary._inertia_pointer_parameter_stores_8616
+    except AttributeError:
+        registry = {}
+        boundary._inertia_pointer_parameter_stores_8616 = registry
+    if not isinstance(registry, dict):
+        raise TypeError("pointer-parameter store registry must be a dict")
+    evidence = registry.get(callee_addr)
+    if evidence is None:
+        evidence = collect_pointer_parameter_stores_8616(project, callee_addr)
+        registry[callee_addr] = evidence
+    return evidence
+
+
+def _written_range_argument_8616(
+    summary: object, index: int, offset: cython.longlong, target: cython.longlong,
+    spans: PointerParameterAccessSpanEvidence8616, stores: PointerParameterStoreEvidence8616,
+) -> CalleeWrittenFrameRange8616 | None:
+    """Return the frame range one BP-address argument lets its callee write, or ``None``.
+
+    ``None`` means the callee's store evidence is unproven or it stores through
+    neither this argument's word — named exactly — nor, unnamed, any word. An
+    extent is bounded only by a complete span with a store; otherwise the range
+    runs from the addressed byte to the frame pointer.
+    """
+    store_slots = pointer_parameter_store_slots_8616(stores)
+    if store_slots is None:
+        return None
+    slot = _FIRST_ARGUMENT_OFFSET_8616 + _WORD_BYTES_8616 * (summary.arg_count - 1 - index)
+    if slot not in store_slots and None not in store_slots:
+        return None
+    by_offset = pointer_parameter_access_spans_by_offset_8616(spans)
+    span = None if by_offset is None else by_offset.get(slot)
+    if span is not None and span.stores > 0:
+        return CalleeWrittenFrameRange8616(
+            summary.callsite_addr, target, offset + span.start, offset + span.end, True,
+        )
+    return CalleeWrittenFrameRange8616(summary.callsite_addr, target, offset, 0, False)
+
+
+def _callee_written_ranges_8616(
+    codegen: object, project: object, summary_map: object,
+) -> tuple[tuple[CalleeWrittenFrameRange8616, ...], int, int, int, int]:
+    """Return the frame ranges calls may write through BP-address arguments and the fact counts.
+
+    ``raw`` counts BP-address arguments, ``normalized`` those whose callee's store
+    evidence closed (a callee that stores through no word closes too),
+    ``materialized`` the ranges kept, ``failure`` the arguments with unproven evidence.
+    """
+    ranges: dict[tuple, CalleeWrittenFrameRange8616] = {}
+    raw = 0
+    normalized = 0
+    failure = 0
+    written: object
+    for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements):
+        if not isinstance(node, structured_c.CFunctionCall):
+            continue
+        summary = summary_map.get(id(node))
+        if summary is None:
+            continue
+        target = summary.target_addr
+        sources = summary.push_arg_sources
+        if (
+            not isinstance(target, int) or isinstance(target, bool)
+            or not isinstance(sources, (tuple, list))
+            or not isinstance(summary.arg_count, int) or len(sources) != summary.arg_count
+        ):
+            continue
+        spans = callee_pointer_access_spans_8616(project, target)
+        stores = callee_pointer_stores_8616(project, target)
+        for index, source in enumerate(sources):
+            offset = _address_argument_offset_8616(source)
+            if offset is None or offset >= 0:
+                continue
+            raw += 1
+            if pointer_parameter_store_slots_8616(stores) is None:
+                failure += 1
+                continue
+            normalized += 1
+            written = _written_range_argument_8616(summary, index, offset, target, spans, stores)
+            if written is not None:
+                ranges[(written.callsite_addr, written.base_offset, written.boundary_offset)] = written
+    kept = tuple(ranges[key] for key in sorted(ranges))
+    return kept, raw, normalized, len(kept), failure
 
 
 @cython.ccall
@@ -554,4 +671,14 @@ def lower_call_addressed_frame_objects_8616(codegen: object) -> cython.bint:
     extents, refusals, raw, normalized = _addressed_extents_8616(codegen, project, summary_map)
     changed, materialized = _materialize_extents_8616(codegen, extents, refusals)
     _publish_stats_8616(codegen, extents, refusals, raw, normalized, materialized)
+    ranges, range_raw, range_normalized, range_materialized, range_failure = _callee_written_ranges_8616(
+        codegen, project, summary_map)
+    boundary._inertia_callee_written_frame_ranges_8616 = ranges
+    boundary._inertia_callee_written_frame_range_stats_8616 = CallAddressedFrameObjectStats8616(
+        raw_fact_count=range_raw,
+        normalized_fact_count=range_normalized,
+        classified_fact_count=range_normalized,
+        materialized_count=range_materialized,
+        failure_count=range_failure,
+    )
     return changed
