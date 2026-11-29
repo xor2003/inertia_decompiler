@@ -3270,6 +3270,10 @@ QA_PYTEST_TARGETS += tests/ir/test_x86_16_codegen_function_ownership.py
 LINTERS_DEV_MYPY_FILES += inertia/lowering/far_pointer_type.py
 QA_TYPED_FILES += inertia/lowering/far_pointer_type.py
 QA_RUFF_TARGETS += inertia/lowering/far_pointer_type.py
+# A register-zeroing self-XOR reads no value: fold it and free the call capture it kept alive.
+QA_TYPED_FILES += inertia/lowering/self_xor_zero_identities.py
+QA_RUFF_TARGETS += inertia/lowering/self_xor_zero_identities.py tests/lowering/test_x86_16_self_xor_zero_identities.py
+QA_PYTEST_TARGETS += tests/lowering/test_x86_16_self_xor_zero_identities.py
 QA_TYPED_FILES += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ada_script/signatures.py tools/ada_script/contracts.py
 QA_RUFF_TARGETS += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ada_script/signatures.py tools/ada_script/contracts.py tests/integration/test_ada_signature_integration.py
 

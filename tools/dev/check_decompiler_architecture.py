@@ -2218,6 +2218,7 @@ _PROMOTED_TYPED_FILES = (
     "inertia/lowering/return_type_evidence.py",
     "inertia/lowering/return_liveness_replay.py",
     "inertia/lowering/unobserved_call_results.py",
+    "inertia/lowering/self_xor_zero_identities.py",
     "inertia/lowering/unobserved_returns.py",
     "inertia/lowering/unused_void_return_types.py",
     "inertia/lowering/scalar_return_types.py",

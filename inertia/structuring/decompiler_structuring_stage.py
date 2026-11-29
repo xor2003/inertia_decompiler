@@ -192,6 +192,7 @@ from inertia.lowering.terminal_call_return_types import (
 from inertia.lowering.terminal_return_render_projection import (
     project_terminal_return_renderability_8616,
 )
+from inertia.lowering.self_xor_zero_identities import lower_self_xor_zero_identities_8616
 from inertia.lowering.unobserved_call_results import lower_unobserved_call_result_assignments_8616
 from inertia.lowering.unobserved_returns import neutralize_unobserved_unresolved_returns_8616
 from inertia.lowering.wide_call_output_assignments import lower_wide_call_output_stack_assignments_8616
@@ -3287,6 +3288,11 @@ def _lower_prepared_structuring_stack_semantics_8616(
                    sorted(hex(_a) for _a in iter(_consumed))
                    if isinstance(_consumed, frozenset) else "missing",
                    int(function_addr or 0)))
+    # A register zeroing idiom (``x ^ x``) reads no value: fold it, and lower the
+    # call capture it alone kept alive to the standalone call, before the
+    # call-input gate binds the call's context.
+    with _timed_owner("self_xor_zero_identity_lowering"):
+        changed = bool(lower_self_xor_zero_identities_8616(codegen).changed) or changed
     with _timed_owner("call_stack_input_lowering"):
         call_stack_input_lowering = apply_call_stack_input_lowering_8616(codegen)
     changed = bool(call_stack_input_lowering is not None and call_stack_input_lowering.changed) or changed

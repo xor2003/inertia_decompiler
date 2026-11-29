@@ -1566,3 +1566,44 @@ site's retry still runs four `0x2123` (chkstk stop) derivations of `+241` units 
   `tests/ir`: failure set unchanged against the proven baseline (426 + 5 collection errors, HEAD-identical).
 - `word_comparisons@bc31` main `0x22f3` is untouched: its stops refuse only by the per-context work cap, which
   is a resource refusal and stays non-inheritable by design. It needs a cheaper derivation (prefix extension).
+
+### `array_pointer_writes@bc31` main: a register-zeroing self-XOR kept a void call's value alive (2026-11-29)
+
+**Symptom.** After the IR fix the main `0x22aa` refused with `Cannot reopen unproved call contexts
+(layer=types:call_stack_inputs; failure=type_unproven; raw 12, normalized 4, classified 0)`.
+
+**Cause chain** (`.cache/bl-entry-repro/csi_src_probe.py`: the call-input owner loaded from source, logging every
+plan and rendering the tree at each collect):
+1. `xor ax, ax` at `0x236c` renders `v85 = v72 ^ v72`, and the clinic therefore keeps the capture
+   `v72 = fill_bytes(bytes + 1, 7, 6)` (`0x2349`) that it drops for the two other `fill_bytes` calls.
+2. The first call-input materialization (Types prefix) sees a VALUE use while `fill_bytes` is still typed
+   `unsigned int (16 bits)` and wraps the call with a result temporary.
+3. The structuring replay's prototype materialization types the callee `void`. The census-based
+   unobserved-call-result lowering runs only there and cannot match a wrapped call.
+4. The call-input reopen refuses the VALUE use of a void call: plans stop at 4.
+
+**Fix (Types prefix, `inertia/lowering/self_xor_zero_identities.py`, wired before
+`call_stack_input_lowering`).** `x ^ x` over an effect-free operand becomes a typed zero (an operand that could
+call, assign or run a statement sequence is refused unchanged); a direct `v = f()` statement whose register the fold
+alone kept alive becomes the standalone call. Closed ledger: Xor raw/normalized/classified/materialized/failure and
+capture raw/normalized/materialized/failure. A census-based variant — running the unobserved lowering in the prefix
+with inventory-resolved summaries — was built, measured and dropped: the declared lane has no callsite inventory in
+the Types prefix (`PSP inventory=-1`; `ensure_callsite_summary_inventory_8616` needs the KB function).
+
+**Evidence.** Direct lane: `Cannot reopen…` → exit 4 with generated C. `tests/lowering/test_x86_16_self_xor_zero_identities.py`
+(9) green from source and compiled; the module is promoted in the Makefile and `_PROMOTED_TYPED_FILES`.
+`tests/lowering` + `tests/structuring`: 157 failures, identical with a `15f6983a7` build of the stage module (A/B).
+`branches_loops@msc51-small` (159 s) and `bitfield_neighbors@msc51-small` (158 s) still pass their round trips.
+
+**Next gate, shared by both `array_pointer_writes` mains.** The absolute final guard reports the `bytes[k]` reads as
+`uninitialized-read:stack-local` (bc31: six, `BP-0x8`…`BP-0x1`; msc51: three, `BP-0xc`, `BP-0xb`): the bytes are
+written by `fill_bytes` through its pointer argument, and no callee store summary reaches the def-use walk — the IR
+census refuses that callee's indexed store (`store_address_unproven` at `0x2221`). `array_pointer_writes@msc51`
+additionally carries six `branch-condition:missing-surface` (the byte compares `0x21bd`…`0x220b`) and a forbidden
+final token `ss << 4`. This is the `storage.pointer_write` obligation of the plan.
+
+**Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
+`RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
+`machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
+QA_RUFF_TARGETS" there, while the full `make ruff` / `make mypy` still see them. New promotion lines belong before
+the snapshots; moving the late blocks is open Makefile debt.

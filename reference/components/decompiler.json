@@ -1204,6 +1204,7 @@
     "tests/ir/test_x86_16_unary_storage_guards.py",
     "tests/ir/test_x86_16_unary_value_contract.py",
     "tests/lowering/test_x86_16_unobserved_call_results.py",
+    "tests/lowering/test_x86_16_self_xor_zero_identities.py",
     "tests/semantics/test_x86_16_unobserved_return_maker.py",
     "tests/structuring/test_x86_16_unused_call_result_self_xor.py",
     "tests/lowering/test_x86_16_unused_void_return_types.py",
