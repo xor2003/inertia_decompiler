@@ -533,3 +533,54 @@ def test_final_guard_judges_the_call_a_wrapper_makes():
 
     assert report.call_argument_classes.passed
     assert report.call_argument_classes.materialized_count == 1
+
+
+def test_a_wrapper_argument_may_address_a_field_of_a_frame_object():
+    """A call-context wrapper whose argument is `&object.field` keeps its layout.
+
+    A call-addressed frame object turns the addressed local into a struct, so
+    the wrapper's argument becomes `&local.field_0`. The layout and the
+    independent validation must still name the call the wrapper makes.
+    """
+    from angr.sim_type import SimStruct
+    from angr.sim_variable import SimStackVariable
+
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616
+    from inertia.validation.validation_call_stack_inputs import validate_call_stack_inputs_8616
+
+    codegen, _call, _summary = _pointer_argument_fixture()
+    result = lower_call_stack_inputs_8616(codegen)
+    assert result.status is CallStackInputStatus8616.MATERIALIZED
+    wrapper = next(
+        node for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements)
+        if isinstance(node, c.CMultiStatementExpression)
+    )
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2", pack=True,
+    )
+
+    def address_field(node):
+        """Turn `&local` into `&local.field_0`, as the frame-object pass does."""
+        if (
+            isinstance(node, c.CUnaryOp) and node.op == "Reference"
+            and isinstance(node.operand, c.CVariable)
+            and isinstance(node.operand.variable, SimStackVariable)
+        ):
+            field = c.CVariableField(
+                node.operand, c.CStructField(struct_type, 0, "field_0", codegen=codegen),
+                var_is_ptr=False, codegen=codegen,
+            )
+            return c.CUnaryOp("Reference", field, codegen=codegen)
+        return node
+
+    assert _replace_c_children_8616(wrapper, address_field)
+
+    layout = call_stack_context_layout_8616(wrapper)
+
+    assert layout is not None
+    assert isinstance(layout.original_arguments[0].operand, c.CVariableField)
+    report = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+    assert report.materialized_count == 1
+    assert report.issues == ()
+    assert report.root is not codegen.cfunc.statements

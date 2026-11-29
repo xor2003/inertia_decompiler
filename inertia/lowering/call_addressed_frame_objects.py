@@ -10,12 +10,20 @@ An address whose reached extent is not proven leaves the frame unchanged and
 records a typed refusal. Object identity and field offsets are decided here
 from machine-BP coordinates; no callee is identified by name, source text, or
 rendered C, and this module does not infer bounds or render C.
+
+The materialized objects are published as the callee's input, never as a
+call-output definition: a store into the object before its call is live.
+``frame_object_fact_for_range_8616`` and ``stack_range_inside_frame_object_8616``
+let scalar-only consumers recognize the member ranges they must not resolve or
+create scalars for, and ``call_addressed_frame_objects_materialized_8616``
+tells a consumer whether the function carries such an object at all.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
 
+import builtins
 import dataclasses
 import functools
 import typing
@@ -33,9 +41,12 @@ from inertia.lowering.call_output_stack_objects import (
     _prepare_object_type_8616,
     _replace_stack_fields_8616,
     _struct_type_for_fact_8616,
-    prune_materialized_call_output_stack_carriers_8616,
+    prune_stack_object_carriers_8616,
 )
-from inertia.lowering.stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
+from inertia.lowering.stack_variable_coordinates import (
+    drop_stack_coordinate_projections_8616,
+    machine_bp_offset_for_stack_variable_8616,
+)
 from inertia.semantics.callsite_summary import CallsitePushSourceKind8616
 from inertia.semantics.pointer_parameter_access_spans import (
     PointerParameterAccessSpanEvidence8616,
@@ -48,8 +59,11 @@ __all__ = [
     "CallAddressedFrameObjectFailure8616",
     "CallAddressedFrameObjectRefusal8616",
     "CallAddressedFrameObjectStats8616",
+    "call_addressed_frame_objects_materialized_8616",
     "callee_pointer_access_spans_8616",
+    "frame_object_fact_for_range_8616",
     "lower_call_addressed_frame_objects_8616",
+    "stack_range_inside_frame_object_8616",
 ]
 
 #: The callee's BP displacement of the first near-call argument word.
@@ -113,7 +127,7 @@ class _FrameObjectCodegen8616(Protocol):
     cfunc: object
     project: object
     _inertia_callsite_summaries: object
-    _inertia_call_output_stack_object_facts_8616: object
+    _inertia_call_addressed_frame_object_facts_8616: object
     _inertia_call_addressed_frame_object_stats_8616: CallAddressedFrameObjectStats8616
     _inertia_call_addressed_frame_object_refusals_8616: tuple[CallAddressedFrameObjectRefusal8616, ...]
 
@@ -158,9 +172,49 @@ def _address_argument_offset_8616(source: object) -> cython.longlong | None:
 
 
 @cython.ccall
-def _replaced_node_8616(codegen: object, field_map: object, node: object) -> object:
-    """Replace stack variables inside one node with fields of their object."""
+def _replaced_node_8616(codegen: object, field_map: object, kept: object, node: object) -> object:
+    """Replace stack variables inside one node with fields of their object, except kept nodes."""
+    if id(node) in kept:
+        return node
     return _replace_stack_fields_8616(node, codegen, field_map)[0]
+
+
+def _object_address_nodes_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> object:
+    """Return the nodes that hand the object's own address to a callee.
+
+    An argument that passes the frame range a callee reaches is the address of
+    the whole object, not of its first member slot: the callee's parameter has
+    the object's pointer type.
+    """
+    summary_map: object
+    ids: set[cython.longlong] = set()
+    boundary = cast(_FrameObjectCodegen8616, codegen)
+    try:
+        summary_map = boundary._inertia_callsite_summaries
+    except AttributeError:
+        return frozenset()
+    for node in _iter_c_nodes_deep_8616(boundary.cfunc.statements):
+        if not isinstance(node, structured_c.CFunctionCall):
+            continue
+        summary = summary_map.get(id(node))
+        if summary is None:
+            continue
+        sources = summary.push_arg_sources
+        if not isinstance(sources, (tuple, list)) or not any(
+            _address_argument_offset_8616(source) == fact.base_offset
+            for source in builtins.iter(sources)
+        ):
+            continue
+        for argument in builtins.iter(node.args):
+            if (
+                isinstance(argument, structured_c.CUnaryOp)
+                and argument.op in {"Reference", "AddressOf"}
+                and isinstance(argument.operand, structured_c.CVariable)
+                and argument.operand.variable is fact.base_variable
+            ):
+                ids.add(id(argument))
+                ids.add(id(argument.operand))
+    return frozenset(ids)
 
 
 @cython.ccall
@@ -252,9 +306,75 @@ def _frame_object_fact_8616(
     )
 
 
+@cython.ccall
+def call_addressed_frame_objects_materialized_8616(codegen: object) -> cython.bint:
+    """Return whether Lowering materialized a call-addressed frame object on this codegen.
+
+    Consumers that model stack slots as scalars alone, such as the legacy CLI
+    rewrite loop, must not run over such a function: they would declare its
+    member slots as scalars again.
+    """
+    try:
+        stats = cast(_FrameObjectCodegen8616, codegen)._inertia_call_addressed_frame_object_stats_8616
+    except AttributeError:
+        return False
+    return isinstance(stats, CallAddressedFrameObjectStats8616) and stats.materialized_count > 0
+
+
+@cython.ccall
+def stack_range_inside_frame_object_8616(
+    codegen: object, offset: cython.longlong, width: cython.longlong,
+) -> cython.bint:
+    """Return whether a machine-BP byte range lies inside a materialized call-addressed frame object.
+
+    The object's member ranges are reached through its fields: a consumer that
+    models stack slots as scalars resolves, and creates, nothing for them.
+    """
+    return frame_object_fact_for_range_8616(codegen, offset, width) is not None
+
+
+@cython.ccall
+def frame_object_fact_for_range_8616(
+    codegen: object, offset: cython.longlong, width: cython.longlong,
+) -> CallOutputStackObjectFact8616 | None:
+    """Return the materialized call-addressed frame object that holds a machine-BP byte range.
+
+    The object's member ranges are reached through its fields: a consumer that
+    models stack slots as scalars resolves, and creates, nothing for them.
+    """
+    fact: object
+    if width <= 0:
+        return None
+    try:
+        facts = cast(_FrameObjectCodegen8616, codegen)._inertia_call_addressed_frame_object_facts_8616
+    except AttributeError:
+        return None
+    for fact in builtins.iter(facts):
+        if fact.base_offset <= offset and offset + width <= fact.boundary_offset:
+            return fact
+    return None
+
+
 def _fact_key_8616(fact: CallOutputStackObjectFact8616) -> tuple:
     """Return the identity two runs of this pass agree on."""
     return (fact.callsite_addr, fact.base_offset, fact.boundary_offset, fact.fields)
+
+
+def _release_member_projections_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> cython.longlong:
+    """Drop the scalar projections of the member ranges the object now owns; return how many.
+
+    A member's storage is the object's, the base slot's included: a scalar
+    projection of one member range would keep answering for those bytes with
+    a variable the C no longer declares, and would make the range look owned
+    by two variables. The object's own projection spans the whole extent, so
+    it is never a member range.
+    """
+    released: cython.longlong = 0
+    for field in builtins.iter(fact.fields):
+        released += drop_stack_coordinate_projections_8616(
+            codegen, bp_offset=field.absolute_offset, size=field.width,
+        )
+    return released
 
 
 def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> cython.bint:
@@ -262,21 +382,26 @@ def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectF
     boundary = cast(_FrameObjectCodegen8616, codegen)
     struct_type = _struct_type_for_fact_8616(fact)
     _prepare_object_type_8616(codegen, fact, struct_type)
+    _release_member_projections_8616(codegen, fact)
     base_variable = fact.base_variable
     extent = fact.boundary_offset - fact.base_offset
     if isinstance(base_variable.size, int) and base_variable.size < extent:
         base_variable.size = extent
     field_map = {field.absolute_offset: (fact, field, struct_type) for field in fact.fields}
+    kept = _object_address_nodes_8616(codegen, fact)
     changed = _replace_c_children_8616(
-        boundary.cfunc.statements, functools.partial(_replaced_node_8616, codegen, field_map),
+        boundary.cfunc.statements, functools.partial(_replaced_node_8616, codegen, field_map, kept),
         should_process_child=_descends_into_fields_8616,
     )
+    # Kept apart from the call-output facts: a frame object is an input to its
+    # callee, and validation treats every call-output fact as the call defining
+    # the object's bytes, which would make the stores before the call dead.
     try:
-        previous = tuple(boundary._inertia_call_output_stack_object_facts_8616 or ())
+        previous = tuple(boundary._inertia_call_addressed_frame_object_facts_8616 or ())
     except AttributeError:
         previous = ()
     retained = tuple(item for item in previous if _fact_key_8616(item) != _fact_key_8616(fact))
-    boundary._inertia_call_output_stack_object_facts_8616 = (*retained, fact)
+    boundary._inertia_call_addressed_frame_object_facts_8616 = (*retained, fact)
     return changed
 
 
@@ -377,7 +502,8 @@ def _materialize_extents_8616(
         changed = _materialize_frame_object_8616(codegen, fact) or changed
         materialized += 1
     if materialized:
-        changed = bool(prune_materialized_call_output_stack_carriers_8616(codegen)) or changed
+        facts = cast(_FrameObjectCodegen8616, codegen)._inertia_call_addressed_frame_object_facts_8616
+        changed = bool(prune_stack_object_carriers_8616(codegen, facts)) or changed
     return changed, materialized
 
 

@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import Protocol, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeLong, SimTypeShort
+from angr.sim_type import SimStruct, SimType, SimTypeChar, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 from .condition_stack_projection_contracts import (
@@ -26,6 +26,11 @@ from .condition_stack_projection_contracts import (
     condition_stack_projection_tags_8616,
 )
 from .semantic_cast import CSemanticCast8616
+from .stack_value_projection import (
+    StackAggregateMember8616,
+    declared_aggregate_type_8616,
+    stack_aggregate_member_8616,
+)
 from .stack_variable_coordinates import (
     machine_bp_offset_for_stack_variable_8616,
     stack_cvar_for_machine_bp_range_8616,
@@ -177,7 +182,11 @@ def _existing_wide_stack_cvar(
     offset: cython.longlong,
     size: cython.longlong,
 ) -> structured_c.CVariable | None:
-    """Resolve a proven wide owner containing one word slice."""
+    """Resolve a proven wide integer owner containing one word slice.
+
+    An aggregate is storage whose bytes are reached through its fields, not a
+    wide integer value: it never projects a word slice by a shift.
+    """
     cvar: object
     if size != 2:
         return None
@@ -197,6 +206,8 @@ def _existing_wide_stack_cvar(
     for cvar in candidates:
         variable = cvar.variable
         if not isinstance(variable, SimStackVariable):
+            continue
+        if declared_aggregate_type_8616(cvar.variable_type) is not None:
             continue
         if operator.ne(variable.base, base) or variable.size != 4:
             continue
@@ -299,6 +310,9 @@ def project_contained_stack_integer_view_8616(
     """Project one proven integer subrange without declaring new storage."""
     from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant
 
+    member: StackAggregateMember8616 | None
+    view_delta: cython.longlong
+    owner_size: object
     variable = declaration.variable
     if not isinstance(variable, SimStackVariable) or not isinstance(variable.size, int):
         return None
@@ -321,6 +335,8 @@ def project_contained_stack_integer_view_8616(
             view_size=size,
         ),
     )
+    owner_size = variable.size
+    view_delta = byte_delta
     view: structured_c.CExpression = structured_c.CVariable(
         variable,
         unified_variable=declaration.unified_variable,
@@ -328,15 +344,24 @@ def project_contained_stack_integer_view_8616(
         codegen=codegen,
         tags=dict(declaration.tags or {}),
     )
-    if byte_delta:
+    struct_type = declared_aggregate_type_8616(owner_type)
+    if isinstance(struct_type, SimStruct):
+        member = stack_aggregate_member_8616(codegen, struct_type, byte_delta=byte_delta, size=size)
+        if member is None:
+            return None
+        owner_type = member.field_type
+        owner_size = member.width
+        view_delta = byte_delta - member.offset
+        view = structured_c.CVariableField(view, member.field_node(codegen), var_is_ptr=False, codegen=codegen)
+    if view_delta:
         view = CBinaryOp(
             "Shr",
             view,
-            CConstant(byte_delta * 8, owner_type, codegen=codegen),
+            CConstant(view_delta * 8, owner_type, codegen=codegen),
             codegen=codegen,
             tags=projection_tags,
         )
-    if size < variable.size:
+    if size < owner_size:
         view = CBinaryOp(
             "And",
             view,

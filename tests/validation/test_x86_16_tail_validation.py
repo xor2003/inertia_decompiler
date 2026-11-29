@@ -198,6 +198,17 @@ def test_call_output_definitions_rebind_regenerated_call_by_exact_tag() -> None:
     }
 
 
+def test_a_frame_object_fact_never_makes_its_call_a_definition() -> None:
+    """A frame object is the callee's input: stores into it before the call stay live."""
+    codegen, call, _definition = _call_output_world()
+    fact = codegen._inertia_call_output_stack_object_facts_8616[0]
+    del codegen._inertia_call_output_stack_object_facts_8616
+    codegen._inertia_call_addressed_frame_object_facts_8616 = (fact,)
+
+    assert tail_validation_module._def_use_call_output_definitions_8616(codegen) == {}
+    assert call is codegen.cfunc.statements.statements[0].expr
+
+
 def test_call_output_definitions_follow_the_validated_logical_root() -> None:
     """Once call contexts verify, the validator hands back a logical copy; the join must read that tree."""
     from copy import copy

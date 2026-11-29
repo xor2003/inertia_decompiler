@@ -2072,3 +2072,102 @@ def test_stale_refusal_flags_clear_on_lowering_seeded_success():
     result = read_stack_pointer_alias_map_8616(codegen)
     assert codegen._inertia_tail_validation_stack_alias_nodes == result.visited_nodes
     assert codegen._inertia_tail_validation_stack_alias_iterations == 1
+
+
+def _object_fields(codegen, entry_offset: int, machine_offset: int | None):
+    """Return a four-byte BP object at one slot and its two word fields."""
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2",
+        pack=True,
+    )
+    variable = SimStackVariable(entry_offset, 4, base="bp", name="flags")
+    obj = CVariable(variable, variable_type=struct_type, codegen=codegen)
+    if machine_offset is not None:
+        record_stack_variable_coordinate_projection_8616(
+            codegen, variable=variable, cvar=obj,
+            bp_offset=machine_offset, entry_sp_offset=entry_offset, size=4,
+        )
+    fields = tuple(
+        CVariableField(
+            obj, CStructField(struct_type, field_offset, name, codegen=codegen),
+            var_is_ptr=False, codegen=codegen,
+        )
+        for field_offset, name in ((0, "field_0"), (2, "field_2"))
+    )
+    return obj, fields
+
+
+def _placed_word(codegen, *, entry_offset: int, bp_offset: int, name: str) -> CVariable:
+    """Return a word local that has its own machine-BP coordinate."""
+    variable = SimStackVariable(entry_offset, 2, base="bp", name=name)
+    cvar = CVariable(variable, variable_type=SimTypeShort(False), codegen=codegen)
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=cvar, bp_offset=bp_offset, entry_sp_offset=entry_offset, size=2,
+    )
+    return cvar
+
+
+def test_a_stack_field_takes_the_slot_its_own_range_occupies() -> None:
+    """A field has the identity of the independent local that would sit in its byte range."""
+    codegen = _DummyCodegen()
+    _obj, fields = _object_fields(codegen, entry_offset=-4, machine_offset=-14)
+    word = _placed_word(codegen, entry_offset=-4, bp_offset=-14, name="word")
+    tag = _placed_word(codegen, entry_offset=-2, bp_offset=-12, name="tag")
+
+    assert _expr_fingerprint(fields[0], codegen.project) == "stack_slot:SS:BP-0xe:size2"
+    assert _expr_fingerprint(fields[1], codegen.project) == "stack_slot:SS:BP-0xc:size2"
+    assert _expr_fingerprint(fields[0], codegen.project) == _expr_fingerprint(word, codegen.project)
+    assert _expr_fingerprint(fields[1], codegen.project) == _expr_fingerprint(tag, codegen.project)
+
+
+def test_a_stack_field_of_an_unregistered_object_follows_the_object_like_any_local() -> None:
+    """An object without a projection keeps its entry-SP offset as its slot; so do its fields."""
+    codegen = _DummyCodegen()
+    obj, fields = _object_fields(codegen, entry_offset=-4, machine_offset=None)
+    codegen._inertia_stack_variable_bindings = {"bound": object()}
+
+    assert _expr_fingerprint(obj, codegen.project) == "stack_slot:SS:BP-0x4:size4"
+    assert _expr_fingerprint(fields[0], codegen.project) == "stack_slot:SS:BP-0x4:size2"
+    assert _expr_fingerprint(fields[1], codegen.project) == "stack_slot:SS:BP-0x2:size2"
+
+
+def test_a_stack_field_of_an_unplaceable_object_stays_an_unresolved_carrier() -> None:
+    """When the object's own coordinate is refused, none of its fields can be placed either."""
+    codegen = _DummyCodegen()
+    codegen._inertia_stack_variable_bindings = {"bound": object()}
+    obj, fields = _object_fields(codegen, entry_offset=-4, machine_offset=None)
+    # One projection claims this entry-SP range and a different one the same numeric machine-BP range.
+    for name, bp_offset, entry_sp_offset in (("entry_sp_view", -6, -4), ("bp_view", -4, -2)):
+        variable = SimStackVariable(entry_sp_offset, 4, base="bp", name=name)
+        record_stack_variable_coordinate_projection_8616(
+            codegen, variable=variable, cvar=CVariable(variable, codegen=codegen),
+            bp_offset=bp_offset, entry_sp_offset=entry_sp_offset, size=4,
+        )
+
+    assert _expr_fingerprint(obj, codegen.project) == "unresolved_stack_carrier:SS:BP-0x4:stack_var"
+    assert _expr_fingerprint(fields[0], codegen.project) == "unresolved_stack_carrier:SS:BP-0x4:stack_var"
+    assert _expr_fingerprint(fields[1], codegen.project) == "unresolved_stack_carrier:SS:BP-0x2:stack_var"
+
+
+def test_a_pointer_field_and_an_argument_field_keep_their_fingerprints() -> None:
+    codegen = _DummyCodegen()
+    codegen._inertia_stack_variable_bindings = {"bound": object()}
+    obj, fields = _object_fields(codegen, entry_offset=-4, machine_offset=-14)
+    struct_type = obj.variable_type
+    argument_variable = SimStackVariable(4, 4, base="bp", name="argument")
+    argument = CVariable(argument_variable, variable_type=struct_type, codegen=codegen)
+    pointer_field = CVariableField(
+        CUnaryOp("Dereference", obj, codegen=codegen),
+        CStructField(struct_type, 2, "field_2", codegen=codegen),
+        var_is_ptr=False, codegen=codegen,
+    )
+    argument_field = CVariableField(
+        argument, CStructField(struct_type, 2, "field_2", codegen=codegen),
+        var_is_ptr=False, codegen=codegen,
+    )
+
+    assert _expr_fingerprint(pointer_field, codegen.project) == "CVariableField"
+    # An argument field keeps the aggregate-field arm's existing identity.
+    assert _expr_fingerprint(argument_field, codegen.project) == "global:0x6"
+    assert _expr_fingerprint(fields[0], codegen.project) == "stack_slot:SS:BP-0xe:size2"

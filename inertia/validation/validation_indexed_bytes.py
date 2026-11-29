@@ -21,6 +21,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CTypeCast,
     CUnaryOp,
     CVariable,
+    CVariableField,
 )
 from angr.sim_type import SimTypeChar, SimTypePointer
 
@@ -43,4 +44,4 @@ def indexed_scalar_byte_view_8616(node: object) -> object:
     if not isinstance(reference, CUnaryOp) or reference.op != "Reference":
         return None
     owner = reference.operand
-    return (owner, index.value) if isinstance(owner, CVariable) else None
+    return (owner, index.value) if isinstance(owner, (CVariable, CVariableField)) else None

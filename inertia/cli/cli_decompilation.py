@@ -1196,6 +1196,62 @@ def _bind_codegen_render_variable_types_8616(codegen: object) -> None:
 
 
 @cython.ccall
+def _relabel_render_byte_types_8616(codegen: object) -> None:
+    """Name proven unsigned bytes again after a projection replay.
+
+    angr's ``CFunction.refresh()`` refills ``unified_local_vars`` from the
+    variable manager's types, which carry no byte signedness label. Only byte
+    types are relabelled: every other declared type stays the object it is,
+    because the AST nodes and the variable manager compare types by identity.
+    """
+    cfunc: object
+    cfunc = getattr(codegen, "cfunc", None)
+    if cfunc is None:
+        return
+    _relabel_declared_bytes_8616(getattr(cfunc, "variables_in_use", None))
+    _relabel_unified_bytes_8616(getattr(cfunc, "unified_local_vars", None))
+
+
+@cython.ccall
+def _relabel_declared_bytes_8616(variables_in_use: object) -> None:
+    """Name the unsigned bytes among the declared variables in use."""
+    cvar: object
+    type_: object
+    if not isinstance(variables_in_use, dict):
+        return
+    for cvar in builtins.iter(variables_in_use.values()):
+        type_ = getattr(cvar, "variable_type", None)
+        if isinstance(type_, SimTypeChar):
+            cvar.variable_type = explicit_byte_type_8616(type_)
+
+
+@cython.ccall
+def _relabel_unified_bytes_8616(unified_locals: object) -> None:
+    """Name the unsigned bytes in the unified local declarations, entry by entry."""
+    entries: object
+    cvar: object
+    vartype: object
+    rebuilt: set
+    changed: cython.bint
+    if not isinstance(unified_locals, dict):
+        return
+    for _variable, entries in list(unified_locals.items()):
+        if not isinstance(entries, set):
+            continue
+        rebuilt = set()
+        changed = False
+        for cvar, vartype in entries:
+            if isinstance(vartype, SimTypeChar):
+                vartype = explicit_byte_type_8616(vartype)
+                changed = True
+                if isinstance(getattr(cvar, "variable_type", None), SimTypeChar):
+                    cvar.variable_type = vartype
+            rebuilt.add((cvar, vartype))
+        if changed:
+            unified_locals[_variable] = rebuilt
+
+
+@cython.ccall
 def _bind_variables_in_use_8616(cfunc: Any, bind_type: Callable[[object], object]) -> None:
     """Bind arch-aware variable types for cfunc variables in use."""
     variables_in_use: object
@@ -2352,9 +2408,16 @@ def _finalize_typed_call_interfaces_before_render_8616(codegen: object) -> cytho
 
 @cython.ccall
 def _finalize_typed_interfaces_and_projections_before_render_8616(codegen: object) -> cython.bint:
-    """Finalize typed interfaces, then restore Lowering projections they may expose."""
+    """Finalize typed interfaces, then restore Lowering projections they may expose.
+
+    A restored projection may rebuild the local declarations from the variable
+    manager's types, which carry no byte signedness label, so unsigned bytes
+    are labelled again after it.
+    """
     changed = _finalize_typed_call_interfaces_before_render_8616(codegen)
-    return _replay_final_codegen_projections_after_regen_8616(codegen) or changed
+    replayed = _replay_final_codegen_projections_after_regen_8616(codegen)
+    _relabel_render_byte_types_8616(codegen)
+    return replayed or changed
 
 
 @cython.ccall
@@ -3220,6 +3283,20 @@ def _regeneration_introduced_arg_local_split_8616(cached_text: object, rendered_
         if re.search(rf"\b{re.escape(arg_name)}\b", executable_text) is not None:
             return True
     return False
+
+
+@cython.ccall
+def _legacy_rewrite_refused_for_frame_object_8616(codegen: object) -> cython.bint:
+    """Return whether a call-addressed frame object forbids the legacy rewrite loop.
+
+    The loop's stack-slot bookkeeping is scalar-only: over such a function it
+    declares the object's member slots as scalars again and merges their names.
+    """
+    from inertia.lowering.call_addressed_frame_objects import (
+        call_addressed_frame_objects_materialized_8616,
+    )
+
+    return call_addressed_frame_objects_materialized_8616(codegen)
 
 
 @cython.ccall
@@ -5760,6 +5837,19 @@ class _DecompileRun8616:
             self.rewrite_passes = ()
         if self.postprocess_semantic_contract_active:
             self.rewrite_passes = ()
+        if _legacy_rewrite_refused_for_frame_object_8616(self.dec.codegen):
+            # The loop models stack slots as scalars alone. Over a function with
+            # a call-addressed frame object it declares the member slots as
+            # scalars again and merges their names with neighbouring locals.
+            self.rewrite_passes = ()
+            typing.cast(typing.Any, self.dec.codegen)._inertia_legacy_cli_rewrite_refused_frame_object_8616 = (
+                int(getattr(self.dec.codegen, "_inertia_legacy_cli_rewrite_refused_frame_object_8616", 0) or 0) + 1
+            )
+            logging.getLogger(__name__).warning(
+                "Skipping legacy CLI rewrite loop for a call-addressed frame object at function=%#x: "
+                "its stack-slot bookkeeping is scalar-only",
+                function_original_addr(self.function),
+            )
         self.expected_non_prologue_calls: tuple[str, ...] = ()
         self.expected_call_guard_active = bool(self.expected_non_prologue_calls)
         self.function_has_call_evidence = bool(

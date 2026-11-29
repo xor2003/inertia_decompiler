@@ -257,9 +257,15 @@ from .stack_storage_evidence import (
     alias_proves_stack_range_8616,
     proven_bp_entry_sp_delta_8616,
 )
+from .call_addressed_frame_objects import (
+    frame_object_fact_for_range_8616,
+    stack_range_inside_frame_object_8616,
+)
 from .stack_value_projection import (
     StackValueOwnerHint8616,
     StackValueProjectionStatus8616,
+    aggregate_member_lvalue_8616,
+    declared_aggregate_type_8616,
 )
 from .stack_value_projection import (
     project_stack_value_range_8616 as project_stack_value_range_8616,
@@ -9932,6 +9938,9 @@ def _resolve_direct_stack_update_cvar_8616(
     """Resolve a stack update through the active registry, including old AST clones."""
     unified: object
     variables_in_use: object
+    frame_owner = _frame_object_owner_cvar_8616(codegen, offset, width)
+    if frame_owner is not None:
+        return frame_owner
     projected = stack_cvar_for_machine_bp_range_8616(codegen, offset, width)
     if isinstance(projected, structured_c.CVariable):
         _apply_preferred_stack_cvar_name_8616(projected, offset, codegen)
@@ -11390,6 +11399,51 @@ def _promote_dst_cvar_to_array_8616(
 
 
 @cython.ccall
+def _frame_object_owner_cvar_8616(
+    codegen: StructuredAstValue, offset: cython.longlong, width: cython.longlong,
+) -> StructuredAstValue | None:
+    """Return the object that owns a store range inside a call-addressed frame object.
+
+    The destination itself is the object's field, built by
+    ``_frame_object_member_destination_8616``: no scalar is resolved or
+    created for a member range.
+    """
+    fact: object
+    fact = frame_object_fact_for_range_8616(codegen, offset, width)
+    if fact is None or not isinstance(fact.base_cvar, structured_c.CVariable):
+        return None
+    return fact.base_cvar
+
+
+@cython.ccall
+def _frame_object_member_destination_8616(
+    codegen: StructuredAstValue, fact: DirectStackMoveFact8616, index_expr: object,
+) -> StructuredAstValue | None:
+    """Return the field destination of a direct store into a call-addressed frame object.
+
+    An indexed store through the object's address is not a member store. A
+    range no integer field holds in full has no field destination.
+    """
+    owner_cvar: object
+    struct_type: object
+    object_fact: object
+    if index_expr is not None:
+        return None
+    object_fact = frame_object_fact_for_range_8616(codegen, fact.dst_offset, fact.width)
+    if object_fact is None:
+        return None
+    owner_cvar = object_fact.base_cvar
+    if not isinstance(owner_cvar, structured_c.CVariable):
+        return None
+    struct_type = declared_aggregate_type_8616(owner_cvar.type)
+    if not isinstance(struct_type, SimStruct):
+        return None
+    return aggregate_member_lvalue_8616(
+        codegen, owner_cvar, struct_type,
+        byte_delta=fact.dst_offset - object_fact.base_offset, size=fact.width,
+    )
+
+
 def _direct_stack_move_destination_expr_8616(
     codegen: StructuredCodegenValue,
     fact: DirectStackMoveFact8616,
@@ -11398,8 +11452,14 @@ def _direct_stack_move_destination_expr_8616(
     """Build a scalar or binary-proven indexed BP stack destination."""
     aggregate_destination: object
     index_expr: object
+    frame_member: object
     index_expr, index_supported = _direct_stack_move_index_expr_8616(codegen, fact)
     if not index_supported:
+        return None
+    frame_member = _frame_object_member_destination_8616(codegen, fact, index_expr)
+    if frame_member is not None:
+        return frame_member
+    if stack_range_inside_frame_object_8616(codegen, fact.dst_offset, fact.width):
         return None
     aggregate_destination = _stack_aggregate_destination_8616(codegen, fact, index_expr)
     if aggregate_destination is not None:
@@ -12953,6 +13013,8 @@ def _same_stack_cvar_8616(lhs: StructuredAstValue, rhs: StructuredAstValue) -> c
         )
     if isinstance(lhs, structured_c.CIndexedVariable) or isinstance(rhs, structured_c.CIndexedVariable):
         return False
+    if isinstance(lhs, structured_c.CVariableField) and isinstance(rhs, structured_c.CVariableField):
+        return _same_stack_move_rhs_8616(lhs, rhs)
     lhs_id = _stack_cvar_identity_8616(lhs)
     rhs_id = _stack_cvar_identity_8616(rhs)
     if lhs_id is not None and rhs_id is not None:

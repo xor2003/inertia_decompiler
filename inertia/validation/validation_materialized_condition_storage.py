@@ -6,6 +6,8 @@ Responsibility: capture the typed stack-storage surface of CFG-owned conditions
 before and after Rewrite so a late pass cannot silently redirect a condition.
 
 This module compares condition origin keys and ``SimStackVariable`` coordinates.
+A field of a stack variable is the byte range it occupies, not the whole
+object its variable was declared as.
 Names and rendered C are intentionally excluded: they are presentation details,
 not evidence of storage identity. It does not recover or repair conditions.
 
@@ -29,8 +31,10 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CIfBreak,
     CIfElse,
     CVariable,
+    CVariableField,
     CWhileLoop,
 )
+from angr.sim_type import SimType
 from angr.sim_variable import SimStackVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
@@ -154,12 +158,74 @@ def _is_cfg_materialized_condition_8616(condition: object) -> cython.bint:
 
 
 @cython.ccall
+def _field_width_bytes_8616(field: object, codegen: object) -> object:
+    """Return a field type's byte width on the target, binding an unbound type to the codegen's target."""
+    type_: object
+    bits: object
+    type_ = field.type
+    if not isinstance(type_, SimType):
+        return None
+    try:
+        bits = type_.size
+    except ValueError:
+        try:
+            bits = type_.with_arch(codegen.project.arch).size
+        except (AttributeError, TypeError, ValueError):
+            return None
+    if not isinstance(bits, int) or isinstance(bits, bool) or bits <= 0:
+        return None
+    return max(1, (bits + 7) // 8)
+
+
+@cython.ccall
+def _field_storage_view_8616(node: object) -> object:
+    """Return the stack view of one field of a stack variable, else ``None``.
+
+    A field evaluates exactly the byte range that starts ``field_offset`` bytes
+    above its variable, so a condition on it reads that range and not the
+    whole object its variable was declared as. A field reached through a
+    pointer reads the pointer's target, which is not stack storage: it keeps
+    the pointer variable's own view. An inexact offset or an unknown width
+    also keep the variable's view.
+    """
+    if not isinstance(node, CVariableField) or node.var_is_ptr:
+        return None
+    base = node.variable
+    if not isinstance(base, CVariable):
+        return None
+    variable = base.variable
+    if not isinstance(variable, SimStackVariable):
+        return None
+    field_offset = node.field.offset
+    if not isinstance(field_offset, int) or isinstance(field_offset, bool) or field_offset < 0:
+        return None
+    width = _field_width_bytes_8616(node.field, base.codegen)
+    if width is None:
+        return None
+    return ConditionStackStorageView8616(base=variable.base, offset=variable.offset + field_offset, size=width)
+
+
+@cython.ccall
 def _stack_views_8616(condition: object) -> tuple[ConditionStackStorageView8616, ...]:
-    """Collect deterministic stack coordinates used by one C condition."""
+    """Collect deterministic stack coordinates used by one C condition.
+
+    A variable that a field view already places is not reported again as the
+    whole object: the field is the storage the condition reads.
+    """
     node: object
+    view: object
     views: set[ConditionStackStorageView8616] = set()
-    for node in _iter_c_nodes_deep_8616(condition):
+    field_bases: set[cython.longlong] = set()
+    nodes = tuple(_iter_c_nodes_deep_8616(condition))
+    for node in nodes:
+        view = _field_storage_view_8616(node)
+        if view is not None:
+            views.add(view)
+            field_bases.add(id(node.variable))
+    for node in nodes:
         if not isinstance(node, CVariable) or not isinstance(node.variable, SimStackVariable):
+            continue
+        if id(node) in field_bases:
             continue
         variable = node.variable
         if not isinstance(variable.base, str) or not isinstance(variable.offset, int) or not isinstance(variable.size, int):

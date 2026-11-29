@@ -4,17 +4,22 @@ from types import SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeLong, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeChar, SimTypeFunction, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.stack_memory_ssa_contracts import StackMemoryAliasFactKind8616
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering.call_output_stack_objects import CallOutputStackObjectFact8616
 from inertia.lowering.instruction_bp_stack_access import (
     InstructionBpStackAccess8616,
     InstructionBpStackAccessEvidence8616,
 )
 from inertia.lowering.real_mode_linear import (
+    DirectStackMoveFact8616,
+    DirectStackMoveSourceKind8616,
     RealModeLinearStackAccess8616,
+    _direct_stack_move_destination_expr_8616,
+    _is_same_stack_move_assignment_8616,
     _resolve_direct_stack_update_cvar_8616,
     stack_cvar_for_stable_ss_linear_access_8616,
 )
@@ -188,3 +193,134 @@ def test_logical_word_access_replaces_narrow_guessed_argument_type() -> None:
     assert cvar.variable_type.size == 16
     assert codegen.cfunc.arg_list == [cvar]
     assert codegen.cfunc.functy.args[0].size == 16
+
+
+def _frame_object_codegen():
+    """A four-byte BP object of two word fields at machine BP-14, with no other storage."""
+    arch = Arch86_16()
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=arch),
+        cfunc=SimpleNamespace(
+            addr=0x1000, variables_in_use={}, unified_local_vars={}, arg_list=(), statements=None,
+        ),
+        next_idx=lambda _name: 1, next_node_idx=lambda: 1, next_ident=lambda name: name,
+        display_vvar_ids=False, cstyle_null_cmp=False, show_casts=False, const_formats={},
+        stmt_comments={}, ins_comments={}, expr_comments={},
+    )
+    variable = SimStackVariable(-16, 4, base="bp", name="local_e")
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2", pack=True,
+    ).with_arch(arch)
+    owner = structured_c.CVariable(variable, variable_type=struct_type, codegen=codegen)
+    codegen.cfunc.variables_in_use[variable] = owner
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=owner, bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+    codegen._inertia_call_addressed_frame_object_facts_8616 = (
+        CallOutputStackObjectFact8616(
+            callsite_addr=0x1035, base_offset=-14, boundary_offset=-10,
+            base_variable=variable, base_cvar=owner, fields=(),
+        ),
+    )
+    return codegen, owner
+
+
+@pytest.mark.parametrize("offset,width", [(-12, 2), (-13, 1), (-14, 2), (-14, 1)])
+def test_direct_stack_update_resolves_a_frame_object_member_to_its_object(offset, width):
+    """A member of a call-addressed frame object is written through its field, never through a scalar."""
+    codegen, owner = _frame_object_codegen()
+
+    resolved = _resolve_direct_stack_update_cvar_8616(codegen, offset, width)
+
+    assert resolved is owner
+    assert all(
+        (projection.bp_offset, projection.size) != (offset, width)
+        for projection in stack_variable_coordinate_registry_8616(codegen).projections
+    )
+    assert list(codegen.cfunc.variables_in_use.values()) == [owner]
+
+
+def test_a_frame_object_member_wins_over_a_leftover_scalar_projection() -> None:
+    """A stale scalar projection of one member range is not answered for a member store."""
+    codegen, _owner = _frame_object_codegen()
+    stale_variable = SimStackVariable(-14, 2, base="bp", name="local_c", region=0x1000)
+    stale = structured_c.CVariable(
+        stale_variable, variable_type=SimTypeShort(False).with_arch(codegen.project.arch), codegen=codegen,
+    )
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=stale_variable, cvar=stale, bp_offset=-12, entry_sp_offset=-14, size=2,
+    )
+
+    assert _resolve_direct_stack_update_cvar_8616(codegen, -12, 2) is not stale
+    assert stack_variable_coordinate_registry_8616(codegen).for_bp_range(-12, 2) is not None
+
+
+def test_a_neighbour_outside_the_frame_object_still_resolves_to_its_own_scalar() -> None:
+    codegen, _owner = _frame_object_codegen()
+
+    neighbour = _resolve_direct_stack_update_cvar_8616(codegen, -10, 2)
+
+    assert isinstance(neighbour, structured_c.CVariable)
+    assert machine_bp_offset_for_stack_variable_8616(codegen, neighbour.variable) == -10
+
+
+def _member_store(offset: int, width: int, **changes) -> DirectStackMoveFact8616:
+    """A direct store of one stack slot's value into a BP-relative destination."""
+    return DirectStackMoveFact8616(
+        dst_offset=offset, width=width, source_kind=DirectStackMoveSourceKind8616.STACK_SLOT,
+        ins_addr=0x2054, source_offset=-10, **changes,
+    )
+
+
+def _render(expression) -> str:
+    return "".join(text for text, _node in expression.c_repr_chunks())
+
+
+def test_a_direct_store_into_a_frame_object_member_targets_its_field() -> None:
+    codegen, owner = _frame_object_codegen()
+
+    destination = _direct_stack_move_destination_expr_8616(codegen, _member_store(-12, 2), owner)
+
+    assert isinstance(destination, structured_c.CVariableField)
+    assert _render(destination) == "local_e.field_2"
+
+
+def test_a_direct_byte_store_into_a_frame_object_member_targets_the_field_bytes() -> None:
+    codegen, owner = _frame_object_codegen()
+
+    destination = _direct_stack_move_destination_expr_8616(codegen, _member_store(-13, 1), owner)
+
+    assert isinstance(destination, structured_c.CIndexedVariable)
+    assert _render(destination) == "((unsigned char *)&local_e.field_0)[1]"
+
+
+def test_a_direct_store_across_two_fields_has_no_field_destination() -> None:
+    codegen, owner = _frame_object_codegen()
+
+    assert _direct_stack_move_destination_expr_8616(codegen, _member_store(-13, 2), owner) is None
+
+
+def test_an_indexed_store_through_the_object_is_not_a_member_store() -> None:
+    codegen, owner = _frame_object_codegen()
+
+    assert _direct_stack_move_destination_expr_8616(
+        codegen, _member_store(-12, 2, dst_index_immediate=2), owner,
+    ) is None
+
+
+def test_a_field_store_already_in_the_tree_is_the_materialized_form_of_the_fact() -> None:
+    """The tagged replacer keeps an assignment that already stores into the member field."""
+    codegen, owner = _frame_object_codegen()
+    destination = _direct_stack_move_destination_expr_8616(codegen, _member_store(-12, 2), owner)
+    source = structured_c.CVariable(
+        SimStackVariable(-12, 2, base="bp", name="local_a", region=0x1000),
+        variable_type=SimTypeShort(False).with_arch(codegen.project.arch), codegen=codegen,
+    )
+    existing = structured_c.CAssignment(destination, source, codegen=codegen)
+    rebuilt = _direct_stack_move_destination_expr_8616(codegen, _member_store(-12, 2), owner)
+
+    assert rebuilt is not destination
+    assert _is_same_stack_move_assignment_8616(existing, rebuilt, source) is True
+    other_field = _direct_stack_move_destination_expr_8616(codegen, _member_store(-14, 2), owner)
+    assert _is_same_stack_move_assignment_8616(existing, other_field, source) is False

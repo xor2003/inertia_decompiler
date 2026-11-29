@@ -226,6 +226,31 @@ def test_stack_variable_coordinate_registry_maps_named_snapshot_clone() -> None:
     assert machine_bp_offset_for_stack_variable_8616(codegen, cloned_projection) == -2
 
 
+def test_named_snapshot_clone_survives_the_growth_of_its_storage() -> None:
+    """A clone captured while its object was still a word keeps naming the same storage."""
+    codegen = SimpleNamespace()
+    neighbor = SimStackVariable(-18, 2, base="bp", name="local_10")
+    grown = SimStackVariable(-16, 2, base="bp", name="local_e")
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=neighbor, cvar=object(), bp_offset=-16, entry_sp_offset=-18, size=2,
+    )
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=grown, cvar=object(), bp_offset=-14, entry_sp_offset=-16, size=2,
+    )
+    # The clone's entry-SP offset is numerically the neighbor's machine-BP offset.
+    clone = SimStackVariable(-16, 2, base="bp", name="local_e")
+    stranger = SimStackVariable(-16, 2, base="bp", name="other")
+    assert machine_bp_offset_for_stack_variable_8616(codegen, clone) == -14
+
+    grown.size = 4
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=grown, cvar=object(), bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+
+    assert machine_bp_offset_for_stack_variable_8616(codegen, clone) == -14
+    assert machine_bp_offset_for_stack_variable_8616(codegen, stranger) is None
+
+
 def test_stack_variable_coordinate_registry_preserves_legacy_unprojected_offset() -> None:
     codegen = SimpleNamespace()
     variable = SimStackVariable(-6, 2, base="bp", name="legacy")

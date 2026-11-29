@@ -8,7 +8,9 @@ writes use the existing little-endian C storage layout and never read other
 bytes of the scalar owner. This preserves the ``SEG_U*`` load
 contract while reusing the owning function argument instead of materializing a
 second stack object. Storage identity remains owned by
-``stack_variable_coordinates``.
+``stack_variable_coordinates``. The bytes of an aggregate owner are reached
+through its integer fields: a range inside one field is that field narrowed
+to the view, and a range no field holds in full is a typed refusal.
 Do not infer ranges from source, COD, assembly text, or rendered C.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
@@ -23,7 +25,19 @@ from enum import StrEnum
 from typing import Protocol, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeFunction, SimTypeInt, SimTypeLong, SimTypePointer, SimTypeShort
+from angr.sim_type import (
+    SimStruct,
+    SimType,
+    SimTypeArray,
+    SimTypeChar,
+    SimTypeFunction,
+    SimTypeInt,
+    SimTypeLong,
+    SimTypeLongLong,
+    SimTypePointer,
+    SimTypeShort,
+    TypeRef,
+)
 from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 from archinfo import Arch
 
@@ -48,8 +62,33 @@ class StackValueProjectionStatus8616(StrEnum):
     AMBIGUOUS_OWNER = "ambiguous-owner"
     OUTSIDE_VALUE = "outside-value"
     OWNER_NOT_EXPRESSION = "owner-not-expression"
+    NO_MEMBER_FIELD = "no-member-field"
     UNSUPPORTED_POINTER_WIDTH = "unsupported-pointer-width"
     UNSUPPORTED_WRITE_VIEW = "unsupported-write-view"
+
+
+@dataclasses.dataclass(frozen=True, )
+class StackAggregateMember8616:
+    """The integer field of one struct-typed stack value that holds a byte range.
+
+    The bytes of an aggregate are reached through its fields, so an integer
+    view of a range inside one field is that field narrowed to the view.
+    Offsets are bytes from the object base; ``field_type`` is the bound field type.
+    """
+
+    struct_type: SimStruct
+    name: str
+    offset: cython.longlong
+    width: cython.longlong
+    field_type: SimType
+
+    def field_node(self, codegen: object) -> structured_c.CStructField:
+        """Return the structured-C field selector of this member."""
+        return structured_c.CStructField(self.struct_type, self.offset, self.name, codegen=codegen)
+
+
+#: The struct fields an integer view of a member can be narrowed from.
+_AGGREGATE_INTEGER_FIELDS_8616 = (SimTypeChar, SimTypeShort, SimTypeInt, SimTypeLong, SimTypeLongLong)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -284,6 +323,62 @@ def _range_owners_8616(
 
 
 @cython.ccall
+def aggregate_member_lvalue_8616(
+    codegen: object,
+    owner_cvar: structured_c.CVariable,
+    struct_type: SimStruct,
+    *,
+    byte_delta: cython.longlong,
+    size: cython.longlong,
+) -> structured_c.CExpression | None:
+    """Return the writable view of ``size`` bytes at ``byte_delta`` inside one struct-typed stack owner.
+
+    The view is the integer field holding the range: the field itself when
+    the range is exactly the field, or one byte of a word field. Any other
+    range has no such view.
+    """
+    member: StackAggregateMember8616 | None
+    member = stack_aggregate_member_8616(codegen, struct_type, byte_delta=byte_delta, size=size)
+    if member is None:
+        return None
+    field_view = structured_c.CVariableField(
+        _owner_value_node_8616(owner_cvar, owner_cvar.type, codegen),
+        member.field_node(codegen),
+        var_is_ptr=False,
+        codegen=codegen,
+    )
+    return _field_write_view_8616(
+        codegen, field_view, member.field_type, byte_delta - member.offset, size, member.width,
+    )
+
+
+@cython.ccall
+def _field_write_view_8616(
+    codegen: object,
+    expression: structured_c.CExpression,
+    source_type: SimType | None,
+    relative_offset: cython.longlong,
+    size: cython.longlong,
+    value_size: cython.longlong,
+) -> structured_c.CExpression | None:
+    """Return the writable view of ``size`` bytes of one word field, or one byte of it; ``None`` refuses."""
+    byte_pointer: SimTypePointer
+    if relative_offset == 0 and operator.eq(size, value_size):
+        return expression
+    if size != 1 or value_size != 2 or not isinstance(source_type, SimTypeShort):
+        return None
+    byte_pointer = SimTypePointer(SimTypeChar(False, label="unsigned char")).with_arch(
+        cast(_CodegenBoundary8616, codegen).project.arch,
+    )
+    reference = structured_c.CUnaryOp("Reference", expression, codegen=codegen)
+    return structured_c.CIndexedVariable(
+        CSemanticCast8616(None, byte_pointer, reference, codegen=codegen),
+        structured_c.CConstant(relative_offset, _unsigned_type_for_width_8616(codegen, 2), codegen=codegen),
+        codegen=codegen,
+    )
+
+
+@cython.ccall
 def _lvalue_projection_8616(
     codegen: object,
     owner: StackVariableCoordinateProjection8616,
@@ -291,25 +386,66 @@ def _lvalue_projection_8616(
     source_type: SimType | None,
     relative_offset: cython.longlong,
     size: cython.longlong,
+    value_size: cython.longlong,
 ) -> StackValueProjectionResult8616:
     """Project a proven writable byte view of a word owner."""
-    status = StackValueProjectionStatus8616.EXACT_VALUE
-    if relative_offset != 0 or operator.ne(size, owner.value_size):
-        if size != 1 or owner.value_size != 2 or not isinstance(source_type, SimTypeShort):
-            return _publish_result_8616(codegen, StackValueProjectionResult8616(
-                StackValueProjectionStatus8616.UNSUPPORTED_WRITE_VIEW, owner=owner,
-            ))
-        byte_pointer = SimTypePointer(SimTypeChar(False, label="unsigned char")).with_arch(
-            cast(_CodegenBoundary8616, codegen).project.arch,
-        )
-        reference = structured_c.CUnaryOp("Reference", expression, codegen=codegen)
-        expression = structured_c.CIndexedVariable(
-            CSemanticCast8616(None, byte_pointer, reference, codegen=codegen),
-            structured_c.CConstant(relative_offset, _unsigned_type_for_width_8616(codegen, 2), codegen=codegen),
-            codegen=codegen,
-        )
-        status = StackValueProjectionStatus8616.CONTAINED_VALUE
-    return _publish_result_8616(codegen, StackValueProjectionResult8616(status, expression, owner))
+    view: structured_c.CExpression | None
+    view = _field_write_view_8616(codegen, expression, source_type, relative_offset, size, value_size)
+    if view is None:
+        return _publish_result_8616(codegen, StackValueProjectionResult8616(
+            StackValueProjectionStatus8616.UNSUPPORTED_WRITE_VIEW, owner=owner,
+        ))
+    status = (
+        StackValueProjectionStatus8616.EXACT_VALUE
+        if relative_offset == 0 and operator.eq(size, value_size)
+        else StackValueProjectionStatus8616.CONTAINED_VALUE
+    )
+    return _publish_result_8616(codegen, StackValueProjectionResult8616(status, view, owner))
+
+
+@cython.ccall
+def declared_aggregate_type_8616(type_: object) -> object:
+    """Return the struct or array type one declared type denotes, else ``None``.
+
+    A variable may be declared through a named ``TypeRef`` instead of the
+    aggregate itself; both denote storage reached through members.
+    """
+    if isinstance(type_, TypeRef):
+        type_ = type_.type
+    return type_ if isinstance(type_, (SimStruct, SimTypeArray)) else None
+
+
+@cython.ccall
+def stack_aggregate_member_8616(
+    codegen: object,
+    struct_type: SimStruct,
+    *,
+    byte_delta: cython.longlong,
+    size: cython.longlong,
+) -> StackAggregateMember8616 | None:
+    """Return the integer field of one struct that holds ``size`` bytes at ``byte_delta``.
+
+    A range that leaves every integer field, or one inside a non-integer
+    field, has no such field.
+    """
+    name: object
+    field_byte_offset: object
+    field_type: object
+    field_offset: cython.longlong
+    width: cython.longlong
+    try:
+        bound = struct_type.with_arch(cast(_CodegenBoundary8616, codegen).project.arch)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    for name, field_byte_offset in bound.offsets.items():
+        field_type = bound.fields[name]
+        if not isinstance(field_type, _AGGREGATE_INTEGER_FIELDS_8616):
+            continue
+        field_offset = field_byte_offset
+        width = field_type.size // 8
+        if field_offset <= byte_delta and byte_delta + size <= field_offset + width:
+            return StackAggregateMember8616(bound, name, field_offset, width, field_type)
+    return None
 
 
 @cython.ccall
@@ -327,8 +463,10 @@ def project_stack_value_range_8616(
     therefore project from a word argument, but must refuse for a one-byte
     argument occupying a two-byte stack slot. An exact function-pointer load
     remains a function pointer; only data-pointer storage views become numeric
-    guest offsets.
+    guest offsets. The bytes of an aggregate owner are reached through its
+    fields: the view is the field holding the range, narrowed to it.
     """
+    member: StackAggregateMember8616 | None
     if size <= 0:
         return _publish_result_8616(
             codegen,
@@ -375,6 +513,37 @@ def project_stack_value_range_8616(
     except (AttributeError, ValueError):
         source_type = None
     expression: structured_c.CExpression = owner.cvar
+    value_size = owner.value_size
+    member = None
+    struct_type = declared_aggregate_type_8616(source_type)
+    if struct_type is not None:
+        # An array's elements are not struct members: it has no integer field view.
+        if not isinstance(struct_type, SimStruct):
+            return _publish_result_8616(
+                codegen,
+                StackValueProjectionResult8616(
+                    StackValueProjectionStatus8616.NO_MEMBER_FIELD,
+                    owner=owner,
+                ),
+            )
+        member = stack_aggregate_member_8616(codegen, struct_type, byte_delta=relative_offset, size=size)
+        if member is None:
+            return _publish_result_8616(
+                codegen,
+                StackValueProjectionResult8616(
+                    StackValueProjectionStatus8616.NO_MEMBER_FIELD,
+                    owner=owner,
+                ),
+            )
+        expression = structured_c.CVariableField(
+            _owner_value_node_8616(cast(structured_c.CVariable, owner.cvar), source_type, codegen),
+            member.field_node(codegen),
+            var_is_ptr=False,
+            codegen=codegen,
+        )
+        source_type = member.field_type
+        relative_offset -= member.offset
+        value_size = member.width
     if require_lvalue:
         return _lvalue_projection_8616(
             codegen,
@@ -383,6 +552,7 @@ def project_stack_value_range_8616(
             source_type,
             relative_offset,
             size,
+            value_size,
         )
     return _value_projection_8616(
         codegen,
@@ -391,6 +561,20 @@ def project_stack_value_range_8616(
         source_type,
         relative_offset,
         size,
+        value_size,
+    )
+
+
+@cython.ccall
+def _owner_value_node_8616(
+    owner_cvar: structured_c.CVariable, owner_type: SimType, codegen: object,
+) -> structured_c.CVariable:
+    """Return a fresh node for one aggregate owner value, leaving the canonical node unshared."""
+    return structured_c.CVariable(
+        owner_cvar.variable,
+        unified_variable=owner_cvar.unified_variable,
+        variable_type=owner_type,
+        codegen=codegen,
     )
 
 
@@ -402,6 +586,7 @@ def _value_projection_8616(
     source_type: SimType | None,
     relative_offset: cython.longlong,
     size: cython.longlong,
+    value_size: cython.longlong,
 ) -> StackValueProjectionResult8616:
     """Project the proven owner value at one contained offset and width."""
     projected_pointer: object
@@ -409,7 +594,7 @@ def _value_projection_8616(
         isinstance(source_type, SimTypePointer)
         and isinstance(source_type.pts_to, SimTypeFunction)
         and relative_offset == 0
-        and operator.eq(size, owner.value_size)
+        and operator.eq(size, value_size)
     ):
         return _publish_result_8616(
             codegen,
@@ -451,7 +636,7 @@ def _value_projection_8616(
     )
     status = (
         StackValueProjectionStatus8616.EXACT_VALUE
-        if relative_offset == 0 and operator.eq(size, owner.value_size)
+        if relative_offset == 0 and operator.eq(size, value_size)
         else StackValueProjectionStatus8616.CONTAINED_VALUE
     )
     return _publish_result_8616(
@@ -461,11 +646,15 @@ def _value_projection_8616(
 
 
 __all__ = [
+    "StackAggregateMember8616",
     "StackValueOwnerHint8616",
     "StackValueProjectionResult8616",
     "StackValueProjectionStats8616",
     "StackValueProjectionStatus8616",
+    "aggregate_member_lvalue_8616",
+    "declared_aggregate_type_8616",
     "project_pointer_storage_value_8616",
     "project_stack_value_range_8616",
+    "stack_aggregate_member_8616",
     "stack_value_projection_stats_8616",
 ]

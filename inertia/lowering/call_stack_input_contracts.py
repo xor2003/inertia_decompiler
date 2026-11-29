@@ -155,11 +155,12 @@ class CallStackInputBinding8616:
 def call_stack_argument_is_stable_8616(expression: object) -> cython.bint:
     """Admit transparent argument expressions evaluated once before frame setup.
 
-    Opaque operations, nested calls and assignment expressions refuse. This
-    does not infer purity from a callee name or rendered expression.
+    Opaque operations, nested calls and assignment expressions refuse. A field
+    of a variable is as transparent as the variable it selects from. This does
+    not infer purity from a callee name or rendered expression.
     """
     node: object
-    allowed = (c.CConstant, c.CVariable, c.CBinaryOp, c.CUnaryOp, c.CTypeCast, c.CIndexedVariable)
+    allowed = (c.CConstant, c.CVariable, c.CVariableField, c.CStructField, c.CBinaryOp, c.CUnaryOp, c.CTypeCast, c.CIndexedVariable)
     for node in _iter_c_nodes_deep_8616(expression):
         if not isinstance(node, allowed):
             return False
@@ -307,9 +308,11 @@ def call_stack_context_layout_8616(
     marker = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616)
     if not isinstance(marker, CallStackInputBinding8616) or not isinstance(wrapper.stmts, c.CStatements):
         return None
-    identities = (marker.entry_tmp_id, *marker.argument_tmp_ids)
+    # A list, not a tuple rebuilt from its own inferred type: Cython 3.3.1
+    # never finishes the module when ``identities`` is unpacked into itself.
+    identities: list = [marker.entry_tmp_id, *marker.argument_tmp_ids]
     if marker.result_tmp_id is not None:
-        identities = (*identities, marker.result_tmp_id)
+        identities.append(marker.result_tmp_id)
     count = len(marker.argument_tmp_ids)
     statements = list(wrapper.stmts.statements)
     if operator.ne(len(set(identities)), len(identities)) or operator.ne(len(statements), count + 3):

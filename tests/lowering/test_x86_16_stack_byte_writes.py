@@ -5,8 +5,13 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
-from angr.analyses.decompiler.structured_codegen.c import CIndexedVariable, CVariable
-from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
+from angr.analyses.decompiler.structured_codegen.c import (
+    CIndexedVariable,
+    CUnaryOp,
+    CVariable,
+    CVariableField,
+)
+from angr.sim_type import SimStruct, SimTypeChar, SimTypePointer, SimTypeShort, TypeRef
 from angr.sim_variable import SimStackVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
@@ -14,6 +19,7 @@ from inertia.lowering.real_mode_linear import (
     RealModeLinearStackAccess8616,
     stack_cvar_for_stable_ss_linear_access_8616,
 )
+from inertia.lowering.semantic_cast import CSemanticCast8616
 from inertia.lowering.stack_value_projection import (
     StackValueProjectionStatus8616,
     project_stack_value_range_8616,
@@ -109,3 +115,83 @@ def test_stack_write_outside_owner_refuses_without_an_expression(offset, size):
     assert result.status is StackValueProjectionStatus8616.NO_OWNER
     assert not result.materialized
     assert result.expression is None
+
+
+def _object_owner(*, named_type=False):
+    """A four-byte BP object of two word fields, registered at machine BP-14."""
+    arch = Arch86_16()
+    codegen = SimpleNamespace(
+        cstyle_null_cmp=False, display_vvar_ids=False, const_formats={},
+        next_ident=lambda name: name, next_node_idx=lambda: 0, next_idx=lambda _kind: 0,
+        project=SimpleNamespace(arch=arch),
+    )
+    storage = SimStackVariable(-16, 4, base="bp", name="local_e")
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2", pack=True,
+    ).with_arch(arch)
+    declaration_type = TypeRef(struct_type.name, struct_type) if named_type else struct_type
+    value = CVariable(storage, variable_type=declaration_type, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=0x1000, arg_list=[], variables_in_use={storage: value}, unified_local_vars={},
+    )
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=storage, cvar=value, bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+    return codegen
+
+
+@pytest.mark.parametrize("named_type", [False, True], ids=["struct", "type_ref"])
+def test_aggregate_word_view_is_the_field_that_holds_it(named_type):
+    result = project_stack_value_range_8616(_object_owner(named_type=named_type), bp_offset=-12, size=2)
+    result = project_stack_value_range_8616(_object_owner(), bp_offset=-12, size=2)
+
+    assert result.materialized
+    assert result.status is StackValueProjectionStatus8616.EXACT_VALUE
+    view = result.expression
+    assert isinstance(view, CSemanticCast8616)
+    assert view.src_type.size == view.dst_type.size == 16
+    assert isinstance(view.expr, CVariableField)
+    assert view.expr.field.offset == 2
+    assert view.expr.var_is_ptr is False
+
+
+def test_aggregate_byte_view_narrows_the_field_not_the_object():
+    result = project_stack_value_range_8616(_object_owner(), bp_offset=-14, size=1)
+
+    assert result.materialized
+    assert result.status is StackValueProjectionStatus8616.CONTAINED_VALUE
+    operand = getattr(result.expression, "expr", None)
+    assert isinstance(operand, CVariableField)
+    assert operand.field.offset == 0
+    assert result.expression.src_type.size == 16
+    assert result.expression.dst_type.size == 8
+
+
+def test_aggregate_byte_write_targets_the_field_bytes():
+    result = project_stack_value_range_8616(
+        _object_owner(), bp_offset=-13, size=1, require_lvalue=True,
+    )
+
+    assert result.materialized
+    assert result.status is StackValueProjectionStatus8616.CONTAINED_VALUE
+    target = result.expression
+    assert isinstance(target, CIndexedVariable)
+    assert target.index.value == 1
+    base = target.variable
+    assert isinstance(base, CSemanticCast8616)
+    reference = base.expr
+    assert isinstance(reference, CUnaryOp) and reference.op == "Reference"
+    assert isinstance(reference.operand, CVariableField)
+    assert reference.operand.field.offset == 0
+    rendered = "".join(text for text, _node in target.c_repr_chunks())
+    assert rendered == "((unsigned char *)&local_e.field_0)[1]"
+
+
+def test_aggregate_view_across_two_fields_refuses():
+    result = project_stack_value_range_8616(_object_owner(), bp_offset=-13, size=2)
+
+    assert not result.materialized
+    assert result.status is StackValueProjectionStatus8616.NO_MEMBER_FIELD
+    assert result.expression is None
+    assert result.owner is not None

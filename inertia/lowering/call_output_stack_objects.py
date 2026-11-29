@@ -1310,14 +1310,21 @@ def lower_call_output_stack_fields_in_condition_8616(
 
 @cython.ccall
 def prune_materialized_call_output_stack_carriers_8616(codegen: object) -> cython.longlong:
-    """Remove declarations for field slices no longer referenced as scalars."""
-    variable: object
+    """Remove declarations for field slices of the call-output objects no longer referenced as scalars."""
     boundary = cast(_CallOutputCodegen8616, codegen)
     try:
         facts = boundary._inertia_call_output_stack_object_facts_8616
-        cfunc = boundary.cfunc
     except AttributeError:
         return 0
+    return prune_stack_object_carriers_8616(codegen, facts)
+
+
+@cython.ccall
+def prune_stack_object_carriers_8616(codegen: object, facts: object) -> cython.longlong:
+    """Remove declarations for field slices of the given stack objects no longer referenced as scalars."""
+    variable: object
+    boundary = cast(_CallOutputCodegen8616, codegen)
+    cfunc = boundary.cfunc
     if not facts:
         return 0
     remaining_offsets = {
@@ -1353,6 +1360,7 @@ __all__ = [
     "lower_wide_call_return_condition_chain_8616",
     "prune_materialized_call_output_stack_carriers_8616",
     "prune_materialized_wide_condition_call_carrier_8616",
+    "prune_stack_object_carriers_8616",
     "recover_call_output_stack_object_facts_8616",
     "select_wide_call_return_condition_chain_8616",
 ]

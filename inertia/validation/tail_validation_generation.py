@@ -40,6 +40,7 @@ import dataclasses
 import builtins
 
 _CODEGEN_EVIDENCE_FIELDS_8616 = (
+    "_inertia_call_addressed_frame_object_facts_8616",
     "_inertia_call_output_stack_object_facts_8616",
     "_inertia_callsite_summaries",
     "_inertia_callsite_summary_inventory_8616",

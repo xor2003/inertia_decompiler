@@ -177,7 +177,12 @@ class StackVariableCoordinateRegistry8616:
         self,
         variable: SimStackVariable,
     ) -> StackVariableCoordinateProjection8616 | None:
-        """Return the unique durable-name projection for an AST snapshot clone."""
+        """Return the unique durable-name projection for an AST snapshot clone.
+
+        A clone captured before its storage grew keeps the narrower width: the
+        same durable name at the same entry-SP base is still that storage, so
+        the projection may only be wider. A wider clone is not the projection's.
+        """
         if (
             not isinstance(variable.offset, int)
             or not isinstance(variable.size, int)
@@ -189,7 +194,7 @@ class StackVariableCoordinateRegistry8616:
             projection
             for projection in iter(self.projections)
             if operator.eq(projection.entry_sp_offset, variable.offset)
-            and operator.eq(projection.size, variable.size)
+            and operator.ge(projection.size, variable.size)
             and operator.eq(projection.display_name, variable.name)
         )
         return matches[0] if len(matches) == 1 else None
@@ -270,6 +275,29 @@ def reset_stack_variable_coordinate_registry_8616(codegen: object) -> None:
     boundary._inertia_stack_variable_coordinate_registry_8616 = (
         StackVariableCoordinateRegistry8616()
     )
+
+
+def drop_stack_coordinate_projections_8616(
+    codegen: object,
+    *,
+    bp_offset: cython.longlong,
+    size: cython.longlong,
+) -> cython.longlong:
+    """Drop the projections of one exact machine-BP byte range; return how many were removed.
+
+    Every other projection keeps its object identity: consumers may hold it.
+    """
+    boundary = cast(_CodegenBoundary8616, codegen)
+    registry = stack_variable_coordinate_registry_8616(codegen)
+    retained = tuple(
+        projection
+        for projection in iter(registry.projections)
+        if not (operator.eq(projection.bp_offset, bp_offset) and operator.eq(projection.size, size))
+    )
+    removed = len(registry.projections) - len(retained)
+    if removed:
+        boundary._inertia_stack_variable_coordinate_registry_8616 = StackVariableCoordinateRegistry8616(retained)
+    return removed
 
 
 def record_stack_variable_coordinate_projection_8616(
@@ -623,6 +651,7 @@ __all__ = [
     "StackVariableCoordinateProjection8616",
     "StackVariableCoordinateRegistry8616",
     "bind_stack_variable_coordinate_cvar_8616",
+    "drop_stack_coordinate_projections_8616",
     "machine_bp_offset_for_stack_variable_8616",
     "publish_selected_stack_cvar_projection_8616",
     "record_stack_variable_coordinate_alias_8616",

@@ -5,14 +5,17 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CIfElse,
     CStatements,
+    CStructField,
     CVariable,
+    CVariableField,
 )
-from angr.sim_type import SimTypeShort
+from angr.sim_type import SimStruct, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
 from archinfo import ArchX86
 
 from inertia.lowering.stack_lowering_impl import _canonicalize_stack_cvar_expr
 from inertia.validation.validation_materialized_condition_storage import (
+    ConditionStackStorageView8616,
     MaterializedConditionStorageIntegrityStatus8616,
     MaterializedConditionStorageSurface8616,
     capture_materialized_condition_storage_surface_8616,
@@ -100,6 +103,82 @@ def test_materialized_condition_storage_ignores_names_but_detects_argument_redir
     assert codegen._inertia_postprocess_validation_failure_pass == "materialized_condition_storage_integrity"
     assert "offset=2" in codegen._inertia_postprocess_validation_failure_error
     assert "offset=4" in codegen._inertia_postprocess_validation_failure_error
+
+
+def _field_condition_codegen(*, base_offset: int, field_offset: int, var_is_ptr: bool = False) -> _Codegen:
+    """A CFG-materialized condition on one word field of a four-byte BP-local struct."""
+    codegen = _Codegen()
+    word_type = SimTypeShort(False)
+    struct_type = SimStruct({"field_0": word_type, "field_2": word_type})
+    base = CVariable(
+        SimStackVariable(base_offset, 4, base="bp", name="local_e"),
+        variable_type=SimTypePointer(struct_type) if var_is_ptr else struct_type,
+        codegen=codegen,
+    )
+    field = CVariableField(
+        base,
+        CStructField(struct_type, field_offset, f"field_{field_offset}", codegen=codegen),
+        var_is_ptr=var_is_ptr,
+        codegen=codegen,
+    )
+    condition = CBinaryOp(
+        "CmpEQ",
+        field,
+        CConstant(564, word_type, codegen=codegen),
+        codegen=codegen,
+        tags={
+            "ins_addr": 0x1234,
+            "vex_block_addr": 0x1230,
+            "inertia_structuring_condition_cfg_materialized_8616": True,
+        },
+    )
+    root = CStatements(
+        [CIfElse([(condition, CStatements([], codegen=codegen))], else_node=None, cstyle_ifs=True, codegen=codegen)],
+        codegen=codegen,
+    )
+    codegen.cfunc = SimpleNamespace(statements=root)
+    return codegen
+
+
+def test_a_field_of_a_frame_object_is_the_byte_range_it_occupies() -> None:
+    """The tag slot a scalar compared and the same slot as ``field_2`` of its object are one storage."""
+    tag_scalar = capture_materialized_condition_storage_surface_8616(
+        _condition_codegen(offset=-14, name="local_c")
+    )
+    tag_field = capture_materialized_condition_storage_surface_8616(
+        _field_condition_codegen(base_offset=-16, field_offset=2)
+    )
+
+    assert tag_field.entries[0].stack_views == (
+        ConditionStackStorageView8616(base="bp", offset=-14, size=2),
+    )
+    assert tag_field == tag_scalar
+    assert compare_materialized_condition_storage_surfaces_8616(tag_scalar, tag_field).drifted is False
+
+
+def test_a_condition_moved_to_another_field_of_the_object_still_drifts() -> None:
+    word_field = capture_materialized_condition_storage_surface_8616(
+        _field_condition_codegen(base_offset=-16, field_offset=0)
+    )
+
+    assert word_field.entries[0].stack_views == (
+        ConditionStackStorageView8616(base="bp", offset=-16, size=2),
+    )
+    tag_scalar = capture_materialized_condition_storage_surface_8616(
+        _condition_codegen(offset=-14, name="local_c")
+    )
+    assert compare_materialized_condition_storage_surfaces_8616(tag_scalar, word_field).drifted is True
+
+
+def test_a_field_reached_through_a_pointer_variable_keeps_the_pointer_slot() -> None:
+    """``arg->field`` reads the pointer's target, so only the pointer's own slot is stack storage here."""
+    through_pointer = capture_materialized_condition_storage_surface_8616(
+        _field_condition_codegen(base_offset=4, field_offset=2, var_is_ptr=True)
+    )
+
+    assert through_pointer.entries[0].stack_views == (
+        ConditionStackStorageView8616(base="bp", offset=4, size=4),
+    )
 
 
 def test_materialized_condition_storage_reports_unobserved_without_structuring_marker() -> None:

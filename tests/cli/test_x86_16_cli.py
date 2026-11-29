@@ -504,6 +504,23 @@ def test_regenerate_text_skips_callsite_replay_after_selector_return_materializa
     assert replay_calls == 0
 
 
+def test_legacy_rewrite_loop_is_refused_over_a_call_addressed_frame_object():
+    """The loop's scalar-only stack-slot bookkeeping would split the object again."""
+    from inertia.lowering.call_addressed_frame_objects import CallAddressedFrameObjectStats8616
+
+    plain = SimpleNamespace()
+    materialized = SimpleNamespace(
+        _inertia_call_addressed_frame_object_stats_8616=CallAddressedFrameObjectStats8616(materialized_count=1),
+    )
+    refused_only = SimpleNamespace(
+        _inertia_call_addressed_frame_object_stats_8616=CallAddressedFrameObjectStats8616(failure_count=1),
+    )
+
+    assert cli_decompilation._legacy_rewrite_refused_for_frame_object_8616(plain) is False
+    assert cli_decompilation._legacy_rewrite_refused_for_frame_object_8616(materialized) is True
+    assert cli_decompilation._legacy_rewrite_refused_for_frame_object_8616(refused_only) is False
+
+
 def test_evidence_recovered_c_does_not_override_valid_ast_text():
     formatted = "int f(void)\n{\n    return 1;\n}\n"
     evidence = "int f(void)\n{\n    return 2;\n}\n"

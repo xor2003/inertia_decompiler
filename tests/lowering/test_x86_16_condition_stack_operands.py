@@ -5,8 +5,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import archinfo
+import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeLong, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeChar, SimTypeFixedSizeArray, SimTypeLong, SimTypeShort, TypeRef
 from angr.sim_variable import SimStackVariable
 from inertia.lowering.condition_stack_operands import (
     materialize_typed_condition_stack_operand_8616,
@@ -278,3 +279,119 @@ def test_wide_word_projection_uses_machine_bp_owner_coordinate() -> None:
             view_size=2,
         )
     )
+
+
+def _declare_frame_object(codegen: _FakeCodegen, *, named_type: bool = False) -> tuple[SimStackVariable, structured_c.CVariable]:
+    """Return a four-byte BP object of two word fields, registered at machine BP-14."""
+    variable = SimStackVariable(-16, 4, base="bp", name="local_e", region=0x108D0)
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2", pack=True,
+    ).with_arch(codegen.project.arch)
+    declaration_type = TypeRef(struct_type.name, struct_type) if named_type else struct_type
+    declaration = structured_c.CVariable(variable, variable_type=declaration_type, codegen=codegen)
+    codegen.cfunc.variables_in_use[variable] = declaration
+    codegen.cfunc.unified_local_vars[variable] = {(declaration, declaration.variable_type)}
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=declaration, bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+    return variable, declaration
+
+
+@pytest.mark.parametrize("named_type", [False, True], ids=["struct", "type_ref"])
+def test_byte_view_of_a_struct_owner_goes_through_its_field(named_type) -> None:
+    """The bytes of an aggregate are reached through the field that holds them."""
+    codegen = _FakeCodegen()
+    _variable, declaration = _declare_frame_object(codegen, named_type=named_type)
+
+    expression = materialize_typed_condition_stack_operand_8616(
+        codegen, base="bp", offset=-14, size=1, name="local_e", signed=False,
+    )
+
+    assert isinstance(expression, structured_c.CBinaryOp)
+    assert expression.op == "And"
+    assert isinstance(expression.lhs, structured_c.CVariableField)
+    assert expression.lhs.variable.variable is declaration.variable
+    assert expression.lhs.field.offset == 0
+    assert expression.rhs.value == 0xFF
+    assert condition_stack_projection_fact_8616(expression) == ConditionStackProjectionFact8616(
+        base="bp", owner_offset=-14, owner_size=4, view_offset=-14, view_size=1,
+    )
+
+
+def test_word_view_equal_to_a_struct_field_is_that_field() -> None:
+    codegen = _FakeCodegen()
+    _variable, declaration = _declare_frame_object(codegen)
+
+    expression = materialize_typed_condition_stack_operand_8616(
+        codegen, base="bp", offset=-12, size=2, name="local_c", signed=False,
+    )
+
+    assert isinstance(expression, structured_c.CVariableField)
+    assert expression.variable.variable is declaration.variable
+    assert expression.field.offset == 2
+
+
+def _declare_wide_field_object(codegen: _FakeCodegen) -> None:
+    """Register a four-byte BP object with one four-byte field at machine BP-14."""
+    variable = SimStackVariable(-16, 4, base="bp", name="wide", region=0x108D0)
+    struct_type = SimStruct({"word": SimTypeLong(False)}, name="inertia_stack_object_4_0w4", pack=True).with_arch(
+        codegen.project.arch
+    )
+    declaration = structured_c.CVariable(variable, variable_type=struct_type, codegen=codegen)
+    codegen.cfunc.variables_in_use[variable] = declaration
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=declaration, bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+
+
+def test_a_struct_view_inside_one_field_keeps_the_field_shift_and_mask() -> None:
+    codegen = _FakeCodegen()
+    _declare_wide_field_object(codegen)
+
+    expression = materialize_typed_condition_stack_operand_8616(
+        codegen, base="bp", offset=-12, size=2, name="wide", signed=False,
+    )
+
+    assert isinstance(expression, structured_c.CBinaryOp)
+    assert expression.op == "And"
+    assert isinstance(expression.lhs, structured_c.CBinaryOp)
+    assert expression.lhs.op == "Shr"
+    assert isinstance(expression.lhs.lhs, structured_c.CVariableField)
+    assert expression.lhs.lhs.field.offset == 0
+    assert expression.rhs.value == 0xFFFF
+
+
+def test_a_struct_view_across_two_fields_is_not_a_shift_of_the_object() -> None:
+    """No field holds the whole range, so the view falls back to its own declaration."""
+    codegen = _FakeCodegen()
+    _variable, _declaration = _declare_frame_object(codegen)
+
+    expression = materialize_typed_condition_stack_operand_8616(
+        codegen, base="bp", offset=-13, size=2, name="local_d", signed=False,
+    )
+
+    assert isinstance(expression, structured_c.CVariable)
+    assert expression.variable.offset == -13
+
+
+def test_an_aggregate_is_never_a_wide_integer_owner() -> None:
+    """A word view inside a non-integer member is not the object shifted and masked."""
+    codegen = _FakeCodegen()
+    variable = SimStackVariable(-16, 4, base="bp", name="padded", region=0x108D0)
+    struct_type = SimStruct(
+        {"byte_0": SimTypeChar(False), "padding_1": SimTypeFixedSizeArray(SimTypeChar(False), 3)},
+        name="inertia_stack_object_4_0b1_1b3", pack=True,
+    ).with_arch(codegen.project.arch)
+    declaration = structured_c.CVariable(variable, variable_type=struct_type, codegen=codegen)
+    codegen.cfunc.variables_in_use[variable] = declaration
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=declaration, bp_offset=-14, entry_sp_offset=-16, size=4,
+    )
+
+    expression = materialize_typed_condition_stack_operand_8616(
+        codegen, base="bp", offset=-12, size=2, name="local_c", signed=False,
+    )
+
+    assert isinstance(expression, structured_c.CVariable)
+    assert expression.variable is not variable

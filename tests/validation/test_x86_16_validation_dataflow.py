@@ -11,12 +11,15 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CIndexedVariable,
     CReturn,
     CStatements,
+    CStructField,
     CSwitchCase,
+    CTypeCast,
     CUnaryOp,
     CVariable,
+    CVariableField,
     CWhileLoop,
 )
-from angr.sim_type import SimTypeChar, SimTypeFixedSizeArray, SimTypePointer, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeChar, SimTypeFixedSizeArray, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from archinfo import ArchX86
 
@@ -1602,3 +1605,91 @@ def test_def_use_machine_read_comes_from_the_nearest_tagged_ancestor() -> None:
     assert report.machine_read_tokens() == (
         "machine-uninitialized-read:stack-local:SS:BP-0xe:size2:root.stmt0.rhs@0x2016",
     )
+
+
+def _frame_object(codegen: _Codegen, offset: int = -4) -> tuple[CVariable, tuple[CVariableField, ...]]:
+    """Return a four-byte BP object and its two word fields."""
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)},
+        name="inertia_stack_object_4_0w2_2w2",
+        pack=True,
+    )
+    obj = CVariable(
+        SimStackVariable(offset, 4, base="bp", name="flags"),
+        variable_type=struct_type,
+        codegen=codegen,
+    )
+    return obj, tuple(
+        CVariableField(
+            obj, CStructField(struct_type, field_offset, name, codegen=codegen),
+            var_is_ptr=False, codegen=codegen,
+        )
+        for field_offset, name in ((0, "field_0"), (2, "field_2"))
+    )
+
+
+def _byte_store(codegen: _Codegen, field: CVariableField, index: int) -> CAssignment:
+    """Return ``((unsigned char *)&field)[index] = 0x85``."""
+    pointer = SimTypePointer(SimTypeChar(False)).with_arch(codegen.project.arch)
+    return CAssignment(
+        CIndexedVariable(
+            CTypeCast(None, pointer, CUnaryOp("Reference", field, codegen=codegen), codegen=codegen),
+            CConstant(index, SimTypeChar(False), codegen=codegen),
+            codegen=codegen,
+        ),
+        CConstant(0x85, SimTypeChar(False), codegen=codegen),
+        codegen=codegen,
+    )
+
+
+def test_def_use_keys_each_stack_field_as_its_own_byte_range() -> None:
+    codegen = _codegen()
+    _obj, (word, tag) = _frame_object(codegen)
+
+    tag_only = validate_structured_def_use_8616(
+        CStatements([CAssignment(tag, _const(564, codegen), codegen=codegen), word], codegen=codegen)
+    )
+    both = validate_structured_def_use_8616(
+        CStatements(
+            [
+                CAssignment(word, _const(0x14D, codegen), codegen=codegen),
+                CAssignment(tag, _const(564, codegen), codegen=codegen),
+                word,
+                tag,
+            ],
+            codegen=codegen,
+        )
+    )
+
+    assert tag_only.issue_tokens() == ("uninitialized-read:stack-local:SS:BP-0x4:size2:root.stmt1",)
+    assert both.passed
+    assert both.materialized_count == 2
+
+
+def test_def_use_does_not_read_the_whole_object_through_a_field() -> None:
+    """Writing one field defines that field; reading it back is not a read of the other field."""
+    codegen = _codegen()
+    _obj, (word, tag) = _frame_object(codegen)
+
+    report = validate_structured_def_use_8616(
+        CStatements([CAssignment(word, _const(5, codegen), codegen=codegen), word], codegen=codegen)
+    )
+
+    assert report.passed
+    del tag
+
+
+def test_def_use_follows_byte_stores_into_a_field() -> None:
+    codegen = _codegen()
+    _obj, (word, _tag) = _frame_object(codegen)
+    high_byte_only = validate_structured_def_use_8616(
+        CStatements([_byte_store(codegen, word, 1), word], codegen=codegen)
+    )
+    both_bytes = validate_structured_def_use_8616(
+        CStatements([_byte_store(codegen, word, 1), _byte_store(codegen, word, 0), word], codegen=codegen)
+    )
+
+    assert high_byte_only.issue_tokens() == (
+        "uninitialized-read:stack-local:SS:BP-0x4:size2:root.stmt1",
+    )
+    assert both_bytes.passed

@@ -8,8 +8,8 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
     CVariable,
 )
-from angr.sim_type import SimTypeChar, SimTypeShort
-from angr.sim_variable import SimStackVariable
+from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
+from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
 import inertia.postprocess.decompiler_postprocess as postprocess
 from inertia.cli import cli_decompilation
@@ -1313,3 +1313,77 @@ def test_render_binding_declares_unsigned_bytes_explicitly() -> None:
     assert byte.variable_type.c_repr(name="value") == "unsigned char value"
     assert next(iter(cfunc.unified_local_vars[byte.variable]))[1].c_repr(name="value") == "unsigned char value"
     assert word.variable_type.c_repr(name="value") == "unsigned short value"
+
+
+def test_render_binding_runs_after_the_final_projection_replay(monkeypatch) -> None:
+    """A restored projection may rebuild local declarations from unlabelled variable-manager types.
+
+    angr's ``CFunction.refresh()`` refills ``unified_local_vars`` from the variable manager, so a byte
+    local that was already labelled ``unsigned char`` would be declared ``char`` again.
+    """
+    node_codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=Arch86_16()), next_idx=lambda _name: 1, next_node_idx=lambda: 1,
+        next_ident=lambda name: name,
+    )
+    byte = CVariable(
+        SimStackVariable(-2, 1, base="bp", name="byte_value"),
+        variable_type=SimTypeChar(False),
+        codegen=node_codegen,
+    )
+    cfunc = SimpleNamespace(
+        variables_in_use={byte.variable: byte},
+        unified_local_vars={byte.variable: {(byte, SimTypeChar(False, label="unsigned char"))}},
+    )
+
+    def replay(_active: object) -> bool:
+        cfunc.unified_local_vars = {byte.variable: {(byte, SimTypeChar(False))}}
+        return True
+
+    codegen = SimpleNamespace(
+        project=node_codegen.project, cfunc=cfunc, _inertia_final_codegen_projection_replayer_8616=replay,
+    )
+    monkeypatch.setattr(
+        cli_decompilation, "_finalize_typed_call_interfaces_before_render_8616", lambda _codegen: False,
+    )
+
+    assert cli_decompilation._finalize_typed_interfaces_and_projections_before_render_8616(codegen) is True
+    declared = next(iter(cfunc.unified_local_vars[byte.variable]))[1]
+    assert declared.c_repr(name="value") == "unsigned char value"
+
+
+def test_relabel_render_bytes_leaves_every_other_declared_type_alone() -> None:
+    """A refreshed unified map carries the variable manager's type objects; the declared ones must not be swapped.
+
+    Validation compares a wrapper temporary's node type with its declared type by identity.
+    """
+    node_codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=Arch86_16()), next_idx=lambda _name: 1, next_node_idx=lambda: 1,
+        next_ident=lambda name: name,
+    )
+    pointer = CVariable(
+        SimTemporaryVariable(22, 2),
+        variable_type=SimTypePointer(SimTypeShort(False)),
+        codegen=node_codegen,
+    )
+    declared_type = pointer.variable_type
+    manager_type = SimTypePointer(SimTypeShort(False))
+    assert manager_type == declared_type and manager_type is not declared_type
+    byte = CVariable(
+        SimStackVariable(-2, 1, base="bp", name="byte_value"),
+        variable_type=SimTypeChar(False),
+        codegen=node_codegen,
+    )
+    cfunc = SimpleNamespace(
+        variables_in_use={pointer.variable: pointer, byte.variable: byte},
+        unified_local_vars={
+            pointer.variable: {(pointer, manager_type)},
+            byte.variable: {(byte, SimTypeChar(False))},
+        },
+    )
+
+    cli_decompilation._relabel_render_byte_types_8616(SimpleNamespace(cfunc=cfunc))
+
+    assert pointer.variable_type is declared_type
+    assert byte.variable_type.c_repr(name="value") == "unsigned char value"
+    assert next(iter(cfunc.unified_local_vars[pointer.variable]))[1] is manager_type
+    assert next(iter(cfunc.unified_local_vars[byte.variable]))[1].c_repr(name="value") == "unsigned char value"

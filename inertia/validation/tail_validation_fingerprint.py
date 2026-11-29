@@ -2860,6 +2860,80 @@ def _fingerprint_call_arm_8616(
 
 
 @cython.ccall
+def _stack_field_location_fingerprint_8616(node: object) -> object:
+    """Return the storage identity of one non-pointer field of a BP-relative local.
+
+    A field evaluates exactly the byte range that starts ``field_offset``
+    bytes above its variable, so its identity is its object's coordinate
+    narrowed to that range: the machine-BP slot when the object has one,
+    shifted by the field offset and sized by the field, otherwise the
+    unresolved carrier of the shifted entry-SP offset. The object's own wider
+    coordinate is not the field's. Fields of arguments keep their existing
+    fingerprints.
+    """
+    base: object
+    variable: object
+    field_offset: object
+    base_offset: object
+    machine_offset: object
+    width: object
+    if not isinstance(node, CVariableField) or node.var_is_ptr:
+        return None
+    base = _dynamic_tail_validation_getattr_8616(node, "variable", None)
+    if not isinstance(base, CVariable):
+        return None
+    variable = _dynamic_tail_validation_getattr_8616(base, "variable", None)
+    field_offset = _dynamic_tail_validation_getattr_8616(node.field, "offset", None)
+    base_offset = _dynamic_tail_validation_getattr_8616(variable, "offset", None)
+    if not isinstance(variable, SimStackVariable) or variable.base != "bp":
+        return None
+    if not _exact_local_field_offsets_8616(base_offset, field_offset):
+        return None
+    codegen = _dynamic_tail_validation_getattr_8616(base, "codegen", None)
+    width = _stack_field_width_bytes_8616(node.field, codegen)
+    machine_offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+    if isinstance(machine_offset, int) and width is not None:
+        return _stack_slot_fingerprint_from_slot_8616(machine_offset + field_offset, width)
+    return _unresolved_stack_fingerprint_8616(
+        codegen, base_offset + field_offset, "stack_var", base,
+        _materialized_local_map_8616(codegen) if codegen is not None else {},
+    )
+
+
+@cython.ccall
+def _stack_field_width_bytes_8616(field: Any, codegen: object) -> object:
+    """Return a field type's byte width on the target, binding an unbound type to the target."""
+    type_: object
+    bits: object
+    type_ = _dynamic_tail_validation_getattr_8616(field, "type", None)
+    if not isinstance(type_, SimType):
+        return None
+    try:
+        bits = type_.size
+    except ValueError:
+        try:
+            bits = type_.with_arch(codegen.project.arch).size
+        except (AttributeError, TypeError, ValueError):
+            return None
+    if not isinstance(bits, int) or bits <= 0 or bits % 8 != 0:
+        return None
+    return bits // 8
+
+
+@cython.ccall
+def _exact_local_field_offsets_8616(base_offset: object, field_offset: object) -> cython.bint:
+    """Return whether a local's entry-SP offset and a field's byte offset are exact."""
+    return (
+        isinstance(base_offset, int)
+        and not isinstance(base_offset, bool)
+        and base_offset < 0
+        and isinstance(field_offset, int)
+        and not isinstance(field_offset, bool)
+        and field_offset >= 0
+    )
+
+
+@cython.ccall
 def _typed_fingerprint_arm_8616(
     node: object, project: object, seen: object
 ) -> object:
@@ -2877,6 +2951,9 @@ def _typed_fingerprint_arm_8616(
     aggregate_storage = aggregate_field_storage_8616(node)
     if aggregate_storage is not None:
         return f"global:{aggregate_storage.offset:#x}"
+    stack_field = _stack_field_location_fingerprint_8616(node)
+    if isinstance(stack_field, str):
+        return stack_field
     indexed = _indexed_fingerprint_probes_8616(node, project, seen)
     if indexed is not None:
         return indexed

@@ -1290,7 +1290,7 @@ through a segment register, so it never showed. Both wrappers now declare and ca
 entry; `EntryBinding.segment_state_initialized` is recorded in the profile (a source that already defines `main` stays
 byte-for-byte and reports `false`). The fallback source builder already called it.
 
-### OPEN: an address-taken frame object is split into scalars, so the rebuilt frame is not the machine frame (2026-11-28)
+### An address-taken frame object was split into scalars, so the rebuilt frame was not the machine frame (2026-11-28; fixed 2026-11-29, see the last section)
 
 `bitfield_neighbors@msc51-small` now links and runs, and fails behavior: exit 1 instead of 255. Measured with
 `.cache/bl-entry-repro/seginit_experiment.py` (the suite's generated C recompiled with and without the initializer, then
@@ -1376,3 +1376,90 @@ block; every new import in that file adds one more); the focused set of `cli_dec
 `tests/cli/test_cli_semantic_rollback.py::test_x86_retry_falls_back_to_pure_binary_clean_worker[True]`, which fails
 on the compiled tree too); three harness mocks (`_DecompileValidateOptions` lacks `decompile_declared_input`, a
 `rebuild()` stub lacks `entry_premise`, a `SimpleNamespace` lacks `codegen`).
+
+### The msc51 bitfield main: the frame object closes, and every scalar-only consumer had to learn it (2026-11-29)
+
+`bitfield_neighbors@msc51-small` main `0x1ff2` is accepted (`conditional`, exit 5) on the direct lane under both the
+pure-binary flags and the suite flags. The pass itself was small (50bac6fb2: Semantics
+`pointer_parameter_access_spans` reads the callee and proves the byte extent it reaches through each pointer argument;
+Lowering `call_addressed_frame_objects` turns the maximal frame slots inside that extent into one packed struct and every
+member use into a field). The emitted caller now declares `inertia_stack_object_4_0w2_2w2 local_e;` with `field_0`
+(the bitfield word) and `field_2` (the tag), stores `local_e.field_2 = local_a;` and passes `&local_e`.
+
+Nearly all of the time went into other owners that model a stack slot as a scalar and silently broke on the new shape.
+Each is a contract that must stay true for any future aggregate-like storage:
+
+* **Validation fingerprints** (`_stack_field_location_fingerprint_8616`): a field is its object's machine-BP coordinate
+  narrowed to the field's range. A first version required an exact projection for the field's range; the object's
+  projection is four bytes wide, so the word field became `unresolved_stack_carrier` and three byte conditions failed.
+* **Validation def-use keys, indexed byte views, the call-stack-input "stable argument" tuple**: a field is the byte
+  range it occupies and is as transparent as the variable it selects from.
+* **Materialized condition storage surface** (`_stack_views_8616`): reported the whole four-byte object for a field
+  read, so Rewrite looked like it had redirected a condition (`destructive rejected postprocess delta`).
+* **Registry clone lookup** (`for_named_entry_sp_variable`): IR-side register projections hold pre-pass two-byte
+  clones of the base variable. Equal storage size was required; the clone then fell to a numeric domain collision
+  (`local_10` at machine BP-0x10 against the clone's entry-SP -0x10) and every byte condition became
+  `unresolved_stack_carrier`. A narrower clone with the same durable name still names the storage.
+* **`stack_value_projection` / `condition_stack_operands`**: a view of a range inside an aggregate owner is the integer
+  field holding it (`StackAggregateMember8616`), never the struct shifted and masked, and an aggregate is never a
+  wide integer owner. A declared type may be a named `TypeRef`; both are unwrapped. One condition fingerprint kept
+  changing (`SimStruct:bits=32->SimTypeChar:8` over the whole object) until this was fixed.
+* **The legacy CLI rewrite loop is refused over a frame object** (`_legacy_rewrite_refused_for_frame_object_8616`).
+  The suite passes `--signature-catalog`, which makes `sidecar_free` false and enables the loop (about fifty passes).
+  `INERTIA_DEBUG_REWRITE_PASS_FILTER` showed its scalar-only stack-slot bookkeeping re-declaring member scalars,
+  renaming `local_8` to `local_a` (two `local_a` declarations) and leaving `dx_2` uninitialized. The pure-binary
+  direct lane never ran it. This loses the loop's cleanup for such functions (recorded debt).
+* **Frame-object facts are the callee's input, not a call-output definition.** Recorded in
+  `_inertia_call_output_stack_object_facts_8616`, `_def_use_call_output_definitions_8616` made every addressed call
+  define the whole object. Validation and gcc then passed while the tag store before the call had been deleted: the
+  direct lane's first `exit 5` was false, and the rebuilt program exited 1. The facts live in
+  `_inertia_call_addressed_frame_object_facts_8616` (also a validation generation field).
+* **The direct stack move materializer resurrected a scalar.** `_resolve_direct_stack_update_cvar_8616` found no exact
+  projection for the member slot and created `SimStackVariable(-0xc, 2, name="local_c")`; the tagged
+  `_TaggedAssignmentReplacer8616` then replaced `local_e.field_2 = local_a` by `local_c = local_a`, the CLI
+  dead-local prune dropped it (its readers are field nodes) and `local_a = 564` after it. A first refusal (returning
+  `None`) tripped the lane's own contract (`direct_stack_update: 3 evidence failures`). The resolver now answers a
+  member range with the object, and the destination is the member's writable field view
+  (`aggregate_member_lvalue_8616`); a store already in field form is the materialized form of its fact.
+
+* **The unsigned-byte label was lost again.** The rebuilt program then exited 6: the final `flags.mode++` stored
+  `0xff` into the word's high byte because `v69 = (unsigned char)local_e.field_0` was declared `char` again.
+  `_bind_codegen_render_variable_types_8616` ran once, in the CLI prelim lane; the render-time projection replay
+  ends with the pass's `cfunc.refresh()`, and angr's `refresh()` refills `unified_local_vars` from the variable
+  manager's types, which carry no label. `_finalize_typed_interfaces_and_projections_before_render_8616` now
+  relabels unsigned bytes after the replay. The relabel must touch byte types only: reusing the general binding
+  there (or re-syncing declared types from the refreshed unified entries) swapped the wrapper temporaries' declared
+  pointer types for the manager's type objects, and `_declared_temporaries_8616` compares node and declared types
+  by identity, so every call context refused (`call_argument_classes=5`, `jcc=0x211b invalid-fingerprint`).
+
+**How the two statement losses were found.** Per-render probes (`.cache/bl-entry-repro/refresh_probe.py`: render texts and
+statement object ids; the same ids mean in-place mutation, a new root means a snapshot lineage) showed the stores
+present in the core lineage and gone in the final one. `sys.settrace` proximity tracing was useless against compiled
+callers. What worked was a temporary env-gated print inside the suspect owner (`_drop_or_keep_dead_assignment`),
+which named the exact statements it dropped; the file had no other session edits, so it was restored with
+`git checkout` and rebuilt.
+
+**Validation gap exposed:** whole-object call-output definitions hid a deleted store (def-use passed, the final guard
+passed). The absolute final guard reports it honestly once the facts are separated
+(`uninitialized-read:stack-local:SS:BP-0xc:size2`), which is how the regression was caught.
+
+**A/B against HEAD** (`.cache/bl-entry-repro/baseline/build_head_module.py` + `swap_run.sh`): the seventeen failures in
+the compiled focused set (`test_x86_16_stack_aggregate_objects.py` x12, typed conditions x2, jcc x2, branch
+conditions x1, fingerprint x1) are identical at HEAD — all monkeypatch compiled owners. A HEAD build of
+`call_stack_input_contracts.py` hangs in Cython (the tuple-unpacked-into-itself defect fixed in the working tree), so
+it is excluded from A/B lists. Loading several modules from source at once is not a valid A/B either: classes then
+differ between source and compiled modules (`isinstance` fails, registries read empty), and the dependency must be
+loaded before its importer.
+
+**A/B with swapped `.so` files is sensitive to the recovery disk cache.** With `PYTHONHASHSEED=0` the semantic
+cache is allowed and the CLI restores a cached function catalog (`_recover_cached_function_pairs`), which a
+`SimpleNamespace` fake project cannot serve (`'SimpleNamespace' object has no attribute 'factory'`). A swap changes
+the live `.so` mtimes and so the source digest, and the swapped run misses the cache while the plain run hits it:
+`test_main_reranks_merged_seeded_pairs_before_max_function_slice` and
+`test_main_reranks_nontruncated_seeded_body_before_runtime_shell` "pass at HEAD and fail on the tree" for that
+reason alone. Both pass on the same tree with the cache disabled (no `PYTHONHASHSEED`), which is the check to make
+before attributing a `factory`/`kb`/`capstone`/`project` `AttributeError` in these files.
+
+**State of the first batch after this work:** 2 of 16 round trips pass (`branches_loops` and `bitfield_neighbors`,
+both `msc51-small`, both `conditional` under the declared-entry premise; `full_program_accepted` stays False for
+both).

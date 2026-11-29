@@ -47,6 +47,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CSwitchCase,
     CUnaryOp,
     CVariable,
+    CVariableField,
     CWhileLoop,
 )
 from angr.sim_type import SimType, SimTypeArray, SimTypeFixedSizeArray
@@ -344,6 +345,12 @@ def _stack_storage_key_8616(
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> DefUseStorageKey8616 | None:
     """Return an exact BP-relative value view evaluated by one C variable."""
+    if isinstance(node, CVariableField):
+        return _field_stack_storage_key_8616(
+            node,
+            include_arguments=include_arguments,
+            stack_variable_offset_resolver=stack_variable_offset_resolver,
+        )
     if not isinstance(node, CVariable):
         return None
     if isinstance(node.type, (SimTypeArray, SimTypeFixedSizeArray)):
@@ -376,6 +383,68 @@ def _stack_storage_key_8616(
         offset=offset,
         width=width,
         display_name=name,
+    )
+
+
+@cython.ccall
+def _field_stack_storage_key_8616(
+    node: CVariableField,
+    *,
+    include_arguments: cython.bint,
+    stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None,
+) -> DefUseStorageKey8616 | None:
+    """Return the exact byte range one non-pointer field of a stack local evaluates.
+
+    The field is the sub-range that starts ``field_offset`` bytes above the
+    local's own slot and is as wide as the field type; it must lie inside
+    that slot, or the view is not exact and yields no key.
+    """
+    owner: DefUseStorageKey8616 | None
+    field_offset: object
+    width: int | None
+    if node.var_is_ptr or not isinstance(node.variable, CVariable):
+        return None
+    owner = _stack_storage_key_8616(
+        node.variable,
+        include_arguments=include_arguments,
+        stack_variable_offset_resolver=stack_variable_offset_resolver,
+    )
+    field_offset = node.field.offset
+    width = _field_width_bytes_8616(node)
+    if owner is None or width is None or not _exact_field_offset_8616(field_offset):
+        return None
+    if field_offset + width > owner.width:
+        return None
+    return replace(owner, offset=owner.offset + field_offset, width=width)
+
+
+@cython.ccall
+def _field_width_bytes_8616(node: CVariableField) -> int | None:
+    """Return a field type's byte width on the target, binding an unbound type to the node's architecture."""
+    type_: object
+    bits: object
+    type_ = node.type
+    if not isinstance(type_, SimType):
+        return None
+    try:
+        bits = type_.size
+    except ValueError:
+        try:
+            bits = type_.with_arch(node.codegen.project.arch).size
+        except (AttributeError, TypeError, ValueError):
+            return None
+    if not isinstance(bits, int) or bits <= 0:
+        return None
+    return max(1, (bits + 7) // 8)
+
+
+@cython.ccall
+def _exact_field_offset_8616(field_offset: object) -> cython.bint:
+    """Return whether a field offset is an exact non-negative byte constant."""
+    return (
+        isinstance(field_offset, int)
+        and not isinstance(field_offset, bool)
+        and field_offset >= 0
     )
 
 
@@ -822,6 +891,10 @@ def _visit_value_node_8616(
     if validated_stack_projection_fact_8616(node) is not None:
         return
     if isinstance(node, CUnaryOp) and node.op == "Reference" and isinstance(node.operand, CVariable):
+        return
+    if isinstance(node, CVariableField) and not node.var_is_ptr and isinstance(node.variable, CVariable):
+        # The field is the value read or written; its base names the object
+        # and is keyed as the field's own byte range, never as a whole read.
         return
     if isinstance(node, CFunctionCall) and node.callee_func is not None:
         # angr renders and evaluates the authoritative direct callee_func;

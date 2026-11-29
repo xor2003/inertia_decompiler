@@ -25,11 +25,14 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering import call_addressed_frame_objects as objects
 from inertia.lowering.call_addressed_frame_objects import (
     CallAddressedFrameObjectFailure8616,
+    call_addressed_frame_objects_materialized_8616,
     lower_call_addressed_frame_objects_8616,
+    stack_range_inside_frame_object_8616,
 )
 from inertia.lowering.stack_variable_coordinates import (
     machine_bp_offset_for_stack_variable_8616,
     record_stack_variable_coordinate_projection_8616,
+    stack_variable_coordinate_registry_8616,
 )
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.pointer_parameter_access_spans import (
@@ -190,7 +193,7 @@ def test_the_word_and_tag_slots_become_one_object_the_callee_reaches() -> None:
 
     assert changed is True
     fields = _fields(codegen, base_variable)
-    assert sorted(node.field.offset for node in fields) == [0, 0, 2, 2]
+    assert sorted(node.field.offset for node in fields) == [0, 2, 2]
     struct_type = codegen.cfunc.variable_manager.variable_types[base_variable]
     assert isinstance(struct_type, SimStruct)
     arch_bound = struct_type.with_arch(codegen.project.arch)
@@ -204,14 +207,33 @@ def test_the_word_and_tag_slots_become_one_object_the_callee_reaches() -> None:
     store, byte_store, call_node, branch = codegen.cfunc.statements.statements
     assert store.c_repr().strip() == "local_e.field_2 = 564;"
     assert byte_store.c_repr().strip() == "(&local_e.field_0)[1] = 133;"
-    assert call_node.c_repr().strip() == "sub_3000(&local_e.field_0)"
+    # The callee reaches the whole object, so it receives the object's own address.
+    assert call_node.c_repr().strip() == "sub_3000(&local_e)"
     assert branch.condition_and_nodes[0][0].c_repr() == "local_e.field_2 == 564"
     stats = codegen._inertia_call_addressed_frame_object_stats_8616
     assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count) == (1, 1, 1)
     assert stats.materialized_count == 1
     assert stats.failure_count == 0
     assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
-    assert len(codegen._inertia_call_output_stack_object_facts_8616) == 1
+    assert len(codegen._inertia_call_addressed_frame_object_facts_8616) == 1
+    # A frame object is its callee's input, never a call-output object.
+    assert not hasattr(codegen, "_inertia_call_output_stack_object_facts_8616")
+
+
+def test_the_object_releases_the_member_slot_projections() -> None:
+    """The tag slot's storage is the object's now: its former scalar must not answer for that range."""
+    codegen, base_variable, tag_variable = _fixture()
+    registry = stack_variable_coordinate_registry_8616(codegen)
+    assert registry.for_bp_range(_TAG_BP, 2) is not None
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    registry = stack_variable_coordinate_registry_8616(codegen)
+    assert registry.for_bp_range(_TAG_BP, 2) is None
+    assert registry.for_variable(tag_variable) is None
+    owner = registry.containing_bp_range(_TAG_BP, 2)
+    assert owner is not None and owner.variable is base_variable
+    assert (owner.bp_offset, owner.size) == (_BASE_BP, 4)
 
 
 def test_a_second_run_changes_nothing() -> None:
@@ -222,8 +244,8 @@ def test_a_second_run_changes_nothing() -> None:
     assert lower_call_addressed_frame_objects_8616(codegen) is False
 
     assert [statement.c_repr() for statement in codegen.cfunc.statements.statements[:3]] == before
-    assert len(codegen._inertia_call_output_stack_object_facts_8616) == 1
-    assert len(_fields(codegen, base_variable)) == 4
+    assert len(codegen._inertia_call_addressed_frame_object_facts_8616) == 1
+    assert len(_fields(codegen, base_variable)) == 3
 
 
 def test_an_extent_the_base_fills_alone_leaves_the_frame_alone() -> None:
@@ -320,7 +342,7 @@ def test_the_pushed_address_binds_to_the_callee_argument_word() -> None:
 
     assert lower_call_addressed_frame_objects_8616(codegen) is True
 
-    assert len(_fields(codegen, base_variable)) == 4
+    assert len(_fields(codegen, base_variable)) == 3
 
 
 def test_an_address_of_the_callers_own_argument_is_refused() -> None:
@@ -363,3 +385,38 @@ def test_the_object_keeps_the_machine_bp_coordinates_of_its_members() -> None:
     lower_call_addressed_frame_objects_8616(codegen)
 
     assert machine_bp_offset_for_stack_variable_8616(codegen, base_variable) == _BASE_BP
+
+
+def test_a_materialized_frame_object_is_reported_to_scalar_only_consumers() -> None:
+    """The legacy rewrite loop asks this before it runs over a function."""
+    codegen, _base_variable, _tag_variable = _fixture()
+    assert call_addressed_frame_objects_materialized_8616(codegen) is False
+    assert call_addressed_frame_objects_materialized_8616(SimpleNamespace()) is False
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert call_addressed_frame_objects_materialized_8616(codegen) is True
+
+
+def test_an_extent_that_leaves_the_frame_alone_reports_nothing_materialized() -> None:
+    codegen, _base_variable, _tag_variable = _fixture(span_end=2)
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert call_addressed_frame_objects_materialized_8616(codegen) is False
+
+
+def test_only_ranges_inside_the_object_are_its_members() -> None:
+    """Scalar consumers ask this before resolving a stack range: only the object's bytes are owned."""
+    codegen, _base_variable, _tag_variable = _fixture()
+    assert stack_range_inside_frame_object_8616(codegen, -12, 2) is False
+    assert stack_range_inside_frame_object_8616(SimpleNamespace(), -12, 2) is False
+
+    lower_call_addressed_frame_objects_8616(codegen)
+
+    assert stack_range_inside_frame_object_8616(codegen, -14, 4) is True
+    assert stack_range_inside_frame_object_8616(codegen, -13, 1) is True
+    assert stack_range_inside_frame_object_8616(codegen, -12, 2) is True
+    assert stack_range_inside_frame_object_8616(codegen, -12, 0) is False
+    assert stack_range_inside_frame_object_8616(codegen, -16, 2) is False
+    assert stack_range_inside_frame_object_8616(codegen, -10, 2) is False
