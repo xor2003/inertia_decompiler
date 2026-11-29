@@ -736,28 +736,34 @@ class _NestedRefusal8616:
     refusal_site: Real16InvocationRefusalSite8616 | None
 
 
-@dataclasses.dataclass(frozen=True, eq=False)
-class _InteriorCallRefusal8616:
-    """One structural refusal a root census observed at an interior CALL row.
+#: Census failures that report this derivation's own work budget or deadline.
+#: They depend on where the stop lies and on the work that preceded the row,
+#: so no other stop may inherit them.
+_CENSUS_RESOURCE_FAILURES_8616 = (
+    Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED,
+    Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED,
+)
 
-    A root walk stopped at a later callsite refused while crossing
-    ``instruction``: the bound proof ``proof`` carries an effect closure whose
-    head block makes the ordinary nested CALL ``nested_instruction`` before
-    any transfer row, so no simulation of that callee can close. ``root``
-    holds the derivation inputs as one identity tuple; a later stop inherits
-    only when every one of them is the identical object, its record pool binds
-    the identical ``proof`` at this row, and every head-to-stop path passes
-    this row first. Evidence of an observed refusal — never a proof, a
-    verdict, or a positive cache.
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class _RootRowRefusal8616:
+    """One row of a root census that refused, with what another stop must match to inherit it.
+
+    ``block``/``instruction`` name the root artifact row: the row that refused
+    itself, or the interior CALL whose crossing was in progress when a
+    simulated callee refused. ``proof`` is the record that crossing consumed
+    and ``callee`` the artifact its effect closure covers — both ``None`` for a
+    row that is not a CALL. ``failure`` is the typed refusal. ``root`` holds
+    the stop-independent derivation inputs as one identity tuple. Evidence of
+    an observed refusal — never a proof, a verdict, or a positive cache.
     """
 
     root: tuple[object, ...]
     block: IRBlock
     instruction: IRInstr
     proof: object
-    callee: IRFunctionArtifact
-    nested_block: IRBlock
-    nested_instruction: IRInstr
+    callee: IRFunctionArtifact | None
+    failure: Real16InvocationFailure8616
 
 
 class _EntryCallPoolConsultation8616(StrEnum):
@@ -810,10 +816,9 @@ class _Derivation8616:
     )
     #: Private diagnostic ownership only; never a CURRENT admission or proof.
     prefix_census: _OwnedPrefixCensus8616 | None = field(default=None, compare=False, repr=False)
-    #: The interior CALL row whose bound callee refused structurally during
-    #: this census, or ``None``. Diagnostic evidence for stop inheritance;
-    #: never proof authority.
-    interior_refusal: _InteriorCallRefusal8616 | None = field(default=None, compare=False, repr=False)
+    #: The root row this census refused at when another stop can inherit the
+    #: refusal, or ``None``. Evidence for stop inheritance; never proof authority.
+    root_row_refusal: _RootRowRefusal8616 | None = field(default=None, compare=False, repr=False)
 
 
 @cython.ccall
@@ -1499,10 +1504,10 @@ class _PathCensusContext8616:
     #: the full block through the recorded authenticated boundary before
     #: binding; never a proof or reuse authority on its own.
     prefix_native_entries: object = field(default_factory=dict, repr=False)
-    #: The interior CALL row of this census's root walk whose bound callee
-    #: refused structurally: its head block makes an ordinary nested CALL
-    #: before any transfer row. Diagnostic evidence only.
-    interior_refusal: _InteriorCallRefusal8616 | None = field(default=None, repr=False)
+    #: The interior CALL row of this census's root walk whose crossing is in
+    #: progress — ``(block, instruction, proof)``. Names the row a simulated
+    #: callee's refusal is attributed to; evidence only.
+    crossing_row: tuple | None = field(default=None, repr=False)
 
 
 @cython.ccall
@@ -4734,29 +4739,19 @@ def _unsimulable_callee_crossing_8616(proof: _BoundaryProof8616) -> object:
     return retained
 
 
-def _retain_interior_refusal_8616(
-    ctx: _PathCensusContext8616,
-    artifact: IRFunctionArtifact,
-    block: IRBlock,
-    instruction: IRInstr,
-    proof: _BoundaryProof8616,
-    crossing: tuple,
+def _name_nested_failure_site_8616(
+    ctx: _PathCensusContext8616, crossing: tuple,
 ) -> None:
-    """Retain on the census the interior CALL row whose bound callee cannot close.
+    """Name the callee's nested row as the refusing site when the census has none yet.
 
-    The nested row is the real refusing site: name it when the census has not
-    yet recorded one, so a fast refusal reports the same evidence a full
-    simulation would have. Only a row of the scope's own artifact is an
-    interior CALL of the walk that reads it.
+    A fast refusal then reports the same evidence a full simulation would have.
     """
     callee, nested_block, nested_instruction = crossing
-    if ctx.interior_refusal is None and any(
-        item is block for item in iter(artifact.blocks)
+    if (
+        ctx.first_failure_site is None
+        and type(nested_instruction.addr) is int
+        and type(nested_block.addr) is int
     ):
-        ctx.interior_refusal = _InteriorCallRefusal8616(
-            (), block, instruction, proof, callee, nested_block, nested_instruction,
-        )
-    if ctx.first_failure_site is None and type(nested_instruction.addr) is int and type(nested_block.addr) is int:
         ctx.first_failure_site = Real16InvocationRefusalSite8616(
             callee.function_addr, nested_block.addr, nested_instruction.addr,
         )
@@ -4788,16 +4783,15 @@ def _callee_scope_crossing_8616(
 
 @cython.ccall
 def _unsimulable_closure_refusal_8616(
-    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
-    instruction: IRInstr, proof: _BoundaryProof8616,
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616,
 ) -> Real16InvocationFailure8616 | None:
     """Refuse a crossing whose bound closure callee can never be simulated, or ask to simulate.
 
     The retained callee makes an ordinary nested CALL in its head block: its
     simulation already refused and must refuse again under any entry state.
-    The row is retained for later stops of this root and the refusal returns
-    after the same resource accounting a simulation runs. ``None`` means the
-    callee is not retained and the ordinary simulation owns the crossing.
+    The refusal returns after the same resource accounting a simulation runs.
+    ``None`` means the callee is not retained and the ordinary simulation owns
+    the crossing.
     """
     crossing: object
     failure: object
@@ -4807,22 +4801,8 @@ def _unsimulable_closure_refusal_8616(
     failure = _census_resource_failure_8616(ctx)
     if failure is not None:
         return failure
-    _retain_interior_refusal_8616(ctx, artifact, block, instruction, proof, crossing)
+    _name_nested_failure_site_8616(ctx, crossing)
     return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
-
-
-@cython.ccall
-def _retain_simulated_refusal_8616(
-    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
-    instruction: IRInstr, proof: _BoundaryProof8616, derived: Real16InvocationFailure8616,
-) -> None:
-    """Retain the interior row when a real callee simulation refused structurally."""
-    crossing: object
-    if derived is not Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN:
-        return
-    crossing = _unsimulable_callee_crossing_8616(proof)
-    if crossing is not None:
-        _retain_interior_refusal_8616(ctx, artifact, block, instruction, proof, crossing)
 
 
 @cython.ccall
@@ -4870,7 +4850,9 @@ def _cross_call_8616(
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     if not _selector_incoming_state_bound_8616(consumed, registers):
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
-    failure = _unsimulable_closure_refusal_8616(ctx, artifact, block, instruction, proof)
+    # A refusal inside the callee is attributed to this interior row.
+    ctx.crossing_row = (block, instruction, proof)
+    failure = _unsimulable_closure_refusal_8616(ctx, proof)
     if failure is not None:
         return failure
     preserved_scope = consumed.scope
@@ -4878,7 +4860,6 @@ def _cross_call_8616(
         ctx, proof, _PathState8616(dict(registers), memory.copy()),
     )
     if isinstance(derived, Real16InvocationFailure8616):
-        _retain_simulated_refusal_8616(ctx, artifact, block, instruction, proof, derived)
         return derived
     return_block_addrs, callee_exits = derived
     failure = _reconcile_call_exit_8616(
@@ -8865,7 +8846,7 @@ def _derive_invocation_domain_body_8616(
                 else ctx.edge_feasibility.infeasible_edges
             ),
             entry_call_pool_consultation=consultation,
-            interior_refusal=ctx.interior_refusal,
+            root_row_refusal=_root_row_refusal_8616(ctx, artifact, failure),
         )
     consumptions = tuple(ctx.service_consumptions)
     assumptions = _service_assumption_8616(assumptions, consumptions)
@@ -10195,29 +10176,54 @@ def _block_dominates_8616(
     return dominators[stop_block.addr] & bits[block.addr] != 0
 
 
-@cython.ccall
-def _stop_after_interior_call_8616(
-    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
-    callsite_addr: cython.longlong,
-) -> cython.bint:
-    """Return whether a census up to ``callsite_addr`` must cross ``instruction``.
+def _successors_reach_8616(artifact: IRFunctionArtifact, block: IRBlock, target_addr: cython.longlong) -> cython.bint:
+    """Return whether ``target_addr`` is reachable from the successors of ``block``.
 
-    True when the stop is not the row itself and every head-to-stop path of
-    the artifact enters the row's block and then executes the row: the row
-    precedes every transfer row of its block, and either the stop lies later
-    in the same block or the block dominates the stop's block. The census
-    simulates every cone block in full — only the stop's own block is cut,
-    after the stop — so such a stop can never be proven without crossing
-    this row.
+    Walks the artifact's typed successor edges, the relation the census cone is
+    cut from. ``False`` for a graph beyond the dominator block limit: such an
+    artifact derives every stop normally.
     """
-    stop_block = _callsite_block_8616(artifact, callsite_addr)
-    if isinstance(stop_block, Real16InvocationFailure8616):
+    if len(artifact.blocks) > _DOMINANCE_BLOCK_LIMIT_8616:
         return False
+    blocks = {item.addr: item for item in iter(artifact.blocks)}
+    pending = [item for item in iter(block.successor_addrs) if item in blocks]
+    seen: set = set()
+    while pending:
+        addr = pending.pop()
+        if addr == target_addr:
+            return True
+        if addr in seen:
+            continue
+        seen.add(addr)
+        pending.extend(item for item in iter(blocks[addr].successor_addrs) if item in blocks)
+    return False
+
+
+@cython.ccall
+def _stop_follows_row_8616(
+    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+    stop_block: IRBlock, callsite_addr: cython.longlong,
+) -> cython.bint:
+    """Return whether a census stopped at ``callsite_addr`` walks ``instruction`` as any later stop would.
+
+    True when the stop is not the row itself, the row precedes every transfer
+    row of its block, every head-to-stop path passes the row's block (or the
+    stop lies later in the same block), and the stop block's continuation
+    never returns to the row's block. The census simulates every cone block in
+    full and cuts only the stop's own block after the stop, so nothing after
+    the stop then feeds the row's predecessors: every later stop walks the row
+    under the same inputs. A feasibility pass that runs out of work can only
+    prune fewer edges, which weakens states and proofs alike and never
+    restores one a stronger state already lacked.
+    """
     if not _pre_transfer_row_8616(block, instruction):
         return False
     if stop_block is block:
-        return instruction.addr < callsite_addr
-    return _block_dominates_8616(artifact, block, stop_block)
+        if not instruction.addr < callsite_addr:
+            return False
+    elif not _block_dominates_8616(artifact, block, stop_block):
+        return False
+    return not _successors_reach_8616(artifact, stop_block, block.addr)
 
 
 def _declared_root_identity_8616(
@@ -10233,8 +10239,8 @@ def _declared_root_identity_8616(
     The in-flight record pool is not part of it: a collector hands each stop
     a fresh immutable snapshot of a pool whose earlier records were
     refreshed, and a later consumer collects the rows again. Only the record
-    the pool binds at a refused row decides that row's crossing, so the
-    inheritance check reads that record's closure callee instead.
+    the pool binds at a refused CALL row decides that row's crossing, so the
+    refusal retains that record's closure callee instead.
     """
     return (
         project, surface.artifact, surface.boundary, surface.admission,
@@ -10261,25 +10267,15 @@ def _entry_pool_candidates_8616(
     )
 
 
-def _pool_binds_unsimulable_closure_8616(pool: object, refusal: _InteriorCallRefusal8616) -> cython.bint:
-    """Return whether ``pool`` binds one record at the refused row that carries the retained callee.
-
-    The consumer then crosses the row through exactly that record, whose
-    effect closure covers the identical unsimulable callee artifact. An
-    absent or doubled record, a helper certificate, or a closure over another
-    callee is a different crossing and derives normally.
-    """
+def _closure_callee_artifact_8616(proof: object) -> IRFunctionArtifact | None:
+    """Return the callee artifact a proof's effect closure covers, or ``None`` for any other proof."""
     callee: object
-    candidates = _entry_pool_candidates_8616(
-        pool, refusal.root[1], refusal.block, refusal.instruction,
-    )
-    if len(candidates) != 1:
-        return False
-    callee = candidates[0].callee
-    return (
-        type(callee) is SegmentEffectClosureResult8616
-        and callee.coverage.artifact is refusal.callee
-    )
+    callee = proof.callee
+    if type(callee) is not SegmentEffectClosureResult8616:
+        return None
+    if type(callee.coverage.artifact) is not IRFunctionArtifact:
+        return None
+    return callee.coverage.artifact
 
 
 @cython.ccall
@@ -10293,29 +10289,113 @@ def _same_objects_8616(left: tuple, right: tuple) -> cython.bint:
     return True
 
 
-def _enroll_interior_refusal_8616(
-    refusal: _InteriorCallRefusal8616, root: tuple[object, ...],
-) -> None:
-    """Retain one observed interior-call refusal for later stops of the same root.
+@cython.ccall
+def _row_in_artifact_8616(artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr) -> cython.bint:
+    """Return whether ``block`` is the artifact's own block object holding ``instruction``."""
+    item: IRBlock
+    row: IRInstr
+    for item in iter(artifact.blocks):
+        if item is block:
+            for row in iter(block.instrs):
+                if row is instruction:
+                    return True
+            return False
+    return False
 
-    The row must still belong to the root artifact and the callee must still
-    make its head-block nested CALL, so a replaced or mutated object never
-    inherits. One record exists per row and root identity.
+
+@cython.ccall
+def _first_row_at_8616(block: IRBlock, address: cython.longlong) -> IRInstr | None:
+    """Return the first IR row of ``block`` at a machine address, or ``None``.
+
+    One machine instruction lifts to several rows that share its address; the
+    first names the instruction's place in the block.
+    """
+    row: IRInstr
+    for row in iter(block.instrs):
+        if operator.eq(row.addr, address):
+            return row
+    return None
+
+
+def _root_row_refusal_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, failure: Real16InvocationFailure8616,
+) -> _RootRowRefusal8616 | None:
+    """Return the root artifact row a refused census refused at, or ``None`` when it names none.
+
+    A refusal at a machine instruction of this artifact names its first IR
+    row. A refusal inside a simulated callee names the interior CALL row whose
+    crossing was in progress — the row the record pool binds to — with the
+    proof it consumed; a resource refusal and a site outside both name
+    nothing.
+    """
+    block: object
+    instruction: object
+    proof: object
+    site = ctx.first_failure_site
+    if site is None or failure in _CENSUS_RESOURCE_FAILURES_8616:
+        return None
+    if site.function_addr == artifact.function_addr:
+        for block in iter(artifact.blocks):
+            if block.addr == site.block_addr:
+                instruction = _first_row_at_8616(block, site.instruction_addr)
+                if instruction is not None:
+                    return _RootRowRefusal8616((), block, instruction, None, None, failure)
+        return None
+    if ctx.crossing_row is None:
+        return None
+    block, instruction, proof = ctx.crossing_row
+    if not _row_in_artifact_8616(artifact, block, instruction):
+        return None
+    return _RootRowRefusal8616((), block, instruction, proof, _closure_callee_artifact_8616(proof), failure)
+
+
+def _pool_binds_same_crossing_8616(pool: object, refusal: _RootRowRefusal8616) -> cython.bint:
+    """Return whether ``pool`` binds at the refused row the same crossing the refused census consumed.
+
+    A row that is not a CALL reads no record. A CALL row needs exactly one
+    bound record whose closure covers the identical callee artifact; an
+    absent or doubled record, a helper certificate, or a closure over another
+    callee is a different crossing and derives normally.
+    """
+    callee: object
+    if refusal.proof is None:
+        return True
+    candidates = _entry_pool_candidates_8616(
+        pool, refusal.root[1], refusal.block, refusal.instruction,
+    )
+    if len(candidates) != 1 or refusal.callee is None:
+        return False
+    callee = candidates[0].callee
+    return type(callee) is SegmentEffectClosureResult8616 and callee.coverage.artifact is refusal.callee
+
+
+def _enroll_root_row_refusal_8616(
+    refusal: _RootRowRefusal8616, callsite_addr: cython.longlong, root: tuple[object, ...],
+) -> None:
+    """Retain one observed row refusal for later stops of the same root.
+
+    The row must still belong to the root artifact and the refusing
+    derivation must have stopped after it on every path, with a continuation
+    that never returns to its block (``_stop_follows_row_8616``): only then
+    did that derivation walk the row's predecessors exactly as any later stop
+    would. One record exists per row and root identity.
     """
     artifact: object
+    stop_block: object
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
     artifact = root[1]
-    if type(artifact) is not IRFunctionArtifact:
+    if type(artifact) is not IRFunctionArtifact or refusal.failure in _CENSUS_RESOURCE_FAILURES_8616:
         return
-    if not any(item is refusal.block for item in iter(artifact.blocks)):
+    if not _row_in_artifact_8616(artifact, refusal.block, refusal.instruction):
         return
-    if not any(row is refusal.instruction for row in iter(refusal.block.instrs)):
+    stop_block = _callsite_block_8616(artifact, callsite_addr)
+    if isinstance(stop_block, Real16InvocationFailure8616):
         return
-    if not _entry_nested_call_8616(refusal.callee, refusal.nested_block, refusal.nested_instruction):
+    if not _stop_follows_row_8616(artifact, refusal.block, refusal.instruction, stop_block, callsite_addr):
         return
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        retained = traversal.interior_refusals.setdefault(id(artifact), [])
+        retained = traversal.root_row_refusals.setdefault(id(artifact), [])
         if not any(
             item.block is refusal.block and item.instruction is refusal.instruction
             and _same_objects_8616(item.root, root)
@@ -10324,7 +10404,7 @@ def _enroll_interior_refusal_8616(
             retained.append(replace(refusal, root=root))
 
 
-def _inherited_interior_refusal_8616(
+def _inherited_root_row_refusal_8616(
     project: object,
     surface: DeclaredFunctionEntryLink8616,
     callsite_addr: cython.longlong,
@@ -10333,37 +10413,39 @@ def _inherited_interior_refusal_8616(
     coverage: IRBoundaryCoverageResult8616 | None,
     records: tuple[object, ...],
     services: tuple[object, ...],
-) -> _InteriorCallRefusal8616 | None:
-    """Return the recorded interior-call refusal this stop inherits, or ``None``.
+) -> _RootRowRefusal8616 | None:
+    """Return the recorded row refusal this stop inherits, or ``None``.
 
     A stop inherits only from a record enrolled under the identical
-    stop-independent inputs, whose record pool binds at the refused row a
-    closure over the retained callee, and whose interior CALL row every
-    head-to-stop path crosses first (``_stop_after_interior_call_8616``).
-    Such a census crosses that row through that closure, which refuses under
-    any entry state, so the stop's derivation can only refuse the same way;
-    deriving it again would spend the same shared ledger and domain
-    admission for no new evidence. The dominator check is charged to the
-    ledger; nothing else is consumed.
+    stop-independent inputs, whose record pool binds the same crossing at the
+    refused row, and whose stop follows the refused row
+    (``_stop_follows_row_8616``). Such a census walks that row under the same
+    inputs, so it can only refuse the same way; deriving it again would spend
+    the same shared ledger and domain admission for no new evidence. The
+    check is charged one ledger unit per block; nothing else is consumed.
     """
     refusal: object
+    stop_block: object
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
     artifact = surface.artifact
     root = _declared_root_identity_8616(project, surface, boot, boot_recompute, coverage, services)
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        retained = traversal.interior_refusals.get(id(artifact))
+        retained = traversal.root_row_refusals.get(id(artifact))
         if not retained:
+            return None
+        stop_block = _callsite_block_8616(artifact, callsite_addr)
+        if isinstance(stop_block, Real16InvocationFailure8616):
             return None
         traversal.census_work_units += len(artifact.blocks)
         for refusal in tuple(retained):
             if (
                 _same_objects_8616(refusal.root, root)
-                and _pool_binds_unsimulable_closure_8616(records, refusal)
-                and _stop_after_interior_call_8616(artifact, refusal.block, refusal.instruction, callsite_addr)
+                and _pool_binds_same_crossing_8616(records, refusal)
+                and _stop_follows_row_8616(artifact, refusal.block, refusal.instruction, stop_block, callsite_addr)
             ):
-                traversal.interior_refusal_inheritances[id(refusal)] = (
-                    traversal.interior_refusal_inheritances.get(id(refusal), 0) + 1
+                traversal.root_row_refusal_inheritances[id(refusal)] = (
+                    traversal.root_row_refusal_inheritances.get(id(refusal), 0) + 1
                 )
                 return refusal
     return None
@@ -10401,9 +10483,9 @@ def _derive_declared_function_entry_domain_8616(
         project, coverage, callsite_addr, boot, boot_recompute, (), records,
         services, Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY, surface, derived,
     )
-    if derived.interior_refusal is not None and type(surface) is DeclaredFunctionEntryLink8616:
-        _enroll_interior_refusal_8616(
-            derived.interior_refusal,
+    if derived.root_row_refusal is not None and type(surface) is DeclaredFunctionEntryLink8616:
+        _enroll_root_row_refusal_8616(
+            derived.root_row_refusal, callsite_addr,
             _declared_root_identity_8616(project, surface, boot, boot_recompute, coverage, services),
         )
     return domain, derived
@@ -10448,9 +10530,9 @@ def prove_fresh_real16_declared_function_entry_domain_8616(
     the same fresh result. No derived evidence or positive cache is exported:
     later public ``domain.complete`` still invokes native/source replay.
 
-    A stop that every head-to-stop path leads through an interior CALL row
-    already observed refusing under these identical inputs inherits that
-    refusal before admission: it consumes no domain, no ledger and no work.
+    A stop that follows a row already observed refusing under these identical
+    inputs inherits that refusal before admission: it consumes no domain, no
+    ledger and no work.
     """
     captured: object
     records: tuple[object, ...]
@@ -10459,7 +10541,7 @@ def prove_fresh_real16_declared_function_entry_domain_8616(
         return None
     records = tuple(entry_call_preservations)
     services = tuple(declared_services)
-    if _inherited_interior_refusal_8616(
+    if _inherited_root_row_refusal_8616(
         project, surface, callsite_addr, boot, boot_recompute, coverage, records, services,
     ) is not None:
         return None

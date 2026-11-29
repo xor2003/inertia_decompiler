@@ -1,7 +1,7 @@
 """Layer: IR tests.
-Responsibility: a stop that every head-to-stop path leads through an interior CALL, whose
-bound closure callee can never be simulated, inherits that observed refusal instead of
-re-deriving it; every other stop still derives.
+Responsibility: a stop that follows a row already observed refusing — the row itself, or an
+interior CALL whose closure callee refused — inherits that refusal instead of re-deriving it;
+resource refusals, looped stops and every other input still derive.
 """
 import hashlib
 import io
@@ -46,6 +46,7 @@ SECOND_CALL = 0x1026
 NESTED_CALL = 0x1030
 _FOREIGN_CHAIN = object()
 _REFUSAL = domain.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+_RESOURCE = domain.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
 
 
 def _rows(artifact: IRFunctionArtifact, op: str = "CALL") -> list[IRInstr]:
@@ -118,14 +119,13 @@ def _record(
 def _refusal(
     project: object, boot: object, link: domain.DeclaredFunctionEntryLink8616,
     child: IRFunctionArtifact, proof: object, **changes: object,
-) -> domain._InteriorCallRefusal8616:
-    """Return the refusal of the root's first interior CALL, as its own census would retain it."""
+) -> domain._RootRowRefusal8616:
+    """Return the refusal a census of the root observed at its first interior CALL, as it retains it."""
     first, _second = _rows(link.artifact)
-    nested, = _rows(child)
     return replace(
-        domain._InteriorCallRefusal8616(
+        domain._RootRowRefusal8616(
             domain._declared_root_identity_8616(project, link, boot, _recompute, None, ()),
-            link.artifact.blocks[0], first, proof, child, child.blocks[0], nested,
+            link.artifact.blocks[0], first, proof, child, _REFUSAL,
         ), **changes,
     )
 
@@ -176,12 +176,13 @@ def test_world_has_the_structural_shape() -> None:
         (IRFunctionArtifact(0x20, (IRBlock(0x20, (IRInstr("MOV", None, (), addr=0x20),), successor_addrs=(0x30,)), IRBlock(0x30, (IRInstr("CALL", None, (), addr=0x30),))), ), 1, 0, False),
         (IRFunctionArtifact(0x20, (IRBlock(0x20, (IRInstr("MOV", None, (), addr=0x20), IRInstr("MOV", None, (), addr=0x21))),)), 0, 1, False),
         (IRFunctionArtifact(0x20, (IRBlock(0x20, (IRInstr("CALL", None, (), addr=0x21),)),)), 0, 0, True),
+        (IRFunctionArtifact(0x20, (IRBlock(0x21, (IRInstr("CALL", None, (), addr=0x21),)),)), 0, 0, False),
     ],
 )
 def test_entry_nested_call_needs_a_head_block_call_before_every_transfer(
     artifact: IRFunctionArtifact, block_index: int, row_index: int, expected: bool,
 ) -> None:
-    """Only a CALL row of the head block that no transfer row precedes executes on every entry."""
+    """Only a CALL row of the artifact's own head block that no transfer row precedes executes on every entry."""
     block = artifact.blocks[block_index]
     assert domain._entry_nested_call_8616(artifact, block, block.instrs[row_index]) is expected
 
@@ -203,15 +204,13 @@ def test_callee_scope_retains_only_a_structural_callee() -> None:
         late = branched.blocks[1].instrs[0]
         assert domain._cross_call_8616(ctx, branched, branched.blocks[1], late, {}, path_memory_initial_8616()) is _REFUSAL
         assert set(traversal.unsimulable_callees) == {id(structural)}
-    assert ctx.interior_refusal is None
+    assert ctx.crossing_row is None and ctx.first_failure_site is None
 
 
 def test_unsimulable_closure_refuses_without_simulating() -> None:
     """A bound closure over a retained callee refuses at once and names the nested row."""
-    _project, _boot, link, child = _world()
-    first, _second = _rows(link.artifact)
+    child = _world()[3]
     nested, = _rows(child)
-    block = link.artifact.blocks[0]
     proof = SimpleNamespace(callee=_closure(child))
     with segment_call_dependency_traversal_scope_8616() as traversal:
         # A callee scope's nested ordinary CALL refuses and retains the callee.
@@ -220,33 +219,18 @@ def test_unsimulable_closure_refuses_without_simulating() -> None:
         ) is _REFUSAL
         assert traversal.unsimulable_callees == {id(child): (child, child.blocks[0], nested)}
         ctx = _ctx()
-        assert domain._unsimulable_closure_refusal_8616(ctx, link.artifact, block, first, proof) is _REFUSAL
-        retained = ctx.interior_refusal
-        assert retained is not None
-        assert retained.block is block and retained.instruction is first and retained.proof is proof
-        assert retained.callee is child and retained.nested_instruction is nested
+        assert domain._unsimulable_closure_refusal_8616(ctx, proof) is _REFUSAL
         assert ctx.first_failure_site == domain.Real16InvocationRefusalSite8616(0x102B, 0x102B, NESTED_CALL)
         # Only the retained callee refuses at once: a helper certificate or a
         # closure over another callee asks for the ordinary simulation.
         other = _world()[3]
-        assert domain._unsimulable_closure_refusal_8616(
-            _ctx(), link.artifact, block, first, SimpleNamespace(callee=None),
-        ) is None
-        assert domain._unsimulable_closure_refusal_8616(
-            _ctx(), link.artifact, block, first, SimpleNamespace(callee=_closure(other)),
-        ) is None
-        # A row of another artifact is never an interior CALL of this walk.
-        foreign = _ctx()
-        assert domain._unsimulable_closure_refusal_8616(
-            foreign, link.artifact, child.blocks[0], nested, proof,
-        ) is _REFUSAL
-        assert foreign.interior_refusal is None
+        assert domain._unsimulable_closure_refusal_8616(_ctx(), SimpleNamespace(callee=None)) is None
+        assert domain._unsimulable_closure_refusal_8616(_ctx(), SimpleNamespace(callee=_closure(other))) is None
 
 
 def test_unsimulable_closure_refusal_keeps_resource_refusal_first() -> None:
     """An exhausted census reports its resource refusal before the structural one."""
-    _project, _boot, link, child = _world()
-    first, _second = _rows(link.artifact)
+    _project, _boot, _link, child = _world()
     with segment_call_dependency_traversal_scope_8616() as traversal:
         # A callee scope's nested ordinary CALL refuses without any resource check.
         assert domain._cross_call_8616(
@@ -257,73 +241,77 @@ def test_unsimulable_closure_refusal_keeps_resource_refusal_first() -> None:
         traversal.census_work_limit = 0
         spent = _ctx()
         assert domain._unsimulable_closure_refusal_8616(
-            spent, link.artifact, link.artifact.blocks[0], first, SimpleNamespace(callee=_closure(child)),
-        ) is domain.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
-        assert spent.interior_refusal is None
+            spent, SimpleNamespace(callee=_closure(child)),
+        ) is _RESOURCE
+        assert spent.first_failure_site is None
 
 
-@pytest.mark.parametrize(
-    ("derived", "callee", "retained"),
-    [
-        (_REFUSAL, "closure", True),
-        (domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN, "closure", False),
-        (_REFUSAL, "helper", False),
-    ],
-)
-def test_a_real_simulation_retains_only_the_structural_write_refusal(
-    derived: domain.Real16InvocationFailure8616, callee: str, retained: bool,
-) -> None:
-    """After a simulated callee refuses, only the unsimulable closure's write refusal is retained."""
-    _project, _boot, link, child = _world()
+def test_refused_census_names_the_root_row() -> None:
+    """A refusal at a root row names it; a refusal inside a callee names the interior CALL in progress."""
+    link, child = _world()[2:]
     first, _second = _rows(link.artifact)
-    proof = SimpleNamespace(callee=_closure(child) if callee == "closure" else None)
-    ctx = _ctx()
+    block = link.artifact.blocks[0]
+    record = _record(link, _closure(child))
+    nested_site = domain.Real16InvocationRefusalSite8616(0x102B, 0x102B, NESTED_CALL)
     with segment_call_dependency_traversal_scope_8616():
-        # The simulation it stands for refused at the callee's head-block CALL.
-        assert domain._cross_call_8616(
-            _ctx(callsite_addr=None), child, child.blocks[0], child.blocks[0].instrs[-1], {},
-            path_memory_initial_8616(),
-        ) is _REFUSAL
-        domain._retain_simulated_refusal_8616(ctx, link.artifact, link.artifact.blocks[0], first, proof, derived)
-    assert (ctx.interior_refusal is not None) is retained
+        crossing = _ctx(first_failure_site=nested_site, crossing_row=(block, first, record))
+        derived = domain._root_row_refusal_8616(crossing, link.artifact, _REFUSAL)
+        assert derived.block is block and derived.instruction is first
+        assert derived.proof is record and derived.callee is child and derived.failure is _REFUSAL
+        # A row of the root itself: no crossing, no proof, no callee. One
+        # machine instruction lifts to several rows; the first names its place.
+        root_site = domain.Real16InvocationRefusalSite8616(0x1020, 0x1020, FIRST_CALL)
+        own = domain._root_row_refusal_8616(_ctx(first_failure_site=root_site), link.artifact, _REFUSAL)
+        machine_row = next(row for row in block.instrs if row.addr == FIRST_CALL)
+        assert own.block is block and own.instruction is machine_row
+        assert own.proof is None and own.callee is None
+        # An address no row of the artifact has names nothing.
+        stray = domain.Real16InvocationRefusalSite8616(0x1020, 0x1020, 0x1022)
+        assert domain._root_row_refusal_8616(_ctx(first_failure_site=stray), link.artifact, _REFUSAL) is None
+        # A resource refusal, a missing crossing, and a foreign row name nothing.
+        assert domain._root_row_refusal_8616(crossing, link.artifact, _RESOURCE) is None
+        assert domain._root_row_refusal_8616(_ctx(first_failure_site=nested_site), link.artifact, _REFUSAL) is None
+        foreign_block = child.blocks[0]
+        foreign = _ctx(first_failure_site=nested_site, crossing_row=(foreign_block, foreign_block.instrs[-1], record))
+        assert domain._root_row_refusal_8616(foreign, link.artifact, _REFUSAL) is None
+        assert domain._root_row_refusal_8616(_ctx(), link.artifact, _REFUSAL) is None
 
 
-def _linear(*stops: int) -> tuple[IRFunctionArtifact, IRBlock, IRInstr]:
-    """Build ``head -> body -> tail`` plus one exit arm before the body's CALL."""
+def _looped() -> tuple[IRFunctionArtifact, IRBlock, IRInstr]:
+    """Build a head, a body holding the row, a loop latch and an exit arm before the body."""
     call = IRInstr("CALL", None, (), addr=0x30)
     artifact = IRFunctionArtifact(0x20, (
         IRBlock(0x20, (IRInstr("CJMP", None, (), addr=0x20),), successor_addrs=(0x30, 0x60)),
         IRBlock(0x30, (call, IRInstr("JMP", None, (), addr=0x31),), successor_addrs=(0x50,)),
-        IRBlock(0x50, (IRInstr("CJMP", None, (), addr=0x50),), successor_addrs=(0x30, 0x70)),
+        IRBlock(0x50, (IRInstr("CALL", None, (), addr=0x50),), successor_addrs=(0x30, 0x70)),
         IRBlock(0x60, (IRInstr("RET", None, (), addr=0x60),)),
-        IRBlock(0x70, (IRInstr("RET", None, (), addr=0x70),)),
+        IRBlock(0x70, (IRInstr("CALL", None, (), addr=0x70),), successor_addrs=()),
     ))
-    assert stops == ()  # addresses are fixed below
     return artifact, artifact.blocks[1], call
 
 
 @pytest.mark.parametrize(
-    ("stop", "expected"),
+    ("stop_block", "stop_addr", "expected"),
     [
-        (0x30, False),   # the interior row itself is the stop
-        (0x50, True),    # later block, dominated (also through the loop's back edge)
-        (0x70, True),    # tail after the loop
-        (0x60, False),   # the exit arm bypasses the row
-        (0x99, False),   # not a row of the artifact
+        (1, 0x30, False),   # the row itself is the stop
+        (2, 0x50, False),   # the latch's continuation loops back to the row's block
+        (4, 0x70, True),    # after the loop: nothing returns to the row's block
+        (3, 0x60, False),   # the exit arm bypasses the row
     ],
 )
-def test_stop_after_interior_call_follows_domination(stop: int, expected: bool) -> None:
-    """Only a stop that every head-to-stop path leads through the row inherits."""
-    artifact, block, call = _linear()
-    assert domain._stop_after_interior_call_8616(artifact, block, call, stop) is expected
+def test_stop_follows_row_only_after_it_and_without_returning(stop_block: int, stop_addr: int, expected: bool) -> None:
+    """A stop inherits only when every path to it passes the row and its continuation never comes back."""
+    artifact, block, call = _looped()
+    assert domain._stop_follows_row_8616(artifact, block, call, artifact.blocks[stop_block], stop_addr) is expected
 
 
-def test_same_block_stop_inherits_only_after_the_row() -> None:
-    """Inside one block the census is cut at the stop, so only a later stop crosses the row."""
+def test_same_block_stop_follows_only_after_the_row() -> None:
+    """Inside one block the census is cut at the stop, so only a later stop walks the row."""
     call = IRInstr("CALL", None, (), addr=0x21)
-    artifact = IRFunctionArtifact(0x20, (IRBlock(0x20, (IRInstr("CALL", None, (), addr=0x20), call, IRInstr("RET", None, (), addr=0x22))),))
-    assert domain._stop_after_interior_call_8616(artifact, artifact.blocks[0], call, 0x20) is False
-    assert domain._stop_after_interior_call_8616(artifact, artifact.blocks[0], call, 0x22) is True
+    block = IRBlock(0x20, (IRInstr("CALL", None, (), addr=0x20), call, IRInstr("RET", None, (), addr=0x22)))
+    artifact = IRFunctionArtifact(0x20, (block,))
+    assert domain._stop_follows_row_8616(artifact, block, call, block, 0x20) is False
+    assert domain._stop_follows_row_8616(artifact, block, call, block, 0x22) is True
 
 
 def test_dominates_refuses_an_unproven_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,6 +327,7 @@ def test_dominates_refuses_an_unproven_answer(monkeypatch: pytest.MonkeyPatch) -
     assert domain._block_dominates_8616(chain, body, tail) is True
     monkeypatch.setattr(domain, "_DOMINANCE_BLOCK_LIMIT_8616", 2)
     assert domain._block_dominates_8616(chain, body, tail) is False
+    assert domain._stop_follows_row_8616(chain, body, call, tail, 0x50) is False
 
 
 def _fresh(project: object, boot: object, link: domain.DeclaredFunctionEntryLink8616, stop: int, **kwargs: object) -> object:
@@ -369,14 +358,14 @@ def test_later_stop_inherits_before_admission_and_the_row_itself_derives(monkeyp
     constructed = _track_constructions(monkeypatch)
     with segment_call_dependency_traversal_scope_8616() as traversal:
         traversal.census_work_limit = 10_000_000
-        domain._enroll_interior_refusal_8616(refusal, refusal.root)
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
         # A collector hands every stop a fresh pool snapshot; the row's record is the same object.
         assert _fresh(project, boot, link, SECOND_CALL, entry_call_preservations=(record,)) is None
         assert _fresh(project, boot, link, SECOND_CALL, entry_call_preservations=(object(), record)) is None
         assert constructed == []
         assert traversal.census_work_units == 2 * len(link.artifact.blocks)
         domains = traversal.remaining_domains
-        assert sum(traversal.interior_refusal_inheritances.values()) == 2
+        assert sum(traversal.root_row_refusal_inheritances.values()) == 2
         baseline = domain.prove_real16_declared_function_entry_domain_8616(
             project, link, FIRST_CALL, boot=boot, boot_recompute=_recompute,
         )
@@ -387,9 +376,39 @@ def test_later_stop_inherits_before_admission_and_the_row_itself_derives(monkeyp
         assert traversal.remaining_domains < domains
 
 
+def test_a_root_row_refusal_needs_no_record_to_be_inherited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal at a row that is not a CALL inherits whatever the pool holds."""
+    project, boot, link, child = _world()
+    block = link.artifact.blocks[0]
+    row = block.instrs[0]
+    refusal = _refusal(project, boot, link, child, None, block=block, instruction=row,
+                       callee=None, failure=domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN)
+    constructed = _track_constructions(monkeypatch)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.census_work_limit = 10_000_000
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
+        assert _fresh(project, boot, link, SECOND_CALL) is None
+        assert constructed == []
+        assert sum(traversal.root_row_refusal_inheritances.values()) == 1
+
+
+def test_a_resource_refusal_is_never_enrolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A work-budget refusal depends on the stop's position, so no later stop inherits it."""
+    project, boot, link, child = _world()
+    record = _record(link, _closure(child))
+    refusal = _refusal(project, boot, link, child, record, failure=_RESOURCE)
+    constructed = _track_constructions(monkeypatch)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.census_work_limit = 10_000_000
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
+        assert traversal.root_row_refusals == {}
+        assert _fresh(project, boot, link, SECOND_CALL, entry_call_preservations=(record,)) is None
+        assert constructed == [SECOND_CALL]
+
+
 @pytest.mark.parametrize(
     "changed",
-    ["record", "no_record", "doubled_record", "services", "boot", "project", "coverage"],
+    ["record", "no_record", "doubled_record", "recollection", "services", "boot", "project", "coverage"],
 )
 def test_inherited_lookup_requires_identical_inputs_and_the_bound_record(changed: str) -> None:
     """Only the identical stop-independent inputs and a bound closure over the retained callee inherit."""
@@ -419,69 +438,48 @@ def test_inherited_lookup_requires_identical_inputs_and_the_bound_record(changed
     else:
         inputs["coverage"] = object()
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        domain._enroll_interior_refusal_8616(refusal, refusal.root)
-        retained, = traversal.interior_refusals[id(link.artifact)]
-        inherited = domain._inherited_interior_refusal_8616(
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
+        retained, = traversal.root_row_refusals[id(link.artifact)]
+        inherited = domain._inherited_root_row_refusal_8616(
             inputs["project"], link, SECOND_CALL, inputs["boot"], _recompute,
             inputs["coverage"], inputs["records"], inputs["services"],  # type: ignore[arg-type]
         )
         assert (inherited is retained) is (changed == "recollection")
-        assert domain._inherited_interior_refusal_8616(
+        assert domain._inherited_root_row_refusal_8616(
             project, link, SECOND_CALL, boot, _recompute, None, (record,), (),
         ) is retained
-
-
-@pytest.mark.parametrize("pool", ["replaced", "empty"])
-def test_a_replaced_or_missing_record_derives_the_stop(monkeypatch: pytest.MonkeyPatch, pool: str) -> None:
-    """A stop whose pool binds another record, or none, at the refused row derives normally."""
-    project, boot, link, child = _world()
-    record = _record(link, _closure(child))
-    refusal = _refusal(project, boot, link, child, record)
-    records = () if pool == "empty" else (_record(link),)
-    constructed = _track_constructions(monkeypatch)
-    with segment_call_dependency_traversal_scope_8616() as traversal:
-        traversal.census_work_limit = 10_000_000
-        domain._enroll_interior_refusal_8616(refusal, refusal.root)
-        assert _fresh(project, boot, link, SECOND_CALL, entry_call_preservations=records) is None
-        assert constructed == [SECOND_CALL]
-        assert traversal.interior_refusal_inheritances == {}
-
-
-def test_enrollment_binds_the_row_to_its_root_and_the_callee_to_its_nested_call() -> None:
-    """A refused derivation enrolls its interior refusal; a forged row or callee never inherits."""
-    project, boot, link, child = _world()
-    record = _record(link, _closure(child))
-    refusal = _refusal(project, boot, link, child, record)
-    foreign_row = replace(refusal, instruction=IRInstr("CALL", None, (), addr=FIRST_CALL))
-    forged_callee = replace(refusal, callee=IRFunctionArtifact(
-        0x102B, (IRBlock(0x102B, (IRInstr("MOV", None, (), addr=NESTED_CALL),)),),
-    ))
-    with segment_call_dependency_traversal_scope_8616() as traversal:
-        domain._enroll_interior_refusal_8616(foreign_row, refusal.root)
-        domain._enroll_interior_refusal_8616(forged_callee, refusal.root)
-        assert traversal.interior_refusals == {}
-        domain._enroll_interior_refusal_8616(refusal, refusal.root)
-        domain._enroll_interior_refusal_8616(refusal, refusal.root)
-        retained, = traversal.interior_refusals[id(link.artifact)]
-        assert retained.instruction is refusal.instruction and retained.root == refusal.root
-        assert domain._inherited_interior_refusal_8616(
-            project, link, SECOND_CALL, boot, _recompute, None, (record,), (),
-        ) is retained
-        assert domain._inherited_interior_refusal_8616(
+        assert domain._inherited_root_row_refusal_8616(
             project, link, FIRST_CALL, boot, _recompute, None, (record,), (),
         ) is None
 
 
-def test_a_derivation_refusing_at_the_interior_call_enrolls_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The census-to-derivation plumbing carries the retained row under the root identity."""
+def test_enrollment_binds_the_row_to_its_root_and_the_callee_to_its_nested_call() -> None:
+    """A forged row, a foreign block or a stop that does not follow the row never enrolls."""
     project, boot, link, child = _world()
     record = _record(link, _closure(child))
-    first, _second = _rows(link.artifact)
-    nested, = _rows(child)
     refusal = _refusal(project, boot, link, child, record)
+    foreign_row = replace(refusal, instruction=IRInstr("CALL", None, (), addr=FIRST_CALL))
+    foreign_block = replace(refusal, block=child.blocks[0], instruction=child.blocks[0].instrs[-1])
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        domain._enroll_root_row_refusal_8616(foreign_row, SECOND_CALL, refusal.root)
+        domain._enroll_root_row_refusal_8616(foreign_block, SECOND_CALL, refusal.root)
+        # The row's own stop does not follow the row.
+        domain._enroll_root_row_refusal_8616(refusal, FIRST_CALL, refusal.root)
+        assert traversal.root_row_refusals == {}
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
+        domain._enroll_root_row_refusal_8616(refusal, SECOND_CALL, refusal.root)
+        retained, = traversal.root_row_refusals[id(link.artifact)]
+        assert retained.instruction is refusal.instruction and retained.root == refusal.root
+
+
+def test_a_derivation_refusing_at_the_interior_call_enrolls_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The census-to-derivation plumbing carries the refused row under the root identity."""
+    project, boot, link, child = _world()
+    first, _second = _rows(link.artifact)
+    record = _record(link, _closure(child))
 
     def refusing(ctx: object, *args: object, **kwargs: object) -> object:
-        ctx.interior_refusal = replace(refusal, root=())
+        ctx.crossing_row = (link.artifact.blocks[0], first, record)
         ctx.first_failure_site = domain.Real16InvocationRefusalSite8616(0x102B, 0x102B, NESTED_CALL)
         return _REFUSAL
 
@@ -495,10 +493,10 @@ def test_a_derivation_refusing_at_the_interior_call_enrolls_it(monkeypatch: pyte
         )
         assert derived.failure is _REFUSAL
         assert derived.refusal_site == domain.Real16InvocationRefusalSite8616(0x102B, 0x102B, NESTED_CALL)
-        assert derived.interior_refusal.instruction is first
-        retained, = traversal.interior_refusals[id(link.artifact)]
-        assert retained.instruction is first and retained.nested_instruction is nested
-        assert retained.proof is record
+        assert derived.root_row_refusal.instruction is first
+        retained, = traversal.root_row_refusals[id(link.artifact)]
+        assert retained.instruction is first
+        assert retained.proof is record and retained.callee is child
         assert retained.root[0] is project and retained.root[1] is link.artifact
         assert _fresh(project, boot, link, SECOND_CALL, entry_call_preservations=(record,)) is None
         assert constructed == []

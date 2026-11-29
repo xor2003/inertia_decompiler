@@ -1533,3 +1533,36 @@ violations, none in the touched files.
 
 **Debt.** The helper-certificate leg (`_helper_callee_exits_8616`) of a structural nested call is not retained. Each
 site's retry still runs four `0x2123` (chkstk stop) derivations of `+241` units and one domain each.
+
+**Follow-up, same day — the two msc51 mains after the IR fix, and the inheritance generalized.**
+
+- `word_comparisons@msc51` main `0x211d` passed the direct lane with exit 5 after the call-argument precision
+  suppressor (`inertia/validation/tail_validation.py`) learned two more shapes of the same carrier-to-value
+  resolution: a `selector-return` effect pairs when its guard and inverse both resolve and both return arms are
+  identical, and a removed `if-body-calls` effect without a counterpart is accepted only when it names a paired
+  condition and only calls that are operands of that condition (a call cannot run inside the branch that tests
+  its own result). Direct lane: exit 4 → exit 5, 181 s. `tests/validation`: 13 focused tests green; the
+  directory's 55 other failures are identical at HEAD (A/B against a `a635fe095` build of the module).
+- **The whole case still fails, now on the stage budget:** the suite kills the main at 127.5 s against the
+  120 s per-function budget (`outcome=decompile_failed`, `acceptance_reason=tail_validation_failed`,
+  `timed_out_functions=1`). Span profile of the direct run (`INERTIA_OTEL_PROFILE_IN_PROCESS=1`,
+  `INERTIA_OTEL_SPAN_FORMAT=jsonl`, `INERTIA_OTEL_FULL_JSONL=1`; fork isolation hides every nested span
+  otherwise): 181 s = discovery 5.7 + core begin 12.7 + `decompile.angr_core` 153.7, of which
+  `x86_16.decompile.core` 107.7 (`structuring.validation_prime` 41 s with no span inside it,
+  `structuring.codegen` 22–25, `structuring.angr_core` 15, `decompile.postprocess` 19, final lowering replay 13,
+  four validation summaries of 4.5–6 s each), `final_gates` 7.9 and `regenerate_codegen` 7.6. No single hot
+  spot: this is the stage-budget family shared with `bl-bc31`, `mda-msc51` and `sva-msc51`.
+- **The inheritance now covers any fixed row refusal, not only the structural nested call.** A refused census
+  names the root artifact row it refused at (its first IR row for a refusal at a root instruction; the interior
+  CALL row, its consumed record and the closure's callee artifact for a refusal inside a simulated callee), as
+  `_RootRowRefusal8616`. A stop inherits when the inputs are identical objects, the pool binds the same closure at
+  that row, and `_stop_follows_row_8616` holds: the row precedes every transfer row of its block, every head-to-stop
+  path passes its block (or the stop lies later in the same block), and the stop block's continuation never returns
+  to the row's block — so nothing after the stop feeds the row's predecessors and every later stop walks the row
+  under the same inputs. Resource refusals (`census_work_exceeded`, deadline) are never enrolled.
+  `array_pointer_writes@bc31` main `0x22aa`: ledger 131198 → 28423, 60 domains left, 5.2 s; its direct lane moves
+  from exit 1 to exit 4 with the next family: `Cannot reopen unproved call contexts (layer=types:call_stack_inputs,
+  failure=type_unproven, raw 12, normalized 4, classified 0)` — the same family as `bitfield_neighbors@bc31`.
+  `tests/ir`: failure set unchanged against the proven baseline (426 + 5 collection errors, HEAD-identical).
+- `word_comparisons@bc31` main `0x22f3` is untouched: its stops refuse only by the per-context work cap, which
+  is a resource refusal and stays non-inheritable by design. It needs a cheaper derivation (prefix extension).
