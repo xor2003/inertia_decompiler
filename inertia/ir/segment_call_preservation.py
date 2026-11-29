@@ -156,6 +156,22 @@ class SegmentCallDependencyTraversal8616:
     #: ``True`` verdicts are recorded; an early refusal is always re-derived
     #: so a later admission inside the same request can still settle it.
     complete_revalidations: object = field(default_factory=dict)
+    #: Data-only typed refusals retained so a later stop of the same root does
+    #: not re-derive a structurally identical refusal. ``unsimulable_callees``
+    #: keeps, per ``id()`` of a callee artifact, the
+    #: ``(artifact, block, instruction)`` of an ordinary CALL that callee's
+    #: head block makes before any transfer row: no simulation of it closes.
+    #: ``interior_refusals`` keeps, per ``id()`` of a root artifact, every
+    #: typed interior-call refusal a root census observed under that root.
+    #: Each map retains its key's object, so no identifier is recycled while
+    #: the map lives. Neither map is a verdict or a positive cache: only a
+    #: stop whose every head-to-stop path passes a recorded row inherits.
+    unsimulable_callees: object = field(default_factory=dict)
+    interior_refusals: object = field(default_factory=dict)
+    #: Stops that inherited a recorded refusal instead of deriving, keyed by
+    #: the retained record and counted per traversal. Diagnostic evidence of
+    #: avoided work; never consulted by any admission.
+    interior_refusal_inheritances: object = field(default_factory=dict)
 
 
     @property

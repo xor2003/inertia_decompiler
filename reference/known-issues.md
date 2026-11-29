@@ -1463,3 +1463,73 @@ before attributing a `factory`/`kb`/`capstone`/`project` `AttributeError` in the
 **State of the first batch after this work:** 2 of 16 round trips pass (`branches_loops` and `bitfield_neighbors`,
 both `msc51-small`, both `conditional` under the declared-entry premise; `full_program_accepted` stays False for
 both).
+
+### `IR unknown_refuse` on four first-batch mains: a later callsite inherits a structural interior-call refusal (2026-11-29)
+
+**Symptom.** `array_pointer_writes` and `word_comparisons`, both profiles: the main refused with
+`Alias consumption refused: IR evidence is unknown_refuse … stage_not_produced` (direct lane exit 1), although the
+passing `bitfield_neighbors` main shows the same per-callsite refusals.
+
+**First typed cause** (`.cache/bl-entry-repro/ledger_probe.py`, default limits, `word_comparisons@msc51-small` main
+`0x211d`): `_cross_call_8616` in a callee scope returns `callee_write_unproven` for an ordinary nested CALL. The callee
+`0x1f60` makes `call aNchkstk` in its own entry block, so the refusal does not depend on the entry state. Every
+selected callsite after the interior call `0x2130` re-derived that same refusal from the function head: `+13833`,
+`+14294`, `+15457`, `+20718`, `+21026` ledger units and one domain admission each, until the ledger read 129973
+against the 128000 limit and all 64 domain admissions were spent. The bitfield main differs only in size (ledger
+94487).
+
+**Fix (IR owner, `real16_invocation_domain.py`; traversal state in `segment_call_preservation.py`).**
+- A callee-scope ordinary CALL that is the callee's head-block row before every transfer row (`_entry_nested_call_8616`)
+  retains the callee in `traversal.unsimulable_callees`.
+- A root crossing of a row whose bound record carries an effect closure over that callee refuses at once
+  (`_unsimulable_closure_refusal_8616`, after the resource accounting a simulation runs) and retains the interior row as
+  `_InteriorCallRefusal8616` (stop-independent inputs as one identity tuple, block, instruction, the record, the callee,
+  the nested row).
+- `prove_fresh_real16_declared_function_entry_domain_8616` inherits that refusal **before admission** when the inputs are
+  the identical objects, the pool binds exactly one record at the row whose closure covers the retained callee, and
+  every head-to-stop path crosses the row first (`_stop_after_interior_call_8616`: iterative dominators over the
+  artifact's successor edges, the same relation the census cone is cut from; inside one block only a later stop
+  inherits, because the census is cut at the stop; graphs beyond 512 blocks derive). The check is charged one ledger
+  unit per block; nothing else is consumed.
+- Why it is sound: such a stop's census simulates every cone block in full, so it crosses that row through that
+  closure, and the closure refuses under any entry state. The mechanism only ever returns "no proof" where a full
+  derivation would also have refused; it never turns a refusal into a pass.
+
+**Evidence.** `word_comparisons@msc51` main `0x211d`: ledger 129973 → 42501, domains left 0 → 44, 35 inheritances,
+preparation `DeclaredEntryPipeline8616` in 9.5 s. `array_pointer_writes@msc51` main `0x205d`: ledger 33792, domains
+left 48, 20 inheritances, 11.4 s. Direct lane: exit 1 → exit 4 with generated C for both. Tests:
+`tests/ir/test_interior_call_refusal_inheritance.py` (32) — all 32 fail on HEAD builds of the two modules and pass on
+the fix. `tests/ir` on the compiled tree: 426 failures + 5 collection errors, **identical at HEAD** (A/B with
+`.cache/bl-entry-repro/baseline/build_head_module.py` at `3bc15e8ca` + `swap_run.sh`; that directory carries a
+large pre-existing debt: monkeypatched compiled owners, `SimpleNamespace` fake projects, stale compiled test modules
+with clashing basenames). The extra focused set: 19 failures HEAD-identical; the architecture check reports 218
+violations, none in the touched files.
+
+**Two traps met on the way.**
+- The collector hands every retried callsite a fresh immutable snapshot of a pool whose earlier records were refreshed
+  (`entry_domain_call_preservation.py`, retry pass), and the scoped-view proof collects the rows again. Matching the
+  refused *record object* therefore inherits nothing there; the row's *closure callee artifact* is the stable identity.
+- `@cython.ccall` functions may not contain comprehensions or generator expressions ("closures inside cpdef functions
+  not yet supported"); compiled ccall callers also call other ccall functions directly, so monkeypatching those names
+  does not intercept in compiled mode — test the helpers, not the wiring.
+
+**New gates for the two msc51 mains (both exit 4).**
+- `word_comparisons@msc51`: structuring `control-flow/guard delta`. Every changed condition differs only in its call
+  arguments (`call:addr:0x1f60(virtual:tmp_212,virtual:tmp_213)` before, `call:addr:0x1f60(const:65534,const:5)`
+  after). The existing `unresolved_call_argument_precision_structuring` suppressor does not apply: the removed
+  conditions list has 19 items against 20 added (the last `add_wrap_u16` condition lives in a removed
+  `selector-return` effect), and a `selector-return` token makes `_split_control_effects_8616` return `None`.
+- `array_pointer_writes@msc51`: postprocess absolute final guard `def_use=3, control_flow=6`
+  (`uninitialized-read:stack-local:SS:BP-0xc:size1`), and a forbidden final token `ss << 4`.
+
+**The bc31 half is a different cost family (still `UnprovedDeclaredEntry8616`).**
+- `array_pointer_writes@bc31` main `0x22aa`: every stop after the first call refuses `store_address_unproven` at callee
+  `0x2212` (`fill_bytes`), block `0x2219`, instruction `0x2221` — a store through the pointer argument into the
+  caller's frame — at `+5129 … +19101` units each; ledger 131198.
+- `word_comparisons@bc31` main `0x22f3`: stops `0x22fe`, `0x2316`, `0x232d`, `0x2343` prove (`+567`, `+6384`,
+  `+10547`, `+16111`: the cost grows with the prefix, so no prefix extension was selected); every later stop refuses
+  `census_work_exceeded` (per-context 20000); ledger 130532. Hypothesis to verify: `_prefix_call_pools_bound_8616`
+  requires the identical proof object for every consumed call, which a refreshed pool snapshot does not carry.
+
+**Debt.** The helper-certificate leg (`_helper_callee_exits_8616`) of a structural nested call is not retained. Each
+site's retry still runs four `0x2123` (chkstk stop) derivations of `+241` units and one domain each.
