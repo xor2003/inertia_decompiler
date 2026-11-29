@@ -8883,12 +8883,21 @@ def _split_control_effects_8616(tokens: tuple) -> object:
 
 
 @cython.ccall
-def _removed_effects_pair_8616(removed_parts: list, remaining_added: list) -> cython.bint:
-    """Pair every removed effect with an added one of its kind and calls that resolved its condition."""
-    for kind, condition, suffix in builtins.iter(removed_parts):
+def _condition_effects_consume_pairs_8616(removed_parts: list, added_parts: list) -> None:
+    """Remove every pair of removed and added effects of the same kind, suffix and resolved condition.
+
+    Each removed effect takes the first added one of its kind whose call list is
+    identical and whose condition differs only by unresolved call arguments
+    resolving. What remains in both lists is exactly the effects without a
+    counterpart; the caller decides what a leftover may be.
+    """
+    index: int
+    position: int = 0
+    while position < len(removed_parts):
+        kind, condition, suffix = removed_parts[position]
         match = -1
-        for index in range(len(remaining_added)):
-            added_kind, added_condition, added_suffix = remaining_added[index]
+        for index in range(len(added_parts)):
+            added_kind, added_condition, added_suffix = added_parts[index]
             if (
                 added_kind == kind
                 and added_suffix == suffix
@@ -8897,9 +8906,10 @@ def _removed_effects_pair_8616(removed_parts: list, remaining_added: list) -> cy
                 match = index
                 break
         if match < 0:
-            return False
-        remaining_added.pop(match)
-    return True
+            position += 1
+            continue
+        removed_parts.pop(position)
+        added_parts.pop(match)
 
 
 @cython.ccall
@@ -8929,6 +8939,150 @@ def _tail_delta_views_8616(diff: object) -> tuple:
 
 
 @cython.ccall
+def _split_selector_return_effect_8616(token: str) -> object:
+    """Split a ``selector-return`` effect, or return ``None`` for any other or malformed token.
+
+    The result is ``(condition, inverse_condition, false_returns, true_returns)``.
+    """
+    prefix: str = "selector-return:"
+    payload: object
+    if not token.startswith(prefix):
+        return None
+    try:
+        payload = json.loads(token[len(prefix):])
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    condition = payload.get("condition")
+    inverse = payload.get("inverse_condition")
+    false_returns = payload.get("false_returns")
+    true_returns = payload.get("true_returns")
+    if not isinstance(condition, str) or not isinstance(inverse, str):
+        return None
+    if not isinstance(false_returns, list) or not isinstance(true_returns, list):
+        return None
+    return (condition, inverse, tuple(false_returns), tuple(true_returns))
+
+
+@cython.ccall
+def _selector_returns_pair_8616(removed: tuple, added: tuple) -> cython.bint:
+    """Return whether two selector-return effects differ only by unresolved call arguments resolving.
+
+    Both return arms must be identical, the guard and its inverse must each be
+    the same condition or that condition with its carriers resolved, and the
+    added side must be concrete: a lane that still names a carrier resolved
+    nothing and is not accepted.
+    """
+    lane: int
+    if operator.ne(removed[2], added[2]) or operator.ne(removed[3], added[3]):
+        return False
+    for lane in range(2):
+        if operator.eq(removed[lane], added[lane]):
+            if "virtual:tmp_" in added[lane]:
+                return False
+        elif not _unresolved_arguments_resolved_8616(removed[lane], added[lane]):
+            return False
+    return True
+
+
+@cython.ccall
+def _selector_returns_all_pair_8616(removed: tuple, added: tuple) -> cython.bint:
+    """Pair every removed selector-return with one unused added one; nothing may be left over."""
+    if operator.ne(len(removed), len(added)):
+        return False
+    used = [False] * len(added)
+    for removed_part in removed:
+        match = -1
+        for index in range(len(added)):
+            if not used[index] and _selector_returns_pair_8616(removed_part, added[index]):
+                match = index
+                break
+        if match < 0:
+            return False
+        used[match] = True
+    return True
+
+
+@cython.ccall
+def _removed_effects_are_self_memberships_8616(removed_parts: list, paired_conditions: frozenset) -> cython.bint:
+    """Return whether every removed effect without a counterpart is a self-referential body-call membership.
+
+    ``if-body-calls:C:calls`` lists the calls a branch body executes. A call that
+    is an operand of ``C`` produced the tested value before the branch and can
+    never execute inside the body the branch guards, so such a membership names
+    where the pre-structuring surface nested the call, not a call structuring
+    made unconditional.
+    """
+    call: str
+    for kind, condition, suffix in builtins.iter(removed_parts):
+        if kind != "if-body-calls" or condition not in paired_conditions or not suffix.startswith(":"):
+            return False
+        for call in suffix[1:].split(","):
+            if not call.startswith("addr:") or operator.eq(condition.find("call:" + call + "("), -1):
+                return False
+    return True
+
+
+@cython.ccall
+def _call_argument_control_parts_8616(control_added: tuple, control_removed: tuple) -> object:
+    """Split both control deltas of the call-argument precision bundle into their typed parts.
+
+    Returns ``(selector_added, selector_removed, added_parts, removed_parts)``;
+    ``selector_*`` hold split ``selector-return`` effects and ``*_parts`` the
+    split ``if``/``if-body-calls`` effects. ``None`` when any token is of
+    another kind or malformed.
+    """
+    selector_added: list = []
+    selector_removed: list = []
+    condition_added: list = []
+    condition_removed: list = []
+    part: object
+    token: str
+    for token in control_added:
+        if token.startswith("selector-return:"):
+            part = _split_selector_return_effect_8616(token)
+            if part is None:
+                return None
+            selector_added.append(part)
+        else:
+            condition_added.append(token)
+    for token in control_removed:
+        if token.startswith("selector-return:"):
+            part = _split_selector_return_effect_8616(token)
+            if part is None:
+                return None
+            selector_removed.append(part)
+        else:
+            condition_removed.append(token)
+    added_parts = _split_control_effects_8616(tuple(condition_added))
+    removed_parts = _split_control_effects_8616(tuple(condition_removed))
+    if added_parts is None or removed_parts is None:
+        return None
+    return (selector_added, selector_removed, added_parts, removed_parts)
+
+
+@cython.ccall
+def _call_argument_effects_pair_8616(parts: tuple, added_conditions: tuple, removed_conditions: tuple) -> cython.bint:
+    """Return whether the split control effects of the call-argument bundle pair by resolution.
+
+    Every removed ``if``/``if-body-calls`` effect pairs with an added one of its
+    kind, suffix and resolved condition; every removed ``selector-return`` pairs
+    with an added one; an effect left without a counterpart is an added
+    ``if-body-calls`` membership of a paired added condition, or a removed
+    membership naming only the calls of its own paired condition. Paired
+    effects are removed from ``parts`` as they are consumed.
+    """
+    selector_added, selector_removed, added_parts, removed_parts = parts
+    if not _selector_returns_all_pair_8616(tuple(selector_removed), tuple(selector_added)):
+        return False
+    _condition_effects_consume_pairs_8616(removed_parts, added_parts)
+    if not _added_effects_are_paired_memberships_8616(added_parts, frozenset(added_conditions)):
+        return False
+    return _removed_effects_are_self_memberships_8616(removed_parts, frozenset(removed_conditions))
+
+
+@cython.ccall
 def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: object) -> None:
     """Classify call arguments resolving from carriers to values inside branch conditions.
 
@@ -8936,10 +9090,12 @@ def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: ob
     temporary carrier (``call:addr:f(virtual:tmp_44)``); structuring recovers
     the stored value and the same condition reads ``call:addr:f(const:7)``.
     This is comparison precision only. It is accepted only when every changed
-    condition and every ``if``/``if-body-calls`` effect pairs that way, each
-    added side is concrete, an effect added without a counterpart is an
-    ``if-body-calls`` membership of a paired condition, and the helper-call
-    multiset and every other observable field are unchanged.
+    condition, every ``if``/``if-body-calls`` effect and every
+    ``selector-return`` effect pairs that way, each added side is concrete, an
+    effect without a counterpart is an ``if-body-calls`` membership of a paired
+    condition (added) or of that kind naming only its own condition's calls
+    (removed), and the helper-call multiset and every other observable field
+    are unchanged.
     """
     delta, precision, before, after = _tail_delta_views_8616(diff)
     if not delta:
@@ -8956,15 +9112,13 @@ def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: ob
     if not _delta_other_fields_stable_8616(delta, frozenset({"conditions", "control_flow_effects"})):
         return
     control_added, control_removed = _membership_control_parts_8616(control_delta)
-    added_parts = _split_control_effects_8616(control_added)
-    removed_parts = _split_control_effects_8616(control_removed)
-    if added_parts is None or removed_parts is None:
+    parts = _call_argument_control_parts_8616(control_added, control_removed)
+    if parts is None or not _call_argument_effects_pair_8616(parts, added_conditions, removed_conditions):
         return
-    if not _removed_effects_pair_8616(removed_parts, added_parts):
-        return
-    if not _added_effects_are_paired_memberships_8616(added_parts, frozenset(added_conditions)):
-        return
-    if added_parts and not _helper_multiset_stable_gate_8616(delta.get("helper_calls"), before, after):
+    _selector_added, _selector_removed, added_parts, removed_parts = parts
+    if (added_parts or removed_parts) and not _helper_multiset_stable_gate_8616(
+        delta.get("helper_calls"), before, after,
+    ):
         return
     precision["unresolved_call_argument_precision_structuring"] = {
         "conditions": {"added": added_conditions, "removed": removed_conditions},

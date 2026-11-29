@@ -8672,6 +8672,104 @@ def test_tail_validation_keeps_call_argument_delta_with_other_observable_change(
     assert diff["changed"] is True
 
 
+_COMPARE16_LAST_BEFORE = "CmpEQ(call:addr:0x2103(virtual:tmp_271,virtual:tmp_272),const:0)"
+_COMPARE16_LAST_AFTER = "CmpEQ(call:addr:0x2103(const:32768,const:32768),const:0)"
+_SELECTOR_RETURN_BEFORE = (
+    'selector-return:{"condition":"CmpEQ(call:addr:0x2103(virtual:tmp_271,virtual:tmp_272),const:0)",'
+    '"false_returns":["const:16"],"inverse_condition":"CmpNE(call:addr:0x2103(virtual:tmp_271,virtual:tmp_272),const:0)",'
+    '"true_returns":["const:255"]}'
+)
+_SELECTOR_RETURN_AFTER = (
+    'selector-return:{"condition":"CmpEQ(call:addr:0x2103(const:32768,const:32768),const:0)",'
+    '"false_returns":["const:16"],"inverse_condition":"CmpNE(call:addr:0x2103(const:32768,const:32768),const:0)",'
+    '"true_returns":["const:255"]}'
+)
+
+
+def _compare16_tail_summaries(selector_after=_SELECTOR_RETURN_AFTER, removed_membership="addr:0x2103"):
+    """Build the tail of the word_comparisons@msc51 main's structuring delta.
+
+    The last check's call is nested by the pre-structuring surface inside the
+    body of the branch that tests its own result (``if-body-calls`` of its own
+    condition), and its selector-return guard reads the call through carriers.
+    """
+    helpers = (*_CALL_ARGUMENT_HELPERS, "addr:0x2103")
+    before, after = _call_argument_precision_summaries(
+        (*_CALL_ARGUMENT_BEFORE, _COMPARE16_LAST_BEFORE),
+        (*_CALL_ARGUMENT_AFTER, _COMPARE16_LAST_AFTER),
+        (*tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE),
+         f"if:{_COMPARE16_LAST_BEFORE}",
+         f"if-body-calls:{_CALL_ARGUMENT_BEFORE[0]}:addr:0x1f60",
+         f"if-body-calls:{_COMPARE16_LAST_BEFORE}:{removed_membership}",
+         _SELECTOR_RETURN_BEFORE),
+        (*tuple(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER),
+         f"if:{_COMPARE16_LAST_AFTER}",
+         f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x1f60",
+         selector_after),
+        helpers,
+    )
+    return before, after
+
+
+def test_tail_validation_call_argument_precision_pairs_selector_return_and_self_membership():
+    """A selector-return guard resolving its carriers and a self-nested call membership are precision.
+
+    word_comparisons@msc51 main: the last ``add_wrap_u16`` check guards the
+    final selector return and its call was listed in the body of its own
+    branch. Both differences are the same carrier-to-value resolution; no call
+    became conditional or unconditional.
+    """
+    before, after = _compare16_tail_summaries()
+
+    diff = compare_x86_16_tail_validation_summaries(before, after)
+
+    assert diff["changed"] is False
+    assert diff["status"] == "stable"
+    assert diff["delta"]["control_flow_effects"] == {"added": (), "removed": ()}
+    assert diff["delta"]["conditions"] == {"added": (), "removed": ()}
+    precision = diff["precision_improvements"]["unresolved_call_argument_precision_structuring"]
+    assert sorted(precision["control_flow_effects"]["removed"]) == sorted((
+        *(f"if:{condition}" for condition in _CALL_ARGUMENT_BEFORE),
+        f"if:{_COMPARE16_LAST_BEFORE}",
+        f"if-body-calls:{_CALL_ARGUMENT_BEFORE[0]}:addr:0x1f60",
+        f"if-body-calls:{_COMPARE16_LAST_BEFORE}:addr:0x2103",
+        _SELECTOR_RETURN_BEFORE,
+    ))
+    assert sorted(precision["control_flow_effects"]["added"]) == sorted((
+        *(f"if:{condition}" for condition in _CALL_ARGUMENT_AFTER),
+        f"if:{_COMPARE16_LAST_AFTER}",
+        f"if-body-calls:{_CALL_ARGUMENT_AFTER[0]}:addr:0x1f60",
+        _SELECTOR_RETURN_AFTER,
+    ))
+
+
+@pytest.mark.parametrize(
+    ("selector_after", "removed_membership"),
+    [
+        # the false arm returns another value: another selector
+        (_SELECTOR_RETURN_AFTER.replace('"const:16"', '"const:17"'), "addr:0x2103"),
+        # the inverse guard keeps its carriers
+        (_SELECTOR_RETURN_AFTER.replace("CmpNE(call:addr:0x2103(const:32768,const:32768),const:0)",
+                                 "CmpNE(call:addr:0x2103(virtual:tmp_271,virtual:tmp_272),const:0)"), "addr:0x2103"),
+        # the guard compares another constant: not the same condition
+        (_SELECTOR_RETURN_AFTER.replace("CmpEQ(call:addr:0x2103(const:32768,const:32768),const:0)",
+                                 "CmpEQ(call:addr:0x2103(const:32768,const:32768),const:1)"), "addr:0x2103"),
+        # a different call leaves the branch body: a real control change
+        (_SELECTOR_RETURN_AFTER, "addr:0x1faa"),
+        # two calls leave the branch body: not only its own condition's call
+        (_SELECTOR_RETURN_AFTER, "addr:0x2103,addr:0x1faa"),
+    ],
+)
+def test_tail_validation_keeps_unpaired_selector_return_or_foreign_membership_delta(selector_after, removed_membership):
+    """Only the same selector-return with resolved carriers and only a self-nested membership are precision."""
+    before, after = _compare16_tail_summaries(selector_after, removed_membership)
+
+    diff = compare_x86_16_tail_validation_summaries(before, after)
+
+    assert diff["changed"] is True
+    assert "unresolved_call_argument_precision_structuring" not in diff["precision_improvements"]
+
+
 def test_tail_validation_call_argument_resolution_targets_only_call_arguments():
     """Resolution is limited to ``virtual:tmp_N`` call arguments; other carriers stay."""
     from inertia.validation.tail_validation import _unresolved_arguments_resolved_8616
