@@ -1411,7 +1411,7 @@ class _DefUseWalker8616:
                 continue
             if inherited is None:
                 inherited = _inherited_instruction_addresses_8616(expr)
-            machine_addr = self._machine_read_instruction_8616(read, inherited)
+            machine_addr = self._machine_read_instruction_8616(read, inherited, defined)
             if machine_addr is not None:
                 # The machine program reads the same frame bytes undefined at the
                 # same instruction: the structured read reproduces it.
@@ -1426,7 +1426,9 @@ class _DefUseWalker8616:
             self.report.issues.append(DefUseIssue8616(storage=read.storage, context=context))
 
     @cython.ccall
-    def _machine_read_instruction_8616(self, read: _DefUseValueRead8616, inherited: object) -> int | None:
+    def _machine_read_instruction_8616(
+        self, read: _DefUseValueRead8616, inherited: object, defined: object,
+    ) -> int | None:
         """Return the instruction of a frame read the machine program makes uninitialized, else None."""
         evidence = self.machine_uninitialized_reads
         key = read.storage
@@ -1449,11 +1451,26 @@ class _DefUseWalker8616:
         block_addr = located[1] if isinstance(located[1], int) else evidence.block_containing_8616(instruction_addr)
         if not isinstance(block_addr, int):
             return None
-        if evidence.reads_uninitialized_before_8616(
-            block_addr, instruction_addr, range(key.offset, key.offset + key.width),
-        ):
+        span = range(key.offset, key.offset + key.width)
+        if evidence.reads_uninitialized_before_8616(block_addr, instruction_addr, span):
             return instruction_addr
-        return None
+        # A straddling read mixes callee-written and caller-provided bytes: the
+        # machine reproduces it when the machine reads every byte the structured
+        # program has not already defined at this instruction.
+        machine_bytes = evidence.unread_bytes_before_8616(block_addr, instruction_addr, span)
+        if not machine_bytes:
+            return None
+        uncovered: list[cython.longlong] = []
+        byte: cython.longlong
+        for byte in span:
+            if _DefUseStorageByte8616(kind=key.kind, offset=byte, region=key.region, ssa_id=key.ssa_id) not in defined:
+                uncovered.append(byte)
+        if not uncovered:
+            return None
+        for byte in uncovered:
+            if byte not in machine_bytes:
+                return None
+        return instruction_addr
 
     @cython.ccall
     def _read_is_defined_8616(

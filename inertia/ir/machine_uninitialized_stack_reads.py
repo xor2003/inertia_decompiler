@@ -122,6 +122,33 @@ class MachineUninitializedStackReads8616:
                 return False
         return True
 
+    def unread_bytes_before_8616(
+        self,
+        block_addr: cython.longlong,
+        instruction_addr: cython.longlong,
+        byte_offsets: object,
+    ) -> tuple[cython.longlong, ...]:
+        """Return the bytes read unassigned in ``block_addr`` at or before the instruction.
+
+        A straddling read mixes callee-written and caller-provided bytes: the
+        walker asks which bytes of one structured read the machine reads
+        unassigned, instead of demanding that every byte does.
+        """
+        block_spans = self.spans.get(block_addr)
+        if block_spans is None:
+            return ()
+        unread: list[cython.longlong] = []
+        byte: object
+        for byte in builtins.iter(byte_offsets):
+            intervals = block_spans.get(byte)
+            if intervals and any(
+                load_addr <= instruction_addr
+                and (store_addr is None or instruction_addr < store_addr)
+                for load_addr, store_addr in builtins.iter(intervals)
+            ):
+                unread.append(byte)
+        return tuple(unread)
+
     def block_containing_8616(self, instruction_addr: cython.longlong) -> cython.longlong | None:
         """Return the latest reachable block starting at or before the instruction address."""
         candidate: cython.longlong | None = None

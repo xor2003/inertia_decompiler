@@ -1542,6 +1542,57 @@ def _machine_reads_argument_bytes() -> IRFunctionArtifact:
     )
 
 
+def _machine_reads_one_byte_of_two() -> IRFunctionArtifact:
+    """The callee stores BP+8 first and only then reads the BP+8 word: byte 9 stays caller-defined."""
+    def frame(offset: int, size: int = 1) -> IRAddress:
+        return IRAddress(
+            space=MemSpace.SS, base=("bp",), offset=offset, size=size,
+            status=AddressStatus.STABLE, segment_origin=SegmentOrigin.PROVEN,
+        )
+
+    def load(addr: int, offset: int, size: int = 1) -> IRInstr:
+        return IRInstr(op="LOAD", dst=None, args=(frame(offset, size),), size=size, addr=addr)
+
+    def store(addr: int, offset: int, size: int = 1) -> IRInstr:
+        return IRInstr(op="STORE", dst=None, args=(frame(offset, size), None), size=size, addr=addr)
+
+    return IRFunctionArtifact(
+        function_addr=0x1FFB,
+        blocks=(
+            IRBlock(
+                addr=0x1FFB,
+                instrs=(
+                    store(0x2010, 8, 1),
+                    load(0x2016, 8, 2),
+                ),
+            ),
+        ),
+    )
+
+
+def test_def_use_a_straddling_read_reproduces_the_machine_byte_precisely() -> None:
+    """One defined byte plus one machine-read byte is evidence; a hole the machine never reads stays an issue."""
+    codegen = _codegen()
+    word = _local_view(8, 2, codegen, "packed")
+    byte = _local_view(8, 1, codegen, "low")
+    read = CBinaryOp("Add", word, _const(1, codegen), codegen=codegen, tags={"ins_addr": 0x2016, "vex_block_addr": 0x1FFB})
+    root = CStatements(
+        [
+            CAssignment(byte, _const(3, codegen), codegen=codegen),
+            CAssignment(word, read, codegen=codegen),
+        ],
+        codegen=codegen,
+    )
+    evidence = collect_machine_uninitialized_stack_reads_8616(_machine_reads_one_byte_of_two())
+
+    accepted = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert accepted.passed and accepted.failure_count == 0
+    assert accepted.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP+0x8:size2:root.stmt1.rhs@0x2016",
+    )
+
+
 def test_def_use_argument_frame_reads_the_machine_makes_are_evidence() -> None:
     """The callee's read of caller-provided bytes reproduces the machine; BP+0..3 stay refused."""
     codegen = _codegen()

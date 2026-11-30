@@ -1686,9 +1686,18 @@ range. Tests: two argument-region tests in `tests/ir/test_machine_uninitialized_
 "positive offsets are refused" test now asserts the return region BP+0..3 is the refusal boundary), and
 `test_def_use_argument_frame_reads_the_machine_makes_are_evidence` in `tests/validation/test_x86_16_validation_dataflow.py`.
 
+**Follow-up: byte-precise evidence for straddling reads (2026-12-01).** A word read at BP+0x10 whose low byte the
+callee already stored mixes callee-written and caller-provided bytes; the all-bytes query refused the evidence, so the
+read stayed an issue. The IR owner gained `unread_bytes_before_8616` (which bytes of the span are read unassigned at
+the instruction) and the walker's machine-read path accepts a read when every byte its live `defined` set lacks is
+machine-read at that instruction — byte-precise, with the defined bytes matched by their
+`_DefUseStorageByte8616` identity. Test: `test_def_use_a_straddling_read_reproduces_the_machine_byte_precisely`
+(stores BP+8 byte, then reads the BP+8 word: evidence names exactly byte 9).
+
 **Verified, and what remains.** `struct_value_abi@bc31` direct lane: `0x2212` `def_use=7` → `def_use=2` (one
-`BP+0x10` read whose instruction tags the evidence did not match yet, one register-carrier `reg+0x10` read);
-`0x225d` now reaches gcc and fails on `-Werror=uninitialized` (`arg_7`, `local_5`) — the callee reads arguments its
-prototype does not declare. Both remaining shapes need the caller's pushed-argument evidence (callsite
+`BP+0x10` read whose IR rows still need inspection, one register-carrier `reg+0x10` read — the machine-read path
+covers STACK_LOCAL only); `0x225d` now reaches gcc and fails on `-Werror=uninitialized` (`arg_7`, `local_5`) — the
+callee reads arguments its prototype does not declare. Both remaining shapes need (a) the machine-read evidence for
+register carriers whose machine coordinate is a BP slot, and (b) the caller's pushed-argument evidence (callsite
 `arg_widths`/cleanup or the callee's `ret imm`) to define the callee's incoming stack range in the def-use entry
 state — the direction-reversed sibling of the callee-written frame ranges.
