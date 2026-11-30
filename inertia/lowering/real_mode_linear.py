@@ -10801,6 +10801,9 @@ def _stack_move_source_stack_slot_expr_8616(
     source = _resolve_direct_stack_update_cvar_8616(codegen, fact.source_offset, fact.width)
     if source is None:
         return None
+    # angr's CBinaryOp compares operand sizes whenever the signedness differs, so
+    # every operand type must carry the codegen's arch.
+    _bind_c_expr_type_to_codegen_arch_8616(codegen, source)
     if fact.source_op is DirectStackMoveExpressionOp8616.ADD:
         immediate = int(fact.source_immediate)
         if immediate == 0:
@@ -10812,7 +10815,7 @@ def _stack_move_source_stack_slot_expr_8616(
             codegen=codegen,
         )
     if fact.source_op is DirectStackMoveExpressionOp8616.SIGNED_DIV2:
-        signed_type = SimTypeShort(True)
+        signed_type = _bind_type_to_codegen_arch_8616(codegen, SimTypeShort(True))
         signed_source = CSemanticCast8616(
             target_type,
             signed_type,
@@ -10859,6 +10862,8 @@ def _stack_move_source_stack_slot_binary_expr_8616(
     rhs = _resolve_direct_stack_update_cvar_8616(codegen, fact.source_rhs_offset, fact.width)
     if lhs is None or rhs is None:
         return None
+    _bind_c_expr_type_to_codegen_arch_8616(codegen, lhs)
+    _bind_c_expr_type_to_codegen_arch_8616(codegen, rhs)
     if fact.source_op is DirectStackMoveExpressionOp8616.SUB:
         signed_type = SimTypeShort(True) if fact.width == 2 else SimTypeChar(True)
         signed_type = _bind_type_to_codegen_arch_8616(codegen, signed_type)
@@ -11154,7 +11159,7 @@ def _segmented_memory_source_expr_8616(
     index_expr = _resolve_direct_stack_update_cvar_8616(codegen, fact.source_index_offset, 2)
     if index_expr is None:
         return None
-    offset_type = _type_for_access_width_8616(2)
+    offset_type = _bind_type_to_codegen_arch_8616(codegen, _type_for_access_width_8616(2))
     if fact.source_index_shift:
         index_expr = structured_c.CBinaryOp(
             "Shl",
@@ -11198,7 +11203,7 @@ def _direct_stack_move_source_expr_8616(
 ) -> StructuredAstValue | None:
     """Build a C expression for a binary-proven direct stack MOV source."""
     handler: object
-    target_type = _type_for_access_width_8616(fact.width)
+    target_type = _bind_type_to_codegen_arch_8616(codegen, _type_for_access_width_8616(fact.width))
     dispatch = {
         DirectStackMoveSourceKind8616.IMMEDIATE: _stack_move_source_immediate_8616,
         DirectStackMoveSourceKind8616.STACK_SLOT: _stack_move_source_stack_slot_8616,

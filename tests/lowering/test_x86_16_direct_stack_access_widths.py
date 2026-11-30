@@ -15,10 +15,12 @@ from inertia.lowering.instruction_bp_stack_access import (
     InstructionBpStackAccessEvidence8616,
 )
 from inertia.lowering.real_mode_linear import (
+    DirectStackMoveExpressionOp8616,
     DirectStackMoveFact8616,
     DirectStackMoveSourceKind8616,
     RealModeLinearStackAccess8616,
     _direct_stack_move_destination_expr_8616,
+    _direct_stack_move_source_expr_8616,
     _is_same_stack_move_assignment_8616,
     _resolve_direct_stack_update_cvar_8616,
     stack_cvar_for_stable_ss_linear_access_8616,
@@ -324,3 +326,55 @@ def test_a_field_store_already_in_the_tree_is_the_materialized_form_of_the_fact(
     assert _is_same_stack_move_assignment_8616(existing, rebuilt, source) is True
     other_field = _direct_stack_move_destination_expr_8616(codegen, _member_store(-14, 2), owner)
     assert _is_same_stack_move_assignment_8616(existing, other_field, source) is False
+
+
+def _slot_expr_codegen(width: int = 2):
+    """A codegen with one word slot at BP-6, projected like the pipeline's frame."""
+    arch = Arch86_16()
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=arch), cstyle_null_cmp=False, show_casts=False,
+        cfunc=SimpleNamespace(addr=0x1000, variables_in_use={}, unified_local_vars={}, arg_list=()),
+        next_idx=lambda _name: 1, next_node_idx=lambda: 1, next_ident=lambda name: name,
+    )
+    variable = SimStackVariable(-6, width, base="bp", name="index")
+    # An angr-manager variable may carry an unbound type; the crash needs that shape.
+    type_ = SimTypeChar(False) if width == 1 else SimTypeShort(False)
+    saved = structured_c.CVariable(variable, variable_type=type_, codegen=codegen)
+    codegen.cfunc.variables_in_use[variable] = saved
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=saved, bp_offset=-6, entry_sp_offset=-4, size=width,
+    )
+    return codegen
+
+
+def _slot_expr_fact(**changes) -> DirectStackMoveFact8616:
+    """A direct store of ``(slot <op> immediate)`` from BP-6 into BP-4."""
+    return DirectStackMoveFact8616(
+        dst_offset=-4, width=2, source_kind=DirectStackMoveSourceKind8616.STACK_SLOT_EXPR,
+        ins_addr=0x2054, source_offset=-6, source_immediate=2, **changes,
+    )
+
+
+@pytest.mark.parametrize(
+    ("op", "label"),
+    [
+        (DirectStackMoveExpressionOp8616.SIGNED_DIV2, "div"),
+        (DirectStackMoveExpressionOp8616.ADD, "add"),
+        (DirectStackMoveExpressionOp8616.SHL, "shl"),
+    ],
+)
+def test_a_stack_slot_expr_source_binds_every_type_to_the_arch(op, label) -> None:
+    """``compute_common_type`` needs sizes, so an unbound operand type crashes the whole decompiler.
+
+    sva-bc31 0x2212 died with ``ValueError: Can't tell my size without an arch!`` inside angr's
+    CBinaryOp when the direct-stack source expression mixed an arch-less constant type with a cast.
+    """
+    codegen = _slot_expr_codegen()
+
+    source = _direct_stack_move_source_expr_8616(codegen, _slot_expr_fact(source_op=op))
+
+    assert isinstance(source, structured_c.CBinaryOp)
+    assert source.lhs.type._arch is not None or label == "shl"
+    for operand_type in (getattr(source.rhs, "type", None), getattr(source, "common_type", None)):
+        if operand_type is not None:
+            assert operand_type._arch is not None

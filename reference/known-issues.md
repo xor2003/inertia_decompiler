@@ -1653,3 +1653,26 @@ against `1195442d9` builds of the four modules: every failure on the tree is in 
 **Next gates.** bc31: pointer-argument type compatibility between a callee prototype's pointee and the addressed
 frame slot (Types/Lowering). msc51: the six byte-compare condition surfaces and the `ss << 4` leak, then the stage
 budget.
+
+### A stack-move source expression mixed an arch-less type and crashed the decompiler (2026-11-30)
+
+**Symptom.** `struct_value_abi@bc31-small` callee `0x2212` (and the same slot in the earlier sweeps): angr logged
+`ValueError: Can't tell my size without an arch!` with resilience, the function's attempt is `error`/`uncollected`,
+the case decompile_failed.
+
+**Cause.** `_direct_stack_move_source_expr_8616` built `target_type = _type_for_access_width_8616(fact.width)` — a
+bare `SimTypeShort(False)` with no `_arch` — and `_stack_move_source_stack_slot_expr_8616`'s `SIGNED_DIV2` branch
+built another bare `SimTypeShort(True)`. angr's `CBinaryOp.compute_common_type` compares sizes exactly when the two
+operand signedness differ, and `.size` without an arch raises. The sibling binary builder already bound its types
+with `_bind_type_to_codegen_arch_8616`; the dispatcher and this branch did not.
+
+**Fix.** Bind `target_type` in the dispatcher, the SIGNED_DIV2 branch's local type, and the segmented source
+expression's `offset_type`, and bind the resolved source cvar's type before every CBinaryOp (an angr-manager
+variable may carry an unbound type — the real crash hit exactly that shape, which the first fixture missed).
+Red/green: three parametrized tests in `tests/lowering/test_x86_16_direct_stack_access_widths.py` build the
+source expression from an unbound-typed slot; they raise the exact ValueError on the old build and pass on the fix.
+
+**Verified.** Direct lane `0x2212`: exit 1 with the ValueError → exit 4 with generated C; the refusal moved to the
+next family — `def_use=7`: `uninitialized-read:stack-local:SS:BP+0x10:size2`, `SS:BP+0x9:size2`, … — the callee's
+ARGUMENT reads (positive BP) with no caller pushed-argument evidence in the def-use walk, the same family as the
+recorded `sva-bc31 0x225d/0x2432 BP+0x7/BP+0x5` gate.
