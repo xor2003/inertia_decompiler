@@ -30,6 +30,11 @@ import cython
 from .core import AddressStatus, IRAddress, IRBlock, IRInstr, MemSpace
 from .function_artifact import IRFunctionArtifact
 
+#: Machine-BP offsets below this hold the saved BP and the return address;
+#: the caller-provided argument region starts at BP+4.
+_RETURN_REGION_END_8616: cython.longlong = 4
+
+
 __all__ = [
     "MachineUninitializedStackReads8616",
     "MachineUninitializedStackReadsStats8616",
@@ -142,12 +147,19 @@ def empty_machine_uninitialized_stack_reads_8616(
 
 @cython.ccall
 def _frame_address_bytes_8616(address: object) -> tuple[cython.longlong, cython.longlong] | None:
-    """Return ``(first offset, size)`` of a STABLE SS address at a negative machine-BP offset."""
+    """Return ``(first offset, size)`` of a STABLE SS frame address outside the return region.
+
+    Negative machine-BP offsets are the callee's own frame; offsets at and above
+    BP+4 are the caller-provided argument region (BP+0..3 hold the saved BP and
+    the return address, which no callee reads as data). Both are frame bytes the
+    machine reads, and a read with no preceding callee store reproduces the
+    machine instead of inventing one.
+    """
     if not isinstance(address, IRAddress) or address.space is not MemSpace.SS:
         return None
     if address.status is not AddressStatus.STABLE or tuple(builtins.iter(address.base)) != ("bp",):
         return None
-    if not isinstance(address.offset, int) or address.offset >= 0:
+    if not isinstance(address.offset, int) or 0 <= address.offset < _RETURN_REGION_END_8616:
         return None
     if not isinstance(address.size, int) or address.size <= 0:
         return None

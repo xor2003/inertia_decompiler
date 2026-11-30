@@ -1434,7 +1434,11 @@ class _DefUseWalker8616:
             not isinstance(evidence, MachineUninitializedStackReads8616)
             or not evidence.complete
             or key.kind is not DefUseStorageKind8616.STACK_LOCAL
-            or key.offset >= 0
+            # The saved-BP and return-address region (BP+0..3) is never machine-read
+            # as data; negative offsets are the callee's own frame, BP+4 and above the
+            # caller-provided argument region. Both reproduce the machine when the IR
+            # owner proves the read precedes any store.
+            or 0 <= key.offset < 4
             or not key.definition_trackable
         ):
             return None

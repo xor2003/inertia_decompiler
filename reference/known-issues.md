@@ -1676,3 +1676,19 @@ source expression from an unbound-typed slot; they raise the exact ValueError on
 next family — `def_use=7`: `uninitialized-read:stack-local:SS:BP+0x10:size2`, `SS:BP+0x9:size2`, … — the callee's
 ARGUMENT reads (positive BP) with no caller pushed-argument evidence in the def-use walk, the same family as the
 recorded `sva-bc31 0x225d/0x2432 BP+0x7/BP+0x5` gate.
+
+**Follow-up — the machine-read evidence now covers the argument region (2026-12-01).** `_frame_address_bytes_8616`
+previously refused every non-negative offset, and the def-use walker mirrored that (`key.offset >= 0` → no evidence),
+so a callee's read of caller-provided bytes was reported `uninitialized-read` even though the machine makes exactly
+that read. The IR owner now covers every STABLE `ss:bp` byte outside the return region BP+0..3 (negative offsets =
+the callee's own frame, BP+4 and above = the caller-provided argument region), and the walker accepts the same
+range. Tests: two argument-region tests in `tests/ir/test_machine_uninitialized_stack_reads.py` (the old
+"positive offsets are refused" test now asserts the return region BP+0..3 is the refusal boundary), and
+`test_def_use_argument_frame_reads_the_machine_makes_are_evidence` in `tests/validation/test_x86_16_validation_dataflow.py`.
+
+**Verified, and what remains.** `struct_value_abi@bc31` direct lane: `0x2212` `def_use=7` → `def_use=2` (one
+`BP+0x10` read whose instruction tags the evidence did not match yet, one register-carrier `reg+0x10` read);
+`0x225d` now reaches gcc and fails on `-Werror=uninitialized` (`arg_7`, `local_5`) — the callee reads arguments its
+prototype does not declare. Both remaining shapes need the caller's pushed-argument evidence (callsite
+`arg_widths`/cleanup or the callee's `ret imm`) to define the callee's incoming stack range in the def-use entry
+state — the direction-reversed sibling of the callee-written frame ranges.

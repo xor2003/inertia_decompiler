@@ -1508,6 +1508,61 @@ def _masked_read_root(
     return CStatements([CAssignment(local, read, codegen=codegen)], codegen=codegen)
 
 
+def _machine_reads_argument_bytes() -> IRFunctionArtifact:
+    """An IR function whose machine code reads BP+8/BP+9 and first stores BP+8 late."""
+    def frame(offset: int, size: int = 1) -> IRAddress:
+        return IRAddress(
+            space=MemSpace.SS,
+            base=("bp",),
+            offset=offset,
+            size=size,
+            status=AddressStatus.STABLE,
+            segment_origin=SegmentOrigin.PROVEN,
+        )
+
+    def load(addr: int, offset: int, size: int = 1) -> IRInstr:
+        return IRInstr(op="LOAD", dst=None, args=(frame(offset, size),), size=size, addr=addr)
+
+    def store(addr: int, offset: int) -> IRInstr:
+        return IRInstr(op="STORE", dst=None, args=(frame(offset), None), size=1, addr=addr)
+
+    return IRFunctionArtifact(
+        function_addr=0x1FFB,
+        blocks=(
+            IRBlock(
+                addr=0x1FFB,
+                instrs=(
+                    load(0x2016, 8, 2),
+                    load(0x2018, 9),
+                    store(0x2024, 8),
+                    load(0x2027, 8),
+                ),
+            ),
+        ),
+    )
+
+
+def test_def_use_argument_frame_reads_the_machine_makes_are_evidence() -> None:
+    """The callee's read of caller-provided bytes reproduces the machine; BP+0..3 stay refused."""
+    codegen = _codegen()
+    argument = _local_view(8, 2, codegen, "arg")
+    tags = {"ins_addr": 0x2016, "vex_block_addr": 0x1FFB}
+    root = CStatements(
+        [CAssignment(argument, CBinaryOp("And", argument, _const(0xFFF8, codegen), codegen=codegen, tags=tags), codegen=codegen)],
+        codegen=codegen,
+    )
+    evidence = collect_machine_uninitialized_stack_reads_8616(_machine_reads_argument_bytes())
+
+    refused = validate_structured_def_use_8616(root)
+    accepted = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert refused.failure_count == 1 and not refused.passed
+    assert accepted.passed and accepted.failure_count == 0
+    assert accepted.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP+0x8:size2:root.stmt0.rhs@0x2016",
+    )
+
+
 def test_def_use_reads_the_machine_program_makes_uninitialized_are_evidence() -> None:
     """A read of an undefined local that the machine program makes too is not a decompiler defect."""
     codegen = _codegen()
