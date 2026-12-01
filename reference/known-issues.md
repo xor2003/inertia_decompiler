@@ -1601,6 +1601,12 @@ written by `fill_bytes` through its pointer argument, and no callee store summar
 census refuses that callee's indexed store (`store_address_unproven` at `0x2221`). `array_pointer_writes@msc51`
 additionally carries six `branch-condition:missing-surface` (the byte compares `0x21bd`…`0x220b`) and a forbidden
 final token `ss << 4`. This is the `storage.pointer_write` obligation of the plan.
+**RESOLVED for msc51 (2026-12-01):** `array_pointer_writes@msc51-small` now PASSES (scope=declared_function,
+discharge=conditional, wall 28.6 s, run exit 255) — the documented gates cleared as consequences of the day's
+conservative frame-object extent, the reference-assignment cast, and the field-address read skip. The apw
+family's remaining blocker is bc31-only: the main's entry-premise loss across regeneration (the
+stale-producer-identity project). The original text follows.
+`ss << 4` originally marked the` obligation of the plan.
 
 **apw-bc31 `char*` vs `unsigned short*` wrapper temporaries — full type-source map (2026-12-01).** gcc rejects
 generated.c:323/336/426 (`tmp_40 = &local_8, … sub_2212(tmp_40, …)`): the wrapper temp is `char *` (the callee's
