@@ -1681,6 +1681,20 @@ retained entry premise — the plan's conditional-vs-accepted policy question (w
 conditional with no premise for this shape), NOT a semantic guard; both stages preserve behavior end-to-end.
 Debug: `INERTIA_DEBUG_REWRITE_GATE=1` prints the gate snapshot.
 
+**The entry-premise loss mechanism, fully traced (2026-12-01):** `collect_entry_premise_8616`
+(declared_entry_premise) DOES collect the conditional receipt on the FIRST validation — all bindings hold
+(scope kind declared_function_entry, project/artifact/view/complete all True). After a codegen
+REGENERATION the binding breaks: the codegen's `_inertia_vex_ir_artifact` is a rebuilt artifact whose
+CANONICAL SOURCE GRAPH DIFFERS (`graphs_equal=False`, same function_addr) and a `CallSemanticProjection8616`
+is attached; `_codegen_source_bound_8616` requires the identical artifact object (or the projection's
+scoped-input identity chain) and the view's `complete_for(scope)` also goes False — the premise is refused,
+the stage row loses its premise, and the final acceptance refuses the conditional. A source-GRAPH-identity
+rebind was tried and is UNSOUND (the regen graph genuinely differs — the artifact is not a re-publication of
+the same source). The sound fix is owned by the regen pipeline: re-apply the segment state artifact after
+regeneration (`apply_x86_16_segment_state_artifact`'s retained-refresh path) — which itself must accept a
+rebuilt source by re-authenticating the declared entry link over the current artifact instead of object
+identity — the stale-producer-identity family shared with the pool-snapshot record identity debt.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
