@@ -201,25 +201,54 @@ def resolve_callee_segment_contract_8616(project: object, address: cython.longlo
     boundary: object
     resolution = registered_function_ir_artifact_8616(project, address)
     artifact = resolution.artifact
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[resolve-dbg] callee={address:#x} registered_artifact={artifact is not None} "
+            f"failure={getattr(resolution, 'failure', None)}",
+            file=_sys.stderr, flush=True,
+        )
     if artifact is None:
         if resolution.failure is not FunctionIRArtifactFailure8616.NOT_REGISTERED:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[resolve-dbg] callee={address:#x} REFUSE route-A failure={resolution.failure}", file=_sys.stderr, flush=True)
             return None
         boundary = mapped_entry_function_boundary_8616(project, address)
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[resolve-dbg] callee={address:#x} route-B boundary={boundary is not None}", file=_sys.stderr, flush=True)
         if boundary is not None:
             raw = build_x86_16_ir_function_artifact(project, boundary)
             artifact = publish_function_ir_artifact_8616(project, raw).artifact
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[resolve-dbg] callee={address:#x} route-B built={artifact is not None}", file=_sys.stderr, flush=True)
         else:
             ssa_resolution = function_ssa_artifact_at_address_8616(project, address)
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[resolve-dbg] callee={address:#x} route-C ssa_verdict={ssa_resolution.verdict}", file=_sys.stderr, flush=True)
             if ssa_resolution.verdict is not FunctionSSAArtifactVerdict8616.PROVEN:
                 return None
             artifact = registered_function_ir_artifact_8616(project, address).artifact
         if artifact is None:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[resolve-dbg] callee={address:#x} REFUSE all-routes artifact=None", file=_sys.stderr, flush=True)
             return None
     surface = _LocalContractSurface8616(
         artifact, build_x86_16_segment_state_artifact(artifact), SegmentFunctionContract(function_addr=address),
     )
     apply_x86_16_segment_function_contract(project, surface)
     contract = surface._inertia_segment_function_contract
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[resolve-dbg] callee={address:#x} contract={contract is not None} "
+            f"effects_complete={getattr(contract, 'effects_complete', None)}",
+            file=_sys.stderr, flush=True,
+        )
     return contract if contract.effects_complete else None
 
 
