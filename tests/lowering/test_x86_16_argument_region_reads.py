@@ -1,0 +1,202 @@
+"""Layer: Types/Lowering tests.
+Responsibility: a machine load at an argument-region byte that a unified spill variable
+swallowed renders as that byte's parameter; loads of the variable's own bytes, loads
+without a parameter, and writes stay unchanged.
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
+    CBinaryOp,
+    CConstant,
+    CStatements,
+    CVariable,
+)
+from angr.sim_type import SimTypeShort
+from angr.sim_variable import SimStackVariable
+
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.ir.core import AddressStatus, IRAddress, IRBlock, IRInstr, MemSpace, SegmentOrigin
+from inertia.ir.function_artifact import IRFunctionArtifact
+from inertia.lowering.argument_region_reads import redirect_argument_region_reads_8616
+
+
+class _Codegen:
+    def __init__(self) -> None:
+        self.project = SimpleNamespace(arch=Arch86_16())
+        self.cstyle_null_cmp = False
+        self.next_idx = lambda _name: 0
+        self.next_node_idx = lambda: 0
+        self.next_ident = lambda name: name
+        self.stmt_comments = {}
+        self.ins_comments = {}
+        self.expr_comments = {}
+        self.display_vvar_ids = False
+        self.show_local_types = False
+        self.show_casts = False
+        self.use_compound_assignments = False
+        self.const_formats = {}
+
+
+def _param(codegen: _Codegen, name: str, offset: int) -> CVariable:
+    return CVariable(
+        SimStackVariable(offset, 1, base="bp", name=name),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+
+
+def _ir_address(offset: int, *, base: tuple = ("bp",)) -> IRAddress:
+    return IRAddress(
+        space=MemSpace.SS,
+        base=base,
+        offset=offset,
+        size=1,
+        status=AddressStatus.STABLE,
+        segment_origin=SegmentOrigin.PROVEN,
+    )
+
+
+def _artifact(*rows: tuple[int, str, int]) -> IRFunctionArtifact:
+    """One entry block whose LOAD rows are (addr, op, bp offset) triples."""
+    instrs = tuple(
+        IRInstr(op=op, dst=None, args=(_ir_address(offset),), size=1, addr=addr)
+        for addr, op, offset in rows
+    )
+    return IRFunctionArtifact(function_addr=0x225D, blocks=(IRBlock(addr=0x225D, instrs=instrs),))
+
+
+def _world(load_rows: tuple[tuple[int, str, int], ...], *, unified_offset: int = -4):
+    """A caller whose body reads one unified spill variable under a tagged assignment.
+
+    The unified variable's machine offset is ``unified_offset``; the assignment
+    carries the machine instruction that loads an argument-region byte.
+    """
+    codegen = _Codegen()
+    parameter = _param(codegen, "local", 4)
+    spill = CVariable(
+        SimStackVariable(unified_offset, 1, base="bp", name="local_4"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    read = CBinaryOp(
+        "And", spill, CConstant(0xFF, SimTypeShort(False), codegen=codegen),
+        tags={"ins_addr": 0x226C, "vex_block_addr": 0x225D},
+        codegen=codegen,
+    )
+    result = _param(codegen, "saved", -8)
+    root = CStatements(
+        [CAssignment(result, read, tags={"ins_addr": 0x226C}, codegen=codegen)],
+        codegen=codegen,
+    )
+    codegen.cfunc = SimpleNamespace(
+        addr=0x225D, statements=root, arg_list=[parameter],
+        functy=None, prototype=None,
+    )
+    artifact = _artifact(*load_rows)
+    codegen._inertia_vex_ir_artifact = artifact
+    return codegen, root, spill, parameter
+
+
+def _render(node) -> str:
+    return node.c_repr(0, indent=False)
+
+
+def test_an_argument_region_load_reads_its_parameter() -> None:
+    """The machine load at BP+4 reads the caller-pushed parameter, not the spill."""
+    codegen, root, _spill, parameter = _world(((0x226C, "LOAD", 4),))
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.changed is True
+    assert stats.raw_fact_count == stats.classified_fact_count == 1
+    assert stats.materialized_count == 1 and stats.failure_count == 0
+    assert stats.closed is True
+    [statement] = root.statements
+    assert _render(statement.rhs.lhs) == _render(parameter)
+
+
+def test_a_load_of_the_variables_own_bytes_stays() -> None:
+    """The spill variable's own machine bytes are its reads: no redirect."""
+    codegen, root, spill, _parameter = _world(((0x226C, "LOAD", -4),))
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.changed is False
+    assert stats.normalized_fact_count == 0
+    [statement] = root.statements
+    assert statement.rhs.lhs is spill
+
+
+def test_a_load_without_a_parameter_at_that_offset_stays() -> None:
+    """An argument-region offset the interface did not materialize keeps the read."""
+    codegen, root, spill, _parameter = _world(((0x226C, "LOAD", 9),))
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.changed is False
+    assert stats.normalized_fact_count == 1 and stats.classified_fact_count == 0
+    [statement] = root.statements
+    assert statement.rhs.lhs is spill
+
+
+def test_a_read_without_a_located_instruction_stays() -> None:
+    """An untagged read carries no machine instruction: it stays."""
+    codegen, root, spill, _parameter = _world(((0x226C, "LOAD", 4),))
+    statement = root.statements[0]
+    statement.rhs.tags = {}
+    statement.tags = {}
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.raw_fact_count == 0 and stats.changed is False
+    [kept] = root.statements
+    assert kept.rhs.lhs is spill
+
+
+def test_a_write_is_never_redirected() -> None:
+    """The LHS of an assignment is a definition: the pass leaves it alone."""
+    codegen = _Codegen()
+    parameter = _param(codegen, "local", 4)
+    spill = CVariable(
+        SimStackVariable(-4, 1, base="bp", name="local_4"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    write = CAssignment(
+        spill,
+        CConstant(7, SimTypeShort(False), codegen=codegen),
+        tags={"ins_addr": 0x2271, "vex_block_addr": 0x225D},
+        codegen=codegen,
+    )
+    root = CStatements([write], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=0x225D, statements=root, arg_list=[parameter],
+        functy=None, prototype=None,
+    )
+    codegen._inertia_vex_ir_artifact = _artifact((0x2271, "STORE", 4))
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.raw_fact_count == 0 and stats.changed is False
+    [kept] = root.statements
+    assert kept is write
+
+
+def test_a_world_without_an_artifact_is_a_no_op() -> None:
+    codegen = _Codegen()
+    parameter = _param(codegen, "local", 4)
+    root = CStatements(
+        [CAssignment(_param(codegen, "saved", -8), parameter, codegen=codegen)],
+        codegen=codegen,
+    )
+    codegen.cfunc = SimpleNamespace(
+        addr=0x225D, statements=root, arg_list=[parameter],
+        functy=None, prototype=None,
+    )
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.changed is False and stats.raw_fact_count == 0

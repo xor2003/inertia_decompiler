@@ -2992,12 +2992,23 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
     scalar_values_changed = normalize_pointer_scalar_temporaries_8616(codegen)
     gp_state_changed = bool(lower_architectural_gp_register_state_8616(codegen))
     gp_stack_changed = bool(materialize_gp_stack_restores_8616(codegen))
+    from .argument_region_reads import redirect_argument_region_reads_8616
+    from .positive_bp_arguments import apply_authoritative_argument_names_to_render_8616
+
+    argument_reads_changed = bool(redirect_argument_region_reads_8616(codegen).changed)
+    names_changed = bool(
+        apply_authoritative_argument_names_to_render_8616(
+            codegen, getattr(codegen, "project", None),
+        )
+    )
     return (
         flags_changed
         or frame_objects_changed
         or scalar_values_changed
         or gp_state_changed
         or gp_stack_changed
+        or argument_reads_changed
+        or names_changed
     )
 
 

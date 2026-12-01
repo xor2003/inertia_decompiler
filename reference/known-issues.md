@@ -1792,3 +1792,17 @@ at 0x226c) — so tail validation passed and the run reached gcc. The gate is pu
 the C declaration. The honest fix is the projection of the ax byte-lane writes in the clinic (`mov al, [bp+4];
 mov ah, 0` must project the al write to the unified variable BEFORE the merge consumes it) — angr-side — or our
 structuring statement-order pass reordering the projection. Reaching for either is the next arc's opening task.
+
+**The render name lives on the unified variable (2026-12-01).** The probe (`arr_live_probe.py`) dumped the final
+variable map: the arg_list carries five byte params whose machine-BP offsets resolve 4..8; the body has TWO
+`local_4` cvars — the param slot view (machine bp+4, unified=False) and the push spill (machine bp-4, unified=True) —
+both rendering `local_4`. The authoritative rename (`_apply_authoritative_argument_names_8616`, the body rename by
+coordinates, the render-time `apply_authoritative_argument_names_to_render_8616` wired into
+`replay_final_codegen_projections_8616`) renames the PHYSICAL variable — but the body render takes the name from the
+UNIFIED variable, so the collision survives every rename. The honest fix is the render-level split of a unified
+variable whose occurrences span the frame boundary: the bp+4 occurrences (the machine loads) become the parameter
+expression, the bp-4 occurrences keep the spill variable. That is the slot-view machinery over unified variables —
+the next arc's opening project. The wiring added on the way: `argument_region_reads.py` (the redirect pass, wired in
+the Types prefix, both lowering replays and the final projection replay) and
+`apply_authoritative_argument_names_to_render_8616` (the render-time name application) — both remain correct and
+tested; they are necessary but not sufficient without the split.

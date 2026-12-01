@@ -192,6 +192,7 @@ from inertia.lowering.terminal_call_return_types import (
 from inertia.lowering.terminal_return_render_projection import (
     project_terminal_return_renderability_8616,
 )
+from inertia.lowering.argument_region_reads import redirect_argument_region_reads_8616
 from inertia.lowering.self_xor_zero_identities import lower_self_xor_zero_identities_8616
 from inertia.lowering.unobserved_call_results import lower_unobserved_call_result_assignments_8616
 from inertia.lowering.unobserved_returns import neutralize_unobserved_unresolved_returns_8616
@@ -2788,6 +2789,7 @@ def _replay_structuring_lowering_before_validation_8616(
     changed = materialize_call_return_conditions_8616(project, codegen) or changed
     changed = bool(_materialize_structuring_callsite_stack_arguments_8616(project, codegen)) or changed
     changed = lower_unobserved_call_result_assignments_8616(codegen) or changed
+    changed = bool(redirect_argument_region_reads_8616(codegen).changed) or changed
     changed = replay_call_return_switch_selectors_8616(codegen) or changed
     changed = bool(_materialize_structuring_pointer_arg_indirect_loads_8616(project, codegen)) or changed
     changed = bool(_materialize_structuring_stdlib_call_chains_8616(project, codegen)) or changed
@@ -2804,6 +2806,7 @@ def _replay_structuring_lowering_before_validation_8616(
     changed = bool(materialize_software_interrupt_calls_8616(codegen)) or changed
     changed = bool(materialize_software_interrupt_status_outputs_8616(codegen)) or changed
     changed = lower_unobserved_call_result_assignments_8616(codegen) or changed
+    changed = bool(redirect_argument_region_reads_8616(codegen).changed) or changed
     changed = bool(_prime_structuring_segment_global_semantics_8616(project, codegen)) or changed
     function = _current_structuring_function_8616(project, codegen)
     changed = bool(
@@ -3293,6 +3296,11 @@ def _lower_prepared_structuring_stack_semantics_8616(
     # call-input gate binds the call's context.
     with _timed_owner("self_xor_zero_identity_lowering"):
         changed = bool(lower_self_xor_zero_identities_8616(codegen).changed) or changed
+    # Argument-region machine loads a unified spill variable swallowed read the
+    # caller-pushed parameter, not the spill: redirect them after the argument
+    # interface materialized the parameters.
+    with _timed_owner("argument_region_read_redirect"):
+        changed = bool(redirect_argument_region_reads_8616(codegen).changed) or changed
     with _timed_owner("call_stack_input_lowering"):
         call_stack_input_lowering = apply_call_stack_input_lowering_8616(codegen)
     changed = bool(call_stack_input_lowering is not None and call_stack_input_lowering.changed) or changed

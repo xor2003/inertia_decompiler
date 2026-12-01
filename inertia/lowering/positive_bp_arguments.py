@@ -480,6 +480,13 @@ def materialize_positive_bp_arguments_8616(project: object, codegen: object) -> 
         _prune_stale_stack_arguments_8616(run, interface.desired_variables)
         or run.changed
     )
+    # The authoritative rename hits the interface's own variables; the body's
+    # slot views may be distinct cvars over the same machine coordinates. A
+    # body occurrence keeping the discovery name collides with an unrelated
+    # frame variable of the same name (struct_value_abi@bc31 0x225d: the
+    # bp+4 parameter slot view and the bp-4 push spill both rendered
+    # "local_4", and gcc read the uninitialized spill).
+    run.changed = _rename_body_slot_views_8616(run.codegen, interface) or run.changed
 
     run.codegen._inertia_positive_bp_argument_stats_8616 = (
         PositiveBpArgumentStats8616(
@@ -962,6 +969,73 @@ def _apply_authoritative_argument_names_8616(
 
 
 @cython.ccall
+def _renamed_authoritative_variables_8616(interface: object) -> dict:
+    """Return the desired variables whose authoritative name replaced the discovery name.
+
+    The key is the variable identity; the value is the authoritative name the
+    interface applied. Only actual renames qualify — a variable already named
+    identically contributes nothing.
+    """
+    renamed: dict = {}
+    candidate: object
+    index: object
+    for index, candidate in builtins.iter(enumerate(interface.desired)):
+        authoritative_name = interface.desired_names[index]
+        variable = getattr(candidate, "variable", None)
+        if variable is None or not isinstance(authoritative_name, str) or not authoritative_name:
+            continue
+        if operator.ne(getattr(variable, "name", None), authoritative_name):
+            renamed[id(variable)] = (variable, authoritative_name)
+    return renamed
+
+
+def _rename_body_slot_views_8616(codegen: object, interface: object) -> cython.bint:
+    """Rename the body's slot-view variables to their authoritative parameter names.
+
+    Two distinct machine addresses may share a discovery name; the interface's
+    authoritative name disambiguates the parameter occurrence. The body's
+    occurrences wrap their own variable objects, so the rename matches by the
+    resolved machine-BP offset and width — an unrelated frame variable of the
+    same name at a different address keeps its own.
+    """
+    return _rename_body_slot_views_by_coordinates_8616(
+        codegen, _renamed_authoritative_variables_8616(interface),
+    )
+
+
+def _rename_body_slot_views_by_coordinates_8616(codegen: object, renamed: dict) -> cython.bint:
+    """Rename the body's slot views by the machine coordinates of renamed variables."""
+    coordinates: dict = {}
+    target_variable: object
+    authoritative_name: object
+    for target_variable, authoritative_name in builtins.iter(renamed.values()):
+        offset = machine_bp_offset_for_stack_variable_8616(codegen, target_variable)
+        if not isinstance(offset, int):
+            continue
+        coordinates[(offset, int(getattr(target_variable, "size", 0) or 0))] = authoritative_name
+    if not coordinates:
+        return False
+    # Dynamic third-party angr codegen boundary: the tree is optional.
+    root = getattr(getattr(codegen, "cfunc", None), "statements", None)
+    if root is None:
+        return False
+    changed = False
+    node: object
+    for node in builtins.iter(_iter_c_nodes_deep_8616(root)):
+        if not isinstance(node, structured_c.CVariable) or not isinstance(node.variable, SimStackVariable):
+            continue
+        variable = node.variable
+        offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+        if not isinstance(offset, int):
+            continue
+        authoritative_name = coordinates.get((offset, int(getattr(variable, "size", 0) or 0)))
+        if authoritative_name is None or operator.eq(getattr(variable, "name", None), authoritative_name):
+            continue
+        variable.name = authoritative_name
+        changed = True
+    return changed
+
+
 def _positive_bp_source_types_8616(
     authoritative_prototype: object,
     preserve_existing_types: cython.bint,
@@ -1080,6 +1154,64 @@ def _prune_stale_stack_arguments_8616(
                 del run.unified_local_vars[variable]
                 changed = True
     return changed
+
+
+def apply_authoritative_argument_names_to_render_8616(codegen: object, project: object) -> cython.bint:
+    """Re-apply the authoritative argument names after a late codegen regeneration.
+
+    A regeneration re-derives the argument list and the body's slot views from
+    the variable manager, whose names are the discovery names. The authoritative
+    prototype's names are the rendered signature's names, so the argument list
+    and every body slot view at the same machine-BP offset and width must carry
+    them too — otherwise the body's parameter reads collide with an unrelated
+    frame variable of the same discovery name and gcc reads it uninitialized.
+    """
+    cfunc: object = getattr(codegen, "cfunc", None)
+    arg_list: object = getattr(cfunc, "arg_list", None) if cfunc is not None else None
+    if not arg_list:
+        return False
+    function: object = _function_for_codegen_8616(project, codegen)
+    authoritative = authoritative_function_prototype_8616(
+        project,
+        function,
+        argument_count=len(tuple(arg_list)),
+        minimum_source=PrototypeSource.SIGNATURES,
+    )
+    if authoritative is None:
+        return False
+    authoritative_names = tuple(authoritative.arg_names or ())
+    arguments = tuple(arg_list)
+    if len(authoritative_names) < len(arguments):
+        return False
+    renamed = _renamed_authoritative_variables_from_list_8616(
+        codegen, arguments, authoritative_names,
+    )
+    if not renamed:
+        return False
+    return _rename_body_slot_views_8616(codegen, renamed)
+
+
+def _renamed_authoritative_variables_from_list_8616(
+    codegen: object, arguments: tuple, authoritative_names: tuple,
+) -> dict:
+    """Rename the argument-list variables and collect their body-renames by machine coordinates."""
+    renamed: dict = {}
+    index: object
+    argument: object
+    for index, argument in builtins.iter(enumerate(arguments)):
+        authoritative_name = authoritative_names[index]
+        variable = getattr(argument, "variable", None)
+        if variable is None or not isinstance(authoritative_name, str) or not authoritative_name:
+            continue
+        if operator.ne(getattr(variable, "name", None), authoritative_name):
+            variable.name = authoritative_name
+        offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+        if not isinstance(offset, int):
+            continue
+        width = int(getattr(variable, "size", 0) or 0)
+        for byte in range(offset, offset + width):
+            renamed.setdefault((byte, 1), (variable, authoritative_name))
+    return renamed
 
 
 __all__ = ["PositiveBpArgumentStats8616", "materialize_positive_bp_arguments_8616"]
