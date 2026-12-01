@@ -11298,7 +11298,15 @@ def _same_scope_8616(
         and _unused_pool_replay_selected_8616(offered)
     ):
         return _complete_shared_replay_8616(offered, required, require_unused_entry_pool=True)
-    return offered.complete and required.complete
+    _fallback = offered.complete and required.complete
+    if __debug__ and not _fallback and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[scope-dbg] FINAL fallback offered_complete={offered.complete} required_complete={required.complete} "
+            f"same_obj={offered is required} off_kind={getattr(offered.kind, 'value', None)} req_kind={getattr(required.kind, 'value', None)}",
+            file=_sys.stderr, flush=True,
+        )
+    return _fallback
 
 
 @cython.ccall

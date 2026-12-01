@@ -1978,3 +1978,14 @@ come from resolution failing: they are built at the record-construction sites
 resolved by a different local lookup at build time, or the consumed records are a stale retained collection.
 NEXT POINTER: instrument the `callee` argument at construction sites 2517/4866 and the
 `_inertia_segment_call_preservation_collection_8616` retention across regen.
+
+**THE SMOKING GUN (2026-12-01, final instrumented round):** the closure builder is CLEAN post-regen
+(`[closure-dbg] callee=0x2212 retained-REUSE` — every callee's complete closure reuses from retention), and
+the failing record's `complete_for` refuses at the SCOPE SAMENESS line with
+`[scope-dbg] FINAL fallback offered_complete=True required_complete=False` — the RECORD's retained
+`required_scope` is an INCOMPLETE invocation-domain object (an older, in-flight generation retained at
+construction), while the offered proof scope is complete. The sameness final fallback demands BOTH complete;
+the stale-incomplete retained scope fails it. FIX OWNER: the record's `invocation_scope`/`invocation.premise`
+retention at construction (entry_domain_call_preservation) — retain the scope generation that is complete at
+retention time, or revalidate the retained scope's own completeness cascade post-regen instead of failing
+sameness on it. Tags now: [cf-dbg]/[closure-dbg] join the set under INERTIA_DEBUG_TIMING=1.

@@ -493,12 +493,22 @@ class EntryDomainCallPreservation8616:
         from .real16_invocation_domain import same_real16_entry_scope_8616
 
         if self.selector_projection is not None:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[cf-dbg] site={self.callsite_addr:#x} complete_for=False selector_projection", file=_sys.stderr, flush=True)
             return False
         with segment_call_dependency_traversal_scope_8616():
             required = self.required_scope
             if required is not None and not same_real16_entry_scope_8616(invocation_scope, required):
+                if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                    import sys as _sys
+                    print(f"[cf-dbg] site={self.callsite_addr:#x} complete_for=False scope_mismatch", file=_sys.stderr, flush=True)
                 return False
-            return _preservation_failure_8616(self) is None
+            _pf = _preservation_failure_8616(self)
+            if __debug__ and _pf is not None and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[cf-dbg] site={self.callsite_addr:#x} complete_for=False failure={_pf} callee={self.callee is not None}", file=_sys.stderr, flush=True)
+            return _pf is None
 
     @property
     def preserved_registers(self) -> object:
@@ -4130,9 +4140,15 @@ def _build_callee_closure_8616(
     surface: object
     guard_failure = _callee_resolution_guard_failure_8616(project, resolution, callee_addr)
     if guard_failure is not None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[closure-dbg] callee={callee_addr:#x} guard={guard_failure}", file=_sys.stderr, flush=True)
         return None, guard_failure
     surface = _closure_scope_bound_8616(project, callee_addr, invocation_scope)
     if invocation_scope is not None and surface is None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[closure-dbg] callee={callee_addr:#x} scope_unbound", file=_sys.stderr, flush=True)
         return None, EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
     retained = (resolution.retained_closures.get(callee_addr) if invocation_scope is None
                 else resolution.scoped_closures.get((callee_addr, id(invocation_scope))))
@@ -4142,8 +4158,14 @@ def _build_callee_closure_8616(
         # The identical registered callee's complete closure already
         # resolved once in this session: reuse performs no resolution, so
         # it neither spends ``remaining`` nor weakens the cap.
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[closure-dbg] callee={callee_addr:#x} retained-REUSE", file=_sys.stderr, flush=True)
         return retained, None
     if resolution.remaining <= 0:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[closure-dbg] callee={callee_addr:#x} BUDGET remaining={resolution.remaining}", file=_sys.stderr, flush=True)
         return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
     resolution.remaining -= 1
     prior_in_flight = resolution.in_flight
@@ -4157,6 +4179,9 @@ def _build_callee_closure_8616(
             callsite,
         )
         if route is None:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[closure-dbg] callee={callee_addr:#x} route_failure={route_failure}", file=_sys.stderr, flush=True)
             return None, route_failure
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
@@ -4167,6 +4192,9 @@ def _build_callee_closure_8616(
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
         if closure is None:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[closure-dbg] callee={callee_addr:#x} effect_closure=None", file=_sys.stderr, flush=True)
             return None, EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
     finally:
         resolution.in_flight = prior_in_flight
