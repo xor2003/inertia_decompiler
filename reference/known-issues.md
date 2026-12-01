@@ -1617,7 +1617,12 @@ falling back unchanged — commit below. Attempted and REVERTED (broke 12 materi
 in casts the binding identity check does not see through): `_pointer_converted_call_arguments_8616` casting pointer
 args to the callee's parameter type; re-adding it requires the replay's identity walk to look through a semantic cast.
 The postprocess declared-view swap (unified_local_vars scan) also reverted: the unified entries hold narrower/BOT
-snapshots, never the declaration type.
+snapshots, never the declaration type. ORDERING insight (final piece): the operand's variable IS the
+manager's declared local_8 variable (same identity, size 1, machine bp-8), and the manager's ushort type — the
+declaration's source — is set only LATER in the pipeline than the bp-addr argument materialization, so the
+contracts-time query still sees no type and falls back. The closing shape is a render-time replay of the wrapper
+temp's pointee (the same pattern as `apply_authoritative_argument_names_to_render_8616`), plus a call-boundary
+pointer cast whose identity the materialization replay can see through.
 
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
