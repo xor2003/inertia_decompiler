@@ -2346,20 +2346,35 @@ def _source_call_dependencies_8616(
                 if record.block is block and record.instruction is instruction
             )
             if len(records) != 1:
+                if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                    import sys as _sys
+                    print(f"[census-dbg] refuse records n={len(records)} at {instruction.addr:#x}", file=_sys.stderr, flush=True)
                 return None
             record = records[0]
             if operator.ne(record.callsite_addr, instruction.addr) or id(record) in consumed:
+                if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                    import sys as _sys
+                    print(f"[census-dbg] refuse addr/dup at {instruction.addr:#x}", file=_sys.stderr, flush=True)
                 return None
             consumed.add(id(record))
             if (record.selector_projection is None
                     and "cs" not in _call_preserved_registers_8616(record, scope)):
+                if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                    import sys as _sys
+                    print(f"[census-dbg] refuse cs-preserved at {instruction.addr:#x}", file=_sys.stderr, flush=True)
                 return None
             if record.required_scope is not None or record.selector_projection is not None:
                 expected.append(record)
     if operator.ne(len(consumed), len(proof.call_preservations)):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[census-dbg] refuse total consumed={len(consumed)} preservations={len(proof.call_preservations)}", file=_sys.stderr, flush=True)
         return None
     selectors = tuple(record for record in iter(expected) if record.selector_projection is not None)
     if operator.ne(len(_selector_call_batch_8616(selectors, scope)), len(selectors)):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[census-dbg] refuse selector batch selectors={len(selectors)}", file=_sys.stderr, flush=True)
         return None
     return tuple(sorted(expected, key=lambda record: record.callsite_addr))
 
@@ -2730,11 +2745,21 @@ def _final_application_seal_refused_8616(
         and operator.eq(proof.function_addr, pins.root)
         and operator.eq(pins.binding.function_addr, pins.root)
     )
-    return (
+    _result = (
         not identities_match or not roots_match
         or operator.ne(pins.binding.digest, pins.digest)
         or operator.ne(pins.digest, _source_digest_8616(artifact.function_addr, artifact.blocks))
     )
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[seal-dbg] refused identities={identities_match} roots={roots_match} "
+            f"binding_digest_eq={operator.eq(pins.binding.digest, pins.digest)} "
+            f"artifact_digest_eq={operator.eq(pins.digest, _source_digest_8616(artifact.function_addr, artifact.blocks))} "
+            f"addr={artifact.function_addr:#x} nblocks={len(artifact.blocks)}",
+            file=_sys.stderr, flush=True,
+        )
+    return _result
 
 
 @cython.ccall

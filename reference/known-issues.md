@@ -1717,7 +1717,20 @@ effects/outputs ledgers closed, addr coherence, register roles, `scoped_input.so
 ONLY failing term is the scoped VIEW's re-consumption refusing (`scoped_view_refused`; consistent with
 `view.complete_for(scope)` False in the premise binding). The fix belongs in the scoped-view consumption
 owner: why does re-consuming the declared lane's view over its own stable boundary refuse after a codegen
-regeneration. On the way, the project-intake reuse LANDED (`prepare_declared_entry_pipeline_8616` now hands
+regeneration.
+
+**The NINE-layer descent to the terminal refusal (2026-12-01, instrumented at every step):** premise →
+projection.complete → scoped_input.authenticates_outputs → authenticate() →
+consume_scoped_ir_boundary_projection (scoped_view_refused) → `_validated_application_for` →
+`_replay_authentic_8616` (`application_authentic=False`) → `apply_entry_jump_domain` returns **STALE_INPUT**
+with the refusal detail **"retained dependencies do not close over the source CALL census"** → the census term
+at `_source_call_dependencies_8616` line ~2354: **`"cs" not in _call_preserved_registers_8616(record, scope)`
+for the CALL at 0x22bb** (fill_bytes; no selector projection) → `record.preserved_registers_for(scope)` —
+which "returns no effects on refusal" — the record's OWN fresh preservation authentication refuses
+post-regen. LAYER 10 OPENS THERE: the call-preservation projection for the callee (the
+`refresh_segment_call_preservation_state_8616` / contracts registry family). Every other census term holds
+(records unique, addresses match, counts close). Debug tags: `[auth-dbg]`/`[seal-dbg]`/`[census-dbg]` under
+`INERTIA_DEBUG_TIMING=1`. A/B: 6 entry-jump/scoped-view test failures identical at HEAD. On the way, the project-intake reuse LANDED (`prepare_declared_entry_pipeline_8616` now hands
 the project's retained prepared pipeline to a fresh codegen — the retention docstring's exact stated purpose,
 "clinic may hand the identical input to a fresh codegen"); it does not alone close the gate (the view refusal
 is downstream) but keeps the artifact identity stable for the layers above. A/B: 6 declared-entry test

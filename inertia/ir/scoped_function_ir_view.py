@@ -360,6 +360,14 @@ def _application_authentic_8616(
     excluded fields), and its recorded consuming entry is the identical
     ``proof.invocation_scope`` object.
     """
+    if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[auth-dbg] status={application.status!r} refusals={len(application.refusals or ())} "
+            f"applied={len(application.applied or ())} admitted={len(proof.admitted or ())} "
+            f"details={[getattr(r, 'detail', None) or getattr(r, 'message', None) or str(r) for r in (application.refusals or ())][:2]}",
+            file=_sys.stderr, flush=True,
+        )
     if application.status is EntryJumpDomainApplicationStatus8616.EMPTY:
         if proof.source_binding.pending or proof.admitted or proof.refusals:
             return False
