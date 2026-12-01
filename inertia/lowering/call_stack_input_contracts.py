@@ -8,12 +8,14 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
+import typing
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimType, SimTypeArray, SimTypeBottom, SimTypeFunction, SimTypePointer
 from angr.sim_variable import SimTemporaryVariable
@@ -29,9 +31,6 @@ from .entry_stack_pointer_capture import (
     StackPointerCaptureFunction8616,
 )
 from .gp_register_state import runtime_gp_expression_view_8616
-import dataclasses
-import operator
-import builtins
 
 CALL_STACK_INPUT_BINDING_TAG_8616: str = "inertia_call_stack_input_binding_8616"
 
@@ -175,9 +174,13 @@ def call_stack_argument_value_type_8616(expression: object) -> SimType | None:
 
     Their designators become pointers, as they do at the original call. Pointer
     width comes from the expression's native project, including when an array
-    type has no attached architecture. No callee-name or rendered-text inference
-    participates in this conversion.
+    type has no attached architecture. An address-of expression converts to a
+    pointer to its operand's declared type — the variable manager's type, the
+    same source the C declaration renders — so a narrower typed view of the
+    same storage must not re-type the address. No callee-name or rendered-text
+    inference participates in this conversion.
     """
+    operand: object
     if not isinstance(expression, c.CExpression) or not isinstance(expression.type, SimType):
         return None
     type_ = expression.type
@@ -185,6 +188,11 @@ def call_stack_argument_value_type_8616(expression: object) -> SimType | None:
         pointee = type_.elem_type
     elif isinstance(type_, SimTypeFunction):
         pointee = type_
+    elif isinstance(expression, c.CUnaryOp) and expression.op in {"Reference", "AddressOf"}:
+        operand = expression.operand
+        pointee = _address_of_pointee_type_8616(expression.codegen, operand)
+        if pointee is None:
+            return type_
     else:
         return type_
     try:
@@ -195,6 +203,30 @@ def call_stack_argument_value_type_8616(expression: object) -> SimType | None:
     if not isinstance(arch, Arch):
         return None
     return SimTypePointer(pointee).with_arch(arch)
+
+
+@cython.ccall
+def _address_of_pointee_type_8616(codegen: object, operand: object) -> SimType | None:
+    """Return the declared type an address-of operand's C declaration renders.
+
+    The variable manager owns that type; the operand view's own snapshot may be
+    a narrower typed byte view of the same storage, which gcc would reject
+    against the rendered declaration.
+    """
+    # Dynamic third-party angr codegen boundary: the variable manager and the
+    # operand's variable are optional attributes.
+    manager = getattr(getattr(codegen, "cfunc", None), "variable_manager", None)
+    variable = getattr(operand, "variable", None)
+    if manager is None or variable is None:
+        return None
+    declared = None
+    try:
+        declared = manager.get_variable_type(variable)
+    except AttributeError:
+        return None
+    if isinstance(declared, SimType) and not isinstance(declared, SimTypeArray):
+        return declared
+    return None
 
 
 @cython.ccall

@@ -1602,6 +1602,23 @@ census refuses that callee's indexed store (`store_address_unproven` at `0x2221`
 additionally carries six `branch-condition:missing-surface` (the byte compares `0x21bd`…`0x220b`) and a forbidden
 final token `ss << 4`. This is the `storage.pointer_write` obligation of the plan.
 
+**apw-bc31 `char*` vs `unsigned short*` wrapper temporaries — full type-source map (2026-12-01).** gcc rejects
+generated.c:323/336/426 (`tmp_40 = &local_8, … sub_2212(tmp_40, …)`): the wrapper temp is `char *` (the callee's
+`a0`), while gcc types `&local_8` as `short unsigned int *` because the DECLARATION renders `unsigned short local_8;
+// [bp-0xa]`. The three type sources disagree: (1) the address source resolves the byte view at machine bp-8
+(`_direct_expr_bp_addr_8616` → `_stack_cvar_for_offset(offset, size_hint=1)` → the registry's exact 1-byte `char`
+projection named local_8); (2) the unified-local snapshot for the same name carries `BOT`
+(`('local_8', -10, 1, [('BOT', 1)])`); (3) the VARIABLE MANAGER types the 1-byte variable `unsigned short` — the
+declaration renders THAT, so gcc treats a 1-byte slot as a 2-byte object: the manager type itself is width-unfaithful.
+Root owner to fix: whoever types a 1-byte `SimStackVariable` as a 2-byte `unsigned short` in the variable manager (the
+byte-relabel/word-typing family). Landed on the way (safe, 66 tests): `call_stack_argument_value_type_8616` now
+derives a Reference argument's pointee from the variable MANAGER's type (the declaration's own source) when present,
+falling back unchanged — commit below. Attempted and REVERTED (broke 12 materialization tests by wrapping call args
+in casts the binding identity check does not see through): `_pointer_converted_call_arguments_8616` casting pointer
+args to the callee's parameter type; re-adding it requires the replay's identity walk to look through a semantic cast.
+The postprocess declared-view swap (unified_local_vars scan) also reverted: the unified entries hold narrower/BOT
+snapshots, never the declaration type.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
