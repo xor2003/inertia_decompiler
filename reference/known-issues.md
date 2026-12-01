@@ -1772,3 +1772,16 @@ a different family: the machine `push ax` / `pop dx` pair (the callee stores the
 push and reads it back through the pop) is projected as slot locals `local_4 [bp-0x6]` / `local_3 [bp-0x5]` whose C
 READ (`v7 = … | (local_4 & 0xff)`) precedes the WRITE (`local_4 = v8`) — a statement-ordering defect in the
 push/pop slot projection, not an argument-interface one.
+
+**The 0x225d push/pop projection: the al lane's alias (2026-12-01).** The IR rows are exact: `mov al, byte [bp+4]`
+(param byte, IR LOAD at SS:bp+4 STABLE) → `mov ah, 0` → `push ax` (two SP-relative STORE rows at SS:sp-2/sp-1) →
+… → `pop dx` (two SP-relative LOAD rows). The clinic's slot views `local_4 [bp-0x6]` / `local_3 [bp-0x5]` are the
+pushed bytes; the structured C reads `local_4` in `v7 = (v6 & 0xff00) | (local_4 & 0xff)` — that read IS the
+machine's `mov al, [bp+4]` (the parameter byte), so the variable manager unified the argument byte slot (machine
+bp+4) with the push spill slot (machine bp-4) into one variable. The read is machine-faithful (at that point the
+variable holds the parameter byte), but the variable is declared a local, so gcc refuses the read-before-first-write.
+The honest fix is in the clinic's variable model: the push spill slot (bp-4) and the argument byte (bp+4) are
+distinct machine addresses; either the unification must not cross the frame pointer boundary, or the unified
+variable's first-read value must be attributed to the argument region (machine-read evidence at the bp+4 source row).
+The full-frame machine-read evidence already proves the read machine-faithful (tail validation passes); the gate is
+purely the C declaration.
