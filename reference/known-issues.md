@@ -1624,6 +1624,22 @@ contracts-time query still sees no type and falls back. The closing shape is a r
 temp's pointee (the same pattern as `apply_authoritative_argument_names_to_render_8616`), plus a call-boundary
 pointer cast whose identity the materialization replay can see through.
 
+**apw-bc31 pointer-type gate CLOSED (`d53c5b1db` + follow-up, 2026-12-01).** The final shape: the render-time
+replay (`inertia/lowering/call_stack_input_render.py`, wired in `replay_final_codegen_projections_8616`) casts
+each binding-tagged wrapper's REFERENCE ASSIGNMENT RHS to the temporary's own type — `tmp_40 = (char
+*)&local_8` — derived from the pointee the C declaration renders (the unified_local_vars ENTRY type for the
+slot, matched by stack identity (base, offset, size, name); the variable manager holds NO type for these slots
+at render time, and the angr `callee_func.prototype` args are raw scalars, NOT the rendered `char *a0` — the
+forward declaration derives from the argument expression's own type). The temp-retype variant was tried first
+and correctly re-typed all three declaration sources (manager canonical key by tmp_id, variables_in_use cvar,
+unified entry) — it cleared gcc but broke the whole-tail identity: the postprocess discard turned destructive
+(`destructive postprocess rollback requires final C identity proof`). The assignment-cast shape keeps every
+declared type unchanged, so tail validation passes and gcc clears all three `-Werror=incompatible-pointer-types`
+sites (16 casts materialized). The apw-bc31 main's NEXT gate is now gcc `-Werror=maybe-uninitialized` on
+`local_2` ([bp-0x2], read at generated.c:442 inside the nested compare cascade) — the documented
+callee-written-frame-bytes family (fill_bytes stores through its pointer argument; no callee store summary
+reaches the def-use walk).
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in

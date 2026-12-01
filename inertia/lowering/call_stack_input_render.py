@@ -19,13 +19,12 @@ from __future__ import annotations
 
 import builtins
 import logging
-import operator
 import os
 
 import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypePointer
-from angr.sim_variable import SimTemporaryVariable
+from angr.sim_type import SimType, SimTypeArray, SimTypeFunction, SimTypePointer
+from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
 from .c_ast_utils import _iter_c_nodes_deep_8616
 from .call_stack_input_contracts import CALL_STACK_INPUT_BINDING_TAG_8616
@@ -84,165 +83,143 @@ def _reference_assignments_8616(statements: tuple) -> list:
     return pairs
 
 
-def _wrapper_call_8616(wrapper: object) -> structured_c.CFunctionCall | None:
-    """Return the wrapper's function call, else ``None``."""
-    node: object
-    for node in builtins.iter(_iter_c_nodes_deep_8616(wrapper)):
-        if isinstance(node, structured_c.CFunctionCall):
-            return node
-    return None
-
-
-def _call_parameter_types_8616(call: structured_c.CFunctionCall) -> tuple:
-    """Return the callee's declared parameter types."""
-    # Dynamic third-party angr boundary: the call's callee prototype is optional.
-    prototype = getattr(getattr(call, "callee_func", None), "prototype", None)
-    # Dynamic third-party angr boundary: the prototype's arg tuple is optional.
-    return tuple(getattr(prototype, "args", ()) or ())
-
-
-def _convert_pointer_argument_8616(
-    codegen: object,
-    call: structured_c.CFunctionCall,
-    parameter_types: tuple,
-    argument: object,
-) -> object:
-    """Wrap one pointer argument in the C conversion to its parameter type."""
-    index: object
-    parameter: object
-    # Dynamic third-party angr boundary: the argument's type is optional.
-    argument_type = getattr(argument, "type", None)
-    for index, parameter in builtins.iter(builtins.enumerate(parameter_types)):
-        if call.args is not None and index < len(call.args) and call.args[index] is argument:
-            if (
-                isinstance(parameter, SimTypePointer)
-                and isinstance(argument_type, SimTypePointer)
-                and argument_type is not parameter
-            ):
-                return CSemanticCast8616(argument_type, parameter, argument, codegen=codegen)
-            return argument
-    return argument
-
-
-
-def _retype_declared_temporary_8616(cfunc: object, manager: object, variable: object, variable_type: object) -> None:
-    """Retype the in-use view whose declaration renders one temporary.
-
-    The tree's assignment node may be a regen clone carrying its own variable
-    copy, so the view is matched by the temporary's identity (``tmp_id``), not
-    by object identity.
-    """
-    # Dynamic third-party angr cfunc boundary: the in-use map is optional.
-    variables_in_use = getattr(cfunc, "variables_in_use", None)
-    if not isinstance(variables_in_use, dict):
-        return
-    # Dynamic third-party angr boundary: the temporary's id is optional.
-    tmp_id = getattr(variable, "tmp_id", None)
-    for candidate_variable, cvar in variables_in_use.items():
-        # Dynamic third-party angr boundary: the candidate's id is optional.
-        candidate_id = getattr(candidate_variable, "tmp_id", None)
-        if candidate_id == tmp_id and isinstance(cvar, structured_c.CVariable):
-            cvar.variable_type = variable_type
-            # Dynamic third-party angr boundary: the manager setter is optional.
-            setter = getattr(manager, "set_variable_type", None)
-            if setter is not None:
-                setter(candidate_variable, variable_type)
-        _retype_unified_temporary_entry_8616(cfunc, tmp_id, variable_type)
-
-
-
-def _retype_unified_temporary_entry_8616(cfunc: object, tmp_id: object, variable_type: object) -> None:
-    """Rewrite one temporary's unified declaration entry with the new type.
-
-    The rendered declaration list reads ``unified_local_vars`` entry tuples,
-    so the entry's recorded type — not only the cvar or manager — must carry
-    the replayed type.
-    """
-    entry: object
-    # Dynamic third-party angr cfunc boundary: the unified map is optional.
-    unified_locals = getattr(cfunc, "unified_local_vars", None)
-    if not isinstance(unified_locals, dict):
-        return
-    for variable, entries in builtins.list(unified_locals.items()):
-        # Dynamic third-party angr boundary: the unified key's id is optional.
-        if getattr(variable, "tmp_id", None) != tmp_id or not isinstance(entries, (set, frozenset)):
-            continue
-        rebuilt = set()
-        for entry in entries:
-            if isinstance(entry, tuple) and len(entry) == 2:
-                cvar, _vartype = entry
-                if isinstance(cvar, structured_c.CVariable):
-                    cvar.variable_type = variable_type
-                rebuilt.add((cvar, variable_type))
-            else:
-                rebuilt.add(entry)
-        unified_locals[variable] = rebuilt
-
-
-
-
-
-def _convert_wrapper_call_arguments_8616(codegen: object, node: object, retyped_arguments: set) -> None:
-    """Insert the C pointer conversions for one wrapper's retyped arguments."""
-    call = _wrapper_call_8616(node)
-    if call is None:
-        return
-    parameter_types = _call_parameter_types_8616(call)
-    converted = [
-        (
-            _convert_pointer_argument_8616(codegen, call, parameter_types, argument)
-            if id(argument) in retyped_arguments
-            else argument
-        )
-        for argument in builtins.iter(tuple(call.args or ()))
-    ]
-    call.args = converted
-
-
 def _replay_one_wrapper_8616(
     codegen: object, cfunc: object, manager: object, node: object,
     stats: CallInputRenderReplayStats8616,
 ) -> None:
-    """Replay one binding-tagged wrapper's reference temporaries."""
+    """Cast one wrapper's reference assignments to the callee's parameter type.
+
+    The C declaration fixes the address expression's pointee (the declared slot
+    type), while the callee's parameter may view the same storage through a
+    different pointee width; the machine passes one 16-bit address. The
+    assignment's right-hand side carries the explicit C pointer conversion, so
+    the temporary keeps the parameter's type the call already expects.
+    """
     statements = _wrapper_statements_8616(node)
     assignments = _reference_assignments_8616(statements)
     if not assignments:
         return
     stats.normalized_fact_count += 1
-    lhs_types: list = []
-    for statement, _reference in builtins.iter(assignments):
-        # Dynamic third-party angr boundary: the temporary view's type is optional.
-        lhs_types.append(getattr(statement.lhs, "type", None))
-    if os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_TYPES"):
-        logging.getLogger(__name__).warning(
-            "[csi-render-replay] raw_assignments=%s lhs_types=%s",
-            len(assignments),
-            [str(t) for t in lhs_types],
-        )
-    if not any(isinstance(lhs_type, SimTypePointer) for lhs_type in lhs_types):
-        return
-    stats.classified_fact_count += 1
     materialized = 0
-    retyped_arguments: set = set()
-    for (statement, _reference), lhs_type in builtins.zip(assignments, lhs_types, strict=True):
-        if not isinstance(lhs_type, SimTypePointer):
+    for statement, reference in assignments:
+        # Dynamic third-party angr boundary: the temporary's type is optional.
+        target = getattr(statement.lhs, "type", None)
+        pointee = _render_pointee_type_8616(cfunc, manager, reference.operand)
+        pointer = _pointer_to_8616(codegen, pointee)
+        if (
+            not isinstance(target, SimTypePointer)
+            or not isinstance(pointer, SimTypePointer)
+            or pointer is target
+        ):
+            if os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_TYPES"):
+                logging.getLogger(__name__).warning(
+                    "[csi-cast-skip] target=%s pointee=%s",
+                    target, pointee,
+                )
             continue
-        # Dynamic third-party angr boundary: the manager's type getter.
-        getter = getattr(manager, "get_variable_type", None)
-        # Dynamic third-party angr boundary: the manager's type setter.
-        setter = getattr(manager, "set_variable_type", None)
-        if getter is None or setter is None:
-            continue
-        if operator.eq(getter(statement.lhs.variable), lhs_type):
-            continue
-        setter(statement.lhs.variable, lhs_type)
-        _retype_declared_temporary_8616(cfunc, manager, statement.lhs.variable, lhs_type)
-        retyped_arguments.add(id(statement.lhs))
+        if os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_TYPES"):
+            logging.getLogger(__name__).warning(
+                "[csi-cast] target=%s pointee=%s",
+                target, pointee,
+            )
+        stats.classified_fact_count += 1
+        statement.rhs = CSemanticCast8616(pointer, target, reference, codegen=codegen)
         materialized += 1
-    if not materialized:
-        return
-    _convert_wrapper_call_arguments_8616(codegen, node, retyped_arguments)
-    stats.materialized_count += materialized
+    if materialized:
+        stats.materialized_count += materialized
+
+
+def _pointer_to_8616(codegen: object, pointee: object) -> object:
+    """Return the project-bound pointer to one pointee type, else ``None``."""
+    if not isinstance(pointee, SimType):
+        return None
+    # Dynamic third-party angr codegen boundary: the project carries the arch.
+    arch = getattr(getattr(codegen, "project", None), "arch", None)
+    pointer = SimTypePointer(pointee)
+    if arch is None:
+        return pointer
+    try:
+        return pointer.with_arch(arch)
+    except AttributeError:
+        return pointer
+
+
+def _render_pointee_type_8616(cfunc: object, manager: object, operand: object) -> object:
+    """Return the operand's declared type at render time, resolving a clone.
+
+    The variable manager's type is the declaration's source; a regenerated tree
+    may clone the operand's variable, and the manager's type may live under the
+    original in-use variable (matched by the stack identity fields) or only in
+    the unified declaration entry the renderer prints.
+    """
+    # Dynamic third-party angr boundary: the operand's variable is optional.
+    variable = getattr(operand, "variable", None)
+    if variable is None:
+        return None
+    # Dynamic third-party angr boundary: the manager's type getter.
+    getter = getattr(manager, "get_variable_type", None)
+    declared = getter(variable) if getter is not None else None
+    if not isinstance(declared, SimType):
+        original = _original_stack_variable_8616(cfunc, variable)
+        if original is not None and original is not variable and getter is not None:
+            declared = getter(original)
+    if not isinstance(declared, SimType):
+        declared = _unified_entry_type_8616(cfunc, variable)
+    if isinstance(declared, SimType) and not isinstance(declared, (SimTypeArray, SimTypeFunction)):
+        return declared
+    return None
+
+
+def _original_stack_variable_8616(cfunc: object, variable: object) -> object:
+    """Return the in-use stack variable with one cloned variable's identity."""
+    if not isinstance(variable, SimStackVariable):
+        return None
+    # Dynamic third-party angr boundary: the in-use map is optional.
+    variables_in_use = getattr(cfunc, "variables_in_use", None)
+    if not isinstance(variables_in_use, dict):
+        return None
+    identity = (variable.base, variable.offset, variable.size, variable.name)
+    for candidate in variables_in_use:
+        if (
+            isinstance(candidate, SimStackVariable)
+            and (candidate.base, candidate.offset, candidate.size, candidate.name) == identity
+        ):
+            return candidate
+    return None
+
+
+def _unified_entry_type_8616(cfunc: object, variable: object) -> object:
+    """Return the unified declaration entry's recorded type for one slot.
+
+    The rendered declaration prints the unified entry's type, which the
+    variable manager may no longer (or not yet) hold; the entry itself is the
+    render-time truth for the declared pointee.
+    """
+    entry: object
+    vartype: object
+    if not isinstance(variable, SimStackVariable):
+        return None
+    # Dynamic third-party angr boundary: the unified map is optional.
+    unified_locals = getattr(cfunc, "unified_local_vars", None)
+    if not isinstance(unified_locals, dict):
+        return None
+    identity = (variable.base, variable.offset, variable.size, variable.name)
+    for key, entries in unified_locals.items():
+        if not isinstance(entries, (set, frozenset, tuple, list)):
+            continue
+        if not isinstance(key, SimStackVariable):
+            continue
+        if (key.base, key.offset, key.size, key.name) != identity:
+            continue
+        for entry in entries:
+            if isinstance(entry, tuple) and len(entry) == 2:
+                vartype = entry[1]
+                if isinstance(vartype, SimType) and not isinstance(
+                    vartype, (SimTypeArray, SimTypeFunction)
+                ):
+                    return vartype
+    return None
+
 
 def replay_call_input_reference_pointees_8616(codegen: object) -> CallInputRenderReplayStats8616:
     """Re-type reference wrapper temporaries from the manager's declared pointees.
