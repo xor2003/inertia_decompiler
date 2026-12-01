@@ -1709,6 +1709,20 @@ either the regen must re-publish the IDENTICAL source (the honest fix — chase 
 differently), or the declared-entry authentication must accept a rebuilt source via its declared link's
 re-verification over the current graph. This is the multi-day stale-producer-identity project's entry.
 
+**The five-layer map to the ROOT refusal (2026-12-01):** premise → `projection.complete` →
+`scoped_input.authenticates_outputs` → `authenticate()` → `consume_scoped_ir_boundary_projection_8616` returns
+`coverage_failure=scoped_view_refused` (projection=None). Every intermediate identity holds post-regen —
+`projection.source_ir is state.source_artifact`, context/scope/view identities, `matches_codegen`,
+effects/outputs ledgers closed, addr coherence, register roles, `scoped_input.source_ir is source_ir` — the
+ONLY failing term is the scoped VIEW's re-consumption refusing (`scoped_view_refused`; consistent with
+`view.complete_for(scope)` False in the premise binding). The fix belongs in the scoped-view consumption
+owner: why does re-consuming the declared lane's view over its own stable boundary refuse after a codegen
+regeneration. On the way, the project-intake reuse LANDED (`prepare_declared_entry_pipeline_8616` now hands
+the project's retained prepared pipeline to a fresh codegen — the retention docstring's exact stated purpose,
+"clinic may hand the identical input to a fresh codegen"); it does not alone close the gate (the view refusal
+is downstream) but keeps the artifact identity stable for the layers above. A/B: 6 declared-entry test
+failures identical at HEAD.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in

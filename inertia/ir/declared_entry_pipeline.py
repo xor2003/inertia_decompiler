@@ -9,14 +9,18 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
+
+import builtins
+import dataclasses
+import operator
 import os
 import typing
-import cython
-
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
@@ -47,9 +51,7 @@ from .segment_call_preservation import (
     segment_call_dependency_traversal_scope_8616,
 )
 from .segment_state import apply_x86_16_segment_state_artifact
-import dataclasses
-import operator
-import builtins
+
 EntryDomainCallPreservation8616 = typing.TypeVar("EntryDomainCallPreservation8616")
 RawIRFunctionImportBundle8616 = typing.TypeVar("RawIRFunctionImportBundle8616")
 _BootSurface8616 = typing.TypeVar("_BootSurface8616")
@@ -265,6 +267,15 @@ def prepare_declared_entry_pipeline_8616(
     source = _declared_source_8616(project, function_addr)
     admission = None if source is None else _function_entry_for_head_8616(source, function_addr)
     retained = _retained_input_8616(codegen)
+    if retained is None:
+        intake = getattr(project, "_inertia_declared_entry_intake_8616", None)
+        if type(intake) is dict:
+            retained = intake.get(function_addr)
+        if retained is not None:
+            # A regenerated codegen receives the project's identical prepared
+            # pipeline — the intake retention exists exactly so a fresh codegen
+            # keeps the byte-bound raw artifact instead of a re-lifted one.
+            retain_declared_entry_pipeline_8616(codegen, retained)
     if isinstance(retained, NativeNearCallPipeline8616):
         if (operator.ne(retained.bundle.artifact.function_addr, function_addr)
                 or not retained.authenticates(project)):
@@ -500,7 +511,7 @@ def _prepare_native_entry_8616(
                 } for record in iter(records)),
                 "native_refusals": tuple(
                     {"block_addr": refusal.block_addr, "kind": refusal.kind}
-                    for refusals in iter((artifact.refusals, ) + tuple((block.refusals for block in iter(artifact.blocks))))
+                    for refusals in iter((artifact.refusals, ) + tuple(block.refusals for block in iter(artifact.blocks)))
                     for refusal in iter(refusals)
                 ),
                 # The selector invariant's own typed obligations are the root
@@ -600,7 +611,7 @@ def retain_declared_entry_intake_8616(project: object, function_addr: cython.lon
     intake = getattr(project, "_inertia_declared_entry_intake_8616", None)
     if type(intake) is not dict:
         intake = {}
-        setattr(project, "_inertia_declared_entry_intake_8616", intake)
+        project._inertia_declared_entry_intake_8616 = intake
     intake[function_addr] = entry
 
 
