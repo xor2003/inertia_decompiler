@@ -9,13 +9,18 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import logging
+import operator
+import os
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import (
@@ -69,9 +74,6 @@ from .stack_variable_coordinates import (
     publish_selected_stack_cvar_projection_8616,
 )
 from .stack_variable_display_names import generated_stack_variable_name_8616
-import dataclasses
-import operator
-import builtins
 
 
 class _PositiveBpCFunction8616(Protocol):
@@ -1004,7 +1006,13 @@ def _rename_body_slot_views_8616(codegen: object, interface: object) -> cython.b
 
 
 def _rename_body_slot_views_by_coordinates_8616(codegen: object, renamed: dict) -> cython.bint:
-    """Rename the body's slot views by the machine coordinates of renamed variables."""
+    """Rename the body's slot views by the machine coordinates of renamed variables.
+
+    A slot view whose variable the manager unified with a frame spill keeps the
+    unified name for rendering, so a parameter-coordinated occurrence is split
+    from its unified view before the rename: it renders the parameter name and
+    the spill views keep the unified local's name.
+    """
     coordinates: dict = {}
     target_variable: object
     authoritative_name: object
@@ -1015,6 +1023,7 @@ def _rename_body_slot_views_by_coordinates_8616(codegen: object, renamed: dict) 
         coordinates[(offset, int(getattr(target_variable, "size", 0) or 0))] = authoritative_name
     if not coordinates:
         return False
+    _debug_argument_name_state_8616("coordinates", f"{sorted(coordinates)}")
     # Dynamic third-party angr codegen boundary: the tree is optional.
     root = getattr(getattr(codegen, "cfunc", None), "statements", None)
     if root is None:
@@ -1028,10 +1037,25 @@ def _rename_body_slot_views_by_coordinates_8616(codegen: object, renamed: dict) 
         offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
         if not isinstance(offset, int):
             continue
-        authoritative_name = coordinates.get((offset, int(getattr(variable, "size", 0) or 0)))
-        if authoritative_name is None or operator.eq(getattr(variable, "name", None), authoritative_name):
+        authoritative_name = coordinates.get((offset, int(variable.size or 0)))
+        if authoritative_name is None:
+            _debug_argument_name_state_8616(
+                "node-unmatched",
+                f"name={variable.name} off={(offset, int(variable.size or 0))}",
+            )
             continue
+        # The render name is the unified variable's name whenever one is set, so
+        # the occurrence is split from the unified view: a parameter-coordinated
+        # slot view renders its parameter name, while the frame spill views that
+        # share the unified variable keep it.
+        if node.unified_variable is None and operator.eq(variable.name, authoritative_name):
+            continue
+        _debug_argument_name_state_8616(
+            "node-split",
+            f"name={variable.name}->{authoritative_name} off={(offset, int(variable.size or 0))}",
+        )
         variable.name = authoritative_name
+        node.unified_variable = None
         changed = True
     return changed
 
@@ -1157,38 +1181,138 @@ def _prune_stale_stack_arguments_8616(
 
 
 def apply_authoritative_argument_names_to_render_8616(codegen: object, project: object) -> cython.bint:
-    """Re-apply the authoritative argument names after a late codegen regeneration.
+    """Make the rendered argument names collision-free before every render.
 
-    A regeneration re-derives the argument list and the body's slot views from
-    the variable manager, whose names are the discovery names. The authoritative
-    prototype's names are the rendered signature's names, so the argument list
-    and every body slot view at the same machine-BP offset and width must carry
-    them too — otherwise the body's parameter reads collide with an unrelated
-    frame variable of the same discovery name and gcc reads it uninitialized.
+    The signature prints each argument's variable name (its unified view's name
+    when one is set), and the body's slot views at the same machine-BP offset
+    and width print the same variable's name — so when the argument's discovery
+    name collides with a declared frame local's name, gcc binds the body's
+    parameter reads to the unrelated uninitialized local. Rename each colliding
+    argument (and its body slot views, splitting them from any unified spill
+    view) to a name no declared local and no other argument holds.
     """
     cfunc: object = getattr(codegen, "cfunc", None)
     arg_list: object = getattr(cfunc, "arg_list", None) if cfunc is not None else None
     if not arg_list:
         return False
-    function: object = _function_for_codegen_8616(project, codegen)
-    authoritative = authoritative_function_prototype_8616(
-        project,
-        function,
-        argument_count=len(tuple(arg_list)),
-        minimum_source=PrototypeSource.SIGNATURES,
-    )
-    if authoritative is None:
-        return False
-    authoritative_names = tuple(authoritative.arg_names or ())
     arguments = tuple(arg_list)
-    if len(authoritative_names) < len(arguments):
+    authoritative_names = _collision_free_argument_names_8616(cfunc, arguments)
+    _debug_argument_name_state_8616("render", f"names={authoritative_names}")
+    if authoritative_names is None:
         return False
     renamed = _renamed_authoritative_variables_from_list_8616(
         codegen, arguments, authoritative_names,
     )
     if not renamed:
         return False
-    return _rename_body_slot_views_8616(codegen, renamed)
+    return _rename_body_slot_views_by_coordinates_8616(codegen, renamed)
+
+
+def _rendered_argument_name_8616(argument: object) -> str | None:
+    """Return the name the signature prints for one argument, else ``None``."""
+    # Dynamic third-party angr boundary: the unified view wins the render.
+    rendered = getattr(argument, "unified_variable", None)
+    if rendered is None:
+        # Dynamic third-party angr boundary: the argument's own variable.
+        rendered = getattr(argument, "variable", None)
+    # Dynamic third-party angr boundary: a variable may be nameless.
+    name = getattr(rendered, "name", None)
+    return name if isinstance(name, str) and name else None
+
+
+def _owned_argument_variable_ids_8616(arguments: tuple) -> set:
+    """Return the variable identities the argument list owns."""
+    owned: set = set()
+    argument: object
+    variable: object
+    for argument in builtins.iter(arguments):
+        # Dynamic third-party angr boundary: the argument's unified view.
+        unified = getattr(argument, "unified_variable", None)
+        # Dynamic third-party angr boundary: the argument's own variable.
+        own = getattr(argument, "variable", None)
+        for variable in (unified, own):
+            if variable is not None:
+                owned.add(id(variable))
+    return owned
+
+
+def _declared_variable_names_8616(variables: object, owned: set) -> set:
+    """Collect the rendered names of variables no argument owns."""
+    names: set = set()
+    variable: object
+    for variable in builtins.iter(variables):
+        if variable is None or id(variable) in owned:
+            continue
+        # Dynamic third-party angr boundary: a unified local may be nameless.
+        name = getattr(variable, "name", None)
+        if isinstance(name, str) and name:
+            names.add(name)
+    return names
+
+
+def _in_use_variables_8616(variables_in_use: dict) -> list:
+    """Return the variables of the in-use entries, one per entry.
+
+    Dynamic third-party angr boundary: an in-use entry may be any C node.
+    """
+    return [
+        getattr(cvar, "variable", None)
+        for cvar in builtins.iter(variables_in_use.values())
+    ]
+
+
+def _declared_local_names_8616(cfunc: object, arguments: tuple) -> set:
+    """Return the rendered names of the frame locals no argument owns."""
+    owned = _owned_argument_variable_ids_8616(arguments)
+    # Dynamic third-party angr cfunc boundary: the unified-local map is optional.
+    unified_locals: object = getattr(cfunc, "unified_local_vars", None)
+    names = _declared_variable_names_8616(
+        unified_locals if isinstance(unified_locals, dict) else (), owned,
+    )
+    # Dynamic third-party angr cfunc boundary: the in-use map is optional.
+    variables_in_use: object = getattr(cfunc, "variables_in_use", None)
+    if isinstance(variables_in_use, dict):
+        names |= _declared_variable_names_8616(
+            _in_use_variables_8616(variables_in_use), owned,
+        )
+    return names
+
+
+def _collision_free_argument_names_8616(cfunc: object, arguments: tuple) -> tuple | None:
+    """Resolve each argument's rendered name against the declared locals' names.
+
+    A colliding name keeps its suffix-stripped stem when that is free, else a
+    fresh numeric suffix. ``None`` means an argument carries no printable name.
+    """
+    declared: set = _declared_local_names_8616(cfunc, arguments)
+    names: list = []
+    used: set = set()
+    argument: object
+    name: object
+    for argument in builtins.iter(arguments):
+        name = _rendered_argument_name_8616(argument)
+        if name is None:
+            return None
+        if name not in declared and name not in used:
+            candidate = name
+        else:
+            stem = re.sub(r"_\d+$", "", name) or name
+            candidate = stem
+            suffix = 2
+            while candidate in declared or candidate in used:
+                candidate = f"{stem}_{suffix}"
+                suffix += 1
+        used.add(candidate)
+        names.append(candidate)
+    return tuple(names)
+
+
+def _debug_argument_name_state_8616(stage: str, detail: object) -> None:
+    """Print one argument-name projection state line when the debug flag is set."""
+    if os.environ.get("INERTIA_DEBUG_ARGUMENT_NAMES"):
+        logging.getLogger(__name__).warning(
+            "[argument-names] %s %s", stage, detail,
+        )
 
 
 def _renamed_authoritative_variables_from_list_8616(

@@ -1806,3 +1806,18 @@ the next arc's opening project. The wiring added on the way: `argument_region_re
 the Types prefix, both lowering replays and the final projection replay) and
 `apply_authoritative_argument_names_to_render_8616` (the render-time name application) — both remain correct and
 tested; they are necessary but not sufficient without the split.
+
+**The 0x225d collision CLOSED at the render-name owner (2026-12-01).** Two findings finished the diagnosis. First,
+the signature's `local` was never an authoritative name: `_normalize_function_signature_arg_names`
+(`inertia/cli/cli_c_text_postprocess.py`) is a TEXT renamer that strips a signature parameter's numeric suffix when a
+declared body local holds the same name — renaming the signature's `local_4` to `local` while the body's `local_4`
+stayed bound to the uninitialized spill local. Second, `CVariable.name` resolves through `unified_variable` whenever
+one is set, so renaming the physical variable never changed the body render. The owner fix in
+`apply_authoritative_argument_names_to_render_8616` (positive_bp_arguments, wired in the final projection replay):
+derive each argument's rendered name from the arg cvar itself (unified view's name, else the variable's), resolve
+collisions against the cfunc's declared local names at TREE level (suffix-stripped stem, fresh suffix on repeat), and
+split parameter-coordinated body slot views from their unified view (`node.unified_variable = None`) so the parameter
+occurrence renders the argument's resolved name while the spill views keep the unified local. Direct lane 0x225d:
+`-Werror=uninitialized` cleared → **Conditional generated C** (exit 5). The signature and body now agree by
+construction, so the CLI text renamer no-ops for this shape; it remains for functions without the interface.
+Tests: `tests/lowering/test_x86_16_render_slot_view_split.py` (split + collision, 5 tests, red on the pre-fix tree).
