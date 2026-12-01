@@ -1969,3 +1969,12 @@ occurrence renders the argument's resolved name while the spill views keep the u
 `-Werror=uninitialized` cleared → **Conditional generated C** (exit 5). The signature and body now agree by
 construction, so the CLI text renamer no-ops for this shape; it remains for functions without the interface.
 Tests: `tests/lowering/test_x86_16_render_slot_view_split.py` (split + collision, 5 tests, red on the pre-fix tree).
+
+**REFINED (same day, `5729aefa2`):** the resolver and the contracts are CLEAN post-regen
+(`[resolve-dbg] callee=0x2212 registered_artifact=True` and `contract=True effects_complete=True` for every
+callee — the registered-artifact route, no boundary/SSA fallback needed). The `callee=None` records do NOT
+come from resolution failing: they are built at the record-construction sites
+(`entry_domain_call_preservation.py:2517` and `:4866` — the candidate builder) where the callee argument is
+resolved by a different local lookup at build time, or the consumed records are a stale retained collection.
+NEXT POINTER: instrument the `callee` argument at construction sites 2517/4866 and the
+`_inertia_segment_call_preservation_collection_8616` retention across regen.
