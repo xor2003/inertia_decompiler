@@ -1724,3 +1724,13 @@ classified BP rows (the raw pending body, not the segment-state-applied one). Fi
 applied artifact is the next investigation; it gates 0x2432 and likely other chained callees. `0x225d` stays at the
 gcc `-Werror=uninitialized` gate (declared slot locals read without assignment — the callee's incoming stack range
 has to reach the clinic's parameter list).
+
+**Round-trip verification state (2026-12-01, tree `878964a01`).** `branches_loops@msc51-small` passed (317 s) even
+under the user's qemu VM load; `bitfield_neighbors@msc51-small` timed out at the 120 s stage budget twice under load
+9 (the user's qemu at 310% CPU + devin) — INCONCLUSIVE per the machine-variance rule, not a regression: the same
+case passed twice on the same tree earlier (155–174 s). Re-run on a quiet host before attributing anything. The
+broad focused run (`tests/ir + tests/validation + tests/lowering + tests/semantics + tests/structuring`) reached
+`649 failed, 10859 passed, 5 errors` with the failure set matching the recorded pre-existing debt (the first attempt
+during the user's disk-full window was INCONCLUSIVE — ENOSPC); the two failures matching this arc's touched surfaces
+(`direct_stack_reload_idempotence` generation-dispatch TypeError on an immutable compiled type;
+`pointer_parameter_output_pipeline` SortD `IR_BUILD_REFUSED`) were already present in the pre-arc baseline.
