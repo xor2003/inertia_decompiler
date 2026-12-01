@@ -2000,3 +2000,15 @@ match; the binding's own `complete` property refuses) — whose selector-domain 
 retained `invocation.premise`, the same in-flight-scope family one object deeper
 (direct_near_call_target_binding `_retained_selector_domain_8616` line ~556: the all-fetch-windows discharge
 or `invocation.complete`). Safety: 69+46 tests, 0x225d and apw-msc51 stay Conditional.
+
+**THE DESCENT'S FINAL REFUSAL (2026-12-01):** the binding's `complete` → its selector-domain term →
+`invocation.complete` → `real16_invocation_discharges_8616` → `premise.complete` → the domain's
+`_replay_complete_8616` → a FRESH `_derive_invocation_domain_8616` for callsite 0x22bb returns
+**`derived_failure=native_effect_unproven`** (`[dom-dbg]`, 2 occurrences — exactly the failing pair; 46 other
+derivations succeed). The all-fetch-windows arithmetic cannot discharge 0x22bb→0x2212 (in_all_windows=False by
+computation), so the invocation route is the only discharge and it dies in the fresh derivation's native-effect
+stage (one of ~15 `NATIVE_EFFECT_UNPROVEN` sites inside the derivation path; the first-tagged sites at
+1586/1624/1647/1718/1733 and the census-normalization site did not fire). NEXT: bisect the remaining sites
+(5658, 5881, 5893, 6992, 11529, 11650) — or walk `_derive_invocation_domain_8616`'s call tree for 0x22bb —
+the native-effect stage refuses for one callsite that 46 sibling derivations prove. All state banked in
+[dom-dbg] (kept) + this map.
