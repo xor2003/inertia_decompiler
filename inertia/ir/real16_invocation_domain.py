@@ -11298,7 +11298,11 @@ def _same_scope_8616(
         and _unused_pool_replay_selected_8616(offered)
     ):
         return _complete_shared_replay_8616(offered, required, require_unused_entry_pool=True)
-    _fallback = offered.complete and required.complete
+    # An in-flight retained premise (no registered coverage) names its entry
+    # through the coterminous retained chain established above; the consuming
+    # authentication is the offered side's own completeness. A registered
+    # retained scope keeps the symmetric completeness demand.
+    _fallback = offered.complete and (required.complete or required.coverage is None)
     if __debug__ and not _fallback and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
         import sys as _sys
         print(

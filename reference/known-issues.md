@@ -1989,3 +1989,14 @@ the stale-incomplete retained scope fails it. FIX OWNER: the record's `invocatio
 retention at construction (entry_domain_call_preservation) — retain the scope generation that is complete at
 retention time, or revalidate the retained scope's own completeness cascade post-regen instead of failing
 sameness on it. Tags now: [cf-dbg]/[closure-dbg] join the set under INERTIA_DEBUG_TIMING=1.
+
+**FIX ONE LANDED (2026-12-01):** the sameness final fallback in `_same_scope_8616` no longer demands the
+RETAINED side's completeness when it is an in-flight premise (no registered coverage): identity is
+established by the coterminous retained chain above, and the consuming authentication is the offered side's
+own completeness. A registered retained scope keeps the symmetric demand. With this, 0x22aa's census gate
+MOVED past the scope mismatch AND past callee resolution: the next (current) terminal is the symbolic
+operand's TARGET BINDING — `[opnd-dbg] site=0x22bb BINDING complete=False` (callsite/target identities all
+match; the binding's own `complete` property refuses) — whose selector-domain term replays the binding's
+retained `invocation.premise`, the same in-flight-scope family one object deeper
+(direct_near_call_target_binding `_retained_selector_domain_8616` line ~556: the all-fetch-windows discharge
+or `invocation.complete`). Safety: 69+46 tests, 0x225d and apw-msc51 stay Conditional.
