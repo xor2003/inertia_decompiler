@@ -1640,6 +1640,20 @@ sites (16 casts materialized). The apw-bc31 main's NEXT gate is now gcc `-Werror
 callee-written-frame-bytes family (fill_bytes stores through its pointer argument; no callee store summary
 reaches the def-use walk).
 
+**The conservative extent fallback landed (2026-12-01):** `_extent_argument_8616`
+(call_addressed_frame_objects) now falls back to the frame-pointer boundary `[offset, 0)` when the callee's
+span walk failed (the observed cause: `PointerParameterAccessSpanFailure8616.DERIVED_BASE` — fill_bytes
+increments its dst pointer in a loop) but its STORE evidence closed and names the argument's word — the same
+conservative bound `_written_range_argument_8616` already carries. The written-range evidence itself was
+ALREADY complete on the direct lane (range_raw=16 range_norm=16 range_fail=0, five callees registered), and
+the def-use validation already consumes it (`_def_use_callee_written_ranges_8616`) — only the frame-OBJECT
+materialization was refused. With the fallback, 0x22aa materializes 7 objects, gcc's
+`-Werror=maybe-uninitialized` on `local_2` CLEARS, and the gate moves to the D1 consumer checklist:
+`def_use=1 (uninitialized-read:stack-local:SS:BP-0x8)` + `call_argument_classes=6` — the frame object's base
+slot read and the call argument classes must reach every scalar-only consumer (the bn@msc51 D1 checklist in
+[[d1-frame-object-consumer-coherence]]). Debug: `INERTIA_DEBUG_FRAME_OBJECTS=1` ([frame-objects] line).
+Safety: 27 frame-object tests, 0x225d and bn-msc51 main stay Conditional.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in

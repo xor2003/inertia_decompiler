@@ -26,6 +26,8 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import functools
+import logging
+import os
 import typing
 from enum import StrEnum
 from typing import Protocol, cast
@@ -73,6 +75,9 @@ __all__ = [
 
 #: The callee's BP displacement of the first near-call argument word.
 _FIRST_ARGUMENT_OFFSET_8616: cython.longlong = 4
+#: The machine-BP offset where the saved frame pointer begins; a conservative
+#: callee-written extent stops before it.
+_FRAME_BOUNDARY_OFFSET_8616: cython.longlong = 0
 _WORD_BYTES_8616: cython.longlong = 2
 
 #: One caller frame slot: machine-BP offset, byte size, its variable and its node.
@@ -450,6 +455,29 @@ def stack_range_inside_frame_object_8616(
     return frame_object_fact_for_range_8616(codegen, offset, width) is not None
 
 
+def _log_frame_object_state_8616(
+    project: object, extents: object, refusals: object, raw: cython.longlong, normalized: cython.longlong,
+    ranges: object, range_raw: cython.longlong, range_normalized: cython.longlong,
+    range_failure: cython.longlong,
+) -> None:
+    """Print the pass's typed state when the debug flag is set."""
+    evidence: list = []
+    # Dynamic third-party angr boundary: the span registry is optional.
+    registry = getattr(project, "_inertia_pointer_parameter_access_spans_8616", None)
+    if isinstance(registry, dict):
+        for addr in sorted(registry):
+            value = registry[addr]
+            evidence.append(
+                (hex(addr), value.complete, tuple(value.spans or ())[:3], str(value.failure)[:90])
+            )
+    logging.getLogger(__name__).warning(
+        "[frame-objects] extents=%d refusals=%r raw=%d normalized=%d | ranges=%r range_raw=%d range_norm=%d range_fail=%d spans=%r",
+        len(extents), refusals, raw, normalized, ranges, range_raw, range_normalized, range_failure,
+        evidence[:6],
+    )
+
+
+
 @cython.ccall
 def frame_object_fact_for_range_8616(
     codegen: object, offset: cython.longlong, width: cython.longlong,
@@ -532,9 +560,16 @@ def _refused_extent_8616(
 
 def _extent_argument_8616(
     refusals: list[CallAddressedFrameObjectRefusal8616], summary: object, index: int, source: object,
-    evidence: PointerParameterAccessSpanEvidence8616,
+    evidence: PointerParameterAccessSpanEvidence8616, stores: PointerParameterStoreEvidence8616,
 ) -> tuple[cython.longlong, cython.longlong] | None:
-    """Return ``(base offset, end)`` for one pushed BP-address argument, or ``None`` when nothing is reached."""
+    """Return ``(base offset, end)`` for one pushed BP-address argument, or ``None`` when nothing is reached.
+
+    When the callee's span walk failed but its store evidence closed and names
+    this argument's word, the extent falls back to the frame-pointer boundary:
+    the callee may write every byte from the addressed one up to the frame
+    pointer, which is the same conservative bound the callee-written ranges
+    carry.
+    """
     offset = _address_argument_offset_8616(source)
     if offset is None:
         return None
@@ -543,6 +578,9 @@ def _extent_argument_8616(
     slot = _FIRST_ARGUMENT_OFFSET_8616 + _WORD_BYTES_8616 * (count - 1 - index)
     by_offset = pointer_parameter_access_spans_by_offset_8616(evidence)
     if by_offset is None:
+        store_slots = pointer_parameter_store_slots_8616(stores)
+        if store_slots is not None and (slot in store_slots or None in store_slots):
+            return offset, _FRAME_BOUNDARY_OFFSET_8616
         _refused_extent_8616(
             refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.CALLEE_EXTENT_UNPROVEN,
             evidence.failure,
@@ -586,11 +624,12 @@ def _addressed_extents_8616(
             )
             continue
         evidence = callee_pointer_access_spans_8616(project, target)
+        stores = callee_pointer_stores_8616(project, target)
         for index, source in enumerate(sources):
             if _address_argument_offset_8616(source) is None:
                 continue
             normalized += 1
-            reached = _extent_argument_8616(refusals, summary, index, source, evidence)
+            reached = _extent_argument_8616(refusals, summary, index, source, evidence, stores)
             if reached is None:
                 continue
             offset, end = reached
@@ -681,4 +720,6 @@ def lower_call_addressed_frame_objects_8616(codegen: object) -> cython.bint:
         materialized_count=range_materialized,
         failure_count=range_failure,
     )
+    if os.environ.get("INERTIA_DEBUG_FRAME_OBJECTS"):
+        _log_frame_object_state_8616(project, extents, refusals, raw, normalized, ranges, range_raw, range_normalized, range_failure)
     return changed
