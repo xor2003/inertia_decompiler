@@ -890,7 +890,11 @@ def _visit_value_node_8616(
     nodes.append(node)
     if validated_stack_projection_fact_8616(node) is not None:
         return
-    if isinstance(node, CUnaryOp) and node.op == "Reference" and isinstance(node.operand, CVariable):
+    if isinstance(node, CUnaryOp) and node.op == "Reference" and isinstance(
+        node.operand, (CVariable, CVariableField)
+    ):
+        # Taking a variable's or a struct field's address computes the address;
+        # it reads neither the stored value nor any child expression.
         return
     if isinstance(node, CVariableField) and not node.var_is_ptr and isinstance(node.variable, CVariable):
         # The field is the value read or written; its base names the object
@@ -1429,6 +1433,13 @@ class _DefUseWalker8616:
                 )
                 continue
             _debug_def_use_event_8616("issue", read.storage, defined, context=context)
+            if os.environ.get("INERTIA_DEBUG_DEF_USE"):
+                logging.getLogger(__name__).warning(
+                    "def-use issue-node node_type=%s repr=%r tags=%r",
+                    type(read.node).__name__,
+                    read.node,
+                    getattr(read.node, "tags", None),
+                )
             if os.environ.get("INERTIA_DEBUG_DEF_USE"):
                 _debug_machine_evidence_8616(
                     context, read.storage, self.machine_uninitialized_reads,

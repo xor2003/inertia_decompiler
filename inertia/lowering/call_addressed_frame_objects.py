@@ -558,17 +558,28 @@ def _refused_extent_8616(
     refusals.append(CallAddressedFrameObjectRefusal8616(summary.callsite_addr, target, offset, failure, cause))
 
 
+
+def _next_addressed_base_8616(offset: cython.longlong, addressed_bases: tuple) -> cython.longlong:
+    """Return the nearest addressed base strictly above one offset, else the frame boundary."""
+    base: cython.longlong
+    for base in addressed_bases:
+        if base > offset:
+            return base
+    return _FRAME_BOUNDARY_OFFSET_8616
+
+
 def _extent_argument_8616(
     refusals: list[CallAddressedFrameObjectRefusal8616], summary: object, index: int, source: object,
     evidence: PointerParameterAccessSpanEvidence8616, stores: PointerParameterStoreEvidence8616,
+    addressed_bases: tuple,
 ) -> tuple[cython.longlong, cython.longlong] | None:
     """Return ``(base offset, end)`` for one pushed BP-address argument, or ``None`` when nothing is reached.
 
     When the callee's span walk failed but its store evidence closed and names
-    this argument's word, the extent falls back to the frame-pointer boundary:
-    the callee may write every byte from the addressed one up to the frame
-    pointer, which is the same conservative bound the callee-written ranges
-    carry.
+    this argument's word, the extent falls back conservatively: the callee may
+    write from the addressed byte up to the next addressed base above it, or
+    the frame pointer when none is above — never swallowing a slot another
+    pushed address names as its own object base.
     """
     offset = _address_argument_offset_8616(source)
     if offset is None:
@@ -580,7 +591,7 @@ def _extent_argument_8616(
     if by_offset is None:
         store_slots = pointer_parameter_store_slots_8616(stores)
         if store_slots is not None and (slot in store_slots or None in store_slots):
-            return offset, _FRAME_BOUNDARY_OFFSET_8616
+            return offset, _next_addressed_base_8616(offset, addressed_bases)
         _refused_extent_8616(
             refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.CALLEE_EXTENT_UNPROVEN,
             evidence.failure,
@@ -598,6 +609,22 @@ def _extent_argument_8616(
     return offset, offset + span.end
 
 
+
+def _all_addressed_bases_8616(summary_map: object) -> tuple:
+    """Return every negative machine-BP base any callsite pushes an address of, ascending."""
+    bases: set = set()
+    source: object
+    for summary in builtins.iter(summary_map.values()):
+        sources = getattr(summary, "push_arg_sources", None)
+        if not isinstance(sources, (tuple, list)):
+            continue
+        for source in builtins.iter(sources):
+            offset = _address_argument_offset_8616(source)
+            if isinstance(offset, int) and offset < 0:
+                bases.add(offset)
+    return tuple(sorted(bases))
+
+
 def _addressed_extents_8616(
     codegen: object, project: object, summary_map: object,
 ) -> tuple[dict[cython.longlong, list], list[CallAddressedFrameObjectRefusal8616], int, int]:
@@ -606,6 +633,7 @@ def _addressed_extents_8616(
     refusals: list[CallAddressedFrameObjectRefusal8616] = []
     raw = 0
     normalized = 0
+    addressed_bases = _all_addressed_bases_8616(summary_map)
     for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements):
         if not isinstance(node, structured_c.CFunctionCall):
             continue
@@ -629,7 +657,9 @@ def _addressed_extents_8616(
             if _address_argument_offset_8616(source) is None:
                 continue
             normalized += 1
-            reached = _extent_argument_8616(refusals, summary, index, source, evidence, stores)
+            reached = _extent_argument_8616(
+                refusals, summary, index, source, evidence, stores, addressed_bases,
+            )
             if reached is None:
                 continue
             offset, end = reached

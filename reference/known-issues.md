@@ -1654,6 +1654,19 @@ slot read and the call argument classes must reach every scalar-only consumer (t
 [[d1-frame-object-consumer-coherence]]). Debug: `INERTIA_DEBUG_FRAME_OBJECTS=1` ([frame-objects] line).
 Safety: 27 frame-object tests, 0x225d and bn-msc51 main stay Conditional.
 
+**D1 consumer round two (2026-12-01):** (a) the def-use value collector now skips the operand of an
+address-of over a struct FIELD (`&obj.f`) exactly as it already did for a plain variable — taking an address
+reads no stored value; the refusing node was a bare `CVariableField` inside the wrapper's argument-evaluation
+assignment. def_use clears to 0 issues. (b) The conservative extent's boundary is now the NEXT ADDRESSED BASE
+above the offset (or the frame pointer), never the frame pointer unconditionally: the first shape materialized
+`a`'s object as [-0x10, 0), swallowing bytes[]'s slots and mis-resolving &bytes[0] to a's object
+(`stack-dependency-mismatch ... expected-bp=-0x8:actual-bp=-0x10`, 6 issues). With the next-base bound the
+class mismatches clear and the whole-tail verdict reaches CONDITIONAL (severity=conditional, merge_gate=hold;
+both stages conditional in the final artifact). REMAINING on 0x22aa: the rewrite-gate core snapshot still
+fails at its capture moment (`conditional_tail_snapshot_8616` requires every stage row 'conditional' AND
+preserves_behavior at THAT time; the merged statuses showed structuring=conditional postprocess=stable) — a
+snapshot-timing plumbing item, not a semantic guard. A/B: 19 tail-validation failures identical at HEAD.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
