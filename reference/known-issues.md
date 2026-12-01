@@ -1753,3 +1753,12 @@ caller's pushed-byte evidence (its callsite summary's `stack_cleanup`, or the de
 to reach the clinic's parameter list so those slots become declared parameters — `ret` without an immediate gives
 no callee-local proof. `positive_bp_argument_interface` commits only binary-proven pointer args, so the word read
 at BP+7 is not covered by it.
+
+**The parameter-list machinery already exists (2026-12-01).** `materialize_positive_bp_arguments_8616`
+(`inertia/lowering/positive_bp_arguments.py`) builds one contiguous argument interface from proven BP storage:
+body word-access plan entries joined with `collect_callee_argument_width_evidence_8616`, which joins the callsite
+summaries of every completely classified caller (`collect_callee_argument_count_evidence_8616`, KB-level). The
+0x225d gate is therefore not a missing pipeline but a question about its evidence: why the count/width join produced
+fewer arguments than the callee's reads need (the callers not yet classified, the summaries incomplete, or the plan
+refusing). A runtime probe of `collect_callee_argument_count_evidence_8616(project, 0x225d)` on the direct lane is
+the next diagnostic step; the host must be quiet.
