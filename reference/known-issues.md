@@ -1734,3 +1734,12 @@ broad focused run (`tests/ir + tests/validation + tests/lowering + tests/semanti
 during the user's disk-full window was INCONCLUSIVE — ENOSPC); the two failures matching this arc's touched surfaces
 (`direct_stack_reload_idempotence` generation-dispatch TypeError on an immutable compiled type;
 `pointer_parameter_output_pipeline` SortD `IR_BUILD_REFUSED`) were already present in the pre-arc baseline.
+
+**`0x2432` is a far-return compiler stub, not a framed function (2026-12-01).** The machine code is
+`pop bx; push cs; push bx; …; retf` — no `push bp`/`mov bp, sp`, no bp-relative addressing at all. The empty
+machine-evidence spans for its artifact are therefore CORRECT, and the def_use failures on `SS:BP+0x0/BP+0x1` are a
+different family: the clinic created bp slot views (`s_0 [bp]`, `local_1 [bp+0x1]`) for a frameless function whose
+machine accesses go through sp (`pop bx` reads `[sp]`). The generated C's reads of those slots do not reproduce
+machine bp loads. The fix belongs to the clinic's slot-view modeling for frameless functions (or an sp↔bp alias at
+the frameless entry), not to the machine-read evidence or the incoming-argument range. The caller
+pushed-argument evidence direction (ret imm / callsite cleanup) applies to the framed callees only.
