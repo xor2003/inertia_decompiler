@@ -1743,3 +1743,13 @@ machine accesses go through sp (`pop bx` reads `[sp]`). The generated C's reads 
 machine bp loads. The fix belongs to the clinic's slot-view modeling for frameless functions (or an sp↔bp alias at
 the frameless entry), not to the machine-read evidence or the incoming-argument range. The caller
 pushed-argument evidence direction (ret imm / callsite cleanup) applies to the framed callees only.
+
+**`0x225d` (framed cdecl callee) precise state.** The machine prologue is `push bp; mov bp, sp; sub sp, 2`; the
+callee reads `word [bp+7]` (odd offset — the caller pushed `mov al,3; push ax`, so the high byte is the caller's
+leftover), `byte [bp+4]`, `word [bp+5]`, and returns `ret` (no immediate — cdecl, the caller cleans up). The
+machine-read evidence now covers those reads (the machine makes them), so def_use passes; the remaining gate is gcc
+`-Werror=uninitialized` on the declared slot locals `arg_7`/`local_5`. The honest fix is interprocedural: the
+caller's pushed-byte evidence (its callsite summary's `stack_cleanup`, or the declared chain's call positions) has
+to reach the clinic's parameter list so those slots become declared parameters — `ret` without an immediate gives
+no callee-local proof. `positive_bp_argument_interface` commits only binary-proven pointer args, so the word read
+at BP+7 is not covered by it.
