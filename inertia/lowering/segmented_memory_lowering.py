@@ -2993,8 +2993,10 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
     gp_state_changed = bool(lower_architectural_gp_register_state_8616(codegen))
     gp_stack_changed = bool(materialize_gp_stack_restores_8616(codegen))
     from .argument_region_reads import redirect_argument_region_reads_8616
+    from .call_stack_input_render import replay_call_input_reference_pointees_8616
     from .positive_bp_arguments import apply_authoritative_argument_names_to_render_8616
 
+    call_input_render_changed = bool(replay_call_input_reference_pointees_8616(codegen).changed)
     argument_reads_changed = bool(redirect_argument_region_reads_8616(codegen).changed)
     names_changed = bool(
         apply_authoritative_argument_names_to_render_8616(
@@ -3007,6 +3009,7 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
         or scalar_values_changed
         or gp_state_changed
         or gp_stack_changed
+        or call_input_render_changed
         or argument_reads_changed
         or names_changed
     )
