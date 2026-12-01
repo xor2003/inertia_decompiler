@@ -6664,6 +6664,23 @@ def _def_use_entry_segment_register_offsets_8616(
     return frozenset(offsets)
 
 
+def _def_use_stack_pointer_offsets_8616(project: TailValidationValue) -> frozenset[cython.longlong]:
+    """Return the arch's stack-pointer register offsets: the SP is live-in at every entry."""
+    registers: object
+    try:
+        registers = project.arch.registers
+    except AttributeError:
+        return frozenset()
+    if not isinstance(registers, Mapping):
+        return frozenset()
+    offsets: set[cython.longlong] = set()
+    for register_name in ("sp", "esp"):
+        register = registers.get(register_name)
+        if isinstance(register, (list, tuple)) and register and isinstance(register[0], int):
+            offsets.add(register[0])
+    return frozenset(offsets)
+
+
 def _validate_final_control_flow_8616(
     project: TailValidationValue,
     codegen: TailValidationValue,
@@ -6804,6 +6821,7 @@ def refresh_x86_16_final_semantic_validation_8616(
         machine_uninitialized_reads=_def_use_machine_uninitialized_reads_8616(codegen),
         entry_defined_registers=_def_use_entry_registers_8616(codegen),
         segment_register_offsets=_def_use_segment_register_offsets_8616(project),
+        architectural_stack_pointer_offsets=_def_use_stack_pointer_offsets_8616(project),
         entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
             project,
             codegen,
@@ -6994,7 +7012,8 @@ def _summary_validation_reports_8616(
             machine_uninitialized_reads=_def_use_machine_uninitialized_reads_8616(codegen),
             entry_defined_registers=_def_use_entry_registers_8616(codegen),
             segment_register_offsets=_def_use_segment_register_offsets_8616(project),
-            entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
+            architectural_stack_pointer_offsets=_def_use_stack_pointer_offsets_8616(project),
+        entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
                 project,
                 codegen,
             ),

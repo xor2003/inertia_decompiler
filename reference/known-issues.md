@@ -1701,3 +1701,26 @@ callee reads arguments its prototype does not declare. Both remaining shapes nee
 register carriers whose machine coordinate is a BP slot, and (b) the caller's pushed-argument evidence (callsite
 `arg_widths`/cleanup or the callee's `ret imm`) to define the callee's incoming stack range in the def-use entry
 state — the direction-reversed sibling of the callee-written frame ranges.
+
+**Follow-up — the def-use walker now accepts the whole machine frame and the entry SP (2026-12-01).**
+- `_frame_address_bytes_8616` no longer excludes BP+0..3: BP+0..1 hold the saved BP the callee's own `push bp` wrote
+  (the only way to address them is through the frame that push establishes), BP+2..3 the caller's return address — a
+  read with no preceding BP-relative store reproduces the machine everywhere on the frame. The walker's
+  `_machine_read_evidence_8616` mirrors this (the old `0 <= offset < 4` refusal removed).
+- The walker threads the enclosing statement's own tag into the read inheritance: a bare slot-variable read
+  (``tmp_0 = arg_10``) owns no tags — the assignment's `ins_addr` is the machine instruction it implements
+  (`_inherited_instruction_addresses_8616(expr, carried)`; `carried` from `_walk_assignment_8616`).
+- The stack pointer is accepted as architectural live-in: `architectural_stack_pointer_offsets` (the arch's sp/esp
+  offsets) reach the walker and a first read of the SP carrier reproduces the machine (`test_def_use_the_stack_pointer_
+  is_architectural_live_in_at_entry`).
+- New diagnostics: `INERTIA_DEBUG_DEF_USE=1` now also prints, per refused read, the machine-evidence object, its
+  `complete` flag and its block spans (`_debug_machine_evidence_8616`).
+
+**Verified.** `struct_value_abi@bc31` direct lane: `0x2212` `def_use` 2 → 1, and the remaining family moved off
+def-use entirely (now `call_interfaces: call stack input positions unproven` — the callee's own far-pointer call at
+`0x224f`); `0x2432` still `def_use=7`: the diagnostics show its `codegen._inertia_vex_ir_artifact` carries an
+evidence object with **empty spans on every block** — the artifact attached for this chained-callee codegen has no
+classified BP rows (the raw pending body, not the segment-state-applied one). Finding which attach point owes the
+applied artifact is the next investigation; it gates 0x2432 and likely other chained callees. `0x225d` stays at the
+gcc `-Werror=uninitialized` gate (declared slot locals read without assignment — the callee's incoming stack range
+has to reach the clinic's parameter list).

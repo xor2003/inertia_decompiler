@@ -20,7 +20,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CWhileLoop,
 )
 from angr.sim_type import SimStruct, SimTypeChar, SimTypeFixedSizeArray, SimTypePointer, SimTypeShort
-from angr.sim_variable import SimRegisterVariable, SimStackVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 from archinfo import ArchX86
 
 from inertia.ir.core import (
@@ -1532,6 +1532,8 @@ def _machine_reads_argument_bytes() -> IRFunctionArtifact:
             IRBlock(
                 addr=0x1FFB,
                 instrs=(
+                    load(0x2014, 0x10),
+                    load(0x2015, 0x11),
                     load(0x2016, 8, 2),
                     load(0x2018, 9),
                     store(0x2024, 8),
@@ -1567,6 +1569,62 @@ def _machine_reads_one_byte_of_two() -> IRFunctionArtifact:
                 ),
             ),
         ),
+    )
+
+
+def test_def_use_the_stack_pointer_is_architectural_live_in_at_entry() -> None:
+    """The machine enters with the caller's SP: a first read of the SP carrier reproduces it."""
+    codegen = _codegen()
+    sp = CVariable(
+        SimRegisterVariable(16, 2, ident="ssa_1", name="sp", region=0x1000),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    root = CStatements(
+        [CAssignment(_local(-2, codegen, "saved"), sp, codegen=codegen)],
+        codegen=codegen,
+    )
+
+    refused = validate_structured_def_use_8616(root)
+    accepted = validate_structured_def_use_8616(
+        root, architectural_stack_pointer_offsets=frozenset({16}),
+    )
+
+    assert refused.failure_count == 1 and not refused.passed
+    assert accepted.passed and accepted.failure_count == 0
+    assert accepted.issues == ()
+
+
+def test_def_use_a_bare_slot_read_carries_its_statements_machine_instruction() -> None:
+    """A whole-statement slot read owns no tags; the assignment's tag is its machine instruction.
+
+    The clinic's slot views read caller-pushed bytes as bare variables
+    (``tmp_0 = arg_10``); only the assignment carries ``ins_addr``. The
+    machine-read evidence must reach the instruction through that statement.
+    """
+    codegen = _codegen()
+    slot = _local_view(0x10, 2, codegen, "arg_10")
+    carrier = CVariable(
+        SimTemporaryVariable(7, 2),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    statement = CAssignment(
+        carrier,
+        slot,
+        tags={"ins_addr": 0x2216, "vex_block_addr": 0x1FFB},
+        codegen=codegen,
+    )
+    root = CStatements([statement], codegen=codegen)
+    evidence = collect_machine_uninitialized_stack_reads_8616(_machine_reads_argument_bytes())
+
+    refused = validate_structured_def_use_8616(root)
+    accepted = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert refused.failure_count == 1 and not refused.passed
+    assert accepted.passed and accepted.failure_count == 0
+    assert accepted.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP+0x10:size2:root.stmt0.rhs@0x2216",
     )
 
 

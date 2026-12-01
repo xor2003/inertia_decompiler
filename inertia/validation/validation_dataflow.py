@@ -1027,18 +1027,20 @@ def _tagged_location_8616(node: object, inherited: object) -> tuple[object, obje
 
 
 @cython.ccall
-def _inherited_instruction_addresses_8616(expr: object) -> object:
+def _inherited_instruction_addresses_8616(expr: object, carried: object = None) -> object:
     """Map each value node identity to the instruction and block of its nearest tagged ancestor.
 
     A structured read node rarely owns tags; the expression that consumes it
     does. The nearest tagged ancestor-or-self is the machine instruction the
-    read belongs to.
+    read belongs to. ``carried`` is the enclosing statement's own location: a
+    bare slot-variable read is the whole statement, and the statement's tag is
+    the machine instruction that read belongs to.
     """
     inherited: dict[cython.longlong, tuple[object, object]] = {}
     if not _structured_codegen_node_8616(expr):
         return inherited
     active: set[cython.longlong] = set()
-    stack: list[tuple[object, object]] = [(expr, (None, None))]
+    stack: list[tuple[object, object]] = [(expr, carried if carried is not None else (None, None))]
     while stack:
         node, carried = stack.pop()
         if not _structured_codegen_node_8616(node):
@@ -1367,6 +1369,9 @@ class _DefUseWalker8616:
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None
     include_virtual_carriers: cython.bint
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None
+    #: The machine enters every function with the caller's stack pointer, so a
+    #: read of the SP carrier before any own write reproduces the machine.
+    architectural_stack_pointer_offsets: object = frozenset()
     machine_uninitialized_reads: object = None
     break_exit_scopes: object = field(default_factory=list)
 
@@ -1378,6 +1383,7 @@ class _DefUseWalker8616:
         *,
         context: object,
         architectural_live_in_register_offsets: object = frozenset(),
+        carried: object = None,
     ) -> None:
         """Record issues for reads not proven defined on this path."""
         instruction_address: object
@@ -1410,7 +1416,7 @@ class _DefUseWalker8616:
                 self.report.materialized_count += 1
                 continue
             if inherited is None:
-                inherited = _inherited_instruction_addresses_8616(expr)
+                inherited = _inherited_instruction_addresses_8616(expr, carried)
             machine_addr = self._machine_read_instruction_8616(read, inherited, defined)
             if machine_addr is not None:
                 # The machine program reads the same frame bytes undefined at the
@@ -1423,27 +1429,41 @@ class _DefUseWalker8616:
                 )
                 continue
             _debug_def_use_event_8616("issue", read.storage, defined, context=context)
+            if os.environ.get("INERTIA_DEBUG_DEF_USE"):
+                _debug_machine_evidence_8616(
+                    context, read.storage, self.machine_uninitialized_reads,
+                )
             self.report.issues.append(DefUseIssue8616(storage=read.storage, context=context))
 
     @cython.ccall
-    def _machine_read_instruction_8616(
-        self, read: _DefUseValueRead8616, inherited: object, defined: object,
-    ) -> int | None:
-        """Return the instruction of a frame read the machine program makes uninitialized, else None."""
+    def _machine_read_evidence_8616(self, read: _DefUseValueRead8616) -> object:
+        """Return the machine-uninitialized evidence for one frame read, else ``None``.
+
+        Every machine-BP byte is machine-defined at a ``bp``-relative read
+        (negative offsets: the callee's own frame; BP+0..1: the saved BP the
+        callee's own push wrote; BP+2..3: the caller's return address; BP+4 and
+        above: the caller-provided argument region), so a read the IR owner
+        proves precedes any BP-relative store reproduces the machine.
+        """
         evidence = self.machine_uninitialized_reads
         key = read.storage
         if (
             not isinstance(evidence, MachineUninitializedStackReads8616)
             or not evidence.complete
             or key.kind is not DefUseStorageKind8616.STACK_LOCAL
-            # The saved-BP and return-address region (BP+0..3) is never machine-read
-            # as data; negative offsets are the callee's own frame, BP+4 and above the
-            # caller-provided argument region. Both reproduce the machine when the IR
-            # owner proves the read precedes any store.
-            or 0 <= key.offset < 4
             or not key.definition_trackable
         ):
             return None
+        return evidence
+
+    def _machine_read_instruction_8616(
+        self, read: _DefUseValueRead8616, inherited: object, defined: object,
+    ) -> int | None:
+        """Return the instruction of a frame read the machine program makes uninitialized, else None."""
+        evidence = self._machine_read_evidence_8616(read)
+        if evidence is None:
+            return None
+        key = read.storage
         located = inherited.get(id(read.node)) if isinstance(inherited, Mapping) else None
         if not isinstance(located, tuple) or not isinstance(located[0], int):
             return None
@@ -1457,20 +1477,33 @@ class _DefUseWalker8616:
         # A straddling read mixes callee-written and caller-provided bytes: the
         # machine reproduces it when the machine reads every byte the structured
         # program has not already defined at this instruction.
-        machine_bytes = evidence.unread_bytes_before_8616(block_addr, instruction_addr, span)
+        return instruction_addr if self._straddle_machine_read_8616(
+            evidence, block_addr, instruction_addr, key, defined,
+        ) else None
+
+    @cython.ccall
+    def _straddle_machine_read_8616(
+        self,
+        evidence: MachineUninitializedStackReads8616,
+        block_addr: cython.longlong,
+        instruction_addr: cython.longlong,
+        key: DefUseStorageKey8616,
+        defined: object,
+    ) -> cython.bint:
+        """Return whether the machine reads every byte one read's span lacks in ``defined``."""
+        machine_bytes = evidence.unread_bytes_before_8616(
+            block_addr, instruction_addr, range(key.offset, key.offset + key.width),
+        )
         if not machine_bytes:
-            return None
-        uncovered: list[cython.longlong] = []
+            return False
         byte: cython.longlong
-        for byte in span:
-            if _DefUseStorageByte8616(kind=key.kind, offset=byte, region=key.region, ssa_id=key.ssa_id) not in defined:
-                uncovered.append(byte)
-        if not uncovered:
-            return None
-        for byte in uncovered:
-            if byte not in machine_bytes:
-                return None
-        return instruction_addr
+        for byte in range(key.offset, key.offset + key.width):
+            if byte in machine_bytes:
+                continue
+            if _DefUseStorageByte8616(kind=key.kind, offset=byte, region=key.region, ssa_id=key.ssa_id) in defined:
+                continue
+            return False
+        return True
 
     @cython.ccall
     def _read_is_defined_8616(
@@ -1500,9 +1533,16 @@ class _DefUseWalker8616:
             key.kind is DefUseStorageKind8616.REGISTER_CARRIER
             and key.offset in architectural_live_in_register_offsets
         )
-        return proof_matches or segment_live_in or packed_preservation_live_in or (
-            key.definition_trackable
-            and _storage_bytes_8616(key).issubset(defined)
+        stack_pointer_live_in = (
+            key.kind is DefUseStorageKind8616.REGISTER_CARRIER
+            and key.offset in self.architectural_stack_pointer_offsets
+        )
+        return (
+            proof_matches
+            or segment_live_in
+            or packed_preservation_live_in
+            or stack_pointer_live_in
+            or (key.definition_trackable and _storage_bytes_8616(key).issubset(defined))
         )
 
     @cython.ccall
@@ -1561,6 +1601,7 @@ class _DefUseWalker8616:
         context: object,
         apply_call_outputs: cython.bint,
         live_in_register_offsets: object = frozenset(),
+        carried: object = None,
     ) -> None:
         """Apply ordered def-use transfers for one value-evaluated expression.
 
@@ -1594,6 +1635,7 @@ class _DefUseWalker8616:
             state.defined,
             context=context,
             architectural_live_in_register_offsets=live_in_register_offsets,
+            carried=carried,
         )
         if apply_call_outputs:
             self.apply_call_output_definitions(expr, state, context=context)
@@ -1659,6 +1701,7 @@ class _DefUseWalker8616:
             context=f"{context}.rhs",
             apply_call_outputs=True,
             live_in_register_offsets=preservation_offsets,
+            carried=_tagged_location_8616(node, (None, None)),
         )
         predicate_lhs_key = _predicate_storage_key_8616(
             node.lhs,
@@ -1913,6 +1956,27 @@ class _DefUseWalker8616:
         return state
 
 
+def _debug_machine_evidence_8616(context: object, storage: object, evidence: object) -> None:
+    """Print why one refused read has or lacks machine-uninitialized evidence (diagnostics)."""
+    spans: object
+    if evidence is None:
+        spans = None
+    else:
+        blocks = []
+        block: object
+        for block, block_spans in builtins.iter(getattr(evidence, "spans", {}).items()):
+            blocks.append((hex(block), sorted(builtins.iter(block_spans))))
+        spans = blocks[:8]
+    logging.getLogger(__name__).warning(
+        "def-use machine-evidence context=%s storage=%s evidence=%s complete=%s spans=%s",
+        context,
+        storage.token(),
+        type(evidence).__name__ if evidence is not None else None,
+        getattr(evidence, "complete", None),
+        spans,
+    )
+
+
 @cython.ccall
 def _debug_assignment_read_8616(node: CAssignment, context: object) -> None:
     """Emit opt-in diagnostics for one CAssignment walk step."""
@@ -1955,6 +2019,7 @@ def validate_structured_def_use_8616(
     entry_defined_registers: object = (),
     segment_register_offsets: object = frozenset(),
     entry_defined_segment_register_offsets: object = frozenset(),
+    architectural_stack_pointer_offsets: object = frozenset(),
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None = None,
     include_virtual_carriers: cython.bint = False,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
@@ -1989,6 +2054,7 @@ def validate_structured_def_use_8616(
         proofs_by_read=indexed_stack_read_proofs or {},
         segment_register_offsets=segment_register_offsets,
         entry_defined_segment_register_offsets=entry_defined_segment_register_offsets,
+        architectural_stack_pointer_offsets=architectural_stack_pointer_offsets,
         packed_status_flag_preservation=packed_status_flag_preservation,
         include_virtual_carriers=include_virtual_carriers,
         stack_variable_offset_resolver=stack_variable_offset_resolver,

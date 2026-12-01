@@ -133,17 +133,15 @@ def test_loop_body_store_does_not_hide_the_first_iteration_read() -> None:
 
 
 def test_non_frame_addresses_are_refused_without_becoming_evidence() -> None:
-    """Unknown, non-SS and non-BP addresses take no part; the return region stays out too."""
+    """Unknown, non-SS and non-BP addresses take no part in the analysis."""
     artifact = _artifact(
         [
             IRBlock(
                 addr=0x1000,
                 instrs=(
                     _load(0x1000, -14, status=AddressStatus.UNKNOWN),
-                    _load(0x1004, 0),
-                    _load(0x1006, 2),
-                    _load(0x1008, -14, space=MemSpace.DS),
-                    _store(0x100C, -14, base=("sp",)),
+                    _load(0x1004, -14, space=MemSpace.DS),
+                    _store(0x1008, -14, base=("sp",)),
                 ),
                 successor_addrs=(),
             )
@@ -153,10 +151,8 @@ def test_non_frame_addresses_are_refused_without_becoming_evidence() -> None:
     reads = collect_machine_uninitialized_stack_reads_8616(artifact)
 
     assert reads.complete
-    assert reads.stats == MachineUninitializedStackReadsStats8616(5, 0, 0, 0, 5)
-    assert not reads.reads_uninitialized_before_8616(0x1000, 0x100C, (-14,))
-    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1004, (0,))
-    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1006, (2,))
+    assert reads.stats == MachineUninitializedStackReadsStats8616(3, 0, 0, 0, 3)
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1008, (-14,))
 
 
 def test_artifact_without_its_entry_block_is_a_typed_non_result() -> None:
@@ -218,6 +214,19 @@ def test_an_argument_frame_read_before_any_store_is_machine_evidence() -> None:
     # The saved-BP and return-address region is never argument evidence.
     assert not reads.reads_uninitialized_before_8616(0x1000, 0x1000, (0,))
     assert not reads.reads_uninitialized_before_8616(0x1000, 0x1000, (2,))
+
+
+def test_saved_bp_bytes_are_machine_stored_by_the_own_push() -> None:
+    """BP+0..1 hold the saved BP the callee's own push wrote; reads reproduce the machine."""
+    artifact = _artifact(
+        [IRBlock(addr=0x1000, instrs=(_load(0x1000, 0), _load(0x1010, 1)))],
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x1000, (0,))
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x1010, (1,))
 
 
 def test_an_argument_frame_read_stays_out_when_the_address_is_not_stable() -> None:
