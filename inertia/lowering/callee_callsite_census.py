@@ -11,12 +11,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from collections.abc import Iterable
 from types import SimpleNamespace
 from typing import Protocol, cast
+
+import cython
 
 from inertia.lowering.analysis_helpers import (
     collect_neighbor_call_targets,
@@ -31,8 +33,6 @@ from .callee_callsite_contracts import (
 from .callee_range_callsite_facts import (
     collect_range_callsite_facts_for_target_8616,
 )
-import operator
-import builtins
 
 __all__ = [
     "CalleeCallsiteCensus8616",
@@ -55,6 +55,25 @@ class _KnowledgeBase8616(Protocol):
     functions: _FunctionManager8616
 
 
+class _DeclaredFunctionEntrySpec8616(Protocol):
+    """The declared entry's exact extent coordinates."""
+
+    range_start: cython.longlong
+    range_end: cython.longlong
+
+
+class _DeclaredFunctionEntry8616(Protocol):
+    """One declared function entry admission on the intake request."""
+
+    spec: _DeclaredFunctionEntrySpec8616
+
+
+class _MzStaticIntakeRequest8616(Protocol):
+    """The deferred declared intake a project may carry from build time."""
+
+    function_entries: Iterable
+
+
 class _ProjectSurface8616(Protocol):
     """angr project plus owned caller-census extensions."""
 
@@ -65,6 +84,7 @@ class _ProjectSurface8616(Protocol):
     _inertia_caller_target_aliases_8616: object
     _inertia_caller_evidence_project_8616: object
     _inertia_caller_evidence_target_8616: cython.longlong
+    _inertia_mz_static_invocation_request_8616: _MzStaticIntakeRequest8616
 
 
 @cython.ccall
@@ -121,19 +141,54 @@ def _project_target_pairs_8616(
     return tuple(pairs)
 
 
+def _declared_entry_ranges_8616(project: object) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
+    """Return the declared function entries' exact extents, or ``()`` without a request.
+
+    The declared input checksums every function extent it declares, so its
+    ranges are exact caller-scan coordinates even when no discovery-derived
+    range snapshot reached this project (the direct single-function lane
+    attaches none).
+    """
+    request: object
+    try:
+        request = cast(_ProjectSurface8616, project)._inertia_mz_static_invocation_request_8616
+    except AttributeError:
+        return ()
+    entries = getattr(request, "function_entries", None)
+    if not entries:
+        return ()
+    ranges: list[tuple[cython.longlong, cython.longlong]] = []
+    entry: object
+    spec: object
+    for entry in iter(entries):
+        spec = getattr(entry, "spec", None)
+        start = getattr(spec, "range_start", None)
+        end = getattr(spec, "range_end", None)
+        if isinstance(start, int) and isinstance(end, int) and end > start:
+            ranges.append((start, end))
+    return tuple(ranges)
+
+
 def _caller_function_ranges_8616(project: object) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
-    """Return independently framed original-binary caller ranges."""
+    """Return independently framed original-binary caller ranges.
+
+    The discovery-derived snapshot wins; a project built from a declared
+    input without one falls back to the declared function entries' exact
+    checksummed extents.
+    """
     try:
         ranges = cast(_ProjectSurface8616, project)._inertia_caller_function_ranges_8616
     except AttributeError:
-        return ()
+        return _declared_entry_ranges_8616(project)
     if not isinstance(ranges, tuple):
         raise TypeError("caller function ranges must be a tuple")
-    return tuple(
-        (start, end)
-        for start, end in iter(ranges)
-        if isinstance(start, int) and isinstance(end, int) and end > start
-    )
+    if ranges:
+        return tuple(
+            (start, end)
+            for start, end in iter(ranges)
+            if isinstance(start, int) and isinstance(end, int) and end > start
+        )
+    return _declared_entry_ranges_8616(project)
 
 
 @cython.ccall

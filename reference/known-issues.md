@@ -1762,3 +1762,13 @@ summaries of every completely classified caller (`collect_callee_argument_count_
 fewer arguments than the callee's reads need (the callers not yet classified, the summaries incomplete, or the plan
 refusing). A runtime probe of `collect_callee_argument_count_evidence_8616(project, 0x225d)` on the direct lane is
 the next diagnostic step; the host must be quiet.
+
+**The declared-range fallback closed the caller-evidence join; the next 0x225d gate is push/pop ordering.**
+`_caller_function_ranges_8616` (census owner) now falls back to the declared function entries' exact checksummed
+extents when no discovery-derived snapshot reached the project (the direct single-function lane attaches none). With
+the fallback, the count/width join found the main's two `call 0x225d` sites (each `add sp, 8`) and the clinic
+declared five byte parameters covering BP+4..7 — `arg_7`'s uninitialized read is gone. The remaining gcc failure is
+a different family: the machine `push ax` / `pop dx` pair (the callee stores the computed byte at [bp-6] through the
+push and reads it back through the pop) is projected as slot locals `local_4 [bp-0x6]` / `local_3 [bp-0x5]` whose C
+READ (`v7 = … | (local_4 & 0xff)`) precedes the WRITE (`local_4 = v8`) — a statement-ordering defect in the
+push/pop slot projection, not an argument-interface one.

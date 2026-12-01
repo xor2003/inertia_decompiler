@@ -235,3 +235,74 @@ def test_summary_request_reuses_typed_refusal_with_closed_accounting() -> None:
     stats = cache.stats()
     assert stats.raw_fact_count == stats.materialized_count == 2
     assert stats.build_count == stats.reuse_count == 1
+
+
+def _declared_project(ranges: tuple[tuple[int, int], ...], *, with_snapshot: bool = False) -> SimpleNamespace:
+    """A project carrying the declared intake request; optionally a discovery snapshot."""
+    entries = tuple(
+        SimpleNamespace(spec=SimpleNamespace(range_start=start, range_end=end))
+        for start, end in ranges
+    )
+    project = SimpleNamespace(
+        kb=SimpleNamespace(functions=SimpleNamespace(values=lambda: ())),
+        _inertia_mz_static_invocation_request_8616=SimpleNamespace(function_entries=entries),
+        _inertia_original_project=None,
+        _inertia_original_linear_delta=0,
+        _inertia_caller_target_aliases=(),
+        _inertia_caller_evidence_project=None,
+        _inertia_caller_evidence_target=0,
+    )
+    if with_snapshot:
+        project._inertia_caller_function_ranges_8616 = ((0x900, 0x950),)
+    return project
+
+
+def test_declared_entry_ranges_reach_the_census_without_a_discovery_snapshot() -> None:
+    """A declared input's checksummed extents are caller-scan coordinates on their own.
+
+    The direct single-function lane attaches no discovery-derived range
+    snapshot, so the census fell back to nothing and the caller-evidence join
+    saw zero callsites (struct_value_abi@bc31 0x225d: the main's two `call`s
+    with `add sp, 8` were invisible to the argument plan).
+    """
+    project = _declared_project(((0x2281, 0x2385), (0x225D, 0x2281), (0x2212, 0x225D)))
+
+    ranges = callee_callsite_census._caller_function_ranges_8616(project)
+
+    assert ranges == ((0x2281, 0x2385), (0x225D, 0x2281), (0x2212, 0x225D))
+
+
+def test_a_discovery_snapshot_wins_over_the_declared_ranges() -> None:
+    project = _declared_project(((0x2281, 0x2385),), with_snapshot=True)
+
+    assert callee_callsite_census._caller_function_ranges_8616(project) == ((0x900, 0x950),)
+
+
+def test_the_declared_ranges_feed_the_range_fact_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The census scans the declared extents when no KB functions exist yet."""
+    project = _declared_project(((0x2281, 0x2385), (0x225D, 0x2281), (0x2212, 0x225D)))
+    seen: list[tuple[tuple[int, int], ...]] = []
+    fact = CalleeCallsiteFact8616(
+        evidence_project=project,
+        caller_function=SimpleNamespace(addr=0x2281),
+        evidence_target_addr=0x225D,
+        caller_addr=0x2281,
+        callsite_addr=0x2350,
+        summary=_summary(0x2350, 0x225D),
+    )
+
+    def range_facts(
+        _project: object,
+        _target: int,
+        ranges: tuple[tuple[int, int], ...],
+    ) -> tuple[CalleeCallsiteFact8616, ...]:
+        seen.append(ranges)
+        return (fact,)
+
+    monkeypatch.setattr(callee_callsite_census, "collect_range_callsite_facts_for_target_8616", range_facts)
+
+    census = callee_callsite_census.collect_callee_callsite_census_8616(project, 0x225D)
+
+    assert seen == [((0x2281, 0x2385), (0x225D, 0x2281), (0x2212, 0x225D))]
+    assert census.raw_fact_count == 1
+    assert census.facts[0].callsite_addr == 0x2350
