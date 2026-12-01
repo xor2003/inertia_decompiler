@@ -3333,6 +3333,34 @@ def _tail_validation_snapshot_complete_for_cli_rewrite_8616(snapshot: object) ->
 
 
 @cython.ccall
+def _tail_validation_snapshot_preserved_for_cli_rewrite_8616(snapshot: object) -> cython.bint:
+    """Return whether every core stage preserved behavior, premise or not.
+
+    A stage may close conditional with ``changed=False`` and no retained
+    failures while carrying no entry premise ("no observable whole-tail
+    changes"). The premise receipt is the conditional-C writer's requirement;
+    the rewrite gate only refuses a core snapshot that lost behavior.
+    """
+    entry: object
+    status: object
+    stage: object
+    if not isinstance(snapshot, Mapping):
+        return False
+    for stage in ("structuring", "postprocess"):
+        entry = snapshot.get(stage)
+        if not isinstance(entry, Mapping):
+            return False
+        if entry.get("semantic_failures") or entry.get("premise_failure"):
+            return False
+        if entry.get("changed") is True:
+            return False
+        status = entry.get("status")
+        if status not in ("conditional", "stable"):
+            return False
+    return True
+
+
+@cython.ccall
 def _tail_validation_snapshot_failed_for_cli_rewrite_8616(snapshot: object) -> cython.bint:
     """Return whether a complete core validation snapshot did not pass."""
 
@@ -3340,6 +3368,7 @@ def _tail_validation_snapshot_failed_for_cli_rewrite_8616(snapshot: object) -> c
         _tail_validation_snapshot_complete_for_cli_rewrite_8616(snapshot)
         and not conditional_tail_snapshot_8616(typing.cast(Mapping[str, object], snapshot))
         and not x86_16_tail_validation_snapshot_passed(typing.cast(Mapping[str, object], snapshot))
+        and not _tail_validation_snapshot_preserved_for_cli_rewrite_8616(snapshot)
     )
 
 
@@ -6007,6 +6036,21 @@ class _DecompileRun8616:
         self.tail_validation_complete_for_rewrite_gate = _tail_validation_snapshot_complete_for_cli_rewrite_8616(
             self.tail_validation_snapshot_for_rewrite_gate
         )
+        if os.environ.get("INERTIA_DEBUG_REWRITE_GATE"):
+            logging.getLogger(__name__).warning(
+                "[rewrite-gate] snapshot=%r",
+                {
+                    stage: {
+                        "status": (entry or {}).get("status"),
+                        "changed": (entry or {}).get("changed"),
+                        "summary": str((entry or {}).get("summary_text"))[:120],
+                    }
+                    for stage, entry in (
+                        self.tail_validation_snapshot_for_rewrite_gate or {}
+                    ).items()
+                    if isinstance(entry, dict)
+                },
+            )
         self.tail_validation_failed_for_rewrite_gate = _tail_validation_snapshot_failed_for_cli_rewrite_8616(
             self.tail_validation_snapshot_for_rewrite_gate
         )

@@ -8,19 +8,19 @@ parse, repair, or infer semantics from rendered C.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import hashlib
 import json
+import operator
 import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import cython
+
 from inertia.cli.accepted_payload_integrity import verify_accepted_payload_integrity_8616
 from inertia.validation.tail_validation import x86_16_tail_validation_result_preserves_behavior
-import operator
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -89,10 +89,14 @@ def conditional_tail_snapshot_8616(
     premise = None
     for stage in expected_stages:
         result = snapshot.get(stage)
-        if not isinstance(result, Mapping) or result.get("status") != "conditional":
+        if not isinstance(result, Mapping) or result.get("status") not in {"conditional", "stable"}:
             return False
         if not x86_16_tail_validation_result_preserves_behavior(result):
             return False
+        if result.get("status") == "stable":
+            # A stable stage ran no premise-bound comparison; it contradicts
+            # nothing and contributes no premise of its own.
+            continue
         current = result.get("entry_premise")
         if premise is not None and operator.ne(current, premise):
             return False

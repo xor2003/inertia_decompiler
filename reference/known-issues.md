@@ -1667,6 +1667,20 @@ fails at its capture moment (`conditional_tail_snapshot_8616` requires every sta
 preserves_behavior at THAT time; the merged statuses showed structuring=conditional postprocess=stable) — a
 snapshot-timing plumbing item, not a semantic guard. A/B: 19 tail-validation failures identical at HEAD.
 
+**Round three — the rewrite gate and the mixed snapshot (2026-12-01):** the gate-time snapshot is BOTH stages
+'conditional' with `changed=False` and summary "no observable whole-tail changes" — but WITHOUT an entry
+premise, and `conditional_tail_snapshot_8616` requires at least one premise, while
+`x86_16_tail_validation_snapshot_passed` requires all-'stable'. Fixes landed: (a) `conditional_tail_snapshot_8616`
+accepts a 'stable' stage row beside conditional ones (a stable stage ran no premise-bound comparison and
+contradicts nothing); (b) the rewrite-gate predicate gained
+`_tail_validation_snapshot_preserved_for_cli_rewrite_8616` — every core stage row must carry no semantic
+failures, `changed=False`, and status in {conditional, stable}; the premise receipt stays the conditional-C
+writer's own requirement. The "Core tail validation failed" partial-emit gate CLEARS. REMAINING (the last gate
+on 0x22aa): the final acceptance (`_acceptance_tail_snapshot_admitted_8616`) refuses a conditional WITHOUT a
+retained entry premise — the plan's conditional-vs-accepted policy question (why structuring closed
+conditional with no premise for this shape), NOT a semantic guard; both stages preserve behavior end-to-end.
+Debug: `INERTIA_DEBUG_REWRITE_GATE=1` prints the gate snapshot.
+
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
 `machine_uninitialized_stack_reads.py` and `call_addressed_frame_objects.py` are reported as "legacy files not in
