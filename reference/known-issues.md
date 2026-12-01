@@ -1785,3 +1785,10 @@ distinct machine addresses; either the unification must not cross the frame poin
 variable's first-read value must be attributed to the argument region (machine-read evidence at the bp+4 source row).
 The full-frame machine-read evidence already proves the read machine-faithful (tail validation passes); the gate is
 purely the C declaration.
+
+**Why def_use passed the 0x225d read (2026-12-01).** The unified variable kept the ARGUMENT byte's offset (machine
+bp+4): the `v7` read of `local_4` keys as bp+4, and the full-frame machine-read evidence has a span there (the LOAD
+at 0x226c) — so tail validation passed and the run reached gcc. The gate is purely gcc's read-before-first-write on
+the C declaration. The honest fix is the projection of the ax byte-lane writes in the clinic (`mov al, [bp+4];
+mov ah, 0` must project the al write to the unified variable BEFORE the merge consumes it) — angr-side — or our
+structuring statement-order pass reordering the projection. Reaching for either is the next arc's opening task.
