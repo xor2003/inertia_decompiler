@@ -1693,7 +1693,15 @@ rebind was tried and is UNSOUND (the regen graph genuinely differs — the artif
 the same source). The sound fix is owned by the regen pipeline: re-apply the segment state artifact after
 regeneration (`apply_x86_16_segment_state_artifact`'s retained-refresh path) — which itself must accept a
 rebuilt source by re-authenticating the declared entry link over the current artifact instead of object
-identity — the stale-producer-identity family shared with the pool-snapshot record identity debt.
+identity — the stale-producer-identity family shared with the pool-snapshot record identity debt. VERIFIED (same day):
+the declared-lane replay itself (`apply_pipeline_segment_state_8616`) cannot re-bind either — the retained
+view/scope are object-identity-authenticated against the ORIGINAL artifact, and re-applying over a rebuilt
+artifact raises (wrapped as PipelineHardError "declared entry segment-state binding refused"); hooking that
+re-apply into the regen's finally was tried and reverted (it converts the silent premise-loss into a hard
+error — strictly worse). The regen's rebuilt artifact having a DIFFERENT canonical source graph is the root:
+either the regen must re-publish the IDENTICAL source (the honest fix — chase why regen re-lifts
+differently), or the declared-entry authentication must accept a rebuilt source via its declared link's
+re-verification over the current graph. This is the multi-day stale-producer-identity project's entry.
 
 **Tooling note.** `QA_TYPED_FILES +=` / `QA_RUFF_TARGETS +=` lines appended after the `MYPY_SELECTED_FILES :=` /
 `RUFF_SELECTED_FILES :=` snapshots (Makefile ≈4650/4714) do not reach the scoped `linters-files` selection:
