@@ -1728,7 +1728,21 @@ at `_source_call_dependencies_8616` line ~2354: **`"cs" not in _call_preserved_r
 for the CALL at 0x22bb** (fill_bytes; no selector projection) → `record.preserved_registers_for(scope)` —
 which "returns no effects on refusal" — the record's OWN fresh preservation authentication refuses
 post-regen. LAYER 10 OPENS THERE: the call-preservation projection for the callee (the
-`refresh_segment_call_preservation_state_8616` / contracts registry family). Every other census term holds
+`refresh_segment_call_preservation_state_8616` / contracts registry family).
+
+**THE ABSOLUTE BOTTOM (2026-12-01, layers 11–13 instrumented):** the census's records are
+`EntryDomainCallPreservation8616` (entry_domain_call_preservation.py — NOT the SegmentCallPreservation class
+first instrumented); their `complete_for → _preservation_failure_8616 → _callee_chain_failure_8616` returns
+**CALLEE_UNRESOLVED for EVERY main callsite** (0x22bb, 0x22e7, 0x2300, 0x2328, 0x2349, 0x2376, 0x2390, 0x23a1,
+0x23bc, 0x23ec, 0x2418) because **the post-regen records were BUILT with `callee=None`** — the callee
+segment-effect closure could not be re-resolved when the records were rebuilt after regeneration
+(`resolve_callee_segment_contract_8616`'s registry routes). The retained pre-regen records (with resolved
+callees) authenticated fine; the REBUILT post-regen ones fail. THE FIX OWNER: the callee-contract resolution
+during the post-regen record rebuild — why `resolve_callee_segment_contract_8616(project, callee_addr)`
+returns None for already-once-resolved callees after regeneration (the stale-registry identity family).
+All intermediate sameness/identity/accounting terms verified PASSING (scope-dbg, memo, accounting, caller
+surface, callsite entry). Debug tags: `[edcp-dbg]`/`[presv-dbg]`/`[scope-dbg]` under
+`INERTIA_DEBUG_TIMING=1`; 45 entry-jump/scoped-view tests pass with all tags. Every other census term holds
 (records unique, addresses match, counts close). Debug tags: `[auth-dbg]`/`[seal-dbg]`/`[census-dbg]` under
 `INERTIA_DEBUG_TIMING=1`. A/B: 6 entry-jump/scoped-view test failures identical at HEAD. On the way, the project-intake reuse LANDED (`prepare_declared_entry_pipeline_8616` now hands
 the project's retained prepared pipeline to a fresh codegen — the retention docstring's exact stated purpose,

@@ -577,6 +577,9 @@ def _preservation_result_verdict_8616(
     if result.failure is not None:
         if type(result.failure) is not SegmentCallPreservationFailure8616:
             return SegmentCallPreservationFailure8616.DEPENDENCY_STALE, None
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={result.callsite_addr:#x} STORED failure={result.failure}", file=_sys.stderr, flush=True)
         return result.failure, None
     counts = (result.raw_fact_count, result.normalized_fact_count,
               result.classified_fact_count, result.materialized_count, result.failure_count)
@@ -624,10 +627,20 @@ def _preservation_result_failure_8616(
         return SegmentCallPreservationFailure8616.DEPENDENCY_STALE, None
     identity = id(result)
     if identity in traversal.proof_verdicts:
-        return traversal.proof_verdicts[identity]
+        _memo = traversal.proof_verdicts[identity]
+        if __debug__ and _memo[0] is not None and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={result.callsite_addr:#x} MEMO failure={_memo[0]}", file=_sys.stderr, flush=True)
+        return _memo
     if identity in traversal.active_proofs:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={result.callsite_addr:#x} refuse CYCLE", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.DEPENDENCY_CYCLE, None
     if traversal.remaining_proofs <= 0:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={result.callsite_addr:#x} refuse BUDGET remaining={traversal.remaining_proofs}", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.DEPENDENCY_BUDGET_EXHAUSTED, None
     traversal.remaining_proofs -= 1
     traversal.active_proofs.add(identity)
@@ -841,24 +854,45 @@ def _preservation_failure_8616(
     dependency_failure: object
     entry: object
     if not caller.complete_for(invocation):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse caller.complete_for", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE, None
     surface = _census_surface_8616(callee)
     if isinstance(surface, SegmentCallPreservationFailure8616):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse census_surface={surface}", file=_sys.stderr, flush=True)
         return surface, None
     if caller.boundary.project is not callee.coverage.boundary.project:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse project_mismatch", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.PROJECT_MISMATCH, None
     if callee.callsite_addrs:
         dependency_failure = _dependency_closure_failure_8616(callee, traversal)
         if dependency_failure is not None:
+            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+                import sys as _sys
+                print(f"[presv-dbg] site={site:#x} refuse dep_closure={dependency_failure}", file=_sys.stderr, flush=True)
             return dependency_failure, None
     if not _callee_complete_in_scope_8616(caller, callee, site, invocation):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse callee_complete_in_scope", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE, None
     if not index.stats.closed or index.stats.failure_count:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse index", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.INDEX_INCOMPLETE, None
     if type(site) is not int:
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN, None
     entry = _call_entry_8616(caller, callee, index, site)
     if entry is None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[presv-dbg] site={site:#x} refuse call_entry", file=_sys.stderr, flush=True)
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN, None
     callee_addr = callee.coverage.artifact.function_addr
     return _call_target_failure_8616(

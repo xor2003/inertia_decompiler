@@ -2111,18 +2111,39 @@ def _preservation_failure_8616(
     if result.failure is not None:
         if type(result.failure) is not EntryDomainCallPreservationFailure8616:
             return EntryDomainCallPreservationFailure8616.ACCOUNTING_INCOMPLETE
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} STORED failure={result.failure}", file=_sys.stderr, flush=True)
         return result.failure
     if counts != (1, 1, 1, 1, 0) or any(type(count) is not int for count in iter(counts)):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} ACCOUNTING counts={counts}", file=_sys.stderr, flush=True)
         return EntryDomainCallPreservationFailure8616.ACCOUNTING_INCOMPLETE
     failure = _caller_surface_failure_8616(result)
     if failure is not None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} caller_surface={failure}", file=_sys.stderr, flush=True)
         return failure
     failure = _callsite_entry_failure_8616(result)
     if failure is not None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} callsite_entry={failure}", file=_sys.stderr, flush=True)
         return failure
     if result.callee is None and result.selector_projection is not None:
-        return _selector_cs_preservation_failure_8616(result)
-    return _callee_chain_failure_8616(result)
+        _sel = _selector_cs_preservation_failure_8616(result)
+        if __debug__ and _sel is not None and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} selector_cs={_sel}", file=_sys.stderr, flush=True)
+        return _sel
+    failure = _callee_chain_failure_8616(result)
+    if failure is not None:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[edcp-dbg] site={result.callsite_addr:#x} callee_chain={failure}", file=_sys.stderr, flush=True)
+    return failure
 
 
 

@@ -11234,13 +11234,21 @@ def _same_scope_8616(
         return offered is None
     if type(offered) is not Real16InvocationDomain8616 or type(required) is not Real16InvocationDomain8616:
         return False
-    if not (
+    _fields_ok = (
         offered.project is required.project
         and offered.boot is required.boot
         and offered.boot_recompute is required.boot_recompute
         and offered.kind is required.kind
         and operator.eq(offered.source_sha256, required.source_sha256)
-    ):
+    )
+    if __debug__ and not _fields_ok and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(
+            f"[scope-dbg] fields differ project={offered.project is required.project} "
+            f"boot={offered.boot is required.boot} kind_eq={offered.kind is required.kind}",
+            file=_sys.stderr, flush=True,
+        )
+    if not _fields_ok:
         return False
     if offered is required and _self_scope_forces_root_parent_8616(offered, depth):
         return offered.complete
@@ -11251,6 +11259,14 @@ def _same_scope_8616(
             offered.coverage.artifact is required.coverage.artifact
             and offered.chain is required.chain
         )
+        if __debug__ and not identity and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(
+                f"[scope-dbg] identity differs artifact={offered.coverage.artifact is required.coverage.artifact} "
+                f"chain={offered.chain is required.chain} same_obj={offered is required} "
+                f"offered_chain={type(offered.chain).__name__} required_chain={type(required.chain).__name__}",
+                file=_sys.stderr, flush=True,
+            )
     else:
         # At least one side is an in-flight surface: the same entry
         # exists only when both transport through coterminous retained
@@ -11260,11 +11276,22 @@ def _same_scope_8616(
             offered.chain, required.chain, depth
         )
     if not identity:
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[scope-dbg] identity False (in_flight branch offered_cov={offered.coverage is not None} required_cov={required.coverage is not None})", file=_sys.stderr, flush=True)
         return False
     if offered is required:
-        return offered.complete
+        _c = offered.complete
+        if __debug__ and not _c and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print("[scope-dbg] same-object scope incomplete", file=_sys.stderr, flush=True)
+        return _c
     if _shared_replay_inputs_8616(offered, required):
-        return _complete_shared_replay_8616(offered, required)
+        _r = _complete_shared_replay_8616(offered, required)
+        if __debug__ and not _r and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print("[scope-dbg] shared replay refuses", file=_sys.stderr, flush=True)
+        return _r
     if (
         offered.entry_call_preservations is not required.entry_call_preservations
         and _shared_root_replay_inputs_8616(offered, required)
