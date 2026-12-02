@@ -9148,6 +9148,9 @@ class Real16InvocationDomain8616:
         if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
             import sys as _sys
             print(f"[dom-dbg] callsite={self.callsite_addr:#x} derived_failure={getattr(derived, 'failure', None)}", file=_sys.stderr, flush=True)
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            print(f"[dom-dbg] callsite={self.callsite_addr:#x} derived_failure={getattr(derived, 'failure', None)} refusal_site={getattr(derived, 'refusal_site', None)}", file=_sys.stderr, flush=True)
         if derived.failure is not None or derived.domain is None:
             return False
         if not _replayed_domain_equal_8616(derived, self):

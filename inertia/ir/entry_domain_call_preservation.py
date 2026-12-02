@@ -34,16 +34,19 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
 
+import cython
 from capstone import CS_ERR_DETAIL, CsError
 
 from inertia.frontend.x86_16.declared_function_entry import (
@@ -100,7 +103,6 @@ from .near_return_continuation_view import (
     prove_scoped_near_return_continuation_view_8616,
 )
 from .raw_boot_blocked_prefix import (
-    RawBootBlockedPrefix8616,
     raw_boot_blocked_prefix_matches_8616,
     retain_raw_boot_blocked_prefix_8616,
 )
@@ -121,9 +123,7 @@ from .segment_effect_closure import (
 )
 from .segment_state import SegmentStateArtifact, build_x86_16_segment_state_artifact
 from .segment_state_transfer import SEGMENT_REGISTERS
-import dataclasses
-import operator
-import builtins
+
 CompilerHelperEvidence8616 = typing.TypeVar("CompilerHelperEvidence8616")
 DeclaredSegmentInvariant = typing.TypeVar("DeclaredSegmentInvariant")
 DeclaredSelectorCallsite8616 = typing.TypeVar("DeclaredSelectorCallsite8616")
@@ -2149,10 +2149,9 @@ def _preservation_failure_8616(
             print(f"[edcp-dbg] site={result.callsite_addr:#x} selector_cs={_sel}", file=_sys.stderr, flush=True)
         return _sel
     failure = _callee_chain_failure_8616(result)
-    if failure is not None:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[edcp-dbg] site={result.callsite_addr:#x} callee_chain={failure}", file=_sys.stderr, flush=True)
+    if failure is not None and __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+        print(f"[edcp-dbg] site={result.callsite_addr:#x} callee_chain={failure}", file=_sys.stderr, flush=True)
     return failure
 
 
