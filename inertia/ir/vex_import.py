@@ -2637,6 +2637,35 @@ def _build_x86_16_ir_function_artifact_8616(project: object, function: object) -
         entry_jump_application = apply_entry_jump_domain_8616(
             domain_artifact, entry_jump_domain,
         )
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+
+            print(
+                "[ejd-dbg] fn=%#x admitted=%d refused=%d reasons=%s details=%s "
+                "records=%s resolver=%s app=%s blocks=%s" % (
+                    function_addr, len(entry_jump_domain.admitted),
+                    len(entry_jump_domain.refusals),
+                    [(refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
+                     for refusal in iter(entry_jump_domain.refusals[:6])],
+                    [str(refusal.detail)[:70] for refusal in iter(entry_jump_domain.refusals[:3])],
+                    [
+                        (hex(record.callsite_addr), record.target_addr,
+                         None if record.failure is None else record.failure.value,
+                         record.helper_evidence is not None, record.required_scope is not None,
+                         record.complete)
+                        for record in iter(call_preservations)
+                    ],
+                    invocation_resolver is not None,
+                    entry_jump_application.status.value,
+                    [
+                        (hex(block.addr), [hex(succ) for succ in iter(block.successor_addrs)],
+                         [(refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
+                          for refusal in iter(block.refusals)])
+                        for block in iter(domain_artifact.blocks)
+                    ],
+                ),
+                file=_sys.stderr, flush=True,
+            )
         if (
             entry_jump_application.status
             is EntryJumpDomainApplicationStatus8616.APPLIED

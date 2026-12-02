@@ -1006,6 +1006,20 @@ def _edge_invocation_premise_8616(
     parent = _registered_invocation_premise_8616(
         project, row.caller_start, row.callsite_addr, source, resolution
     )
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+
+        print(
+            "[idp-dbg] edge callee=%#x callsite=%#x caller=%#x parent=%s" % (
+                callee_artifact.function_addr, callsite_addr, row.caller_start,
+                "none" if parent is None else "%s failure=%s state=%d" % (
+                    parent.kind.value,
+                    None if parent.failure is None else parent.failure.value,
+                    len(parent.callsite_call_state),
+                ),
+            ),
+            file=_sys.stderr, flush=True,
+        )
     if (
         parent is None
         or parent.failure is not None
@@ -1073,6 +1087,17 @@ def _edge_invocation_premise_8616(
             entry_call_preservations=enclosing_records,
             declared_services=source.declared_services,
         )
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+
+        print(
+            "[idp-dbg] chained callee=%#x callsite=%#x kind=%s failure=%s site=%s" % (
+                callee_artifact.function_addr, callsite_addr, premise.kind.value,
+                None if premise.failure is None else premise.failure.value,
+                None if premise.refusal_site is None else premise.refusal_site.value,
+            ),
+            file=_sys.stderr, flush=True,
+        )
     if premise.failure is None and premise.complete:
         return premise
     return None
@@ -1096,12 +1121,14 @@ def _caller_premise_surface_8616(
     elif registered.failure is FunctionIRArtifactFailure8616.NOT_REGISTERED:
         artifact = None
     else:
+        _idp_none_8616(head_addr, "registered", (str(registered.verdict), str(registered.failure)))
         return None
     boundary = _exact_boundary_for_8616(project, head_addr)
     if (
         boundary is None or operator.ne(boundary.addr, head_addr)
         or boundary.project is not project
     ):
+        _idp_none_8616(head_addr, "boundary", None if boundary is None else "foreign-or-misaligned")
         return None
     imported = artifact is None
     if imported:
@@ -1109,6 +1136,7 @@ def _caller_premise_surface_8616(
 
         artifact = build_x86_16_ir_function_artifact(project, boundary)
     if artifact is None:
+        _idp_none_8616(head_addr, "import", "no artifact")
         return None
     if imported and (
         type(artifact) is not IRFunctionArtifact
@@ -1116,10 +1144,19 @@ def _caller_premise_surface_8616(
         or artifact.refusals
         or any(block.refusals for block in iter(artifact.blocks))
     ):
+        _idp_none_8616(head_addr, "import-refusals", (
+            type(artifact).__name__,
+            tuple(str(refusal.kind) for refusal in iter(artifact.refusals)[:4]),
+            tuple(
+                (hex(block.addr), tuple(str(refusal.kind) for refusal in iter(block.refusals)[:3]))
+                for block in iter(artifact.blocks) if block.refusals
+            )[:4] if type(artifact) is IRFunctionArtifact else (),
+        ))
         return None
     if imported:
         publication = publish_function_ir_artifact_8616(project, artifact)
         if publication.verdict is not FunctionIRArtifactVerdict8616.PROVEN or publication.artifact is not artifact:
+            _idp_none_8616(head_addr, "publish", str(publication.verdict))
             return None
     coverage = prove_ir_boundary_coverage_8616(project, boundary, artifact)
     if coverage.failure is not None:
@@ -1128,8 +1165,21 @@ def _caller_premise_surface_8616(
         # mutation could hide behind; ``complete`` would repeat that
         # identical observation synchronously. Retained/public consumers
         # still replay the full check through ``complete``/``complete_for``.
+        _idp_none_8616(head_addr, "coverage", str(coverage.failure))
         return None
     return artifact, boundary, coverage
+
+
+def _idp_none_8616(head_addr: cython.longlong, stage: str, detail: object) -> None:
+    """Trace why one caller-surface demand returned no evidence (``INERTIA_DEBUG_TIMING``)."""
+    if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+        return
+    import sys
+
+    print(
+        "[idp-dbg] surface-none head=%#x stage=%s detail=%s" % (head_addr, stage, detail),
+        file=sys.stderr, flush=True,
+    )
 
 
 @cython.ccall
@@ -1216,6 +1266,25 @@ def _retry_registered_invocation_premise_8616(
     )
 
 
+def _idp_raw_boot_debug_8616(
+    head_addr: cython.longlong, callsite_addr: cython.longlong,
+    premise: Real16InvocationDomain8616,
+) -> None:
+    """Trace one raw-boot premise outcome under ``INERTIA_DEBUG_TIMING`` (diagnostic only)."""
+    if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+        return
+    import sys
+
+    print(
+        "[idp-dbg] raw-boot head=%#x callsite=%#x kind=%s failure=%s site=%s" % (
+            head_addr, callsite_addr, premise.kind.value,
+            None if premise.failure is None else premise.failure.value,
+            None if premise.refusal_site is None else premise.refusal_site.value,
+        ),
+        file=sys.stderr, flush=True,
+    )
+
+
 def _raw_boot_invocation_premise_8616(
     project: object,
     head_addr: cython.longlong,
@@ -1260,6 +1329,10 @@ def _raw_boot_invocation_premise_8616(
         or isinstance(evidence, Real16InvocationFailure8616)
         or operator.ne(evidence.entry_linear, head_addr)
     ):
+        _idp_none_8616(head_addr, "boot-evidence", (
+            type(evidence).__name__,
+            None if isinstance(evidence, Real16InvocationFailure8616) else hex(evidence.entry_linear),
+        ))
         return None
     if (
         registered_function_ir_artifact_8616(project, head_addr).verdict
@@ -1268,6 +1341,7 @@ def _raw_boot_invocation_premise_8616(
         # A proven registered head keeps its ordinary coverage route; the
         # raw bootstrap exists only to reach genuine pending-selector
         # surfaces that cannot publish.
+        _idp_none_8616(head_addr, "boot-registered-proven", None)
         return None
     if _resolution_deadline_expired_8616(project, deadline):
         return None
@@ -1276,10 +1350,12 @@ def _raw_boot_invocation_premise_8616(
         boundary is None or boundary.project is not project or operator.ne(boundary.addr, head_addr)
         or _resolution_deadline_expired_8616(project, deadline)
     ):
+        _idp_none_8616(head_addr, "boot-boundary", None if boundary is None else "foreign-or-misaligned")
         return None
     from .raw_boot_route_admission import RawBootRouteAdmission8616, raw_boot_route_admission_8616
 
     if (resolution is None or not allow_call_records) and raw_boot_route_admission_8616(project, boundary, callsite_addr) is RawBootRouteAdmission8616.ORDINARY_CALL_BARRIER:
+        _idp_none_8616(head_addr, "boot-call-barrier", resolution is None)
         return None
     if _resolution_deadline_expired_8616(project, deadline):
         return None
@@ -1291,6 +1367,7 @@ def _raw_boot_invocation_premise_8616(
         )
     )
     if artifact is None or _resolution_deadline_expired_8616(project, deadline):
+        _idp_none_8616(head_addr, "boot-import", None if artifact is None else "deadline")
         return None
     premise = prove_real16_raw_boot_invocation_domain_8616(
         project, RawBootEntrySurface8616(artifact, boundary), callsite_addr,
@@ -1301,6 +1378,7 @@ def _raw_boot_invocation_premise_8616(
         premise = _retry_raw_boot_call_prefix_8616(
             project, artifact, boundary, callsite_addr, source, resolution, premise,
         )
+    _idp_raw_boot_debug_8616(head_addr, callsite_addr, premise)
     return None if _resolution_deadline_expired_8616(project, deadline) else premise
 
 
@@ -1684,6 +1762,17 @@ def _registered_surface_premise_8616(
     )
     if _resolution_deadline_expired_8616(project, resolution.deadline):
         return None
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+
+        print(
+            "[idp-dbg] registered head=%#x callsite=%#x kind=%s failure=%s site=%s" % (
+                head_addr, callsite_addr, premise.kind.value,
+                None if premise.failure is None else premise.failure.value,
+                None if premise.refusal_site is None else premise.refusal_site.value,
+            ),
+            file=_sys.stderr, flush=True,
+        )
     if premise.failure is None and premise.complete:
         return premise
     if _retain_blocked_boot_premise_8616(project, head_addr, callsite_addr, source, resolution, premise):
@@ -1726,6 +1815,17 @@ def _registered_invocation_premise_8616(
     """
     admission: object
     admission = _function_entry_for_head_8616(source, head_addr)
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+
+        print(
+            "[idp-dbg] request head=%#x callsite=%#x declared=%s flight=%d remaining=%d expired=%s" % (
+                head_addr, callsite_addr, admission is not None,
+                len(resolution.in_flight), resolution.remaining,
+                _resolution_deadline_expired_8616(project, resolution.deadline),
+            ),
+            file=_sys.stderr, flush=True,
+        )
     if head_addr in resolution.in_flight:
         if admission is not None:
             return None
@@ -1813,6 +1913,16 @@ def _caller_invocation_premise_8616(
     source: object
     row: object
     source = _invocation_premise_source_8616(project)
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys as _sys
+
+        print(
+            "[idp-dbg] caller-demand fn=%#x callsite=%#x source=%s rows=%d" % (
+                artifact.function_addr, callsite_addr, source is not None,
+                0 if source is None else len(tuple(source.callsite_index.for_target(artifact.function_addr))),
+            ),
+            file=_sys.stderr, flush=True,
+        )
     if source is None:
         return None
     surface = cast(_PremiseResolutionSurface8616, project)
