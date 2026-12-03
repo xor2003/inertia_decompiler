@@ -14,9 +14,13 @@ lane can authenticate a C startup). `array_pointer_writes@bc31-small`: main `0x2
 reaches exit 5 on the direct lane after a chain of owner fixes that each unmasked the
 next (byte-frame CMP lifter, condition-storage validator, low-byte push-source
 composition, frame-object extent up to the frame pointer, interior addresses as member
-addresses in the call-argument materializer and in the source validator). Its suite
-verdict is still open: main needs about 111 s on a quiet host against the 120 s cap, and
-the afternoon runs timed out while the laptop was on battery in the `power` platform profile (about 3x slower per core), which is inconclusive. The cost margin of
+addresses in the call-argument materializer and in the source validator). On a quiet
+host its suite run reaches the rebuilt program (`.cache/sweep-1203q`:
+`outcome=behavior_failed`, exit 1 against 255), which exposed two defects: the DOS
+dialect header's guarded `MK_FP` let Borland C++'s constructor win (every segmented
+write reached segment zero; fixed), and the lowering of the first push through a
+stack-pointer anchor drops its `Sub 2`, so `b` is declared `char` (located, open).
+The cost margin of
 that main is the next owner work before the verdict can be repeated. Details in
 known-issues under the 2026-12-03 headings.
 

@@ -236,9 +236,11 @@ def render_c_runtime_header_8616(
             f"{compiler_helper_declarations}\n"
             f"{runtime_segment_state_declarations}\n"
             "\n"
-            "#ifndef MK_FP\n"
+            # The compiler header's MK_FP is withdrawn: Borland C++ 3.1 defines
+            # MK_FP(seg, ofs) as ((void _seg *)(seg) + (void near *)(ofs)), whose
+            # _seg cast keeps only the high word of a 32-bit segment expression.
+            "#undef MK_FP\n"
             "#define MK_FP(seg, off) ((uint8_t far *)((((unsigned long)(unsigned short)(seg)) << 16) | (unsigned short)(off)))\n"
-            "#endif\n"
             "\n"
             "#define SEG_PTR(seg, off)  MK_FP((seg), (off))\n"
             "#define SEG_U8(seg, off)   (*(uint8_t  far *)MK_FP((seg), (off)))\n"

@@ -45,6 +45,21 @@ def test_x86_16_c_runtime_header_renders_msc_dos_helpers() -> None:
     assert "extern uint16_t inertia_ds;" in header
 
 
+def test_x86_16_c_runtime_header_owns_the_dos_far_pointer_constructor() -> None:
+    """The DOS dialect keeps its own ``MK_FP(seg, off)`` after the compiler header.
+
+    Borland C++ 3.1 defines ``MK_FP(seg, ofs)`` as ``((void _seg *)(seg) +
+    (void near *)(ofs))``. With a 32-bit segment expression the ``_seg`` cast
+    keeps only the high word, so a guarded definition is skipped and every
+    ``SEG_U8(inertia_ds, off)`` access reaches segment zero. The header must
+    withdraw the compiler's macro and install the Inertia constructor.
+    """
+    header = render_c_runtime_header_8616("msc-dos")
+
+    assert "#undef MK_FP\n#define MK_FP(seg, off) " in header
+    assert "#ifndef MK_FP" not in header
+
+
 def test_x86_16_c_runtime_header_is_case_and_space_tolerant() -> None:
     assert render_c_runtime_header_8616("  PORTABLE-FLAT  ") == render_c_runtime_header_8616("portable-flat")
     assert render_c_runtime_header_8616("  MSC-DOS  ") == render_c_runtime_header_8616("msc-dos")
