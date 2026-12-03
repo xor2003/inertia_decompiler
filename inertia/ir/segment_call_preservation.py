@@ -156,6 +156,14 @@ class SegmentCallDependencyTraversal8616:
     #: ``True`` verdicts are recorded; an early refusal is always re-derived
     #: so a later admission inside the same request can still settle it.
     complete_revalidations: object = field(default_factory=dict)
+    #: Boot recomputations settled inside this synchronous traversal, keyed by
+    #: ``(id(boot), id(boot_recompute))``; the boot object and the recompute
+    #: authority are retained beside the result so no identifier is recycled
+    #: while the traversal lives. A recompute re-derives the boot from the
+    #: boot's own retained MZ snapshot, so one traversal replays it once per
+    #: pair. Only successful recomputations settle; a recompute that raised
+    #: re-runs on the next read. The map dies with the traversal.
+    boot_recomputations: object = field(default_factory=dict)
     #: Data-only typed refusals retained so a later stop of the same root does
     #: not re-derive an identical refusal. ``unsimulable_callees`` keeps, per
     #: ``id()`` of a callee artifact, the ``(artifact, block, instruction)`` of
@@ -235,6 +243,30 @@ def settle_complete_revalidation_8616(result: object) -> None:
     store = _ambient_complete_revalidation_store_8616()
     if store is not None:
         store[id(result)] = (result, True)
+
+
+@cython.ccall
+def traversal_boot_recomputation_8616(boot: object, boot_recompute: object) -> object:
+    """Return the boot recomputation the ambient traversal already replayed.
+
+    ``None`` means no traversal is ambient or this ``(boot, authority)`` pair
+    was not replayed in it: the caller re-derives. The boot object and the
+    authority are compared by identity, so an equal look-alike is its own
+    replay and no verdict ever leaves the traversal that produced it.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is None:
+        return None
+    entry = traversal.boot_recomputations.get((id(boot), id(boot_recompute)))
+    return None if entry is None else entry[2]
+
+
+@cython.ccall
+def settle_boot_recomputation_8616(boot: object, boot_recompute: object, recomputed: object) -> None:
+    """Record one successful boot recomputation for the ambient traversal."""
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is not None:
+        traversal.boot_recomputations[(id(boot), id(boot_recompute))] = (boot, boot_recompute, recomputed)
 
 
 @cython.ccall

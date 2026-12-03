@@ -707,11 +707,69 @@ class ScopedFunctionIRView8616:
                          if type(consuming_scope) is Real16InvocationDomain8616
                          and consuming_scope.kind is Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY
                          else segment_call_dependency_traversal_scope_8616)
+        _debug: cython.bint = __debug__ and bool(os.environ.get("INERTIA_DEBUG_TIMING"))
+        _va_t0: cython.double = 0.0
+        _derive_calls: cython.longlong = 0
+        _derive_seconds: cython.double = 0.0
+        _boot_calls: cython.longlong = 0
+        _boot_seconds: cython.double = 0.0
+        _scope_calls: cython.longlong = 0
+        if _debug:
+            import sys as _sys
+            import time as _time
+
+            from . import real16_invocation_domain as _domain_owner
+            from .native_import_surface_cache import _ACTIVE
+            from .segment_call_preservation import _AMBIENT_DEPENDENCY_TRAVERSAL_8616
+
+            _va_t0 = _time.perf_counter()
+            _derive_calls = _domain_owner._DEBUG_DERIVE_CALLS_8616
+            _derive_seconds = _domain_owner._DEBUG_DERIVE_SECONDS_8616
+            _boot_calls = _domain_owner._DEBUG_BOOT_CALLS_8616
+            _boot_seconds = _domain_owner._DEBUG_BOOT_SECONDS_8616
+            _scope_calls = _domain_owner._DEBUG_SCOPE_CALLS_8616
+            _session = _ACTIVE.get()
+            _traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+            print(
+                f"[rply-dbg] enter t={_va_t0:.3f} mode={mode}"
+                f" session={id(_session):#x}"
+                f" records={0 if _session is None else len(_session.records)}"
+                f" traversal={id(_traversal):#x}"
+                f" work={None if _traversal is None else _traversal.census_work_units}"
+                f" verdicts={0 if _traversal is None else len(_traversal.domain_verdicts)}"
+                f" retained={0 if _traversal is None else len(_traversal.retained_domains)}",
+                file=_sys.stderr, flush=True,
+            )
         with native_import_request_8616(), request_scope():
             _bound_ok = self._consumption_bound_8616(consuming_scope)
+            if _debug:
+                import sys as _sys
+                import time as _time
+
+                print(
+                    f"[rply-dbg] bound={bool(_bound_ok)} scope={id(consuming_scope):#x} view={id(self):#x}"
+                    f" ({_time.perf_counter() - _va_t0:.3f}s)",
+                    file=_sys.stderr, flush=True,
+                )
             if not _bound_ok:
                 return None
             _replayed = self._replay_authentic_8616(consuming_scope, mode)
+            if _debug:
+                import sys as _sys
+                import time as _time
+
+                from . import real16_invocation_domain as _domain_owner
+
+                print(
+                    f"[rply-dbg] validated_application total ({_time.perf_counter() - _va_t0:.3f}s)"
+                    f" t={_time.perf_counter():.3f}"
+                    f" derive={_domain_owner._DEBUG_DERIVE_CALLS_8616 - _derive_calls}"
+                    f"({_domain_owner._DEBUG_DERIVE_SECONDS_8616 - _derive_seconds:.3f}s)"
+                    f" boot={_domain_owner._DEBUG_BOOT_CALLS_8616 - _boot_calls}"
+                    f"({_domain_owner._DEBUG_BOOT_SECONDS_8616 - _boot_seconds:.3f}s)"
+                    f" scope={_domain_owner._DEBUG_SCOPE_CALLS_8616 - _scope_calls}",
+                    file=_sys.stderr, flush=True,
+                )
             return _replayed
 
     def complete_for(

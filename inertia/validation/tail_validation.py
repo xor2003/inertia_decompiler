@@ -7014,11 +7014,11 @@ def _summary_validation_reports_8616(
 ) -> _SummaryValidationReports8616:
     """Run the nine validation passes over one structured root."""
 
-    return _SummaryValidationReports8616(
-        def_use_report=validate_structured_def_use_8616(
+    with span("x86_16.tail_validation.report.def_use"):
+        def_use_report = validate_structured_def_use_8616(
             root,
             call_output_definitions=_def_use_call_output_definitions_8616(
-            codegen, query_index, root),
+                codegen, query_index, root),
             indexed_stack_read_proofs=_def_use_indexed_stack_read_proofs_8616(
                 codegen,
                 root,
@@ -7028,7 +7028,7 @@ def _summary_validation_reports_8616(
             entry_defined_registers=_def_use_entry_registers_8616(codegen),
             segment_register_offsets=_def_use_segment_register_offsets_8616(project),
             architectural_stack_pointer_offsets=_def_use_stack_pointer_offsets_8616(project),
-        entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
+            entry_defined_segment_register_offsets=_def_use_entry_segment_register_offsets_8616(
                 project,
                 codegen,
             ),
@@ -7037,43 +7037,61 @@ def _summary_validation_reports_8616(
                 codegen,
                 variable,
             ),
-        ),
-        required_call_report=validate_required_callsites_8616(
+        )
+    with span("x86_16.tail_validation.report.required_calls"):
+        required_call_report = validate_required_callsites_8616(
             codegen,
             root,
             query_index=query_index,
             surface=required_call_surface,
-        ),
-        callsite_multiplicity_report=validate_required_callsite_multiplicity_8616(
+        )
+    with span("x86_16.tail_validation.report.callsite_multiplicity"):
+        callsite_multiplicity_report = validate_required_callsite_multiplicity_8616(
             codegen,
             root,
-        ),
-        call_interface_report=validate_call_interfaces_8616(
+        )
+    with span("x86_16.tail_validation.report.call_interfaces"):
+        call_interface_report = validate_call_interfaces_8616(
             codegen,
             root,
             query_index=query_index,
             surface=required_call_surface,
             architectural_inputs=architectural_inputs,
-        ),
-        call_argument_class_report=validate_call_argument_classes_8616(
+        )
+    with span("x86_16.tail_validation.report.call_argument_classes"):
+        call_argument_class_report = validate_call_argument_classes_8616(
             codegen,
             root,
             query_index=query_index,
             surface=required_call_surface,
-        ),
-        function_parameter_report=validate_function_parameters_8616(project, codegen),
-        function_return_class_report=validate_function_return_class_8616(project, codegen),
-        control_flow_report=_validate_final_control_flow_8616(
+        )
+    with span("x86_16.tail_validation.report.function_parameters"):
+        function_parameter_report = validate_function_parameters_8616(project, codegen)
+    with span("x86_16.tail_validation.report.function_return_class"):
+        function_return_class_report = validate_function_return_class_8616(project, codegen)
+    with span("x86_16.tail_validation.report.control_flow"):
+        control_flow_report = _validate_final_control_flow_8616(
             project,
             codegen,
             root,
             query_index=query_index,
-        ),
-        storage_identity_report=validate_storage_identities_8616(
+        )
+    with span("x86_16.tail_validation.report.storage_identities"):
+        storage_identity_report = validate_storage_identities_8616(
             codegen,
             root,
             query_index=query_index,
-        ),
+        )
+    return _SummaryValidationReports8616(
+        def_use_report=def_use_report,
+        required_call_report=required_call_report,
+        callsite_multiplicity_report=callsite_multiplicity_report,
+        call_interface_report=call_interface_report,
+        call_argument_class_report=call_argument_class_report,
+        function_parameter_report=function_parameter_report,
+        function_return_class_report=function_return_class_report,
+        control_flow_report=control_flow_report,
+        storage_identity_report=storage_identity_report,
     )
 
 
@@ -7352,7 +7370,8 @@ class _TailSummaryBuildRun8616:
             self.collect_support(func_addr, summary_inventory)
             self.normalize_loops(func_addr)
             self.process_nodes(func_addr)
-            self.record_selector_returns(func_addr)
+            with span("x86_16.tail_validation.summary.selector_returns", function=func_addr):
+                self.record_selector_returns(func_addr)
             return self.finalize(func_addr, summary_inventory)
         finally:
             if previous_snapshot_expr_cache is None:
@@ -7433,17 +7452,20 @@ def collect_x86_16_tail_validation_summary(
     # but semantic guards depend on that detail. Include their current
     # results in cache identity so a rewritten definition or callsite cannot
     # reuse a stale failure/success from an observably equivalent tree.
-    architectural_inputs = validate_call_stack_inputs_8616(codegen, root)
+    with span("x86_16.tail_validation.summary.call_stack_inputs"):
+        architectural_inputs = validate_call_stack_inputs_8616(codegen, root)
     root = architectural_inputs.root
-    query_index = StructuredAstQueryIndex8616.build(root)
-    required_call_surface = build_required_call_validation_surface_8616(
-        codegen,
-        root,
-        query_index=query_index,
-    )
-    reports = _summary_validation_reports_8616(
-        project, codegen, root, query_index, required_call_surface, architectural_inputs
-    )
+    with span("x86_16.tail_validation.summary.required_call_surface"):
+        query_index = StructuredAstQueryIndex8616.build(root)
+        required_call_surface = build_required_call_validation_surface_8616(
+            codegen,
+            root,
+            query_index=query_index,
+        )
+    with span("x86_16.tail_validation.summary.reports"):
+        reports = _summary_validation_reports_8616(
+            project, codegen, root, query_index, required_call_surface, architectural_inputs
+        )
     descriptor = build_x86_16_validation_cache_descriptor(
         "tail_validation.summary",
         {

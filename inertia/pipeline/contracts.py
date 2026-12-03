@@ -37,6 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol, cast
 
+from inertia.cli.telemetry import span
 from inertia.ir.function_readiness_contracts import (
     FUNCTION_LIFECYCLE_STAGES_8616,
     FunctionLifecycleStage8616,
@@ -399,15 +400,19 @@ def assert_pipeline_contracts_8616(
     condition_lane: object
     stack_lane: object
     contract = cast(_PipelineCodegenContract, codegen)
-    _assert_function_source_readiness_8616(codegen, required_stage)
+    with span("pipeline.contracts.source_readiness"):
+        _assert_function_source_readiness_8616(codegen, required_stage)
     stack_lane, condition_lane = _primary_semantic_lanes_8616(contract)
 
     _assert_semantic_lane_type_8616(stack_lane, "stack lane", "stack_lane")
     _assert_semantic_lane_type_8616(condition_lane, "condition lane", "condition_lane")
 
     if stack_lane is not None:
-        _assert_stack_lane_closed_8616(contract, cast(SemanticLaneState, stack_lane))
+        with span("pipeline.contracts.stack_lane_closed"):
+            _assert_stack_lane_closed_8616(contract, cast(SemanticLaneState, stack_lane))
     if condition_lane is not None:
-        cast(SemanticLaneState, condition_lane).assert_closed_loop(layer="pipeline_contract:condition_lane")
+        with span("pipeline.contracts.condition_lane_closed"):
+            cast(SemanticLaneState, condition_lane).assert_closed_loop(layer="pipeline_contract:condition_lane")
 
-    _assert_extra_semantic_lanes_8616(contract, stack_lane, condition_lane)
+    with span("pipeline.contracts.extra_semantic_lanes"):
+        _assert_extra_semantic_lanes_8616(contract, stack_lane, condition_lane)

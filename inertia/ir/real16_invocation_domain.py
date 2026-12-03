@@ -1243,17 +1243,61 @@ def _recompute_validated_boot_8616(
 
     The derivation owner already extracted source evidence synchronously. It
     consumes that fresh check once; independent callers use the full wrapper.
-    No positive verdict or mutable boot identity is retained between operations.
+    No positive verdict or mutable boot identity is retained between
+    operations. Inside one shared bounded traversal an equal recomputation
+    settles once per ``(boot, authority)`` pair: a recompute re-derives the
+    boot from the boot's own retained MZ snapshot, so repeated recalls of an
+    enrolled verdict in the same synchronous traversal replay it once. A
+    recompute that raised is never settled, and nothing survives the
+    traversal.
     """
     if boot_recompute is None or not callable(boot_recompute):
         return Real16InvocationFailure8616.BOOT_UNBOUND
-    try:
-        recomputed = boot_recompute(boot)
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
+    from .segment_call_preservation import (
+        settle_boot_recomputation_8616,
+        traversal_boot_recomputation_8616,
+    )
+
+    recomputed = traversal_boot_recomputation_8616(boot, boot_recompute)
+    if recomputed is None:
+        try:
+            recomputed = _debug_boot_recompute_8616(boot, boot_recompute)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
+        settle_boot_recomputation_8616(boot, boot_recompute, recomputed)
     if type(recomputed) is not type(boot) or recomputed != boot:
         return Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
     return None
+
+
+#: Debug-only replay accounting, written under ``INERTIA_DEBUG_TIMING``.
+_DEBUG_BOOT_CALLS_8616: cython.longlong = 0
+_DEBUG_BOOT_SECONDS_8616: cython.double = 0.0
+_DEBUG_SCOPE_CALLS_8616: cython.longlong = 0
+
+
+@cython.ccall
+def _debug_boot_recompute_8616(boot: object, boot_recompute: object) -> object:
+    """Call the boot recompute authority, counted under the debug clock."""
+    global _DEBUG_BOOT_CALLS_8616, _DEBUG_BOOT_SECONDS_8616
+    if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+        return boot_recompute(boot)
+    import time as _time
+
+    _boot_started = _time.perf_counter()
+    _DEBUG_BOOT_CALLS_8616 += 1
+    try:
+        return boot_recompute(boot)
+    finally:
+        _DEBUG_BOOT_SECONDS_8616 += _time.perf_counter() - _boot_started
+
+
+@cython.ccall
+def _debug_scope_count_8616() -> None:
+    """Count one entry-scope comparison under ``INERTIA_DEBUG_TIMING``."""
+    global _DEBUG_SCOPE_CALLS_8616
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        _DEBUG_SCOPE_CALLS_8616 += 1
 
 
 def _callsite_block_8616(
@@ -8613,6 +8657,11 @@ def _service_assumption_8616(
     )
 
 
+#: Debug-only derivation accounting, written under ``INERTIA_DEBUG_TIMING``.
+_DEBUG_DERIVE_CALLS_8616: cython.longlong = 0
+_DEBUG_DERIVE_SECONDS_8616: cython.double = 0.0
+
+
 @cython.ccall
 def _derive_invocation_domain_8616(
     project: object,
@@ -8641,12 +8690,28 @@ def _derive_invocation_domain_8616(
             return _early_derivation_8616(Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED)
         if traversal.census_work_units > traversal.census_work_limit:
             return _early_derivation_8616(Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED)
-        return _derive_invocation_domain_body_8616(
-            project, coverage, callsite_addr, boot, boot_recompute, call_preservations,
-            chain=chain, entry_call_preservations=entry_call_preservations,
-            declared_services=declared_services,
-            chain_depth=chain_depth, construction=construction, prefix_capture=prefix_capture,
-        )
+        if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+            return _derive_invocation_domain_body_8616(
+                project, coverage, callsite_addr, boot, boot_recompute, call_preservations,
+                chain=chain, entry_call_preservations=entry_call_preservations,
+                declared_services=declared_services,
+                chain_depth=chain_depth, construction=construction, prefix_capture=prefix_capture,
+            )
+        # Debug-only derivation accounting: callers read the deltas per operation.
+        import time as _time
+
+        global _DEBUG_DERIVE_CALLS_8616, _DEBUG_DERIVE_SECONDS_8616
+        _derive_started = _time.perf_counter()
+        _DEBUG_DERIVE_CALLS_8616 += 1
+        try:
+            return _derive_invocation_domain_body_8616(
+                project, coverage, callsite_addr, boot, boot_recompute, call_preservations,
+                chain=chain, entry_call_preservations=entry_call_preservations,
+                declared_services=declared_services,
+                chain_depth=chain_depth, construction=construction, prefix_capture=prefix_capture,
+            )
+        finally:
+            _DEBUG_DERIVE_SECONDS_8616 += _time.perf_counter() - _derive_started
 
 
 @cython.ccall
@@ -11255,6 +11320,7 @@ def _same_scope_8616(
     depth: cython.longlong,
 ) -> cython.bint:
     """Authenticate shared entry provenance; selector coincidence is insufficient."""
+    _debug_scope_count_8616()
     if required is None:
         return offered is None
     if type(offered) is not Real16InvocationDomain8616 or type(required) is not Real16InvocationDomain8616:

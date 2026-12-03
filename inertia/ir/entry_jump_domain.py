@@ -2149,6 +2149,8 @@ def _application_admission_failure_8616(
     dependency_failure: object
     jump: object
     recorded: object
+    account: object = _debug_account_new_8616()
+    step_started: cython.double
     pending: dict[tuple[cython.longlong, cython.longlong], PendingTerminalJump8616] = {}
     for recorded in proof.source_binding.pending:
         key = (recorded.block_addr, recorded.decoded.head)
@@ -2167,25 +2169,65 @@ def _application_admission_failure_8616(
         if jump.block_addr in seen_blocks:
             return "multiple admitted jumps claim the same terminal block"
         seen_blocks.add(jump.block_addr)
+        step_started = _debug_step_started_8616()
         dependency_failure = _call_dependency_failure_8616(
             jump, proof, artifact_blocks, invocation_scope,
         )
+        _debug_account_8616(account, "dependency", step_started)
         if dependency_failure is not None:
             return dependency_failure
+        step_started = _debug_step_started_8616()
         target = _window_invariant_target_8616(candidate.decoded, root)
+        _debug_account_8616(account, "window", step_started)
         if (
             not _word_jump_form_8616(candidate.decoded)
             or type(jump.target) is not int
         ):
             return "admitted target does not match its decoded entry-window transfer"
-        if operator.ne(target, jump.target) and not _premise_redischarges_8616(
+        step_started = _debug_step_started_8616()
+        redischarges = not operator.ne(target, jump.target) or _premise_redischarges_8616(
             jump, blocks_by_addr.get(jump.block_addr),
-        ):
+        )
+        _debug_account_8616(account, "premise", step_started)
+        if not redischarges:
             return (
                 "admitted target does not match its decoded "
                 "entry-window transfer"
             )
-    return _application_final_calls_failure_8616(proof, artifact_blocks)
+    step_started = _debug_step_started_8616()
+    final_failure = _application_final_calls_failure_8616(proof, artifact_blocks, account)
+    _debug_account_8616(account, "final_calls", step_started)
+    _debug_account_report_8616("admission", account)
+    return final_failure
+
+
+@cython.ccall
+def _debug_account_new_8616() -> object:
+    """Return a fresh debug accumulator, or ``None`` without ``INERTIA_DEBUG_TIMING``."""
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        return {}
+    return None
+
+
+@cython.ccall
+def _debug_account_8616(account: object, step: object, started: cython.double) -> None:
+    """Add one step's elapsed time to a debug accumulator."""
+    if account is not None and started > 0.0:
+        import time
+
+        account[step] = account.get(step, 0.0) + (time.perf_counter() - started)
+
+
+@cython.ccall
+def _debug_account_report_8616(label: object, account: object) -> None:
+    """Print one accumulator as a ``[app-dbg]`` line."""
+    if account is not None:
+        import sys
+
+        parts: list[str] = []
+        for step in sorted(account):
+            parts.append(f"{step}={account[step]:.3f}s")
+        print(f"[app-dbg] {label}_split {' '.join(parts)}", file=sys.stderr, flush=True)
 
 
 def _application_dependency_facts_8616(proof: EntryJumpDomainProof8616) -> object:
@@ -2207,15 +2249,23 @@ def _application_dependency_facts_8616(proof: EntryJumpDomainProof8616) -> objec
 
 @cython.ccall
 def _application_final_calls_failure_8616(
-    proof: EntryJumpDomainProof8616, artifact_blocks: object,
+    proof: EntryJumpDomainProof8616, artifact_blocks: object, account: object = None,
 ) -> object:
     """Run one fresh shared record consume after all edge/scope callbacks."""
     failure: object
     jump: object
+    step_started: cython.double
     if proof.admitted and proof.near_call_scope is None:
+        step_started = _debug_step_started_8616()
         before = _application_dependency_facts_8616(proof)
+        _debug_account_8616(account, "facts", step_started)
+        step_started = _debug_step_started_8616()
         expected = _source_call_dependencies_8616(proof, artifact_blocks, proof.invocation_scope)
-        if operator.ne(_application_dependency_facts_8616(proof), before):
+        _debug_account_8616(account, "source_deps", step_started)
+        step_started = _debug_step_started_8616()
+        facts_stable = operator.ne(_application_dependency_facts_8616(proof), before)
+        _debug_account_8616(account, "facts", step_started)
+        if facts_stable:
             return "retained edge or invocation dependencies changed during CALL consumption"
         for jump in proof.admitted:
             failure = _call_dependency_records_failure_8616(jump, expected)
@@ -2828,15 +2878,73 @@ def _application_stale_detail_8616(
         )
     if operator.ne(binding.block_count, len(artifact.blocks)) or (
         seal is _ApplicationSealTiming8616.EAGER
-        and operator.ne(binding.digest, _source_digest_8616(artifact.function_addr, artifact.blocks))
+        and operator.ne(binding.digest, _timed_source_digest_8616(artifact))
     ):
         return (
             "supplied blocks do not recompute the proof's recorded "
             "source binding"
         )
-    return _application_admission_failure_8616(
+    return _timed_admission_failure_8616(
         proof, artifact.function_addr, artifact.blocks, invocation_scope,
     )
+
+
+@cython.ccall
+def _debug_step_started_8616() -> cython.double:
+    """Arm the replay-step debug clock, or return ``0.0`` without ``INERTIA_DEBUG_TIMING``."""
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import time
+
+        return time.perf_counter()
+    return 0.0
+
+
+@cython.ccall
+def _debug_step_elapsed_8616(step: object, started: cython.double) -> None:
+    """Print one replay-step timing line when the debug clock is armed."""
+    if started > 0.0:
+        import sys
+        import time
+
+        print(f"[app-dbg] {step} ({time.perf_counter() - started:.3f}s)", file=sys.stderr, flush=True)
+
+
+@cython.ccall
+def _timed_source_digest_8616(artifact: IRFunctionArtifact) -> object:
+    """Recompute the source binding digest, timed under the debug clock."""
+    started = _debug_step_started_8616()
+    digest = _source_digest_8616(artifact.function_addr, artifact.blocks)
+    _debug_step_elapsed_8616("source_digest", started)
+    return digest
+
+
+@cython.ccall
+def _timed_admission_failure_8616(
+    proof: EntryJumpDomainProof8616,
+    root: cython.longlong,
+    artifact_blocks: object,
+    invocation_scope: Real16InvocationDomain8616 | None,
+) -> object:
+    """Check the published edges against their pending transfers, timed under the debug clock."""
+    started = _debug_step_started_8616()
+    failure = _application_admission_failure_8616(proof, root, artifact_blocks, invocation_scope)
+    _debug_step_elapsed_8616("admission_failure", started)
+    return failure
+
+
+@cython.ccall
+def _timed_requested_calls_8616(
+    artifact: IRFunctionArtifact, proof: EntryJumpDomainProof8616,
+    patched: object, near_call_scope: object, projection_mode: EntryProjectionMode8616,
+    seal: _ApplicationSealTiming8616, invocation_scope: object,
+) -> object:
+    """Run the outgoing-CALL admission census, timed under the debug clock."""
+    started = _debug_step_started_8616()
+    calls = _requested_application_calls_8616(
+        artifact, proof, patched, near_call_scope, projection_mode, seal, invocation_scope,
+    )
+    _debug_step_elapsed_8616("requested_calls", started)
+    return calls
 
 
 def _apply_entry_jump_domain_core_8616(
@@ -2934,7 +3042,7 @@ def _apply_entry_jump_domain_core_8616(
                 set(block.successor_addrs) | {jump.target}
             )),
         ))
-    calls = _requested_application_calls_8616(
+    calls = _timed_requested_calls_8616(
         artifact, proof, tuple(patched), near_call_scope, projection_mode, seal, invocation_scope,
     )
     if calls is ScopedCallTargetStatus8616.STALE_SOURCE:

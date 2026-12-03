@@ -646,3 +646,134 @@ def test_native_binding_field_sets_cover_declared_fields() -> None:
     )
     for expected, node_type in pairs:
         assert expected == {member.name for member in fields(node_type)}
+
+
+def test_boot_recomputation_settles_once_per_dependency_traversal() -> None:
+    """One traversal re-derives a boot once per (boot, authority) pair."""
+    from inertia.ir.real16_invocation_domain import _recompute_validated_boot_8616
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    boot = SimpleNamespace(value=1)
+    calls = [0]
+
+    def authority(current: object) -> object:
+        """Reproduce the retained boot from its own snapshot."""
+        calls[0] += 1
+        return SimpleNamespace(value=current.value)
+
+    with segment_call_dependency_traversal_scope_8616():
+        assert _recompute_validated_boot_8616(boot, authority) is None
+        assert _recompute_validated_boot_8616(boot, authority) is None
+        assert _recompute_validated_boot_8616(boot, authority) is None
+    assert calls[0] == 1
+
+
+def test_boot_recomputation_never_survives_its_traversal() -> None:
+    """A settled recomputation dies with the traversal that replayed it."""
+    from inertia.ir.real16_invocation_domain import _recompute_validated_boot_8616
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    boot = SimpleNamespace(value=1)
+    calls = [0]
+
+    def authority(current: object) -> object:
+        """Reproduce the retained boot from its own snapshot."""
+        calls[0] += 1
+        return SimpleNamespace(value=current.value)
+
+    with segment_call_dependency_traversal_scope_8616():
+        assert _recompute_validated_boot_8616(boot, authority) is None
+    with segment_call_dependency_traversal_scope_8616():
+        assert _recompute_validated_boot_8616(boot, authority) is None
+    assert calls[0] == 2
+    # Outside any traversal every read re-derives, as before the memo.
+    assert _recompute_validated_boot_8616(boot, authority) is None
+    assert _recompute_validated_boot_8616(boot, authority) is None
+    assert calls[0] == 4
+
+
+def test_boot_recomputation_keys_the_exact_boot_and_authority() -> None:
+    """An equal look-alike boot or another authority is a different replay."""
+    from inertia.ir.real16_invocation_domain import _recompute_validated_boot_8616
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    boot = SimpleNamespace(value=1)
+    twin = SimpleNamespace(value=1)
+    calls = [0]
+
+    def authority(current: object) -> object:
+        """Reproduce the retained boot from its own snapshot."""
+        calls[0] += 1
+        return SimpleNamespace(value=current.value)
+
+    def other_authority(current: object) -> object:
+        """A second authority over the same boot."""
+        calls[0] += 1
+        return SimpleNamespace(value=current.value)
+
+    with segment_call_dependency_traversal_scope_8616():
+        assert _recompute_validated_boot_8616(boot, authority) is None
+        assert _recompute_validated_boot_8616(twin, authority) is None
+        assert _recompute_validated_boot_8616(boot, other_authority) is None
+        assert _recompute_validated_boot_8616(boot, authority) is None
+        assert _recompute_validated_boot_8616(twin, authority) is None
+        assert _recompute_validated_boot_8616(boot, other_authority) is None
+    assert calls[0] == 3
+
+
+def test_boot_recomputation_failure_is_never_settled() -> None:
+    """A recompute that raised re-runs on the next read inside the traversal."""
+    from inertia.ir.real16_invocation_domain import (
+        Real16InvocationFailure8616,
+        _recompute_validated_boot_8616,
+    )
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    boot = SimpleNamespace(value=1)
+    calls = [0]
+
+    def flaky(current: object) -> object:
+        """Refuse once, then reproduce the retained boot."""
+        calls[0] += 1
+        if calls[0] == 1:
+            raise ValueError("source changed under the authority")
+        return SimpleNamespace(value=current.value)
+
+    with segment_call_dependency_traversal_scope_8616():
+        refusal = _recompute_validated_boot_8616(boot, flaky)
+        assert refusal is Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
+        assert _recompute_validated_boot_8616(boot, flaky) is None
+        assert _recompute_validated_boot_8616(boot, flaky) is None
+    assert calls[0] == 2
+
+
+def test_boot_recomputation_settled_mismatch_still_refuses() -> None:
+    """A settled unequal recomputation keeps refusing on every read."""
+    from inertia.ir.real16_invocation_domain import (
+        Real16InvocationFailure8616,
+        _recompute_validated_boot_8616,
+    )
+    from inertia.ir.segment_call_preservation import (
+        segment_call_dependency_traversal_scope_8616,
+    )
+
+    boot = SimpleNamespace(value=1)
+    calls = [0]
+
+    def drifting(current: object) -> object:
+        """Derive a boot that no longer equals the retained one."""
+        calls[0] += 1
+        return SimpleNamespace(value=current.value + 1)
+
+    with segment_call_dependency_traversal_scope_8616():
+        assert _recompute_validated_boot_8616(boot, drifting) is Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
+        assert _recompute_validated_boot_8616(boot, drifting) is Real16InvocationFailure8616.BOOT_NOT_REPRODUCED
+    assert calls[0] == 1
