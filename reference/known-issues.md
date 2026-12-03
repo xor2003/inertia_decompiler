@@ -2012,3 +2012,140 @@ stage (one of ~15 `NATIVE_EFFECT_UNPROVEN` sites inside the derivation path; the
 (5658, 5881, 5893, 6992, 11529, 11650) — or walk `_derive_invocation_domain_8616`'s call tree for 0x22bb —
 the native-effect stage refuses for one callsite that 46 sibling derivations prove. All state banked in
 [dom-dbg] (kept) + this map.
+
+### Why every first-batch "passed" case stays `full_program_accepted=false`: the undeclared lane cannot authenticate a C startup (2026-12-02)
+
+**Definition** (`tools/compiler_toolchain/compiler_coverage_result.py`): `full_program_accepted` is
+`outcome=passed` AND `coverage_scope=full_program` AND `proof_discharge=unconditional`. The three passing
+cases (bl-msc51, bn-msc51, apw-msc51) are `conditional`: main's entry premise is a
+`declared_function_entry` taken from a live capture. bl-msc51 and bn-msc51 are whole-file round trips
+(`coverage_scope=full_program`); apw-msc51 (`.cache/sweep-1201e/apw-msc51/case-000`, 2026-12-01) is
+single-function evidence only (`coverage_scope=declared_function`: one function in a premise-adapter
+wrapper). Accepted: **0/16**.
+
+**Observed on the undeclared lane** (`branches_loops@msc51-small`, `SIMPLE.EXE`: four user functions
+0x10010/0x10054/0x1009e/0x100fa with direct jumps only; startup 0x10194 calls main at 0x10221).
+Suite run without a declared input: `timed_out scope=unproven` under host load ≈20 (timing
+INCONCLUSIVE). Direct probes of 0x10054 (`sum_to`, one chkstk call) and 0x100fa (main) both exit 4 with
+`Pipeline contract violation: native entry scoped CFG is unproved … failure=entry_unproved,
+conditional_only=True`. The startup itself decompiles with `validation=passed`.
+Receipts `.cache/std-bl-msc51/case-000`; probes `.cache/agent-tool-output/std-sumto-54*.log`,
+`std-main-fa.log` (`INERTIA_DEBUG_TIMING=1`, diagnostics committed in `c67aadc80`).
+
+**Typed chain, owner by owner:**
+
+1. `inertia/ir/entry_jump_domain.py::_window_invariant_target_8616`. The premise-free proof enumerates
+   every selector whose 64K window fetches both the root and the jump head; the invariant band is
+   `[max<<4, min<<4 + 0xFFFF]` with `min = ceil((head-0xFFFF)/16)`, so the band top lies at most 15 bytes
+   above the jump head. A forward jump further than that is `JOINT_WINDOW_UNPROVED` for every function
+   (here `sum_to` 0x10077→0x10092). Sound for the enumerated states, over-wide for an MZ image: those
+   selectors need a CS write between the program entry and the function. The architecture's answer is an
+   invocation premise (`Real16InvocationKind8616.BOOT_ENTRY_PATH` / `CALL_CHAINED`) rooted at the MZ entry.
+2. `inertia/ir/entry_domain_call_preservation.py`. main's records for its four user-callee calls are
+   `entry_domain_call_callee_unresolved` (the chkstk call at 0x10100 binds as a complete universal helper
+   record), so main's proof refuses all 7 pending jumps with `CALL_ON_PATH`.
+3. The premise demand traces `sum_to ← main(0x100fa) ← startup(0x10194) ← MZ entry` (`[idp-dbg]`). For
+   main the raw boot does not apply (`boot-evidence entry=0x10194` ≠ head). For the startup the raw-boot
+   premise returns `None` without reaching a proof; the only silent exits of
+   `_raw_boot_invocation_premise_8616` are its direct-evidence deadline checks
+   (`inertia/ir/direct_evidence_deadline.py`, installed by `segment_call_deadline_scope_8616` and the
+   alias evidence build). In another probe run main's import reached its proof, in this one it did not —
+   the deadline attribution is inferred and must be re-observed on a quiet host.
+4. `inertia/cli/mz_static_intake.py::_declared_boot_binding_8616`: "Without declared fields the static
+   `MzStaticBoot8616` … is returned with empty services". The MSC 5.1 startup executes `int 21h`
+   (AH=30 at 0x10196, AH=4A at 0x101f0) before `call main`. By contract the boot proof can only refuse
+   `DECLARED_SERVICE_UNPROVEN` there, which `_raw_boot_premise_status_8616` turns into REFUSED for a head
+   without callers. Not yet observed on this fixture (the chain stops at step 3); derived from the owners.
+5. Fallback `inertia/ir/near_call_entry_pipeline.py` is `conditional_only: True` by construction.
+
+**Consequence:** today only the declared lane can pass a first-batch case. "Accepted" needs an undeclared
+entry chain. Bounded next actions, in dependency order:
+
+- **U1** Built-in typed DOS service contracts for the interrupt sites on the startup path (int 21h
+  AH=30/4A/4C, int 20h), owned by the frontend — or an explicit plan decision that batch acceptance is
+  defined with declared captures (a plan change; the user's call).
+- **U2** The startup as an exact caller surface (boundary, refusal-free import, closed coverage) with
+  closures for its C-runtime init calls (targets 0x10246/0x105a2/0x10414 in SIMPLE).
+- **U3** Closures for unregistered callees whose own pending terminals need the chained premise (recursive
+  bootstrap on path prefixes; `_independent_reentrant_boot_premise_8616` exists for this).
+- **U4** Deterministic term budgets for this chain instead of the wall-clock direct-evidence deadline
+  (limits are not raised to turn failures green; loaded-host timeouts are INCONCLUSIVE).
+
+Estimated as a multi-day owner project (several layers, each with unknown depth); the conditional lane is
+where completed round trips can be delivered meanwhile.
+
+### `array_pointer_writes@bc31-small`: two defects behind the direct-lane exit 4 of main (2026-12-03)
+
+**Fixture.** `examples/msc6_constructs/pointer_memory.c`, Borland C++ 3.1 small (`POINT.EXE`, image base
+0x1F50): `_FILL_BYTES` 0x2212, `sum_words` 0x222b, `swap_ptrs` 0x224f, `_OFFSET_COPY` 0x2271,
+`_SELECT_WORD` 0x2297, `_MAIN` 0x22aa. Declared entries `.cache/decl-bc31-point/declared-point.json`.
+The old suite receipt (`.cache/sweep-1128b/apw-bc31/case-000`, 2026-11-29) had `select_word`
+conditional, four callees refused only by `No space left on device` (host ENOSPC — INCONCLUSIVE), and
+main refused by the portable-flat recompile check (`char *` ← `short unsigned int *`).
+
+**A. The path census bound the retained artifact to the other importer view**
+(`inertia/ir/real16_invocation_domain.py::_bind_path_block_before_transfer_8616`). Evidence
+`[bind-dbg] … counts=(126,186) per_address_skew=[('0x22ad', 3, 63)] deadline_in=None
+import_session=True` and no `[norm-dbg]`: neither a deadline nor a normalization skip. The authoritative
+importer omits CFG-proven dead status-flag writes only inside the function's status-flag lift session
+(`active_status_flag_lift_context_8616`; the CLI enters it around `Decompiler(...)`, the postprocess
+stage around its `_impl`). main's retained declared-entry artifact was lifted inside that session (3 rows
+for `sub sp,0x14`); the final `complete` replay of the invocation domain runs after the decompiler
+returned, with no session, so the fresh native twin is architectural (63 rows) → `NATIVE_EFFECT_UNPROVEN`
+→ callee record `entry_domain_call_target_mismatch` → `[auth-dbg] STALE_INPUT "retained dependencies do
+not close over the source CALL census"`. The Semantics binding owner already applies the two-view rule
+(`direct_near_call_target_binding._native_terminal_failure_8616` retries under the architectural view).
+Fix: the census binds the ambient view first and then, when no session is active and the function has a
+PUBLISHED flag artifact, re-derives the twin once under `published_status_flag_lift_replay_8616`
+(`inertia/ir/status_flag_lift_context.py`) and binds that view; both views still require exact row
+equality. Tests: `tests/ir/test_flag_policy_native_rebind.py` (6).
+
+**B. An accepted postprocess delta was published as `stable` while carrying its entry premise**
+(`inertia/postprocess/decompiler_postprocess_stage.py::_postprocess_stable_accept_8616`; the hand-written
+block dates from `645c33488`, before the premise contract existed). `persist_x86_16_tail_validation_snapshot`
+transports a premise as `conditional`; the block then forced `status="stable"` on the same codegen entry
+again, and that entry became `project._inertia_last_tail_validation_snapshot`. By the consumer contract
+(`x86_16_tail_validation_result_preserves_behavior`) a `stable` entry carries no premise, so the entry
+proved nothing: `conditional_tail_snapshot_8616` returned False and every probe r1–r6 ended
+`Tail validation failed (structuring=conditional; postprocess=stable)`, with or without A. Fix: one owner
+rule, `accepted_tail_stage_status_8616` in `inertia/validation/tail_validation.py` — a comparison that
+retains a valid entry premise is `conditional`, otherwise `stable`; the premise transport and the
+postprocess arm both derive from it and the arm no longer rewrites the persisted entry. Test:
+`tests/postprocess/test_postprocess_stable_accept_premise.py` (red → green).
+
+**Result.** Direct probe `.cache/agent-tool-output/apw-bc31-22aa-r7.log`: main 0x22aa
+`merged_statuses={'structuring': 'conditional', 'postprocess': 'conditional'}`, `/* Conditional generated
+C: explicit entry premises; merge gate hold. */`, exit 5 (≈110 s). The probes r6 and r7 did not reach a
+failing final replay, so A is proven by its unit tests, not yet end to end. The 29 failures of the focused
+files `tests/postprocess/test_x86_16_postprocess_snapshot.py` and `tests/validation/test_x86_16_tail_validation.py`
+predate this work: neither file constructs an entry premise (so B is a no-op there) and the families are
+mock drift (`SimpleNamespace` without `kb`, `_summary()` without `boundary_fingerprint`, call-order lists).
+
+**Suite result** (`.cache/sweep-1203a/apw-bc31/case-000`, 2026-12-03): the five callees are `conditional`
+in 8–11 s each; main is `timeout` — "Timed out after 126s" in the serial lane (direct lane 110–155 s
+depending on host load) — so the case ends `decompile_failed`. The 2026-11-29 receipt already had main at
+118 s. The 120 s cap is the harness rule (`stage_timeout <= 120` in `build_msc6_examples.py`). The gate for
+this file is now main's cost, not a semantic refusal.
+
+**Cost map of main** (OTEL spans of the forked worker, `.cache/agent-tool-output/r18-spans.jsonl.3555464`,
+152 s under a loaded host; `function.decompile` = 150.9 s):
+- `decompile.angr_core` 116 s: `x86_16.structuring.validation_prime` 32.4 s (its legacy markers split it
+  into ~22 consumer steps of 0.3–6.8 s: callsite stack inputs ≈12 s, call-stack effects 4.5 s, CSE 3.1 s,
+  lowering replay 1.5 s); `x86_16.structuring.angr_core` 17.3 s; `x86_16.structuring.codegen` 17.5 s;
+  decompile validation summaries ≈9 s; `x86_16.decompile.postprocess` 13.3 s (the guarded optimization
+  passes themselves are ≈12 s: `dce` 4.1 s, the others 0.8–1.8 s); ≈14 s unattributed self time.
+- CLI `decompile.regenerate_codegen` 15.2 s: the replay lanes of `_RegenRunCtx8616.run_regen_pipeline`
+  end in `render refresh replay refused … decision=restore_stack_write_effects`, i.e. the baseline is
+  restored after the work.
+- `decompile.final_gates` 6.8 s and 12.4 s unattributed in `function.decompile`.
+
+**Profiling facts learned here.** The direct lane forks (`fork_timeout.run_with_timeout_in_fork`): the
+launcher waits in `wait4`, so the owner's OTEL span file held only outer spans. `fork_timeout._run_child`
+now exports the worker's own spans to a pid-suffixed sibling of `INERTIA_OTEL_SPAN_FILE`
+(`emit_forked_worker_summary`), and the conditional emission prints `result.debug_output` under
+`INERTIA_DEBUG_TIMING`. `INERTIA_CHILD_CPROFILE=<path>` profiles the worker but inflates interpreted
+frames: it blamed `ir/source_graph_binding.py` (the staged build `.cache/cython-source-graph` was absent,
+so the module ran interpreted — restored with `tools/dev/build_cython_source_graph.py`) and
+`validation/tail_validation_generation_atoms.py` (never compiled; now builds, `edb8d7abf`); compiling both
+gained only ≈5 s. WARNING-line timestamps mislead as phase markers: the first `callsite_maker` warnings
+appear before the structuring stage, not at the start of postprocess.
