@@ -351,16 +351,18 @@ def _debug_packed_flags_8616(
     candidates: object,
     existing: object,
     stats: PackedFlagsStateStats8616,
+    expiry: PackedFlagsLiveInExpiryStats8616,
 ) -> None:
     """Emit the optional packed-FLAGS census dump for debugging."""
     logging.getLogger(__name__).warning(
-        "[packed-flags-state] function=%#x sites=%s lift_candidates=%s candidates=%s existing=%s stats=%s assignments=%s",
+        "[packed-flags-state] function=%#x sites=%s lift_candidates=%s candidates=%s existing=%s stats=%s expiry=%s assignments=%s",
         cfunc.addr,
         tuple(sorted(artifact.packed_preservation_addresses)),
         artifact.candidates,
         tuple(sorted(candidates, key=repr)),
         tuple(sorted((item for item in iter(existing) if item is not None), key=repr)),
         stats,
+        expiry,
         tuple(
             (
                 _identity_8616(node.lhs),
@@ -443,5 +445,6 @@ def lower_packed_flags_live_in_8616(codegen: object) -> cython.bint:
             candidates,
             existing,
             boundary._inertia_packed_flags_state_stats_8616,
+            expiry,
         )
     return materialized > 0 or expiry.materialized_count > 0

@@ -353,6 +353,7 @@ class _ConditionMaterializationCodegen8616(Protocol):
     _inertia_structuring_condition_replay_cleanup_8616: object
     _inertia_structuring_dead_flag_cleanup_8616: object
     _inertia_packed_flags_cycle_stats_8616: PackedFlagsCycleStats8616
+    _inertia_packed_flags_live_in_expiry_stats_8616: object
     _inertia_condition_materialization_structuring_pass_ran_8616: cython.bint
     _inertia_structuring_condition_chain_stats_8616: StructuringConditionChainStats8616
     _inertia_structuring_condition_evidence_closure_8616: ConditionEvidenceClosure8616
@@ -4127,6 +4128,26 @@ def cleanup_structuring_conditions_after_replay_8616(
 
 
 @cython.ccall
+def _debug_dead_flag_cleanup_8616(project: object, codegen: object, detail: object) -> None:
+    """Emit the optional packed-FLAGS cleanup census (cycle, live-in expiry, prune results)."""
+    function_addr: object
+    expiry: object
+    if os.environ.get("INERTIA_DEBUG_PACKED_FLAGS") != "1":
+        return
+    try:
+        function_addr = cast(Any, codegen).cfunc.addr
+        expiry = cast(_ConditionMaterializationCodegen8616, codegen)._inertia_packed_flags_live_in_expiry_stats_8616
+    except AttributeError:
+        function_addr = None
+        expiry = None
+    logging.getLogger(__name__).warning(
+        "[packed-flags-cleanup] function=%s detail=%s",
+        None if not isinstance(function_addr, int) else hex(function_addr),
+        detail if expiry is None else (detail, f"live_in_expiry={expiry}"),
+    )
+
+
+@cython.ccall
 def prune_dead_flag_assignments_after_structuring_8616(
     project: object,
     codegen: object,
@@ -4159,6 +4180,7 @@ def prune_dead_flag_assignments_after_structuring_8616(
             "changed": False,
             "owner": "structuring.condition_materialization",
         }
+        _debug_dead_flag_cleanup_8616(project, codegen, "condition_evidence_complete=False")
         return result
     legacy_project = cast(SimpleNamespace, project)
     legacy_codegen = cast(SimpleNamespace, codegen)
@@ -4198,6 +4220,15 @@ def prune_dead_flag_assignments_after_structuring_8616(
         "changed": result.changed,
         "owner": "structuring.condition_materialization",
     }
+    _debug_dead_flag_cleanup_8616(
+        project,
+        codegen,
+        (
+            f"cycle_stats={cycle_stats}",
+            f"overwritten={overwritten}",
+            f"unused={unused}",
+        ),
+    )
     return result
 
 
