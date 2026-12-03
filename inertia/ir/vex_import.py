@@ -1729,6 +1729,19 @@ def _normalize_native_temporaries_8616(
 ) -> DeadTemporarySurfaceNormalizationResult8616 | None:
     """Retain partial deadline diagnostics without starting normalization."""
     if direct_evidence_deadline_expired_8616(project):
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import sys as _sys
+            import time as _time
+
+            from .direct_evidence_deadline import active_direct_evidence_deadline_8616
+
+            norm_deadline = active_direct_evidence_deadline_8616(project)
+            print(
+                "[norm-dbg] normalization skipped: direct-evidence deadline expired "
+                f"head={blocks[0].addr if blocks else -1:#x} blocks={len(blocks)} "
+                f"deadline_in={None if norm_deadline is None else round(norm_deadline - _time.monotonic(), 3)}",
+                file=_sys.stderr, flush=True,
+            )
         return None
     return normalize_dead_temporary_surface_8616(
         blocks, condition_capture, captured_accesses, terminal_evidence,
@@ -2640,30 +2653,29 @@ def _build_x86_16_ir_function_artifact_8616(project: object, function: object) -
         if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
             import sys as _sys
 
+            ejd_reasons = [
+                (refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
+                for refusal in iter(entry_jump_domain.refusals[:6])
+            ]
+            ejd_records = [
+                (hex(record.callsite_addr), record.target_addr,
+                 None if record.failure is None else record.failure.value,
+                 record.helper_evidence is not None, record.required_scope is not None,
+                 record.complete)
+                for record in iter(call_preservations)
+            ]
+            ejd_blocks = [
+                (hex(block.addr), [hex(succ) for succ in iter(block.successor_addrs)],
+                 [(refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
+                  for refusal in iter(block.refusals)])
+                for block in iter(domain_artifact.blocks)
+            ]
             print(
-                "[ejd-dbg] fn=%#x admitted=%d refused=%d reasons=%s details=%s "
-                "records=%s resolver=%s app=%s blocks=%s" % (
-                    function_addr, len(entry_jump_domain.admitted),
-                    len(entry_jump_domain.refusals),
-                    [(refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
-                     for refusal in iter(entry_jump_domain.refusals[:6])],
-                    [str(refusal.detail)[:70] for refusal in iter(entry_jump_domain.refusals[:3])],
-                    [
-                        (hex(record.callsite_addr), record.target_addr,
-                         None if record.failure is None else record.failure.value,
-                         record.helper_evidence is not None, record.required_scope is not None,
-                         record.complete)
-                        for record in iter(call_preservations)
-                    ],
-                    invocation_resolver is not None,
-                    entry_jump_application.status.value,
-                    [
-                        (hex(block.addr), [hex(succ) for succ in iter(block.successor_addrs)],
-                         [(refusal.kind, hex(refusal.block_addr) if isinstance(refusal.block_addr, int) else refusal.block_addr)
-                          for refusal in iter(block.refusals)])
-                        for block in iter(domain_artifact.blocks)
-                    ],
-                ),
+                f"[ejd-dbg] fn={function_addr:#x} admitted={len(entry_jump_domain.admitted)} "
+                f"refused={len(entry_jump_domain.refusals)} reasons={ejd_reasons} "
+                f"details={[str(refusal.detail)[:70] for refusal in iter(entry_jump_domain.refusals[:3])]} "
+                f"records={ejd_records} resolver={invocation_resolver is not None} "
+                f"app={entry_jump_application.status.value} blocks={ejd_blocks}",
                 file=_sys.stderr, flush=True,
             )
         if (

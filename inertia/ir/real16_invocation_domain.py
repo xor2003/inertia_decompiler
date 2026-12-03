@@ -1508,6 +1508,16 @@ class _PathCensusContext8616:
     #: progress — ``(block, instruction, proof)``. Names the row a simulated
     #: callee's refusal is attributed to; evidence only.
     crossing_row: tuple | None = field(default=None, repr=False)
+    #: ``function_addr -> boundary`` for each artifact whose re-derived native
+    #: blocks ``native_blocks`` holds. A flag-policy rebind re-derives through
+    #: the exact authenticated boundary the ambient view used; never a reuse
+    #: authority on its own.
+    native_block_boundaries: object = field(default_factory=dict, repr=False)
+    #: ``function_addr -> blocks | False``: each artifact's native blocks
+    #: re-derived once under its function's published status-flag policy (see
+    #: ``_flag_policy_native_blocks_8616``); ``False`` records a replay that
+    #: produced no usable view so a census never rebuilds it per block.
+    flag_policy_native_blocks: object = field(default_factory=dict, repr=False)
 
 
 @cython.ccall
@@ -5108,6 +5118,7 @@ def _census_callee_bytes_8616(
     if isinstance(native, Real16InvocationFailure8616):
         return native
     ctx.native_blocks[callee_addr] = native
+    ctx.native_block_boundaries[callee_addr] = callee.coverage.boundary
     for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
         failure = _census_block_bytes_8616(
             ctx, block, stop_after=None, boundary=callee.coverage.boundary,
@@ -5208,6 +5219,7 @@ def _census_helper_callee_bytes_8616(
     if isinstance(native, Real16InvocationFailure8616):
         return native
     ctx.native_blocks[callee_addr] = native
+    ctx.native_block_boundaries[callee_addr] = boundary
     for block in sorted(artifact.blocks, key=operator.attrgetter("addr")):
         failure = _census_block_bytes_8616(
             ctx, block, stop_after=None, boundary=boundary,
@@ -7121,6 +7133,7 @@ def _census_invocation_8616(
         # stays untouched — the typed failure is the report.
         return native
     ctx.native_blocks[artifact.function_addr] = native
+    ctx.native_block_boundaries[artifact.function_addr] = boundary
     blocks_by_addr = {block.addr: block for block in iter(artifact.blocks)}
     for addr in sorted(dangerous):
         if time.monotonic() > ctx.deadline:
@@ -11598,6 +11611,102 @@ def _ctx_bound_native_block_8616(
     return verdict
 
 
+def _bind_debug_rows_8616(source: object) -> str:
+    """Render the leading ``(addr, op, size)`` rows of one block (diagnostic only)."""
+    if type(source) is not IRBlock:
+        return f"<not a block: {type(source).__name__}>"
+    return str([(row.addr, row.op, row.size) for row in source.instrs[:14]])
+
+
+def _bind_debug_skew_8616(block: IRBlock, native_block: IRBlock, stop_after: int) -> str:
+    """Render per-instruction row-count differences below one cutoff (diagnostic only)."""
+    census_rows = [row for row in block.instrs if row.addr <= stop_after]
+    native_rows = [row for row in native_block.instrs if row.addr <= stop_after]
+    census_counts: dict[object, int] = {}
+    native_counts: dict[object, int] = {}
+    for row in census_rows:
+        census_counts[row.addr] = census_counts.get(row.addr, 0) + 1
+    for row in native_rows:
+        native_counts[row.addr] = native_counts.get(row.addr, 0) + 1
+    skew = [
+        (hex(addr), census_counts.get(addr, 0), native_counts.get(addr, 0))
+        for addr in sorted(set(census_counts) | set(native_counts))
+        if census_counts.get(addr, 0) != native_counts.get(addr, 0)
+    ]
+    text = f" per_address_skew(addr,census,native)={skew[:8]}"
+    for entry in skew[:1]:
+        text += (
+            f"\n[bind-dbg]   @{entry[0]} census_ops="
+            f"{[row.op for row in census_rows if hex(row.addr) == entry[0]][:24]}"
+            f"\n[bind-dbg]   @{entry[0]} native_ops="
+            f"{[row.op for row in native_rows if hex(row.addr) == entry[0]][:24]}"
+        )
+    return text
+
+
+def _bind_debug_row_diff_8616(block: IRBlock, native_block: IRBlock, count: int) -> str:
+    """Render the first rows that differ field-by-field below one cutoff (diagnostic only)."""
+    memo = _NativeTermMemo8616()
+    differing = [
+        index for index in range(count)
+        if not _native_instr_equal_8616(native_block.instrs[index], block.instrs[index], 0, memo)
+    ]
+    text = f" differing_rows={differing[:6]}"
+    for index in differing[:2]:
+        left = native_block.instrs[index]
+        right = block.instrs[index]
+        text += (
+            f"\n[bind-dbg]   row {index} native: "
+            f"{repr((left.op, left.dst, left.args, left.size, left.call_stack_effect, left.origin))[:900]}"
+            f"\n[bind-dbg]   row {index} census: "
+            f"{repr((right.op, right.dst, right.args, right.size, right.call_stack_effect, right.origin))[:900]}"
+        )
+    return text + f" meta_equal={_native_term_equal_8616((native_block.addr, native_block.refusals, native_block.successor_addrs), (block.addr, block.refusals, block.successor_addrs), 1, memo)}"
+
+
+def _bind_failure_debug_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    stop_after: object, native_block: object, twin: object = None,
+) -> None:
+    """Trace one path block that failed its ambient native binding (``INERTIA_DEBUG_TIMING``)."""
+    if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+        return
+    import sys
+
+    detail: str = f"flag_policy_rebound={twin is not None} native={_bind_debug_rows_8616(native_block)}"
+    if type(native_block) is IRBlock:
+        count = _native_prefix_count_8616(block, stop_after)
+        native_count = _native_prefix_count_8616(native_block, stop_after)
+        detail += f" counts=({count},{native_count})"
+        if type(stop_after) is int:
+            detail += _bind_debug_skew_8616(block, native_block, stop_after)
+        if count is not None and count == native_count:
+            detail += _bind_debug_row_diff_8616(block, native_block, count)
+    native_map = ctx.native_blocks.get(artifact.function_addr)
+    keys = "none" if native_map is None else str(sorted(hex(addr) for addr in native_map)[:16])
+    callsite = None if ctx.callsite_addr is None else hex(ctx.callsite_addr)
+    print(
+        f"[bind-dbg] unbound fn={artifact.function_addr:#x} callsite={callsite} block={block.addr:#x} "
+        f"stop_after={None if stop_after is None else hex(stop_after)} native_keys={keys} "
+        f"{_bind_debug_deadline_8616(ctx.project)} census={_bind_debug_rows_8616(block)} {detail}",
+        file=sys.stderr, flush=True,
+    )
+
+
+def _bind_debug_deadline_8616(project: object) -> str:
+    """Render the active direct-evidence deadline and import-session state (diagnostic only)."""
+    import time
+
+    from .direct_evidence_deadline import active_direct_evidence_deadline_8616
+    from .native_import_surface_cache import native_terminal_fact_store_8616
+
+    deadline = active_direct_evidence_deadline_8616(project)
+    return (
+        f"deadline_in={None if deadline is None else round(deadline - time.monotonic(), 3)}"
+        f" import_session={native_terminal_fact_store_8616() is not None}"
+    )
+
+
 def _bind_path_block_before_transfer_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     block: IRBlock, stop_after: object,
@@ -11616,18 +11725,92 @@ def _bind_path_block_before_transfer_8616(
         None if native_blocks is None else native_blocks.get(block.addr)
     )
     if not _ctx_bound_native_block_8616(ctx, native_block, block, stop_after):
-        # Binding precedes materialization: the simulated rows must be
-        # exactly what the authoritative importer re-derives from the
-        # fetched native bytes. Inserted, deleted, reordered, or
-        # operand/capture-tampered rows — including rows carrying a
-        # copied origin tag or mutated ``compare=False`` capture ids —
-        # diverge from the re-derived block and can never prove a native
-        # effect. The block's in-scope rows are real census rows, so each
-        # is classified and individually refused to keep the ledger
-        # closed rather than retaining phantom materializations.
-        _refuse_unbound_block_rows_8616(ctx, artifact, block, stop_after)
-        return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+        twin = _rebind_under_flag_policy_8616(ctx, artifact, block, stop_after)
+        _bind_failure_debug_8616(ctx, artifact, block, stop_after, native_block, twin)
+        if twin is None:
+            # Binding precedes materialization: the simulated rows must be
+            # exactly what the authoritative importer re-derives from the
+            # fetched native bytes. Inserted, deleted, reordered, or
+            # operand/capture-tampered rows — including rows carrying a
+            # copied origin tag or mutated ``compare=False`` capture ids —
+            # diverge from the re-derived block and can never prove a native
+            # effect. The block's in-scope rows are real census rows, so each
+            # is classified and individually refused to keep the ledger
+            # closed rather than retaining phantom materializations.
+            _refuse_unbound_block_rows_8616(ctx, artifact, block, stop_after)
+            return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     return None
+
+
+def _flag_policy_native_blocks_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
+) -> object:
+    """Re-derive one artifact's native blocks under its function's published flag policy.
+
+    The authoritative importer omits CFG-proven dead status-flag writes only
+    inside the function's status-flag lift context, so an artifact lifted there
+    never equals the architectural re-derivation a consumer replays outside it
+    (the CLI closes that context before its final premise replay). Mirroring the
+    Semantics binding owner's two-view rule, the census derives this twin once
+    per artifact and caches it for the census. ``False`` records that no such
+    view exists: an active session, no published candidates, no recorded
+    boundary, or a refused re-derivation.
+    """
+    from .status_flag_lift_context import published_status_flag_lift_replay_8616
+
+    if artifact.function_addr in ctx.flag_policy_native_blocks:
+        return ctx.flag_policy_native_blocks[artifact.function_addr]
+    native: object = False
+    derived: object = None
+    replaying: object = False
+    boundary = ctx.native_block_boundaries.get(artifact.function_addr)
+    if boundary is not None:
+        with published_status_flag_lift_replay_8616(ctx.project, artifact.function_addr) as replaying:
+            if replaying:
+                derived = _native_effect_blocks_8616(ctx, boundary)
+    if type(derived) is dict:
+        native = dict(derived)
+    ctx.flag_policy_native_blocks[artifact.function_addr] = native
+    _flag_policy_debug_8616(artifact.function_addr, (
+        "replay", boundary is not None, replaying,
+        None if derived is None else type(derived).__name__,
+        None if not isinstance(derived, dict) else sorted(derived),
+    ))
+    return native
+
+
+def _flag_policy_debug_8616(function_addr: cython.longlong, detail: object) -> None:
+    """Trace one published flag-policy replay and its binding outcome (``INERTIA_DEBUG_TIMING``)."""
+    if not (__debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING")):
+        return
+    import sys
+
+    print(f"[policy-dbg] fn={function_addr:#x} {detail}", file=sys.stderr, flush=True)
+
+
+def _rebind_under_flag_policy_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
+    block: IRBlock, stop_after: object,
+) -> object:
+    """Bind one block against its native twin under the published flag policy.
+
+    Returns the bound twin and switches the artifact's native view to it —
+    every block of that view still binds only by exact row equality over the
+    same cutoff — or ``None`` when no published-policy view exists or this
+    block does not equal it; the caller then keeps its default refusal.
+    """
+    native = _flag_policy_native_blocks_8616(ctx, artifact)
+    if type(native) is not dict or block.addr not in native:
+        return None
+    twin = native[block.addr]
+    if not _native_block_bound_8616(twin, block, stop_after=stop_after):
+        _flag_policy_debug_8616(artifact.function_addr, (
+            "twin-unbound", hex(block.addr),
+            None if stop_after is None or type(twin) is not IRBlock else _bind_debug_skew_8616(block, twin, stop_after),
+        ))
+        return None
+    ctx.native_blocks[artifact.function_addr] = dict(native)
+    return twin
 
 
 @cython.ccall

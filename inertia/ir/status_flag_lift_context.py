@@ -600,6 +600,73 @@ def architectural_status_flag_replay_8616() -> Iterator[cython.bint]:
             )
 
 
+@contextmanager
+def published_status_flag_lift_replay_8616(
+    project: object,
+    function_address: cython.longlong,
+) -> Iterator[cython.bint]:
+    """Replay one function's published flag policy for a native re-derivation.
+
+    An artifact lifted inside the function's lift context omits the finalized
+    session's CFG-proven dead status-flag writes; outside that context the
+    authoritative importer re-derives the architectural view and the two never
+    compare equal. This scope reinstates exactly the published candidates — no
+    projection is rebuilt, nothing is republished and no consumption is
+    required — so a consumer replaying that artifact's native twin does so
+    under the policy it was lifted in. The owned-address gate is the published
+    candidate and packed-preservation addresses, which is everywhere the
+    published session could ever suppress. Yields whether a policy was
+    installed; an active session yields ``False`` rather than nesting a
+    changed function identity.
+    """
+    artifact: object
+    session: StatusFlagLiftSession8616
+    owned: frozenset[cython.longlong]
+    if _active_session.get() is not None or not _is_x86_16_project_8616(project):
+        yield False
+        return
+    resolution = resolve_status_flag_lift_artifact_8616(project, function_address)
+    if (
+        resolution is None
+        or resolution.source is not StatusFlagLiftArtifactSource8616.PUBLISHED
+        or not resolution.artifact.candidates
+    ):
+        yield False
+        return
+    artifact = resolution.artifact
+    if not _clear_lift_cache_8616(project):
+        raise PipelineHardError(
+            "published flag-policy replay cache invalidation failed",
+            layer="ir:status_flag_lift_context", function_addr=function_address,
+        )
+    owned = frozenset(
+        candidate.instruction_address for candidate in iter(artifact.candidates)
+    ) | frozenset(artifact.packed_preservation_addresses)
+    session = StatusFlagLiftSession8616(
+        function_address,
+        artifact.candidates,
+        frozenset(artifact.packed_preservation_addresses),
+        original_linear_delta=artifact.original_linear_delta,
+        callee_effects=artifact.callee_effects,
+        source_project=project,
+        owned_instruction_addresses=owned,
+    )
+    token = _active_session.set(session)
+    source_token = _active_native_source.set(
+        StatusFlagNativeSource8616(project, function_address)
+    )
+    try:
+        yield True
+    finally:
+        _active_native_source.reset(source_token)
+        _active_session.reset(token)
+        if not _clear_lift_cache_8616(project):
+            raise PipelineHardError(
+                "published flag-policy replay cache restoration failed",
+                layer="ir:status_flag_lift_context", function_addr=function_address,
+            )
+
+
 @cython.ccall
 def cfg_status_flag_dead_write_mask_8616(
     instruction_address: cython.longlong,
@@ -678,5 +745,6 @@ __all__ = [
     "architectural_status_flag_replay_8616",
     "cfg_status_flag_dead_write_mask_8616",
     "published_status_flag_lift_artifact_8616",
+    "published_status_flag_lift_replay_8616",
     "resolve_status_flag_lift_artifact_8616",
 ]
