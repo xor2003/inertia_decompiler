@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 
-import inertia.postprocess.decompiler_postprocess_calls as postprocess_calls
-import inertia.structuring.decompiler_structuring_stage as structuring_stage
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
@@ -12,18 +10,39 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CFunctionCall,
     CStatements,
+    CUnaryOp,
     CVariable,
+    CVariableField,
 )
-from angr.sim_type import SimTypeBottom, SimTypeFunction, SimTypePointer, SimTypeShort
+from angr.sim_type import (
+    SimStruct,
+    SimTypeArray,
+    SimTypeBottom,
+    SimTypeChar,
+    SimTypeFunction,
+    SimTypePointer,
+    SimTypeShort,
+)
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
+
+import inertia.postprocess.decompiler_postprocess_calls as postprocess_calls
+import inertia.structuring.decompiler_structuring_stage as structuring_stage
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.postprocess.callsite_stack_metadata import _callsite_materialization_complete_8616
-from inertia.semantics.callsite_summary import CallsitePushExprOp8616, CallsiteSummary8616
-from inertia.semantics.callsite_summary_program import (
-    ProgramCallsiteSummaryFact8616,
-    attach_program_callsite_summary_evidence_8616,
-    program_callsite_summary_evidence_from_facts_8616,
+from inertia.lowering.analysis_helpers import (
+    collect_neighbor_call_targets,
+    resolve_direct_call_target_from_block,
+    resolve_stored_near_call_target_from_function,
+    sanitize_direct_call_sites_8616,
 )
+from inertia.lowering.call_output_stack_objects import (
+    CallOutputStackField8616,
+    CallOutputStackObjectFact8616,
+)
+from inertia.lowering.stack_variable_coordinates import (
+    record_stack_variable_coordinate_projection_8616,
+)
+from inertia.pipeline.errors import PipelineHardError
+from inertia.postprocess.callsite_stack_metadata import _callsite_materialization_complete_8616
 from inertia.postprocess.decompiler_postprocess_calls import (
     CallArgSemanticKind8616,
     CallsiteMaterializationDecision8616,
@@ -46,16 +65,11 @@ from inertia.postprocess.decompiler_postprocess_calls import (
 from inertia.postprocess.decompiler_postprocess_stage import (
     _materialize_callsite_stack_arguments_after_ss_lowering_8616,
 )
-from inertia.lowering.stack_variable_coordinates import (
-    record_stack_variable_coordinate_projection_8616,
-)
-from inertia.pipeline.errors import PipelineHardError
-
-from inertia.lowering.analysis_helpers import (
-    collect_neighbor_call_targets,
-    resolve_direct_call_target_from_block,
-    resolve_stored_near_call_target_from_function,
-    sanitize_direct_call_sites_8616,
+from inertia.semantics.callsite_summary import CallsitePushExprOp8616, CallsiteSummary8616
+from inertia.semantics.callsite_summary_program import (
+    ProgramCallsiteSummaryFact8616,
+    attach_program_callsite_summary_evidence_8616,
+    program_callsite_summary_evidence_from_facts_8616,
 )
 
 
@@ -515,6 +529,90 @@ def test_callsite_materialization_counts_direct_bp_arg_materialization():
     assert len(call.args) == 1
     assert call.args[0].variable is row_var
     assert codegen._inertia_callsite_materialization_stats.call_arg_materialized_count == 1
+
+
+def _frame_object_codegen(project, *, addressed_offset: int):
+    """A caller holding one fourteen-byte call-addressed frame object and a call that addresses one byte of it."""
+    codegen = _DummyCodegen(project)
+    base_variable = SimStackVariable(-12, 14, base="bp", name="local_c", region=0x4010)
+    fields = (
+        CallOutputStackField8616(-14, 0, 2, "field_0"),
+        CallOutputStackField8616(-12, 2, 2, "field_2"),
+        CallOutputStackField8616(-2, 12, 2, "field_c"),
+    )
+    struct_type = SimStruct(
+        {"field_0": SimTypeShort(False), "padding_4": SimTypeArray(SimTypeChar(False), 8), "field_c": SimTypeShort(False)},
+        name="inertia_stack_object_14_0w2_2w2_cw2",
+        pack=True,
+    )
+    base_cvar = CVariable(base_variable, variable_type=struct_type, codegen=codegen)
+    call = CFunctionCall("consume", None, [], tags={"ins_addr": 0x4020}, codegen=codegen)
+    root = CStatements([call], addr=0x4010, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=0x4010,
+        statements=root,
+        body=root,
+        variables_in_use={base_variable: base_cvar},
+        unified_local_vars={},
+    )
+    # The pass projects the object's whole extent, as it does when it materializes the object.
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=base_variable, cvar=base_cvar, bp_offset=-14, entry_sp_offset=-12, size=14,
+    )
+    codegen._inertia_call_addressed_frame_object_facts_8616 = (
+        CallOutputStackObjectFact8616(
+            callsite_addr=0x4020, base_offset=-14, boundary_offset=0,
+            base_variable=base_variable, base_cvar=base_cvar, fields=fields,
+        ),
+    )
+    codegen._inertia_callsite_summaries = {
+        id(call): CallsiteSummary8616(
+            callsite_addr=0x4020,
+            target_addr=0x1544,
+            return_addr=0x4023,
+            kind="direct_near",
+            arg_count=1,
+            arg_widths=(2,),
+            stack_cleanup=2,
+            return_register=None,
+            return_used=False,
+            push_arg_sources=(("bp_addr", addressed_offset),),
+        )
+    }
+    return codegen, call, base_variable
+
+
+def test_callsite_materialization_addresses_a_frame_object_member_as_its_field():
+    """A callee handed BP-12 inside an object based at BP-14 receives that field, not the object's address."""
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen, call, base_variable = _frame_object_codegen(project, addressed_offset=-12)
+
+    changed = _materialize_callsite_stack_arguments_8616(project, codegen)
+
+    assert changed is True
+    assert len(call.args) == 1
+    address = call.args[0]
+    assert isinstance(address, CUnaryOp)
+    assert address.op == "Reference"
+    assert isinstance(address.operand, CVariableField)
+    assert address.operand.var_is_ptr is False
+    assert address.operand.variable.variable is base_variable
+    assert address.operand.field.offset == 2
+
+
+def test_callsite_materialization_addresses_a_frame_object_base_as_the_object():
+    """BP-14 is the object's own base: the callee receives the object variable's address."""
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen, call, base_variable = _frame_object_codegen(project, addressed_offset=-14)
+
+    changed = _materialize_callsite_stack_arguments_8616(project, codegen)
+
+    assert changed is True
+    address = call.args[0]
+    assert isinstance(address, CUnaryOp)
+    assert address.op == "Reference"
+    assert isinstance(address.operand, CVariable)
+    assert address.operand.variable is base_variable
 
 
 def test_callsite_materialization_rebinds_target_with_projected_pointer_args(monkeypatch):

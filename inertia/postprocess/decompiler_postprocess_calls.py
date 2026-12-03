@@ -54,24 +54,27 @@ rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 import re
 import sys
 import time
+import typing
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from copy import copy
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
@@ -95,7 +98,6 @@ from inertia.frontend.x86_16.render_compat import (
 )
 from inertia.lowering.analysis_helpers import (
     CallTargetKind8616,
-    CallTargetSeed,
     collect_neighbor_call_targets,
     patch_direct_call_sites,
     preferred_known_helper_signature_decl,
@@ -132,6 +134,7 @@ from inertia.lowering.call_argument_shape import (
 from inertia.lowering.call_argument_shape_publication import publish_reconciled_call_argument_shape_8616
 from inertia.lowering.call_argument_stack_sources import (
     PushStoreWidthVerdict8616,
+    call_argument_address_operand_8616,
     call_argument_source_requires_exact_address_identity_8616,
     call_argument_stack_variable_offset_8616,
     classify_push_store_width_8616,
@@ -221,9 +224,6 @@ from inertia.semantics.stack_probe_fact_trace import (
     record_stack_arg_materialization_8616,
 )
 from inertia.structuring.simple_loop_recovery import _function_instruction_summaries_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "_attach_callsite_summaries_8616",
@@ -6369,7 +6369,7 @@ def __attach_callsite_summaries_8616___node_callsite_addr(node: StructuredAstVal
 def _all_function_callsite_addrs_8616(project: StructuredAstValue, function: StructuredAstValue) -> tuple[cython.longlong, ...]:
     """Return exact decoded calls plus CFG-proven external tail-call sites."""
     recorded = {
-        int(addr) for addr in iter((getattr(function, "get_call_sites", list)() or ())) if isinstance(addr, int)
+        int(addr) for addr in iter(getattr(function, "get_call_sites", list)() or ()) if isinstance(addr, int)
     }
     if getattr(getattr(project, "arch", None), "name", None) != "86_16":
         return tuple(sorted(recorded))
@@ -11291,9 +11291,25 @@ class _CallsiteStackArgsMaterializer8616:
     def _direct_expr_bp_addr_8616(self,
         source: StructuredAstValue,
     ) -> StructuredAstValue | None:
-        """Materialize a bp addr push source."""
+        """Materialize a bp addr push source.
+
+        A frame object that holds the addressed byte names it: the callee
+        receives the address of the field at that offset, not of the object.
+        """
         expr: object
         source_value = source[1]
+        expr = self._addressed_stack_operand_8616(source_value)
+        if expr is None:
+            return None
+        return CUnaryOp("Reference", expr, codegen=self.codegen)
+
+    @cython.ccall
+    def _addressed_stack_operand_8616(self, source_value: cython.longlong) -> StructuredAstValue | None:
+        """Return the lvalue a BP-address push source is the address of."""
+        expr: object
+        expr = call_argument_address_operand_8616(self.codegen, source_value)
+        if expr is not None:
+            return expr
         expr = self._stack_cvar_for_offset(
             source_value,
             size_hint=1,
@@ -11302,8 +11318,7 @@ class _CallsiteStackArgsMaterializer8616:
         if expr is None:
             return None
         expr = self._sanitize_exact_negative_bp_call_arg_cvar_8616(expr, source_value)
-        expr = _ensure_c_expr_type_has_arch_8616(self.project, expr)
-        return CUnaryOp("Reference", expr, codegen=self.codegen)
+        return _ensure_c_expr_type_has_arch_8616(self.project, expr)
     @cython.ccall
     def _direct_expr_bp_index_addr_8616(self,
         source: StructuredAstValue,
@@ -11318,11 +11333,7 @@ class _CallsiteStackArgsMaterializer8616:
         scale = source[3]
         if not isinstance(index_reg, str) or not isinstance(scale, int):
             return None
-        expr = self._stack_cvar_for_offset(
-            source_value,
-            size_hint=1,
-            allow_best_match=False,
-        )
+        expr = self._addressed_stack_operand_8616(source_value)
         index_source = source[4] if len(source) >= 5 and isinstance(source[4], tuple) else None
         index_expr = (
             self._direct_expr_from_push_source_8616(
@@ -12034,7 +12045,7 @@ class _CallsiteStackArgsMaterializer8616:
             return f"{node.op}({self._debug_expr_8616(node.lhs, seen, depth + 1)},{self._debug_expr_8616(node.rhs, seen, depth + 1)})"
         if isinstance(node, CFunctionCall):
             name = node.callee_target or getattr(node.callee_func, "name", None) or "call"
-            return f"{name}({','.join(self._debug_expr_8616(arg, seen, depth + 1) for arg in iter((node.args or ())))})"
+            return f"{name}({','.join(self._debug_expr_8616(arg, seen, depth + 1) for arg in iter(node.args or ()))})"
         return None
 
     @cython.ccall
@@ -13415,7 +13426,7 @@ class _CallsiteStackArgsMaterializer8616:
 
         force_replace_args = any(
             self._push_source_is_expr_arithmetic_8616(source)
-            for source in iter((tuple(push_arg_sources) if isinstance(push_arg_sources, tuple) else ()))
+            for source in iter(tuple(push_arg_sources) if isinstance(push_arg_sources, tuple) else ())
         )
         if operator.ne(len(tuple(normalized_args)), len(args)) and not self._existing_args_have_unresolved_8616(args):
             return False
@@ -14181,7 +14192,7 @@ class _CallsiteStackArgsMaterializer8616:
             return False
         expected_offsets = [
             int(source[1])
-            for source in iter((reversed(push_arg_sources) if len(push_arg_sources) > 1 else push_arg_sources))
+            for source in iter(reversed(push_arg_sources) if len(push_arg_sources) > 1 else push_arg_sources)
         ]
         actual_offsets: list[int | None] = []
         for arg in args:
@@ -17413,7 +17424,7 @@ class _CallsiteStackArgsMaterializer8616:
                 self._debug_expr_8616(next_call),
                 type(next_summary).__name__ if next_summary is not None else None,
                 getattr(next_summary, "push_arg_sources", None) if next_summary is not None else None,
-                _boundary_tuple_8616(self._debug_expr_8616(arg) for arg in iter((getattr(next_call, "args", ()) or ())))
+                _boundary_tuple_8616(self._debug_expr_8616(arg) for arg in iter(getattr(next_call, "args", ()) or ()))
                 if next_call is not None
                 else (),
             )
