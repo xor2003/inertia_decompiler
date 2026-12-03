@@ -42,6 +42,9 @@ from inertia.lowering.callee_argument_count_evidence import (
     CalleeArgumentCountVerdict8616,
 )
 from inertia.lowering.callsite_prototype_declarations import (
+    CallsiteArgumentProof8616,
+    CallsiteDeclarationProof8616,
+    CallsitePointeeState8616,
     canonicalize_callsite_target_identities_8616,
     materialize_callsite_prototype_declarations_8616,
 )
@@ -1425,6 +1428,137 @@ def test_conflicting_ast_argument_types_replace_stale_prototype_with_unprototype
         "unsigned short render();",
     )
     assert root.statements == [scalar_call, array_call]
+
+
+def _pointer_argument(codegen: _Codegen, offset: int, element: object, count: int, name: str) -> CVariable:
+    """Build one array-typed caller variable, which a call passes as a pointer."""
+    return CVariable(
+        SimStackVariable(offset, 2 * count, base="bp", name=name),
+        variable_type=SimTypeFixedSizeArray(element, count).with_arch(codegen.project.arch),
+        codegen=codegen,
+    )
+
+
+def test_joins_call_sites_that_agree_on_classes_and_differ_only_in_pointee() -> None:
+    """An unsettled pointee keeps the arity, widths and classes every site proved.
+
+    ``swap(&words, &text)`` and ``swap(&words, &words)`` call one callee. Both
+    sites prove two pointer arguments of two bytes; only the second pointee
+    differs (``char *`` against ``unsigned short *``). Comparing the rendered
+    declarations as text discarded the whole prototype and published an
+    unprototyped declaration, losing the arity and classes all sites agreed
+    on. The typed join keeps them; the caller cannot settle the pointee, so
+    the argument is ``void *``.
+    """
+    codegen = _Codegen()
+    words = _pointer_argument(codegen, -40, SimTypeShort(False), 4, "words")
+    text = _pointer_argument(codegen, -8, SimTypeChar(False), 4, "text")
+    first_call = CFunctionCall("swap", None, [words, text], tags={"ins_addr": 0x1010}, codegen=codegen)
+    second_call = CFunctionCall("swap", None, [words, words], tags={"ins_addr": 0x1020}, codegen=codegen)
+    root = CStatements([first_call, second_call], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=root, body=root)
+    codegen._inertia_callsite_summaries = {
+        id(first_call): _summary(0x1010),
+        id(second_call): _summary(0x1020),
+    }
+
+    assert materialize_callsite_prototype_declarations_8616(codegen.project, codegen) is True
+    assert codegen._inertia_callsite_prototype_decls == (
+        "unsigned short swap(unsigned short *a0, void *a1);",
+    )
+    assert root.statements == [first_call, second_call]
+
+
+def test_joined_pointee_conflict_survives_a_later_agreeing_site() -> None:
+    """A third site that repeats one pointee does not unmake the conflict."""
+    codegen = _Codegen()
+    words = _pointer_argument(codegen, -40, SimTypeShort(False), 4, "words")
+    text = _pointer_argument(codegen, -8, SimTypeChar(False), 4, "text")
+    arguments_by_site = ((text, words), (words, words), (words, text))
+    calls = [
+        CFunctionCall("swap", None, list(arguments), tags={"ins_addr": 0x1010 + 0x10 * index}, codegen=codegen)
+        for index, arguments in enumerate(arguments_by_site)
+    ]
+    root = CStatements(calls, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=root, body=root)
+    codegen._inertia_callsite_summaries = {
+        id(call): _summary(0x1010 + 0x10 * index) for index, call in enumerate(calls)
+    }
+
+    assert materialize_callsite_prototype_declarations_8616(codegen.project, codegen) is True
+    assert codegen._inertia_callsite_prototype_decls == (
+        "unsigned short swap(void *a0, void *a1);",
+    )
+
+
+def _argument_proof(
+    value_class: CallsiteArgumentClass8616,
+    width: int,
+    type_name: str,
+    name: str = "a0",
+    pointee: CallsitePointeeState8616 = CallsitePointeeState8616.PROVEN,
+) -> CallsiteArgumentProof8616:
+    """Build one argument proof whose text applies the type spelling to ``name``."""
+    text = f"{type_name}{name}" if value_class is CallsiteArgumentClass8616.POINTER else f"{type_name} {name}"
+    return CallsiteArgumentProof8616(value_class, width, name, type_name, text, pointee)
+
+
+def test_proof_join_keeps_the_one_specific_pointee_and_is_symmetric() -> None:
+    """Joining two sites' proofs of one argument depends on no site order."""
+    words = _argument_proof(CallsiteArgumentClass8616.POINTER, 2, "unsigned short *")
+    untyped = _argument_proof(
+        CallsiteArgumentClass8616.POINTER, 2, "void *", pointee=CallsitePointeeState8616.UNDETERMINED
+    )
+    scalar = _argument_proof(CallsiteArgumentClass8616.VALUE, 2, "unsigned short")
+    wide = _argument_proof(CallsiteArgumentClass8616.POINTER, 4, "unsigned short *")
+
+    assert words.joined_with(words) == words
+    assert words.joined_with(untyped) == words
+    assert untyped.joined_with(words) == words
+    assert untyped.joined_with(untyped) == untyped
+    assert words.joined_with(scalar) is None
+    assert scalar.joined_with(words) is None
+    assert words.joined_with(wide) is None
+    assert scalar.joined_with(replace(scalar, width=4)) is None
+    assert words.joined_with(replace(words, name="a1")) is None
+    assert scalar.joined_with(_argument_proof(CallsiteArgumentClass8616.VALUE, 2, "short")) is None
+
+
+def test_proof_join_leaves_conflicting_pointees_to_the_callee_in_any_order() -> None:
+    """Two specific pointees stay conflicting whatever a third site proves."""
+    words = _argument_proof(CallsiteArgumentClass8616.POINTER, 2, "unsigned short *")
+    chars = _argument_proof(CallsiteArgumentClass8616.POINTER, 2, "char *")
+    untyped = _argument_proof(
+        CallsiteArgumentClass8616.POINTER, 2, "void *", pointee=CallsitePointeeState8616.UNDETERMINED
+    )
+    conflicting = words.joined_with(chars)
+    assert conflicting is not None
+    assert conflicting.value_class is CallsiteArgumentClass8616.POINTER
+    assert conflicting.pointee is CallsitePointeeState8616.CONFLICTING
+    assert conflicting.render() == "void *a0"
+    assert chars.joined_with(words) == conflicting
+
+    for third in (words, chars, untyped):
+        late = words.joined_with(chars)
+        early = words.joined_with(third)
+        assert late is not None and early is not None
+        assert late.joined_with(third) == conflicting
+        assert early.joined_with(chars) == conflicting
+
+
+def test_proof_join_refuses_arity_and_return_type_disagreement() -> None:
+    """Sites that disagree on arity or return type prove no declaration."""
+    words = _argument_proof(CallsiteArgumentClass8616.POINTER, 2, "unsigned short *")
+    scalar = _argument_proof(CallsiteArgumentClass8616.VALUE, 2, "unsigned short", name="a1")
+    one = CallsiteDeclarationProof8616("swap", "unsigned short", (words,))
+    two = CallsiteDeclarationProof8616("swap", "unsigned short", (words, scalar))
+
+    assert one.joined_with(two) is None
+    assert two.joined_with(one) is None
+    assert one.joined_with(replace(one, return_type="int")) is None
+    assert one.joined_with(replace(one, name="other")) is None
+    assert one.declaration == "unsigned short swap(unsigned short *a0);"
+    assert CallsiteDeclarationProof8616("get", "int", ()).declaration == "int get(void);"
 
 
 def test_program_arity_conflict_materializes_unprototyped_declaration(monkeypatch) -> None:

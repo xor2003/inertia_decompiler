@@ -11,14 +11,12 @@ call-argument repair, or call-body mutation.
 """
 
 from __future__ import annotations
-import typing
 import cython
 
 import logging
 import os
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, cast
 
@@ -43,6 +41,7 @@ from inertia.lowering.codegen_metadata import get_codegen_sequence_attr, set_cod
 from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.call_target_identity import normalize_x86_16_call_target_addr_8616
 from inertia.semantics.callsite_summary import (
+    CallsiteArgumentClass8616,
     CallsiteMachineFrameKind8616,
     CallsiteSummary8616,
     caller_return_use_evidence_by_addr_8616,
@@ -69,7 +68,6 @@ from .callsite_pointer_tables import (
 )
 from .dos_interrupt_abi import dos_interrupt_prototype_declaration_8616
 from .interprocedural_storage_contracts import (
-    FunctionStorageContract8616,
     StorageTrialRole8616,
     StorageTrialSignedness8616,
     StorageTrialValueClass8616,
@@ -93,8 +91,11 @@ import builtins
 
 __all__ = [
     "CallTargetIdentityStats8616",
+    "CallsiteArgumentProof8616",
     "CallsiteCResultContract8616",
     "CallsiteCResultKind8616",
+    "CallsiteDeclarationProof8616",
+    "CallsitePointeeState8616",
     "canonicalize_callsite_target_identities_8616",
     "materialize_callsite_prototype_declarations_8616",
 ]
@@ -181,6 +182,115 @@ class _CallsiteDeclarationInterface8616:
     target_addr: int | None
     argument_widths: object
     stack_probe_helper: cython.bint
+
+
+_VOID_POINTER_TYPE_NAME_8616 = "void *"
+
+
+class CallsitePointeeState8616(Enum):
+    """How the pointee of one proven pointer argument is settled."""
+
+    PROVEN = "proven"
+    UNDETERMINED = "undetermined"
+    CONFLICTING = "conflicting"
+
+
+@dataclasses.dataclass(frozen=True, )
+class CallsiteArgumentProof8616:
+    """One argument's class as one call site proves it.
+
+    ``value_class`` is the typed value/pointer class and ``width`` the proven
+    slot width in bytes. ``name`` is the parameter name, ``type_name`` the C
+    type spelling without it, and ``text`` the rendered parameter
+    declaration. ``pointee`` settles a pointer's pointee: one proven type,
+    none determined by the site (``void *``), or different types across the
+    joined sites (``void *``).
+    """
+
+    value_class: CallsiteArgumentClass8616
+    width: cython.longlong
+    name: str
+    type_name: str
+    text: str
+    pointee: CallsitePointeeState8616 = CallsitePointeeState8616.PROVEN
+
+    def render(self) -> str:
+        """Render the parameter declaration this site proved."""
+        return self.text
+
+    def _with_conflicting_pointee_8616(self) -> CallsiteArgumentProof8616:
+        """Return this proof with its pointee left to the callee."""
+        return dataclasses.replace(
+            self,
+            type_name=_VOID_POINTER_TYPE_NAME_8616,
+            text=f"{_VOID_POINTER_TYPE_NAME_8616}{self.name}",
+            pointee=CallsitePointeeState8616.CONFLICTING,
+        )
+
+    def joined_with(self, other: CallsiteArgumentProof8616) -> CallsiteArgumentProof8616 | None:
+        """Join two call sites' proofs of one argument; ``None`` on a class conflict.
+
+        Equal proofs stay. Two pointer proofs agree on the class even when
+        their pointees differ: the one specific pointee survives when the
+        other site proved none, and different specific pointees leave the
+        pointee to the callee (``void *``, final for any further site).
+        Different classes, names, slot widths or scalar types are a conflict.
+        """
+        if (
+            self.value_class is not other.value_class
+            or operator.ne(self.width, other.width)
+            or operator.ne(self.name, other.name)
+        ):
+            return None
+        if self.value_class is not CallsiteArgumentClass8616.POINTER:
+            return self if operator.eq(self.type_name, other.type_name) else None
+        if (
+            self.pointee is CallsitePointeeState8616.CONFLICTING
+            or other.pointee is CallsitePointeeState8616.CONFLICTING
+        ):
+            return self._with_conflicting_pointee_8616()
+        if self.pointee is CallsitePointeeState8616.UNDETERMINED:
+            return other
+        if other.pointee is CallsitePointeeState8616.UNDETERMINED:
+            return self
+        if operator.eq(self.type_name, other.type_name):
+            return self
+        return self._with_conflicting_pointee_8616()
+
+
+@dataclasses.dataclass(frozen=True, )
+class CallsiteDeclarationProof8616:
+    """A callee declaration as one call site (or joined sites) of this function prove it."""
+
+    name: str
+    return_type: str
+    arguments: tuple[CallsiteArgumentProof8616, ...]
+
+    @property
+    def declaration(self) -> str:
+        """Render the prototype declaration text."""
+        if not self.arguments:
+            return f"{self.return_type} {self.name}(void);"
+        rendered: list[str] = []
+        for argument in self.arguments:
+            rendered.append(argument.render())
+        return f"{self.return_type} {self.name}({', '.join(rendered)});"
+
+    def joined_with(self, other: CallsiteDeclarationProof8616) -> CallsiteDeclarationProof8616 | None:
+        """Join the proofs of two call sites; ``None`` on any disagreement."""
+        if (
+            operator.ne(self.name, other.name)
+            or operator.ne(self.return_type, other.return_type)
+            or operator.ne(len(self.arguments), len(other.arguments))
+        ):
+            return None
+        joined: list[CallsiteArgumentProof8616] = []
+        for mine, theirs in zip(self.arguments, other.arguments, strict=True):
+            argument = mine.joined_with(theirs)
+            if argument is None:
+                return None
+            joined.append(argument)
+        return dataclasses.replace(self, arguments=tuple(joined))
 
 
 @cython.dataclasses.dataclass()
@@ -717,7 +827,7 @@ def _argument_type_8616(argument: object, *, codegen: object | None = None) -> o
 
 
 @cython.ccall
-def _argument_decl_8616(
+def _argument_proof_8616(
     codegen: object,
     argument: object,
     width: cython.longlong,
@@ -725,19 +835,52 @@ def _argument_decl_8616(
     *,
     pointer_proven: cython.bint,
     signedness: StorageTrialSignedness8616 = StorageTrialSignedness8616.UNSIGNED,
-) -> object:
-    """Render pointer class from typed AST evidence, otherwise summary width."""
+) -> CallsiteArgumentProof8616:
+    """Prove one argument's class from typed AST evidence, otherwise summary width."""
     argument_type = _argument_type_8616(argument, codegen=codegen)
+    parameter_name = f"a{index}"
     if isinstance(argument_type, SimTypePointer):
         pointee = resolved_type_8616(argument_type.pts_to)
         if isinstance(pointee, SimStruct) and isinstance(pointee.name, str):
-            return f"struct {pointee.name} *a{index}"
-        return cast(str, cast(SimType, argument_type).c_repr(name=f"a{index}"))
+            type_name = f"struct {pointee.name} *"
+            text = f"{type_name}{parameter_name}"
+        else:
+            type_name = cast(str, cast(SimType, argument_type).c_repr())
+            text = cast(str, cast(SimType, argument_type).c_repr(name=parameter_name))
+            if operator.eq(type_name, "void*"):
+                type_name = _VOID_POINTER_TYPE_NAME_8616
+        return CallsiteArgumentProof8616(
+            CallsiteArgumentClass8616.POINTER,
+            width,
+            parameter_name,
+            type_name,
+            text,
+        )
     if isinstance(argument_type, (SimTypeArray, SimTypeFixedSizeArray)):
-        return cast(str, SimTypePointer(argument_type.elem_type).c_repr(name=f"a{index}"))
+        pointer_type = SimTypePointer(argument_type.elem_type)
+        return CallsiteArgumentProof8616(
+            CallsiteArgumentClass8616.POINTER,
+            width,
+            parameter_name,
+            cast(str, pointer_type.c_repr()),
+            cast(str, pointer_type.c_repr(name=parameter_name)),
+        )
     if pointer_proven:
-        return f"void *a{index}"
-    return _scalar_decl_for_width_8616(width, f"a{index}", signedness)
+        return CallsiteArgumentProof8616(
+            CallsiteArgumentClass8616.POINTER,
+            width,
+            parameter_name,
+            _VOID_POINTER_TYPE_NAME_8616,
+            f"{_VOID_POINTER_TYPE_NAME_8616}{parameter_name}",
+            CallsitePointeeState8616.UNDETERMINED,
+        )
+    return CallsiteArgumentProof8616(
+        CallsiteArgumentClass8616.VALUE,
+        width,
+        parameter_name,
+        _scalar_decl_for_width_8616(width, "", signedness).strip(),
+        _scalar_decl_for_width_8616(width, parameter_name, signedness),
+    )
 
 
 @cython.ccall
@@ -862,6 +1005,7 @@ def _process_callsite_declaration_8616(
     all_summaries: object,
     result_contracts: object,
     desired_by_name: object,
+    proofs_by_name: object,
     fallback_declarations_by_name: object,
     required_forward_decls: object,
     ambiguous_names: object,
@@ -869,6 +1013,7 @@ def _process_callsite_declaration_8616(
     """Process one resolved call; returns 1 when a summary was consumed."""
     call_name: object
     declaration: object
+    proof: object
     probe_declaration: object
     probe_name: object
     if summary is not None and summary.stack_probe_helper:
@@ -883,8 +1028,8 @@ def _process_callsite_declaration_8616(
         # Probe helpers stay emitted as real calls; their declaration is the
         # exact owned ABI entry, never caller-use inference.
         _record_call_declaration_8616(
-            codegen, node, summary, probe_declaration, None, None,
-            desired_by_name, fallback_declarations_by_name,
+            codegen, node, summary, probe_declaration, None, None, None,
+            desired_by_name, proofs_by_name, fallback_declarations_by_name,
             required_forward_decls, ambiguous_names,
         )
         return 1
@@ -898,7 +1043,7 @@ def _process_callsite_declaration_8616(
     return_type = _call_return_contract_8616(
         project, summary, call_name, all_summaries, result_contracts
     )
-    declaration, runtime_declaration = _select_call_declaration_8616(
+    declaration, runtime_declaration, proof = _select_call_declaration_8616(
         project, codegen, node, summary, call_name, return_type
     )
     if declaration is None:
@@ -911,7 +1056,9 @@ def _process_callsite_declaration_8616(
         declaration,
         runtime_declaration,
         return_type,
+        proof,
         desired_by_name,
+        proofs_by_name,
         fallback_declarations_by_name,
         required_forward_decls,
         ambiguous_names,
@@ -1021,10 +1168,15 @@ def _select_call_declaration_8616(
     summary: CallsiteSummary8616,
     call_name: object,
     return_type: object,
-) -> tuple[str | None, object]:
-    """Choose the declaration for one call; also returns the runtime decl."""
+) -> tuple[object, object, object]:
+    """Choose the declaration for one call; also returns the runtime decl and proof.
+
+    The proof is the call site's typed declaration and is ``None`` unless the
+    chosen declaration is exactly its rendering.
+    """
     declaration: object
     inferred_declaration: object
+    proof: object
     runtime_declaration = (
         runtime_helper_declaration_8616(call_name, _project_c_target_8616(project))
         if call_name is not None
@@ -1036,11 +1188,12 @@ def _select_call_declaration_8616(
         else None
     )
     abi_declaration = dos_interrupt_prototype_declaration_8616(call_name)
-    inferred_declaration = (
-        _prototype_decl_8616(project, codegen, node, summary, return_type)
+    proof = (
+        _declaration_proof_8616(project, codegen, node, summary, return_type)
         if return_type is not None
         else None
     )
+    inferred_declaration = None if proof is None else cast(CallsiteDeclarationProof8616, proof).declaration
     declaration = (
         inferred_declaration
         if inferred_declaration is not None and _has_typed_aggregate_pointer_argument_8616(node)
@@ -1068,8 +1221,10 @@ def _select_call_declaration_8616(
                 else None
             )
         if declaration is None:
-            declaration = _prototype_decl_8616(project, codegen, node, summary, return_type)
-    return declaration, runtime_declaration
+            declaration = inferred_declaration
+    if declaration is None or proof is None or operator.ne(declaration, inferred_declaration):
+        return declaration, runtime_declaration, None
+    return declaration, runtime_declaration, proof
 
 
 @cython.ccall
@@ -1080,15 +1235,23 @@ def _record_call_declaration_8616(
     declaration: object,
     runtime_declaration: object,
     return_type: object,
+    proof: object,
     desired_by_name: object,
+    proofs_by_name: object,
     fallback_declarations_by_name: object,
     required_forward_decls: object,
     ambiguous_names: object,
 ) -> None:
-    """Record one call's declaration, forward decls, and conflicts."""
+    """Record one call's declaration, forward decls, and conflicts.
+
+    ``proof`` is the call site's typed declaration (``None`` for runtime,
+    known-helper and probe declarations). Two call sites of one name whose
+    renderings differ keep one declaration only while their proofs join.
+    """
     name: object
     previous: object
     argument: object
+    joined: object
     for argument in tuple(cast(Sequence[object], node.args or ())):
         required_forward_decls.update(_argument_forward_declarations_8616(codegen, argument))
     name = _declaration_name_8616(declaration)
@@ -1098,6 +1261,20 @@ def _record_call_declaration_8616(
         fallback_declarations_by_name.setdefault(name, set()).add(f"{return_type} {name}();")
     previous = desired_by_name.get(name)
     if previous is not None and operator.ne(previous, declaration):
+        joined = _joined_declaration_proof_8616(proofs_by_name.get(name), proof)
+        if joined is not None:
+            if os.environ.get("INERTIA_DEBUG_CALLSITE_PROTOTYPE_DECLS") == "1":
+                _LOGGER.warning(
+                    "callsite declaration joined: name=%s previous=%s current=%s joined=%s callsite=%#x",
+                    name,
+                    previous,
+                    declaration,
+                    cast(CallsiteDeclarationProof8616, joined).declaration,
+                    summary.callsite_addr,
+                )
+            desired_by_name[name] = cast(CallsiteDeclarationProof8616, joined).declaration
+            proofs_by_name[name] = joined
+            return
         if os.environ.get("INERTIA_DEBUG_CALLSITE_PROTOTYPE_DECLS") == "1":
             _LOGGER.warning(
                 "callsite declaration conflict: name=%s previous=%s current=%s callsite=%#x",
@@ -1110,6 +1287,18 @@ def _record_call_declaration_8616(
         ambiguous_names.add(name)
         return
     desired_by_name[name] = declaration
+    if proof is not None:
+        proofs_by_name[name] = proof
+
+
+@cython.ccall
+def _joined_declaration_proof_8616(previous: object, current: object) -> object:
+    """Join two call sites' proofs of one name; ``None`` when either is unproven."""
+    if previous is None or current is None:
+        return None
+    return cast(CallsiteDeclarationProof8616, previous).joined_with(
+        cast(CallsiteDeclarationProof8616, current)
+    )
 
 
 @cython.ccall
@@ -1217,7 +1406,7 @@ def _scalar_storage_compatible_8616(contract: object) -> cython.bint:
     """Permit C scalar interpretation only for independently proven value storage."""
     return contract is None or all(
         slot.value_class is StorageTrialValueClass8616.VALUE
-        for slot in iter(tuple(contract.inputs) + tuple((output for output in iter(contract.outputs) if output.role is StorageTrialRole8616.RETURN)))
+        for slot in iter(tuple(contract.inputs) + tuple(output for output in iter(contract.outputs) if output.role is StorageTrialRole8616.RETURN))
     )
 
 
@@ -1265,14 +1454,14 @@ def _scalar_declaration_types_8616(
     return scalar_signedness, return_type, spellings
 
 
-def _prototype_decl_8616(
+def _declaration_proof_8616(
     project: object,
     codegen: object,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
     return_type: object,
-) -> object:
-    """Build one declaration when name, arity, widths, and arguments agree."""
+) -> CallsiteDeclarationProof8616 | None:
+    """Prove one call site's declaration when name, arity, widths, and arguments agree."""
     binding: object
     name: object
     scalar_spellings: object
@@ -1315,27 +1504,78 @@ def _prototype_decl_8616(
     if scalar_types is None:
         return None
     scalar_signedness, return_type, scalar_spellings = scalar_types
-    args = "void" if not arguments else ", ".join(
-        f"{scalar_spellings[index]} a{index}" if scalar_spellings is not None else _argument_decl_8616(
-            codegen,
-            argument,
-            width,
-            index,
-            pointer_proven=(
-                storage_contract.inputs[index].value_class
-                is StorageTrialValueClass8616.POINTER
-                if storage_contract is not None
-                else callee_pointer_argument_is_proven_8616(project, name, index)
-            ),
-            signedness=(
-                storage_contract.inputs[index].signedness
-                if storage_contract is not None
-                else scalar_signedness[index]
-            ),
+    if not isinstance(name, str) or not isinstance(return_type, str):
+        return None
+    proven: list[CallsiteArgumentProof8616] = []
+    for index, (argument, width) in enumerate(zip(arguments, widths, strict=True)):
+        proven.append(
+            _call_argument_proof_8616(
+                project,
+                codegen,
+                argument,
+                width,
+                index,
+                name,
+                storage_contract,
+                scalar_signedness,
+                scalar_spellings,
+            )
         )
-        for index, (argument, width) in builtins.iter(enumerate(zip(arguments, widths, strict=True)))
+    return CallsiteDeclarationProof8616(name, return_type, tuple(proven))
+
+
+@cython.ccall
+def _call_argument_proof_8616(
+    project: object,
+    codegen: object,
+    argument: object,
+    width: cython.longlong,
+    index: cython.longlong,
+    name: str,
+    storage_contract: object,
+    scalar_signedness: object,
+    scalar_spellings: object,
+) -> CallsiteArgumentProof8616:
+    """Prove one call argument from an authoritative scalar spelling or the typed AST."""
+    spelling: str
+    if scalar_spellings is not None:
+        spelling = scalar_spellings[index]
+        return CallsiteArgumentProof8616(
+            CallsiteArgumentClass8616.VALUE,
+            width,
+            f"a{index}",
+            spelling,
+            f"{spelling} a{index}",
+        )
+    return _argument_proof_8616(
+        codegen,
+        argument,
+        width,
+        index,
+        pointer_proven=(
+            storage_contract.inputs[index].value_class is StorageTrialValueClass8616.POINTER
+            if storage_contract is not None
+            else callee_pointer_argument_is_proven_8616(project, name, index)
+        ),
+        signedness=(
+            storage_contract.inputs[index].signedness
+            if storage_contract is not None
+            else scalar_signedness[index]
+        ),
     )
-    return f"{return_type} {name}({args});"
+
+
+@cython.ccall
+def _prototype_decl_8616(
+    project: object,
+    codegen: object,
+    node: CFunctionCall,
+    summary: CallsiteSummary8616,
+    return_type: object,
+) -> object:
+    """Build one declaration when name, arity, widths, and arguments agree."""
+    proof = _declaration_proof_8616(project, codegen, node, summary, return_type)
+    return None if proof is None else proof.declaration
 
 
 @cython.ccall
@@ -1436,6 +1676,7 @@ def materialize_callsite_prototype_declarations_8616(project: object, codegen: o
     )
     existing = get_codegen_sequence_attr(codegen, surface.cfunc, "_inertia_callsite_prototype_decls")
     desired_by_name: dict[str, str] = {}
+    proofs_by_name: dict[str, CallsiteDeclarationProof8616] = {}
     fallback_declarations_by_name: dict[str, set[str]] = {}
     required_forward_decls: set[str] = set()
     ambiguous_names: set[str] = set()
@@ -1452,6 +1693,7 @@ def materialize_callsite_prototype_declarations_8616(project: object, codegen: o
             all_summaries,
             result_contracts,
             desired_by_name,
+            proofs_by_name,
             fallback_declarations_by_name,
             required_forward_decls,
             ambiguous_names,
