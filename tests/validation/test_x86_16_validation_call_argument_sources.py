@@ -6,18 +6,21 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFunctionCall,
     CIndexedVariable,
     CStatements,
+    CStructField,
+    CUnaryOp,
     CVariable,
+    CVariableField,
 )
-from angr.sim_type import SimTypeFunction, SimTypePointer, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeChar, SimTypeFunction, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
-from inertia.semantics.callsite_summary import CallsiteSummary8616
+from archinfo import ArchX86
+
 from inertia.lowering.call_argument_stack_sources import containing_stack_cvariable_8616
 from inertia.lowering.stack_variable_coordinates import (
     record_stack_variable_coordinate_alias_8616,
     record_stack_variable_coordinate_projection_8616,
 )
-from archinfo import ArchX86
-
+from inertia.semantics.callsite_summary import CallsitePushSourceKind8616, CallsiteSummary8616
 from inertia.validation.validation_calls import validate_call_argument_classes_8616
 
 
@@ -404,3 +407,109 @@ def test_call_argument_source_validation_refuses_wrong_high_byte_projection() ->
         "call-argument-source:stack-dependency-mismatch:callsite=0x1030:"
         "target=0x2000:arg=0:expected-bp=+0x5:actual-bp=+0x3",
     )
+
+
+def _object_field_address_call(*, field_offset: int, expected_offset: int) -> tuple[_Codegen, CFunctionCall]:
+    """A callee receives the address of one field of a sixteen-byte call-addressed frame object.
+
+    The object is alias-proven storage: angr holds its entry-SP coordinate (machine BP-2) and the
+    coordinate owner projects it onto machine BP-16, where the frame-object pass declares it.
+    """
+    codegen = _Codegen()
+    byte_type = SimTypeChar(False)
+    struct_type = SimStruct(
+        {"field_8": byte_type, "field_9": byte_type}, name="inertia_stack_object_16_8b_9b", pack=True
+    )
+    base_variable = SimStackVariable(-18, 16, base="bp", name="local_10")
+    base = CVariable(base_variable, variable_type=struct_type, codegen=codegen)
+    record_stack_variable_coordinate_projection_8616(
+        codegen,
+        variable=base_variable,
+        cvar=base,
+        bp_offset=-16,
+        entry_sp_offset=-18,
+        size=16,
+    )
+    field = CVariableField(
+        base,
+        CStructField(struct_type, field_offset, f"field_{field_offset}", codegen=codegen),
+        var_is_ptr=False,
+        codegen=codegen,
+    )
+    address = CUnaryOp("AddrOf", field, codegen=codegen)
+    call = CFunctionCall("fill", None, [address], tags={"ins_addr": 0x22bb}, codegen=codegen)
+    codegen._inertia_callsite_summaries[id(call)] = CallsiteSummary8616(
+        callsite_addr=0x22bb,
+        target_addr=0x2212,
+        return_addr=0x22be,
+        kind="direct_near",
+        arg_count=1,
+        arg_widths=(2,),
+        stack_cleanup=2,
+        return_register=None,
+        return_used=False,
+        push_arg_sources=((CallsitePushSourceKind8616.BP_ADDRESS.value, expected_offset),),
+        logical_arg_classes=(),
+    )
+    return codegen, call
+
+
+def test_call_argument_source_validation_places_an_object_field_address_at_its_field_offset() -> None:
+    """``&object.field_8`` is the address of machine BP-8, not of the object's base machine BP-16."""
+    codegen, call = _object_field_address_call(field_offset=8, expected_offset=-8)
+
+    report = validate_call_argument_classes_8616(codegen, CStatements([call], codegen=codegen))
+
+    assert report.passed
+    assert report.materialized_count == 1
+
+
+def test_call_argument_source_validation_refuses_another_field_of_the_object() -> None:
+    """The field offset is part of the identity: field_9 is machine BP-7 and cannot stand in for BP-8."""
+    codegen, call = _object_field_address_call(field_offset=9, expected_offset=-8)
+
+    report = validate_call_argument_classes_8616(codegen, CStatements([call], codegen=codegen))
+
+    assert report.passed is False
+    assert report.issue_tokens() == (
+        "call-argument-source:stack-dependency-mismatch:callsite=0x22bb:"
+        "target=0x2212:arg=0:expected-bp=-0x8:actual-bp=-0x7",
+    )
+
+
+def test_call_argument_source_validation_keeps_a_pointer_field_on_the_pointer_storage() -> None:
+    """``p->field`` reads the pointer: the dependency is the pointer argument, not a stack field range."""
+    codegen = _Codegen()
+    byte_type = SimTypeChar(False)
+    struct_type = SimStruct({"field_8": byte_type}, name="inertia_stack_object_16_8b", pack=True)
+    pointer_type = SimTypePointer(struct_type).with_arch(codegen.project.arch)
+    pointer = CVariable(
+        SimStackVariable(4, 2, base="bp", name="arg_4"),
+        variable_type=pointer_type,
+        codegen=codegen,
+    )
+    through_pointer = CVariableField(
+        pointer,
+        CStructField(struct_type, 8, "field_8", codegen=codegen),
+        var_is_ptr=True,
+        codegen=codegen,
+    )
+    call = CFunctionCall("consume", None, [through_pointer], tags={"ins_addr": 0x22bb}, codegen=codegen)
+    codegen._inertia_callsite_summaries[id(call)] = CallsiteSummary8616(
+        callsite_addr=0x22bb,
+        target_addr=0x2212,
+        return_addr=0x22be,
+        kind="direct_near",
+        arg_count=1,
+        arg_widths=(2,),
+        stack_cleanup=2,
+        return_register=None,
+        return_used=False,
+        push_arg_sources=((CallsitePushSourceKind8616.BP_VALUE.value, 4, 2),),
+        logical_arg_classes=(),
+    )
+
+    report = validate_call_argument_classes_8616(codegen, CStatements([call], codegen=codegen))
+
+    assert report.passed
+    assert report.materialized_count == 1

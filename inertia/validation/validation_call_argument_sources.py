@@ -15,13 +15,23 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import logging
+import operator
+import os
 from enum import StrEnum
 
-from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CTypeCast, CVariable
+import cython
+from angr.analyses.decompiler.structured_codegen.c import (
+    CBinaryOp,
+    CConstant,
+    CTypeCast,
+    CUnaryOp,
+    CVariable,
+    CVariableField,
+)
 from angr.sim_variable import SimStackVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
@@ -29,9 +39,8 @@ from inertia.lowering.stack_function_coordinates import final_c_function_machine
 from inertia.semantics.callsite_summary import CallsitePushSourceKind8616, CallsiteSummary8616
 
 from .validation_stack_projection import validated_stack_projection_fact_8616
-import dataclasses
-import operator
-import builtins
+
+_LOG_8616 = logging.getLogger(__name__)
 
 
 class CallArgumentSourceIssueKind8616(StrEnum):
@@ -109,20 +118,61 @@ def _stack_offsets_from_push_source_8616(source: object) -> tuple[cython.longlon
 
 
 @cython.ccall
+def _field_stack_offset_8616(codegen: object, node: object) -> int | None:
+    """Return the machine-BP offset of one field of a stack object, else ``None``.
+
+    A field sits ``field_offset`` bytes above its variable, so an argument that
+    addresses the field depends on that range and not on the whole object its
+    variable declares. A field reached through a pointer reads the pointer's
+    target, which is not stack storage: the pointer variable keeps its own
+    offset. An inexact field offset or an object the coordinate owner cannot
+    place also keep the variable's own offset.
+    """
+    base: object
+    if not isinstance(node, CVariableField) or node.var_is_ptr:
+        return None
+    base = node.variable
+    if not isinstance(base, CVariable):
+        return None
+    variable = base.variable
+    if not isinstance(variable, SimStackVariable) or variable.base != "bp":
+        return None
+    field_offset = node.field.offset
+    if not isinstance(field_offset, int) or isinstance(field_offset, bool) or field_offset < 0:
+        return None
+    bp_offset = final_c_function_machine_bp_offset_8616(codegen, variable)
+    if not isinstance(bp_offset, int) or isinstance(bp_offset, bool):
+        return None
+    return bp_offset + field_offset
+
+
+@cython.ccall
 def _stack_offsets_from_c_argument_8616(
     codegen: object,
     argument: object,
 ) -> tuple[cython.longlong, ...]:
-    """Collect direct BP-relative storage identities from a final C argument."""
+    """Collect direct BP-relative storage identities from a final C argument.
+
+    A stack variable that a field of it already places is not a dependency of
+    its own: the field is the storage the argument addresses.
+    """
     projected_offset: object
+    field_offset: object
     node: object
     projected_offset = _stack_byte_projection_offset_8616(codegen, argument)
     if projected_offset is not None:
         return (projected_offset,)
 
     offsets: set[cython.longlong] = set()
+    field_bases: set[cython.longlong] = set()
     for node in _iter_c_nodes_deep_8616(argument):
-        if not isinstance(node, CVariable):
+        field_offset = _field_stack_offset_8616(codegen, node)
+        if field_offset is None:
+            continue
+        offsets.add(field_offset)
+        field_bases.add(id(node.variable))
+    for node in _iter_c_nodes_deep_8616(argument):
+        if not isinstance(node, CVariable) or id(node) in field_bases:
             continue
         variable = node.variable
         if isinstance(variable, SimStackVariable) and variable.base == "bp":
@@ -130,6 +180,42 @@ def _stack_offsets_from_c_argument_8616(
             if isinstance(bp_offset, int):
                 offsets.add(bp_offset)
     return tuple(sorted(offsets))
+
+
+@cython.ccall
+def _node_classes_8616(argument: object) -> tuple[str, ...]:
+    """Describe every node below one final C argument with its structured evidence."""
+    described: list[str] = []
+    for node in _iter_c_nodes_deep_8616(argument):
+        text = type(node).__name__
+        if isinstance(node, CVariableField):
+            text += f"(offset={node.field.offset},ptr={bool(node.var_is_ptr)},base={type(node.variable).__name__})"
+        elif isinstance(node, CVariable):
+            variable = node.variable
+            if isinstance(variable, SimStackVariable):
+                text += f"(name={variable.name},base={variable.base},offset={variable.offset},size={variable.size})"
+        elif isinstance(node, CUnaryOp):
+            text += f"({node.op})"
+        described.append(text)
+    return tuple(described)
+
+
+@cython.ccall
+def _debug_argument_sources_8616(facts: object, arguments: object) -> None:
+    """Log the nodes of every argument that lost a proven stack dependency (env-gated)."""
+    fact: object
+    if not os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_SOURCES"):
+        return
+    for fact in iter(facts):
+        if fact.materialized:
+            continue
+        _LOG_8616.warning(
+            "[call-argument-source] arg=%d expected=%s actual=%s nodes=%s",
+            fact.argument_index,
+            _stack_offsets_token_8616(fact.expected_stack_offsets),
+            _stack_offsets_token_8616(fact.actual_stack_offsets),
+            _node_classes_8616(arguments[fact.argument_index]),
+        )
 
 
 @cython.ccall
@@ -201,7 +287,7 @@ def call_argument_source_dependency_facts_8616(
     dependencies = call_argument_source_stack_dependencies_8616(summary)
     if dependencies is None or operator.ne(len(arguments), len(dependencies)):
         return ()
-    return tuple(
+    facts = tuple(
         CallArgumentSourceDependencyFact8616(
             argument_index=index,
             expected_stack_offsets=expected,
@@ -210,6 +296,8 @@ def call_argument_source_dependency_facts_8616(
         for index, expected in builtins.iter(enumerate(dependencies))
         if expected
     )
+    _debug_argument_sources_8616(facts, arguments)
+    return facts
 
 
 __all__ = [
