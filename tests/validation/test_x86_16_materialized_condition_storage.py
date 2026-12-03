@@ -9,11 +9,12 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
     CVariableField,
 )
-from angr.sim_type import SimStruct, SimTypePointer, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeArray, SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
 from archinfo import ArchX86
 
 from inertia.lowering.stack_lowering_impl import _canonicalize_stack_cvar_expr
+from inertia.lowering.stack_variable_coordinates import record_stack_variable_coordinate_projection_8616
 from inertia.validation.validation_materialized_condition_storage import (
     ConditionStackStorageView8616,
     MaterializedConditionStorageIntegrityStatus8616,
@@ -43,11 +44,13 @@ class _Codegen:
         return name
 
 
-def _condition_codegen(*, offset: int, name: str, materialized: bool = True) -> _Codegen:
+def _condition_codegen(
+    *, offset: int, name: str, materialized: bool = True, size: int = 2
+) -> _Codegen:
     codegen = _Codegen()
-    variable_type = SimTypeShort(False)
+    variable_type = SimTypeShort(False) if size == 2 else SimTypeChar(False)
     variable = CVariable(
-        SimStackVariable(offset, 2, base="bp", name=name),
+        SimStackVariable(offset, size, base="bp", name=name),
         variable_type=variable_type,
         codegen=codegen,
     )
@@ -154,6 +157,75 @@ def test_a_field_of_a_frame_object_is_the_byte_range_it_occupies() -> None:
     )
     assert tag_field == tag_scalar
     assert compare_materialized_condition_storage_surfaces_8616(tag_scalar, tag_field).drifted is False
+
+
+def _object_byte_condition_codegen(
+    *, base_raw_offset: int, base_machine_offset: int, field_offset: int
+) -> _Codegen:
+    """A CFG-materialized condition on one byte field of a six-byte call-addressed frame object.
+
+    The base variable is alias-proven storage: angr holds its entry-SP coordinate and the
+    coordinate owner projects it onto machine BP. The object grew around the proven slot.
+    """
+    codegen = _Codegen()
+    byte_type = SimTypeChar(False)
+    struct_type = SimStruct(
+        {"field_0": byte_type, "padding_1": SimTypeArray(byte_type, 3), "field_4": byte_type, "field_5": byte_type},
+        name="inertia_stack_object_6_0w1_4w1_5w1",
+        pack=True,
+    )
+    base_variable = SimStackVariable(base_raw_offset, 1, base="bp", name="local_6")
+    base = CVariable(base_variable, variable_type=byte_type, codegen=codegen)
+    record_stack_variable_coordinate_projection_8616(
+        codegen,
+        variable=base_variable,
+        cvar=base,
+        bp_offset=base_machine_offset,
+        entry_sp_offset=base_raw_offset,
+        size=1,
+    )
+    base_variable.size = 6
+    base.variable_type = struct_type
+    field = CVariableField(
+        base,
+        CStructField(struct_type, field_offset, f"field_{field_offset}", codegen=codegen),
+        var_is_ptr=False,
+        codegen=codegen,
+    )
+    condition = CBinaryOp(
+        "CmpEQ",
+        field,
+        CConstant(7, byte_type, codegen=codegen),
+        codegen=codegen,
+        tags={
+            "ins_addr": 0x1234,
+            "vex_block_addr": 0x1230,
+            "inertia_structuring_condition_cfg_materialized_8616": True,
+        },
+    )
+    root = CStatements(
+        [CIfElse([(condition, CStatements([], codegen=codegen))], else_node=None, cstyle_ifs=True, codegen=codegen)],
+        codegen=codegen,
+    )
+    codegen.cfunc = SimpleNamespace(statements=root)
+    return codegen
+
+
+def test_storage_identity_is_the_machine_bp_range_not_the_raw_coordinate() -> None:
+    """A byte only a callee wrote is declared at its machine offset; the object around it is entry-SP storage.
+
+    Both name ``bytes[6]`` (machine BP-2): the scalar through its own coordinate, the field through the
+    projected base (machine BP-6) plus the field offset. The owner resolves them to one range.
+    """
+    field = capture_materialized_condition_storage_surface_8616(
+        _object_byte_condition_codegen(base_raw_offset=-8, base_machine_offset=-6, field_offset=4)
+    )
+    scalar = capture_materialized_condition_storage_surface_8616(
+        _condition_codegen(offset=-2, name="local_2", size=1)
+    )
+
+    assert field.entries[0].stack_views == (ConditionStackStorageView8616(base="bp", offset=-2, size=1),)
+    assert compare_materialized_condition_storage_surfaces_8616(scalar, field).drifted is False
 
 
 def test_a_condition_moved_to_another_field_of_the_object_still_drifts() -> None:
