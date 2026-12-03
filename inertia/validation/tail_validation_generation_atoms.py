@@ -38,13 +38,11 @@ __all__ = [
     "validation_generation_atoms_equal_8616",
 ]
 
-type ValidationGenerationAtom8616 = (
-    bool
-    | int
-    | str
-    | tuple[ValidationGenerationAtom8616, ...]
-    | None
-)
+# Recursive atom union. Cython does not compile PEP 695 statements, so the
+# recursion is a forward reference inside the typing.Union form.
+ValidationGenerationAtom8616 = typing.Union[
+    bool, int, str, None, "tuple[ValidationGenerationAtom8616, ...]",
+]
 
 _THIRD_PARTY_SEMANTIC_FIELDS_8616 = (
     "addr",
