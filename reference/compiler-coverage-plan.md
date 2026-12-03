@@ -16,7 +16,7 @@ next (byte-frame CMP lifter, condition-storage validator, low-byte push-source
 composition, frame-object extent up to the frame pointer, interior addresses as member
 addresses in the call-argument materializer and in the source validator). Its suite
 verdict is still open: main needs about 111 s on a quiet host against the 120 s cap, and
-the afternoon runs timed out under host load, which is inconclusive. The cost margin of
+the afternoon runs timed out while the laptop was on battery in the `power` platform profile (about 3x slower per core), which is inconclusive. The cost margin of
 that main is the next owner work before the verdict can be repeated. Details in
 known-issues under the 2026-12-03 headings.
 
