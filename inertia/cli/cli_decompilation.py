@@ -2802,7 +2802,8 @@ class _RegenRunCtx8616:
         codegen = self.codegen
         if not self.semantic_materialization_active:
             return candidate_text, True
-        evidence = _render_refresh_preservation_evidence_8616(self.preservation_baseline_text, candidate_text)
+        with span("cli.regen.preservation_evidence"):
+            evidence = _render_refresh_preservation_evidence_8616(self.preservation_baseline_text, candidate_text)
         typing.cast(typing.Any, codegen)._inertia_render_refresh_preservation_evidence_8616 = evidence
         if operator.ne(evidence.decision, RenderRefreshPreservationDecision8616.RESTORE_STACK_WRITE_EFFECTS):
             return candidate_text, True
@@ -2856,7 +2857,8 @@ class _RegenRunCtx8616:
                 tuple(assess_decompiled_c_text(self.preservation_baseline_text).markers),
                 tuple(assess_decompiled_c_text(candidate_text).markers),
             )
-        restored = self._restore_pre_replay_cfunc(replay_tag)
+        with span("cli.regen.restore_pre_replay_cfunc"):
+            restored = self._restore_pre_replay_cfunc(replay_tag)
         if restored is not None:
             return restored
         with contextlib.suppress(Exception):
@@ -2921,17 +2923,22 @@ class _RegenRunCtx8616:
     def run_regen_pipeline(self) -> object:
         """Drive regeneration lanes in order; None to fall through to post-regen render."""
         result: object
-        result = self._regen_prelim_lanes()
+        with span("cli.regen.prelim_lanes"):
+            result = self._regen_prelim_lanes()
         if result is not None:
             return result
-        self._semantic_replay_and_capture()
-        result = self._callsite_arg_materialization_lane()
+        with span("cli.regen.semantic_replay_and_capture"):
+            self._semantic_replay_and_capture()
+        with span("cli.regen.callsite_arg_materialization"):
+            result = self._callsite_arg_materialization_lane()
         if result is not None:
             return result
-        result = self._force_and_postprocess_lanes()
+        with span("cli.regen.force_and_postprocess_lanes"):
+            result = self._force_and_postprocess_lanes()
         if result is not None:
             return result
-        return self._core_regen_replay_lane()
+        with span("cli.regen.core_regen_replay"):
+            return self._core_regen_replay_lane()
 
     @cython.ccall
     def _regen_prelim_lanes(self) -> object:
@@ -2966,12 +2973,18 @@ class _RegenRunCtx8616:
         codegen = self.codegen
         if self.semantic_materialization_active:
             with contextlib.suppress(Exception):
-                noncall_changed = bool(_replay_named_segmented_global_lowering_after_regen_8616(codegen))
-                noncall_changed = bool(_replay_indexed_segmented_global_lowering_after_regen_8616(codegen)) or noncall_changed
-                noncall_changed = bool(_replay_stack_address_lowering_after_regen_8616(codegen)) or noncall_changed
-                noncall_changed = _replay_direct_stack_semantics_after_regen_8616(codegen) or noncall_changed
-                noncall_changed = self.replay_pointer_arg_loads_if_unmaterialized() or noncall_changed
-                noncall_changed = bool(_replay_indexed_segmented_global_lowering_after_regen_8616(codegen)) or noncall_changed
+                with span("cli.regen.replay.named_segmented_global"):
+                    noncall_changed = bool(_replay_named_segmented_global_lowering_after_regen_8616(codegen))
+                with span("cli.regen.replay.indexed_segmented_global"):
+                    noncall_changed = bool(_replay_indexed_segmented_global_lowering_after_regen_8616(codegen)) or noncall_changed
+                with span("cli.regen.replay.stack_address"):
+                    noncall_changed = bool(_replay_stack_address_lowering_after_regen_8616(codegen)) or noncall_changed
+                with span("cli.regen.replay.direct_stack_semantics"):
+                    noncall_changed = _replay_direct_stack_semantics_after_regen_8616(codegen) or noncall_changed
+                with span("cli.regen.replay.pointer_arg_loads"):
+                    noncall_changed = self.replay_pointer_arg_loads_if_unmaterialized() or noncall_changed
+                with span("cli.regen.replay.indexed_segmented_global_final"):
+                    noncall_changed = bool(_replay_indexed_segmented_global_lowering_after_regen_8616(codegen)) or noncall_changed
                 if noncall_changed:
                     _finalize_regenerated_noncall_ast_8616(codegen)
                     noncall_text = self.direct_cfunc_text_or_none("regen-cfunc-text-before-call-arg-replay-noncall")
@@ -2991,10 +3004,11 @@ class _RegenRunCtx8616:
                                 )
                                 + 1
                             )
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), span("cli.regen.capture_pre_replay_cfunc"):
                 # Dynamic angr/codegen compatibility boundary.
                 self.pre_replay_cfunc = copy.deepcopy(getattr(codegen, "cfunc", None))
-            self.pre_replay_tail_summary = _collect_render_refresh_tail_summary_8616(codegen)
+            with span("cli.regen.capture_pre_replay_tail_summary"):
+                self.pre_replay_tail_summary = _collect_render_refresh_tail_summary_8616(codegen)
 
     @cython.ccall
     def _callsite_arg_materialization_lane(self) -> object:
@@ -3006,25 +3020,29 @@ class _RegenRunCtx8616:
             and not self.selector_return_contract_active
         ):
             return None
-        with contextlib.suppress(Exception):
-            _replay_callsite_arguments_after_regeneration_8616(
-                getattr(codegen, "project", None),
-                codegen,
-            )
-            _replay_named_segmented_global_lowering_after_regen_8616(codegen)
-            _replay_indexed_segmented_global_lowering_after_regen_8616(codegen)
-            _replay_stack_address_lowering_after_regen_8616(codegen)
-            _replay_direct_stack_semantics_after_regen_8616(codegen)
-            self.replay_pointer_arg_loads_if_unmaterialized()
-            _replay_indexed_segmented_global_lowering_after_regen_8616(codegen)
-            _finalize_regenerated_noncall_ast_8616(codegen)
-            _finalize_callsite_arguments_after_noncall_regen_8616(codegen)
-        direct_text = self.direct_cfunc_text_or_none("regen-cfunc-text-after-call-arg-materialization")
+        with span("cli.regen.callsite_arg_replay"), contextlib.suppress(Exception):
+            with span("cli.regen.callsite_lane.callsite_arguments"):
+                _replay_callsite_arguments_after_regeneration_8616(
+                    getattr(codegen, "project", None),
+                    codegen,
+                )
+            with span("cli.regen.callsite_lane.lowering_replays"):
+                _replay_named_segmented_global_lowering_after_regen_8616(codegen)
+                _replay_indexed_segmented_global_lowering_after_regen_8616(codegen)
+                _replay_stack_address_lowering_after_regen_8616(codegen)
+                _replay_direct_stack_semantics_after_regen_8616(codegen)
+                self.replay_pointer_arg_loads_if_unmaterialized()
+                _replay_indexed_segmented_global_lowering_after_regen_8616(codegen)
+                _finalize_regenerated_noncall_ast_8616(codegen)
+                _finalize_callsite_arguments_after_noncall_regen_8616(codegen)
+        with span("cli.regen.callsite_lane.direct_text"):
+            direct_text = self.direct_cfunc_text_or_none("regen-cfunc-text-after-call-arg-materialization")
         if direct_text is not None:
-            preserved_text, accepted_replay = self.preserve_replay_or_restore(
-                direct_text,
-                replay_tag="regen-cfunc-text-after-call-arg-materialization",
-            )
+            with span("cli.regen.callsite_arg_preserve_or_restore"):
+                preserved_text, accepted_replay = self.preserve_replay_or_restore(
+                    direct_text,
+                    replay_tag="regen-cfunc-text-after-call-arg-materialization",
+                )
             return preserved_text, accepted_replay
         return None
 
@@ -4949,7 +4967,10 @@ class _DecompileRun8616:
         result: object
         phase: object
         for phase in phases:
-            result = phase()
+            # Bound phase methods are dynamic Cython method objects; the method
+            # name labels the span.
+            with span("cli.phase", phase=getattr(phase, "__name__", "phase")):
+                result = phase()
             if result is not None:
                 return result
         return None
@@ -7091,15 +7112,17 @@ class _DecompileRun8616:
         ):
             # ── PIPELINE CONTRACT GATE: enforce closed loop before C emission ──
             try:
-                assert_pipeline_contracts_8616(self.dec.codegen)
+                with span("cli.final_gates.assert_pipeline_contracts"):
+                    assert_pipeline_contracts_8616(self.dec.codegen)
             except PipelineHardError:
                 raise  # let the caller handle it as a real failure
 
             # ── FINAL EMISSION GATE: forbid ss << 4, stack[, etc. in final C ──
-            assert_final_c_quality_8616(
-                self.formatted,
-                function_addr=function_original_addr(self.function),
-            )
+            with span("cli.final_gates.assert_final_c_quality"):
+                assert_final_c_quality_8616(
+                    self.formatted,
+                    function_addr=function_original_addr(self.function),
+                )
 
         return None
 

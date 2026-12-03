@@ -4,6 +4,8 @@ Layer: Pipeline regression tests.
 Responsibility: bound repeated stage reads without weakening source currency.
 """
 
+import hashlib
+import json
 import sys
 from collections import Counter
 from types import SimpleNamespace
@@ -92,8 +94,10 @@ def test_ir_authority_alive_uses_the_recording_fingerprint_scheme() -> None:
     generic evidence walk here while declared items kept the walk's own
     projection of the same bodies. Every recorded IR input then compared
     stale and the Alias stage was refused as ``upstream_evidence_changed``.
+    The one encoder now gives an artifact its owned body digest on both
+    sides; a digest composed from any other projection stays foreign.
     """
-    project, _ = _project(MOV_AX_BX_RET)
+    project, _function = _project(MOV_AX_BX_RET)
     artifact = function_ssa_artifact_at_address_8616(project, BASE).artifact
     assert artifact is not None
     recorded = owner._evidence_fingerprint_8616(artifact)
@@ -102,5 +106,71 @@ def test_ir_authority_alive_uses_the_recording_fingerprint_scheme() -> None:
     assert owner._ir_authority_alive_8616((artifact, None), (recorded,), walk)
     body_digest = contracts.function_artifact_body_digest_8616(artifact)
     assert body_digest is not None
-    composed = f"ir:{type(artifact).__qualname__}:{body_digest}"
-    assert not owner._ir_authority_alive_8616((artifact,), (composed,), walk)
+    assert recorded == f"ir:{type(artifact).__qualname__}:{body_digest}"
+    projected = json.dumps(artifact.to_dict(), sort_keys=True, allow_nan=False)
+    foreign = "dict:" + hashlib.sha256(projected.encode("utf-8")).hexdigest()
+    assert not owner._ir_authority_alive_8616((artifact,), (foreign,), walk)
+
+
+def test_artifact_body_digest_covers_the_to_dict_projection() -> None:
+    """Every field the diagnostic projection of an artifact carries moves its owned digest.
+
+    The readiness fingerprint of an IR artifact is its canonical body digest.
+    That is only a sound substitute for the ``to_dict`` projection when each
+    field of that projection is visible in the digest: instruction opcode,
+    operands and size, definition addresses, call effects and origins, block
+    refusals and successors, provenance fields dataclass equality ignores,
+    block order, and the non-block payload.
+    """
+    from dataclasses import replace
+
+    from inertia.ir.core import IRBlock, IRInstr, IRRefusal, IRValue, MemSpace
+    from inertia.ir.function_artifact import IRFunctionArtifact
+
+    def value(space: MemSpace, name: str, offset: int = 0, **extra: object) -> IRValue:
+        """Build one typed IR value with optional provenance fields."""
+        return IRValue(space, name=name, offset=offset, size=2, **extra)
+
+    first = IRInstr(
+        op="MOV", dst=value(MemSpace.REG, "ax"),
+        args=(value(MemSpace.REG, "bx", source_tmp=3),), size=2, addr=BASE,
+    )
+    second = IRInstr(
+        op="ADD", dst=value(MemSpace.REG, "cx"),
+        args=(value(MemSpace.REG, "dx", memory_access_insn=BASE + 1),), size=2, addr=BASE + 2,
+    )
+    blocks = (
+        IRBlock(addr=BASE, instrs=(first,), successor_addrs=(BASE + 2,)),
+        IRBlock(addr=BASE + 2, instrs=(second,)),
+    )
+    base = IRFunctionArtifact(function_addr=BASE, blocks=blocks)
+    base_digest = contracts.function_artifact_body_digest_8616(base)
+    assert base_digest is not None
+    assert contracts.function_artifact_body_digest_8616(
+        replace(base, summary={"probe": 1})
+    ) != base_digest
+    mutations: tuple[IRFunctionArtifact, ...] = (
+        replace(base, function_addr=BASE + 1),
+        replace(base, blocks=(blocks[1], blocks[0])),
+        replace(base, blocks=(replace(blocks[0], instrs=(replace(first, op="SUB"),)), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], instrs=(replace(first, size=4),)), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], instrs=(replace(first, addr=BASE + 1),)), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], instrs=(replace(first, dst=value(MemSpace.REG, "si")),)), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], instrs=(replace(first, args=(value(MemSpace.REG, "di"),)),)), blocks[1])),
+        replace(base, blocks=(
+            replace(blocks[0], instrs=(replace(first, args=(value(MemSpace.REG, "bx", source_tmp=4),)),)),
+            blocks[1],
+        )),
+        replace(base, blocks=(
+            replace(blocks[0], instrs=(replace(first, args=(value(MemSpace.REG, "bx"),)),)),
+            blocks[1],
+        )),
+        replace(base, blocks=(replace(blocks[0], successor_addrs=()), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], instrs=()), blocks[1])),
+        replace(base, blocks=(replace(blocks[0], refusals=(IRRefusal("probe", "first", BASE),)), blocks[1])),
+        replace(base, refusals=(IRRefusal("probe", "function", None),)),
+    )
+    for mutated in mutations:
+        digest = contracts.function_artifact_body_digest_8616(mutated)
+        assert digest is not None
+        assert digest != base_digest

@@ -981,10 +981,6 @@ def test_admission_nested_readiness_fingerprints_each_output_once(
         function_addr=BASE, blocks=(IRBlock(addr=BASE),)
     )
     stages = FUNCTION_LIFECYCLE_STAGES_8616[:4]
-    for stage in stages:
-        record_function_stage_evidence_8616(
-            project, BASE, stage, producer="probe", outputs=(artifact,),
-        )
     digests = [0]
     original = json.dumps
 
@@ -995,6 +991,12 @@ def test_admission_nested_readiness_fingerprints_each_output_once(
         return original(payload, **kwargs)
 
     monkeypatch.setattr(json, "dumps", counted)
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(artifact,),
+        )
+    # The published record is digested once, by the recording itself; the
+    # admission's nested stage checks all reuse that one body digest.
     _native_stage_admission_8616(project, BASE, stages[-1])
     assert digests[0] == 1
 
@@ -1002,7 +1004,47 @@ def test_admission_nested_readiness_fingerprints_each_output_once(
 def test_admission_observation_does_not_leak_across_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A later admission re-fingerprints instead of reusing stale encodes."""
+    """A later admission re-fingerprints dynamic output instead of reusing stale encodes."""
+    import json
+
+    from inertia.pipeline.function_readiness import _native_stage_admission_8616
+
+    project, _function = _project(MOV_AX_BX_RET)
+
+    class _DynamicOutput:
+        """A third-party evidence object whose projection is observed on every admission."""
+
+        def to_dict(self) -> dict[str, object]:
+            """Project the live output."""
+            return {"blocks": [1], "tag": "dynamic"}
+
+    output = _DynamicOutput()
+    stages = FUNCTION_LIFECYCLE_STAGES_8616[:4]
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(output,),
+        )
+    serializations = [0]
+    original = json.dumps
+
+    def counted(payload: object, **kwargs: object) -> object:
+        """Count only the dynamic output's projection serializations."""
+        if isinstance(payload, dict) and payload.get("tag") == "dynamic":
+            serializations[0] += 1
+        return original(payload, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", counted)
+    _native_stage_admission_8616(project, BASE, stages[-1])
+    first_admission = serializations[0]
+    assert first_admission > 0
+    _native_stage_admission_8616(project, BASE, stages[-1])
+    assert serializations[0] == 2 * first_admission
+
+
+def test_admission_artifacts_reuse_the_identity_bound_body_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A published artifact is an immutable record: later admissions reuse its body digest."""
     import json
 
     from inertia.ir.core import IRBlock
@@ -1014,10 +1056,6 @@ def test_admission_observation_does_not_leak_across_calls(
         function_addr=BASE, blocks=(IRBlock(addr=BASE),)
     )
     stages = FUNCTION_LIFECYCLE_STAGES_8616[:4]
-    for stage in stages:
-        record_function_stage_evidence_8616(
-            project, BASE, stage, producer="probe", outputs=(artifact,),
-        )
     digests = [0]
     original = json.dumps
 
@@ -1028,6 +1066,46 @@ def test_admission_observation_does_not_leak_across_calls(
         return original(payload, **kwargs)
 
     monkeypatch.setattr(json, "dumps", counted)
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(artifact,),
+        )
+    # Recording digests the published record once.
+    assert digests[0] == 1
+    readiness = _native_stage_admission_8616(project, BASE, stages[-1])
+    assert readiness.verdict is FunctionStageVerdict8616.CURRENT
+    assert digests[0] == 1
     _native_stage_admission_8616(project, BASE, stages[-1])
-    _native_stage_admission_8616(project, BASE, stages[-1])
+    assert digests[0] == 1
+    # Another published record is its own body, digest and fingerprint.
+    other = IRFunctionArtifact(
+        function_addr=BASE, blocks=(IRBlock(addr=BASE + 1),)
+    )
+    for stage in stages:
+        record_function_stage_evidence_8616(
+            project, BASE, stage, producer="probe", outputs=(other,),
+        )
+    readiness = _native_stage_admission_8616(project, BASE, stages[-1])
+    assert readiness.verdict is FunctionStageVerdict8616.CURRENT
     assert digests[0] == 2
+
+
+def test_artifact_evidence_fingerprint_is_the_owned_body_digest() -> None:
+    """A top-level artifact and the same artifact nested in another output encode alike."""
+    from inertia.ir.core import IRBlock
+    from inertia.ir.function_artifact import IRFunctionArtifact
+    from inertia.pipeline import function_readiness as readiness_owner
+    from inertia.pipeline.function_readiness import _evidence_fingerprint_8616
+
+    artifact = IRFunctionArtifact(
+        function_addr=BASE, blocks=(IRBlock(addr=BASE),)
+    )
+    top_level = _evidence_fingerprint_8616(artifact)
+    assert top_level is not None
+    assert top_level.startswith("ir:IRFunctionArtifact:")
+    walk = readiness_owner._EvidenceFingerprintWalk8616()
+    nested = readiness_owner._structural_fingerprint_8616(
+        SimpleNamespace(source=artifact), walk,
+    )
+    assert isinstance(nested, str)
+    assert top_level in nested

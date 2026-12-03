@@ -290,18 +290,29 @@ def _encode_evidence_fingerprint_8616(
 ) -> object:
     """Fingerprint the content of one real evidence object, never its identity.
 
-    Owned contracts contribute their ``to_dict`` projection; mutable
-    third-party objects contribute a deep structural encoding of their field
-    values, so in-place mutation is visible. Unsupported evidence yields
-    ``None`` — a typed non-result, never a guessed fingerprint.
+    Owned IR/SSA artifacts are immutable published records and contribute
+    their identity-bound canonical body digest — the owned encoding the same
+    encoder gives a nested artifact — so recording and every later live
+    observation share one scheme without re-serializing a whole artifact per
+    read. An undigestable body is a typed non-result and falls through to
+    the generic projection below. Other owned contracts contribute their
+    ``to_dict`` projection; mutable third-party objects contribute a deep
+    structural encoding of their field values, so in-place mutation is
+    visible. Unsupported evidence yields ``None`` — a typed non-result,
+    never a guessed fingerprint.
     """
     structural: object
     to_dict: object
+    owned: object
     if isinstance(value, StructuredASTPublication8616):
         # Diagnostics describe the receipt; only the version contract observes
         # the live output. Never fingerprint its diagnostic serialization.
         structural = _structural_fingerprint_8616(value, walk)
         return None if structural is None else hashlib.sha256(structural.encode("utf-8")).hexdigest()
+    if isinstance(value, (IRFunctionArtifact, SSAFunctionArtifact)):
+        owned = _typed_evidence_fingerprint_8616(value, walk)
+        if owned is not None:
+            return owned
     to_dict = getattr(value, "to_dict", None)  # Dynamic third-party boundary.
     if callable(to_dict):
         try:
@@ -538,10 +549,25 @@ def _live_fingerprints_8616(
     """Re-fingerprint recorded live outputs to catch in-place mutation."""
     fingerprint: object
     item: object
+    debug: cython.bint = __debug__ and bool(__import__("os").environ.get("INERTIA_DEBUG_TIMING"))
+    item_started: cython.double = 0.0
     state = _EvidenceFingerprintWalk8616() if walk is None else walk
     live: list[str] = []
     for item in evidence.live_outputs:
+        if debug:
+            import time
+
+            item_started = time.perf_counter()
         fingerprint = _evidence_fingerprint_8616(item, state)
+        if debug:
+            import sys
+            import time
+
+            print(
+                f"[ready-dbg] stage={evidence.stage} item={type(item).__name__}"
+                f" ({time.perf_counter() - item_started:.3f}s)",
+                file=sys.stderr, flush=True,
+            )
         if fingerprint is None:
             return None
         live.append(fingerprint)
@@ -574,8 +600,9 @@ def _ir_authority_alive_8616(
     synthetic ledger record is required for them. Each body is fingerprinted
     by the one generic evidence walk that also records declared inputs: the
     two sides must share a single scheme, or every recorded IR input would
-    compare stale. A body digest is a different projection and must never be
-    composed into this fingerprint.
+    compare stale. That one encoder gives an artifact its owned canonical
+    body digest on both sides; a digest composed anywhere else is a foreign
+    projection and never matches a recorded item.
     """
     artifact: object
     fingerprint: object

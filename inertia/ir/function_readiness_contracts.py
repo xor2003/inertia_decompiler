@@ -920,14 +920,25 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
     from .source_graph_binding import SourceGraphSerializationError8616, canonical_source_graph_8616
     from .ssa_function import SSAFunctionArtifact
 
+    kind: str = "other"
+    mark: cython.double = _debug_digest_clock_8616()
+    non_block_seconds: cython.double = 0.0
+    blocks_seconds: cython.double = 0.0
+    blocks_identity: cython.longlong = 0
     if isinstance(artifact, IRFunctionArtifact) and type(artifact) is IRFunctionArtifact:
+        kind = "IR"
         payload = artifact.non_block_payload_8616()
+        non_block_seconds, mark = _debug_digest_lap_8616(mark)
+        blocks_identity = id(artifact.blocks)
         try:
             payload["blocks"] = canonical_source_graph_8616(artifact.function_addr, artifact.blocks)
         except SourceGraphSerializationError8616:
             return None
     elif isinstance(artifact, SSAFunctionArtifact) and type(artifact) is SSAFunctionArtifact:
+        kind = "SSA"
         payload = artifact.non_block_payload_8616()
+        non_block_seconds, mark = _debug_digest_lap_8616(mark)
+        blocks_identity = id(artifact.blocks)
         try:
             payload["blocks"] = artifact.canonical_blocks_payload_8616()
         except SourceGraphSerializationError8616:
@@ -937,6 +948,7 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
             payload = cast(dict[str, object], artifact.to_dict())  # type: ignore[attr-defined]
         except AttributeError:
             return None
+    blocks_seconds, mark = _debug_digest_lap_8616(mark)
     payload.pop("source_revision", None)
     payload.pop("lifecycle_stage", None)
     payload.pop("lifecycle", None)
@@ -945,6 +957,9 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
     except (TypeError, ValueError):
         return None
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    _debug_digest_report_8616(
+        kind, identity, blocks_identity, non_block_seconds, blocks_seconds, mark, len(encoded),
+    )
     if len(_ARTIFACT_BODY_DIGEST_MEMO_8616) > 4096:
         # A clear evicts live pinned artifacts and forces full
         # re-serialization of everything still being observed; entries pin
@@ -955,6 +970,46 @@ def function_artifact_body_digest_8616(artifact: object) -> object:
         _ARTIFACT_BODY_DIGEST_MEMO_8616.clear()
     _ARTIFACT_BODY_DIGEST_MEMO_8616[identity] = (artifact, digest)
     return digest
+
+
+@cython.ccall
+def _debug_digest_clock_8616() -> cython.double:
+    """Arm the digest debug clock, or return ``0.0`` without ``INERTIA_DEBUG_TIMING``."""
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import time
+
+        return time.perf_counter()
+    return 0.0
+
+
+@cython.ccall
+def _debug_digest_lap_8616(mark: cython.double) -> tuple[cython.double, cython.double]:
+    """Return the elapsed time since ``mark`` and a fresh mark; zeros when disarmed."""
+    if mark > 0.0:
+        import time
+
+        now = time.perf_counter()
+        return now - mark, now
+    return 0.0, 0.0
+
+
+@cython.ccall
+def _debug_digest_report_8616(
+    kind: str, identity: cython.longlong, blocks_identity: cython.longlong,
+    non_block_seconds: cython.double, blocks_seconds: cython.double, mark: cython.double,
+    encoded_length: cython.longlong,
+) -> None:
+    """Print one ``[digest-dbg]`` line with the digest's per-phase times."""
+    if mark > 0.0:
+        import sys
+        import time
+
+        print(
+            f"[digest-dbg] kind={kind} artifact={identity:#x} blocks={blocks_identity:#x}"
+            f" non_block={non_block_seconds:.3f}s blocks={blocks_seconds:.3f}s"
+            f" dumps={time.perf_counter() - mark:.3f}s len={encoded_length}",
+            file=sys.stderr, flush=True,
+        )
 
 
 class _BuildAttestationSurface8616(Protocol):
