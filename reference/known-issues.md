@@ -2192,3 +2192,75 @@ segfaults on the compiled `cli_core` (binds a `cython.cclass` method onto a `Sim
 `tests/pipeline/test_readiness_observation_scope.py` two `sys.monitoring` tests (need the interpreted tree) and
 `tests/pipeline/test_native_call_readiness.py` two tests fail before and after. `test_admission_nested_readiness_fingerprints_each_output_once`
 failed before (6 != 1) and passes after `a776f4e2c`.
+
+### `array_pointer_writes@bc31-small`: two interface owners and the byte-frame CMP lifter fixed; next gate is a rewrite pass that redirects a byte condition (2026-12-03, continued)
+
+**Cross-head interface, both sides fixed at the owning layer.**
+- `e132507d3` (types/lowering, `callsite_prototype_declarations.py`). The caller's declaration of a callee was built per call site and then compared as
+  rendered text. Main's sites to `sub_224f` proved two pointer arguments each and spelled the second pointee differently (`char *a1` against
+  `unsigned short *a1`); `sub_2212`, `sub_222b` and `sub_2271` saw `char *`, `unsigned short *` and a frame object's `struct` tag for one slot. Every
+  such name fell back to `{return} name();` and lost the arity and classes all sites agreed on. Each site now yields a `CallsiteDeclarationProof8616`
+  (typed value/pointer class, slot width, type spelling, rendered text); a name's sites join through the proof: equal classes and widths keep the
+  declaration, different specific pointees leave the pointee to the callee (`void *`, final for any later site), a site that proved only the pointer
+  class keeps the other site's pointee, and any class/width/arity/return disagreement still refuses to the unprototyped declaration. Evidence: direct
+  probe r44 (`INERTIA_DEBUG_CALLSITE_PROTOTYPE_DECLS=1`: `callsite declaration conflict: name=sub_224f previous=int sub_224f(unsigned short *a0,
+  char *a1); current=int sub_224f(unsigned short *a0, unsigned short *a1)`), result r46: `int sub_2212(void *a0, unsigned short a1, unsigned short a2);`,
+  `unsigned short sub_222b(void *a0, unsigned short a1);`, `int sub_224f(unsigned short *a0, void *a1);`, `int sub_2271(void *a0, void *a1, unsigned
+  short a2);`, zero conflicts, exit 5 unchanged.
+- `7fc5c950f` (types/lowering, new `callee_argument_class_evidence.py` + `positive_bp_arguments.py`). `sub_2297` (`&words[index]`) never dereferences
+  its pointer, so its own head said `unsigned short arg_4` while both callers push `('bp_addr', -16)` (the declared-extent caller census closes inside the
+  isolated worker; r1 of 0x2297 with `INERTIA_DEBUG_CALLSITE_SUMMARY=1`). The next cross-head conflict would have been `sub_2297: parameter #1 class
+  value/pointer differs`. New owner: join every direct caller's address-of-frame PUSH (`bp_addr`, `bp_index_addr`) into typed pointer classes by BP
+  offset with a closed evidence loop; the callee's positive-BP interface gives each proven word slot the near-pointer class unless the body proved a
+  pointee, the slot holds a body-owned narrower value view, or an authoritative prototype owns the types. Callee r2:
+  `unsigned short sub_2297(unsigned short *arg_4, unsigned short arg_6)` with `return PTR_U16(arg_4) + ...`, exit 5.
+
+**Suite result** (`.cache/sweep-1203e/apw-bc31/case-000`, `decomp_time=144.17 s`, six functions): `_reconcile_cross_head_declarations_8616` passes; the
+joined file compiles under Borland C++ 3.1 (warnings only: two unused assignments). The link fails: `Error: Undefined symbol _INERTIA_FLAGS in module
+C:\DPOIN01.C`. `outcome=behavior_failed scope=unproven` (stale rebuild run exit 1).
+
+**Why `inertia_flags` is still referenced (direct probes r47/r48 with the new `INERTIA_DEBUG_PACKED_FLAGS` lines `[packed-flags-cleanup]` and
+`[packed-flags-state]`).** Main's body keeps a packed-FLAGS chain: thirteen `vN = inertia_flags;` live-ins at the top (twelve are overwritten before any
+read; `v15` feeds `v16 = (v15 & 63274) | ... -> v23 -> ... -> v103`, which no condition reads) and the `extern unsigned short inertia_flags;` line with
+them. The owner cleanup is refused: `[packed-flags-cleanup] function=0x22aa detail=('condition_evidence_complete=False', 'live_in_expiry=...(raw=13,
+normalized=13, classified=13, materialized=0)')`. The closure is incomplete because `unresolved_branch_owners={0x22ea, 0x234c, 0x2355, 0x235b, 0x2361,
+0x2379}`: the six BYTE comparisons of main (`cmp byte ptr [bp-N], imm8` at 0x22ec, 0x234f, 0x2355, 0x235b, 0x2361, 0x237c) have no typed
+`ConditionIR` (the typed CFG surface carries the seventeen word comparisons only; `event=no-root-fact` for JCC 0x22f0, 0x2353, 0x2359, 0x235f, 0x2365,
+0x2380) and their `if`s render through the decoded-JCC lane. With the gate closed, `prune_unobserved_flag_cycles_8616` never runs and the runtime
+FLAGS read survives. Per `b9ad9b7d1` the harness runtime must not define the name: the chain is dead.
+
+**Root cause and fix (frontend, `lift_86_16.py`).** r49 (`INERTIA_DEBUG_CONDITION_TRANSFER`): the six blocks are missing from the transfer's
+`pending_keys` while all fifty blocks are in `cache_keys`, so the inventory loses the comparisons at the lifter. The CMP classifier had no shape for a
+byte-sized BP/SP-relative operand: `_match_cmp_mem_semantics_8616` knew the word frame slot (`cmp_mem_reg16`, `cmp_mem_imm16`) and byte absolute
+memory, `_match_cmp_byte_indexed_semantics_8616` knew byte registers and indexed/absolute bytes; `cmp byte ptr [bp-N], imm8` (`80 7E d8 i8`, the only
+form in this program) matched nothing, so the instruction had no `simple_semantics`, no `ConditionSource`, and its JCC took the decoded lane. New
+matcher `_match_cmp_frame_byte_semantics_8616` and lift shapes `cmp_mem_imm8`, `cmp_mem_reg8`, `cmp_reg_mem8` (roles `mem8`/`reg8`/`imm8`, width 8)
+with builders that read the frame byte as `IRValue(SS, bp, offset, size=1, expr=("cmp-stack", "bp"))`;
+`condition_semantic_register_operands_8616` maps the register operand of the two register forms. Red/green on real encodings: three lift tests
+(`tests/ir/test_x86_16_condition_transfer.py`, red on the HEAD build with `KeyError: 8940`) and three alias mapping tests
+(`tests/alias/test_x86_16_condition_register_source_bindings.py`). Build note: the lifter's production binary is the bundle
+`tools/dev/build_cython_vex.py` installs under `.cache/cython-vex/<digest>/` and activates through `active.json` (verified against the source digest, a
+stale bundle raises `Cython VEX build missing or stale` at import); the in-tree `.so` is a separate `build_cython_module.py` build that only
+`INERTIA_VEX_BACKEND=python` reaches. Focused selection (45 files): 1069 passed, 33 failed; the 29 failures of the rerun without a concurrent build are
+identical with the HEAD sources of both modules (A/B with the two sources stashed and interpreted). Result r50: `[packed-flags-cleanup]` no longer
+reports `condition_evidence_complete=False` (`overwritten=True`, `unused=True`; `cycle_stats.failure_count=1`, the cycle proof still refuses), the
+output has no `inertia_flags`, and the six `if`s are typed (`if (local_6 != 3) return 1;`, `local_8`, `local_1`, `local_7`, `local_2`, `local_6` with 7).
+
+**Next gate (r50, exit 4, `validation=failed`).** The postprocess stage reports `materialized_condition_storage_integrity` DRIFTED and rolls the rewrite
+back: `capture_materialized_condition_storage_surface_8616` finds the CFG-materialized condition of JCC 0x2365 (`cmp byte ptr [bp-2], 7`, source
+`bytes[6] == 7`) on stack view `bp-2/size1` before the rewrite and on `bp-4/size1` (`bytes[4]`, a slot the source never reads) after it; the other
+fourteen keyed conditions are unchanged. The integrity owner is `inertia/validation/validation_materialized_condition_storage.py`; the mutating pass
+inside `_postprocess_codegen_8616` is not identified yet. Per-pass evidence does not reach it: with `INERTIA_DEBUG_POSTPROCESS_DELTA=1` (and with
+`INERTIA_DEBUG_POSTPROCESS_VALIDATION=1`, r53) only `optimization:dce` logs a step change and its summary still carries
+`CmpEQ(stack_slot:SS:BP-0x2:size1,const:7)`; `INERTIA_DEBUG_POSTPROCESS_TEXT_TRACE_DIR` dumps accepted deltas only (`22aa.final.c` alone).
+Bisecting with `INERTIA_SKIP_POSTPROCESS_PASSES`.
+
+Two further findings in the same probes, not yet fixed: (a) `call_has_no_implicit_status_inputs_8616` requires `call.callee_func`, which an isolated
+worker leaves `None` (the CFG never resolved the callees), so the cycle proof would refuse even with a complete closure; (b) with the CLI logger at
+DEBUG, `Stub creation failed at function=0x22aa stub=0x2212|0x224f|0x2271: physical callsite seed requires a sized machine return type` —
+`materialize_physical_callsite_prototype_8616` maps an unused result to `SimTypeBottom(label="void")` and then rejects the unsized type, so every
+unused-result first call site aborts its callee's stub registration before `returning=True` (0x222b and 0x2297 seed normally).
+
+**Pre-existing failures seen while regressing (identical at HEAD):** `tests/validation/test_x86_16_structuring_pass_validation.py` 28 failed / 53
+passed; `tests/cli/test_scalar_interface_worker_transport.py::test_direct_tuple_retains_exact_producer_generation[False,True]` segfaults on the
+compiled `cli_core` (same `SimpleNamespace`-bound `cclass` method class as `test_pipeline_hard_failure`).
