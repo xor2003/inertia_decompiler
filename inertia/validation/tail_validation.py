@@ -251,6 +251,7 @@ def _boundary_set_8616(value: StructuredAstValue) -> set[StructuredAstValue]:
 __all__ = [
     "X86_16TailValidationSummary",
     "X86_16ValidationCacheDescriptor",
+    "accepted_tail_stage_status_8616",
     "annotate_x86_16_tail_validation_surface_with_baseline",
     "build_x86_16_tail_validation_aggregate",
     "build_x86_16_tail_validation_baseline",
@@ -4107,6 +4108,20 @@ def fingerprint_x86_16_tail_validation_boundary(
 
 
 @cython.ccall
+def accepted_tail_stage_status_8616(validation: Mapping[str, TailValidationValue]) -> object:
+    """Return the status of one accepted stage comparison.
+
+    A comparison that retains an entry premise proves equality only under that
+    premise and stays ``conditional``; only a premise-free comparison is
+    ``stable``. Stage owners derive an accepted status from here so every
+    published projection of a stage agrees with its receipt.
+    """
+    if valid_entry_premise_projection_8616(validation.get("entry_premise")):
+        return EntryPremiseStatus8616.CONDITIONAL.value
+    return "stable"
+
+
+@cython.ccall
 def _transport_entry_premise_8616(
     source: Mapping[str, TailValidationValue], target: object,
 ) -> None:
@@ -4122,7 +4137,7 @@ def _transport_entry_premise_8616(
         return
     target["entry_premise"] = json.loads(json.dumps(premise))
     if target["status"] in {"stable", "passed"}:
-        target["status"] = EntryPremiseStatus8616.CONDITIONAL.value
+        target["status"] = accepted_tail_stage_status_8616(source)
 
 
 @cython.ccall

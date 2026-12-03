@@ -4023,6 +4023,40 @@ def _acceptance_tail_snapshot_admitted_8616(
     return not enabled or _tail_validation_passes_lenient(snapshot, expected_stages=list(stages))
 
 
+def _acceptance_refusal_debug_8616(
+    status: object, snapshot: object, stages: object, *, conditional: cython.bint, enabled: cython.bint,
+) -> None:
+    """Trace the typed gate inputs of one refused tail snapshot (``INERTIA_DEBUG_TIMING``)."""
+    from inertia.validation.declared_entry_premise import valid_entry_premise_projection_8616
+    from inertia.validation.tail_validation import x86_16_tail_validation_result_preserves_behavior
+
+    if not (__debug__ and os.environ.get("INERTIA_DEBUG_TIMING")):
+        return
+    rows: list[str] = []
+    for stage_name in iter(stages):
+        entry = snapshot.get(stage_name) if isinstance(snapshot, Mapping) else None
+        if not isinstance(entry, Mapping):
+            rows.append(f"{stage_name}=missing")
+            continue
+        premise = entry.get("entry_premise")
+        failures = entry.get("semantic_failures")
+        rows.append(
+            f"[acc-dbg]   {stage_name}: status={entry.get('status')} changed={entry.get('changed')}"
+            f" mode={entry.get('mode')} premise={'none' if premise is None else 'present'}"
+            f" premise_valid={valid_entry_premise_projection_8616(premise)}"
+            f" premise_failure={entry.get('premise_failure')}"
+            f" semantic_failures={sorted(failures) if isinstance(failures, Mapping) else failures}"
+            f" preserves={x86_16_tail_validation_result_preserves_behavior(entry)}"
+        )
+    print(
+        f"[acc-dbg] tail gate refused: status={status} conditional={bool(conditional)}"
+        f" enabled={bool(enabled)} stages={list(stages)}",
+        file=sys.stderr, flush=True,
+    )
+    for row in rows:
+        print(row, file=sys.stderr, flush=True)
+
+
 @cython.ccall
 def _acceptance_run_8616(
     status: object,
@@ -4065,6 +4099,10 @@ def _acceptance_run_8616(
     ):
         display_status = _tail_validation_display_status(tail_validation_snapshot)
         detail = _tail_validation_stage_detail_8616(tail_validation_snapshot, expected_validation_stages)
+        _acceptance_refusal_debug_8616(
+            status, tail_validation_snapshot, expected_validation_stages,
+            conditional=conditional, enabled=tail_validation_enabled,
+        )
         return _validation_fail_8616(
             f"Tail validation {display_status} ({detail}).",
             tail_validation_snapshot,

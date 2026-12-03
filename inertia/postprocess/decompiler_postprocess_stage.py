@@ -585,6 +585,7 @@ from inertia.structuring.return_chains import (
 from inertia.structuring.selector_return_projection import storage_reconstruction_has_unconsumed_effects_8616
 from inertia.validation.tail_validation import (
     X86_16TailValidationSummary,
+    accepted_tail_stage_status_8616,
     build_x86_16_tail_validation_cached_result,
     build_x86_16_tail_validation_verdict,
     callsite_consumed_stack_store_prune_delta_8616,
@@ -19269,7 +19270,6 @@ def _handle_failed_postprocess_validation_8616(
 def _postprocess_stable_accept_8616(
     self: StructuredAstValue, validation: StructuredAstValue, snapshot_function_info: StructuredAstValue
 ) -> None:
-    postprocess_entry: object
     root: object
     snapshot: object
     if os.environ.get("INERTIA_DEBUG_RETURN_BRANCH"):
@@ -19306,7 +19306,9 @@ def _postprocess_stable_accept_8616(
         )
         return
     validation["changed"] = False
-    validation["status"] = "stable"
+    # The accepted status belongs to the tail-validation owner: a comparison
+    # that retains an entry premise stays conditional in every projection.
+    validation["status"] = accepted_tail_stage_status_8616(validation)
     validation["summary_text"] = "no observable whole-tail changes"
     validation.pop("delta", None)
     validation["verdict"] = build_x86_16_tail_validation_verdict("postprocess", validation)
@@ -19318,12 +19320,8 @@ def _postprocess_stable_accept_8616(
     )
     snapshot = getattr(self.codegen, "_inertia_tail_validation_snapshot", None)
     if isinstance(snapshot, dict):
-        postprocess_entry = snapshot.get("postprocess")
-        if isinstance(postprocess_entry, dict):
-            postprocess_entry.pop("delta", None)
-            postprocess_entry["changed"] = False
-            postprocess_entry["status"] = "stable"
-            postprocess_entry["summary_text"] = "no observable whole-tail changes"
+        # The persisted entry already carries the accepted status and receipt;
+        # the project snapshot publishes it unchanged.
         self.project._inertia_last_tail_validation_snapshot = dict(snapshot)
 
 
