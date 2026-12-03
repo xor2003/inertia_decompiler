@@ -1028,6 +1028,23 @@ def emit_compact_summary() -> None:
 
 
 @cython.ccall
+def emit_forked_worker_summary() -> None:
+    """Emit a forked worker's spans to a pid-suffixed sibling of the configured file.
+
+    A worker forked for one bounded job inherits the telemetry state but never
+    runs the owner's exit hook, so its inner spans would be lost with the
+    process. Nothing is written when tracing is off or no file is configured.
+    """
+    worker_path: Path
+    if not _STATE.enabled or _STATE.file_path is None or _STATE.emitted:
+        return
+    with _STATE.lock:
+        _STATE.emitted = True
+        worker_path = _STATE.file_path.with_name(f"{_STATE.file_path.name}.{os.getpid()}")
+    _write_full_jsonl(worker_path)
+
+
+@cython.ccall
 def _emit_stderr_summary() -> None:
     """Emit the compact text summary to the stderr agent surface."""
     if not _STATE.stderr_summary:

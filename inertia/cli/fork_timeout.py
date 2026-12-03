@@ -266,9 +266,21 @@ def _run_child(func: Callable[[], ResultT], write_fd: cython.longlong, read_fd: 
                 _prof.dump_stats(os.environ["INERTIA_CHILD_CPROFILE"])
             except Exception as _prof_exc:  # profiling-only; never block the result
                 print(f"cprofile dump failed: {_prof_exc}", file=sys.stderr)
+        _emit_worker_spans_8616()
         with contextlib.suppress(OSError):
             os.close(write_fd)
         os._exit(0)
+
+
+@cython.ccall
+def _emit_worker_spans_8616() -> None:
+    """Persist this fork's telemetry spans after its result frame is written."""
+    try:
+        from inertia.cli.telemetry import emit_forked_worker_summary
+
+        emit_forked_worker_summary()
+    except Exception as exc:  # profiling-only; the result frame is already written
+        print(f"worker span export failed: {exc}", file=sys.stderr)
 
 
 @cython.ccall

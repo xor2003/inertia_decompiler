@@ -5254,6 +5254,9 @@ def _emit_conditional_result_8616(result: FunctionWorkResult, *, args: CliArgume
     if not integrity.passed or not conditional_tail_snapshot_8616(snapshot):
         print("[tail-validation] conditional artifact refused: stale payload or premise", file=sys.stderr)
         return 4
+    if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING") and result.debug_output:
+        # Stage timings of a conditionally accepted function are otherwise never shown.
+        print(result.debug_output, file=sys.stderr)
     if args.output_c_dir is not None:
         write_conditional_function_c_8616(
             args.output_c_dir, address=function_original_addr(result.function), name=result.function.name,

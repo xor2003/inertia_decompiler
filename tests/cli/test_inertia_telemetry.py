@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import time
 from types import SimpleNamespace
 
@@ -7,12 +9,14 @@ import pytest
 
 import inertia.cli.cli_core as cli_core
 import inertia.cli.telemetry as telemetry
+from inertia.cli.fork_timeout import run_with_timeout_in_fork
 from inertia.cli.telemetry import (
     build_agent_slow_trace_text,
     build_agent_trace_text,
     build_compact_summary,
     configure_telemetry_from_env,
     emit_compact_summary,
+    emit_forked_worker_summary,
     reset_telemetry_for_tests,
     span,
     span_here,
@@ -440,4 +444,64 @@ def test_otlp_endpoint_does_not_enable_export_implicitly(monkeypatch):
 
     assert build_compact_summary()["otel_export"] == "disabled"
 
+    reset_telemetry_for_tests()
+
+
+def test_forked_worker_summary_writes_its_own_span_file(tmp_path, monkeypatch):
+    """A forked worker's inner spans survive beside the owner's configured file."""
+    reset_telemetry_for_tests()
+    monkeypatch.setenv("INERTIA_OTEL_SPANS", "1")
+    monkeypatch.setenv("INERTIA_OTEL_MIN_MS", "0")
+    span_file = tmp_path / "spans.jsonl"
+    assert configure_telemetry_from_env(file_path=span_file, full_jsonl=True, stderr_summary=False)
+    with span("test.worker.inner", function="0x22aa"):
+        pass
+
+    emit_forked_worker_summary()
+
+    worker_file = tmp_path / f"spans.jsonl.{os.getpid()}"
+    assert worker_file.is_file()
+    # The configured file stays the owner's to write at its own exit.
+    assert span_file.is_file() is False
+    lines = worker_file.read_text().splitlines()
+    assert [json.loads(line)["name"] for line in lines[1:]] == ["test.worker.inner"]
+    # One export per process image.
+    emit_forked_worker_summary()
+    assert worker_file.read_text().splitlines() == lines
+    reset_telemetry_for_tests()
+
+
+def test_forked_worker_summary_needs_a_configured_file(tmp_path, monkeypatch):
+    """Tracing without a span file exports nothing and keeps the records readable."""
+    reset_telemetry_for_tests()
+    monkeypatch.setenv("INERTIA_OTEL_SPANS", "1")
+    assert configure_telemetry_from_env(stderr_summary=False)
+    with span("test.worker.unfiled"):
+        pass
+
+    emit_forked_worker_summary()
+
+    assert list(tmp_path.iterdir()) == []
+    assert build_compact_summary()["span_count"] == 1
+    reset_telemetry_for_tests()
+
+
+def test_forked_job_exports_its_spans_on_exit(tmp_path, monkeypatch):
+    """A bounded job run in a fork leaves its inner spans in a pid-suffixed file."""
+    reset_telemetry_for_tests()
+    monkeypatch.setenv("INERTIA_OTEL_SPANS", "1")
+    monkeypatch.setenv("INERTIA_OTEL_MIN_MS", "0")
+    span_file = tmp_path / "job.jsonl"
+    assert configure_telemetry_from_env(file_path=span_file, full_jsonl=True, stderr_summary=False)
+
+    def _job():
+        with span("test.forked_job.work"):
+            return 7
+
+    assert run_with_timeout_in_fork(_job, timeout=60) == 7
+
+    exported = sorted(path for path in tmp_path.iterdir() if path.name.startswith("job.jsonl."))
+    assert len(exported) == 1
+    names = [json.loads(line)["name"] for line in exported[0].read_text().splitlines()[1:]]
+    assert "test.forked_job.work" in names
     reset_telemetry_for_tests()
