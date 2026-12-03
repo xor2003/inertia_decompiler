@@ -9,11 +9,18 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, replace
+import builtins
+import dataclasses
+import logging
+import operator
+import os
+import time
+import typing
+from dataclasses import replace
 from typing import TYPE_CHECKING
+
+import cython
 
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRValue, MemSpace
 from inertia.ir.declared_entry_pipeline import (
@@ -32,9 +39,17 @@ from inertia.ir.scoped_function_ir_view import (
 from inertia.ir.source_graph_binding import source_graphs_equal_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.pipeline.errors import PipelineHardError
-import dataclasses
-import operator
-import builtins
+
+_LOG_8616 = logging.getLogger(__name__)
+#: ``INERTIA_DEBUG_SCOPED_PROJECTION=1`` times each scoped input authentication (one line each).
+_SCOPED_PROJECTION_DEBUG_8616: cython.bint = bool(os.environ.get("INERTIA_DEBUG_SCOPED_PROJECTION"))
+
+
+def _log_scoped_8616(message: str, *parts: object) -> None:
+    """Emit one scoped-authentication timing line when ``INERTIA_DEBUG_SCOPED_PROJECTION`` is set."""
+    if _SCOPED_PROJECTION_DEBUG_8616:
+        _LOG_8616.warning(message, *parts)
+
 CallOutputArtifact8616 = typing.TypeVar("CallOutputArtifact8616")
 CallStackEffectArtifact8616 = typing.TypeVar("CallStackEffectArtifact8616")
 
@@ -92,27 +107,38 @@ class ScopedCallSemanticInput8616:
     def authenticate(self) -> cython.bint:
         """Recheck the whole source/control census without universal publication."""
         projection: object
+        started = time.perf_counter()
         if self.scope.project is not self.project or self.view.source_artifact is not self.source_ir:
             return False
         consumption = consume_scoped_ir_boundary_projection_8616(
             self.project, self.view.boundary, self.source_ir, self.view, self.scope,
             projection_mode=self.projection_mode,
         )
+        consumed = time.perf_counter()
         if consumption.coverage.failure is not None:
+            _log_scoped_8616(
+                "[scoped-input] authenticate function=%#x consume=%.3fs refused=%s",
+                self.source_ir.function_addr, consumed - started, consumption.coverage.failure,
+            )
             return False
         projection = consumption.projection
         if projection is None or self.input_ir.refusals:
             return False
         if self.input_ir.logical_memory is not self.source_ir.logical_memory:
             return False
+        graphs_equal = source_graphs_equal_8616(
+            self.input_ir.function_addr, self.input_ir.blocks,
+            self.source_ir.function_addr, scoped_call_blocks_8616(projection),
+        )
+        _log_scoped_8616(
+            "[scoped-input] authenticate function=%#x consume=%.3fs graphs=%.3fs equal=%s",
+            self.source_ir.function_addr, consumed - started, time.perf_counter() - consumed, graphs_equal,
+        )
         return (
             self.input_ir.summary is self.source_ir.summary
             and self.input_ir.condition_evidence is self.source_ir.condition_evidence
             and operator.eq(self.input_ir.function_addr, self.source_ir.function_addr)
-            and source_graphs_equal_8616(
-                self.input_ir.function_addr, self.input_ir.blocks,
-                self.source_ir.function_addr, scoped_call_blocks_8616(projection),
-            )
+            and graphs_equal
         )
 
     def authenticates_outputs(
@@ -122,16 +148,26 @@ class ScopedCallSemanticInput8616:
         """Recompute owned transforms, rejecting forged or changed output artifacts."""
         from .call_stack_effect_pipeline import build_semantic_function_ssa_8616
 
+        started = time.perf_counter()
         with native_import_request_8616():
             if not self.authenticate():
+                _log_scoped_8616(
+                    "[scoped-input] outputs function=%#x refused after %.3fs",
+                    self.source_ir.function_addr, time.perf_counter() - started,
+                )
                 return False
+            authenticated = time.perf_counter()
             # The recomputation authenticates the attached outputs against
             # what the owned transforms produce for THIS exact input. An
             # identical input object reproduces identical artifacts in one
             # process, so the memo binds input identity only; forged or
             # changed outputs still fail every comparison below.
             memo = getattr(self, "_inertia_rebuild_memo_8616", None)
-            if memo is not None and memo[0] is self.input_ir and memo[1] is self.project and memo[2] is self.function:
+            memo_hit = (
+                memo is not None and memo[0] is self.input_ir
+                and memo[1] is self.project and memo[2] is self.function
+            )
+            if memo_hit:
                 current_effects, current_outputs, current_ssa = memo[3], memo[4], memo[5]
             else:
                 current_effects, current_outputs, current_ssa = build_semantic_function_ssa_8616(
@@ -145,9 +181,10 @@ class ScopedCallSemanticInput8616:
                     )
                 except (AttributeError, TypeError):
                     pass
+            rebuilt = time.perf_counter()
             if not self._proofs_bound(effects, current_effects):
                 return False
-            return bool(
+            same = bool(
                 effects == current_effects
                 and outputs == current_outputs
                 and function_ssa == current_ssa
@@ -160,6 +197,12 @@ class ScopedCallSemanticInput8616:
                 and operator.eq(effects.function.to_dict(), current_effects.function.to_dict())
                 and operator.eq(function_ssa.to_dict(), current_ssa.to_dict())
             )
+            _log_scoped_8616(
+                "[scoped-input] outputs function=%#x memo=%s rebuild=%.3fs compare=%.3fs same=%s",
+                self.source_ir.function_addr, memo_hit, rebuilt - authenticated,
+                time.perf_counter() - rebuilt, same,
+            )
+            return same
 
     def _proofs_bound(
         self, effects: CallStackEffectArtifact8616, current: CallStackEffectArtifact8616,

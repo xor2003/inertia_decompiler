@@ -8,13 +8,17 @@ Owns canonical equivalence checking and validation diagnostics
 Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-backed proof
 """
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import hashlib
 import json
-from dataclasses import dataclass
+import logging
+import operator
+import os
+import time
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.near_call_jump_scope import NearCallJumpScope8616
@@ -24,8 +28,15 @@ from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
 from inertia.ir.segment_state import SegmentStateArtifact
 from inertia.ir.source_graph_binding import canonical_source_graph_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
-import dataclasses
-import operator
+
+_LOG_8616 = logging.getLogger(__name__)
+#: ``INERTIA_DEBUG_SCOPED_PROJECTION=1`` times the two authentications of a premise (one line each).
+_SCOPED_PROJECTION_DEBUG_8616: cython.bint = bool(os.environ.get("INERTIA_DEBUG_SCOPED_PROJECTION"))
+
+def _log_scoped_8616(message: str, *parts: object) -> None:
+    """Emit one scoped-authentication timing line when ``INERTIA_DEBUG_SCOPED_PROJECTION`` is set."""
+    if _SCOPED_PROJECTION_DEBUG_8616:
+        _LOG_8616.warning(message, *parts)
 
 
 class EntryPremiseStatus8616(StrEnum):
@@ -121,9 +132,17 @@ def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremise
     if not isinstance(link, DeclaredFunctionEntryLink8616):
         return refused
     # Read the third-party codegen attachment at this dynamic boundary.
-    if (scope.project is not project or state.source_artifact is not link.artifact
-            or not _codegen_source_bound_8616(project, codegen, state)
-            or view.source_artifact is not link.artifact or not view.complete_for(scope)):
+    if scope.project is not project or state.source_artifact is not link.artifact:
+        return refused
+    started = time.perf_counter()
+    bound = _codegen_source_bound_8616(project, codegen, state)
+    bound_at = time.perf_counter()
+    closed = bound and view.source_artifact is link.artifact and view.complete_for(scope)
+    _log_scoped_8616(
+        "[entry-premise] declared function=%#x bound=%.3fs complete=%.3fs closed=%s",
+        link.artifact.function_addr, bound_at - started, time.perf_counter() - bound_at, closed,
+    )
+    if not closed:
         return refused
     payload: dict[str, object] = {
         'declaration': link.admission.to_dict(),
@@ -161,12 +180,17 @@ def _collect_near_call_premise_8616(
         or state.source_artifact is not scope.artifact
     ):
         return refused
-    if (
-        view.source_artifact is not scope.artifact
-        or view.near_call_scope is not scope
-        or not _codegen_source_bound_8616(project, codegen, state)
-        or not view.complete_for(scope)
-    ):
+    if view.source_artifact is not scope.artifact or view.near_call_scope is not scope:
+        return refused
+    started = time.perf_counter()
+    bound = _codegen_source_bound_8616(project, codegen, state)
+    bound_at = time.perf_counter()
+    closed = bound and view.complete_for(scope)
+    _log_scoped_8616(
+        "[entry-premise] near-call function=%#x bound=%.3fs complete=%.3fs closed=%s",
+        scope.artifact.function_addr, bound_at - started, time.perf_counter() - bound_at, closed,
+    )
+    if not closed:
         return refused
     artifact = scope.artifact
     if not isinstance(artifact, IRFunctionArtifact):

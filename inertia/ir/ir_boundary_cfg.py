@@ -25,7 +25,10 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import logging
 import operator
+import os
+import time
 import typing
 from collections import Counter
 from collections.abc import Callable
@@ -61,6 +64,11 @@ ScopedFunctionCFGProjection8616 = typing.TypeVar("ScopedFunctionCFGProjection861
 ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
 ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
 ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
+
+_LOG_8616 = logging.getLogger(__name__)
+#: ``INERTIA_DEBUG_SCOPED_PROJECTION=1`` times the capture, native rederivation
+#: and seal of every scoped native authentication (one line each).
+_SCOPED_PROJECTION_DEBUG_8616: cython.bint = bool(os.environ.get("INERTIA_DEBUG_SCOPED_PROJECTION"))
 
 if TYPE_CHECKING:
     from .near_return_continuation_view import (
@@ -690,11 +698,30 @@ def _scoped_native_failure_8616(
 ) -> IRBoundaryCoverageFailure8616 | None:
     """Re-derive native facts and seal every retained IR field and census freshly."""
     facts: object
+    started: object
+    captured: object
+    rebound: object
+    debug = _SCOPED_PROJECTION_DEBUG_8616
+    if debug:
+        started = time.perf_counter()
     before = _capture_scoped_native_surface_8616(boundary, artifact)
+    if debug:
+        captured = time.perf_counter()
     facts = _rebind_scoped_native_facts_8616(project, boundary, artifact, before.graph)
+    rebound = facts is not None
     if facts is None:
         facts = _prepare_scoped_native_rebind_8616(project, boundary)
-    return _scoped_native_rebind_failure_8616(boundary, artifact, facts, before)
+    if debug:
+        rebound_at = time.perf_counter()
+    failure = _scoped_native_rebind_failure_8616(boundary, artifact, facts, before)
+    if debug:
+        sealed = time.perf_counter()
+        _LOG_8616.warning(
+            "[scoped-projection] function=%#x boundary=%#x capture=%.3fs native=%.3fs(%s) seal=%.3fs failure=%s",
+            artifact.function_addr, boundary.addr, captured - started, rebound_at - captured,
+            "rebound" if rebound else "import", sealed - rebound_at, failure,
+        )
+    return failure
 
 
 @cython.ccall
