@@ -27,6 +27,7 @@ from inertia.lowering.call_addressed_frame_objects import (
     CallAddressedFrameObjectFailure8616,
     CalleeWrittenFrameRange8616,
     call_addressed_frame_objects_materialized_8616,
+    frame_object_address_operand_8616,
     lower_call_addressed_frame_objects_8616,
     stack_range_inside_frame_object_8616,
 )
@@ -533,6 +534,111 @@ def test_an_unproven_store_evidence_is_a_counted_failure_not_a_range() -> None:
     assert codegen._inertia_callee_written_frame_ranges_8616 == ()
     stats = codegen._inertia_callee_written_frame_range_stats_8616
     assert (stats.raw_fact_count, stats.normalized_fact_count, stats.materialized_count, stats.failure_count) == (1, 0, 0, 1)
+
+
+def test_an_unbounded_store_over_a_lower_address_owns_up_to_the_frame_pointer() -> None:
+    """Two addresses of one array reach a store the walk cannot bound: no boundary is proven between them.
+
+    A ``fill_bytes(p, n, v)`` callee writes ``n`` bytes from the addressed byte with ``n`` unknown
+    to the walk. The lower addressed byte owns every slot up to BP, the range the written-range
+    ledger already names, and the higher address is an interior address of that object. The
+    extent is unproven, so both arguments are member addresses: the base's is the first field.
+    """
+    codegen, base_variable, tag_variable = _fixture(
+        push_sources=(("bp_addr", _BASE_BP), ("bp_addr", _TAG_BP)), arg_count=2,
+    )
+    _install_store_evidence(
+        codegen, _store_evidence({4: 1, 6: 1}), _refused_span(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS),
+    )
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    assert sorted(node.field.offset for node in _fields(codegen, base_variable)) == [0, 0, 2, 2]
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+    assert stack_range_inside_frame_object_8616(codegen, _BASE_BP, -_BASE_BP) is True
+    assert base_variable.size == -_BASE_BP
+    assert base_variable in codegen.cfunc.variables_in_use
+    assert tag_variable not in codegen.cfunc.variables_in_use
+
+
+def test_an_interior_address_of_the_object_is_passed_as_its_field() -> None:
+    """Later calls that address the object's base and a member slot hand the callee fields inside it.
+
+    The extent is unproven: the object only runs up to the frame pointer, so its base is the first
+    member's address and no call keeps the object variable's own address.
+    """
+    codegen, base_variable, tag_variable = _fixture()
+    _install_store_evidence(codegen, _store_evidence({4: 1}), _refused_span(PointerParameterAccessSpanFailure8616.DERIVED_BASE))
+    tag_cvar = codegen.cfunc.variables_in_use[tag_variable]
+    interior_call = CFunctionCall("sub_3001", None, [CUnaryOp("Reference", tag_cvar, codegen=codegen)], codegen=codegen)
+    codegen.cfunc.statements.statements.append(interior_call)
+    summary = next(iter(codegen._inertia_callsite_summaries.values()))
+    codegen._inertia_callsite_summaries[id(interior_call)] = replace(
+        summary, callsite_addr=_CALLSITE + 5, target_addr=_CALLEE + 1, push_arg_sources=(("bp_addr", _TAG_BP),),
+    )
+    codegen.project._inertia_pointer_parameter_access_spans_8616[_CALLEE + 1] = _refused_span(
+        PointerParameterAccessSpanFailure8616.DERIVED_BASE,
+    )
+    codegen.project._inertia_pointer_parameter_stores_8616[_CALLEE + 1] = _store_evidence({4: 1})
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    base_call = next(
+        node for node in _walk(codegen.cfunc.statements)
+        if isinstance(node, CFunctionCall) and node is not interior_call
+    )
+    assert isinstance(base_call.args[0].operand, CVariableField)
+    assert base_call.args[0].operand.variable.variable is base_variable
+    assert base_call.args[0].operand.field.offset == 0
+    address = interior_call.args[0]
+    assert isinstance(address.operand, CVariableField)
+    assert address.operand.variable.variable is base_variable
+    assert address.operand.field.offset == _TAG_BP - _BASE_BP
+    assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
+
+
+def _field_operand(codegen, machine_bp_offset):
+    operand = frame_object_address_operand_8616(codegen, machine_bp_offset)
+    assert isinstance(operand, CVariableField)
+    assert operand.var_is_ptr is False
+    return operand
+
+
+def test_an_address_inside_an_object_of_unproven_extent_is_its_members_address() -> None:
+    """The object only runs up to the frame pointer: every address in it, the base included, is a member's.
+
+    An offset inside a field starts no member: nothing is named for it, and the consumer's own
+    resolution stands instead of a guessed address.
+    """
+    codegen, base_variable, _tag_variable = _fixture()
+    _install_store_evidence(
+        codegen, _store_evidence({4: 1}), _refused_span(PointerParameterAccessSpanFailure8616.DERIVED_BASE),
+    )
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    base = _field_operand(codegen, _BASE_BP)
+    assert base.variable.variable is base_variable
+    assert base.field.offset == 0
+    tag = _field_operand(codegen, _TAG_BP)
+    assert tag.variable.variable is base_variable
+    assert tag.field.offset == _TAG_BP - _BASE_BP
+    assert frame_object_address_operand_8616(codegen, _BASE_BP + 1) is None
+    assert frame_object_address_operand_8616(codegen, _BASE_BP - 1) is None
+
+
+def test_the_base_of_an_object_of_proven_extent_is_the_object_itself() -> None:
+    """The callee's access walk closed the extent: the callee receives the object's own address."""
+    codegen, base_variable, _tag_variable = _fixture(span_end=4)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    assert frame_object_address_operand_8616(codegen, _BASE_BP) is None
+    tag = _field_operand(codegen, _TAG_BP)
+    assert tag.variable.variable is base_variable
+    assert tag.field.offset == _TAG_BP - _BASE_BP
+    assert frame_object_address_operand_8616(codegen, _BASE_BP - 1) is None
+    assert frame_object_address_operand_8616(codegen, _TAG_BP + 1) is None
 
 
 def test_a_store_through_another_argument_word_names_no_range() -> None:

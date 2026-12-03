@@ -9,11 +9,11 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CVariable, CVariableField
 from angr.sim_type import SimStruct
 from angr.sim_variable import SimStackVariable
@@ -30,7 +30,6 @@ from .call_output_stack_objects import (
     _prepare_object_type_8616,
     _struct_type_for_fact_8616,
 )
-import operator
 
 __all__ = ["reapply_call_output_stack_object_types_8616"]
 
@@ -109,6 +108,7 @@ def reapply_call_output_stack_object_types_8616(codegen: object) -> cython.bint:
             base_variable=current_variable,
             base_cvar=current_base,
             fields=fact.fields,
+            extent_proven=bool(fact.extent_proven),
         )
         has_inner_boundary = any(
             fact.base_offset < boundary_offset < fact.boundary_offset

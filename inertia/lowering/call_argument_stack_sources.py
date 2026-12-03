@@ -13,17 +13,17 @@ from rendered C, assembly text, symbol names, or compiler-specific shapes.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 from collections.abc import Iterator, Mapping, MutableMapping
 from enum import Enum
 from typing import Final, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CExpression, CVariable
 from angr.sim_variable import SimStackVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.call_addressed_frame_objects import frame_object_address_operand_8616
 from inertia.semantics.callsite_summary import CallsitePushSourceKind8616
 
 from .stack_frame_projection import entry_sp_offset_for_machine_bp_range_8616
@@ -270,6 +270,20 @@ def materialize_call_argument_stack_cvariable_8616(
         return None
     synthetic_stack_cvars[machine_bp_offset] = materialized
     return materialized
+
+
+@cython.ccall
+def call_argument_address_operand_8616(
+    codegen: object,
+    machine_bp_offset: cython.longlong,
+) -> CExpression | None:
+    """Return the lvalue one call argument's BP address is the address of, when a frame object names it.
+
+    A call-addressed frame object that holds the byte addresses its field
+    there, never the whole object. Any other offset is ``None``: the caller
+    resolves the stack variable of that slot itself.
+    """
+    return frame_object_address_operand_8616(codegen, machine_bp_offset)
 
 
 @cython.ccall

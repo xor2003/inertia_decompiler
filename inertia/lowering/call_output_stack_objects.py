@@ -15,15 +15,16 @@ protocols; owned evidence contracts use direct fields.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections import OrderedDict
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -79,9 +80,6 @@ from .stack_variable_coordinates import (
     stack_variable_coordinate_registry_8616,
 )
 from .wide_call_condition_source import proven_wide_condition_callsite_8616
-import dataclasses
-import operator
-import builtins
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -159,7 +157,13 @@ class CallOutputStackField8616:
 
 @dataclasses.dataclass(frozen=True, )
 class CallOutputStackObjectFact8616:
-    """One call-addressed stack object with a closed upper boundary."""
+    """One call-addressed stack object with a closed upper boundary.
+
+    ``extent_proven`` is False when no evidence closed the callee's reach and
+    the object only runs up to the frame boundary: the object is then the
+    container of separately typed slots, and its base address stays the first
+    member's address.
+    """
 
     callsite_addr: cython.longlong
     base_offset: cython.longlong
@@ -167,6 +171,7 @@ class CallOutputStackObjectFact8616:
     base_variable: SimStackVariable
     base_cvar: CVariable
     fields: object
+    extent_proven: cython.bint = True
 
 
 @dataclasses.dataclass(frozen=True, )
