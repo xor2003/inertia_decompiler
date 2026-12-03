@@ -2193,7 +2193,7 @@ segfaults on the compiled `cli_core` (binds a `cython.cclass` method onto a `Sim
 `tests/pipeline/test_native_call_readiness.py` two tests fail before and after. `test_admission_nested_readiness_fingerprints_each_output_once`
 failed before (6 != 1) and passes after `a776f4e2c`.
 
-### `array_pointer_writes@bc31-small`: two interface owners and the byte-frame CMP lifter fixed; next gate is a rewrite pass that redirects a byte condition (2026-12-03, continued)
+### `array_pointer_writes@bc31-small`: two interface owners, the byte-frame CMP lifter and the condition-storage validator fixed; main is conditional again with its frame objects (2026-12-03, continued)
 
 **Cross-head interface, both sides fixed at the owning layer.**
 - `e132507d3` (types/lowering, `callsite_prototype_declarations.py`). The caller's declaration of a callee was built per call site and then compared as
@@ -2253,7 +2253,29 @@ fourteen keyed conditions are unchanged. The integrity owner is `inertia/validat
 inside `_postprocess_codegen_8616` is not identified yet. Per-pass evidence does not reach it: with `INERTIA_DEBUG_POSTPROCESS_DELTA=1` (and with
 `INERTIA_DEBUG_POSTPROCESS_VALIDATION=1`, r53) only `optimization:dce` logs a step change and its summary still carries
 `CmpEQ(stack_slot:SS:BP-0x2:size1,const:7)`; `INERTIA_DEBUG_POSTPROCESS_TEXT_TRACE_DIR` dumps accepted deltas only (`22aa.final.c` alone).
-Bisecting with `INERTIA_SKIP_POSTPROCESS_PASSES`.
+
+**The drift is a validator defect, not a rewrite defect (r54-r64).** `INERTIA_SKIP_POSTPROCESS_PASSES` bisection: skipping the second half of the
+passes removes it (r54), skipping 76-99 removes it (r56), skipping only the last pass removes it (r57), while skipping the SS lowering (r58), 76-87
+(r59) or 88-98 (r60) keeps it. The last pass is `_replay_lowering_projections_after_cleanup_8616` = `replay_final_codegen_projections_8616`, whose
+frame-object step (`lower_call_addressed_frame_objects_8616`) first runs effectively here: it needs `_inertia_callsite_summaries`, which the rewrite
+attaches. `INERTIA_DEBUG_FRAME_OBJECTS=1` (r61): seven extents, two objects (`inertia_stack_object_6_0w1_4w1_5w1` on `bytes[2]`, `inertia_stack_
+object_6_0w2_2w2_4w2` on `words[1]`), the three `swap_ptrs` extents refused (`derived_base`, single slots). The new `INERTIA_DEBUG_CONDITION_STORAGE=1`
+lines of the validator (r63, both captures) give the coordinates: before the rewrite the `bytes[6]` condition reads `local_2 raw=-2 machine=-2`,
+the other five byte conditions read `raw = machine - 2` (`local_6 raw=-8 machine=-6`, `local_1 raw=-3 machine=-1`, ...), and every word condition
+the same; after it `bytes[6]` is `local_6.field_4` (`raw=-8 machine=-6`, field offset 4), i.e. machine BP-2 again. So the rewrite preserved the
+storage. Two coordinate systems meet: alias-proven storage is created with angr's entry-SP offset and a projection in
+`stack_variable_coordinates.py` (machine = raw + 2), while `materialize_typed_condition_stack_operand_8616` creates a declaration for a range no
+projection owns with the machine-BP offset as `SimStackVariable.offset` (no byte of `bytes[6]` is alias-proven: only a callee writes it). The
+validator compared raw `variable.offset`, i.e. one axis against the other, and rolled a correct rewrite back. Fix
+(`validation_materialized_condition_storage.py`): every view is placed through the coordinate owner
+(`machine_bp_offset_for_stack_variable_8616`, raw only for non-BP variables), a field view is the base's machine offset plus the field offset.
+Red/green: `test_storage_identity_is_the_machine_bp_range_not_the_raw_coordinate` (scalar at its machine offset against field 4 of an object
+whose base is projected from entry-SP -8 to machine -6; red on the previous build with `offset=-4` against `offset=-2`). Result r64: exit 5,
+`inertia_flags` absent, `if (local_6.field_4 == 7)` for `bytes[6]`, `local_e.field_0 = 20` with `&local_e.field_0` passed as `words + 1`.
+
+Remaining in the same output (not blocking the verdict): fifty-nine unread `unsigned short vN` register/flag temporaries; the `fill_bytes` and
+`offset_copy` callees (0x2212, 0x2271) leave their span evidence open (`derived_base`), so their frame extents fall back to the next addressed base
+or the frame pointer.
 
 Two further findings in the same probes, not yet fixed: (a) `call_has_no_implicit_status_inputs_8616` requires `call.callee_func`, which an isolated
 worker leaves `None` (the CFG never resolved the callees), so the cycle proof would refuse even with a complete closure; (b) with the CLI logger at
