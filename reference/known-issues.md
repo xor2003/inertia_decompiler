@@ -2125,7 +2125,11 @@ mock drift (`SimpleNamespace` without `kb`, `_summary()` without `boundary_finge
 in 8–11 s each; main is `timeout` — "Timed out after 126s" in the serial lane (direct lane 110–155 s
 depending on host load) — so the case ends `decompile_failed`. The 2026-11-29 receipt already had main at
 118 s. The 120 s cap is the harness rule (`stage_timeout <= 120` in `build_msc6_examples.py`). The gate for
-this file is now main's cost, not a semantic refusal.
+this file is now main's cost, not a semantic refusal. A second run (`.cache/sweep-1203b/apw-bc31/case-000`,
+03:26, host load ≈4 from other sessions) reproduced it exactly: main 127.7 s, killed ≈5 s after
+`Skipping legacy CLI rewrite loop`, i.e. inside the CLI regeneration phase. In that worker the path to the
+postprocess acceptance alone takes ≈125 s (8 s startup, ≈116 s to the first postprocess verdict); passing
+needs roughly 40 s removed from the pipeline, not a CLI-only trim.
 
 **Cost map of main** (OTEL spans of the forked worker, `.cache/agent-tool-output/r18-spans.jsonl.3555464`,
 152 s under a loaded host; `function.decompile` = 150.9 s):
