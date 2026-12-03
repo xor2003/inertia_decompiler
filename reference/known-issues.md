@@ -2153,3 +2153,42 @@ so the module ran interpreted — restored with `tools/dev/build_cython_source_g
 `validation/tail_validation_generation_atoms.py` (never compiled; now builds, `edb8d7abf`); compiling both
 gained only ≈5 s. WARNING-line timestamps mislead as phase markers: the first `callsite_maker` warnings
 appear before the structuring stage, not at the start of postprocess.
+
+### `array_pointer_writes@bc31-small`: main's cost cut at three owners; the suite now stops at the cross-head interface gate (2026-12-03, continued)
+
+**Cost cuts (direct probe of main 0x22aa: 145 s -> 115.6 s total, `function.decompile` 134 s -> 108 s; suite lane: timeout at 126 s -> 110.9 s conditional).**
+- `caae45ad9` — cyclic GC. The forked worker spent 17.4 s of a 142 s run in collections (38 full collections at 0.3–0.5 s, growing with the
+  retained evidence heap; the run allocates ≈21 M tracked objects and frees ≈0.35 M cycles). `function_worker_gc_policy_8616` applies
+  `(200000, 50, 50)` for the one request in `_decompile_function`; the collector stays enabled. Measured 3.2 s of GC, peak RSS unchanged.
+  `gc.freeze()` at fork saves only ≈1 s. Exact accounting recipe: `gc.callbacks` hook via a `sitecustomize.py` on `PYTHONPATH`; the forked
+  worker's stderr reaches the log only with `INERTIA_DEBUG_TIMING=1`. `py-spy --native` on the worker stalls it (unusable).
+- `edf330363` — every recall of an enrolled domain verdict re-ran `boot_recompute` (`program_from_mz_bytes`, ≈5 ms) as its currency check:
+  37 of the 0.30 s admission check in each of the 24 scoped-view replay rounds (886 recomputes, 4.3 s). A traversal now settles one
+  successful recomputation per `(boot, authority)` pair (`SegmentCallDependencyTraversal8616.boot_recomputations`); nothing survives the traversal.
+- `a776f4e2c` — readiness re-serialized the whole `IRFunctionArtifact`/`SSAFunctionArtifact` through the diagnostic `to_dict` projection on
+  every evaluation (≈50 per function: 6.4 s + 12.9 s) because `_encode_evidence_fingerprint_8616` met the dynamic `to_dict` boundary before the
+  owned encoding. The one encoder now gives an owned artifact its identity-bound canonical body digest on both the recording and the live side
+  (single scheme, as `9a93b49ab` requires); content completeness against `to_dict` is pinned by a test. Readiness fingerprint time 27.2 s -> 7.7 s.
+
+**Remaining cost map of main (direct lane, 108 s, spans of r42):** validation_prime 25.9 s (22 scoped-view replay rounds ≈5.5 s: two domain
+derivations + `source_graphs_equal` per round), angr clinic 12.1 s, structuring codegen 11.0 s (`_structuring_codegen_8616` 6.1 s, its
+per-pass validation 2.8 s), postprocess 13.0 s (`dce` 4.4 s incl. its validation summary), CLI regen 13.3 s (the callsite-argument replay lane
+is refused and the baseline restored: `decision=restore_stack_write_effects`), tail-validation summaries ≈13 s over five builds, pipeline
+contract gate ≈5.4 s, readiness leftovers 7.7 s (`StackMemorySSAAliasArtifact8616` 3.7 s, `StructuredASTPublication8616` 2.1 s).
+
+**Suite result** (`.cache/sweep-1203d/apw-bc31/case-000`): the five callees are conditional, main 0x22aa is conditional in 110.9 s (cap 120 s — a
+9 s margin, too thin under host load). The case ends `harness_failed`:
+`build_msc6_examples._rebuild_conditional_case -> _cross_head_deferred_names_8616: ValueError: cross-head signature conflict for sub_2212:
+parameter count 0 != 3`. Main's head declares four callees without parameters (`int sub_2212(); int sub_224f(); int sub_2271();
+unsigned short sub_222b();`) while their own heads define 2–3 (`void sub_2212(unsigned char *arg_4, unsigned short arg_6, short arg_8)`); only
+`sub_2297` is declared with arguments in main's head. In main's worker the KB holds the target function alone (`cfg_functions=1`; every call
+site warns `callee None has an unknown calling convention`) and the calls to those four callees are rendered inside comma expressions with
+explicit `inertia_esp` bookkeeping instead of materialized arguments. This is a call-interface recovery gate for the caller's head, not a
+harness problem: a declaration with unspecified parameters is not evidence of the callee's interface.
+
+**Pre-existing failures seen while regressing (not from these changes):** `tests/cli/test_pipeline_hard_failure.py::test_terminal_failure_skips_direct_sidecar_retry`
+segfaults on the compiled `cli_core` (binds a `cython.cclass` method onto a `SimpleNamespace`); `tests/cli/test_cli_decompilation_render_refresh.py`
+11 failed / 25 passed on the same mock class; `tests/pipeline/test_function_readiness.py` four rewrite-production tests, and
+`tests/pipeline/test_readiness_observation_scope.py` two `sys.monitoring` tests (need the interpreted tree) and
+`tests/pipeline/test_native_call_readiness.py` two tests fail before and after. `test_admission_nested_readiness_fingerprints_each_output_once`
+failed before (6 != 1) and passes after `a776f4e2c`.
