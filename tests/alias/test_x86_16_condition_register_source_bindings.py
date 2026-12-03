@@ -7,6 +7,7 @@ import pytest
 from inertia.alias.condition_register_bindings import (
     ConditionRegisterSourceBindingVerdict8616,
     bind_condition_register_sources_8616,
+    condition_semantic_register_operands_8616,
 )
 from inertia.alias.condition_register_carriers import (
     normalize_condition_register_carriers_8616,
@@ -329,3 +330,30 @@ def test_high_byte_condition_binds_same_block_word_update() -> None:
     assert projection.value.lhs.lhs.op == "add"
     assert result.stats.classified_fact_count == result.stats.materialized_count == 1
     assert result.stats.failure_count == 0
+
+
+@pytest.mark.parametrize(
+    ("semantics", "expected_operand"),
+    [
+        (("cmp_mem_reg8", ("bp", 0xFFFA, -6), "bl"), "rhs"),
+        (("cmp_reg_mem8", "bl", ("bp", 0xFFFA, -6)), "lhs"),
+        (("cmp_mem_imm8", ("bp", 0xFFFA, -6), 3), None),
+    ],
+    ids=["frame_then_register", "register_then_frame", "frame_then_immediate"],
+)
+def test_byte_frame_cmp_exposes_only_its_register_operand(semantics, expected_operand) -> None:
+    """Liveness sees the byte register of a frame-byte comparison at its operand slot."""
+    register = IRValue(MemSpace.REG, name="bl", size=1)
+    condition = ConditionIR(
+        op="ne",
+        lhs=IRValue(MemSpace.SS, name="bp", offset=-6, size=1),
+        rhs=register if expected_operand == "rhs" else IRValue(MemSpace.CONST, const=3, size=1),
+        width_bits=8,
+        producer_semantics=semantics,
+    )
+    if expected_operand == "lhs":
+        condition = replace(condition, lhs=register)
+
+    expected = () if expected_operand is None else (("bl", register),)
+
+    assert condition_semantic_register_operands_8616(condition) == expected

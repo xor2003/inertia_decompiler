@@ -8,14 +8,15 @@ emulator telemetry boundary; owned Inertia facts must be explicit typed IR.
 """
 
 from __future__ import annotations
-import typing
 
+import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 from abc import update_abstractmethods
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from typing import Any, ClassVar, cast
 
 import bitstring
@@ -54,8 +55,8 @@ from inertia.ir.condition_ir import (
     ConditionSource,
     build_condition_from_cmp_8616,
     build_condition_from_test_8616,
-    flags_equal_compare_with_zero_8616,
     condition_sort_key_8616,
+    flags_equal_compare_with_zero_8616,
 )
 from inertia.ir.condition_register_bindings import snapshot_condition_register_bindings_8616
 from inertia.ir.condition_relative_edge import attach_relative_condition_edge
@@ -88,9 +89,6 @@ from .control_coordinates import (
     linear_continuation,
     relative_continuation,
 )
-import dataclasses
-import operator
-import builtins
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -1129,6 +1127,9 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             "cmp_mem_imm16": _cond_cmp_mem_imm16_8616,
             "cmp_abs_reg16": _cond_cmp_abs_reg16_8616,
             "cmp_abs_imm16": _cond_cmp_abs_imm16_8616,
+            "cmp_mem_reg8": _cond_cmp_mem_reg8_8616,
+            "cmp_mem_imm8": _cond_cmp_mem_imm8_8616,
+            "cmp_reg_mem8": _cond_cmp_reg_mem8_8616,
             "cmp_reg_abs8": _cond_cmp_reg_abs8_8616,
             "cmp_reg_imm8": _cond_cmp_reg_imm8_8616,
             "cmp_abs_reg8": _cond_cmp_abs_reg8_8616,
@@ -2325,6 +2326,8 @@ def _cmp_lift_operand_value_8616(self: Instruction_ANY, role: object, operand: A
         return self._load_mem16(operand)
     if role == "abs16":
         return self._load_abs16(operand)
+    if role == "mem8":
+        return self._load_mem8(operand)
     if role == "abs8":
         return self._load_abs8(operand)
     if role == "idx8":
@@ -2556,6 +2559,33 @@ def _cond_cmp_mem_imm16_8616(self: Instruction_ANY, semantics: object) -> object
         lhs = _cond_mem_imm_indexed_lhs_8616(self, mem_spec)
     rhs = self._condition_const_value_8616(imm, width_bits=16)
     return (lhs, rhs) if lhs is not None else None
+
+@cython.ccall
+def _cond_cmp_mem_reg8_8616(self: Instruction_ANY, semantics: object) -> object:
+    lhs: object
+    rhs: object
+    _, mem_spec, rhs_reg = semantics
+    lhs = self._condition_stack_value_8616(mem_spec, width_bits=8, memory_access_insn=self.addr)
+    rhs = _cond_reg_chain_8616(self, rhs_reg, width_bits=8, unshifted=True)
+    return (lhs, rhs) if lhs is not None and rhs is not None else None
+
+@cython.ccall
+def _cond_cmp_mem_imm8_8616(self: Instruction_ANY, semantics: object) -> object:
+    """Compare one 8-bit frame slot with a byte immediate."""
+    _, mem_spec, imm = semantics
+    return (
+        self._condition_stack_value_8616(mem_spec, width_bits=8, memory_access_insn=self.addr),
+        self._condition_const_value_8616(imm, width_bits=8),
+    )
+
+@cython.ccall
+def _cond_cmp_reg_mem8_8616(self: Instruction_ANY, semantics: object) -> object:
+    lhs: object
+    rhs: object
+    _, lhs_reg, mem_spec = semantics
+    lhs = _cond_reg_chain_8616(self, lhs_reg, width_bits=8, proven=True)
+    rhs = self._condition_stack_value_8616(mem_spec, width_bits=8, memory_access_insn=self.addr)
+    return (lhs, rhs) if lhs is not None and rhs is not None else None
 
 @cython.ccall
 def _cond_cmp_abs_reg16_8616(self: Instruction_ANY, semantics: object) -> object:
@@ -3240,6 +3270,9 @@ def _compute_result_8616(self: Instruction_ANY) -> None:
 _CMP_LIFT_SHAPES_8616: Mapping[str, tuple[str, str, cython.longlong]] = {
     "cmp_mem_reg16": ("mem16", "reg16", 16),
     "cmp_mem_imm16": ("mem16", "imm16", 16),
+    "cmp_mem_reg8": ("mem8", "reg8", 8),
+    "cmp_mem_imm8": ("mem8", "imm8", 8),
+    "cmp_reg_mem8": ("reg8", "mem8", 8),
     "cmp_abs_reg16": ("abs16", "reg16", 16),
     "cmp_abs_imm16": ("abs16", "imm16", 16),
     "cmp_reg_abs16": ("reg16", "abs16", 16),
@@ -3483,6 +3516,25 @@ def _match_cmp_mem_semantics_8616(
     return None
 
 @cython.ccall
+def _match_cmp_frame_byte_semantics_8616(
+    self: Instruction_ANY,
+    dst_mem8: Any,
+    src_mem8: Any,
+    src_reg8: Any,
+    dst_reg8: Any,
+    src_imm8: object,
+) -> object:
+    """Classify the CMP shapes that read one direct BP/SP-relative frame byte."""
+    if dst_mem8 is not None:
+        if src_reg8:
+            return ("cmp_mem_reg8", dst_mem8, src_reg8)
+        if src_imm8 is not None:
+            return ("cmp_mem_imm8", dst_mem8, src_imm8)
+    if dst_reg8 and src_mem8 is not None:
+        return ("cmp_reg_mem8", dst_reg8, src_mem8)
+    return None
+
+@cython.ccall
 def _match_cmp_byte_indexed_semantics_8616(
     self: Instruction_ANY,
     dst_reg8: Any,
@@ -3719,6 +3771,8 @@ def _match_simple_binary_semantics_8616(self: Instruction_ANY, ops: Any) -> obje
         dst_indexed_mem16,
         src_indexed_mem16,
         src,
+        dst_mem8,
+        src_mem8,
     )
     if cmp_sem is not None:
         return cmp_sem
@@ -3779,10 +3833,13 @@ def _match_cmp_binary_semantics_8616(
     dst_indexed_mem16: Any,
     src_indexed_mem16: Any,
     src: Any,
+    dst_mem8: Any,
+    src_mem8: Any,
 ) -> object:
     """Classify CMP operands while preserving exact memory-address shape."""
     mem_sem: object
     reg_sem: object
+    frame_byte_sem: object
     if self.cs.mnemonic != "cmp":
         return None
     reg_sem = _match_cmp_dst_reg_semantics_8616(self, 
@@ -3795,6 +3852,11 @@ def _match_cmp_binary_semantics_8616(
     )
     if mem_sem is not None:
         return mem_sem
+    frame_byte_sem = _match_cmp_frame_byte_semantics_8616(
+        self, dst_mem8, src_mem8, src_reg8, dst_reg8, src_imm8
+    )
+    if frame_byte_sem is not None:
+        return frame_byte_sem
     return _match_cmp_byte_indexed_semantics_8616(self, 
         dst_reg8,
         src_imm8,

@@ -1480,3 +1480,74 @@ def test_transfer_preserves_existing_edge_evidence_when_later_collection_is_empt
         Instruction_ANY._inertia_pending_condition_sources_by_addr = original_pending
 
     assert codegen._inertia_condition_edge_evidence == [edge]
+
+
+def _lift_cmp_jcc_conditions_8616(instruction_addr: int, data: bytes) -> list:
+    """Lift one CMP/JCC pair in an isolated session and return its CMP conditions."""
+    import pyvex
+
+    from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+    from inertia.ir.condition_lift_capture import isolated_condition_lift_session_8616
+
+    with isolated_condition_lift_session_8616() as capture:
+        pyvex.lift(data, instruction_addr, Arch86_16(), max_bytes=len(data), opt_level=0)
+    return capture.condition_cache[instruction_addr]
+
+
+def _frame_byte_8616(instruction_addr: int, offset: int) -> IRValue:
+    """Build the typed 8-bit frame slot a ``cmp byte ptr [bp+off], ...`` reads."""
+    return IRValue(
+        MemSpace.SS,
+        name="bp",
+        offset=offset,
+        size=1,
+        expr=("cmp-stack", "bp"),
+        memory_access_size=1,
+        memory_access_insn=instruction_addr,
+    )
+
+
+def _byte_register_8616(name: str) -> IRValue:
+    """Build the typed byte register at the architecture's own register offset."""
+    from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+
+    return IRValue(MemSpace.REG, name=name, offset=Arch86_16().registers[name][0], size=1, expr=("cmp-reg",))
+
+
+def test_lifted_byte_frame_cmp_immediate_materializes_jcc_condition() -> None:
+    """``cmp byte ptr [bp-N], imm8`` is one typed 8-bit stack comparison."""
+    instruction_addr = 0x22EC
+    data = bytes.fromhex("80 7e fa 03 74 06")  # cmp byte ptr [bp-6], 3 ; je +6
+    conditions = _lift_cmp_jcc_conditions_8616(instruction_addr, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].op == "eq"
+    assert conditions[0].lhs == _frame_byte_8616(instruction_addr, -6)
+    assert conditions[0].rhs == IRValue(MemSpace.CONST, const=3, size=1, expr=("cmp-imm",))
+    assert conditions[0].width_bits == 8
+
+
+def test_lifted_byte_frame_cmp_register_materializes_jcc_condition() -> None:
+    """``cmp byte ptr [bp-N], r8`` compares the frame byte with the live byte register."""
+    instruction_addr = 0x22EC
+    data = bytes.fromhex("38 5e fa 75 06")  # cmp byte ptr [bp-6], bl ; jne +6
+    conditions = _lift_cmp_jcc_conditions_8616(instruction_addr, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].op == "ne"
+    assert conditions[0].lhs == _frame_byte_8616(instruction_addr, -6)
+    assert conditions[0].rhs == _byte_register_8616("bl")
+    assert conditions[0].width_bits == 8
+
+
+def test_lifted_byte_register_cmp_frame_materializes_jcc_condition() -> None:
+    """``cmp r8, byte ptr [bp-N]`` keeps the frame byte as the right operand."""
+    instruction_addr = 0x22EC
+    data = bytes.fromhex("3a 5e fa 75 06")  # cmp bl, byte ptr [bp-6] ; jne +6
+    conditions = _lift_cmp_jcc_conditions_8616(instruction_addr, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].op == "ne"
+    assert conditions[0].lhs == _byte_register_8616("bl")
+    assert conditions[0].rhs == _frame_byte_8616(instruction_addr, -6)
+    assert conditions[0].width_bits == 8

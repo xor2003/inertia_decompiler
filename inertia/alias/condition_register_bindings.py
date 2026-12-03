@@ -12,11 +12,16 @@ source, COD, or sidecars.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, replace
+import builtins
+import dataclasses
+import operator
+import os as _crb_os
+import time as _crb_time
+from dataclasses import replace
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.condition_ir import (
     ConditionIR,
@@ -35,11 +40,6 @@ from .condition_register_storage import (
     zero_extended_register_storage_8616,
 )
 from .register_reaching_source import RegisterReachingSourceVerdict8616
-import dataclasses
-import operator
-import builtins
-import os as _crb_os
-import time as _crb_time
 
 #: Env-gated file-append probe for binding internals (diagnostics only).
 _crb_probe: object = _crb_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
@@ -146,12 +146,13 @@ def condition_semantic_register_operands_8616(
         return ((semantics[1].lower(), condition.lhs),)
     if kind in {
         "cmp_reg_mem16",
+        "cmp_reg_mem8",
         "cmp_reg_abs16",
         "cmp_reg_imm16",
         "cmp_reg_imm8",
     }:
         return ((str(semantics[1]).lower(), condition.lhs),)
-    if kind in {"cmp_mem_reg16", "cmp_abs_reg16"}:
+    if kind in {"cmp_mem_reg16", "cmp_mem_reg8", "cmp_abs_reg16"}:
         return ((str(semantics[2]).lower(), condition.rhs),)
     if kind == "cmp_reg_reg16":
         return (
