@@ -45,6 +45,7 @@ from .authoritative_function_prototypes import (
     authoritative_function_prototype_8616,
     publish_authoritative_function_prototype_8616,
 )
+from .callee_argument_class_evidence import collect_callee_argument_class_evidence_8616
 from .callee_argument_interface import (
     CalleeArgumentInterfaceDecision8616,
     reconcile_callee_argument_interface_8616,
@@ -52,6 +53,7 @@ from .callee_argument_interface import (
 from .callee_argument_width_evidence import collect_callee_argument_width_evidence_8616
 from .function_pointer_parameters import materialized_function_pointer_slots_8616
 from .live_stack_word_inputs import collect_live_stack_word_inputs_8616
+from .near_pointer_type import near_pointer_type_8616
 from .near_return_address_arguments import prune_near_return_address_argument_8616
 from .positive_bp_argument_plan import (
     PositiveBpArgumentPlan8616,
@@ -286,6 +288,44 @@ def _merge_existing_and_body_argument_type_8616(
     return existing_type
 
 
+@cython.ccall
+def _with_caller_proven_pointer_classes_8616(
+    project: object,
+    function_addr: cython.longlong,
+    entries: object,
+    argument_types: object,
+    authoritative_prototype: object,
+) -> list[SimType]:
+    """Give word slots that every caller fills with a frame address the pointer class.
+
+    A callee may pass a pointer argument through untouched (``&words[index]``),
+    which proves no class from its body. When every direct caller pushes the
+    address of one of its own frame slots into a word slot, that slot is a
+    near pointer. A class the body already proved keeps its own pointee, and
+    a body-owned narrower value view inside the slot is left alone. An
+    authoritative prototype's types are final.
+    """
+    if authoritative_prototype is not None:
+        return argument_types
+    evidence = collect_callee_argument_class_evidence_8616(project, function_addr)
+    if not evidence.closes_census or not evidence.pointer_stack_offsets:
+        return argument_types
+    proven = frozenset(evidence.pointer_stack_offsets)
+    pointer_type = near_pointer_type_8616(SimTypeShort(False), cast(Any, project).arch)
+    typed_types = list(argument_types)
+    for index, entry in enumerate(entries):
+        if (
+            index >= len(typed_types)
+            or entry.bp_offset not in proven
+            or operator.ne(entry.width, 2)
+            or entry.value_width is not None
+            or isinstance(typed_types[index], SimTypePointer)
+        ):
+            continue
+        typed_types[index] = pointer_type
+    return typed_types
+
+
 def materialize_positive_bp_arguments_8616(project: object, codegen: object) -> cython.bint:
     """Build one contiguous argument interface from proven BP stack storage.
 
@@ -446,6 +486,13 @@ def materialize_positive_bp_arguments_8616(project: object, codegen: object) -> 
                 strict=True,
             ))
         ]
+    )
+    argument_types = _with_caller_proven_pointer_classes_8616(
+        run.project,
+        run.cfunc.addr,
+        argument_plan.entries,
+        argument_types,
+        authoritative_prototype,
     )
     _publish_selected_projections_8616(
         run,

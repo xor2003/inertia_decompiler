@@ -315,6 +315,7 @@
     "tests/semantics/test_x86_16_call_target_evidence_retention.py",
     "tests/lowering/test_x86_16_call_target_ssa_binding.py",
     "tests/lowering/test_x86_16_callee_argument_count_evidence.py",
+    "tests/lowering/test_x86_16_callee_argument_class_evidence.py",
     "tests/lowering/test_x86_16_callee_argument_interface.py",
     "tests/lowering/test_x86_16_callee_argument_width_evidence.py",
     "tests/semantics/test_x86_16_callee_cleanup_compat.py",
