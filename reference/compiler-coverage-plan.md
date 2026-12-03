@@ -6,6 +6,20 @@ Current blockers, diagnostic gaps and closure criteria are tracked in
 [known issues](known-issues.md). A passing focused test or worker report does not
 close a whole-program acceptance item.
 
+Latest checkpoint (2026-12-03): two first-batch round trips pass with conditional
+proof on the declared lane — `branches_loops@msc51-small` and
+`bitfield_neighbors@msc51-small` (`outcome=passed`, `coverage_scope=full_program`,
+`proof_discharge=conditional`; `full_program_accepted` stays false until the accepted
+lane can authenticate a C startup). `array_pointer_writes@bc31-small`: main `0x22aa`
+reaches exit 5 on the direct lane after a chain of owner fixes that each unmasked the
+next (byte-frame CMP lifter, condition-storage validator, low-byte push-source
+composition, frame-object extent up to the frame pointer, interior addresses as member
+addresses in the call-argument materializer and in the source validator). Its suite
+verdict is still open: main needs about 111 s on a quiet host against the 120 s cap, and
+the afternoon runs timed out under host load, which is inconclusive. The cost margin of
+that main is the next owner work before the verdict can be repeated. Details in
+known-issues under the 2026-12-03 headings.
+
 Latest checkpoint (2026-11-27): **branches_loops@msc51-small round trip passed with
 conditional proof** — `outcome=passed`, `coverage_scope=full_program`,
 `proof_discharge=conditional` (acceptance still requires unconditional proof, so
