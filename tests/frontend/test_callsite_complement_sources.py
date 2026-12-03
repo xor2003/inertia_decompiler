@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-import inertia.semantics.callsite_summary as summaries
 from capstone import CS_ARCH_X86, CS_MODE_16, Cs
 
+import inertia.semantics.callsite_summary as summaries
 from inertia.lowering.analysis_helpers import CallTargetSeed
 
 
@@ -66,3 +66,50 @@ def test_pushed_register_scan_stops_after_six_unrelated_instructions(skips, expe
     instructions, push_idx = _definition_behind(skips, "cx")
     function = SimpleNamespace(project=None)
     assert summaries._local_push_arg_source_8616(function, instructions, push_idx) == expected
+
+
+def _three_argument_callsite(code, monkeypatch):
+    """Summarize ``code`` ending in ``call; add sp, 6`` with one fixed direct target."""
+    instructions = _instructions(code)
+    call = instructions[-2]
+    block = SimpleNamespace(capstone=SimpleNamespace(insns=instructions))
+    function = SimpleNamespace(project=SimpleNamespace(
+        arch=SimpleNamespace(name="86_16"), factory=SimpleNamespace(block=lambda *args, **kwargs: block),
+    ))
+    monkeypatch.setattr(summaries, "collect_neighbor_call_targets", lambda function: [
+        CallTargetSeed(call.address, 0x2000, call.address + call.size, "direct_near"),
+    ])
+    return summaries.summarize_x86_16_callsite(function, call.address)
+
+
+@pytest.mark.parametrize(("value_setup", "count", "low_byte", "value"), [
+    ("b8 08 00", "8", "03", "3"),  # mov ax, 8
+    ("33 c0", "0", "09", "9"),  # xor ax, ax
+    ("b8 34 12", "0x1234", "03", "0x1203"),  # a non-zero high byte survives the low-byte write
+])
+def test_low_byte_write_after_a_word_push_composes_with_the_word_immediate(
+    monkeypatch, value_setup, count, low_byte, value
+):
+    """``mov ax, N; push ax; mov al, v; push ax`` pushes N, then N's high byte joined with v."""
+    summary = _three_argument_callsite(
+        value_setup + " 50 b0 " + low_byte + " 50 8d 46 f8 50 e8 00 00 83 c4 06", monkeypatch
+    )
+
+    assert summary.arg_count == 3
+    assert summary.push_arg_sources == (
+        ("imm", int(count, 16)), ("imm", int(value, 16)), ("bp_addr", -8),
+    )
+
+
+def test_low_byte_frame_load_after_a_zero_high_word_push_is_the_zero_extended_byte(monkeypatch):
+    summary = _three_argument_callsite("b8 08 00 50 8a 46 fa 50 e8 00 00 83 c4 04", monkeypatch)
+
+    assert summary.push_arg_sources == (("imm", 8), ("expr", ("bp", -6, 1), (("and", 0xFF),)))
+
+
+def test_low_byte_write_over_an_unproven_word_refuses_the_pushed_value(monkeypatch):
+    """The word comes from memory, so its high byte is unknown: no value is proven."""
+    instructions = _instructions("8b 46 f8 50 b0 03 50")
+    function = SimpleNamespace(project=None)
+
+    assert summaries._local_push_arg_source_8616(function, instructions, len(instructions) - 1) is None

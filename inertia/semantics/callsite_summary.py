@@ -12,19 +12,21 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
+import typing
 from collections.abc import Callable, Collection, Iterable, Iterator
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, field, replace
 from enum import Enum, StrEnum
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 
+import cython
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimTypeBottom, SimTypeFunction
 from capstone.x86_const import X86_INS_LCALL, X86_OP_IMM, X86_OP_MEM, X86_OP_REG
@@ -37,7 +39,6 @@ from inertia.alias.callsite_stack_merge import (
     merge_callsite_register_join_traces_8616,
 )
 from inertia.alias.partial_register_address_break import (
-    PartialRegisterAddressBreakEvidence8616,
     collect_partial_register_address_break_8616,
 )
 from inertia.alias.register_reaching_source import (
@@ -108,8 +109,6 @@ from .helper_abi import (
 from .helper_abi import (
     known_helper_logical_argument_widths_8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "CallerReturnUseEvidence8616",
@@ -1191,7 +1190,7 @@ def _next_linear_block_insns(function: object, callsite_addr: cython.longlong) -
     project = _dynamic_callsite_getattr_8616(function, "project", None)
     if project is None:
         return ()
-    candidate_addrs = sorted(addr for addr in iter((_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ())) if addr > callsite_addr)
+    candidate_addrs = sorted(addr for addr in iter(_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ()) if addr > callsite_addr)
     for block_addr in candidate_addrs:
         try:
             insns = tuple(
@@ -1427,6 +1426,26 @@ def _dest_reg_not_frame_8616(insn: object, operands: object) -> cython.bint:
     dest_name: object
     dest_name = _operand_reg_name(insn, operands[0])
     return dest_name not in {"sp", "bp", "ss", "ds", "es", "cs"} if dest_name is not None else False
+
+
+@cython.ccall
+def _destination_reg_8616(insn: object, operands: object) -> object:
+    """Return the register an instruction writes, or ``None`` for any other destination."""
+    if not operands:
+        return None
+    return _operand_reg_name(insn, operands[0])
+
+
+@cython.ccall
+def _writes_byte_half_8616(insn: object, operands: object, reg_name: object) -> cython.bint:
+    """Return whether an instruction rewrites one byte half of a word register."""
+    destination: object
+    parents = {
+        "al": "ax", "ah": "ax", "bl": "bx", "bh": "bx",
+        "cl": "cx", "ch": "cx", "dl": "dx", "dh": "dx",
+    }
+    destination = _destination_reg_8616(insn, operands)
+    return isinstance(destination, str) and operator.eq(parents.get(destination), reg_name)
 
 
 @cython.ccall
@@ -2398,7 +2417,8 @@ class _RegisterSourceScan8616:
         self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616:
         """Resolve a scan step for instructions matched by no arm."""
-        del operands
+        if _writes_byte_half_8616(insn, operands, self.reg_name):
+            return _RegisterScanStep8616(advance=False)
         if mnemonic.startswith("push"):
             return _RegisterScanStep8616(advance=True)
         if (
@@ -2569,6 +2589,8 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
     def _fallback_step(
         self, insn: object, mnemonic: object, operands: object,
     ) -> _RegisterScanStep8616:
+        if _writes_byte_half_8616(insn, operands, self.reg_name):
+            return _RegisterScanStep8616(advance=False)
         if mnemonic.startswith("push"):
             sibling_reg = (
                 _operand_reg_name(insn, operands[0]) if len(operands) == 1 else None
@@ -2908,12 +2930,57 @@ def _low_byte_mov_source_8616(
 
 
 @cython.ccall
+def _word_definition_source_8616(
+    insn: object, operands: object, register: object, low_source: object,
+) -> object:
+    """Join the word an instruction provably loads into ``register`` with a later low-byte write.
+
+    Without a low-byte write this is an ordinary word push: it stays with the
+    pushed-register scan and its own reach.
+    """
+    high_part: cython.longlong
+    if low_source is None:
+        return None
+    zero = _zeroing_register_source_8616(insn, {register})
+    word_immediate = 0 if zero is not None else None
+    if (
+        word_immediate is None
+        and _mnemonic(insn) == "mov"
+        and len(operands) == 2
+        and _operand_reg_name(insn, operands[0]) == register
+        and isinstance(_operand_imm_value(operands[1]), int)
+    ):
+        word_immediate = _operand_imm_value(operands[1]) & 0xFFFF
+    if word_immediate is None:
+        return None
+    if (
+        len(low_source) == 2
+        and operator.eq(low_source[0], CallsitePushSourceKind8616.IMMEDIATE.value)
+        and isinstance(low_source[1], int)
+    ):
+        return (
+            CallsitePushSourceKind8616.IMMEDIATE.value,
+            (word_immediate & 0xFF00) | (low_source[1] & 0xFF),
+        )
+    high_part = word_immediate & 0xFF00
+    operations = ((CallsitePushExprOp8616.AND.value, 0xFF),)
+    if high_part:
+        operations = (*operations, (CallsitePushExprOp8616.OR.value, high_part))
+    return (CallsitePushSourceKind8616.EXPR.value, low_source, operations)
+
+
+@cython.ccall
 def _zero_extended_byte_push_source_8616(
     insns: object, idx: cython.longlong, pushed_reg: object
 ) -> object:
-    """Recover a word PUSH composed from a byte source and a proven-zero high byte."""
+    """Recover a word PUSH whose low byte was rewritten after a proven word definition.
+
+    The high byte comes from the last definition of the word register: a
+    self-clearing instruction or a ``mov`` immediate (the byte after ``mov al``
+    is whatever the earlier word load left there), or an explicit zeroing of
+    the high byte. Any other definition leaves the high byte unproven.
+    """
     byte_parts: object
-    low_source: object
     byte_parts = {
         "ax": ("al", "ah"),
         "bx": ("bl", "bh"),
@@ -2923,8 +2990,17 @@ def _zero_extended_byte_push_source_8616(
     if byte_parts is None:
         return None
     low_reg, high_reg = byte_parts
-    low_source = None
+    return _scan_byte_composed_push_8616(insns, idx, pushed_reg, low_reg, high_reg)
+
+
+@cython.ccall
+def _scan_byte_composed_push_8616(
+    insns: object, idx: cython.longlong, pushed_reg: object, low_reg: object, high_reg: object,
+) -> object:
+    """Scan backward over the byte writes of one pushed word; refuse on any unproven byte."""
+    low_source: object
     high_zeroed = False
+    low_source = None
     scan = idx - 1
     skipped = 0
     while scan >= 0 and skipped < 8:
@@ -2935,11 +3011,10 @@ def _zero_extended_byte_push_source_8616(
             scan -= 1
             skipped += 1
             continue
-        destination = _operand_reg_name(insn, operands[0]) if operands else None
-        if destination == pushed_reg or (
-            destination == high_reg
-            and _zeroing_register_source_8616(insn, {high_reg}) is None
-        ):
+        destination = _destination_reg_8616(insn, operands)
+        if destination == pushed_reg:
+            return _word_definition_source_8616(insn, operands, pushed_reg, low_source)
+        if destination == high_reg and _zeroing_register_source_8616(insn, {high_reg}) is None:
             return None
         if destination == high_reg:
             high_zeroed = True
