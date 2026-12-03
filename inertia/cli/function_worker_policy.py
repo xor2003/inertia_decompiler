@@ -3,18 +3,23 @@
 
 Layer: CLI/fallback/reporting.
 Responsibility: identify whole-file jobs that require bounded-memory serial
-or parallel clean-process execution without owning decompiler semantics.
+or parallel clean-process execution without owning decompiler semantics, and
+own the process-runtime cost policy of one isolated function worker.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+import dataclasses
+import gc
+import os
+import typing
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import Protocol
-import dataclasses
+
+import cython
+
 FunctionWorkItemT8616 = typing.TypeVar("FunctionWorkItemT8616")
 
 lazy import networkx as nx
@@ -64,6 +69,96 @@ class FunctionWorkerPolicy8616:
 
     mode: FunctionWorkerMode8616
     workers: cython.longlong
+
+
+@dataclasses.dataclass(frozen=True, )
+class FunctionWorkerGcThresholds8616:
+    """Cyclic-GC collection thresholds of one isolated function worker.
+
+    The fields follow ``gc.set_threshold`` argument order: a young collection
+    runs after ``young`` net tracked allocations, a generation-1 collection
+    after ``generation1`` young collections, and a full collection after
+    ``generation2`` generation-1 collections.
+    """
+
+    young: cython.longlong
+    generation1: cython.longlong
+    generation2: cython.longlong
+
+    def as_threshold(self) -> tuple[cython.longlong, cython.longlong, cython.longlong]:
+        """Return the thresholds in ``gc.set_threshold`` argument order."""
+        return (self.young, self.generation1, self.generation2)
+
+
+FUNCTION_WORKER_GC_THRESHOLDS_8616: FunctionWorkerGcThresholds8616 = FunctionWorkerGcThresholds8616(
+    200_000, 50, 50,
+)
+"""Collection thresholds of one function decompile request.
+
+A decompile retains millions of tracked records (frozen dataclass evidence)
+while freeing almost no cycles, and collection frequency follows allocation
+count, not cyclic garbage. Under the interpreter default ``(2000, 10, 10)``
+the worker spent 17.4 s of a 142 s run in collections (38 full collections
+at 0.3-0.5 s each, growing with the retained heap) on the 49-block main of
+``array_pointer_writes@bc31-small``; these thresholds spent 3.2 s with peak
+RSS unchanged. The collector stays enabled: cycles are still reclaimed,
+bounded by one young generation, and the caller's thresholds are restored
+when the request ends.
+"""
+
+FUNCTION_WORKER_GC_THRESHOLDS_ENV_8616: str = "INERTIA_FUNCTION_WORKER_GC_THRESHOLDS"
+
+
+@cython.ccall
+def parse_function_worker_gc_thresholds_8616(raw: object) -> FunctionWorkerGcThresholds8616 | None:
+    """Parse an explicit ``young,generation1,generation2`` override.
+
+    ``None`` and blank text select the default policy. Any other malformed
+    or nonpositive value is a configuration error and raises ``ValueError``.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise ValueError(
+            f"{FUNCTION_WORKER_GC_THRESHOLDS_ENV_8616} must be three positive"
+            f" integers 'young,generation1,generation2', got {text!r}"
+        )
+    values = tuple(int(part) for part in parts)
+    if any(value <= 0 for value in values):
+        raise ValueError(
+            f"{FUNCTION_WORKER_GC_THRESHOLDS_ENV_8616} must be positive,"
+            f" got {text!r}"
+        )
+    return FunctionWorkerGcThresholds8616(values[0], values[1], values[2])
+
+
+@contextmanager
+def function_worker_gc_policy_8616(
+    thresholds: FunctionWorkerGcThresholds8616 | None = None,
+) -> Iterator[FunctionWorkerGcThresholds8616]:
+    """Run one function decompile request under the worker's GC thresholds.
+
+    Only the collection thresholds change; the collector is neither enabled
+    nor disabled, so a caller that disabled it keeps that choice. The
+    caller's thresholds are restored on normal exit, error or interruption.
+    An explicit ``INERTIA_FUNCTION_WORKER_GC_THRESHOLDS`` override replaces
+    the default policy and is validated loudly.
+    """
+    selected = parse_function_worker_gc_thresholds_8616(
+        os.environ.get(FUNCTION_WORKER_GC_THRESHOLDS_ENV_8616, "")
+    )
+    if selected is None:
+        selected = thresholds if thresholds is not None else FUNCTION_WORKER_GC_THRESHOLDS_8616
+    previous = gc.get_threshold()
+    gc.set_threshold(*selected.as_threshold())
+    try:
+        yield selected
+    finally:
+        gc.set_threshold(*previous)
 
 
 @cython.ccall

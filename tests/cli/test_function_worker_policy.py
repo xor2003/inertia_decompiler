@@ -1,15 +1,24 @@
 from __future__ import annotations
 
+import gc
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+
+import pytest
 
 from inertia.cli.function_worker_policy import (
     CLEAN_PROCESS_WORKER_CAP_8616,
+    FUNCTION_WORKER_GC_THRESHOLDS_8616,
     CleanProcessOverride8616,
+    FunctionWorkerGcThresholds8616,
     FunctionWorkerMode8616,
     clean_process_override_8616,
     dependency_ordered_function_work_8616,
+    function_worker_gc_policy_8616,
+    parse_function_worker_gc_thresholds_8616,
     prioritize_clean_function_work_8616,
     select_function_worker_policy_8616,
 )
@@ -182,3 +191,78 @@ assert "networkx" in sys.modules
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_worker_gc_policy_bounds_collections_and_restores_thresholds() -> None:
+    """The request runs under its own thresholds and leaves the caller's intact."""
+    before = gc.get_threshold()
+    enabled = gc.isenabled()
+    with function_worker_gc_policy_8616(
+        FunctionWorkerGcThresholds8616(50_000, 20, 20),
+    ) as applied:
+        assert gc.get_threshold() == (50_000, 20, 20)
+        assert gc.isenabled() == enabled
+        assert applied == FunctionWorkerGcThresholds8616(50_000, 20, 20)
+    assert gc.get_threshold() == before
+
+
+def test_worker_gc_policy_restores_thresholds_after_failure() -> None:
+    """A failed request must not leak the worker thresholds into its caller."""
+    before = gc.get_threshold()
+    with pytest.raises(RuntimeError), function_worker_gc_policy_8616(FunctionWorkerGcThresholds8616(5_000, 5, 5)):
+        raise RuntimeError("request failed")
+    assert gc.get_threshold() == before
+
+
+def test_worker_gc_default_policy_keeps_the_collector_enabled() -> None:
+    """The policy bounds collection frequency; it never disables collection."""
+    thresholds = FUNCTION_WORKER_GC_THRESHOLDS_8616
+    assert thresholds.young > 0
+    assert thresholds.generation1 > 0
+    assert thresholds.generation2 > 0
+    assert thresholds.as_threshold() == (
+        thresholds.young, thresholds.generation1, thresholds.generation2,
+    )
+    with function_worker_gc_policy_8616():
+        assert gc.isenabled()
+        assert gc.get_threshold() == thresholds.as_threshold()
+
+
+def test_worker_gc_threshold_override_is_validated_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only three positive integers select an override; anything else is an error."""
+    assert parse_function_worker_gc_thresholds_8616(None) is None
+    assert parse_function_worker_gc_thresholds_8616("  ") is None
+    assert parse_function_worker_gc_thresholds_8616(" 4000, 20 , 30 ") == FunctionWorkerGcThresholds8616(
+        4000, 20, 30,
+    )
+    for raw in ("0,10,10", "10,10", "a,b,c", "10,10,10,10", "5,-1,5", "5,,5"):
+        with pytest.raises(ValueError):
+            parse_function_worker_gc_thresholds_8616(raw)
+    monkeypatch.setenv("INERTIA_FUNCTION_WORKER_GC_THRESHOLDS", "4000,20,30")
+    with function_worker_gc_policy_8616(FunctionWorkerGcThresholds8616(9, 9, 9)) as applied:
+        assert gc.get_threshold() == (4000, 20, 30)
+        assert applied == FunctionWorkerGcThresholds8616(4000, 20, 30)
+    monkeypatch.setenv("INERTIA_FUNCTION_WORKER_GC_THRESHOLDS", "none")
+    with pytest.raises(ValueError), function_worker_gc_policy_8616():
+        pass
+
+
+def test_decompile_function_request_applies_the_worker_gc_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every isolated worker lane decompiles through the function request."""
+    import inertia.cli.cli_decompilation as cli_decompilation
+
+    entered: list[object] = []
+
+    class _PolicyEntered(Exception):
+        """Stop the request at the policy boundary before any decompile work."""
+
+    @contextmanager
+    def _recording_policy(*args: object, **kwargs: object) -> Iterator[None]:
+        entered.append((args, kwargs))
+        raise _PolicyEntered
+        yield
+
+    monkeypatch.setattr(cli_decompilation, "function_worker_gc_policy_8616", _recording_policy)
+    with pytest.raises(_PolicyEntered):
+        cli_decompilation._decompile_function(None, None, None, 10, None)
+    assert len(entered) == 1

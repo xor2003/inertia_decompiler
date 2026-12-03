@@ -67,6 +67,7 @@ from inertia.cli.cli_semantic_rollback import (
     snapshot_trusted_cfunc_8616 as snapshot_trusted_cfunc_8616,
 )
 from inertia.cli.decompilation_quality import assess_decompiled_c_text
+from inertia.cli.function_worker_policy import function_worker_gc_policy_8616
 from inertia.cli.generated_c_artifacts import conditional_tail_snapshot_8616
 from inertia.cli.lst_extract import LSTMetadata
 from inertia.cli.project_loading import (
@@ -4523,8 +4524,10 @@ def _decompile_function(
     Nested consumers share only native lifting records during this call;
     proof checks remain independent. The existing request releases records
     on return, exception or timeout and retains its native freshness gates.
+    The request also owns the worker's cyclic-GC thresholds: every isolated
+    worker lane decompiles through here exactly once per function attempt.
     """
-    with native_import_request_8616():
+    with native_import_request_8616(), function_worker_gc_policy_8616():
         return _DecompileRun8616(
             project, cfg, function, timeout, api_style, binary_path, cod_metadata, synthetic_globals, lst_metadata, enable_structured_simplify, enable_postprocess, allow_isolated_retry, deadline, failure_family_state,
         ).run_8616()

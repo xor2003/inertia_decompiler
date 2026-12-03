@@ -9146,6 +9146,9 @@ class Real16InvocationDomain8616:
             # without its retained link — or a boot premise carrying one —
             # is a forged record, not a replayable proof.
             return False
+        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+            import time as _time
+            _replay_started = _time.perf_counter()
         derived = _derive_invocation_domain_8616(
             self.project,
             self.coverage,
@@ -9160,10 +9163,13 @@ class Real16InvocationDomain8616:
         )
         if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
             import sys as _sys
-            print(f"[dom-dbg] callsite={self.callsite_addr:#x} derived_failure={getattr(derived, 'failure', None)}", file=_sys.stderr, flush=True)
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[dom-dbg] callsite={self.callsite_addr:#x} derived_failure={getattr(derived, 'failure', None)} refusal_site={getattr(derived, 'refusal_site', None)}", file=_sys.stderr, flush=True)
+            print(
+                f"[dom-dbg] domain={id(self):#x} callsite={self.callsite_addr:#x}"
+                f" derived_failure={getattr(derived, 'failure', None)}"
+                f" refusal_site={getattr(derived, 'refusal_site', None)}"
+                f" elapsed={_time.perf_counter() - _replay_started:.3f}s",
+                file=_sys.stderr, flush=True,
+            )
         if derived.failure is not None or derived.domain is None:
             return False
         if not _replayed_domain_equal_8616(derived, self):
