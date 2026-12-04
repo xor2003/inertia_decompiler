@@ -968,3 +968,43 @@ class TestProgramScopeProvider:
         )
         assert record["required_function_addresses"] is None
         assert "inconsistent" in record["required_inventory_provenance"]
+
+    def test_manifest_without_listing_binds_image_and_map(self, tmp_path: Path) -> None:
+        """A Borland build produces no COD listing; image and map still bind it."""
+        options = self._stage(tmp_path)
+        (tmp_path / "SIMPLE.COD").unlink()
+        manifest = json.loads((tmp_path / "SIMPLE.original.json").read_text())
+        del manifest["build_artifacts"]["cod"]
+        (tmp_path / "SIMPLE.original.json").write_text(json.dumps(manifest))
+        record = build_msc6_examples._program_scope_record(
+            options, dict(_PROVIDER_LABELS), [0x10010, 0x100FA],
+        )
+        assert record["main_address"] == 0x100FA
+        assert record["required_function_addresses"] == [0x10010, 0x100FA]
+        assert (
+            record["required_inventory_provenance"]
+            == "source_defined_functions@manifest_bound_build_artifacts"
+        )
+
+    def test_every_recorded_artifact_role_is_bound(self, tmp_path: Path) -> None:
+        """An object file the build recorded is verified like the listing."""
+        options = self._stage(tmp_path)
+        obj = tmp_path / "SIMPLE.OBJ"
+        obj.write_bytes(b"object")
+        manifest = json.loads((tmp_path / "SIMPLE.original.json").read_text())
+        manifest["build_artifacts"]["obj"] = {
+            "path": str(obj),
+            "sha256": hashlib.sha256(obj.read_bytes()).hexdigest(),
+        }
+        (tmp_path / "SIMPLE.original.json").write_text(json.dumps(manifest))
+        record = build_msc6_examples._program_scope_record(
+            options, dict(_PROVIDER_LABELS), [0x10010, 0x100FA],
+        )
+        assert record["required_function_addresses"] == [0x10010, 0x100FA]
+
+        obj.write_bytes(b"foreign object")
+        record = build_msc6_examples._program_scope_record(
+            options, dict(_PROVIDER_LABELS), [0x10010, 0x100FA],
+        )
+        assert record["required_function_addresses"] is None
+        assert record["required_inventory_provenance"] == "inconsistent: staged obj bytes differ from the recorded build"

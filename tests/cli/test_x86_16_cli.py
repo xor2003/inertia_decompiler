@@ -14713,6 +14713,31 @@ def test_parse_ida_map_metadata_prefers_segment_class_over_loc_name(tmp_path):
     assert data_labels[0x10022] == "word_10022"
 
 
+def test_parse_ida_map_metadata_keeps_turbo_link_idle_flagged_publics(tmp_path):
+    """Turbo Link 5.x writes ``seg:off idle name`` for idle-flagged symbols.
+
+    Borland C++ 3.1 marks the program's own functions this way; a reader that
+    drops the ``idle`` column labels only the runtime library.
+    """
+    map_path = tmp_path / "point.map"
+    map_path.write_text(
+        " Start  Stop   Length Name               Class\n"
+        "\n"
+        " 00000H 00E1BH 00E1CH _TEXT              CODE\n"
+        "\n"
+        "  Address         Publics by Value\n"
+        "\n"
+        " 0000:0725 idle  _BRK\n"
+        " 0000:02C2 idle  _FILL_BYTES\n"
+        " 0000:035A       _MAIN\n"
+        " 0000:05FB       _ISATTY\n"
+    )
+
+    code_labels, _data_labels, _segment_offsets = decompile._parse_ida_map_metadata(map_path, load_base_linear=0x10000)
+
+    assert code_labels == {0x10725: "BRK", 0x102C2: "FILL_BYTES", 0x1035A: "MAIN", 0x105FB: "ISATTY"}
+
+
 def test_ida_lst_segment_offset_does_not_double_count_map_org(tmp_path):
     map_path = tmp_path / "sample.map"
     map_path.write_text(

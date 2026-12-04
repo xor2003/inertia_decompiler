@@ -4623,11 +4623,14 @@ def _manifest_bound_artifacts(
     """Return sha-verified build artifacts for the exe-stem manifest.
 
     ``build_artifacts`` in the manifest was recorded at original-build
-    time (``record_original_execution``): the staged ``exe``/``cod``/``map``
-    bytes must hash to the recorded digests or the sidecars and image are
-    not established as same-build. Returns ``(bound, None)`` when every
-    required role is verified; ``(None, reason)`` on absence
-    (``"unavailable: ..."``) or contradiction (``"inconsistent: ..."``).
+    time (``record_original_execution``): the staged ``exe``/``map`` bytes
+    and every further recorded artifact (``cod``, ``obj``) must hash to the
+    recorded digests or the sidecars and image are not established as
+    same-build. The image and the label source are required; a listing is
+    bound only when this toolchain produced one (Borland C++ writes none).
+    Returns ``(bound, None)`` when every required role is verified;
+    ``(None, reason)`` on absence (``"unavailable: ..."``) or contradiction
+    (``"inconsistent: ..."``).
     """
     stem = options.exe_path.stem.lower()
     manifest_path: Path | None = None
@@ -4648,7 +4651,8 @@ def _manifest_bound_artifacts(
             "before artifact binding existed"
         )
     bound: dict[str, Path] = {}
-    for role in ("exe", "cod", "map"):
+    recorded_roles = ("exe", "map", *sorted(name for name in artifacts if name not in {"exe", "map"}))
+    for role in recorded_roles:
         staged, error = _verify_recorded_artifact(role, artifacts.get(role), options)
         if error is not None:
             return None, error

@@ -62,7 +62,11 @@ class _AngrMemoryLoader8616(Protocol):
 _IDA_MAP_SEGMENT_RE = re.compile(
     r"^\s*([0-9A-Fa-f]+)H\s+[0-9A-Fa-f]+H\s+[0-9A-Fa-f]+H\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*$"
 )
-_IDA_MAP_PUBLIC_RE = re.compile(r"^\s*([0-9A-Fa-f]+):([0-9A-Fa-f]+)\s+([A-Za-z_$?@][\w$?@]*)\s*$")
+# Turbo Link 5.x writes an ``idle`` flag column before the symbol name
+# (``0000:02C2 idle  _FILL_BYTES``); Borland C++ marks a program's own
+# functions this way. The flag must be followed by whitespace, so a symbol
+# that is itself named ``idle`` still reads as the name.
+_IDA_MAP_PUBLIC_RE = re.compile(r"^\s*([0-9A-Fa-f]+):([0-9A-Fa-f]+)\s+(?:idle\s+)?([A-Za-z_$?@][\w$?@]*)\s*$")
 _IDA_LST_PROC_RE = re.compile(
     r"^(?P<seg>[A-Za-z_]\w*):(?P<off>[0-9A-Fa-f]{4,5})\s+(?P<name>[A-Za-z_$?@][\w$?@]*)\s+proc\b",
     re.IGNORECASE,
