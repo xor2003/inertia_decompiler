@@ -2810,6 +2810,42 @@ def test_saved_byte_pop_high_read_projects_existing_adjacent_stack_store() -> No
                for node in _iter_c_nodes_deep_8616(read.rhs))
 
 
+def test_push_store_below_native_anchor_keeps_the_slot_below_the_anchor() -> None:
+    """A store to ``&anchor - 2`` is the slot below the anchor, never the anchor itself.
+
+    angr publishes the one-byte SSAILification anchor at its entry-SP offset. In a
+    ``push bp; mov bp, sp`` frame the anchor at entry-SP -0x16 is the byte at
+    BP-0x14, so the slot two bytes below it is BP-0x16 (entry-SP -0x18).
+    """
+    from inertia.lowering.real_mode_linear import stack_cvar_for_stable_ss_linear_access_8616
+
+    project, codegen = _codegen([], standard_bp_coordinate=True)
+    anchor = CVariable(SimStackVariable(-0x16, 1, base="bp", region=0x4010),
+                       variable_type=SimTypeChar(False), codegen=codegen)
+    below = CVariable(SimStackVariable(-0x18, 1, base="bp", region=0x4010),
+                      variable_type=SimTypeChar(False), codegen=codegen)
+    codegen.cfunc.variables_in_use.update({anchor.variable: anchor, below.variable: below})
+    reference = CUnaryOp("Reference", anchor, codegen=codegen,
+                         tags={"inertia_native_entry_sp_anchor_8616": -0x16})
+    deref = CUnaryOp("Dereference", CBinaryOp("Sub",
+        CBinaryOp("Add", CBinaryOp("Shl", _reg(project, "ss", codegen), _const(4, codegen), codegen=codegen),
+                  reference, codegen=codegen),
+        _const(2, codegen), codegen=codegen), codegen=codegen)
+    store = CAssignment(deref, _const(8, codegen), codegen=codegen)
+    codegen.cfunc.statements.statements[:] = [store]
+    codegen._inertia_ss_lowering_refusal_log = []
+    access = match_stable_ss_linear_stack_access_8616(deref, project, codegen)
+    assert access is not None, codegen._inertia_ss_lowering_refusal_log
+    assert (access.displacement, access.width) == (-0x16, 1)
+
+    value = stack_cvar_for_stable_ss_linear_access_8616(codegen, access, require_lvalue=True)
+
+    assert isinstance(value, CVariable)
+    assert value is below
+    lower_stable_ss_linear_stack_dereferences_8616(codegen, project)
+    assert store.lhs is below
+
+
 def test_ss_linear_traversal_refuses_foreign_expression_container() -> None:
     """Foreign objects exposing AST-like fields are not structured constructs."""
     from inertia.lowering.real_mode_linear import _SSLinearLowerRun8616

@@ -344,15 +344,34 @@ def _promote_direct_stack_cvariable(
         if not preserve_existing_type and not isinstance(current_type, SimTypePointer):  # noqa: SIM102
             if isinstance(cvar, structured_c.CVariable):
                 cvar.variable_type = target_type
+                _record_promoted_variable_type_8616(codegen, cvar, target_type)
         variables = (
-            _dynamic_boundary_attr_8616(cvar, "variable"),
-            _dynamic_boundary_attr_8616(cvar, "unified_variable"),
+            cvar.variable,
+            cvar.unified_variable,
         )
         for variable in variables:
             if isinstance(variable, SimStackVariable) and (
                 not isinstance(variable.size, int) or variable.size < size
             ):
                 variable.size = size
+
+
+@cython.ccall
+def _record_promoted_variable_type_8616(codegen: object, cvar: object, target_type: SimType) -> None:
+    """Keep angr's variable manager coherent with a promoted stack storage type.
+
+    ``CFunction.refresh()`` rebuilds ``unified_local_vars`` from the manager's
+    types, and angr types a native stack anchor by its one-byte SSA value. A
+    storage promoted over that anchor stays ``char`` in the manager unless the
+    promotion is recorded, and the next text regeneration shrinks it back.
+    """
+    variable = _dynamic_boundary_attr_8616(cvar, "unified_variable") or _dynamic_boundary_attr_8616(
+        cvar, "variable"
+    )
+    variable_manager = _dynamic_boundary_attr_8616(_dynamic_boundary_attr_8616(codegen, "cfunc"), "variable_manager")
+    if not isinstance(variable, SimStackVariable) or variable_manager is None:
+        return
+    variable_manager.set_variable_type(variable, target_type)
 
 
 def _apply_stack_binding_name_8616(cvar: object, preferred_name: object) -> object:

@@ -243,6 +243,7 @@ from .stack_address_coordinates import (
     machine_bp_offset_for_entry_sp_anchor_8616,
     machine_bp_offset_for_native_anchor_8616,
     native_entry_sp_offset_for_anchor_8616,
+    record_native_stack_anchor_reference_8616,
 )
 from .stack_aggregate_objects import StackAggregateObjectFact8616, materialize_stack_aggregate_objects_8616
 from .stack_frame_projection import entry_sp_offset_for_machine_bp_range_8616
@@ -278,6 +279,7 @@ from .stack_variable_binding import (
 )
 from .stack_variable_coordinates import (
     machine_bp_offset_for_stack_variable_8616,
+    machine_bp_offset_for_stack_variable_storage_8616,
     publish_selected_stack_cvar_projection_8616,
     stack_cvar_for_machine_bp_range_8616,
 )
@@ -1427,14 +1429,20 @@ def _existing_variables_in_use_stack_cvar_8616(
     target_type: StructuredAstValue,
     variables_in_use: object,
 ) -> StructuredAstValue:
-    """Reuse a variables_in_use cvar already bound to the stack displacement."""
+    """Reuse a variables_in_use cvar whose storage is the stack displacement.
+
+    Storage identity comes from the coordinate owner: a cvar of a recorded native
+    anchor denotes the slot its anchor addresses, which is its recorded entry-SP
+    origin translated through the frame, not the angr offset read as a
+    machine-BP displacement.
+    """
     cvar: object
     variable: object
     for variable, cvar in variables_in_use.items():
         if not (
             isinstance(variable, SimStackVariable)
             and operator.eq(_canonical_stack_offset_8616(
-                machine_bp_offset_for_stack_variable_8616(codegen, variable)
+                machine_bp_offset_for_stack_variable_storage_8616(codegen, variable)
             ), displacement)
         ):
             continue
@@ -23493,6 +23501,10 @@ class _SSLinearLowerRun8616:
         if id(node) in self.seen:
             return False
         self.seen.add(id(node))
+        if isinstance(node, structured_c.CUnaryOp) and node.op == "Reference":
+            # An anchor this walk meets outside a matched address still fixes its
+            # variable's entry-SP origin before any variable-keyed reuse reads it.
+            record_native_stack_anchor_reference_8616(self.codegen, node)
         local_changed = False
         for attr in (
             "statements", "lhs", "rhs", "operand", "variable", "index", "expr", "stmts",

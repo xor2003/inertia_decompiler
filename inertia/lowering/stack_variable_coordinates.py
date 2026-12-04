@@ -3,9 +3,10 @@
 
 Layer: Types/Lowering.
 Responsibility: record the exact coordinate projection used when Alias-proven
-SS:BP storage is materialized as angr ``SimStackVariable`` objects. Consumers
-must ask this owner for machine-BP offsets instead of interpreting angr's
-entry-SP ``variable.offset`` as a BP displacement.
+SS:BP storage is materialized as angr ``SimStackVariable`` objects, and the
+entry-SP origin of angr's native stack-anchor variables once a proven frame
+translated their reference. Consumers must ask this owner for machine-BP offsets
+instead of interpreting angr's entry-SP ``variable.offset`` as a BP displacement.
 Dynamic boundary: the registry is attached to third-party angr codegen objects.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
@@ -32,6 +33,7 @@ from inertia.ir.analysis.stack_frame_ir import FrameAccessArtifact
 from .stack_function_coordinates import projected_c_function_machine_bp_offset_8616
 from .stack_storage_evidence import (
     alias_excludes_stack_range_8616,
+    proven_bp_entry_sp_delta_8616,
     typed_frame_excludes_stack_range_8616,
 )
 import dataclasses
@@ -221,6 +223,7 @@ class _CodegenBoundary8616(Protocol):
     _inertia_stack_variable_coordinate_registry_8616: StackVariableCoordinateRegistry8616
     _inertia_stack_memory_ssa_alias_artifact: StackMemorySSAAliasArtifact8616
     _inertia_vex_ir_frame: FrameAccessArtifact
+    _inertia_native_anchor_variables_8616: dict[SimStackVariable, cython.longlong]
 
 
 class _CVariableBoundary8616(Protocol):
@@ -506,6 +509,58 @@ def refresh_stack_variable_coordinate_cvar_8616(codegen: object, cvar: CVariable
 
 
 @cython.ccall
+def record_native_stack_anchor_variable_8616(
+    codegen: object,
+    variable: SimStackVariable,
+    entry_sp_offset: cython.longlong,
+) -> cython.bint:
+    """Remember one angr variable as the reference of a native entry-SP anchor.
+
+    Only the native ``StackBaseOffset`` replacement proves this identity, so the
+    variable's offset must equal the published entry-SP coordinate. Callers record
+    it once a complete frame proof translated the anchor reference; afterwards the
+    storage-identity lookup resolves it through that frame instead of accepting
+    its entry-SP offset as a machine-BP displacement.
+    """
+    boundary = cast(_CodegenBoundary8616, codegen)
+    if (
+        not isinstance(variable, SimStackVariable)
+        or variable.base != "bp"
+        or variable.offset != entry_sp_offset
+    ):
+        return False
+    try:
+        recorded = boundary._inertia_native_anchor_variables_8616
+    except AttributeError:
+        recorded = {}
+        boundary._inertia_native_anchor_variables_8616 = recorded
+    recorded[variable] = entry_sp_offset
+    return True
+
+
+@cython.ccall
+def machine_bp_offset_for_native_anchor_variable_8616(
+    codegen: object,
+    variable: SimStackVariable,
+) -> int | None:
+    """Return the machine-BP offset of a recorded native anchor variable.
+
+    ``None`` means the variable was never recorded as a native anchor or the frame
+    proof is absent; the caller then continues with its own coordinate evidence.
+    """
+    boundary = cast(_CodegenBoundary8616, codegen)
+    try:
+        recorded = boundary._inertia_native_anchor_variables_8616
+    except AttributeError:
+        return None
+    entry_sp_offset = recorded.get(variable) if isinstance(recorded, dict) else None
+    delta = proven_bp_entry_sp_delta_8616(codegen)
+    if type(entry_sp_offset) is not int or delta is None:
+        return None
+    return entry_sp_offset - delta
+
+
+@cython.ccall
 def machine_bp_offset_for_stack_variable_8616(
     codegen: object,
     variable: SimStackVariable,
@@ -524,6 +579,29 @@ def machine_bp_offset_for_stack_variable_8616(
         if decided:
             return value
     return variable.offset if isinstance(variable.offset, int) else None
+
+
+@cython.ccall
+def machine_bp_offset_for_stack_variable_storage_8616(
+    codegen: object,
+    variable: SimStackVariable,
+) -> int | None:
+    """Return the machine-BP offset of the storage one existing cvar denotes.
+
+    This is the storage-identity query a reuse decision asks. A cvar of a
+    recorded native anchor denotes the slot its anchor addresses, so the recorded
+    entry-SP origin is translated through the frame proof before any offset-based
+    answer; a registry projection still wins. The general
+    ``machine_bp_offset_for_stack_variable_8616`` query is deliberately left
+    unchanged by the record: heuristic consumers, such as the stack-carrier delta
+    inference behind callee-saved pushes, are calibrated to its offset fallback.
+    """
+    if stack_variable_coordinate_registry_8616(codegen).for_variable(variable) is not None:
+        return machine_bp_offset_for_stack_variable_8616(codegen, variable)
+    native_anchor_offset = machine_bp_offset_for_native_anchor_variable_8616(codegen, variable)
+    if native_anchor_offset is not None:
+        return native_anchor_offset
+    return machine_bp_offset_for_stack_variable_8616(codegen, variable)
 
 
 @cython.ccall
@@ -652,8 +730,11 @@ __all__ = [
     "StackVariableCoordinateRegistry8616",
     "bind_stack_variable_coordinate_cvar_8616",
     "drop_stack_coordinate_projections_8616",
+    "machine_bp_offset_for_native_anchor_variable_8616",
     "machine_bp_offset_for_stack_variable_8616",
+    "machine_bp_offset_for_stack_variable_storage_8616",
     "publish_selected_stack_cvar_projection_8616",
+    "record_native_stack_anchor_variable_8616",
     "record_stack_variable_coordinate_alias_8616",
     "record_stack_variable_coordinate_projection_8616",
     "reset_stack_variable_coordinate_registry_8616",
