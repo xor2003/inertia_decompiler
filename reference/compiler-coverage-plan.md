@@ -6,23 +6,32 @@ Current blockers, diagnostic gaps and closure criteria are tracked in
 [known issues](known-issues.md). A passing focused test or worker report does not
 close a whole-program acceptance item.
 
-Latest checkpoint (2026-12-03): two first-batch round trips pass with conditional
-proof on the declared lane — `branches_loops@msc51-small` and
-`bitfield_neighbors@msc51-small` (`outcome=passed`, `coverage_scope=full_program`,
-`proof_discharge=conditional`; `full_program_accepted` stays false until the accepted
-lane can authenticate a C startup). `array_pointer_writes@bc31-small`: main `0x22aa`
-reaches exit 5 on the direct lane after a chain of owner fixes that each unmasked the
-next (byte-frame CMP lifter, condition-storage validator, low-byte push-source
-composition, frame-object extent up to the frame pointer, interior addresses as member
-addresses in the call-argument materializer and in the source validator). On a quiet
-host its suite run reaches the rebuilt program (`.cache/sweep-1203q`:
-`outcome=behavior_failed`, exit 1 against 255), which exposed two defects: the DOS
-dialect header's guarded `MK_FP` let Borland C++'s constructor win (every segmented
-write reached segment zero; fixed), and the lowering of the first push through a
-stack-pointer anchor drops its `Sub 2`, so `b` is declared `char` (located, open).
-The cost margin of
-that main is the next owner work before the verdict can be repeated. Details in
-known-issues under the 2026-12-03 headings.
+Latest checkpoint (2026-12-03): three first-batch round trips pass with conditional
+proof on the declared lane — `branches_loops@msc51-small`,
+`bitfield_neighbors@msc51-small` and, new, `array_pointer_writes@bc31-small`
+(`outcome=passed`, `coverage_scope=full_program`, `proof_discharge=conditional`;
+`full_program_accepted` stays false until the accepted lane can authenticate a C
+startup). The bc31 sample is the first Borland-built file at whole-file scope
+(`.cache/sweep-1203s/apw-bc31/case-000`, 176 s on a quiet host, rebuilt exit 255 =
+original). Closing it took two lowering defects around angr's native stack
+anchors, one masked by the other: the reuse decision read a one-byte anchor's
+entry-SP offset as a machine-BP displacement through the identity fallback (every
+push store landed two bytes high), and a storage promoted over an anchor was
+shrunk back to `char` by the variable-manager replay. Two harness provenance
+readers then kept the scope at `declared_function` although the round trip passed:
+Borland builds have no `COD` listing, and Turbo Link's `idle` flag column dropped
+every program function from the map labels. All fixed with red/green tests; the
+anchor record reaches only the storage-identity query behind the reuse decision,
+because inside the general coordinate query it shifted the known-offset set the
+stack-carrier delta inference is calibrated to, and canonicalizing the matcher's
+displacement rerouted msc51 byte accesses: both broke `bitfield_neighbors@msc51-small`
+(regressions that its rerun caught and that were closed before the commit). The
+earlier chain of owner fixes for main `0x22aa` (byte-frame CMP lifter,
+condition-storage validator, low-byte push-source composition, frame-object
+extent, interior addresses as member addresses) and the harness `MK_FP` header
+defect are recorded in known-issues under the 2026-12-03 headings. Open from this
+sample: the validator accepts a mis-targeted store whose bytes are dead, and the
+accepted lane (U1–U4) still cannot authenticate a C startup.
 
 Latest checkpoint (2026-11-27): **branches_loops@msc51-small round trip passed with
 conditional proof** — `outcome=passed`, `coverage_scope=full_program`,
