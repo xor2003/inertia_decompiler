@@ -1,5 +1,775 @@
 # Known issues and acceptance blockers
 
+### MS C 5.1 BITNBR rebuilt terminal proof
+
+The production verifier proves exit 255 for each executable under its own
+captured DOSBox boot, matching eleven native returning services in each lane.
+The public symbolic comparison returns `premise_mismatch`. The captured
+allocation bytes, initial `ESI` (the respective MZ entry offset), and the
+extra memory differ, so the current contract lacks a shared declared premise.
+The audited paths do not read the differing BIOS timer bytes. They do read
+different initialized bytes in the application arenas and issue different
+allocator and temporary INT 00h handler receipts. The `flags_disarm` negative
+control is detected under the shared original capture with exits 255 and 4.
+The full-program case remains conditional. See
+`.cache/agent-tool-output/bitnbr-repeat-fill/{compare-captured.log,environment-diff.log}`.
+
+### Borland POINT startup device information
+
+The pinned DOSBox Staging runner's `INT 21h / AX=4400h` returns device
+information in both `AX` and `DX`. Original `POINT` observed `80d3h`
+for handle zero and `0002h` for handle one, before entering `main`.
+Both the declared native path census and program replay now consume the
+frontend device-info contract's explicit copy into `AX`. Compare the two
+native return frames and the model audit in
+`.cache/agent-tool-output/point-dosbox-startup-effects.log` and
+`point-dosbox-check-effects.log`. The [POINT round-trip evidence](compiler-coverage-plan.md)
+records the runner identity and entry path.
+
+The authenticated startup proof still needs the loader environment and
+the ordered service effects supplied to its entry analysis. Whole-image
+replay of the captured environment also needs an authenticated code
+census. Its default code range covers the data word at `CS:02beh`, so it
+rejects the original startup write before reaching the first DOS call.
+
+### Borland select_and_apply (0x2247) and apply_twice (0x2228)
+
+The current scoped result proof resolves the word returned by `apply_twice`
+for both selector inputs. The diagnostic CLI run emits a value return from
+`select_and_apply`, and the GCC harness with a stubbed callee passes all
+131,072 combinations of selector and input word. The diagnostic run reaches
+MS C 5.1 and exits 4 because `/dev/kvm` is missing. Standard compiled
+verification from the default configuration and DOS tail validation are
+pending. Selector and stack observations below record the preceding
+investigation.
+
+Borland C++ 3.1 and DOSBox independently confirm all 131,072 wrapper
+returns against the original C recompiled in the same run, using the
+original compiled `apply_twice`. The comparator detects an incremented
+return word. Evidence is in `.cache/agent-tool-output/select-scoped-dos/`.
+
+The compiled CLI now passes both recompilation checks with the verified
+local `bc31-small` DOSBox profile and a 120-second scoped proof budget.
+It exits 5 (`conditional`) because of declared entry premises. The
+default zero-budget invocation still fails the final call-argument gate.
+
+### Borland select_and_apply (0x2247)
+
+At 0x225d the binary calls apply_twice directly. It pushes the value from
+SS:[BP+6] and the callback word from SI. The partial C chooses between
+the two callback offsets but emits `sub_2228()` and a bare return.
+The final guard reports an expected argument count of two, an actual count
+of zero and `call_stack_input_missing`. The CLI exits 4. Under the captured
+entry the native prefix proves the argument words 0x2c2 and 5 and return
+offset 0x310. The call-preservation collector returns DEPENDENCY_UNPROVEN
+for this direct boundary. Changing captured SI invalidates the domain.
+Reproduce with `ret-select.sh next-source-cli ret-bc-select` and
+`ret-select-scope.py` under `.cache/agent-tool-output`. Logs are
+`ret-bc-select.log` and `ret-select-scope2.log`.
+
+The two declared selectors independently prove word arguments (0x2cd, 5)
+and (0x2c2, 5). Both authenticate return offset 0x310 and refuse the
+callee dependency. The universal argument solve separately reports
+CALLER_CLEANUP_UNPROVEN and CALLEE_STACK_EFFECT_UNPROVEN at 0x225d.
+The machine continuation executes POP CX twice. Current cleanup recovery
+consumes an ADD SP witness. The terminal result census sees 0x2228 but
+cannot resolve it to an active function in this direct-entry CLI run.
+See `sel-two-paths-{0,1}.log`, `sel-pass.log` and `sel-return-trace.log`.
+
+### Borland combine_args (0x2267)
+
+The focused CLI emits a six-byte-parameter interface and fails the final
+semantic guard on an uninitialized byte read at SS:BP-2. At 0x2272 the
+binary pushes the full word product of the second input and 3, and at
+0x2276 it reads that word into DX. In the initial emitted body the high
+byte of that product is materialized, while the low byte of the same
+stack word is read before assignment. A DOSBox comparison against the
+36 original Borland bytes compiled the emitted C using Borland C++ 3.1.
+For the three input words (0, 1, 0) the original returned 3 and the
+rebuilt C returned 0 in the observed run. The caller supplied the six
+emitted byte parameters explicitly. See `abi-combine.{c,log}` and
+`abi-combine-dos/SAMPLE.TXT` under `.cache/agent-tool-output`.
+
+The native invocation census previously refused at the first IMUL, 0x2270.
+The importer emits both its signed widening product and a fixed-width
+`Iop_Mul32` row used by the flag calculation. The scalar effect registry
+now admits exact fixed-width multiplication through the shared width and
+operand checks. Known constant products are reduced modulo their result
+width. Unsupported division and malformed effects still refuse.
+
+The native prefix now reaches the PUSH 0x2272, POP 0x2276 and RET 0x228a.
+For declared words (3, 4, 5) it proves AX=50 at the return. For the separate
+declared words (0, 1, 0) it proves AX=3, agreeing with the original DOS
+result. The latter run derives the low product byte 3 at the first PUSH
+and DX=3 after the POP. See `mul-prefix-fixed.log` and
+`mul-prefix-010.log` under `.cache/agent-tool-output`.
+The same checkout's standard CLI still exits 4 with the uninitialized
+SS:BP-2 read in C (`mul-stock-fixed.log`). The focused 122 tests and
+changed-file lint passed.
+
+The first angr C snapshot still has both stores at 0x2272. Per-owner
+snapshots track them through SS lowering. The low-byte store disappears
+exactly between the control-stack-escape and callee-save prune timing
+points. The prune can associate the first PUSH AX with a later POP AX
+despite the intervening POP DX. The outside read of that slot is live.
+See `low-core-1.txt`, `low-owner-states.log` and
+`low-timeline-states.log`.
+
+An independent diagnostic DOS reconstruction restored only that one
+assignment. Borland C++ 3.1 then matched the original on 262144 input
+triples. The original output with the store absent failed the same
+comparison. This diagnostic supplies the emitted six byte parameters
+explicitly. See `low-dos/{VERIFY.C,ROUND.TXT,CONTROL.TXT}`.
+
+The callee-save prune now keeps a candidate stack-slot store when a
+surviving statement references the same slot or an overlapping byte range.
+Two focused regressions exercise a full-word read and a high-byte read.
+Twenty-one frame tests and four runtime frame cases passed. The standard
+CLI now emits the assignment `local_2 = v5` before its first read. The
+tail is conditional and the standard recompile runner requires /dev/kvm.
+
+Borland C++ 3.1 and MS C 5.1 compiled the emitted body and matched the original return
+word in 262144 DOS comparisons per compiler. Removing the assignment from that emitted
+body triggered the comparator. The harness passes the six emitted byte
+parameters explicitly. See `low-stock-verified.{c,log}` and
+the receipts in `low-stock-dos` and `low-stock-msc`. The first failure diagnostic and
+earlier sample mismatch above are historical. The frame pairing census,
+word-parameter interface and whole-program acceptance remain open.
+
+The frame recognizer now follows stack order within the available linear
+instruction span. Each word POP consumes the top word, including a POP
+into an ineligible register. An unresolved control edge, SP update, or
+operand-size override closes the current set of pending candidates.
+A second outstanding push of one register stays an unclassified stack
+word. This prevents the matcher from skipping an intervening temporary
+in order to pair a later POP by register name.
+
+On the original Borland bytes the recognizer reports only 0x2279 to
+0x2284 for combine_args, after POP DX consumes the word at 0x2272.
+It leaves the indirect-call-spanning frame in apply_twice explicit.
+The current apply_twice CLI emitted the same C bytes as the prior run,
+with the same call-input-position refusal. See `pair-real-final.log` and
+`pair-apply.log` under `.cache/agent-tool-output`.
+The standard combine_args CLI retained both data stores with conditional
+tail validation. The fresh Borland DOS build passed 262144 comparisons
+and detected the deleted-store control. Scoped lint and 29 tests passed.
+See `pair-combine-warm.{c,log}`, `pair-clean-tests.log`, and
+`pair-dos/{ROUND.TXT,CONTROL.TXT}`.
+
+### Borland select_and_apply (0x2247)
+
+The direct call at 0x225d has two observed word inputs. The return-edge
+proof accepts both `POP CX` instructions as an exact four-byte reclaim.
+The callee stack effect remains unproven. During scoped resolution of
+`apply_twice`, the nested resolver uses the direct-call index for the
+register-indirect sites at 0x2234 and 0x223a. Both sites lack child proofs
+and call retentions. The interface guard still observes zero materialized
+C arguments at 0x225d.
+
+Evidence under `.cache/agent-tool-output/`:
+`sel-pop-coordinates-states.log`, `sel-pop-coordinates.log`,
+`sel-nested-binding-probe.log`, and `sel-pop-tests.log`.
+
+The existing chained-prefix owner authenticates the state at the first
+indirect CALL 0x2234 under both selector inputs. Selector zero reaches
+CS:IP 01f5:02cd and selector one reaches 01f5:02c2. In both cases DI
+equals the captured IP, the call-row SP is 65500, and changing IP in the
+retained state revokes the proof. Replaying up to 0x223a without the
+first CALL's return proof refuses the prefix. Evidence:
+`apply-prefix-seal-{0,1}.log` under `.cache/agent-tool-output/`.
+
+`prove_scoped_near_register_target_8616` authenticates the exact `FF D7`
+bytes and binds the captured DI to each observed destination at 0x2234.
+Substituting the target or altering the snapshot revokes the proof.
+`CALL SP` requires different evidence because the call snapshot captures
+SP after the return address was pushed. The whole-body stack proof reports
+a 2-byte return delta for `dec_one` and `inc_one` in the separate
+`register-near-leaf-{0,1}.log` probes. Both callees prove segment-effect
+closure with an empty call census, preserve CS on every return, and have
+no DI or EDI writes in their closed native IR. See
+`register-near-leaf-closure-{0,1}.log`. The target proof now yields the
+derived loader address and rejects a substituted address
+(`near-boundary-loader-{0,1}.log`). The resolver now binds the return proof
+to the authenticated row and callee. In the source diagnostic, both sites
+prove under both selectors and the parent call at 0x225d succeeds. The
+standard compiled-module probes confirm the same results and reject a
+substituted target. See `reg-reader-accept-{0,1}.log`. The standard CLI
+still emits `sub_2228()` with both word arguments missing and exits 4.
+The coordinate trace continues to report `CALLEE_STACK_EFFECT_UNPROVEN`
+at 0x225d. See `reg-reader-select.log` and
+`reg-reader-select-coordinates-states.log` under `.cache/agent-tool-output/`.
+The scoped Alias solver now recovers the two-byte return delta for
+`apply_twice` under both selectors. The direct-call adapter accepts it at
+0x225d. With a 30-second scoped rescue budget the lowering trace records
+one argument plan, but the final C still emits `sub_2228()` despite a
+two-word prototype. See `apply-scoped-transport-budget-times.log` and
+`apply-scoped-transport-budget.c` under `.cache/agent-tool-output/`.
+With a 90-second budget the overlay stays current through replay and the
+call is still empty (exit 4). Before SP wrapping, lowering sees both
+physical word sources (`SS:BP+6`, SI) and the two-word prototype, with
+zero AST arguments. See `apply-argument-plan-probe2.log`.
+Lowering can now carry both words from the checked outgoing byte stores.
+The standard CLI emits `sub_2228(tmp_1, tmp_2)` and exits 4 on argument 1
+provenance. The final guard observes outgoing copies at `-0x4,-0x3`
+where it expects input `SS:BP+6`. See `apply-word-standard.log`.
+Final validation now proves the exact PUSH-byte copy route from those
+outgoing slots to `SS:BP+6` on the scoped Borland CLI path. GCC then
+rejects the missing value return. Native cleanup from `0x2260` through
+`RET` at `0x2266` leaves AX unchanged. See
+`copy-provenance-standard-root.log` and `copy-provenance-return-probe.log`.
+The return capture finds the call at `0x225d` and refuses the unknown
+`apply_twice` result contract in `select-terminal-fast-stage.log`.
+The native proof now accepts the exact AX-to-SI-to-AX copy after the
+second `CALL DI` and rejects a substituted source register. The next
+dependency is carrying the scoped callback's proved AX output into
+the direct call result contract. See
+`select-terminal-apply-word-roundtrip.log`.
+
+### Borland nested_arguments (0x228b) and the inc_one interface
+
+The initial direct nested_arguments CLI refused argument replay with
+`ARGUMENT_EFFECT`. Its inc_one call at 0x229f is also the only incoming
+caller summary in the independent inc_one interface solve. That summary
+attributes the three PUSH instructions at 0x2297, 0x229d and 0x229e
+to inc_one. The positive BP planner has already formed the exact two-byte
+body slot at BP+4 but refuses it against the claimed six-byte call.
+
+The original continuation at 0x22a2 pops one word into CX and then
+pushes AX. The two earlier pushes are consumed by combine_args at 0x22a4,
+whose continuation reclaims all six bytes with `ADD SP,6`. In the pinned
+declared replay both direct calls have complete preservation records and
+both entry captures succeed. For the input 2 the first stack snapshot
+contains return offset 0x352 followed by 2, 4, 5. The second contains return
+offset 0x357 followed by 3, 4, 5. SP is 65510 at both call entries and
+CX=2 at the second. A cleanup proof must preserve that POP register
+effect as well as resolve the argument extent. The implementation
+currently recognizes ADD SP for explicit caller cleanup. See
+`abi-plan-trace.log`, `abi-nested-scope.{py,log}` and `abi-nested.log`
+under `.cache/agent-tool-output`. Both interfaces remain open.
+
+A fresh standard CLI run separates the replay failure from the earlier
+caller-width evidence conflict. The initial call-stack lowering creates
+authenticated contexts for both direct calls. Immediately before the
+argument replay the binding check still accepts both contexts. The replay
+then changes the AST so the only argument of the call at 0x22a4 is a
+nested CFunctionCall for 0x229f with no arguments. Context collection
+authenticates one plan and rejects the second as ARGUMENT_EFFECT.
+Its existing guard requires arguments that can be evaluated before
+architectural frame setup. The observed replay both moves the first
+call and still lacks the two carried words. The production CLI exits 4
+and emits the fallback, so no generated function body is accepted.
+See `pop-pass.log`, `pop-replay-states.log`, and `pop-stored.log`.
+The native POP and the two stack snapshots above remain the control
+for preserving the actual order and arguments.
+
+Lowering now reuses the assigned call result when its virtual register offset,
+width, and C type match the requested architectural return lane and the
+producer-to-consumer path has no interfering effects. The normal CLI resolves
+the argument of the call at 0x22a4 to the captured value from 0x229f and keeps
+the two call occurrences separate. This exposes a multiply handler dispatch
+error in pointer-parameter analysis. The handler now takes its mnemonic from
+the decoded instruction and retains only derived evidence for a multiplied
+pointer.
+
+That intermediate CLI run exited 4 with live-out call-interface validation refused.
+At 0x229f it still expects three argument words from the PUSH window and
+sees zero materialized C arguments. At 0x22a4 only the return word is
+materialized. Neither function interface has passed whole-tail validation.
+Evidence: `nest-register-warm.log`, `nest-mul-after.log`,
+`nest-register-focused.log`, and `nest-mul-regression.log`.
+
+The exact Borland target bodies provide an independent stack-access census.
+With offsets relative to each callee's entry SP, `inc_one` reads argument
+bytes [2, 4) and `combine_args` reads [2, 8). Both also read their two-byte
+return address. Their only writes are within [-2, 0) and [-4, 0),
+respectively. All lifted stack accesses resolve using the existing Alias
+stack-state observer across both reachable blocks in each target. The
+logical operand census closes at 4/4 and 10/10 with zero IR refusals.
+The production boundary resolver and registered raw IR also pass CFG
+coverage for both targets and reproduce the same ranges. Evidence:
+`abi-typed-frame.log` and `abi-live-target-footprint-v2.log` under
+`.cache/agent-tool-output/`. The caller still needs to connect those
+ranges to reaching argument definitions across the `POP CX; PUSH AX`
+transition and preserve both register effects.
+
+The callsite summarizer now limits a direct near call's argument window
+when the closed body proves exactly one incoming word, no writes into the
+caller-owned range, and an adjacent POP/PUSH replaces that word. The POP
+still contributes its register effect. The Borland probe at
+0x229f produces one word from SI, physical widths `(2,)`, and zero callee
+cleanup. The 0x22a4 summary still produces only the replaced AX word while
+its caller cleanup remains six bytes. Evidence: `ca-real-summary-v3.log`
+and `ca-tests-v3.log`.
+
+The full caller CLI materializes `arg_4` at 0x229f, retains the separate
+call result at 0x22a4, and reaches the DOS toolchain requirement for
+`/dev/kvm` (`ca-nested-lifecycle-long.log`). The separate 0x2212 baseline reached
+the same external gate. Early target proof publication instead caused a
+stale IR revision in the first new standalone run. The word-consumer
+now defers to a target's lifecycle owner when raw IR is still unpublished.
+The standalone CLI with this guard again reaches the DOS toolchain gate
+without the stale IR refusal (`ca-inc-lifecycle.log`).
+
+The argument scan now carries the older PUSH instructions across the
+proven POP/PUSH replacement. The width, source and instruction-address
+collectors use the same rewind. Contiguous replacement, a unique CFG
+predecessor chain and callee stack effects are all required. Negative
+regressions cover a callee write to the carried words and an alternate
+entry into the continuation. The word-source scan also follows exact
+16-bit register copies through existing reaching-source logic.
+
+The Borland caller now materializes three logical arguments at 0x22a4 in
+the order `inc_one` result, `arg_4 + 2`, `arg_4 + 3`. The C captured
+at the normal compiler boundary retains the result as `v13` and supplies
+it through `tmp_6` to `sub_2267`. Its portable-flat syntax check passes.
+The same C compiled with Borland 3.1 in DOSBox agrees with the original
+`nested_arguments` machine code on all 65536 return values. A deliberate
+input shift is detected on input 0, with expected 28 and actual 39. Evidence:
+`rewind-accepted-payload-{portable-flat,msc-dos}.c`,
+`rewind-canonical-gcc-v2.log`, and `rewind-nested-dos/{SAMPLE,CONTROL}.TXT`.
+The full compiler-coverage gate still needs the declared DOS toolchain
+under KVM and whole-tail validation.
+
+The DOS driver links the same original `inc_one` and `combine_args`
+bodies to the generated caller, so the exhaustive comparison isolates
+caller behavior. A separate DOS register probe observes native CX equal to
+the input after all four sampled invocations, while the generated virtual
+CX remains at its seeded 0x73a1. The returned values still agree for those
+samples. Evidence: `rewind-nested-dos/REGISTRS.TXT`. Return-value
+equivalence therefore leaves the POP's architectural CX effect open.
+Current typed IR still has the 16-bit CX assignment and SP update at
+0x22a2 (`rewind-cx-ir.log`). The structured C snapshot before call
+argument materialization already lacks the CX write
+(`rewind-cx-cast-states.log`), placing the loss before the new rewind.
+
+The Clinic retains the POP's CX virtual definition through variable
+recovery. Structured codegen initially emits it as a local assignment,
+and stack-lowered register carrier pruning removes that assignment before
+the GP-state owner runs. Evidence: `cx-clinic-vvar-summary.log`,
+`cx-codegen-assignments.log`, and `cx-owner-stages.log`.
+
+Native return observation now tags the unique stack-backed GP definition
+it retains. Lowering binds the tag to the exact structured SSA variable
+and publishes the result to the architectural lane before register
+carrier pruning. In the checked C, CX receives the stack word before
+`combine_args`. An independent Borland DOS comparison finds all 65536
+return values and low CX words equal to the original. The generated
+upper ECX word keeps its seeded value. The deliberate input mutation
+is detected at input zero. Evidence:
+`cx-emitted-payload-msc-dos.c`, `cx-nested-dos/SAMPLE.TXT`, and
+`cx-nested-dos/CONTROL.TXT`.
+The final normal compiler payload is byte-identical to the DOS-tested
+payload, and the portable-flat GCC gate passes. The normal DOS compiler
+gate still exits at missing `/dev/kvm`. Evidence:
+`cx-final-payload-comparison.exit`, `cx-final-gcc.log`, and
+`cx-final-c-acceptance.log`.
+
+The diagnostic mode with tail validation disabled has a separate C
+output defect. It emits the first producer into `tmp_1` and uses an
+unbound external `ax` in the second call. GCC rejects the discarded
+comma expression and the Borland DOS link rejects undefined `_ax`.
+Evidence: `rewind-copy-real-source.{c,log}`, `rewind-replay-states.log`, and
+`rewind-nested-dos/POS-DIAGNOSTIC-AX.LOG`.
+
+### Borland inc_one (0x2212)
+
+A DOS comparison against the 11 original Borland bytes found a wrong
+return at input 256. The prior rebuilt body returned 1, while the original
+returned 257. Two Widening transformations confused the size of the stack
+object with the width of its C value: the word recomposition collapsed to
+an 8-bit owner, and the scalar byte projection extracted the high bits of
+that same 8-bit owner. Both now require the owner value to cover the
+proven storage width. Explicit unsigned word owners still fold.
+
+The regular CLI now emits the expression using both input bytes.
+Borland C++ 3.1 and MS C 5.1 each compiled it and matched the original
+return word under DOS for all 65536 input words. The harness supplies
+the two emitted byte parameters explicitly. Incrementing the rebuilt
+result by one triggered both comparators. The formal tail reported
+conditional and the standard recompile launch hit missing /dev/kvm.
+The split parameter interface and full program acceptance remain open.
+See `hi-final.{c,log}`, `hi-final-dos` and `hi-msc-dos` in
+`.cache/agent-tool-output`. The 38 focused tests passed in source and
+receipt-checked Cython.
+
+### Borland dec_one (0x221d)
+
+The direct CLI reports a clean tail and emits the word decrement. The
+subsequent required MS C 5.1 toolchain launch fails because /dev/kvm is
+absent. An independent DOSBox run compiled that C with Borland C++ 3.1
+and compared its return with the 11 original Borland machine bytes
+linked into the same harness. All 65536 input words matched, including
+zero. Adding one to the emitted result was detected. This check covers
+the return word. See `sel-bc-dec.{c,log}` and
+`sel-dec-dos/{VERIFY.C,ROUND.TXT,CONTROL.TXT}`.
+
+### Borland apply_twice (0x2228)
+
+The regular declared CLI emits a partial C body with both register-indirect
+calls. Both sites (0x2234 and 0x223a) project their tagged CS-base addition
+and unsigned word offset to a near function pointer. The lowering rechecks
+the original address on replay. Distinct BP locations +1 and -1 previously
+shared a generated local name. Their proved coordinates now distinguish the
+declarations. A word-sized selector shift cannot certify the full CS base.
+Source and receipt-checked Cython produced identical C, and the focused
+90-test selection passed in both modes. See
+`.cache/agent-tool-output/reg-final-source.{c,log}` and `reg-final-native.{c,log}`.
+
+Both MS C 5.1 and Borland C++ 3.1 compiled this emitted body under DOS.
+For each compiler the output agreed with the 31 original Borland bytes on
+both callback inputs, their count and the return word for all 65536 word
+inputs with increment and decrement callbacks. Both builds detected an
+intentionally changed second argument. See `reg-real-dos` and
+`reg-borland-dos` under `.cache/agent-tool-output` for the compiler logs
+and guest ROUND.TXT and CONTROL.TXT.
+
+A separate Borland run also compared the original CPU SI and DI with the
+emitted register words over the same input range. It checked caller SP
+balance around the original and the emitted SP carrier on return. Flipping
+DI bit zero immediately before the emitted return, with the callback
+arguments and return value unchanged, was detected. The original register
+observer and guest receipts are in `reg-state-dos/{OBS.ASM,ROUND.TXT,CONTROL.TXT}`.
+
+The CLI still exits 4 on call-input position validation. Under the recorded
+entry, the first CALL DI captures DI=IP=0x2c2 (inc_one at 0x2212), the
+return offset 0x2e6 and argument 5. Changing the captured IP invalidates
+the domain. The direct-call record collector refuses both indirect sites.
+The census for the second site stops at the first call boundary.
+
+A diagnostic native replay derives the first continuation 0x2236 from the
+return word pushed by CALL DI, executes inc_one, and loads the second
+continuation 0x223c from the second pushed return word. The recorded argument
+5 becomes 6 then 7. Changing only the declared argument to 65535 produces
+0 then 1 and leaves the original declaration intact. Both runs restore
+SI=646, DI=652, BP=65526 and SP=65522 at the outer return. The regular
+census still refuses at 0x2234 in both runs. The existing return chain binds
+a decoded direct near-call row, while this diagnostic joins the captured
+states manually. See `ret-bc-chain.py` and `ret-bc-chain-{inc,wrap}.log`. See
+`reg-borland-scope.{py,log}`. Function and whole-program acceptance remain open.
+
+The 31 original Borland bytes at image offset 0x2d8 have no MZ fixups;
+their sole direct jump stays inside the body. Linking those bytes as an OMF
+function and calling them under DOS agreed with the MSC-derived emitted C
+on both callback inputs, count and result in 131072 cases. Changing only
+the second callback input was detected. See `ind-cross-dos/extract.py`,
+`ind-cross-dos/ROUND.TXT` and `ind-cross-dos/CONTROL.TXT`. The Borland
+decompilation and whole-program acceptance remain open.
+
+### Function apply_twice still lacks a validated indirect-call tail
+
+The partial C for apply_twice (0x1f90) now passes the current value from
+SS:[BP+6] to both indirect calls, stores each result back into the value
+slot and returns the second result. Lowering previously attributed the CALL
+target operand to its arguments across shared expression nodes. The CLI now
+also emits the register declarations required to compile the partial unit.
+
+MS C 5.1 compiled the emitted body. Under DOSBox, the original and rebuilt
+functions agreed on the return word, callback count and both argument words
+for every 16-bit input with increment and decrement callbacks (131072 cases).
+Changing only the second callback argument triggered the comparator.
+See `.cache/agent-tool-output/args-complete-unit.{c,log}` and
+`.cache/agent-tool-output/args-dos/{VERIFY.C,ROUND.TXT,CONTROL.TXT}`.
+
+The direct CLI still exits 4. The first call at 0x1f9e has a proved
+two-byte return frame and a two-byte argument bound to the push at 0x1f9b.
+The tail validator lacks the target and post-return SP proof it needs to
+admit the call-input positions. Explicitly requesting preservation records for
+all three callsites accepts the helper at 0x1f96 and yields CALLSITE_UNPROVEN
+at both 0x1f9e and 0x1faa (`args-all-sites.log`). The receipt-checked native
+CLI produced byte-identical C and the same exit status as the source CLI.
+Function acceptance remains open.
+
+Under the saved FPTR entry, consuming the authenticated helper record at
+0x1f96 allows the native prefix to complete at the indirect CALL 0x1f9e.
+Its CS:IP identifies 0x1f60 (inc_one). The return offset is 0x51, and
+the first argument is 5. SS:[BP+4] contains offset 0x10 and SS:[BP+6]
+contains 5. Substituting 0x28 (dec_one) for the proved IP makes the
+domain fail revalidation. Reaching 0x1faa still requires a return record
+for 0x1f9e. See `.cache/agent-tool-output/frame-callback-target.py`
+and its log. The discovered target is conditional on this exact entry.
+
+The controlled native replay now reaches both returns. For the recorded
+increment callback the first callee exits with AX=6, SP=2482 and BP=2488.
+The caller's real instruction at 0x1fa4 stores 6 to SS:[BP+6], and the
+CALL at 0x1faa receives 6 with a return offset of 0x5d. The second callee
+returns 7. The outer RET leaves AX=7, SP=2492 and BP=2500. Changing only
+the declared callback and input to the decrement callback and 8 gives
+arguments 8 and 7 and outer AX=6. The diagnostic manually joins authenticated
+entry and terminal simulations. The production boundary still refuses at
+the first indirect CALL. The independent DOSBox MS C 5.1 run confirms both
+call sequences and rejects an intentionally wrong second argument. See
+`.cache/agent-tool-output/callback-chain.log`, `callback-select-dec.log`
+and `next-fptr-dos/SEQTRACE.TXT`.
+
+For both callsites the binary summary reports a word BP-value source at
+offset 6, one push (0x1f9b or 0x1fa7), and live AX return use. Its callback
+parameter fact identifies offset 4 separately. Both rows are in
+`callback-operand-sources.log`. A read-only probe at the normal lowering
+refusal shows that the early codegen inventory is empty. On the later
+pass its owned inventory already contains both exact BP+6 sources
+(`callback-phase-inputs.log`). The direct-position authority still
+refuses at 0x1f9e even with these facts present. A source and native regression now checks that CALL reads its
+target before pushing its return IP when the two words alias. A separate
+unknown-target case verifies that a preceding known IP cannot leak through.
+
+### Function 0x1294 — remaining local work at 0x1310
+
+The diagnostic source and native runs agree on the first local refusal at
+0x16a2:0x16c5 (233,475 shared units). Reusing the leaf return requires
+preserving code-write checks against every enclosing caller. The scoped
+return regression exercises both a changed opcode and a same-byte write.
+The captured positive entry has four written ranges disjoint from five
+caller fetch ranges. General return reuse remains open.
+
+Fresh source and receipt-verified native replays agree on RET 0x170f
+(228,047 shared work units) and the 0x130d call record (198,417). The boot
+proof for 0x1310 exhausts work at 0x16c5 (233,475 shared units).
+The return-state comparison preserved registers, DF, memory, 31 stores and
+1,525 rows at each of the four successful stages. Reusing the child result
+in a caller still requires current byte and code-write checks, exact row
+overlap accounting and fresh binding to the same input. No return-state
+shortcut was enabled. See `continued-frontier-{source,native}.log`.
+
+## Function 0x16a2 — string and pointer-table copy
+
+Function 0x16a2 reaches RET 0x170f in both the source and receipt-verified native replays. Its current
+derivation reproduces. It writes CX=0 at SS:09E0h after copying nine bytes.
+Construction and confirmation cost 230,727 shared work units under the
+256,000-unit, 120-second diagnostic window. The selected source suite passed 158 tests
+(`resume-return-final-source.log`). All 15 selected native modules matched
+their source and binary digests for 72 passing checks
+(`resume-preheader-native.tests.log`). The compiled caller now authenticates this return at
+0x130d (200,446 units; closure census 1 raw, 1 normalized, 1 classified,
+1 materialized, 0 failed). See `resume-live-closure-native.log`. Boot site
+0x1310 still refuses at 0x16c5 in the copy routine with `census_work_exceeded`
+(236,155 shared units in the source diagnostic). See `resume-scan-preheader.log` and `resume-preheader-native.log`. The current
+sandbox's attempt to open /dev/kvm returned ENOENT (`resume-kvm-status.log`).
+
+Before the projection repair at 0x130d the retained closure reported `coverage_incomplete` with
+`ir_not_project_owned` in `resume-scan-closure.log`. A straight-line native
+leaf with a current chained RET reproduced the refusal. Scoped coverage now
+checks the raw native body and full CFG even when every edge is live and
+there are no pending obligations. The focused source regression passed
+(`resume-straight-leaf-final.log`). On the real RET all 11 blocks are live.
+Exactly two edges to 0x16cb are infeasible (from 0x16a2 and 0x16bb).
+The retained projection exposed both and the old census refused with
+`scoped_cfg_mismatch`. A three-block join reproduces this case. The new
+census requires the exact authenticated edge difference and entry reachability.
+Missing and substituted edge evidence both refuse. The native return/transport
+suite passed 38 tests (`resume-live-join-native-suite.log`). Separately, five
+tests with internal call observers failed on the compiled invocation module
+(`resume-straight-leaf-native.log`); the source observer suite passed.
+
+With DF transported, the real counted loop reads nine bytes and reaches
+16-bit offsets SI=0009h, DI=09EBh and BP=09E0h. The first replay still
+merged the direct JCXZ bypass into 0x1706, losing BP. The scalar census now
+checks the preheader's conditional edge from its actual entry state and
+bound native rows before omitting that bypass from the loop-exit join.
+An unknown JZ retains both incoming states. Seven copy controls pass in
+12.52 seconds, including the case where preliminary feasibility retains
+both JCXZ edges. See `resume-scan-df.log`, `resume-copy-guard-red.log`
+and `resume-copy-guard-controls.log` under `.cache/agent-tool-output/`.
+
+At the return of 0x16a2, a diagnostic with 256,000 shared units and a
+120-second request window identifies the store at 0x1706 (`MOV [BP],CX`).
+With an authenticated 0x1764 return record, this refuses after 194,354
+units (`resume-scan-diagnostic-window.log`). The zero-, one- and two-string
+MZ controls isolate the counted copy in seconds. The one- and two-string
+cases originally refused the final store. Their typed LOOP itinerary now
+carries BP through each visit, producing 0202h and 0204h respectively,
+with the copied bytes verified. An attempt to overwrite fetched code and
+a partial itinerary beyond the visit bound both refuse. See
+`resume-counted-red.log`, `resume-counted-negative.log` and
+`resume-counted-final-suite.log` (155 passed). The first real replay with
+this change still refuses 0x1706 (`resume-counted-parent.log`).
+The ordinary integration gate exited 2 on ENOSPC during decompiler-contracts.
+Verified cleanup removed 341,414,426 bytes of superseded Cython cohorts, build objects and generated C. The retry
+is recorded in `resume-plan-pipeline-retry.log`.
+
+The real copy reaches its LOOP header with BP=09DEh, CX=1, SI=0 and
+unknown DF after returning from 0x1764. It reads the first byte, then
+loses the next source address (`resume-counted-state.log`). Independent
+CLD/RET and STD/RET helper controls reproduced this loss. Scalar call
+reconciliation now exposes the agreed DF of every authenticated return,
+including a nested near call. Conflicting, unknown and missing RET exits
+leave DF unknown. See `resume-callee-direction.log` (before) and
+`resume-df-closure.log` (41 passing checks including revocation).
+
+## Function 0x1764 — resize decision and return
+
+At 0x16c8, SCASB now transports the proven DF through a partial FLAGS
+word. The call at 0x16dc enters 0x1764 with AX=000Eh. Under the
+five-handle diagnostic environment the unsigned comparison branches
+from block 0x176c to 0x1797. The fallthrough to 0x1772 is infeasible,
+so this invocation returns at 0x17a0 without resizing. The source replay
+and the receipt-checked Cython edge-feasibility module both prove the
+return (170,892 units) and authenticate its call-preservation record
+(146,639 units). These measurements use a diagnostic budget of 192,000.
+A direct query for the bypassed INT 21h previously reported a stack
+write refusal at 0x1775 after reaching the dead block with an empty state.
+The feasibility owner now publishes a disconnected target after the bounded
+forward/backward walk finishes. The root census returns `callsite_unreachable`
+for 0x178c. The return proof for 0x17a0 still succeeds. The parent query
+at 0x170f, using the authenticated record, reaches the 192,000-unit shared
+diagnostic limit (192,001 charged). See `resume-scan-parent-green.log`
+and the focused regression `resume-dead-call-green.log` (110 passed).
+An additional 131 source checks passed in `resume-domain-regression.log`.
+All 15 selected Cython extensions matched their build receipts for the
+46 passing tests in `resume-native-dead-call.log`. With the full native set
+the whole startup diagnostic exceeded the wall deadline before 0x130d
+(`resume-return-native-final.log`, 127,707 units).
+
+At 0x1776 the ALU also folds the concrete count in RCR AX,1. Before
+SCASB recovered AX, a diagnostic replay could follow the resize branch
+to the interrupt with AH=4Ah and ES=0100h but without a proven BX.
+Matched SCASB controls check both directions and a negative mask with
+unknown CF. Evidence under `.cache/agent-tool-output/` includes
+`resume-scasb-return.log`, `resume-edge-native-return.log`,
+`resume-partial-direction.log` and `resume-rcr-registered-suite.log`.
+
+The production source path now crosses both nested near calls in function
+0x1346 (0x13fd to 0x14a2 and 0x1406 to 0x1493). It binds a unique child
+record and matching input capture, checks the original CALL bytes before
+and after the transfer, checks prior writes against protected code and
+consumes the complete callee exit. Returning invalidates the initial DOS
+device authority. A speculative call with unknown DF refuses before its
+native census when its required scope has known DF. Neither work limit
+changed. Raw boot site 0x130d in 0x1294 is now reachable and replays under
+the five-handle diagnostic and the 192,000-unit diagnostic limit (154,394
+units). See `.cache/agent-tool-output/live-nested-early-df.log`. The
+three-function DOS regression reaches the next outer CALL under the original
+state and refuses the same call after changing its nested AX input.
+
+The 0x130d construction charges 138,739 units; independent completion
+adds 15,655 in the same diagnostic traversal. Seven of the construction
+censuses recheck the parent at 0x1308. Under a fresh diagnostic traversal
+0x130d binds the 110-byte callee 0x16a2 (11 blocks, RET 0x170f). The
+chained proof reaches 0x16dc, its only CALL, whose rel16 target is 0x1764.
+See `.cache/agent-tool-output/live-nested-next-function.log`,
+`live-nested-next-native-rows.log` and `live-nested-repeat-counts.log`.
+
+Earlier diagnostic history follows.
+
+Caller 0x1294 now transports proven DF across the ordinary CALL at 0x1308.
+With an identical register snapshot, memory overlay, DF, service authority and
+call edge, the nested simulation uses the authenticated 0x1346 return partition.
+In the 192,000-unit diagnostic it passes the dead block 0x136c and stops at
+the first live nested near CALL, 0x13fd (callee 0x14a2), with
+`callee_write_unproven`. Replaying the declared device loop recovers BX=FFFFh at the call.
+Replaying the comparison loop under the same authenticated RET coordinate
+also recovers CX, ES and the entire memory overlay. On the source path the
+current state at 0x13fd matches the retained 0x14a2 entry byte-for-byte,
+including DF; its callee bytes have yet to enter the nested census. The
+diagnostic stops after 142,736 units at this CALL. See
+`.cache/agent-tool-output/live-boot-final-seed.log`. With the unchanged 128,000 budget, the rebuilt Cython
+extension accepts the record at 0x1308 and refuses 0x130d at 131,727 charged
+units. With a diagnostic limit of 192,000 the same extension reports
+`callee_write_unproven` at 0x13fd (141,716 units). See
+`.cache/agent-tool-output/live-final-partition-native.log`; 181 focused tests pass
+in `live-final-partition-suite.log`.
+The small DOS regression in `tests/ir/test_scoped_return_reachability.py`
+reaches the caller's next CALL with BX=FFFFh and five device receipts in
+order; disabling only the nested loop transfer gives `store_address_unproven`.
+
+An isolated diagnostic at 0x13fd revalidates the child record, checks the
+original CALL bytes, imports 0x14a2, proves prior writes disjoint from the
+protected code, simulates its body, and reconciles its exit. It then reaches
+the second near CALL (0x1406 to 0x1493) and refuses the incoming capture.
+Register lanes, DF, known bytes, unknown addresses and taint match. The
+sole mismatch is the initial DOS-device environment digest: an ordinary
+near return invalidates this authority. Honoring that lifetime makes the
+second capture match in full. The disjointness check for 0x1493 fails
+with an exhausted census work budget before it can form the protected
+interval union. This run establishes neither an overlap nor disjointness.
+See `live-final-nested-memory.log`, `live-final-nested-device-lifetime.log`
+and `live-final-nested-overlap.log`.
+These steps are diagnostic only; the production nested-call consumer still
+refuses at 0x13fd. See `.cache/agent-tool-output/live-final-nested-transfer.log`.
+
+SIMPLE 0x1346 now produces a conditional preservation record for its caller
+at 0x1308. The live EB E5 jump at 0x13c2 has CS=0110h and proven target 0x13a9;
+the same site witness refuses the foreign jump at 0x14d9. A native return view
+retains separate authenticated jump-site domains across consumers. The full
+28-block reachable partition closes with six callsites and one RET at 0x1409.
+Four INT 21h sites bind their service relation, intersecting preserved lanes
+across repeated visits; the two near calls bind their exact entry records.
+AH=35h omits ES from the retained segment set. The state keeps these effects
+separately from byte-proven stack probes. The record at 0x1308 passes
+`complete_for(parent)`. The fresh declared-entry attempt at boot site 0x130d
+still exhausts census work. The source and freshly rebuilt Cython runs both accept the record
+at 0x1308 under the diagnostic device table (see
+`.cache/agent-tool-output/live-effects-native.log`). See `.cache/agent-tool-output/live-jump-discharge.log`,
+`live-outer-typed.log`, `live-outer-ledger.log` and `live-outer-fresh.log`.
+
+### SIMPLE function 0x1346 returns under its diagnostic entry
+
+The public return domains at 0x14b4 and 0x14a1 authenticate both helper effects.
+With both collected call records, the domain at 0x1409 passes public replay.
+The enclosing startup call 0x1308 -> 0x1346 still refuses with
+`entry_domain_call_budget_exhausted` (128,418 units), and the next boot site
+0x130d remains unproved. All observations use the diagnostic device table.
+The enclosing boot call at 0x1308 still needs a preservation record. Of
+37 blocks in 0x1346, 28 are reachable. Its backward selector jump
+0x13c2 -> 0x13a9 is reachable; the other pending selector jump at 0x14d6
+is unreachable. The caller must consume positive selector evidence for the
+former together with the return partition. The retained terminal witness
+for 0x1409 alone spends 107,507 units when publicly replayed in a fresh
+declared-entry traversal (`.cache/agent-tool-output/return-outer-graph.log`).
+Evidence: `.cache/agent-tool-output/return-second-clean.log` and `return-outer.log`.
+
+### SIMPLE scoped return at 0x14b4
+
+The exact call at 0x13fd now has a conditional preservation record. The collector
+consumes a supplied, authenticated return domain; the prefix at 0x1406 passes its
+public replay with this record. Reproduction uses the explicit five-handle launch
+and declared-entry allowance. Automatic discovery under the ordinary launch,
+the enclosing caller and whole-program acceptance are open. See
+`.cache/agent-tool-output/return-view-collected.log`.
+
+
+### SIMPLE 0x1346 — return from the helper at 0x13fd
+
+The scoped index for 0x1346 contains a unique row at 0x13fd and authenticates
+its direct target 0x14a2. The nested census records the excluded edge
+0x14a2 -> 0x14a6 but exhausts the existing shared work limit. The ordinary
+selected-call collector returns entry_domain_call_callee_unresolved; supplying
+that record to the 0x1406 query still yields call_boundary_unproven at 0x13fd.
+See .cache/agent-tool-output/service-loop-scoped-helper.log and service-loop-collect-helper.log.
+
+The diagnostic five-handle environment now admits both the complete device-query
+loop and the state entering the call at 0x13fd. The previous 0x13de store refusal is
+closed on that surface. Binding the helper at 0x14a2, proving its return, and using
+that evidence in the remaining caller are separate obligations. The archived
+declaration has no recorded device-handle table. See the current trace under
+.cache/agent-tool-output/service-loop-after.log.
+
+
+The next call at 0x1406 refuses at 0x13fd without a supplied return certificate.
+The statically admitted SI and DI are both 00feh; the CPU witness executes
+the helper's entry compare, conditional jump and near RET (service-loop-helper-cpu.log).
+That witness does not discharge static call-boundary ownership.
+
+### SIMPLE 0x1346 — indexed store at 0x13de
+
+Replaying the first comparison loop now admits its exact exit. Proving the returned
+AX=4400h query at 0x13e6 reaches the store in AND byte [BX+C2h],BFh at 0x13de
+with an unproved effective address. The current-tree trace shows BX=4 on the first visit and unknown on the next; DS=017bh and DI=9 survive. See .cache/agent-tool-output/multiexit-store.log.
+Closure requires covering every feasible store and interrupt visit, with the pre-call
+state valid for all visits. The five-handle environment is diagnostic.
+
+### SIMPLE 0x1346 — comparison destination index on the device-query path
+
+Proving the prefix through 0x13e6 with an explicit five-handle diagnostic environment
+fails at instruction 0x13b5 with comparison_destination_index_unproven. Prefixes
+queried at 0x13b5 and 0x13c2 separately complete. The IR invocation census owns
+the path register merge and the repeated comparison needs a proved destination.
+A traced run authenticates the first IOCTL crossing for BX=4, producing DX=8002h
+and a six-byte frame at linear 2186h. The overall census discards partial receipts
+on refusal. See .cache/agent-tool-output/live-handle-effects.log.
+Reproduce with .cache/agent-tool-output/u1-preentry/ioctl-live-frontier.py both.
+Closure requires a proved DI on each admitted path or evidence excluding that path.
+
+
 <!-- r199-current -->
 ### Current structured failure visibility and SIMPLE identity
 
@@ -622,8 +1392,13 @@ storage is referenced by a statement outside the frame pair stays, together with
 defining what it reads; a pair nobody outside reads is still pruned completely. Storage identity is
 value-based (temporary number, register, stack slot, runtime-state lane), never object identity.
 
-**BUILDS:** `inertia/lowering/real_mode_linear.py` takes ≈44 s of Cython plus ≈9–10 min of gcc at
--O2 (9.4 MB extension). `inertia/lowering/call_stack_input_contracts.py` is pathological for
+**BUILDS (2026-12-04):** `inertia/lowering/real_mode_linear.py` is a re-export facade; the
+implementation lives in eighteen `real_mode_linear_*.py` parts (565–2479 lines, 0.3–0.9 MB
+extensions). One part costs ≈30–100 s of Cython plus gcc at -O2 on a loaded host; the former
+23.7k-line monolith took ≈44 s of Cython plus ≈10 min of gcc quiet (33 min loaded, 3.3 GB RSS,
+9.4 MB). Rebuild only the edited part with
+`tools/dev/build_cython_module.py inertia.lowering.real_mode_linear_<part>`; rebuild the facade
+last, because its extension replaces the monolith's. `inertia/lowering/call_stack_input_contracts.py` is pathological for
 Cython (no C output after 15 min at HEAD) — do not rebuild it; add new shared contracts in a small
 new module instead (as `runtime_sp_ownership.py`).
 
@@ -2015,6 +2790,109 @@ the native-effect stage refuses for one callsite that 46 sibling derivations pro
 
 ### Why every first-batch "passed" case stays `full_program_accepted=false`: the undeclared lane cannot authenticate a C startup (2026-12-02)
 
+The declared SIMPLE prefix with kvikdos split-tail allocation reaches the
+first near call at 0x1308. The proof to the call of main at 0x1321 now
+requires a checked call/return relation for the callee at 0x1346. Reproduce
+with `.cache/agent-tool-output/u1-preentry/static-split-prefix.py both`
+using the project interpreter and `PYTHONPATH=.`. The successful shorter
+prefix records both DOS services and the three allocator writes.
+With call-record resolution enabled, the same target takes 42.37 seconds;
+the stored failure at 0x1308 is `entry_domain_call_budget_exhausted`.
+See `.cache/agent-tool-output/static-split-call-final.log`. The caller
+surface now preserves import refusals and can print the exact refusal site
+under timing diagnostics.
+
+The raw boot retry now requests the first refused prefix call, reruns the
+census with its evidence, and requests another call only if the census
+reaches it. The same SIMPLE query took 30.03 s and retained
+`entry_domain_call_callee_unresolved` at 0x1308. Its callee CFG includes a
+route through 0x136c, 0x14d6 and 0x1338. A declared execution reads 0000
+from 017b:00f4 at 0x1366 and branches from 0x136a to 0x139a instead.
+The original word comes from MZ file offset 0x9a4 with no overlapping
+relocation. The memory hook observed only the two-byte read through this
+branch. The checked caller-to-callee probe now consumes the version, vector query
+and vector update at 0x1348, 0x1350 and 0x1362. Under that entry authority
+it proves the word load and excludes the edge from block 0x1364 to 0x136c.
+A seeded loop head grows its executable predecessor edges to convergence.
+Every withheld transition must be justified by final branch observations.
+A reachable backedge may widen the input and activate either successor.
+The compiled callee prefix reaches 0x139a and next refuses the internal
+exit of REPE CMPSB at 0x13b5. Neither the return nor the enclosing call
+to main has been proved. See `.cache/agent-tool-output/136a-confirmed.log`
+and `.cache/agent-tool-output/136a-main.log`. For the REP boundary,
+`.cache/agent-tool-output/u1-preentry/callee-rep-effects.py` checks the
+actual input bytes against the guest's continuation registers. REPE CMPSB
+at 0x13b5 compares one differing byte (CX=11, SI=155, DI=1, ZF=0).
+REPNE SCASB at 0x13be scans eight bytes (CX=32759, SI=155, DI=9, ZF=1).
+The static first-visit effects now agree with the declared replay. The caller's
+CLD at 0x12f9 supplies DF=0 at the call at 0x1308. The comparison loop has eight admitted blocks and one
+incoming edge, 0x13a5 → 0x13a9. The scalar census now carries DI=0 on entry
+and DI=9 on the second visit. Known-bits guards determine each successor.
+The census checks all eight blocks and the actual exit before publishing.
+The chained prefixes to 0x13b5 and 0x13c2 succeed with the original service
+receipts. Both compiled admissions are checked explicitly in
+`.cache/agent-tool-output/region-complete.log`. A 26-byte native control reaches a real CALL with DI=0x201 or
+DI=0x202 depending on the bound. A scan that restores DI on every iteration
+exhausts its budget without publishing a complete call premise.
+
+Before the cold terminal selection change, at 0x13e6 a standalone scalar simulation started with only 946 shared units available.
+The exhaustion check sees 20,020 shared units and 10,982 local units. An
+attribution by callsite places 6,898 units at feasibility accounting for
+0x13e6 and 3,894 at the same boundary while reproving the parent at
+0x1308. Native effect import accounts for another 1,976 and 3,254
+respectively. With the CLI's native-import request active, scalar simulation
+starts at 18,490 and refuses at 20,047 shared units. See
+`.cache/agent-tool-output/region-work-attribution.log` and `region-request-budget.log`. An
+independent diagnostic that binds the fetched bytes at each visited block
+admits the store at 0x13de and reaches INT 21h at 0x13e6 with AX=0x4400.
+The scoped public chained proof now selects the callee blocks for 1,910
+units instead of 3,783. Before correcting the queried INT transfer, it refused at the byte store at 0x13ef on a loop
+path (`store_address_unproven`). The scalar store at 0x13de sees DS=0x017b
+and BX=4 and binds one byte at 0x1876. At 0x13ef both DS and BX are
+unknown (`.cache/agent-tool-output/chained-terminal-store.log`). Both
+earlier prefix admissions survive.
+See `.cache/agent-tool-output/chained-terminal-frontier.log`.
+The queried call used to save registers and clear them even when a successor
+flowed around a live backedge. A short loop could thereby admit an unknown
+INT return. The scalar proof now requires an authenticated return effect for
+such interrupts. An acyclic prefix can still stop at entry, and a version
+query with a declared relation passes the loop control. The production
+SIMPLE source proof now reports `declared_service_unproven` at 0x13e6.
+See `.cache/agent-tool-output/queried-int-frontier.log`.
+The preceding declared AH=4Ah resize now transports the proven CF result
+and preserves the incoming DF even when EFLAGS is only partly known. Native
+success and failure controls execute STD and a flag-writing OR before INT.
+Both can prove the opposite branch unreachable and preserve DF to the next
+CALL. The same checked SIMPLE prefixes remain admitted. The compiled
+queried-INT backedge control is in `.cache/agent-tool-output/queried-int-compiled.log`.
+A declared static device-information response remains outstanding. The static service
+environment digest now binds the declared handle inventory and each exact DX
+response. Reordering the table preserves identity. Changing a handle, changing
+its response, or removing a row invalidates the identity. The SIMPLE chained
+baseline fixture declares no device table. The static catalog now mints
+`device_info` sites for AX=4400h when the initial table and DOS entry are
+declared. A wrong selector, substituted digest or fixed BX answer refuses.
+With an explicitly diagnostic handle-4 table, the public chain authenticates
+the site and reports `device_handle_binding_unproven` before publishing any
+DX or CF. The static crossing trace observes version and resize in the
+parent, the direct call at 0x1308, then version and vector query/update in
+the callee. Live handle identity must survive every feasible predecessor
+and the authenticated call-entry transfer. See
+`.cache/agent-tool-output/ioctl-site-frontier.log` and
+`ioctl-static-handle-path.log`.
+See `.cache/agent-tool-output/region-final-public.log`, `region-ambient-budget.log`
+and `loop-walk-fetched-extension.log`.
+
+Pure branch transfers also grow executable predecessors at interior joins.
+Enabling that optimization for arbitrary callbacks changed required call
+and repeat consultations in 12 regression cases. Those callbacks retain
+their existing schedule.
+The other reported jump at 0x13c2 occurs in the actual execution.
+Evidence: `.cache/agent-tool-output/1308-demand-simple.log`,
+`1308-cfg-final.log` and `1308-callee-watch.log` in the same directory.
+
+
+
 **Definition** (`tools/compiler_toolchain/compiler_coverage_result.py`): `full_program_accepted` is
 `outcome=passed` AND `coverage_scope=full_program` AND `proof_discharge=unconditional`. The three passing
 cases (bl-msc51, bn-msc51, apw-msc51) are `conditional`: main's entry premise is a
@@ -2060,6 +2938,120 @@ Receipts `.cache/std-bl-msc51/case-000`; probes `.cache/agent-tool-output/std-su
 
 **Consequence:** today only the declared lane can pass a first-batch case. "Accepted" needs an undeclared
 entry chain. Bounded next actions, in dependency order:
+
+Direct raw-boot observation (2026-12-04): on the retained
+`.cache/std-bl-msc51/case-000/SIMPLE.EXE`, installing the production MZ intake
+and querying its undeclared startup at `0x10194` for the call to main at
+`0x10221` returned `DECLARED_SERVICE_UNPROVEN` at instruction `0x10196`
+in the entry block. The same query up to the interrupt instruction itself
+returned a premise without a failure. Both queries and intake took 5.78 s
+together. This directly observes step 4 above independently of the inferred
+caller-chain deadline in step 3. Reproducer and full receipt:
+`.cache/agent-tool-output/startup_static_probe.py`,
+`.cache/agent-tool-output/startup_static_probe-c.log`.
+
+The complete prefix at the interrupt retains `AH=0x30` and no value for
+`AL` (`.cache/agent-tool-output/startup_service_inputs.log`). The next
+instruction compares the returned `AL` with 2. The existing declared
+version-response contract requires input `AL=0`; using it unmodified for
+this static prefix would silently assume an input. The frozen profile and
+both host receipts bind the same kvikdos executable digest. The local
+kvikdos version-handler source (`intdmisc.c`, AH=30h) sets AX independently
+of AL but selects BX using AL. Applying that model to a census requires
+evidence binding the backend and the active interrupt handler at the callsite.
+
+For the frozen kvikdos runner the source-to-executable link has now been
+verified: recompiling the local sources with the Makefile's gcc command
+reproduced SHA-256
+`a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942`,
+also recorded by both host receipts. On normal top-level MZ launch,
+`loader.c:460` initializes AX to zero. In SIMPLE the first four image
+bytes at CS:0194 are `b4 30 cd 21` with no overlapping relocations.
+AL is therefore zero on this specific launcher path. The fresh VM vector
+initializer in `run.c` installs INT 21h at 0054:0021. The first guest
+instruction changes only AH. With this vector and selector the kvikdos
+handler returns AX=0005, BX=ff00 and CX=0000; the following unsigned
+comparison of AL with 2 takes the branch past INT 20h. DOSBox has a
+different handler: its version comes from the current PSP and BX for
+selectors 2..255 retains BH. These models require separate ownership.
+The outstanding intake work is to carry authenticated launch mode, actual
+image placement, entry registers and live vector ownership into the static
+prefix. Using the MZ header alone still requires refusal. Build command
+and hashes: `.cache/agent-tool-output/u1-runner-build/`.
+An independent host probe linked to those sources called the production MZ
+loader on SIMPLE and then the production INT 21h dispatcher with the two-byte
+prefix applied. It observed entry 0110:0194, AX=0000, FLAGS=0202,
+SS:SP=0199:0800, PSP version word 0005, and the three response words above.
+Its log is `probe.log` in the same directory. This tests the loader and
+dispatcher directly; the hardware INT frame and the static census were
+outside the probe.
+
+A second probe runs the same kvikdos sources through normal argument parsing
+and guest preparation. Only the hypervisor backend is replaced. It captures
+conventional memory and the registers submitted at the first vCPU run. For
+SIMPLE it records AX=0, FLAGS=0202, DS=ES=0100, CS:IP=0110:0194,
+SS:SP=0199:0800 and IVT[21h]=0054:0021. The declared boot with those bytes
+and no service stops at 1296. Adding only the AH=30 version relation moves
+the first refusal to 12f0, the AH=4A resize. The prefix there proves ES=0100,
+AX=4aff (AH and AL individually) and BX=107b. These probes exercise the
+conditional lane with no per-function capture.
+
+The existing `kvikdos_single_tail` resize policy rejects this launcher's
+initial MCB. It expects owner 0192 and a size-word-only update. The pinned
+runner stamps owner 0100 and turns the used final block into an M block on
+shrink. A direct native dispatcher probe using the captured initial memory
+and the proven ES/AX/BX returns CF=0 and preserves AX/BX. It writes two
+MCB headers: the used block at physical 0ff0 has size 107b and the free Z
+block at 117b0 has size 8e84, previous size 107b. Seventeen bytes differ
+across the two headers; all other captured bytes are unchanged by the
+dispatcher. Requests of 9f00 (unchanged) and 9f01 (over capacity) preserve
+memory. The latter returns AX=8, BX=9f00, CF=1. Request 9eff, which leaves
+only space for the free header, terminates this host runner with status 252.
+The current runner requires a distinct resize relation that publishes both
+memory effects and distinguishes host termination from guest service return.
+Evidence, including per-input exit statuses: `.cache/agent-tool-output/u1-preentry/`.
+
+The frontend relation `kvikdos_initial_resize` now computes the two header
+postimages and distinguishes success, guest error, host termination and
+unproven inputs. For 136 independent native dispatcher invocations the
+registers, both resulting headers and host status agreed with the projection.
+A concrete Unicorn startup replay of the retained SIMPLE image with the
+version and resize responses reached the first CRT call at 1308. Its callee
+queries the DOS version again and then requests vector 0 (AX=3500 at
+1350). See `check-model.log` and `replay-simple.log` in the same directory.
+Static acceptance still needs authenticated platform selection, current
+header evidence and publication of both header effects at the resize site.
+
+The software-CPU diagnostic now runs the normal kvikdos argument parser,
+loader, interrupt dispatcher and DOS exit path, exchanging guest CPU and RAM
+state at HLT boundaries with Unicorn. SIMPLE reached main (0110:00fa) and
+exited 255 after twelve native service dispatches. Its startup queried vector
+0, installed a temporary handler, queried device information (AX=4400) for
+handles 4 through 0, and later restored vector 0. Borland POINT additionally
+queried vectors 4, 5 and 6 and restored their previous contents. Across SIMPLE
+and the two retained original/rebuild pairs, all 27 query/set responses agreed
+with the frontend vector relation for ES, BX and the live four-byte IVT slot.
+The two pairs and six source mutations reproduced the DOSBox exit codes.
+
+The device-information input requires a launch binding: with unchanged SIMPLE
+and handle 0, native DX was 80a0 for character-device stdin and 8002 for pipe
+stdin. Both executions returned 255. An exit-code match cannot discharge the
+descriptor premise. New pinned original-build launch records carry the actual
+POSIX standard-stream types. When stdin is inheritable, the measured duplicate
+is passed to the child explicitly. Rebinding the parent fd 0 to a character
+device between measurement and launch still delivers the original pipe to the
+child. Closed and close-on-exec stdin produce an unknown input type. Historical
+reports lack this evidence. New original-build receipts for the measured kvikdos
+binary also retain the initial DOS device table derived from those stream
+types. Unknown stdin omits handle 0. AUX follows stderr and PRN follows
+stdout. The projected DX and clear CF agree at 0x13e6 for all five handles
+in both the retained pipe and character-device controls. This table describes
+launch time. Static IOCTL consumption must also establish that
+the program has kept the corresponding DOS handle binding through the site.
+These software runs neither execute KVM nor discharge the
+static proof. Logs and the bounded CPU bridge are in
+`.cache/agent-tool-output/u1-native-replay/`; `check-SIMPLE.log` and
+`stdin-pipe.log` show the descriptor control.
 
 - **U1** Built-in typed DOS service contracts for the interrupt sites on the startup path (int 21h
   AH=30/4A/4C, int 20h), owned by the frontend — or an explicit plan decision that batch acceptance is
@@ -2334,3 +3326,55 @@ Direct probe of main `0x22aa` on the rebuilt tree after the two lowering fixes: 
 **Test debt observed while closing (pre-existing):** with the edited modules loaded from source, 13 mock-drift failures are HEAD-identical (`test_x86_16_stack_aggregate_objects.py` ×11, `test_x86_16_tail_validation_fingerprint.py::test_expr_fingerprint_does_not_cache_temporary_simplified_rebuilds`, `test_x86_16_segmented_stack_alias.py::test_structuring_stage_does_not_relower_ds_globals_after_validation`), `test_recompile_check_msc51_uses_strict_kvikdos_drive_mounts` expects a staged `Microsoft C v5.1` mount while the registry points at `inertia_player/dos_compilers`, and `test_sidecar_metadata_cache_sources_do_not_include_cli` names a `tools/signatures/omf_pat/py.py` that no longer exists. Against the compiled tree ten more fail because they monkeypatch compiled `real_mode_linear` functions and pass only against sources (`test_x86_16_segmented_runtime_lowering.py` ×8, `test_x86_16_assignment_lvalue_casts.py` ×2). The CLI copy `_promote_direct_stack_cvariable` (`inertia/cli/cli_stack_locals.py`) records no variable-manager type yet.
 
 **Host notes (2026-12-03 evening):** `/home` was 100 % full (15 MB free); 2.3 GB of `.inertia_decomp_cache` entries unaccessed for more than three days were pruned (2720 files; the cache keeps its top-level guards). The root filesystem was also 100 % full; `/tmp/avtest/osbig.disk-backup` (9.7 GB) and `/var/log` (4.1 GB) are not this project's and were left alone. Two old crash dumps under `/var/crash` (gdb, pytest) were removed to restore tool output.
+
+### `function_pointers@bc31-small`: the normal caller route crosses `main`'s first `apply_twice` call; test debt seen while regressing (2026-12-06)
+
+**Round.** The 2026-12-06 entry in `reference/compiler-coverage-plan.md` (after the FPTR second-selector paragraph) records the typed frontier (`call_boundary_unproven` at `main:0x22ba`, and `callee_write_unproven` at `apply_twice:0x2234` under an entry-scope record), the three owner changes and the probe numbers. The sources are uncommitted: the round rests on uncommitted return-domain work by another session in the same two modules (`inertia/ir/entry_domain_call_preservation.py`, `inertia/ir/real16_invocation_domain.py`) and cannot be committed alone. Patch backups: `.cache/agent-tool-output/{r290-round-1206-fptr-normal-route.patch,patch-1206b-worktree.diff}`.
+
+**Test classification of the focused set** (26 files selected by `tools/dev/agent_test_focus.py` for the two modules and the two test files). Compiled tree with xdist: 737 passed, 32 failed (`r273-focus-compiled.log`, failed list `r273-failed.txt`). The same files serially, with the session-start copies of the two modules served from source (`ab_loader.py`, copies under `ab-before/`): 747 passed, 22 failed (`r292-focus-ab-before.log`, failed list `r292-failed.txt`). The 22 are the same tests on both sides. The other 10 fail only on the compiled tree and are all in the 2026-12-04 compiled baseline (`consumers2-failures.txt`): they monkeypatch functions of these two modules (`test_entry_collection_sibling_freshness.py` ×2, `test_native_feasibility_map_binding.py` ×7, `test_x86_16_invocation_partition_census.py::test_census_rejects_dropped_suffix_with_unchanged_frontend_extent`), and compiled callers bind such callees directly. No failure of the set is attributable to the round. A meta-path loader does not reach xdist workers, so a source/compiled A/B of this kind has to run serially.
+
+**Undiagnosed, identical with the session-start modules** (`r275-ab-before.log`, `r275-ab-after.log`): `tests/integration/test_x86_16_per_edge_frame_premise.py::test_collect_route_reports_pending_not_unresolved` expects `CALLEE_INCOMPLETE` and receives `CALLEE_UNRESOLVED`; `tests/ir/test_x86_16_invocation_domain_boundaries.py::test_authentic_unknown_effect_refuses_at_classifier` fails `assert not True` at line 195. Both come from uncommitted work in the tree.
+
+**Compiled-only in the five nearest test files:** `test_revoked_parent_after_nested_replay_is_a_refusal` monkeypatches a `ccall` function; it passes with the module served from source (`r272-hybrid-one.log`) and is listed in the 2026-11-27 compiled baselines (`baseline-head-7files.log`, `consumers2-failures.txt`).
+
+**Architecture gate red in the uncommitted tree:** `check_decompiler_architecture()` reports 306 violations (`r281-arch-full.txt`: `promoted-typed-file-dynamic-attr` 194, `promoted-typed-public-annotations` 31, `x86-16-typed-promotion-coverage` 28, …; the largest path is `inertia/lowering/call_stack_inputs.py` with 45). The 8 in `real16_invocation_domain.py` are `getattr` debug lines present at HEAD; the round adds none.
+
+**Host notes (2026-12-06).** `/` is 100 % full (87–95 MB free; other sessions' directories under `/tmp`: `avrecheck` 5.1 GB, `mrwork` 2.3 GB, `avast-sub` 1.8 GB) and `/home` has about 365 MB. The tool output capture, which lives on `/tmp`, was lost twice; outputs now go to files under `.cache/agent-tool-output/`. On a loaded host one probe hit the 50-second request deadline at 58,351 census units (`r244-repl-probe.log`), so wall times measured under load are inconclusive and no limit was raised.
+
+### `function_pointers@bc31-small`: second round of the caller route; census cost is the next gate (2026-12-06)
+
+**Round.** The second 2026-12-06 entry in `reference/compiler-coverage-plan.md` records four owner changes (traversal-scoped recall of an accepted parent chain replay; an interior direct call bound through its callee's RET; a census context keeping the native rows of every scoped selection it crosses; the declared caller retry route reading the refusal a refused replay enrolled instead of deriving the identical caller census again), the typed frontier, the unit ledger and the suite-lane stop. Patch backup: `.cache/agent-tool-output/patch-save-2026-12-06/`.
+
+**Suite lane (first gate of this case, quiet host, `r358-suite-fptr`).** The whole-case harness with the seven-entry declaration `.cache/agent-tool-output/fptr-all-entries/declared-fptr.json` refuses in 0.32 s: `harness_failed`, `closure_refused`, `declared closure incomplete: pending_heads=[] unresolved_callsites=[0x2228:0x2234,0x2228:0x223a]`. Build and guest run succeed (exit 255); `decomp_funcs=0`, no rebuilt program. `declared_discovery_from_index_8616` asks the direct-target resolver for every decoded CALL (`inertia/cli/declared_function_discovery.py`), so a register-indirect CALL row is unresolved there whatever the caller route proved for it. Everything below is behind this gate on the suite lane.
+
+**Typed frontier of the caller route (source probe inside the native import request, after the retry change).** `main` reaches `0x22e8` complete with 33,006 of 128,000 work units and `0x2311` complete with 116,872 under the ordinary bound; before the change 37,195, and 138,209 only with the bound lifted. Route to `0x232a`: `callee_incomplete` at the 128,000-unit request bound while the record of the `nested_arguments` row is derived (129,484 units). Route to `main`'s RET: `dependency_unproven` at the same bound while the record of the `select_and_apply(0, 8)` row is derived (128,023 units). With the bound lifted for diagnosis only, the route to the RET refuses in the fifth caller replay, `census_work_exceeded` at `main:0x2311` (the `nested_arguments` CALL row): the 20,000-unit census context of `main` runs out at its fifth crossing. Under the lifted bound the five record derivations cost 7,159, 11,304, 21,938, 26,365 and 29,481 units and the five replays 8,214, 10,256, 14,874, 17,920 and more than 20,000; 224,279 units to that refusal. One caller replay to `0x2311` with four records costs 33,350 units: native-block requests 11,886 (28 requests; each a detached copy of about 350 IR rows), simulation 8,486, row binding 4,012, feasibility walk 3,472, call crossings 2,432. Suspected owner: the census cost model of a multi-call caller (per-crossing copies and binding; each record derives the caller prefix again), not a semantic refusal.
+
+**Defect fixed en route.** `_census_callee_bytes_8616` loaded a callee's detached native rows once per function address, although a conditional callee's scoped selection follows its branch outcome. `select_and_apply(0, 8)` after `select_and_apply(1, 5)` then met block `0x2256` unbound (`native_effect_unproven`), and the direct-call binding reported it as `selector_window_unproved` with `callee_incomplete`. The refusal needs the native-fact session; outside it every request relifts in full and the caller route reports other, larger figures.
+
+**Measurement trap.** Probing the caller route outside `native_import_request_8616()` makes `_request_native_census_blocks_8616` return `None` for every request, so the uncached full import runs each time: the premise to `0x2311` reports 166,201 units instead of 138,209 and the per-record ledgers are inflated by about one third. Measure inside the request; a probe's work outside it is an upper bound only.
+
+**Test classification.** Seven chain test files, three source states run simultaneously (`r325-seven-{pre,a,tree}.log`): 29, 24 and 23 failed of 204, no new failure in either step. Compiled tree after the first two changes: the 26-file round-1 focused set fails the same 32 of 769 (`r331-focus-compiled-26.log`), the 51-file set for four owner modules fails 65 of 1,162 with every failure in the round-1 or compiled baseline lists (`r332-focus-compiled-51.log`, `r332-failed.txt`). For the census fix, the 31 files that reference the changed helper (`r338-files.txt`) fail 39 of 614 before and 38 after in source mode (`r339-fix-{before,after}.log`); the new test is the difference. Compiled test shadows (`tests/ir/*.so`) make a source-mode run of these files exit 4 unless pytest runs with `--import-mode=importlib`. A generator expression inside a `cython.ccall` function is a closure Cython rejects ("closures inside cpdef functions not yet supported"); the first rebuild of the module failed on it (`r342-build-e.log`).
+
+**Test classification of the retry change.** The 78-file union of the four owner modules' focused sets (`r345-files.txt`) fails 69 of 1,692 before it and 66 of 1,692 after it in source mode (`r354-retry-{before,after}.log`); the three new tests are the difference. Compiled, with the module rebuilt (`r356-build-r.log`), the union fails 188 with 2 errors of 1,662 before (`r351-compiled-union.log`) and 188 with 2 errors of 1,665 after (`r357-compiled-union-r.log`), no failure outside `consumers2-failures.txt`, `r273-failed-sorted.txt`, `r332-failed.txt` and `three-head-xdist-failures.txt`. Two entries need their classification: `test_actual_read_pool_retains_independent_replay[read-True]` fails with the session-start copies as well and is listed in the 2026-11-27 baseline, so it is HEAD-identical debt and not a regression of this round (the `_same_scope_8616` fallback rule is identical at HEAD); the two collection errors (`tests/ir/test_call_snapshot_omission.py`, `tests/ir/test_callee_order_advice.py`, "import file mismatch") are the legacy compiled test shadows of the 2026-12-04 baseline. `test_native_nested_construction_shares_the_accepted_parent_replay` was re-pinned again: a compiled caller emits no frame events, so the observer cannot require the parent's call.
+
+**Prefix extension is consulted but never selected on this route** (`PX`/`PY` probes): of 51 retained-prefix candidates 39 belong to another artifact; of 12 matching ones 7 are judged unprofitable (the lower bound rebinds every consumed callee block) and the other 5 fail input equality. The caller prefix is therefore replayed in full for every record and every retry iteration.
+
+**Open.** The whole-program closure consumer is the first gate of the suite lane (unresolved `0x2228:0x2234`, `0x2228:0x223a`); behind it stand the caller census cost and the route to `main`'s RET. The real round trip and the mutation controls are not reached for this case. Strict accepted coverage is unchanged.
+
+### First16 declared sweep 2026-12-06 evening; a saved call result that nobody reads kept two call contexts untypeable (2026-12-07)
+
+**Sweep (`.cache/sweep-1206g`, notes `.cache/agent-tool-output/sweep-1206g-notes.txt`).** Four whole-file conditional passes: `bitfield_neighbors@msc51` 187 s, `array_pointer_writes@bc31` 200 s, `branches_loops@msc51` 134 s, `word_comparisons@msc51` 259 s (main `0x211d` 116.1 s, conditional; the 12-06 audit still had it as a timeout). Strict accepted coverage is 0 of 118. Every other cell and its first refusal are tabulated in the 2026-12-07 entry of `reference/compiler-coverage-plan.md`. Two findings of the sweep that are not defects of one case: `array_pointer_writes@msc51` passes only with a main-only declared input (the six-entry input leaves `main` `0x205d` at `branch-condition:missing-surface` ×9), and `multidim_alias@msc51` runs out of the harness limit at 365 s with its family unread.
+
+**Defect fixed (uncommitted at the time of writing).** `bitfield_neighbors@bc31` main `0x2273` and `struct_value_abi@msc51` main `0x1fdf` both stopped at `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`, raw 4 / normalized 1 / refusal 4). In the first case the Types prefix had materialized a call context whose value saves the result of a void call (`call 0x2212`), readers kept the temporary alive (`inertia_eax = tmp_11; tmp_12 = _INSERT(tmp_11, 0, (unsigned char)local_e)`; the machine masks the AH leftover off), the call-input plan refused the value use with no result size, and the unobserved-result owner ran only after that gate and knew register views only. Owners: `inertia/lowering/call_stack_input_contracts.py` (`saved_call_context_result_8616`), `call_stack_inputs.py` (`discard_call_context_result_8616`), `unobserved_call_results.py` (context form; disposable readers are the AX-family return-register store and subregister inserts over the saved result; any other reader keeps it), `call_stack_input_replay.py` (runs that owner before the status check). Five new tests in `tests/lowering/test_x86_16_unobserved_call_results.py`.
+
+**Evidence.** Source mode, 18-file union (`r371-union.txt`): 11 failed / 736 passed / 1 error before (`r371-before.log`), 11 failed / 755 passed after (`r371-after.log`). Compiled, before and after the final lint edits: 11 failed / 755 passed, same set (`r373-compiled-union.log`, `r391-compiled-union.log`); the eleven are 2 in `tests/frontend/test_x86_16_numeric_sp_call_return.py`, 7 in `tests/integration/test_x86_16_package_exports.py`, `test_capture_marker_cannot_claim_a_different_function` (fails before the change as well; outside the baseline lists) and the architecture contract check. The main of `bitfield_neighbors@bc31` now passes the call-input reopen: direct lane exit 4 (`Core tail validation failed`), `r392-bn-bc31-postlint.log` on the rebuilt tree.
+
+**Not the same shape.** `struct_value_abi@msc51` main `0x1fdf` stays open: AX returns a pointer to the callee's static result structure (`call 0x1f60; add sp,0xa; lea di,[bp-0x14]; mov si,ax; movsw ×4`), the reader is pointer arithmetic, and the result is correctly kept. The callee is decompiled as returning `unsigned short` while the call is typed void at the reopen. Open struct-ABI typing defect.
+
+**New gates behind the fixed one.** The suite case `bitfield_neighbors@bc31-small` still ends `decompile_failed`: main `validation_failed` at 93.6 s, `def_use` ×43 (one stack local at `BP-0xe`, 42 `virtual-carrier:tmp_id-9`), `control_flow` ×2. The suite's partial C renders glued casts at the two rewritten sites (`(unsigned charlocal_e)`); no passing case shows it, the producer is unidentified. Owner to find: the zero-base Insert with a cast value in the later lowering.
+
+**Host variance.** On the rebuilt tree `word_comparisons@msc51` went to `timeout` (main 127.7 s; stage budget 120 s) in `.cache/sweep-1206j`. The same case with the four pre-change modules (`.cache/sweep-1206l`) also times out (128.0 s), against 116.1 s on the quiet host of 12-06: borderline budget under host load, not the change. Inconclusive until a quiet rerun. Disk at the time: `/` 96 % (2.2 GB free), `/home` 100 % (1.9 GB free).
+
+**Lint state of the four modules.** `make lint-iteration` on them exits 2 on 33 pre-existing findings (23 `printf-string-formatting`, 5 `complex-structure`, 2 `unnecessary-literal-within-tuple-call`, 2 `collection-literal-concatenation`, 1 `non-pep695-type-alias`), none from this change; the type ratchet passes. mypy with the project configuration reports 925 findings for the four modules before the change and 940 after (`r386-mypy-before.log`, `r389-mypy-after3.log`): the difference is the modules' existing debt classes on new lines (`cython.longlong` as a name mypy does not know, `len` of an `object`, keyword arguments of a `@cython.dataclasses.dataclass()` class). `unobserved_call_results.py` had no bare generic before and has none now.
+
+**Commit state.** The change is committed as `57fb59fa5` (four lowering modules and the test). `inertia/lowering/call_stack_inputs.py` was staged as HEAD plus this change only: its working-tree copy also carries another session's uncommitted word-argument projection (`call_stack_word_arguments.py`, untracked), which stays in the working tree. The committed state was tested in a clean sparse worktree of HEAD plus the change in source mode: the 19 tests of the owner file and 139 consumer tests pass (`r395-wt-cut1-unit.log`, `r398-wt-consumers.log`); a fresh worktree has no Cython VEX build, so those tests need `INERTIA_VEX_BACKEND=python` there.
