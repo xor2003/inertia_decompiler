@@ -4,7 +4,9 @@
 Layer: Types/Lowering.
 Responsibility: consume exact callsite return-use evidence and remove only the
 register assignment that stores a proven-clobbered call result while retaining
-the call and all of its observable effects.
+the call and all of its observable effects. A materialized call context that
+saved such a result is lowered to the context alone once its only readers are
+the return-register store and a subregister insert over it.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 
@@ -15,20 +17,24 @@ call itself may become redundant after fixed-frame recovery.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+from dataclasses import field
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
     CConstant,
     CExpressionStatement,
     CFunctionCall,
+    CMultiStatementExpression,
     CStatements,
     CUnaryOp,
+    CVariable,
 )
 from angr.sim_type import SimType, SimTypeBottom
 
@@ -38,7 +44,12 @@ from inertia.lowering.analysis_helpers import (
     interrupt_service_addr,
     interrupt_service_result_kind_at_addr_8616,
 )
-from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _structured_slot_names_8616
+from inertia.lowering.call_stack_input_contracts import (
+    CALL_STACK_INPUT_BINDING_TAG_8616,
+    saved_call_context_result_8616,
+)
+from inertia.lowering.call_stack_inputs import discard_call_context_result_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616, structured_callsite_addr_8616
@@ -48,15 +59,12 @@ from .callsite_prototype_declarations import (
     CallsiteCResultContract8616,
     CallsiteCResultKind8616,
 )
-from .gp_register_state import runtime_gp_expression_view_8616
-from .physical_registers import physical_register_view_8616
+from .gp_register_state import RuntimeGPExpressionView8616, runtime_gp_expression_view_8616
+from .physical_registers import PhysicalRegisterView8616, physical_register_view_8616
 from .structured_intrinsics import (
     is_structured_insert_intrinsic_8616,
     lower_structured_insert_call_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = (
     "UnobservedCallResultLoweringStats8616",
@@ -397,6 +405,152 @@ def _has_typed_void_interrupt_target_8616(
     )
 
 
+@cython.ccall
+def _return_register_store_8616(lhs: object) -> cython.bint:
+    """Return whether one assignment target is the AX-family return register itself."""
+    runtime: RuntimeGPExpressionView8616 | None
+    view: PhysicalRegisterView8616 | None
+    view = physical_register_view_8616(lhs)
+    if view is not None:
+        return view.reg_offset == 0 and view.width in {2, 4}
+    runtime = runtime_gp_expression_view_8616(lhs)
+    return bool(
+        runtime is not None
+        and runtime.parent_name == "eax"
+        and runtime.bit_shift == 0
+        and runtime.width in {2, 4}
+    )
+
+
+def _carrier_positions_8616(
+    root: object, variable: object,
+) -> list[tuple[object, str, int, object]]:
+    """List ``(holder, attribute, index, node)`` of every position holding one carrier variable."""
+    positions: list[tuple[object, str, int, object]] = []
+    attribute: str
+    value: object
+    item: object
+    index: int
+    for holder in _iter_c_nodes_deep_8616(root):
+        for attribute in builtins.iter(_structured_slot_names_8616(holder)):
+            # Dynamic third-party angr boundary: child slots vary by node class.
+            value = getattr(holder, attribute, None)
+            if isinstance(value, (list, tuple)):
+                for index, item in enumerate(value):
+                    if isinstance(item, CVariable) and item.variable is variable:
+                        positions.append((holder, attribute, index, item))
+            elif isinstance(value, CVariable) and value.variable is variable:
+                positions.append((holder, attribute, -1, value))
+    return positions
+
+
+@dataclasses.dataclass(frozen=True, )
+class _SavedContextResult8616:
+    """One published call context whose saved result every reader can drop."""
+
+    statement: CAssignment
+    wrapper: CMultiStatementExpression
+    call: CFunctionCall
+    stores: tuple[CAssignment, ...]
+    inserts: tuple[CFunctionCall, ...]
+
+
+def _saved_context_readers_8616(
+    root: object, statement: CAssignment, wrapper: CMultiStatementExpression,
+) -> tuple[tuple[CAssignment, ...], tuple[CFunctionCall, ...]] | None:
+    """Split the readers of a context's saved result, or refuse them all with ``None``.
+
+    A reader is disposable only as the base of the Insert intrinsic that writes
+    a subregister over it, or as the store of the result into the AX-family
+    return register itself. Any other read, and any second definition of the
+    carrier, keeps the saved result. The context's own statement is the
+    definition this owner rewrites; the context node itself holds no reader.
+    """
+    stores: list[CAssignment] = []
+    inserts: list[CFunctionCall] = []
+    holder: object
+    attribute: str
+    index: int
+    for holder, attribute, index, _node in _carrier_positions_8616(root, statement.lhs.variable):
+        if holder is wrapper or holder is statement:
+            if holder is statement and attribute == "lhs":
+                continue
+            return None
+        if (
+            isinstance(holder, CFunctionCall)
+            and attribute == "args"
+            and index == 0
+            and is_structured_insert_intrinsic_8616(holder)
+        ):
+            inserts.append(holder)
+            continue
+        if (
+            isinstance(holder, CAssignment)
+            and attribute == "rhs"
+            and _return_register_store_8616(holder.lhs)
+        ):
+            stores.append(holder)
+            continue
+        return None
+    return tuple(stores), tuple(inserts)
+
+
+def _classify_saved_context_8616(
+    codegen: _UnobservedResultCodegen8616,
+    root: object,
+    statement: object,
+    summaries: dict[cython.longlong, CallsiteSummary8616],
+    contracts: dict[cython.longlong, CallsiteCResultContract8616],
+) -> _SavedContextResult8616 | None:
+    """Return the context statement whose saved result no caller observes and every reader can drop."""
+    call: CFunctionCall
+    readers: object
+    saved: object
+    summary: object
+    wrapper: CMultiStatementExpression
+    if not isinstance(statement, CAssignment) or not isinstance(statement.rhs, CMultiStatementExpression):
+        return None
+    wrapper = statement.rhs
+    if CALL_STACK_INPUT_BINDING_TAG_8616 not in wrapper.tags:
+        return None
+    saved = saved_call_context_result_8616(wrapper)
+    if saved is None:
+        return None
+    call = saved[2]
+    summary = summaries.get(id(call))
+    contract = _c_result_contract_for_call_8616(codegen, call, contracts)
+    if not (
+        _is_typed_void_call_8616(call)
+        or _has_proven_void_interrupt_result_8616(codegen, call)
+        or _has_typed_void_interrupt_target_8616(codegen, call)
+        or (contract is not None and contract.kind is CallsiteCResultKind8616.VOID)
+        or (summary is not None and _is_proven_unobserved_projected_result_8616(summary))
+    ):
+        return None
+    readers = _saved_context_readers_8616(root, statement, wrapper)
+    if readers is None:
+        return None
+    return _SavedContextResult8616(statement, wrapper, call, readers[0], readers[1])
+
+
+def _classify_saved_contexts_8616(
+    codegen: _UnobservedResultCodegen8616,
+    root: object,
+    summaries: dict[cython.longlong, CallsiteSummary8616],
+    contracts: dict[cython.longlong, CallsiteCResultContract8616],
+) -> dict[cython.longlong, _SavedContextResult8616]:
+    """Classify every statement that stores a published call context into a carrier."""
+    saved_contexts: dict[cython.longlong, _SavedContextResult8616] = {}
+    statement: object
+    for statement in _iter_c_nodes_deep_8616(root):
+        if not isinstance(statement, CAssignment):
+            continue
+        saved = _classify_saved_context_8616(codegen, root, statement, summaries, contracts)
+        if saved is not None:
+            saved_contexts[id(statement)] = saved
+    return saved_contexts
+
+
 @cython.dataclasses.dataclass()
 class _UnobservedLowerScan8616:
     """Mutable per-statement scan state for unobserved call-result lowering."""
@@ -404,6 +558,11 @@ class _UnobservedLowerScan8616:
     boundary: _UnobservedResultCodegen8616
     summaries: object
     c_result_contracts: object
+    #: Published call contexts whose saved result is proven unobserved, by the
+    #: identity of the statement that stores the context into a carrier.
+    saved_contexts: object = field(default_factory=dict)
+    #: Statements that stored such a result into the return register.
+    dropped: object = field(default_factory=set)
     seen_assignments: object = field(default_factory=set)
     raw_fact_count: cython.longlong = 0
     normalized_fact_count: cython.longlong = 0
@@ -418,6 +577,10 @@ class _UnobservedLowerScan8616:
         statement: object
         statements: list[object] = list(container.statements or ())
         changed = False
+        if self.dropped:
+            retained = [item for item in statements if id(item) not in self.dropped]
+            changed = len(retained) != len(statements)
+            statements = retained
         for index, statement in enumerate(statements):
             replacement = self._replacement_8616(statement)
             if replacement is None:
@@ -427,6 +590,18 @@ class _UnobservedLowerScan8616:
             changed = True
         if changed:
             cast(Any, container).statements = statements
+
+    @cython.ccall
+    def _discard_saved_context_8616(self, saved: _SavedContextResult8616) -> object:
+        """Replace a context statement that stored an unobserved result by the context alone."""
+        self.raw_fact_count += 1
+        self.normalized_fact_count += 1
+        self.classified_fact_count += 1
+        if not discard_call_context_result_8616(saved.wrapper, self.boundary):
+            # The shape was classified; a context that no longer saves a
+            # result is counted as the classified fact the tree kept.
+            return None
+        return [CExpressionStatement(saved.wrapper, codegen=saved.statement.codegen)]
 
     @cython.ccall
     def _replacement_8616(self, statement: object) -> object:
@@ -439,6 +614,13 @@ class _UnobservedLowerScan8616:
         summary: object
         if not isinstance(statement, CAssignment):
             return None
+        assignment_id = id(statement)
+        if assignment_id in self.seen_assignments:
+            return None
+        saved_context = self.saved_contexts.get(assignment_id)
+        if saved_context is not None:
+            self.seen_assignments.add(assignment_id)
+            return self._discard_saved_context_8616(saved_context)
         direct_call = (
             statement.rhs
             if isinstance(statement.rhs, CFunctionCall)
@@ -455,9 +637,6 @@ class _UnobservedLowerScan8616:
         projected_call = projection.call if projection is not None else None
         call = direct_call or projected_call
         if call is None:
-            return None
-        assignment_id = id(statement)
-        if assignment_id in self.seen_assignments:
             return None
         self.seen_assignments.add(assignment_id)
         self.raw_fact_count += 1
@@ -519,10 +698,20 @@ def lower_unobserved_call_result_assignments_8616(codegen: object) -> cython.bin
     except AttributeError:
         return False
 
+    saved_contexts = _classify_saved_contexts_8616(boundary, root, summaries, c_result_contracts)
+    for saved in builtins.iter(saved_contexts.values()):
+        # Each disposable reader of a saved result stops reading it: the
+        # subregister insert is rebuilt over a zero base, as every discarded
+        # context's insert is, and the return-register store goes with it.
+        for insert in builtins.iter(saved.inserts):
+            insert.args[0] = CConstant(0, saved.statement.lhs.type, codegen=insert.codegen)
     scan = _UnobservedLowerScan8616(
         boundary=boundary,
         summaries=summaries,
         c_result_contracts=c_result_contracts,
+        saved_contexts=saved_contexts,
+        dropped={id(store) for saved in builtins.iter(saved_contexts.values())
+                 for store in builtins.iter(saved.stores)},
     )
     for container in tuple(
         node for node in builtins.iter(_iter_c_nodes_deep_8616(root)) if isinstance(node, CStatements)

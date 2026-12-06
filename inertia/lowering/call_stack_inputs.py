@@ -50,6 +50,7 @@ from .call_stack_input_contracts import (
     call_stack_value_size_8616,
     current_call_stack_source_8616,
     direct_call_target_8616,
+    saved_call_context_result_8616,
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
 from .entry_stack_pointer_capture import (
@@ -520,6 +521,44 @@ def _materialize_context(codegen: object, function: StackPointerCaptureFunction8
         tuple(_temporary_identity_8616(item) for item in iter(arguments)), _temporary_identity_8616(result) if result is not None else None)
     return c.CMultiStatementExpression(c.CStatements(statements, codegen=codegen), expression,
         codegen=codegen, tags={CALL_STACK_INPUT_BINDING_TAG_8616: marker})
+
+
+@cython.ccall
+def discard_call_context_result_8616(wrapper: object, codegen: object) -> cython.bint:
+    """Drop the result one published call context saved, in place.
+
+    A context that saved its call's result although no caller observes it
+    keeps every argument evaluation and both SP writes: only the saved result
+    goes. The capture assignment becomes the standalone call, the context's
+    value becomes the discarded ``(void)0`` of a context materialized without
+    a result, and its binding marker names no result temporary, so the layout
+    contract reads the context exactly as it reads a discarded one. The new
+    marker is recorded as this owner's publication. A context that saved no
+    result, or any other shape, refuses and changes nothing.
+    """
+    call: object
+    marker: object
+    published: object
+    saved: object
+    statements: list[object]
+    word = SimTypeNum(32, False)
+    saved = saved_call_context_result_8616(wrapper)
+    if saved is None or not isinstance(wrapper, c.CMultiStatementExpression):
+        return False
+    marker, call = saved[0], saved[2]
+    # The statement list changes in place: the context keeps its node identity,
+    # so every holder of the published context still holds the live one.
+    statements = list(wrapper.stmts.statements)
+    statements[len(marker.argument_tmp_ids) + 1] = call
+    wrapper.stmts.statements = statements
+    wrapper.expr = CSemanticCast8616(
+        word, SimTypeBottom(label="void"), c.CConstant(0, word, codegen=wrapper.codegen),
+        codegen=wrapper.codegen,
+    )
+    published = dataclasses.replace(marker, result_tmp_id=None)
+    wrapper.tags = {**wrapper.tags, CALL_STACK_INPUT_BINDING_TAG_8616: published}
+    _csi_publish_context_record_8616(codegen, (wrapper,))
+    return True
 
 
 @cython.ccall

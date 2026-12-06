@@ -9,17 +9,26 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CExpressionStatement,
     CFunctionCall,
+    CMultiStatementExpression,
     CStatements,
     CUnaryOp,
     CVariable,
 )
-from angr.sim_type import SimTypeBottom, SimTypeFunction, SimTypeInt, SimTypeShort
-from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
-from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
-from inertia.semantics.callsite_summary import CallsiteSummary8616
-from inertia.frontend.x86_16.interrupt_contract import interrupt_core_addr_8616
+from angr.sim_type import SimTypeBottom, SimTypeChar, SimTypeFunction, SimTypeInt, SimTypeShort
+from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimTemporaryVariable
+
 import inertia.lowering.unobserved_call_results as unobserved_module
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.interrupt_contract import interrupt_core_addr_8616
+from inertia.lowering.analysis_helpers import InterruptCall
+from inertia.lowering.call_stack_input_contracts import (
+    CALL_STACK_INPUT_BINDING_TAG_8616,
+    CallStackInputBinding8616,
+    call_stack_context_layout_8616,
+    saved_call_context_result_8616,
+)
+from inertia.lowering.call_stack_inputs import discard_call_context_result_8616
+from inertia.lowering.call_stack_value_uses import CallStackValueUse8616
 from inertia.lowering.callsite_prototype_declarations import (
     CallsiteCResultContract8616,
     CallsiteCResultKind8616,
@@ -27,8 +36,8 @@ from inertia.lowering.callsite_prototype_declarations import (
 from inertia.lowering.unobserved_call_results import (
     lower_unobserved_call_result_assignments_8616,
 )
-
-from inertia.lowering.analysis_helpers import InterruptCall
+from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
+from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.software_interrupt_inputs import (
     SoftwareInterruptInputArtifact8616,
     SoftwareInterruptInputFact8616,
@@ -473,3 +482,191 @@ def test_lowers_exact_binary_inventory_typed_void_interrupt_projection(
     [statement] = root.statements
     assert isinstance(statement, CExpressionStatement)
     assert statement.expr is call
+
+
+def _wrapped_call_result_codegen(
+    *,
+    return_used: bool,
+    return_use_kind: CallsiteReturnUseKind8616 | None,
+    foreign_reader: bool = False,
+):
+    """A materialized call context saved a result that later readers keep alive.
+
+    The context saved its call's result into a temporary; the register carrier
+    of that result is then stored into the return register and used as the base
+    of a later byte insert, exactly as a caller re-reading a subregister after
+    the call does.
+    """
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=Arch86_16()),
+        cstyle_null_cmp=False,
+        next_idx=lambda _name: 0,
+        next_ident=lambda name: name,
+        next_node_idx=lambda: 0,
+    )
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    call = CFunctionCall(
+        "callee",
+        SimpleNamespace(addr=0x12000, prototype=None, prototype_libname=None),
+        [],
+        tags={"ins_addr": 0x10100},
+        codegen=codegen,
+    )
+    argument = CVariable(SimTemporaryVariable(1, 2), variable_type=word, codegen=codegen)
+    entry = CVariable(SimTemporaryVariable(2, 2), variable_type=word, codegen=codegen)
+    saved = CVariable(SimTemporaryVariable(3, 2), variable_type=word, codegen=codegen)
+    call.args = [argument]
+    wrapper = CMultiStatementExpression(
+        CStatements(
+            [
+                CAssignment(argument, CConstant(0xFFFC, word, codegen=codegen), codegen=codegen),
+                CAssignment(entry, CConstant(0, word, codegen=codegen), codegen=codegen),
+                CAssignment(saved, call, codegen=codegen),
+                CAssignment(entry, CConstant(2, word, codegen=codegen), codegen=codegen),
+            ],
+            codegen=codegen,
+        ),
+        saved,
+        codegen=codegen,
+        tags={
+            CALL_STACK_INPUT_BINDING_TAG_8616: CallStackInputBinding8616(
+                authority=None, entry_tmp_id=2, argument_tmp_ids=(1,), result_tmp_id=3,
+            )
+        },
+    )
+    carrier = CVariable(
+        SimRegisterVariable(0, 4, name="eax"),
+        variable_type=word,
+        codegen=codegen,
+    )
+    return_register = CVariable(
+        SimMemoryVariable(0x10000, 4, name="inertia_eax", region=0x1000,
+                          category="inertia_gp_register_state"),
+        variable_type=SimTypeInt(False), codegen=codegen,
+    )
+    byte = CVariable(SimTemporaryVariable(6, 1), variable_type=SimTypeChar(), codegen=codegen)
+    reassembled = CVariable(SimTemporaryVariable(5, 2), variable_type=word, codegen=codegen)
+    context = CAssignment(carrier, wrapper, codegen=codegen)
+    store = CAssignment(return_register, carrier, codegen=codegen)
+    residual = CAssignment(
+        reassembled,
+        CFunctionCall("_INSERT", None, [carrier, CConstant(0, word, codegen=codegen), byte],
+                      codegen=codegen),
+        codegen=codegen,
+    )
+    statements = [context, store, residual]
+    if foreign_reader:
+        statements.append(
+            CAssignment(
+                CVariable(SimTemporaryVariable(9, 2), variable_type=word, codegen=codegen),
+                CBinaryOp("Add", carrier, CConstant(1, word, codegen=codegen), codegen=codegen),
+                codegen=codegen,
+            )
+        )
+    root = CStatements(statements, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=root)
+    codegen._inertia_callsite_summaries = {
+        id(call): CallsiteSummary8616(
+            callsite_addr=0x10100,
+            target_addr=0x12000,
+            return_addr=0x10103,
+            kind="direct_near",
+            arg_count=0,
+            arg_widths=(),
+            stack_cleanup=0,
+            return_register="ax",
+            return_used=return_used,
+            return_use_kind=return_use_kind,
+        )
+    }
+    return codegen, root, call, wrapper, context, store, residual
+
+
+def test_discards_saved_result_of_an_unobserved_call_context() -> None:
+    """A context's saved result goes when its call's evidence says no caller reads it."""
+    codegen, root, call, wrapper, context, _store, residual = _wrapped_call_result_codegen(
+        return_used=False,
+        return_use_kind=CallsiteReturnUseKind8616.CLOBBERED,
+    )
+
+    assert lower_unobserved_call_result_assignments_8616(codegen) is True
+
+    [statement, kept] = root.statements
+    assert isinstance(statement, CExpressionStatement)
+    assert statement.expr is wrapper
+    assert wrapper.stmts.statements[2] is call
+    assert call_stack_context_layout_8616(
+        wrapper, value_use=CallStackValueUse8616.DISCARDED,
+    ) is not None
+    assert call_stack_context_layout_8616(wrapper, value_use=CallStackValueUse8616.VALUE) is None
+    assert kept is residual
+    base = kept.rhs.args[0]
+    assert isinstance(base, CConstant) and base.value == 0
+    assert context not in root.statements
+    stats = codegen._inertia_unobserved_call_result_lowering_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count) == (1, 1)
+    assert (stats.classified_fact_count, stats.materialized_count, stats.failure_count) == (1, 1, 0)
+    assert stats.closed is True
+
+
+def test_keeps_saved_result_of_an_observed_call_context() -> None:
+    """A result its caller observes stays saved with every reader."""
+    codegen, root, _call, _wrapper, context, store, residual = _wrapped_call_result_codegen(
+        return_used=True,
+        return_use_kind=CallsiteReturnUseKind8616.VALUE,
+    )
+
+    assert lower_unobserved_call_result_assignments_8616(codegen) is False
+
+    assert root.statements[:3] == [context, store, residual]
+    assert not isinstance(residual.rhs.args[0], CConstant)
+    stats = codegen._inertia_unobserved_call_result_lowering_stats_8616
+    assert stats.classified_fact_count == 0
+
+
+def test_keeps_saved_result_read_by_an_ordinary_expression() -> None:
+    """An unknown reader of the saved result refuses the whole context."""
+    codegen, root, _call, wrapper, context, store, residual = _wrapped_call_result_codegen(
+        return_used=False,
+        return_use_kind=CallsiteReturnUseKind8616.CLOBBERED,
+        foreign_reader=True,
+    )
+
+    assert lower_unobserved_call_result_assignments_8616(codegen) is False
+
+    assert root.statements[:3] == [context, store, residual]
+    assert not isinstance(residual.rhs.args[0], CConstant)
+    assert saved_call_context_result_8616(wrapper) is not None
+
+
+def test_discards_saved_result_of_a_typed_void_call_context() -> None:
+    """The call's own void contract proves the same without a summary."""
+    codegen, root, call, wrapper, _context, _store, _residual = _wrapped_call_result_codegen(
+        return_used=True,
+        return_use_kind=CallsiteReturnUseKind8616.VALUE,
+    )
+    call.callee_func.prototype = SimTypeFunction(
+        [],
+        SimTypeBottom(label="void"),
+    ).with_arch(codegen.project.arch)
+    codegen._inertia_callsite_summaries = {}
+
+    assert lower_unobserved_call_result_assignments_8616(codegen) is True
+
+    [statement, kept] = root.statements
+    assert isinstance(statement, CExpressionStatement) and statement.expr is wrapper
+    assert isinstance(kept.rhs.args[0], CConstant) and kept.rhs.args[0].value == 0
+
+
+def test_saved_result_shape_refuses_a_discarded_or_foreign_context() -> None:
+    """Only a context that saved its own call's result is a saved-result shape."""
+    codegen, _root, _call, wrapper, _context, _store, _residual = _wrapped_call_result_codegen(
+        return_used=False,
+        return_use_kind=CallsiteReturnUseKind8616.CLOBBERED,
+    )
+
+    assert saved_call_context_result_8616(wrapper) is not None
+    assert discard_call_context_result_8616(wrapper, codegen) is True
+    assert saved_call_context_result_8616(wrapper) is None
+    assert discard_call_context_result_8616(wrapper, codegen) is False
+    assert saved_call_context_result_8616(CStatements([], codegen=codegen)) is None

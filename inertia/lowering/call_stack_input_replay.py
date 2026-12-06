@@ -9,13 +9,15 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
+import typing
 from collections.abc import Callable
 from copy import copy
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 
 from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
@@ -31,8 +33,6 @@ from .call_stack_input_contracts import (
 )
 from .call_stack_inputs import apply_call_stack_input_lowering_8616
 from .entry_stack_pointer_capture import StackPointerCaptureFunction8616
-import operator
-import builtins
 
 
 class _ReplayCodegen8616(Protocol):
@@ -193,8 +193,14 @@ def run_call_stack_input_aware_lowering_8616(
             and getattr(wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616), "authority", None) is not None
         )
         if marker_uses:
-            setattr(codegen, "_inertia_last_entry_capture_marker_8616",
-                    EntryStackPointerCapture8616(function.addr, marker_uses))
+            cast(typing.Any, codegen)._inertia_last_entry_capture_marker_8616 = EntryStackPointerCapture8616(
+                function.addr, marker_uses)
+    # A context that saved a result its callsite evidence proves unobserved
+    # cannot be typed once that evidence exists: dispose of that result before
+    # the status check reads the contexts.
+    from .unobserved_call_results import lower_unobserved_call_result_assignments_8616
+
+    lower_unobserved_call_result_assignments_8616(codegen)
     _observed_contexts = apply_call_stack_input_lowering_8616(
         codegen, scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope)
     if _observed_contexts is None or _observed_contexts.status not in (

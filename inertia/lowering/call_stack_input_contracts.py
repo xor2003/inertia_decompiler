@@ -361,3 +361,43 @@ def call_stack_context_layout_8616(
         return None
     arguments = _layout_arguments(marker, statements, call)
     return None if arguments is None else CallStackContextLayout8616(marker, call, arguments, pre, post)
+
+
+@cython.ccall
+def saved_call_context_result_8616(
+    wrapper: object,
+) -> tuple[CallStackInputBinding8616, c.CAssignment, c.CFunctionCall] | None:
+    """Locate the result one published call context saved, when it saved any.
+
+    Returns ``(marker, capture, call)`` for a context whose marker names a
+    result temporary that both its capture assignment and its value are. A
+    context materialized without a result, and any other shape, return
+    ``None``. This reads the saved-result shape only; whether the caller
+    observes that result is callsite evidence this contract never supplies.
+    """
+    capture: object
+    count: cython.longlong
+    marker: object
+    statements: object
+    if not isinstance(wrapper, c.CMultiStatementExpression):
+        return None
+    marker = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616)
+    if (
+        not isinstance(marker, CallStackInputBinding8616)
+        or marker.result_tmp_id is None
+        or not isinstance(wrapper.stmts, c.CStatements)
+    ):
+        return None
+    count = len(marker.argument_tmp_ids)
+    statements = list(wrapper.stmts.statements)
+    if operator.ne(len(statements), count + 3):
+        return None
+    capture = statements[count + 1]
+    if not isinstance(capture, c.CAssignment) or not isinstance(capture.rhs, c.CFunctionCall):
+        return None
+    if not (
+        call_stack_temporary_8616(capture.lhs, marker.result_tmp_id)
+        and call_stack_temporary_8616(wrapper.expr, marker.result_tmp_id)
+    ):
+        return None
+    return marker, capture, capture.rhs
