@@ -1452,6 +1452,14 @@ module, i.e. the spill-prune fix changed no test outcome.
   unresolved obligation and the declared-closure owner has no discharge for indirect calls. This is
   the designed refusal, not a defect; closing it needs typed evidence for indirect targets
   (address-taken constants belonging to declared heads, or declared site-to-callee relations).
+  **Update 2026-12-07:** the refusal is discharged as a typed open obligation, not as a proof. A
+  register or memory CALL no longer blocks the closure: the discovery returns
+  `CLOSED_WITH_INDIRECT_CALLS` with `indirect_callsites=[(caller, site), …]`, the conditional
+  request and the seed-rank gate accept that status, and the runner reports the pairs in the
+  decompile profile (`declared_indirect_callsites`) and in the output header. The suite case now
+  decompiles all seven heads (four `conditional`, three `validation_failed`, `decompile_failed`,
+  179 s). The targets stay unproved and the next gates are typed; see the
+  `function_pointers@bc31-small` section below.
 - struct_value_abi (STRVAL): declared input captured and authenticated
   (`.cache/decl-STRVAL`); callee 0x1fb6 `conditional` (37 s), callee 0x1f60 `validation_failed`
   at 3.3 s with empty tail validation, main 0x1fdf **timeout 127.9 s**
@@ -1516,7 +1524,8 @@ Open items, in the order that blocks the most cases: (1) the declared entry of a
 is unproved because the selector invariant exhausts its census share (POINT, CMP16; root cause
 above, tracing with `tools/dev/trace_declared_entry.py`); (2) main wall time against the 120 s
 budget (MDALIAS, STRVAL; both also have later semantic gates); (3) BITNBR main's final-guard
-families; (4) the declared closure owner has no discharge for indirect calls (FPTR, by design);
+families; (4) the declared closure owner's refusal on indirect calls (FPTR), discharged on
+2026-12-07 as the typed open-site obligation `CLOSED_WITH_INDIRECT_CALLS`;
 (5) csmith_seed2 has no declared input yet. The plan's whole-program acceptance count stays
 0/118: every pass this session is conditional on declared entry premises.
 
@@ -3346,6 +3355,12 @@ Direct probe of main `0x22aa` on the rebuilt tree after the two lowering fixes: 
 **Round.** The second 2026-12-06 entry in `reference/compiler-coverage-plan.md` records four owner changes (traversal-scoped recall of an accepted parent chain replay; an interior direct call bound through its callee's RET; a census context keeping the native rows of every scoped selection it crosses; the declared caller retry route reading the refusal a refused replay enrolled instead of deriving the identical caller census again), the typed frontier, the unit ledger and the suite-lane stop. Patch backup: `.cache/agent-tool-output/patch-save-2026-12-06/`.
 
 **Suite lane (first gate of this case, quiet host, `r358-suite-fptr`).** The whole-case harness with the seven-entry declaration `.cache/agent-tool-output/fptr-all-entries/declared-fptr.json` refuses in 0.32 s: `harness_failed`, `closure_refused`, `declared closure incomplete: pending_heads=[] unresolved_callsites=[0x2228:0x2234,0x2228:0x223a]`. Build and guest run succeed (exit 255); `decomp_funcs=0`, no rebuilt program. `declared_discovery_from_index_8616` asks the direct-target resolver for every decoded CALL (`inertia/cli/declared_function_discovery.py`), so a register-indirect CALL row is unresolved there whatever the caller route proved for it. Everything below is behind this gate on the suite lane.
+
+**Suite lane after the closure change (2026-12-07, `.cache/sweep-1207a/cc-bc31`, log `r434-suite-ccbc31.log`).** The closure owner returns `CLOSED_WITH_INDIRECT_CALLS` with the pairs `0x2228:0x2234` and `0x2228:0x223a`; the same seven-entry declaration now decompiles all seven heads in 179 s (AC power, load 2.4): `0x2212`, `0x221d`, `0x2267`, `0x228b` `conditional`; `0x2228`, `0x2247`, `0x22af` `validation_failed`; verdict `decompile_failed`, `acceptance_reason=tail_validation_failed`, no rebuilt program. The gate described above is open; the next ones, one per owner:
+
+- `apply_twice` `0x2228` (4.6 s), Types/lowering: `def_use` `uninitialized-read:virtual-carrier:tmp_id-2:size1` ×3. The structured tree is `ax = ((unsigned short (*)(unsigned short))(unsigned long)tmp_0)((unsigned short)arg_6); … ax = (…)(tmp_2 >> 8);` — the second call's pushed `si` reads `tmp_2`, which nothing defines. The machine program defines it with `mov si, ax` at `0x2238`, the result of the first indirect call. The indirect target itself is recovered (`tmp_0 = arg_4`, `inertia_di = tmp_0`).
+- the caller `0x2247` (9.1 s): `call-interface:argument-count-mismatch:callsite=0x225d:target=0x2228:expected-argc=2:actual-argc=0` and `call_stack_input_missing@0x225d` — the two arguments of the call to `apply_twice` are not on the structured call.
+- `main` `0x22af` (32 s), IR: `APPLICATION_EMPTY` (`the retained proof admitted no edge for the scope to carry`). `jump_refusals`: `entry_jump_domain_call_on_path` (`reachable call at 0x22e8 lacks a bound preservation proof`) at blocks `0x22db`, `0x22f2`, `0x2308`, `0x2333`, `0x2338`, then `terminal_jump_selector_window_unproved` twice on each; `selector_obligations`: `cfg_incomplete` (`unsupported scoped callee`) for `0x228b` and twice each for `0x2247` and `0x2228`. `jump_stats` raw 22, normalized 5, classified 5, materialized 0. On the direct lane this main reached `0x22e8` complete with 33,006 of 128,000 work units (previous paragraph); whether the two lanes differ or the suite budget ends the proof first is not measured.
 
 **Typed frontier of the caller route (source probe inside the native import request, after the retry change).** `main` reaches `0x22e8` complete with 33,006 of 128,000 work units and `0x2311` complete with 116,872 under the ordinary bound; before the change 37,195, and 138,209 only with the bound lifted. Route to `0x232a`: `callee_incomplete` at the 128,000-unit request bound while the record of the `nested_arguments` row is derived (129,484 units). Route to `main`'s RET: `dependency_unproven` at the same bound while the record of the `select_and_apply(0, 8)` row is derived (128,023 units). With the bound lifted for diagnosis only, the route to the RET refuses in the fifth caller replay, `census_work_exceeded` at `main:0x2311` (the `nested_arguments` CALL row): the 20,000-unit census context of `main` runs out at its fifth crossing. Under the lifted bound the five record derivations cost 7,159, 11,304, 21,938, 26,365 and 29,481 units and the five replays 8,214, 10,256, 14,874, 17,920 and more than 20,000; 224,279 units to that refusal. One caller replay to `0x2311` with four records costs 33,350 units: native-block requests 11,886 (28 requests; each a detached copy of about 350 IR rows), simulation 8,486, row binding 4,012, feasibility walk 3,472, call crossings 2,432. Suspected owner: the census cost model of a multi-call caller (per-crossing copies and binding; each record derives the caller prefix again), not a semantic refusal.
 

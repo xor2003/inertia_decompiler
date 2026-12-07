@@ -90,7 +90,8 @@ def roundtrip_diagnostics(payload: object) -> dict[str, object]:
         return result
     if row.get("decompile_ok") is False:
         recovery: dict[str, object] = {}
-        for name, field_type in (("acceptance_reason", str), ("timeout", bool), ("timed_out_functions", int)):
+        for name, field_type in (("acceptance_reason", str), ("timeout", bool), ("timed_out_functions", int),
+                                 ("declared_indirect_callsites", list)):
             value = profile.get(name)
             if type(value) is field_type:
                 recovery[name] = value

@@ -12775,11 +12775,21 @@ class _MainCliRun8616:
         """Dispatch the seed-ranking phase between catalog and non-catalog lanes."""
         self.declared_discovery = discover_declared_function_closure_8616(self.project)
         if self.declared_discovery is not None:
-            if self.declared_discovery.status is not DeclaredDiscoveryStatus8616.CLOSED:
+            if self.declared_discovery.status not in {
+                DeclaredDiscoveryStatus8616.CLOSED,
+                DeclaredDiscoveryStatus8616.CLOSED_WITH_INDIRECT_CALLS,
+            }:
                 print(f"/* declared call closure {self.declared_discovery.status.value}: "
                       f"pending heads={self.declared_discovery.pending_heads}; "
                       f"unknown callsites={self.declared_discovery.unresolved_callsites} */")
                 return 5
+            if self.declared_discovery.indirect_callsites:
+                # A register or memory CALL has no static target. Every such
+                # site stays the obligation of the function that makes it: its
+                # target is proved per calling context there, or the function refuses.
+                print("/* declared call closure closed over direct calls; indirect callsites="
+                      f"[{','.join([f'{caller:#x}:{site:#x}' for caller, site in self.declared_discovery.indirect_callsites])}]"
+                      " stay the function lane's obligation */")
             self.total_functions = len(self.declared_discovery.heads)
             self.ranked_binary_offsets = list(self.declared_discovery.heads)
             self.shown_total = self.total_functions

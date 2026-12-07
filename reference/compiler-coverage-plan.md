@@ -872,6 +872,46 @@ targets proved by the caller route are not consumed. See
 `.cache/agent-tool-output/r358-suite-fptr/` (`runner.log`,
 `FPTR.declared-preflight.err`).
 
+On 2026-12-07 the closure owner stopped reading an indirect CALL as an
+unresolved direct target (`inertia/cli/declared_function_discovery.py`,
+`inertia/cli/cli_core.py`, `tools/compiler_toolchain/conditional_case_request.py`,
+`build_msc6_examples.py`, `compiler_coverage_result.py`). A register or
+memory CALL has no static target to add to the closure, and the direct
+closure around it can still be closed. `DeclaredDiscoveryStatus8616` gained
+`CLOSED_WITH_INDIRECT_CALLS`; the discovery records `(caller, site)` pairs
+in `indirect_callsites`; the conditional request, the seed-rank gate and the
+runner carry them as the open obligation of the function lane that owns
+them. The CLI prints the pairs in the output header, the decompile profile
+keeps `declared_indirect_callsites`, and the coverage diagnostics keep that
+field with a failed decompile. An immediate CALL is never an indirect site:
+its unresolved head still makes the discovery `INCOMPLETE`. The typed
+evidence that would resolve the target itself (address-taken constants of
+declared heads, declared site-to-callee relations) is not produced yet; the
+sites are reported, not proved.
+
+The suite lane now reaches the caller route. `call_composition@bc31-small`
+with the same seven-entry declaration ran 179 s (AC power, load 2.4,
+`.cache/sweep-1207a/cc-bc31`, log `r434-suite-ccbc31.log`) and decompiled
+the seven declared heads, four `conditional` and three `validation_failed`,
+where the same case refused with zero functions in 0.32 s. The verdict is
+`decompile_failed` (`acceptance_reason=tail_validation_failed`), no
+rebuilt program; the profile carries
+`declared_indirect_callsites=[[0x2228:0x2234],[0x2228:0x223a]]`. The three
+first refusals belong to three owners:
+
+- `apply_twice` at `0x2228` (4.6 s), which makes both `call di` rows:
+  `def_use` `uninitialized-read:virtual-carrier:tmp_id-2:size1` three
+  times. The structured tree calls the argument's target once with
+  `arg_6`, then a second time with `tmp_2 >> 8` where `tmp_2` has no
+  definition; the machine program defines the second pushed `si` with
+  `mov si, ax` at `0x2238`, the first call's result.
+- its caller at `0x2247` (9.1 s): `call-interface:argument-count-mismatch`
+  at `0x225d` (`target=0x2228`, `expected-argc=2:actual-argc=0`) and
+  `call_stack_input_missing@0x225d`.
+- `main` at `0x22af` (32 s): the declared entry scoped CFG is unproved,
+  IR `APPLICATION_EMPTY`; five `entry_jump_domain_call_on_path` refusals
+  (`reachable call at 0x22e8 lacks a bound preservation proof`).
+
 A fresh declared sweep of the first16 matrix on the same tree
 (`.cache/sweep-1206g`, script `first16_declared_sweep_1206.sh`, 21:46–22:24)
 keeps four whole-file conditional passes: `bitfield_neighbors@msc51` (187 s),
@@ -890,7 +930,7 @@ unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` (scoped CFG) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` (selector batch of 15; four `entry_domain_call_callee_unresolved` rows) |
 | `multidim_alias@msc51` | `timed_out` | 365 s; family not yet read |
-| `call_composition` ×2 | `harness_failed` | declared closure preflight (previous paragraph) |
+| `call_composition` ×2 | `harness_failed` | declared closure preflight (discharged on 12-07, two paragraphs below) |
 
 On 2026-12-07 the two `type_unproven` cells turned out to share one
 defect, fixed in the Types owner

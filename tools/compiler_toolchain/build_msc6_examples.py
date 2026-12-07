@@ -4056,6 +4056,11 @@ def _decompile_and_validate(
         decompile_pat_backend=decompile_pat_backend,
         decompile_signature_catalog=decompile_signature_catalog,
     )
+    if prepared is not None and prepared.open_indirect_callsites:
+        # A register or memory CALL has no static target. Its sites stay
+        # visible next to the verdict of the function lane that owns them.
+        decompile_profile["declared_indirect_callsites"] = [
+            [caller, site] for caller, site in prepared.open_indirect_callsites]
     if prepared is not None:
         composition = _compose_retained_sweep(prepared, decompile_profile)
         if composition is not None and composition.status is CaseCompositionStatus.CONDITIONAL_READY:

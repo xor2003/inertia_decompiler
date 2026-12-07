@@ -1521,9 +1521,18 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
         composition = ConditionalCaseComposition(CaseCompositionStatus.INVENTORY_REFUSED)
     order: list[str] = []
 
-    def prepare(*_args: object) -> object:
+    from typing import cast
+
+    import angr
+
+    from tools.compiler_toolchain.conditional_case_request import PreparedConditionalCaseRequest
+
+    def prepare(*_args: object) -> PreparedConditionalCaseRequest:
         order.append("freeze")
-        return object()
+        # The production contract of a prepared request: the project stays unused here.
+        return PreparedConditionalCaseRequest(
+            cast("angr.Project", None), contract, tmp_path / "INPUT.EXE", tmp_path / "entry.json", "f" * 64,
+        )
 
     def decompile(*_args: object, **_kwargs: object) -> tuple:
         assert order == ["freeze"]

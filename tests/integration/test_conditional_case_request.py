@@ -86,3 +86,29 @@ def test_changed_declaration_during_project_load_refuses(request_args, monkeypat
 
     monkeypatch.setattr(owner, '_build_project', changing)
     assert _request(request_args).status is owner.ConditionalCaseRequestStatus.INPUT_CHANGED
+
+
+def test_request_freezes_the_open_indirect_sites_of_a_closed_direct_closure(request_args, monkeypatch):
+    """A register CALL is the function lane's obligation: the request proceeds and keeps the sites."""
+    from inertia.cli.declared_function_discovery import (
+        DeclaredDiscoveryStatus8616,
+        DeclaredFunctionDiscovery8616,
+    )
+
+    ready = _request(request_args).prepared
+    assert ready is not None
+    assert ready.open_indirect_callsites == ()
+    entry = ready.contract.entry.address
+    discovery = DeclaredFunctionDiscovery8616(
+        DeclaredDiscoveryStatus8616.CLOSED_WITH_INDIRECT_CALLS,
+        tuple(address for address, _ in ready.contract.declarations),
+        tuple(target.address for target in ready.contract.selected),
+        (), (), (), ((entry, 0x2000),),
+    )
+    monkeypatch.setattr(owner, 'discover_declared_function_closure_8616', lambda project: discovery)
+
+    result = _request(request_args)
+
+    assert result.status is owner.ConditionalCaseRequestStatus.READY
+    assert result.prepared is not None
+    assert result.prepared.open_indirect_callsites == ((entry, 0x2000),)

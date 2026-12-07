@@ -48,6 +48,10 @@ class PreparedConditionalCaseRequest:
     binary_path: Path
     declaration_path: Path
     declaration_sha256: str
+    #: ``(caller, callsite)`` pairs whose CALL names its target in a register
+    #: or in memory. The direct closure is closed; each site stays the
+    #: obligation of the function that makes the call.
+    open_indirect_callsites: tuple[tuple[int, int], ...] = ()
 
     def inputs_current(self) -> bool:
         """Reject changed source/declaration files before consuming child output."""
@@ -85,6 +89,11 @@ def prepare_conditional_case_request(
 ) -> ConditionalCaseRequest:
     """Freeze exactly one explicit root and its closed native call descendants.
 
+    A CALL whose target sits in a register or in memory has no static target.
+    It does not refuse the request: the direct closure is closed, and the
+    prepared request keeps every such site so the function lane that owns it
+    proves the target per calling context or refuses.
+
     Re-read hashes after project loading and native intake callbacks. The
     existing loader independently authenticates source, load coordinates and
     declaration bytes; no inferred root or implicit environment is admitted.
@@ -116,7 +125,9 @@ def prepare_conditional_case_request(
         discovery = discover_declared_function_closure_8616(project)
     except (OSError, ValueError) as error:
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.INPUT_REFUSED, detail=str(error))
-    if discovery is None or discovery.status is not DeclaredDiscoveryStatus8616.CLOSED:
+    if discovery is None or discovery.status not in {
+        DeclaredDiscoveryStatus8616.CLOSED, DeclaredDiscoveryStatus8616.CLOSED_WITH_INDIRECT_CALLS,
+    }:
         return ConditionalCaseRequest(
             ConditionalCaseRequestStatus.CLOSURE_REFUSED,
             detail='declared closure discovery returned no result' if discovery is None
@@ -152,8 +163,10 @@ def prepare_conditional_case_request(
         declarations,
         observations, compiler_context, boot.image.load_segment << 4,
     )
-    prepared = PreparedConditionalCaseRequest(project, contract, binary_path.resolve(),
-                                             declaration_path.resolve(), declaration_hash)
+    prepared = PreparedConditionalCaseRequest(
+        project, contract, binary_path.resolve(), declaration_path.resolve(), declaration_hash,
+        tuple((caller, site) for caller, site in discovery.indirect_callsites),
+    )
     if not prepared.inputs_current():
         return ConditionalCaseRequest(ConditionalCaseRequestStatus.INPUT_CHANGED)
     return ConditionalCaseRequest(ConditionalCaseRequestStatus.READY, prepared)
