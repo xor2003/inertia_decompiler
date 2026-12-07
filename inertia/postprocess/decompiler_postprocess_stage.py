@@ -170,6 +170,7 @@ from inertia.lowering.stack_prototype_materialization import (
 from inertia.lowering.stack_value_projection import (
     StackValueProjectionStatus8616,
     project_stack_value_range_8616,
+    unified_entry_type_8616,
 )
 from inertia.lowering.stack_variable_coordinates import (
     machine_bp_offset_for_stack_variable_8616,
@@ -831,7 +832,11 @@ def _bind_type_to_arch_8616(type_: object, arch: StructuredAstValue) -> Structur
 
 @cython.ccall
 def _rebind_unified_local_types_8616(unified_locals: object, arch: StructuredAstValue) -> None:
-    """Rebind vartypes inside the unified-local map, dropping stale entries."""
+    """Rebind vartypes inside the unified-local map, dropping stale entries.
+
+    An entry without a manager type keeps the aggregate its variable declares:
+    the default integer is for a variable that states nothing else.
+    """
     cvar: object
     entries: object
     variable: object
@@ -842,7 +847,7 @@ def _rebind_unified_local_types_8616(unified_locals: object, arch: StructuredAst
         new_entries = set()
         changed = False
         for cvar, vartype in entries:
-            bound = _bind_type_to_arch_8616(vartype, arch)
+            bound = _bind_type_to_arch_8616(unified_entry_type_8616(cvar, vartype), arch)
             if bound is not vartype:
                 changed = True
             if bound is not getattr(cvar, "variable_type", None):

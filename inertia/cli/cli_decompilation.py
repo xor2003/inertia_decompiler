@@ -353,6 +353,9 @@ from inertia.lowering.stack_probe_return_facts import (
 from inertia.lowering.stack_prototype_materialization import (
     reconcile_exact_stack_argument_prototype_8616 as reconcile_exact_stack_argument_prototype_8616,
 )
+from inertia.lowering.stack_value_projection import (
+    unified_entry_type_8616 as unified_entry_type_8616,
+)
 from inertia.lowering.terminal_register_return_types import (
     materialize_terminal_register_return_type_8616 as materialize_terminal_register_return_type_8616,
 )
@@ -1267,7 +1270,11 @@ def _bind_variables_in_use_8616(cfunc: Any, bind_type: Callable[[object], object
 
 @cython.ccall
 def _bind_unified_local_vars_8616(cfunc: Any, bind_type: Callable[[object], object]) -> None:
-    """Bind arch-aware types across cfunc unified local var entries."""
+    """Bind arch-aware types across cfunc unified local var entries.
+
+    An entry without a manager type keeps the aggregate its variable declares:
+    the default integer is for a variable that states nothing else.
+    """
     unified_locals: object
     cvar: object
     entries: object
@@ -1281,7 +1288,7 @@ def _bind_unified_local_vars_8616(cfunc: Any, bind_type: Callable[[object], obje
             rebuilt = set()
             changed = False
             for cvar, vartype in entries:
-                bound = bind_type(vartype)
+                bound = bind_type(unified_entry_type_8616(cvar, vartype))
                 changed = changed or (bound is not vartype)
                 if bound is not getattr(cvar, "variable_type", None):
                     cvar.variable_type = bound

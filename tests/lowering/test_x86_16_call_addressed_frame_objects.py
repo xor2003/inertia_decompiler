@@ -64,9 +64,13 @@ class _VariableManager:
     def __init__(self):
         self.types = _Types()
         self.variable_types = {}
+        self.unified_variables = {}
 
     def set_variable_type(self, variable, type_, **_kwargs):
         self.variable_types[variable] = type_
+
+    def unified_variable(self, variable):
+        return self.unified_variables.get(variable)
 
 
 class _CFunction:
@@ -284,6 +288,43 @@ def test_a_second_run_changes_nothing() -> None:
     assert [statement.c_repr() for statement in codegen.cfunc.statements.statements[:3]] == before
     assert len(codegen._inertia_call_addressed_frame_object_facts_8616) == 1
     assert len(_fields(codegen, base_variable)) == 3
+
+
+def test_the_slots_filed_copies_grow_with_it_and_stay_its_keys() -> None:
+    """angr files one slot under several equal copies of its variable: the copies stay its keys.
+
+    A stack variable is its width as much as its offset. Grown alone, the base
+    variable stops comparing equal to the copies the function filed, and the
+    variable no longer finds the type and the declaration filed under them.
+    Another slot keeps its width.
+    """
+    codegen, base_variable, _tag_variable = _fixture()
+    base = codegen.cfunc.variables_in_use[base_variable]
+    declaration_key = base_variable.copy()
+    manager_twin = base_variable.copy()
+    filed_hash = hash(declaration_key)
+    base.unified_variable = declaration_key
+    bystander = SimStackVariable(-24, 2, base="bp", name="local_2", region=0x1000)
+    codegen.cfunc.unified_local_vars = {declaration_key: {(base, SimTypeShort(False))}}
+    manager = codegen.cfunc.variable_manager
+    manager.variable_types[declaration_key] = SimTypeShort(False)
+    manager.variable_types[bystander] = SimTypeShort(False)
+    manager.unified_variables[base_variable.copy()] = manager_twin
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    assert (base_variable.size, declaration_key.size, manager_twin.size) == (4, 4, 4)
+    assert declaration_key == base_variable
+    assert hash(declaration_key) == filed_hash == hash(base_variable) == hash(manager_twin)
+    assert isinstance(manager.variable_types[base_variable], SimStruct)
+    entry = next(iter(codegen.cfunc.unified_local_vars[base_variable]))
+    assert entry[0] is base
+    assert isinstance(entry[1], SimStruct)
+    # A later filing by the variable lands on the same key: one slot, one declaration.
+    codegen.cfunc.unified_local_vars[base_variable] = {entry}
+    assert list(codegen.cfunc.unified_local_vars) == [declaration_key]
+    assert codegen.cfunc.variables_in_use[base_variable] is base
+    assert (bystander.size, manager.variable_types[bystander]) == (2, SimTypeShort(False))
 
 
 def test_an_extent_the_base_fills_alone_leaves_the_frame_alone() -> None:

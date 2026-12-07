@@ -29,6 +29,7 @@ from angr.sim_type import (
     SimStruct,
     SimType,
     SimTypeArray,
+    SimTypeBottom,
     SimTypeChar,
     SimTypeFunction,
     SimTypeInt,
@@ -416,6 +417,24 @@ def declared_aggregate_type_8616(type_: object) -> object:
 
 
 @cython.ccall
+def unified_entry_type_8616(cvar: object, vartype: object) -> object:
+    """Return the type one unified-local entry states for its variable in the C.
+
+    An entry that records no type makes no statement about its variable. When
+    its variable already declares an aggregate, the entry adopts that type: the
+    default integer would otherwise replace an object that a lowering published
+    without a manager type behind it.
+    """
+    declared: object
+    if type(vartype) is SimTypeBottom:
+        # Dynamic boundary: the angr variable in the C reaches this owner through a function's map.
+        declared = getattr(cvar, "variable_type", None)
+        if declared_aggregate_type_8616(declared) is not None:
+            return declared
+    return vartype
+
+
+@cython.ccall
 def stack_aggregate_member_8616(
     codegen: object,
     struct_type: SimStruct,
@@ -657,4 +676,5 @@ __all__ = [
     "project_stack_value_range_8616",
     "stack_aggregate_member_8616",
     "stack_value_projection_stats_8616",
+    "unified_entry_type_8616",
 ]

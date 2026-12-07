@@ -581,6 +581,70 @@ def _release_member_projections_8616(codegen: object, fact: CallOutputStackObjec
     return released
 
 
+def _manager_unified_variable_8616(cfunc: object, variable: SimStackVariable) -> object:
+    """Return the unified variable the function's variable manager states for ``variable``.
+
+    The manager is a third-party object: a function state that states no lookup
+    has no unified variable to keep coherent.
+    """
+    # Dynamic boundary: the angr variable manager reaches this pass through a function state.
+    manager: object = getattr(cfunc, "variable_manager", None)
+    # Dynamic boundary: an angr manager of a function state may state no lookup.
+    lookup: object = getattr(manager, "unified_variable", None)
+    return lookup(variable) if callable(lookup) else None
+
+
+def _filed_twins_8616(codegen: object, base_cvar: object, variable: SimStackVariable) -> list[SimStackVariable]:
+    """Return every stack variable the function filed for the slot ``variable`` names.
+
+    A filing is a key of either variable map of the function, the unified
+    variable of the object's own variable in the C, or the manager's unified
+    variable. Two such filings compare equal while they name one slot.
+    """
+    cfunc: object = codegen.cfunc
+    # Dynamic boundary: angr files a function's variables in maps that a function state may omit.
+    used: object = getattr(cfunc, "variables_in_use", None)
+    # Dynamic boundary: angr files a function's variables in maps that a function state may omit.
+    declared: object = getattr(cfunc, "unified_local_vars", None)
+    candidates: list[object] = [variable, base_cvar.unified_variable]
+    for mapping in (used, declared):
+        if isinstance(mapping, dict):
+            candidates.extend(mapping.keys())
+    candidates.append(_manager_unified_variable_8616(cfunc, variable))
+    twins: list[SimStackVariable] = []
+    for candidate in builtins.iter(candidates):
+        if (
+            isinstance(candidate, SimStackVariable)
+            and candidate == variable
+            and not any(twin is candidate for twin in twins)
+        ):
+            twins.append(candidate)
+    return twins
+
+
+@cython.ccall
+def _grow_object_variable_8616(
+    codegen: object, base_cvar: object, variable: SimStackVariable, extent: cython.longlong,
+) -> None:
+    """Grow the addressed slot's variable to the object extent, every filed twin with it.
+
+    A stack variable is its width as much as its offset, and angr files one
+    slot under several equal copies of its variable. Grown alone, the variable
+    stops comparing equal to those copies: each map of the function then holds
+    the slot under two keys, and the variable no longer finds the type filed
+    under a copy. Every filed twin is grown with it. All are hashed while they
+    are still equal, so each keeps the hash its map filed it under.
+    """
+    twin: object
+    if not isinstance(variable.size, int) or variable.size >= extent:
+        return
+    twins = _filed_twins_8616(codegen, base_cvar, variable)
+    for twin in builtins.iter(twins):
+        hash(twin)
+    for twin in builtins.iter(twins):
+        twin.size = extent
+
+
 def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> cython.bint:
     """Type the base as the packed object and turn every member slot use into a field.
 
@@ -595,9 +659,7 @@ def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectF
     struct_type = _struct_type_for_fact_8616(fact)
     _prepare_object_type_8616(codegen, fact, struct_type)
     base_variable = fact.base_variable
-    extent = fact.boundary_offset - fact.base_offset
-    if isinstance(base_variable.size, int) and base_variable.size < extent:
-        base_variable.size = extent
+    _grow_object_variable_8616(codegen, fact.base_cvar, base_variable, fact.boundary_offset - fact.base_offset)
     field_map = {field.absolute_offset: (fact, field, struct_type) for field in fact.fields}
     kept = _object_address_nodes_8616(codegen, fact)
     changed = _replace_c_children_8616(

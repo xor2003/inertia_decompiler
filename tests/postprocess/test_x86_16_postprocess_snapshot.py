@@ -13,7 +13,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnaryOp,
     CVariable,
 )
-from angr.sim_type import SimTypeFunction, SimTypePointer, SimTypeShort
+from angr.sim_type import SimStruct, SimTypeBottom, SimTypeFunction, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 import inertia.postprocess.decompiler_postprocess_stage as post_stage
@@ -478,6 +478,52 @@ def test_regeneration_replays_stack_aggregate_types_before_render(monkeypatch) -
         "bind_types",
         "render",
     ]
+
+
+def test_type_binding_keeps_the_object_a_unified_entry_without_a_manager_type_declares() -> None:
+    """An entry that records no type states nothing: it must not turn an object into the default integer.
+
+    angr files one slot under a unified copy of its variable. A frame object
+    grows the variable, and the manager lookup behind its unified entry can
+    then come back empty while the object's type is already on the variable in
+    the C. The default integer is for a variable that states nothing else.
+    """
+    arch = Arch86_16()
+    node_codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=arch),
+        next_ident=lambda name: name,
+        next_node_idx=iter(range(1, 100)).__next__,
+    )
+    object_type = SimStruct(
+        {"field_0": SimTypeShort(False), "field_2": SimTypeShort(False)}, name="object_4", pack=True
+    )
+    declared_type = object_type.with_arch(arch)
+    object_cvar = CVariable(
+        SimStackVariable(-14, 4, base="bp", name="local_e", region=0x1000),
+        variable_type=declared_type,
+        codegen=node_codegen,
+    )
+    scalar_cvar = CVariable(
+        SimStackVariable(-20, 2, base="bp", name="local_2", region=0x1000), codegen=node_codegen
+    )
+    untyped = SimTypeBottom().with_arch(arch)
+    cfunc = SimpleNamespace(
+        variables_in_use={object_cvar.variable: object_cvar, scalar_cvar.variable: scalar_cvar},
+        unified_local_vars={
+            object_cvar.variable: {(object_cvar, untyped)},
+            scalar_cvar.variable: {(scalar_cvar, untyped)},
+        },
+        statements=None,
+    )
+    codegen = SimpleNamespace(cfunc=cfunc, project=SimpleNamespace(arch=arch))
+
+    post_stage._bind_codegen_variable_types_to_arch_8616(codegen)
+
+    assert object_cvar.variable_type is declared_type
+    assert cfunc.unified_local_vars[object_cvar.variable] == {(object_cvar, declared_type)}
+    scalar_type = scalar_cvar.variable_type
+    assert isinstance(scalar_type, SimTypeShort) and scalar_type.signed is False
+    assert cfunc.unified_local_vars[scalar_cvar.variable] == {(scalar_cvar, scalar_type)}
 
 
 def test_destructive_postprocess_failure_forces_changed_snapshot():
