@@ -890,17 +890,31 @@ on 12-06); strict accepted coverage is 0 of 118 cells.
   `main` `0x211d` exceeds the suite's 120 s stage budget at 127.75 s under
   load — inconclusive by the host rule; on the direct lane the main is still
   `conditional` (exit 5, ≈209 s wall under the same load).
-- `bitfield_neighbors@bc31` `main` `0x2273`: the third gate is diagnosed.
-  The frame-object pass grows the slot's SSA variable in place; angr's
-  unified copy of the slot keeps the old width, the two stop being equal,
-  and the final regeneration rebinds the object cvar to the default integer
-  from a typeless unified entry. Two postprocess families follow; the fix is
-  designed, not applied (known-issues, section of
-  `array_pointer_writes@msc51-small`).
+- `bitfield_neighbors@bc31` `main` `0x2273`: the slot-identity defect of
+  its third gate is fixed (`762353f9d`). The frame-object pass grew the
+  slot's SSA variable in place; angr files one slot under several equal
+  copies of its variable, the grown variable stopped comparing equal to
+  them, and the final regeneration rebound the object to the default
+  integer from a typeless unified entry. Every filed copy now grows with
+  the variable and a typeless entry keeps the declared aggregate. Compiled
+  tree against the pre-change binaries: 23 focused files 18 failed / 380
+  passed → 17 / 381, the postprocess snapshot file 11 / 101 → 10 / 102, no
+  new failure; source mode over the 28 files 8 / 455 → 7 / 456. On the
+  direct lane the main loses its `predicate-mismatch` family; its
+  postprocess still discards the C for `stack_writes:
+  -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`,
+  and the emitted pre-postprocess C then fails at
+  `call_argument_classes=5` (addresses passed through temporaries inside
+  the call's own expression) and `control_flow=2`. The msc51 sibling and
+  both `array_pointer_writes` mains keep exit 5.
 - Declared-lane gap found on the way: the declared project has no angr
   functions (`project.kb.functions` is empty in real runs), and every
   lowering that asks it for the current function silently no-ops — the
   consumed-PUSH prune among them.
+- Test-suite note: five focused files that call `_DecompileRun8616`
+  methods with a mock state crash the interpreter on the compiled tree (the
+  class is a `@cython.cclass` since 11-14); they are excluded from compiled
+  unions and covered from source (known-issues).
 
 On 2026-12-07 the closure owner stopped reading an indirect CALL as an
 unresolved direct target (`inertia/cli/declared_function_discovery.py`,
@@ -1022,7 +1036,7 @@ unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
 
 | Cell | Verdict | First refusal |
 | --- | --- | --- |
-| `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: call contexts cannot be reopened (`type_unproven`) |
+| `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: `validation_failed` — the postprocess discards its C for `stack_writes: -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`; the emitted pre-postprocess C fails at `call_argument_classes=5` (addresses passed through temporaries) and `control_flow=2`; the earlier `type_unproven`, `def_use`, member-placement and slot-identity gates are fixed (12-07) |
 | `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: call contexts cannot be reopened (`type_unproven`) |
 | `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `changed`: `call_interfaces: call stack input positions unproven` |
