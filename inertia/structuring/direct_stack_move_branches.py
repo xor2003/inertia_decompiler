@@ -33,8 +33,11 @@ from enum import Enum
 from typing import Any, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
+from angr.errors import SimEngineError, SimMemoryError, SimTranslationError
 from angr.sim_variable import SimStackVariable
+from capstone import CS_GRP_JUMP
 from capstone.x86_const import X86_OP_IMM
+from pyvex.errors import PyVEXError
 
 from inertia.ir.condition_ir import ConditionIR
 from inertia.lowering.real_mode_linear import (
@@ -121,6 +124,16 @@ def _candidate_addresses_8616(project: object, address: cython.longlong) -> froz
 
 
 @cython.ccall
+def _function_blocks_8616(function: object) -> tuple[object, ...]:
+    """Return the binary CFG blocks of one dynamic angr function."""
+    blocks = _boundary_tuple_8616(getattr(function, "blocks", ()) or ())
+    local_blocks = getattr(function, "_local_blocks", None)
+    if isinstance(local_blocks, dict) and local_blocks:
+        blocks = tuple(local_blocks.values())
+    return blocks
+
+
+@cython.ccall
 def direct_stack_move_instruction_targets_8616(
     project: object,
     function: object,
@@ -131,15 +144,11 @@ def direct_stack_move_instruction_targets_8616(
     capstone: object
     factory: object
     insn: object
-    local_blocks: object
     block: object
     condition: object
     wrapper: object
     result: dict[cython.longlong, cython.longlong] = {}
-    blocks = _boundary_tuple_8616(getattr(function, "blocks", ()) or ())
-    local_blocks = getattr(function, "_local_blocks", None)
-    if isinstance(local_blocks, dict) and local_blocks:
-        blocks = tuple(local_blocks.values())
+    blocks = _function_blocks_8616(function)
     for block in blocks:
         capstone = getattr(block, "capstone", None)
         for wrapper in _boundary_tuple_8616(getattr(capstone, "insns", ()) or ()):
@@ -618,14 +627,201 @@ def _arm_statement_addresses_8616(
     return tagged_addresses, addresses
 
 
+class _BelowArmStatement8616(Enum):
+    """Machine-proven role of a loop-body statement tagged entirely below the arm start."""
+
+    UNKNOWN = "unknown"
+    LOOP_TEST = "loop_test"
+    ROTATED_LATCH = "rotated_latch"
+
+
+@cython.ccall
+def _fact_domain_address_8616(
+    project: object,
+    address: cython.longlong,
+    fact: DirectStackMoveBranchFact8616,
+) -> cython.longlong:
+    """Return the address-domain candidate of one tagged address nearest to the fact."""
+    candidate: cython.longlong
+    distance: cython.longlong
+    nearest: cython.longlong = address
+    nearest_distance: object = None
+    for candidate in _candidate_addresses_8616(project, address):
+        distance = builtins.abs(candidate - fact.arm_start)
+        if nearest_distance is None or distance < nearest_distance:
+            nearest = candidate
+            nearest_distance = distance
+    return nearest
+
+
+@cython.ccall
+def _block_extents_8616(
+    function: object,
+) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
+    """Return the (start, end) extent of every binary CFG block of the function."""
+    addr: object
+    size: object
+    extents: list[tuple[cython.longlong, cython.longlong]] = []
+    for block in _function_blocks_8616(function):
+        addr = getattr(block, "addr", None)
+        size = getattr(block, "size", None)
+        if isinstance(addr, int) and isinstance(size, int) and size > 0:
+            extents.append((addr, addr + size))
+    return tuple(extents)
+
+
+@cython.ccall
+def _extent_holding_8616(
+    extents: tuple[tuple[cython.longlong, cython.longlong], ...],
+    address: cython.longlong,
+) -> tuple[cython.longlong, cython.longlong] | None:
+    """Return the one block extent that holds an instruction address."""
+    holding = tuple(
+        [extent for extent in extents if extent[0] <= address < extent[1]]
+    )
+    return holding[0] if len(holding) == 1 else None
+
+
+@cython.ccall
+def _decoded_block_8616(project: object, address: cython.longlong) -> object | None:
+    """Return the machine block decoded at an address, or None when it cannot be lifted."""
+    factory: object
+    factory = getattr(project, "factory", None)
+    if factory is None:
+        return None
+    try:
+        return factory.block(address, opt_level=0)
+    except (SimEngineError, SimMemoryError, SimTranslationError, PyVEXError):
+        # An address the lifter cannot decode carries no instruction evidence.
+        return None
+
+
+@cython.ccall
+def _decoded_exit_8616(block: object) -> tuple[object, object]:
+    """Return the end address and the direct jump target of one decoded machine block.
+
+    The target is None when the last instruction is not a direct jump.
+    """
+    insn: object
+    operands: object
+    groups: object
+    end: object
+    size: object
+    target: object
+    wrappers = _boundary_tuple_8616(
+        getattr(getattr(block, "capstone", None), "insns", ()) or ()
+    )
+    if not wrappers:
+        return None, None
+    insn = getattr(wrappers[-1], "insn", wrappers[-1])
+    end = getattr(insn, "address", None)
+    size = getattr(insn, "size", None)
+    if not isinstance(end, int) or not isinstance(size, int):
+        return None, None
+    groups = frozenset(_boundary_tuple_8616(getattr(insn, "groups", ()) or ()))
+    operands = _boundary_tuple_8616(getattr(insn, "operands", ()) or ())
+    target = None
+    if (
+        CS_GRP_JUMP in groups
+        and len(operands) == 1
+        and operator.eq(getattr(operands[0], "type", None), X86_OP_IMM)
+        and isinstance(getattr(operands[0], "imm", None), int)
+    ):
+        target = int(operands[0].imm)
+    return end + size, target
+
+
+@cython.ccall
+def _flows_into_block_8616(
+    project: object,
+    extent: tuple[cython.longlong, cython.longlong],
+    target_start: cython.longlong,
+) -> cython.bint:
+    """Return whether a block falls through into, or directly jumps to, a block start."""
+    decoded: object
+    end: object
+    target: object
+    decoded = _decoded_block_8616(project, extent[0])
+    if decoded is None:
+        return False
+    end, target = _decoded_exit_8616(decoded)
+    if end is None:
+        return False
+    return end > extent[1] or (end == extent[1] and target == target_start)
+
+
+@cython.ccall
+def _back_edge_8616(
+    project: object,
+    extents: tuple[tuple[cython.longlong, cython.longlong], ...],
+    fact: DirectStackMoveBranchFact8616,
+    target: cython.longlong,
+) -> cython.bint:
+    """Return whether a block inside the taken arm ends with a direct jump to a target."""
+    start: cython.longlong
+    end: cython.longlong
+    decoded: object
+    block_end: object
+    jump_target: object
+    for start, end in extents:
+        if not fact.arm_start <= start < fact.merge_addr:
+            continue
+        decoded = _decoded_block_8616(project, start)
+        if decoded is None:
+            continue
+        block_end, jump_target = _decoded_exit_8616(decoded)
+        if block_end == end and jump_target == target:
+            return True
+    return False
+
+
+def _below_arm_statement_role_8616(
+    project: object,
+    extents: tuple[tuple[cython.longlong, cython.longlong], ...],
+    fact: DirectStackMoveBranchFact8616,
+    addresses: frozenset[cython.longlong],
+) -> _BelowArmStatement8616:
+    """Prove the loop role of a statement whose every address precedes the arm start.
+
+    The taken arm of a loop test is the loop body, and the structured C AST renders
+    two kinds of statement inside that body although their addresses lie before it:
+    the statements of the test block itself, which precede every arm statement, and
+    the rotated latch, which a direct jump inside the arm re-enters and which falls
+    through into, or jumps to, the test block, so it follows every arm statement of
+    its iteration. Both roles rest on CFG block extents and decoded instructions
+    only; any other statement stays unknown and refuses the insertion.
+    """
+    test: object
+    latch: object
+    if not extents or not addresses:
+        return _BelowArmStatement8616.UNKNOWN
+    test = _extent_holding_8616(extents, fact.condition_ins_addr)
+    if test is None:
+        return _BelowArmStatement8616.UNKNOWN
+    if all(test[0] <= address < test[1] for address in iter(addresses)):
+        return _BelowArmStatement8616.LOOP_TEST
+    latch = _extent_holding_8616(extents, builtins.max(addresses))
+    if (
+        latch is None
+        or not all(latch[0] <= address < latch[1] for address in iter(addresses))
+        or not _flows_into_block_8616(project, latch, test[0])
+    ):
+        return _BelowArmStatement8616.UNKNOWN
+    if _back_edge_8616(project, extents, fact, latch[0]):
+        return _BelowArmStatement8616.ROTATED_LATCH
+    return _BelowArmStatement8616.UNKNOWN
+
+
 @cython.dataclasses.dataclass()
 class _ArmInsertionScan8616:
     """Ordered insertion-index scan state within one proven arm."""
 
     project: object
     fact: DirectStackMoveBranchFact8616
+    function: object = None
     insertion_index: int | None = None
     saw_after: cython.bint = False
+    block_extents: object = None
 
     @cython.ccall
     def rejects(self, index: cython.longlong, statement: object) -> cython.bint:
@@ -640,12 +836,39 @@ class _ArmInsertionScan8616:
             if tagged_addresses and min(tagged_addresses) >= self.fact.merge_addr:
                 self._mark_after(index)
                 return False
+            if tagged_addresses and max(tagged_addresses) < self.fact.arm_start:
+                return self._rejects_below_arm_8616(index, statement)
             return True
         if addresses[0] < move_addr < addresses[-1]:
             return True
         if addresses[-1] < move_addr:
             return self.saw_after
         if addresses[0] > move_addr:
+            self._mark_after(index)
+            return False
+        return True
+
+    @cython.ccall
+    def _rejects_below_arm_8616(
+        self, index: cython.longlong, statement: object
+    ) -> cython.bint:
+        """Classify one statement tagged entirely below the arm start."""
+        if self.block_extents is None:
+            self.block_extents = _block_extents_8616(self.function)
+        role = _below_arm_statement_role_8616(
+            self.project,
+            self.block_extents,
+            self.fact,
+            frozenset(
+                [
+                    _fact_domain_address_8616(self.project, address, self.fact)
+                    for address in builtins.iter(_tree_tag_addresses_8616(statement))
+                ]
+            ),
+        )
+        if role is _BelowArmStatement8616.LOOP_TEST:
+            return self.saw_after
+        if role is _BelowArmStatement8616.ROTATED_LATCH:
             self._mark_after(index)
             return False
         return True
@@ -663,12 +886,17 @@ def _ordered_arm_insertion_index_8616(
     statements: Iterable[object],
     project: object,
     fact: DirectStackMoveBranchFact8616,
+    function: object = None,
 ) -> int | None:
-    """Return the unique instruction-ordered insertion index within one arm."""
+    """Return the unique instruction-ordered insertion index within one arm.
+
+    ``function`` supplies the binary CFG blocks that prove the loop role of a
+    statement tagged below the arm start; without it such a statement refuses.
+    """
     index: object
     statement: object
     ordered_statements = tuple(statements)
-    scan = _ArmInsertionScan8616(project, fact)
+    scan = _ArmInsertionScan8616(project, fact, function)
     for index, statement in enumerate(ordered_statements):
         if scan.rejects(index, statement):
             return None
@@ -738,6 +966,7 @@ def place_direct_stack_move_assignment_8616(
         target_statements[placement_site.start_index :],
         project,
         fact,
+        function,
     )
     if relative_index is None:
         return False
@@ -863,6 +1092,7 @@ def _place_branch_fact_8616(
     root: object,
     project: object,
     codegen: object,
+    function: object = None,
 ) -> _BranchPlacementOutcome8616:
     """Relocate one branch fact's assignment into its proven arm."""
     target_statements = placement_site.statements
@@ -897,7 +1127,7 @@ def _place_branch_fact_8616(
     ):
         return _BranchPlacementOutcome8616.ALREADY_MATERIALIZED
     return _relocate_proven_assignment_8616(
-        fact, placement_site, owner, index, assignment, project,
+        fact, placement_site, owner, index, assignment, project, function,
     )
 
 
@@ -908,6 +1138,7 @@ def _relocate_proven_assignment_8616(
     index: cython.longlong,
     assignment: object,
     project: object,
+    function: object = None,
 ) -> _BranchPlacementOutcome8616:
     """Insert one proven assignment at its ordered arm index."""
     relative_insertion_index: object
@@ -921,6 +1152,7 @@ def _relocate_proven_assignment_8616(
         ordered_target,
         project,
         fact,
+        function,
     )
     if relative_insertion_index is None:
         if os.environ.get("INERTIA_DEBUG_STACK_NOISE"):
@@ -1020,7 +1252,7 @@ def materialize_direct_stack_move_branch_ownership_8616(
             continue
         classified += 1
         outcome = _place_branch_fact_8616(
-            fact, move_fact, placement_site, root, project, codegen,
+            fact, move_fact, placement_site, root, project, codegen, function,
         )
         if outcome is _BranchPlacementOutcome8616.ALREADY_MATERIALIZED:
             already_materialized += 1
