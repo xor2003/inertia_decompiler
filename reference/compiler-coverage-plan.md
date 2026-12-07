@@ -872,6 +872,36 @@ targets proved by the caller route are not consumed. See
 `.cache/agent-tool-output/r358-suite-fptr/` (`runner.log`,
 `FPTR.declared-preflight.err`).
 
+On 2026-12-07 the tree with the four cuts above was rerun on a quieter host
+(`.cache/sweep-1207c`, AC, machine probe 1.18 s). The scopes are unchanged:
+four whole-file conditional passes stand (`bitfield_neighbors@msc51`,
+`array_pointer_writes@bc31`, `branches_loops@msc51`, `word_comparisons@msc51`
+on 12-06); strict accepted coverage is 0 of 118 cells.
+
+- `array_pointer_writes@msc51-small` ends `behavior_failed` (318 s): the
+  decompile is conditional, and the rebuilt program exits 5 where the
+  original exits 255. Cause: after the MSC fixed stack probe (`call 0x24ac`,
+  0x14 bytes) every later PUSH of the `main` `0x205d` is bound to a
+  frame-local slot with the SP model `BP-2` instead of `BP-0x14`; the alias
+  solver proves the true coordinates (`r759`). The stale stores became field
+  stores with the member fix and clobber `bytes[7]`. Open; details and the
+  owner path in known-issues, section of this cell.
+- `word_comparisons@msc51-small` ends `decompile_failed` (328 s): the
+  `main` `0x211d` exceeds the suite's 120 s stage budget at 127.75 s under
+  load — inconclusive by the host rule; on the direct lane the main is still
+  `conditional` (exit 5, ≈209 s wall under the same load).
+- `bitfield_neighbors@bc31` `main` `0x2273`: the third gate is diagnosed.
+  The frame-object pass grows the slot's SSA variable in place; angr's
+  unified copy of the slot keeps the old width, the two stop being equal,
+  and the final regeneration rebinds the object cvar to the default integer
+  from a typeless unified entry. Two postprocess families follow; the fix is
+  designed, not applied (known-issues, section of
+  `array_pointer_writes@msc51-small`).
+- Declared-lane gap found on the way: the declared project has no angr
+  functions (`project.kb.functions` is empty in real runs), and every
+  lowering that asks it for the current function silently no-ops — the
+  consumed-PUSH prune among them.
+
 On 2026-12-07 the closure owner stopped reading an indirect CALL as an
 unresolved direct target (`inertia/cli/declared_function_discovery.py`,
 `inertia/cli/cli_core.py`, `tools/compiler_toolchain/conditional_case_request.py`,
@@ -994,7 +1024,7 @@ unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
 | --- | --- | --- |
 | `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: call contexts cannot be reopened (`type_unproven`) |
 | `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: call contexts cannot be reopened (`type_unproven`) |
-| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; suite lane timed out at the 120 s stage budget on a host at load 23 — quiet-host rerun pending |
+| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `changed`: `call_interfaces: call stack input positions unproven` |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` at the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` (scoped CFG) |
