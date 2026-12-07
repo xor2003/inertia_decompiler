@@ -969,6 +969,52 @@ and `multidim_alias@bc31`; the 20,000-unit context of the
 `word_comparisons@bc31` main; and the closure preflight of both
 `call_composition` cells.
 
+On 2026-12-07 the next gate of the `bitfield_neighbors@bc31` main was
+fixed in the IR owner (`inertia/ir/machine_uninitialized_stack_reads.py`,
+`8447921d9`). Once its call contexts reopen, the absolute final guard
+reported two `def_use` issues: frame bytes `BP-0xe` and `BP-0xd` read
+uninitialized. The machine program makes both reads itself: BC++ stores a
+bitfield member with a read-modify-write of the storage byte before any
+whole-byte store (`2298: and byte [bp-0xe], 0xf8`,
+`22b6: and byte [bp-0xd], 0xfe`). The machine-uninitialized evidence records
+per byte a span from the load that first reads it unassigned to the first
+BP-relative store, and the validation query demanded the structured read to
+precede the closing store strictly; a read-modify-write instruction opens and
+closes the span at one address. A span that opens at the instruction is now a
+machine read there even when the same instruction closes it, and a pure store
+still closes a span without reading.
+
+Evidence: a red-then-green test in
+`tests/ir/test_machine_uninitialized_stack_reads.py` and one in
+`tests/validation/test_x86_16_validation_dataflow.py`. The ten files that
+touch the def-use walk fail 21 of 441 with the HEAD module served from source
+and 19 of 441 after the change; the two new tests are the difference, and the
+other nineteen are the existing mock drift of
+`tests/validation/test_x86_16_tail_validation.py`. The main loses its
+`def_use` family and stops at `call_argument_classes=5` and
+`control_flow=2`.
+
+What is left of this main is one chain, measured with the context and
+frame-object probes (`.cache/agent-tool-output/r415`–`r419`):
+
+- In the postprocessed tree the frame-object pass makes the `flags` object
+  (`inertia_stack_object_4_0w1_1w1_2w2 local_e`), but the `armed` byte at
+  `BP-0xd` stays a scalar inside its extent: the `flags_disarm` call at
+  `0x231c` is refused with `OBJECT_BELOW_ADDRESS`. The compared validation of
+  the postprocess stage then reports `stack_writes:
+  -stack_slot:SS:BP-0xd:size1` and the postprocessed C is discarded for the
+  pre-postprocess C.
+- The discarded tree leaves the struct type of the slot in the shared
+  variable manager. In the restored tree every call context still holds
+  `&local_e` with a `char *` capture temporary, the value-type contract now
+  reads the slot as the object, and no context parses its layout any more.
+  The call families lose the original-argument view and report
+  `call-argument-source:stack-dependency-mismatch` five times with
+  `actual-bp=none`. Before the restore the same contexts parse: the replay
+  has already turned the operand into the member address.
+- `control_flow` holds two call-return compares (`jcc 0x22ce`, `jcc 0x2372`,
+  `cause=operands`).
+
 On the same local profile, the whole-program `word_comparisons` fixture
 (`compare16.c`) builds and the original guest exits 255. The runner reaches
 its 150-second limit before a case report exists. `timed_out` remains
