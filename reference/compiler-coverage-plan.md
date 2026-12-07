@@ -1043,7 +1043,7 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
-| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load) |
+| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load). Fixed on 12-07 evening by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm — see the paragraph below the table): direct lane exit 5 `conditional` on the rebuilt module (6 min 38 s under host load 14–22, same C with the pass served from source); the suite verdict waits for a quiet host, and an earlier suite-shaped run stopped this `main` at its 127.9 s budget, so its runtime is the next question for the cell |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
 A sequential direct-lane survey of the eight unmeasured mains on the tree
@@ -1099,18 +1099,28 @@ bound `cs`, so its backward jumps are selector-dependent
 (`terminal_jump_selector_window_unproved`); the entry of that program is
 `0x22af`.
 
-The `multidim_alias@msc51` `main` shows a structuring defect that the
-branch-condition validator stops. Its source has two nested `for` loops;
-MSC 5.1 places each increment before its own test (`inc; cmp; jl body;
-jmp exit`) and jumps over the increment on entry. The structured C keeps
-one `while` for the entry test and a second one, with the same condition
-and the same JCC, around the natural loop: the column loop loses its own
-test (`if (col >= 4) break;`) and `col = 0` stays before the outer loop.
-One JCC with two materialized surfaces is `duplicate-surface`, so the
-postprocess discards and the final guard refuses — a correct refusal of a
-wrong structure, not a validator defect. The owner is the loop
-structuring of a latch-at-top loop whose body begins at the target of
-its own test.
+The `multidim_alias@msc51` `main` showed two owner defects behind one wrong
+structure. Both are fixed on 2026-12-07 and the `main` now ends at exit 5
+`conditional` — the class of the four whole-file passes; its suite verdict waits
+for a quiet host. Its source has two nested `for` loops; MSC 5.1 places each
+increment before its own test (`inc; cmp; jl body; jmp exit`) and jumps over the
+increment on entry. (1) angr renders every `while (true)` guard of a function
+with one shared `CConstant`; the binding marker written for the outer loop named
+the row JCC for the inner loop too, so the column loop got the row condition and
+one JCC had two materialized surfaces (`duplicate-surface`; `a7d7c0a55`).
+(2) The structured C AST renders two kinds of statement inside a loop body
+although their addresses precede the body — the flag assignments of the test
+block and the rotated increment — and the ordered insertion scan of the
+direct-stack-move branch pass refused both. The pass that returns `col = 0`
+into the row loop therefore failed its closed-evidence contract (`Pipeline
+contract violation: classified direct stack move branch was not materialized`,
+exit 4). The scan now proves a role for such a statement from the CFG
+(`LOOP_TEST` or `ROTATED_LATCH`, `inertia/structuring/direct_stack_move_branches.py`)
+and keeps refusing anything else. The emitted C is `for (row = 0; row < 3;
+row += 1) { …; col = 0; while (1) { …; if (col >= 4) break; … } }` and the
+whole-tail validation reports no observable change. The column loop keeps its
+`while (1)` and exit guard: its test is re-entered through the enclosing loop,
+where the loop-condition materialization keeps the body guard.
 
 On 2026-12-07 the two `type_unproven` cells turned out to share one
 defect, fixed in the Types owner
@@ -5869,6 +5879,39 @@ target or promote an incomplete whole region to proved. Preserve this partial
 coverage obligation when extending beyond the current complete20target case.
 
 ## Next actions, in order
+
+**Current order (2026-12-07 evening).** The scoreboard this list works from is
+the table "The ten other cells, by first refusal" under *Acceptance and current
+work*; steps 4–7 of *Execution And Completion* are open.
+
+1. Rerun the first16 declared sweep on a quiet host (machine probe at the
+   0.9–1.0 s reference): the cuts of 12-07 are verified on the direct lane only.
+2. `array_pointer_writes@msc51`: the only cell whose suite verdict is a wrong
+   rebuilt program after a `conditional` decompile. Bind the pushes that follow
+   the MSC fixed stack probe to their alias-proven slots (SP is BP − 0x14 after
+   `call 0x24ac`, not BP − 2); the alias solver already proves the stores.
+3. Both `call_composition` cells and `branches_loops@bc31`: an invocation-bound
+   indirect CALL target. On the suite lane `call_composition@bc31` stops first
+   at the declared closure preflight (`declared_function_discovery.py` resolves
+   direct CALLs only); then the caller census cost.
+4. `struct_value_abi@msc51`: the MSC struct-return ABI (the callee returns the
+   address of its result and the caller copies it). `struct_value_abi@bc31`: a
+   selector round trip through the BC++ struct copy helper (a segment-state
+   proof or a byte-proven helper contract in the manner of the stack probes).
+5. `bitfield_neighbors@bc31`: the fourth gate — a byte write inside an object
+   field and call arguments passed through temporaries.
+6. The runtime of the large mains against the 120 s stage budget:
+   `multidim_alias@msc51` now decompiles `conditional` but needs minutes on the
+   direct lane, and `word_comparisons@msc51` sits at 116 s. Profile, then remove
+   redundant work; budgets stay.
+7. `word_comparisons@bc31` and `multidim_alias@bc31`: the IR census context
+   (20,000 units) and selector-dependent jump windows — cost and evidence
+   structure, not limits.
+8. The undeclared lane: `full_program_accepted` needs the C startup
+   authenticated (owner projects U1–U4); 0 of 118 cells are accepted.
+9. The matrix cells outside first16 and the Watcom lane.
+
+**Earlier list (rounds 75–76, mid-November 2026), retained for reference.**
 
 1. Close CMP16 MAIN's lost-return blocker at its structuring owner. Round 75
    restored all three `sub_2103` calls with arguments, but the retained diagnostic
