@@ -77,6 +77,24 @@ class _ClassifiedRows8616:
     stats: MachineUninitializedStackReadsStats8616
 
 
+@cython.ccall
+def _span_reads_unassigned_8616(
+    load_addr: cython.longlong, store_addr: object, instruction_addr: cython.longlong,
+) -> cython.bint:
+    """Return whether one open-load span reads the byte unassigned at the instruction.
+
+    A read-modify-write instruction loads the byte before it stores it back, so
+    a span that opens at the instruction is a machine read at that instruction
+    even when the same instruction closes it. A pure store closes a span
+    without reading: the instruction of such a store is no machine read.
+    """
+    if load_addr > instruction_addr:
+        return False
+    if load_addr == instruction_addr:
+        return True
+    return store_addr is None or instruction_addr < store_addr
+
+
 @dataclasses.dataclass(frozen=True, )
 class MachineUninitializedStackReads8616:
     """Per-block spans in which frame bytes are read with no prior BP-relative store.
@@ -110,8 +128,7 @@ class MachineUninitializedStackReads8616:
             if not intervals:
                 return False
             if not any(
-                load_addr <= instruction_addr
-                and (store_addr is None or instruction_addr < store_addr)
+                _span_reads_unassigned_8616(load_addr, store_addr, instruction_addr)
                 for load_addr, store_addr in builtins.iter(intervals)
             ):
                 return False
@@ -137,8 +154,7 @@ class MachineUninitializedStackReads8616:
         for byte in builtins.iter(byte_offsets):
             intervals = block_spans.get(byte)
             if intervals and any(
-                load_addr <= instruction_addr
-                and (store_addr is None or instruction_addr < store_addr)
+                _span_reads_unassigned_8616(load_addr, store_addr, instruction_addr)
                 for load_addr, store_addr in builtins.iter(intervals)
             ):
                 unread.append(byte)

@@ -1572,6 +1572,40 @@ def _machine_reads_one_byte_of_two() -> IRFunctionArtifact:
     )
 
 
+def _machine_reads_byte_within_one_instruction() -> IRFunctionArtifact:
+    """An IR function whose `and [bp+8], 0xfff8` at 0x2016 reads BP+8/BP+9 and stores BP+8 back."""
+    def frame(offset: int, size: int = 1) -> IRAddress:
+        return IRAddress(
+            space=MemSpace.SS,
+            base=("bp",),
+            offset=offset,
+            size=size,
+            status=AddressStatus.STABLE,
+            segment_origin=SegmentOrigin.PROVEN,
+        )
+
+    def load(addr: int, offset: int, size: int = 1) -> IRInstr:
+        return IRInstr(op="LOAD", dst=None, args=(frame(offset, size),), size=size, addr=addr)
+
+    def store(addr: int, offset: int, size: int = 1) -> IRInstr:
+        return IRInstr(op="STORE", dst=None, args=(frame(offset, size), None), size=size, addr=addr)
+
+    return IRFunctionArtifact(
+        function_addr=0x1FFB,
+        blocks=(
+            IRBlock(
+                addr=0x1FFB,
+                instrs=(
+                    load(0x2016, 8),
+                    load(0x2016, 9),
+                    store(0x2016, 8),
+                    store(0x2024, 9),
+                ),
+            ),
+        ),
+    )
+
+
 def test_def_use_the_stack_pointer_is_architectural_live_in_at_entry() -> None:
     """The machine enters with the caller's SP: a first read of the SP carrier reproduces it."""
     codegen = _codegen()
@@ -1669,6 +1703,29 @@ def test_def_use_argument_frame_reads_the_machine_makes_are_evidence() -> None:
     assert accepted.passed and accepted.failure_count == 0
     assert accepted.machine_read_tokens() == (
         "machine-uninitialized-read:stack-local:SS:BP+0x8:size2:root.stmt0.rhs@0x2016",
+    )
+
+
+def test_def_use_a_read_modify_write_instruction_is_a_machine_read() -> None:
+    """`and [bp+8], 0xfff8` reads the byte it stores back: the structured read at that instruction reproduces it."""
+    codegen = _codegen()
+    byte = _local_view(8, 1, codegen, "low")
+    tags = {"ins_addr": 0x2016, "vex_block_addr": 0x1FFB}
+    root = CStatements(
+        [CAssignment(byte, CBinaryOp("And", byte, _const(0xF8, codegen), codegen=codegen, tags=tags), codegen=codegen)],
+        codegen=codegen,
+    )
+    evidence = collect_machine_uninitialized_stack_reads_8616(
+        _machine_reads_byte_within_one_instruction()
+    )
+
+    refused = validate_structured_def_use_8616(root)
+    accepted = validate_structured_def_use_8616(root, machine_uninitialized_reads=evidence)
+
+    assert refused.failure_count == 1 and not refused.passed
+    assert accepted.passed and accepted.failure_count == 0
+    assert accepted.machine_read_tokens() == (
+        "machine-uninitialized-read:stack-local:SS:BP+0x8:size1:root.stmt0.rhs@0x2016",
     )
 
 

@@ -238,3 +238,34 @@ def test_an_argument_frame_read_stays_out_when_the_address_is_not_stable() -> No
 
     assert reads.complete
     assert not reads.reads_uninitialized_before_8616(0x1000, 0x1000, (8, 9))
+
+
+def test_a_read_modify_write_instruction_reads_the_unassigned_byte() -> None:
+    """A byte an instruction reads and stores back is machine-uninitialized at that instruction."""
+    artifact = _artifact(
+        [
+            IRBlock(
+                addr=0x1000,
+                instrs=(
+                    _load(0x1000, -14),
+                    _store(0x1000, -14),
+                    _load(0x1010, -14),
+                    _load(0x1000, -15),
+                    _store(0x1010, -15),
+                ),
+                successor_addrs=(),
+            )
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete
+    # `and byte [bp-0xe], 0xf8` loads the unassigned byte before it stores it.
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x1000, (-14,))
+    assert reads.unread_bytes_before_8616(0x1000, 0x1000, (-14, -15)) == (-14, -15)
+    # The instruction's own store assigns the byte: a later read is defined.
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1010, (-14,))
+    # A pure store closes the span without reading: it is no machine read.
+    assert reads.reads_uninitialized_before_8616(0x1000, 0x1000, (-15,))
+    assert not reads.reads_uninitialized_before_8616(0x1000, 0x1010, (-15,))
