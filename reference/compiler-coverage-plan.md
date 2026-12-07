@@ -1032,19 +1032,56 @@ keeps four whole-file conditional passes: `bitfield_neighbors@msc51` (187 s),
 `array_pointer_writes@bc31` (200 s), `branches_loops@msc51` (134 s) and
 `word_comparisons@msc51` (259 s; `main` at `0x211d` in 116.1 s, which the
 12-06 audit still reported as a stage timeout). Strict accepted coverage is
-unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
+unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 
 | Cell | Verdict | First refusal |
 | --- | --- | --- |
 | `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: `validation_failed` — the postprocess discards its C for `stack_writes: -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`; the emitted pre-postprocess C fails at `call_argument_classes=5` (addresses passed through temporaries) and `control_flow=2`; the earlier `type_unproven`, `def_use`, member-placement and slot-identity gates are fixed (12-07) |
-| `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: call contexts cannot be reopened (`type_unproven`) |
+| `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`, 4 refusals; 79 s) — the callee returns a pointer to its static result and the caller copies it (`movsw ×4`) |
 | `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
-| `branches_loops@bc31` | `decompile_failed` | `changed`: `call_interfaces: call stack input positions unproven` |
-| `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` at the 20,000-unit context |
-| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` (scoped CFG) |
-| `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` (selector batch of 15; four `entry_domain_call_callee_unresolved` rows) |
-| `multidim_alias@msc51` | `timed_out` | 365 s; family not yet read |
-| `call_composition` ×2 | `harness_failed` | declared closure preflight (discharged on 12-07, two paragraphs below) |
+| `branches_loops@bc31` | `decompile_failed` | `main` `0x2291`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x22b1` targets the switch function `0x225a`, whose body SP proof has no premise-free boundary (BC++ jump table `jmp word ptr cs:[bx+0x339]`) |
+| `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
+| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the call targets the BC++ struct-return copy helper at `0x2453` (`pop bx; sub sp, cx; …; rep movsw; retf`), which has no modelled contract |
+| `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
+| `multidim_alias@msc51` | `timed_out` | direct lane: the postprocess discards its C for `control_flow: branch-condition:duplicate-surface:jcc=0x1ae6:matches=2`; the probe then timed out at 300 s under host load (the suite verdict is inconclusive) |
+| `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x2311`: `Semantics source IR contains retained refusals` — `terminal_jump_selector_window_unproved`, relative destination selector-dependent, blocks `0x2333` and `0x2338` |
+
+A sequential direct-lane survey of the eight unmeasured mains on the tree
+with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
+the verdicts are semantic, the times are not evidence) gave the first
+refusal of every remaining cell above.
+
+The mains of the four passing cells were probed again on the tree with
+`762353f9d` (direct lane, diagnostic `--timeout 600`, host load 7–13: the
+times are not evidence): `bitfield_neighbors@msc51` `0x1ff2`,
+`array_pointer_writes@bc31` `0x22aa`, `branches_loops@msc51` `0x204a` and
+`word_comparisons@msc51` `0x211d` each end in exit 5 with a conditional
+status — the two frame-object cuts changed no verdict there. One trap for
+whoever repeats this: a suite case directory of a completed round trip holds
+two programs, the original (`SIMPLE.EXE`) and the rebuilt one
+(`DSIMP01.EXE`), and a declared input authenticates only the original
+(the rebuilt bytes differ on every build; the CLI refuses them with
+`declared input source_sha256 does not match the source bytes`).
+
+Two cells share one reading. The postprocess refuses to start when
+call-input lowering ends in `POSITION_UNPROVEN`
+(`_call_stack_input_position_refusal_8616`): `_collect_plans_8616` finds
+no position authority for one CALL site because its coordinates carry
+`callee_stack_effect_unproven`. In `branches_loops@bc31` the site `0x22b1`
+calls a switch function and in `call_composition@msc51` the site `0x2069`
+calls a function that itself performs two indirect CALLs. Both callees
+have no premise-free closed boundary, so the Semantics body SP proof
+(`_body_stack_proof_8616` in `inertia/semantics/callee_stack_effects.py`)
+stops at `BOUNDARY_MISSING`: inside the run `_exact_boundary_8616` answers
+`None` for `0x225a` with nothing registered (`r971`), and
+`exact_function_range_boundary_8616` answers `None` even for the declared
+range (`r965`), because the census does not decode a CS-indexed jump
+table; the indirect CALL has no invocation-proven target. Neither owner
+consults the declared conditional boundary or a static table decode. These
+are owner projects — a static jump-table reader in the reachability census
+and an invocation-proven indirect CALL effect — not cuts. The
+`struct_value_abi` cells wait on the struct-return ABI of both compilers
+(an inline pointer copy for MSC, the `0x2453` helper for BC++).
 
 On 2026-12-07 the two `type_unproven` cells turned out to share one
 defect, fixed in the Types owner
