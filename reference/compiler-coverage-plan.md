@@ -1072,6 +1072,21 @@ and `multidim_alias@bc31` `0x226d` keep `attempt=validation_failed`. Strict
 accepted coverage is 0 of 118 cells; the conditional lane keeps four cells whose
 mains decompile on the direct lane and sit within 10–20 s of the stage budget.
 
+**Sweep `.cache/sweep-1207e`** (2026-12-07 20:58–21:18, the same tree, a four-cell
+rerun of the cells above). The waiter script read the machine probe under the
+Russian locale (`1,826` parsed as `1`), so the sweep started on a host about
+twice as slow as the reference; quote the per-case load below. Two whole-file
+conditional passes: `bitfield_neighbors@msc51` (285 s, load 7.4) and
+`branches_loops@msc51` (245 s, load 18.5 — its first pass under a load this
+high). Two mains lost to the 120 s stage budget again, inconclusive by the
+host rule: `array_pointer_writes@bc31` `0x22aa` ("Timed out after 126s", delay
+127.40 s, load 9.7) and `word_comparisons@msc51` `0x211d` ("Timed out after
+122s", delay 127.66 s, load 15.6). Three of the four cells (`bitfield_neighbors@msc51`,
+`branches_loops@msc51`, `word_comparisons@msc51`) hold one whole-file conditional
+pass from one of the two sweeps on this tree; `array_pointer_writes@bc31` has
+reached the budget in both and keeps the direct-lane exit 5 `conditional` of
+the same build. None of these verdicts is an accepted one.
+
 A sequential direct-lane survey of the eight unmeasured mains on the tree
 with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
 the verdicts are semantic, the times are not evidence) gave the first
