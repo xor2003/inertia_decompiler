@@ -5891,9 +5891,15 @@ work*; steps 4–7 of *Execution And Completion* are open.
    the MSC fixed stack probe to their alias-proven slots (SP is BP − 0x14 after
    `call 0x24ac`, not BP − 2); the alias solver already proves the stores.
 3. Both `call_composition` cells and `branches_loops@bc31`: an invocation-bound
-   indirect CALL target. On the suite lane `call_composition@bc31` stops first
-   at the declared closure preflight (`declared_function_discovery.py` resolves
-   direct CALLs only); then the caller census cost.
+   indirect CALL target. The declared closure already keeps a register or
+   memory CALL as a typed open obligation of a closed direct closure
+   (`197127695`), so the suite lane reaches the functions. What refuses now:
+   `call_composition@msc51` `main` `0x2056` and `branches_loops@bc31` `main`
+   `0x2291` end at `call stack input positions unproven` — the callee's
+   `call word ptr [bp+4]` or its CS-indexed jump table leaves the callee's own
+   stack effect unproven; `call_composition@bc31` `main` `0x22af` refuses every
+   call to a non-leaf callee as `entry_domain_call_callee_incomplete` (the
+   caller census cost comes after that).
 4. `struct_value_abi@msc51`: the MSC struct-return ABI (the callee returns the
    address of its result and the caller copies it). `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
