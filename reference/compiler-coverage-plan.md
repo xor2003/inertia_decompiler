@@ -1044,7 +1044,7 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the call targets the BC++ struct-return copy helper at `0x2453` (`pop bx; sub sp, cx; …; rep movsw; retf`), which has no modelled contract |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
 | `multidim_alias@msc51` | `timed_out` | direct lane: the postprocess discards its C for `control_flow: branch-condition:duplicate-surface:jcc=0x1ae6:matches=2`; the probe then timed out at 300 s under host load (the suite verdict is inconclusive) |
-| `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x2311`: `Semantics source IR contains retained refusals` — `terminal_jump_selector_window_unproved`, relative destination selector-dependent, blocks `0x2333` and `0x2338` |
+| `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
 A sequential direct-lane survey of the eight unmeasured mains on the tree
 with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
@@ -1082,6 +1082,22 @@ are owner projects — a static jump-table reader in the reachability census
 and an invocation-proven indirect CALL effect — not cuts. The
 `struct_value_abi` cells wait on the struct-return ABI of both compilers
 (an inline pointer copy for MSC, the `0x2453` helper for BC++).
+
+Both `call_composition` cells wait on one owner: an invocation-bound
+target for a register-indirect CALL. In the bc31 program `compose`
+(`0x2228`) calls the function passed as its own first argument; `main`
+passes it as a constant, and `pick` (`0x2247`) passes one of two constants
+chosen by its flag argument, so each `call di` has exactly one target per
+calling context. No owner carries that target into the callee's stack-effect
+proof (msc51) or into the callee closure of the entry-domain preservation
+proof (bc31). The in-run records of the bc31 `main` (served from source,
+diagnostic `--timeout 600`) show every call to a non-leaf callee refused
+`entry_domain_call_callee_incomplete` while its two calls to the leaf
+`compose` keep a required scope. One earlier probe of the interior block
+`0x2311` as a root function is not evidence: an undeclared root has no
+bound `cs`, so its backward jumps are selector-dependent
+(`terminal_jump_selector_window_unproved`); the entry of that program is
+`0x22af`.
 
 On 2026-12-07 the two `type_unproven` cells turned out to share one
 defect, fixed in the Types owner
