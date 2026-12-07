@@ -568,14 +568,14 @@ _PRETEST_EXIT = 0x1012B  # JCC taken: leaves the loop
 _PRETEST_LATCH = 0x10093  # body tail returning to the condition block
 
 
-def _pretest_statement(codegen: _Codegen, *, ins_addr: int) -> CAssignment:
-    """Build one assignment produced by the instruction at ``ins_addr`` in the condition block."""
+def _pretest_statement(codegen: _Codegen, *, ins_addr: int, block_addr: int = _PRETEST_BLOCK) -> CAssignment:
+    """Build one assignment produced by the instruction at ``ins_addr`` in ``block_addr``."""
     value_type = SimTypeShort(True).with_arch(codegen.project.arch)
     return CAssignment(
         CVariable(SimRegisterVariable(0, 2, ident="flags", region=0x1000, name="flags"), value_type, codegen=codegen),
         CConstant(0, value_type, codegen=codegen),
         codegen=codegen,
-        tags={"ins_addr": ins_addr, "vex_block_addr": _PRETEST_BLOCK},
+        tags={"ins_addr": ins_addr, "vex_block_addr": block_addr},
     )
 
 
@@ -704,3 +704,133 @@ def test_pretest_guard_behind_another_instruction_keeps_the_body_guard() -> None
     assert lowered == []
     assert isinstance(loop.condition, CConstant)
     assert any(isinstance(statement, CIfBreak) for statement in loop.body.statements)
+
+
+_INNER_BLOCK = 0x20020  # ``cmp j, 4`` at +4, its JCC at +6
+_INNER_BODY = 0x20028  # JCC taken: the loop body
+_INNER_EXIT = 0x2002B  # JCC fallthrough: back to the enclosing loop's latch
+
+
+def _lower_by_operator(codegen: _Codegen) -> object:
+    """Lower a typed comparison to the same C comparison."""
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    return lambda condition: CBinaryOp(
+        {"lt": "CmpLT"}.get(condition.op, "CmpGE"),
+        CConstant(condition.lhs, value_type, codegen=codegen),
+        CConstant(condition.rhs, value_type, codegen=codegen),
+        codegen=codegen,
+    )
+
+
+def test_constant_guard_with_foreign_tags_keeps_its_body_condition() -> None:
+    """A constant guard evaluates no JCC.
+
+    Whatever instruction addresses an earlier pass left on the literal, the
+    loop owns only the typed condition of its own body guard.
+    """
+    codegen, loop, _root, typed = _pretest_loop_fixture(before=(0x10124, 0x10124))
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    outer_block, outer_jcc = 0x10100, 0x10106
+    foreign = ConditionIR(
+        op="lt",
+        lhs=0,
+        rhs=3,
+        src_insn=outer_jcc,
+        block_addr=outer_block,
+        producer_insn=outer_block,
+        taken_target=_PRETEST_BLOCK,
+        fallthrough_target=0x10108,
+    )
+    loop.condition = CConstant(
+        1,
+        value_type,
+        codegen=codegen,
+        tags={"ins_addr": outer_jcc, "vex_block_addr": outer_block},
+    )
+    root = CStatements([loop], codegen=codegen)
+
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed, foreign), _pretest_successors(), _lower_by_operator(codegen),
+    )
+
+    assert stats.raw_fact_count == 1
+    assert stats.materialized_count == 1
+    assert stats.failure_count == 0
+    assert isinstance(loop.condition, CBinaryOp)
+    assert loop.condition.tags["inertia_typed_loop_condition_key_8616"] == (0x10126, _PRETEST_BLOCK)
+    assert not any(isinstance(statement, CIfBreak) for statement in loop.body.statements)
+
+
+def test_shared_constant_guard_keeps_the_inner_loop_unbound() -> None:
+    """angr renders every ``while (1)`` of a function with one shared constant object.
+
+    The enclosing loop binds its condition first; a binding marker written on
+    that shared object named the enclosing JCC as the inner loop's condition
+    and put one JCC on two loop guards. The inner loop's exit re-enters its
+    own test through the enclosing loop, so its body guard stays the only
+    surface of its own JCC.
+    """
+    codegen, outer, _root, outer_typed = _pretest_loop_fixture(before=(0x10124, 0x10124))
+    value_type = SimTypeShort(True).with_arch(codegen.project.arch)
+    shared = outer.condition
+    inner_typed = ConditionIR(
+        op="lt",
+        lhs=1,
+        rhs=4,
+        src_insn=_INNER_BLOCK + 6,
+        block_addr=_INNER_BLOCK,
+        producer_insn=_INNER_BLOCK + 4,
+        taken_target=_INNER_BODY,
+        fallthrough_target=_INNER_EXIT,
+    )
+    inner_guard = CIfBreak(
+        CBinaryOp(
+            "CmpGE",
+            CConstant(1, value_type, codegen=codegen),
+            CConstant(4, value_type, codegen=codegen),
+            codegen=codegen,
+            tags={"ins_addr": _INNER_BLOCK + 6, "vex_block_addr": _INNER_BLOCK},
+        ),
+        codegen=codegen,
+    )
+    inner = CWhileLoop(
+        shared,
+        CStatements(
+            [
+                _pretest_statement(codegen, ins_addr=_INNER_BLOCK + 4, block_addr=_INNER_BLOCK),
+                _pretest_statement(codegen, ins_addr=_INNER_BLOCK + 5, block_addr=_INNER_BLOCK),
+                inner_guard,
+                _pretest_statement(codegen, ins_addr=_INNER_BODY, block_addr=_INNER_BODY),
+            ],
+            codegen=codegen,
+        ),
+        codegen=codegen,
+    )
+    outer.body = CStatements([*outer.body.statements, inner], codegen=codegen)
+    root = CStatements([outer], codegen=codegen)
+    successors = {
+        _PRETEST_BLOCK: (_PRETEST_EXIT, _PRETEST_BODY),
+        _PRETEST_BODY: (_INNER_BLOCK,),
+        _INNER_BLOCK: (_INNER_EXIT, _INNER_BODY),
+        _INNER_BODY: (0x20093,),
+        0x20093: (_INNER_BLOCK,),
+        # the inner exit falls into the enclosing latch, whose test re-enters the inner loop
+        _INNER_EXIT: (_PRETEST_LATCH,),
+        _PRETEST_LATCH: (_PRETEST_BLOCK,),
+        _PRETEST_EXIT: (),
+    }
+
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (outer_typed, inner_typed), successors, _lower_by_operator(codegen),
+    )
+
+    assert stats.raw_fact_count == 2
+    assert stats.classified_fact_count == 1
+    assert stats.materialized_count == 1
+    assert stats.failure_count == 1
+    assert outer.condition.tags["inertia_typed_loop_condition_key_8616"] == (0x10126, _PRETEST_BLOCK)
+    assert not any(isinstance(statement, CIfBreak) for statement in outer.body.statements)
+    assert inner.condition is shared
+    assert shared.tags.get("inertia_typed_loop_condition_bound_8616") is None
+    assert shared.tags.get("ins_addr") is None
+    assert any(statement is inner_guard for statement in inner.body.statements)

@@ -11,15 +11,16 @@ work here. Never infer identity from rendered comparisons or variable names.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from collections.abc import Mapping, Sequence
 from typing import Protocol, cast
 
+import cython
+from angr.analyses.decompiler.structured_codegen.c import CConstant
+
 from inertia.ir.condition_ir import ConditionIR
-import operator
-import builtins
 
 
 class _TaggedCondition8616(Protocol):
@@ -51,9 +52,16 @@ def loop_condition_keys_8616(
     conditions_by_key: Mapping[tuple[cython.longlong, cython.longlong], Sequence[ConditionIR]],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
 ) -> object:
-    """Prefer exact keys; admit a unique CFG-proven block-origin JCC bridge."""
+    """Prefer exact keys; admit a unique CFG-proven block-origin JCC bridge.
+
+    A constant guard names no typed condition, whatever tags it carries: a
+    literal evaluates no JCC, and angr renders every ``while (true)`` loop
+    of a function with one shared constant.
+    """
     block: object
     cfg_targets: object
+    if isinstance(condition, CConstant):
+        return frozenset()
     exact = tagged_keys.intersection(conditions_by_key)
     if exact:
         return exact

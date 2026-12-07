@@ -843,7 +843,16 @@ def _mark_materialization_8616(
 
 @cython.ccall
 def _mark_condition_binding_8616(expression: CExpression, key: object) -> None:
-    """Expose unique typed loop ownership to the Validation layer."""
+    """Expose unique typed loop ownership to the Validation layer.
+
+    A constant guard is never marked: angr renders every ``while (true)`` loop
+    of a function with one shared constant, the materialized guard replaces it,
+    and a marker written on it would name the typed condition of every other
+    such loop.
+    """
+    boundary: object
+    if isinstance(expression, CConstant):
+        return
     boundary = cast(_TaggedExpressionBoundary8616, expression)
     tags = _expression_tags_8616(expression)
     tags.update(
