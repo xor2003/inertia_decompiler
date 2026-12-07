@@ -5927,10 +5927,22 @@ work*; steps 4–7 of *Execution And Completion* are open.
 
 1. Rerun the first16 declared sweep on a quiet host (machine probe at the
    0.9–1.0 s reference): the cuts of 12-07 are verified on the direct lane only.
+   `sweep-1207e` (night) gave `bitfield_neighbors@msc51` its first whole-file
+   conditional pass on this tree and `branches_loops@msc51` a second one;
+   `array_pointer_writes@bc31` and `word_comparisons@msc51` lost their `main`
+   to the stage budget again (126 s and 122 s) and still need the quiet host.
 2. `array_pointer_writes@msc51`: the only cell whose suite verdict is a wrong
-   rebuilt program after a `conditional` decompile. Bind the pushes that follow
-   the MSC fixed stack probe to their alias-proven slots (SP is BP − 0x14 after
-   `call 0x24ac`, not BP − 2); the alias solver already proves the stores.
+   rebuilt program after a `conditional` decompile. Night reading (known-issues,
+   section of the cell): two coupled cuts. (A) The native stack tracker adapter
+   must consume the Semantics stack-probe contract instead of writing `None`
+   — the alias layer already consumes it, and a rebound adapter places the
+   pushes at the true slots (SP is BP − 0x14 after `call 0x24ac`, not BP − 2).
+   (B) With a scalar SP the argument pushes lose the SP expression chain that
+   `call_stack_inputs.py` recognises, so the calls keep unassigned argument
+   temporaries and the structuring validation reports `changed` (exit 4).
+   (B) sits in a module with uncommitted edits, and (A) alone is a regression
+   in verdict for this cell and moves every PUSH after a fixed probe in every
+   msc51 main.
 3. Both `call_composition` cells and `branches_loops@bc31`: an invocation-bound
    indirect CALL target. The declared closure already keeps a register or
    memory CALL as a typed open obligation of a closed direct closure
