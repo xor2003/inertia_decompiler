@@ -1046,6 +1046,32 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load). Fixed on 12-07 evening by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm — see the paragraph below the table): direct lane exit 5 `conditional` on the rebuilt module (6 min 38 s under host load 14–22, same C with the pass served from source); the suite verdict waits for a quiet host, and an earlier suite-shaped run stopped this `main` at its 127.9 s budget, so its runtime is the next question for the cell |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
+**Sweep `.cache/sweep-1207d`** (2026-12-07 19:05–20:21, the tree with cuts #5–#8, `f44e5844b`;
+script `quiet_sweep.sh` started it when the machine probe was fast, but the host
+load rose to 14–28 during the run, so every budget verdict of this sweep is
+inconclusive by the host rule). Two whole-file conditional passes:
+`branches_loops@msc51` (369 s) and `word_comparisons@msc51` (266 s). Five cells
+lose their `main` to the 120 s stage budget — `bitfield_neighbors@msc51`
+`0x1ff2` (125 s), `array_pointer_writes@bc31` `0x22aa` (125 s),
+`array_pointer_writes@msc51` `0x205d` (110 s), `bitfield_neighbors@bc31`
+`0x2273` (126 s) and `multidim_alias@msc51` `0x1ab8` (125 s, validation
+uncollected); for the first two the direct lane on the same build still ends at
+exit 5 `conditional`, and for the last it is the first suite-shaped run that
+reaches the budget instead of a contract violation. Three cells refuse at the
+postprocess with `call_interfaces: call stack input positions unproven`:
+`call_composition@msc51` (first in `apply_twike` `0x1f90`),
+`call_composition@bc31` (first in `compose` `0x2228`, then `pick` `0x2247`) —
+the first suite-shaped verdicts of these two cells since `197127695` replaced
+their five-second `harness_failed` — and `branches_loops@bc31` (its `main`).
+`struct_value_abi@msc51` ends `timed_out` behind a recompile gate that is new
+to this table: the MS C 5.1 syntax check of the generated `GEN.C` stops at
+line 216 with `C1056: compiler limit : out of macro expansion space` (`GEN.C`
+carries lines up to 787 characters of nested `SEG_U8` and register macros). `struct_value_abi@bc31` ends `timed_out` after `0x2432` and `0x2212`
+fail with the same `call_interfaces` delta. `word_comparisons@bc31` `0x22f3`
+and `multidim_alias@bc31` `0x226d` keep `attempt=validation_failed`. Strict
+accepted coverage is 0 of 118 cells; the conditional lane keeps four cells whose
+mains decompile on the direct lane and sit within 10–20 s of the stage budget.
+
 A sequential direct-lane survey of the eight unmeasured mains on the tree
 with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
 the verdicts are semantic, the times are not evidence) gave the first
@@ -5893,15 +5919,21 @@ work*; steps 4–7 of *Execution And Completion* are open.
 3. Both `call_composition` cells and `branches_loops@bc31`: an invocation-bound
    indirect CALL target. The declared closure already keeps a register or
    memory CALL as a typed open obligation of a closed direct closure
-   (`197127695`), so the suite lane reaches the functions. What refuses now:
-   `call_composition@msc51` `main` `0x2056` and `branches_loops@bc31` `main`
-   `0x2291` end at `call stack input positions unproven` — the callee's
-   `call word ptr [bp+4]` or its CS-indexed jump table leaves the callee's own
-   stack effect unproven; `call_composition@bc31` `main` `0x22af` refuses every
-   call to a non-leaf callee as `entry_domain_call_callee_incomplete` (the
-   caller census cost comes after that).
+   (`197127695`), so the suite lane reaches the functions. What refuses now,
+   in the postprocess, with `call_interfaces: call stack input positions
+   unproven`: the indirect-calling callee itself — `apply_twike` `0x1f90`
+   (msc51), `compose` `0x2228` and then `pick` `0x2247` (bc31) — and the
+   `main` of `branches_loops@bc31` (`0x2291`), whose call at `0x22b1` targets
+   a switch function with a CS-indexed jump table. On the direct lane
+   `call_composition@bc31` `main` `0x22af` refuses every call to a non-leaf
+   callee as `entry_domain_call_callee_incomplete` (the caller census cost
+   comes after that).
 4. `struct_value_abi@msc51`: the MSC struct-return ABI (the callee returns the
-   address of its result and the caller copies it). `struct_value_abi@bc31`: a
+   address of its result and the caller copies it); on the suite lane the cell
+   first meets a recompile gate — MS C 5.1 stops on the generated `GEN.C` with
+   `C1056: out of macro expansion space` (lines of up to 787 characters of
+   nested `SEG_U8` and register macros), so the emitted C needs an expansion
+   shape that compiler accepts. `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
    proof or a byte-proven helper contract in the manner of the stack probes).
 5. `bitfield_neighbors@bc31`: the fourth gate — a byte write inside an object
