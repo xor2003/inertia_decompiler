@@ -240,6 +240,40 @@ def test_the_object_releases_the_member_slot_projections() -> None:
     assert (owner.bp_offset, owner.size) == (_BASE_BP, 4)
 
 
+def test_a_member_becomes_a_field_while_its_own_projection_still_answers() -> None:
+    """A slot whose machine-BP range numbers a member's entry-SP offset must not hide the member.
+
+    The tag's entry-SP offset is ``-10``. A bystander slot at machine ``BP-10``
+    answers the raw-range question with that number, so once the object has
+    released the tag's own projection the coordinate owner refuses to place the
+    tag: its fallback cannot choose between a raw machine-BP slot and a subview
+    of the object. Member uses become fields while their own projections still
+    answer; the projections are released only afterwards.
+    """
+    codegen, _base_variable, tag_variable = _fixture()
+    bystander = SimStackVariable(-12, 2, base="bp", name="local_a", region=0x1000)
+    record_stack_variable_coordinate_projection_8616(
+        codegen,
+        variable=bystander,
+        cvar=CVariable(bystander, variable_type=SimTypeShort(False), codegen=codegen),
+        bp_offset=-10,
+        entry_sp_offset=-12,
+        size=2,
+    )
+
+    changed = lower_call_addressed_frame_objects_8616(codegen)
+
+    assert changed is True
+    store, _byte_store, _call_node, branch = codegen.cfunc.statements.statements
+    assert store.c_repr().strip() == "local_e.field_2 = 564;"
+    assert branch.condition_and_nodes[0][0].c_repr() == "local_e.field_2 == 564"
+    assert [node for node in _walk(codegen.cfunc.statements) if isinstance(node, CVariable) and node.variable is tag_variable] == []
+    registry = stack_variable_coordinate_registry_8616(codegen)
+    assert registry.for_bp_range(_TAG_BP, 2) is None
+    assert registry.for_bp_range(-10, 2) is not None
+    assert registry.for_bp_range(-10, 2).variable is bystander
+
+
 def test_a_second_run_changes_nothing() -> None:
     codegen, base_variable, _tag_variable = _fixture()
     assert lower_call_addressed_frame_objects_8616(codegen) is True

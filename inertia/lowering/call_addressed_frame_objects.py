@@ -582,11 +582,18 @@ def _release_member_projections_8616(codegen: object, fact: CallOutputStackObjec
 
 
 def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectFact8616) -> cython.bint:
-    """Type the base as the packed object and turn every member slot use into a field."""
+    """Type the base as the packed object and turn every member slot use into a field.
+
+    Every member use becomes a field while the member's own projection still
+    places it, exactly as when the slot was classified a member. The generic
+    placement left to a released member cannot serve here: it reads the member's
+    entry-SP offset as a machine-BP offset too, and another slot at that machine
+    offset makes it refuse. The member projections are released afterwards, when
+    the C no longer declares those scalars.
+    """
     boundary = cast(_FrameObjectCodegen8616, codegen)
     struct_type = _struct_type_for_fact_8616(fact)
     _prepare_object_type_8616(codegen, fact, struct_type)
-    _release_member_projections_8616(codegen, fact)
     base_variable = fact.base_variable
     extent = fact.boundary_offset - fact.base_offset
     if isinstance(base_variable.size, int) and base_variable.size < extent:
@@ -597,6 +604,7 @@ def _materialize_frame_object_8616(codegen: object, fact: CallOutputStackObjectF
         boundary.cfunc.statements, functools.partial(_replaced_node_8616, codegen, field_map, kept),
         should_process_child=_descends_into_fields_8616,
     )
+    _release_member_projections_8616(codegen, fact)
     # Kept apart from the call-output facts: a frame object is an input to its
     # callee, and validation treats every call-output fact as the call defining
     # the object's bytes, which would make the stores before the call dead.

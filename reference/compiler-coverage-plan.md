@@ -956,13 +956,31 @@ eleven focused files keep their 72 pre-existing failures against a HEAD-built
 module (74 failed / 699 passed before, 72 / 701 after; the difference is the
 two new tests). The bc31 sibling's main `0x22aa` still exits 5.
 
-The msc51 main now keeps all four guards
-(`local_14.field_8 != 3 || local_5 != 3 || local_14.field_9 != 7 || local_6 != 7`)
-and stops at the next gate: the postprocess stage's compared validation
-reports `materialized_condition_storage_integrity` — the storage surface of
-condition `0x2125` lists four byte ranges before the rewrite and two after
-(`BP-0xc` and `BP-0xb` stay; `BP-0x6` and `BP-0x5` are gone). Exit 4 in 123 s
-(`r474`, `r475`).
+The msc51 main then stopped at the postprocess stage's compared validation
+(`materialized_condition_storage_integrity`: condition `0x2125` lost the views
+of `bytes[6]` and `bytes[7]`). Cause, found with a coordinate-owner probe
+(`r478`): the frame-object pass released the scalar projections of its member
+ranges before turning the member uses into fields, and the turn could no
+longer place `bytes[6]`/`bytes[7]` — their raw offsets number the machine-BP
+slots of `bytes[4]`/`bytes[5]`, so the coordinate owner refused to choose a
+domain. Fixed in `inertia/lowering/call_addressed_frame_objects.py`: member
+uses become fields while their own projections still answer; the projections
+are released afterwards. Evidence: red/green
+`test_a_member_becomes_a_field_while_its_own_projection_still_answers`; four
+files on the compiled tree against a HEAD-built module 32 failed / 414 passed
+→ 31 / 415 (the new test is the only difference). Direct lane `r490`: exit 5
+in 258 s under host load 18, the C reads
+`if (local_14.field_8 != 3 || local_14.field_15 != 3 || local_14.field_9 != 7 || local_14.field_14 != 7) return 5;`.
+Suite lane on a loaded host (`.cache/sweep-1207b`, load 21–29):
+`array_pointer_writes@bc31` 254 s, `bitfield_neighbors@msc51` 199 s and
+`branches_loops@msc51` 230 s keep `passed / full_program / conditional`; this
+cell's `main` and the `main` of `word_comparisons@msc51` (`0x211d`, 116.1 s on
+a quiet host) exceeded the suite's 120 s stage budget there (339 s and 384 s;
+109.5 s and 116.1 s on a quiet host), which is inconclusive until a quiet-host
+rerun. The same defect
+kept `flags.armed` a scalar in `bitfield_neighbors@bc31` `main` `0x2273`; that
+main is now refused by three postprocess families (known-issues, section of
+`array_pointer_writes@msc51-small`).
 
 A fresh declared sweep of the first16 matrix on the same tree
 (`.cache/sweep-1206g`, script `first16_declared_sweep_1206.sh`, 21:46–22:24)
@@ -976,7 +994,7 @@ unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
 | --- | --- | --- |
 | `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: call contexts cannot be reopened (`type_unproven`) |
 | `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: call contexts cannot be reopened (`type_unproven`) |
-| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: `branch-condition:missing-surface` ×9 (109.5 s on a quiet host; a main-only declared input fails the same way — discharged on 12-07, see the dated paragraph below) |
+| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; suite lane timed out at the 120 s stage budget on a host at load 23 — quiet-host rerun pending |
 | `branches_loops@bc31` | `decompile_failed` | `changed`: `call_interfaces: call stack input positions unproven` |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` at the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` (scoped CFG) |
