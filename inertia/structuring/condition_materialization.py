@@ -119,7 +119,10 @@ from .branch_return_expressions import (
 from .composite_pretest_conditions import CompositePretestStats8616, materialize_composite_pretest_conditions_8616
 from .condition_binary_value import materialize_binary_ir_value_8616
 from .condition_binding import select_unique_condition_by_expression_8616
-from .condition_chain_provenance import bind_condition_chain_provenance_8616
+from .condition_chain_provenance import (
+    bind_condition_chain_provenance_8616,
+    condition_chain_provenance_8616,
+)
 from .condition_evidence_closure import (
     ConditionEvidenceClosure8616,
     classify_condition_evidence_closure_8616,
@@ -2028,12 +2031,23 @@ def _single_branch_body_chain_expr_8616(
     false_target: int | None,
     conditions_by_block: object,
     successors: object,
-) -> tuple[CExpression | None, int | None]:
-    """Extend the true-target chain through the structured body on match."""
+    *,
+    structured_condition: CExpression,
+    continuation: int | None,
+) -> tuple[CExpression | None, int | None, object]:
+    """Extend the true-target chain through the structured body on match.
+
+    Behind a compound guard the root's other edge is not the node's false
+    side: further guards there may still reach the body, so a chain that
+    stopped at that edge proves the root alone. Such a chain is asked again
+    with the node's continuation as the false side; without a proven wider
+    chain nothing is returned and the caller keeps the structured guard.
+    """
     body_target: object
     replacement: object
+    wider: object
     if body_orientation != orientation or not isinstance(false_target, int):
-        return None, None
+        return None, None, false_target
     for body_target in (
         _first_tagged_ins_addr_8616(body),
         _first_tagged_block_addr_8616(body),
@@ -2057,9 +2071,28 @@ def _single_branch_body_chain_expr_8616(
             body_target,
             false_target,
         )
-        if replacement is not None:
-            return replacement, body_target
-    return None, None
+        if replacement is None:
+            continue
+        if not (
+            _compound_boolean_guard_8616(structured_condition)
+            and _root_only_chain_8616(replacement, condition)
+        ):
+            return replacement, body_target, false_target
+        wider = (
+            _materialize_cfg_condition_chain_expr_8616(
+                project,
+                codegen,
+                condition,
+                conditions_by_block,
+                successors,
+                body_target,
+                continuation,
+            )
+            if isinstance(continuation, int)
+            else None
+        )
+        return wider, body_target, continuation
+    return None, None, false_target
 
 
 @cython.ccall
@@ -2313,7 +2346,7 @@ def _materialize_cfg_single_branch_expr_8616(
         return None
     true_target = condition.taken_target if orientation else condition.fallthrough_target
     false_target = condition.fallthrough_target if orientation else condition.taken_target
-    replacement, chained_target = _single_branch_body_chain_expr_8616(
+    replacement, chained_target, false_target = _single_branch_body_chain_expr_8616(
         project,
         codegen,
         condition,
@@ -2323,6 +2356,8 @@ def _materialize_cfg_single_branch_expr_8616(
         false_target,
         conditions_by_block,
         successors,
+        structured_condition=structured_condition,
+        continuation=continuation,
     )
     if chained_target is not None:
         true_target = chained_target
@@ -2337,6 +2372,27 @@ def _materialize_cfg_single_branch_expr_8616(
     return replacement
 
 
+@cython.ccall
+def _compound_boolean_guard_8616(structured_condition: CExpression) -> cython.bint:
+    """Return whether one structured guard joins several guards with a boolean operator."""
+    node: object
+    for node in builtins.iter(_iter_c_nodes_deep_8616(structured_condition)):
+        if isinstance(node, CBinaryOp) and node.op in {"LogicalAnd", "LogicalOr"}:
+            return True
+    return False
+
+
+@cython.ccall
+def _root_only_chain_8616(expression: CExpression, condition: ConditionIR) -> cython.bint:
+    """Return whether one built chain predicate proves its root guard alone.
+
+    Only a chain that carries provenance is judged: a wide pair lowers through
+    its own owner and binds none, so it is never read as root-only here.
+    """
+    provenance = condition_chain_provenance_8616(expression)
+    return provenance is not None and tuple(provenance.jcc_addrs) == (condition.src_insn,)
+
+
 def _single_branch_fallback_expr_8616(
     project: object,
     codegen: object,
@@ -2347,10 +2403,7 @@ def _single_branch_fallback_expr_8616(
     """Materialize the lone root guard when no body chain was proven."""
     materialized: object
     # Root-edge orientation does not prove every guard in a compound body.
-    if any(
-        isinstance(node, CBinaryOp) and node.op in {"LogicalAnd", "LogicalOr"}
-        for node in builtins.iter(_iter_c_nodes_deep_8616(structured_condition))
-    ):
+    if _compound_boolean_guard_8616(structured_condition):
         return None
     materialized = materialize_condition_ir_expression_8616(
         project,

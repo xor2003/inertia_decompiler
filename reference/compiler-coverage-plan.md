@@ -912,6 +912,58 @@ first refusals belong to three owners:
   IR `APPLICATION_EMPTY`; five `entry_jump_domain_call_on_path` refusals
   (`reachable call at 0x22e8 lacks a bound preservation proof`).
 
+The msc51 twin, `call_composition@msc51-small` with
+`.cache/decl-FPTR/declared-fptr.json`, ran 434 s (`r439`) and also decompiled
+its seven heads: `0x1f60`, `0x1f78`, `0x1ff5` `conditional`; `0x1f90`,
+`0x1fbf`, `0x2024`, `0x2056` `validation_failed`; the profile carries
+`declared_indirect_callsites=[[0x1f90:0x1f9e],[0x1f90:0x1faa]]`. Its first
+refusal is the cause of the whole family: a probe inside the call-stack-input
+owner (`r443`) shows that the proven declared entry of `apply_twice` at
+`0x1f90` carries a preservation record for each indirect call with
+`target=None` and `complete=False`, the scoped rescue is unavailable and the
+universal proof refuses `call_target_unresolved, callee_terminal_evidence_
+unavailable, callee_stack_effect_unproven`. The invocation-bound discovery
+(`inertia/ir/invocation_indirect_target.py`) evaluates a `CJMP` or `JMP`
+terminal only; an indirect `CALL` has no conditional target yet, so neither
+the call's own stack position nor its callers' can be proved.
+
+On 2026-12-07 the nine `missing-surface` verdicts of the
+`array_pointer_writes@msc51` main turned out to hide a dropped-guard
+regression, the same with the six-entry and with a main-only declared input
+(`.cache/agent-tool-output/r450`). The source guards with
+`if (bytes[0] != 3 || bytes[7] != 3 || bytes[1] != 7 || bytes[6] != 7)
+return 5;`; MSC emits each term as `cmp byte [bp-N], imm; je next; jmp
+return`, the last as `jne return`. The structurer hands the ladder back intact
+(`r457-struct.log`: the four nested `ConditionNode`s `0x2125`, `0x212e`,
+`0x2137`, `0x2140`) and the flattened guard is `!(A && B && C && D)`. The typed
+materialization then asked the CFG chain builder for "reach the return block
+avoiding `0x212a`". `0x212a` is the root's other edge, not the node's
+continuation: the builder stopped there, consumed the root alone, and
+`_materialize_cfg_single_branch_expr_8616` replaced the composite guard with
+`!A`. The C read `if (local_c != 3) return 5;` and fell through to the next
+call; the two `words[0..3]` ladders lost six guards the same way. The route
+became reachable for these compares with `05e1d95d3` (a frame-byte `cmp` is a
+typed 8-bit condition); until then they took the decoded lane, which is why
+the cell passed on 12-01.
+
+Fixed in the Structuring owner
+(`inertia/structuring/condition_materialization.py`): behind a compound guard a
+chain that consumed the root alone is asked again with the node's continuation
+as the false side, and is refused when no continuation proves a wider chain.
+Evidence: two red-then-green tests in
+`tests/structuring/test_x86_16_structuring_condition_materialization.py`; the
+eleven focused files keep their 72 pre-existing failures against a HEAD-built
+module (74 failed / 699 passed before, 72 / 701 after; the difference is the
+two new tests). The bc31 sibling's main `0x22aa` still exits 5.
+
+The msc51 main now keeps all four guards
+(`local_14.field_8 != 3 || local_5 != 3 || local_14.field_9 != 7 || local_6 != 7`)
+and stops at the next gate: the postprocess stage's compared validation
+reports `materialized_condition_storage_integrity` — the storage surface of
+condition `0x2125` lists four byte ranges before the rewrite and two after
+(`BP-0xc` and `BP-0xb` stay; `BP-0x6` and `BP-0x5` are gone). Exit 4 in 123 s
+(`r474`, `r475`).
+
 A fresh declared sweep of the first16 matrix on the same tree
 (`.cache/sweep-1206g`, script `first16_declared_sweep_1206.sh`, 21:46–22:24)
 keeps four whole-file conditional passes: `bitfield_neighbors@msc51` (187 s),
@@ -924,7 +976,7 @@ unchanged at 0 of 118 cells. The twelve other cells, by first refusal:
 | --- | --- | --- |
 | `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: call contexts cannot be reopened (`type_unproven`) |
 | `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: call contexts cannot be reopened (`type_unproven`) |
-| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: `branch-condition:missing-surface` ×9 (109.5 s on a quiet host; the 12-01 pass used a main-only declared input) |
+| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: `branch-condition:missing-surface` ×9 (109.5 s on a quiet host; a main-only declared input fails the same way — discharged on 12-07, see the dated paragraph below) |
 | `branches_loops@bc31` | `decompile_failed` | `changed`: `call_interfaces: call stack input positions unproven` |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` at the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` (scoped CFG) |

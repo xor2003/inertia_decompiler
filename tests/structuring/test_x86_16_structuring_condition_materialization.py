@@ -1138,6 +1138,164 @@ def test_structuring_complementary_if_else_prefers_direct_root_condition(monkeyp
     assert replay[0].false_target == 0x1020
 
 
+def _ladder_condition(op, src_insn, block_addr, taken_target, fallthrough_target):
+    return ConditionIR(
+        op=op,
+        lhs=src_insn,
+        rhs=0,
+        src_insn=src_insn,
+        block_addr=block_addr,
+        taken_target=taken_target,
+        fallthrough_target=fallthrough_target,
+    )
+
+
+def _early_return_ladder(codegen):
+    """The four-guard early-return ladder of the msc51 ``array_pointer_writes`` main.
+
+    ``cmp b, imm; je next; jmp return`` three times, then ``cmp b, imm; jne
+    return``: every guard's failure side reaches the return block ``0x2145``
+    and only the last guard's fallthrough reaches the continuation ``0x2142``.
+    Returns the typed guards, the CFG, the ``return 5`` body and the flattened
+    structured guard ``!(A && B && C && D)``.
+    """
+    conditions = (
+        _ladder_condition("eq", 0x2125, 0x211E, 0x212A, 0x2127),
+        _ladder_condition("eq", 0x212E, 0x212A, 0x2133, 0x2130),
+        _ladder_condition("eq", 0x2137, 0x2133, 0x213C, 0x2139),
+        _ladder_condition("ne", 0x2140, 0x213C, 0x2145, 0x2142),
+    )
+    graph = _Graph(
+        (
+            (0x211E, 0x2127),
+            (0x211E, 0x212A),
+            (0x2127, 0x2145),
+            (0x212A, 0x2130),
+            (0x212A, 0x2133),
+            (0x2130, 0x2145),
+            (0x2133, 0x2139),
+            (0x2133, 0x213C),
+            (0x2139, 0x2145),
+            (0x213C, 0x2142),
+            (0x213C, 0x2145),
+            (0x2142, 0x214B),
+        )
+    )
+    successors = {node: graph.successors(node) for node in graph.nodes}
+    statement = CReturn(CConstant(5, SimTypeShort(False), codegen=codegen), codegen=codegen)
+    statement.tags = {"ins_addr": 0x2145}
+    body = CStatements([statement], codegen=codegen)
+    body.tags = {"ins_addr": 0x2145}
+
+    def _guard(insn):
+        return CBinaryOp(
+            "CmpEQ",
+            CConstant(insn, SimTypeShort(False), codegen=codegen),
+            CConstant(0, SimTypeShort(False), codegen=codegen),
+            codegen=codegen,
+        )
+
+    structured = CUnaryOp(
+        "Not",
+        CBinaryOp(
+            "LogicalAnd",
+            _guard(0x2125),
+            CBinaryOp(
+                "LogicalAnd",
+                _guard(0x212E),
+                CBinaryOp("LogicalAnd", _guard(0x2137), _guard(0x2140), codegen=codegen),
+                codegen=codegen,
+            ),
+            codegen=codegen,
+        ),
+        codegen=codegen,
+    )
+    return conditions, graph, successors, body, structured
+
+
+def _compared_guards(expression):
+    """Return the left immediate of every compare under one materialized expression."""
+    if isinstance(expression, CBinaryOp):
+        if expression.op in {"CmpEQ", "CmpNE"}:
+            return _compared_guards(expression.lhs)
+        return _compared_guards(expression.lhs) | _compared_guards(expression.rhs)
+    if isinstance(expression, CUnaryOp):
+        return _compared_guards(expression.operand)
+    if isinstance(expression, CConstant):
+        return {expression.value}
+    return set()
+
+
+def _ladder_world(monkeypatch, codegen):
+    """Bind the ladder's typed guards to the project and to the legacy lowerer."""
+    conditions, graph, successors, body, structured = _early_return_ladder(codegen)
+    function = SimpleNamespace(
+        transition_graph=graph,
+        block_addrs_set=set(graph.nodes) | {0x211E, 0x212A, 0x2133, 0x213C},
+    )
+    project = SimpleNamespace(
+        kb=SimpleNamespace(functions=SimpleNamespace(function=lambda **_kwargs: function))
+    )
+    codegen.cfunc = SimpleNamespace(addr=0x205D)
+
+    def _materialize(_project, condition, _codegen):
+        value = CConstant(condition.src_insn, SimTypeShort(False), codegen=codegen)
+        zero = CConstant(0, SimTypeShort(False), codegen=codegen)
+        return CBinaryOp("CmpEQ" if condition.op == "eq" else "CmpNE", value, zero, codegen=codegen)
+
+    monkeypatch.setattr(
+        condition_materialization._legacy_typed_conditions,
+        "_build_c_condition_expr",
+        _materialize,
+    )
+    return project, conditions, successors, body, structured
+
+
+def test_structuring_single_branch_keeps_every_guard_of_an_early_return_ladder(monkeypatch):
+    """A compound no-else guard keeps its other guards when the root's other edge continues the ladder."""
+    codegen = _Codegen()
+    project, conditions, successors, body, structured = _ladder_world(monkeypatch, codegen)
+
+    replacement = condition_materialization._materialize_cfg_single_branch_expr_8616(
+        project,
+        codegen,
+        conditions[0],
+        structured,
+        body,
+        {condition.block_addr: condition for condition in conditions},
+        successors,
+        continuation=0x2142,
+    )
+
+    assert isinstance(replacement, CBinaryOp)
+    assert replacement.op == "LogicalOr"
+    assert _compared_guards(replacement) == {0x2125, 0x212E, 0x2137, 0x2140}
+    assert condition_chain_provenance_8616(replacement) == ConditionChainProvenance8616(
+        (0x2125, 0x212E, 0x2137, 0x2140)
+    )
+    replay = condition_materialization.condition_replay_facts_8616(codegen)
+    assert [(fact.true_target, fact.false_target) for fact in replay] == [(0x2145, 0x2142)]
+
+
+def test_structuring_single_branch_refuses_a_root_only_compound_guard_without_continuation(monkeypatch):
+    """Without the node's continuation a compound guard keeps no root-only predicate."""
+    codegen = _Codegen()
+    project, conditions, successors, body, structured = _ladder_world(monkeypatch, codegen)
+
+    replacement = condition_materialization._materialize_cfg_single_branch_expr_8616(
+        project,
+        codegen,
+        conditions[0],
+        structured,
+        body,
+        {condition.block_addr: condition for condition in conditions},
+        successors,
+    )
+
+    assert replacement is None
+    assert condition_materialization.condition_replay_facts_8616(codegen) == ()
+
+
 def test_structuring_condition_chain_collapses_cfg_proven_assignment_diamond(monkeypatch):
     codegen = _Codegen()
     root_condition = CConstant(1, SimTypeShort(False), codegen=codegen)
