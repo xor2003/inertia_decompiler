@@ -1041,9 +1041,9 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `main` `0x2291`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x22b1` targets the switch function `0x225a`, whose body SP proof has no premise-free boundary (BC++ jump table `jmp word ptr cs:[bx+0x339]`) |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
-| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the call targets the BC++ struct-return copy helper at `0x2453` (`pop bx; sub sp, cx; …; rep movsw; retf`), which has no modelled contract |
+| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
-| `multidim_alias@msc51` | `timed_out` | direct lane: the postprocess discards its C for `control_flow: branch-condition:duplicate-surface:jcc=0x1ae6:matches=2`; the probe then timed out at 300 s under host load (the suite verdict is inconclusive) |
+| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load) |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
 A sequential direct-lane survey of the eight unmeasured mains on the tree
@@ -1098,6 +1098,19 @@ diagnostic `--timeout 600`) show every call to a non-leaf callee refused
 bound `cs`, so its backward jumps are selector-dependent
 (`terminal_jump_selector_window_unproved`); the entry of that program is
 `0x22af`.
+
+The `multidim_alias@msc51` `main` shows a structuring defect that the
+branch-condition validator stops. Its source has two nested `for` loops;
+MSC 5.1 places each increment before its own test (`inc; cmp; jl body;
+jmp exit`) and jumps over the increment on entry. The structured C keeps
+one `while` for the entry test and a second one, with the same condition
+and the same JCC, around the natural loop: the column loop loses its own
+test (`if (col >= 4) break;`) and `col = 0` stays before the outer loop.
+One JCC with two materialized surfaces is `duplicate-surface`, so the
+postprocess discards and the final guard refuses — a correct refusal of a
+wrong structure, not a validator defect. The owner is the loop
+structuring of a latch-at-top loop whose body begins at the target of
+its own test.
 
 On 2026-12-07 the two `type_unproven` cells turned out to share one
 defect, fixed in the Types owner
