@@ -1042,7 +1042,7 @@ for a quiet host, and the `word_comparisons@msc51` row was missing until 2026-12
 | `struct_value_abi@msc51` | `decompile_failed` | `0x1f60` (`shift_mixrec`): `validation_failed` — MS C 5.1 `C1056: compiler limit : out of macro expansion space` at `GEN.C(216)`, the byte load of its third `movsw`, whose `SEG_U8` offset renders to 249 characters (`sweep-1208m`, 51 s; the direction term there is an entry live-in, not a missed `cld` — see the corrected entry in known-issues); `mixrec_score` `0x1fb6` decompiles `conditional`; `main` `0x1fdf` leaves no receipt before the stage timeout (370 s). History: `main` `0x1fdf`: `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`, 4 refusals; 79 s) — the callee returns a pointer to its static result and the caller copies it (`movsw ×4`) |
 | `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: the function budget — its five other functions decompile `conditional` (9–20 s each) and the `main` is stopped at 122 s (`sweep-1208m`, machine probe 0.78). History: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `main` `0x2291`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x22b1` targets the switch function `0x225a`, whose body SP proof has no premise-free boundary (BC++ jump table `jmp word ptr cs:[bx+0x339]`) |
-| `word_comparisons@msc51` | `decompile_failed` | `main` `0x211d`: the function budget — its six other functions decompile `conditional` (6–20 s each) and the `main` is stopped at 121 s (`sweep-1208m`, machine probe 0.78; 127.5 s on the direct lane, the stage table under item 6); the row was missing from this table until 2026-12-08 |
+| `word_comparisons@msc51` | `decompile_failed` | `main` `0x211d`: the function budget — its six other functions decompile `conditional` (6–20 s each) and the `main` is stopped at 121 s — at machine probe 0.78 (`sweep-1208m`) and again at 0.60, the quietest host state seen (`sweep-1208n`, 127 s wall); run uncapped the `main` ends `conditional` (item 6); the row was missing from this table until 2026-12-08 |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
@@ -6065,9 +6065,14 @@ work*; steps 4–7 of *Execution And Completion* are open.
    **Uncapped, 2026-12-08 12:22–12:30:** the `word_comparisons@msc51` `main` `0x211d`
    run through the suite's own worker command with `--timeout 900` ends
    `conditional` (the `inertia-terminal` status; both the structuring and the
-   postprocess stage `conditional`) in 472 s under a host load of 15 — the cell's
-   only refusal is the budget of that one `main`, so it is a candidate for the
-   next whole-file conditional pass on a quiet host (`.cache/sweep-1208n` reruns
+   postprocess stage `conditional`) in 472 s under a host load of 15: the cell fails
+   on the budget of that one function only. **Remeasured on the quietest host
+   state** (`sweep-1208n`, machine probe 0.60, load 1.5, 13:04–13:09): the `main`
+   is still stopped at 121 s (127 s wall) and the cell ends `decompile_failed` with
+   one attempt tail failure, while its six other functions decompile `conditional` in
+   7–21 s. A linear estimate from the machine probe (about 108 s at 0.60) was wrong;
+   the `main` needs more than its budget on every host state seen. The budget, not a
+   later gate, is this cell's refusal.
    it and `array_pointer_writes@msc51` under a machine probe below 0.65 s).
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
