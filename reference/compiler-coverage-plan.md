@@ -6035,7 +6035,12 @@ work*; steps 4–7 of *Execution And Completion* are open.
    on a quiet host and its suite verdict alternates around the budget; about a
    third of its marked time is per-pass postprocess validation and whole-tail
    collects, and the `multidim_alias@msc51` `main` ended at 119.4 s. Profile,
-   then remove redundant work; budgets stay.
+   then remove redundant work; budgets stay. **Profiled 2026-12-08** (stage
+   tables in known-issues): in `0x211d` the callsite-input materialization
+   takes a quarter of the span and call-stack effects another sixth; in
+   `0x1ab8` binding validity is recomputed fifteen times and the tail
+   validation collects eight times. The owners carry uncommitted edits of
+   other sessions, so the removal waits for them.
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
    step later: MS C 5.1 compiled the file and the linker refused
