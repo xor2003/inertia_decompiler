@@ -1032,7 +1032,9 @@ keeps four whole-file conditional passes: `bitfield_neighbors@msc51` (187 s),
 `array_pointer_writes@bc31` (200 s), `branches_loops@msc51` (134 s) and
 `word_comparisons@msc51` (259 s; `main` at `0x211d` in 116.1 s, which the
 12-06 audit still reported as a stage timeout). Strict accepted coverage is
-unchanged at 0 of 118 cells. The ten other cells, by first refusal:
+unchanged at 0 of 118 cells. The ten other cells, by first refusal (nine are
+still refused; `multidim_alias@msc51` passed in `sweep-1208j` and keeps its row
+for history):
 
 | Cell | Verdict | First refusal |
 | --- | --- | --- |
@@ -1043,7 +1045,7 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
-| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load). Fixed on 12-07 evening by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm — see the paragraph below the table): direct lane exit 5 `conditional` on the rebuilt module (6 min 38 s under host load 14–22, same C with the pass served from source). Suite lane, `sweep-1208c` (2026-12-08 night, quiet host): the `main` ended `conditional` inside the budget (119.4 s), MS C 5.1 compiled the whole-file C and the DOS link refused `_inertia_flags` — a dead cycle of flag recombinations keeps the EFLAGS read at entry alive, and the harness defines no such symbol — then the suite crashed in its classifier (`KeyError: 'fallback_rebuild'`): no verdict. The cycle is closed (`0145e0923`, 2026-12-08: strong liveness after the DCE fixpoint removes pure register carriers that no retained statement reads, and the runtime-header accessor macros prove that they read no status flags): direct lane `main` 117 s and `sub_1a67` 38 s, 0 discards, no `inertia_flags`; the suite reruns `sweep-1208e`, `sweep-1208f`, `sweep-1208g` and `sweep-1208h` link the rebuilt program but stop the `main` at its 120 s budget (127.21–128.00 s; the first three under a VM at machine probe 0.95–1.35 s, the fourth on a quiet host at 0.74 s); the cut's own cost is two DCE scans of half a second, so what the removal changes in the suite lane's later passes — the `main` took 119.4 s before the cut — is the next question for the cell |
+| `multidim_alias@msc51` | `passed` | suite: `passed` / `full_program` / `conditional` on a quiet host (`sweep-1208j`, 171 s; the `main` `0x1ab8` in 118 s of its 120 s budget, `sub_1a67` in 24 s). History: the structured C once nested two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`), fixed on 12-07 by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm); then the DOS link refused the file's `inertia_flags` reference (a dead packed-FLAGS cycle), closed by `0145e0923` (strong liveness after the DCE fixpoint, the runtime accessor proof; direct lane 117 s and 38 s); four reruns under host load stopped the `main` at the budget before the quiet-host pass |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
 **Sweep `.cache/sweep-1207d`** (2026-12-07 19:05–20:21, the tree with cuts #5–#8, `f44e5844b`;
@@ -1111,13 +1113,29 @@ budget for the first time (119.4 s), the whole-file C compiled, the DOS link
 refused the file's `inertia_flags` reference (a dead cycle of flag
 recombinations keeps the EFLAGS read at entry alive), and the suite then
 crashed in its classifier (`KeyError: 'fallback_rebuild'`). The cycle is
-closed by `0145e0923` (item 6a: the cell's reruns now link and wait for a
-quiet host). `sweep-1208d`
+closed by `0145e0923` (item 6a). `sweep-1208d`
 (02:12–02:14, probe 0.84 s) gave `branches_loops@msc51` its pass on this tree
-(138 s) — three whole-file conditional suite passes on the current tree.
+(138 s), and `sweep-1208j` (next paragraph) gave `multidim_alias@msc51` its
+own — four whole-file conditional suite passes on the current tree.
 Details, the A/B
 that clears cut #9 of the runtime question, the corrected reading of the
 MS C `C1056` gate and the `real_mode_linear` split commit are in known-issues.
+
+**Sweep `.cache/sweep-1208j`** (2026-12-08 07:28–07:31, machine probe 0.60 s at
+launch, load 1.3, no other job on the host, the tree with `0145e0923`).
+`multidim_alias@msc51` `passed` / `full_program` / `conditional` in 171 s: the
+startup in 15 s, `sub_1a67` in 24 s and the `main` `0x1ab8` in 118 s of its 120 s
+budget, three functions `conditional`, 706 lines of C and no `inertia_flags`.
+Four whole-file conditional suite passes on the current tree:
+`bitfield_neighbors@msc51`, `array_pointer_writes@bc31`, `branches_loops@msc51`
+and `multidim_alias@msc51`; strict accepted coverage is 0 of 118. Four earlier
+reruns of the cell (`sweep-1208e`, `-1208f`, `-1208g`, `-1208h`) had stopped its
+`main` at the budget (127.21–128.00 s); an in-process A/B on the suite's worker
+command shows the cut shortening the part after the DCE step by 4–5 s, so those
+timeouts were host-load effects. The cut also removes dead lazy-flag carriers
+from the C of the three other passing cells (649 → 601, 973 → 849 and 441 → 439
+lines) without changing their verdicts. None of these verdicts is an accepted
+one.
 
 A sequential direct-lane survey of the eight unmeasured mains on the tree
 with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
@@ -6042,17 +6060,20 @@ work*; steps 4–7 of *Execution And Completion* are open.
    removed 55 statements). An earlier version of this item excluded register
    observability as the cause on the strength of a probe whose log was never
    written (it wrote to stderr, which the pipeline redirects); the correction
-   is in `reference/known-issues.md`. **The cell still has no verdict:** four
-   suite reruns on the rebuilt tree (`sweep-1208e`, `-1208f`, `-1208g`,
-   `-1208h`) end `decompile_failed` because the `main` meets the 120 s function
-   budget (127.21–128.00 s). The first three ran under a VM (machine probe
-   0.95–1.35 s; the quiet sweep-1208c measured 0.83 s); the fourth ran on a
-   quiet host at probe 0.74 s and still stopped the `main` at 127.21 s. The
-   cut itself costs two DCE scans (295 ms and 181 ms in the one DCE run of the
-   `main`), and the direct lane got faster (126–134 s to 117 s), so the
-   question is what the removal of 55 statements changes in the suite lane's
-   later passes; an interleaved pre-cut/post-cut A/B through the suite runner
-   is the next measurement. The classifier module carries
+   is in `reference/known-issues.md`. **The cell's verdict (`sweep-1208j`):** on a quiet host
+   (machine probe 0.60 s, no other job) `multidim_alias@msc51-small` ends
+   `passed` / `full_program` / `conditional` in 171 s — the startup in 15 s,
+   `sub_1a67` in 24 s and the `main` in 118 s of its 120 s budget, 706 lines
+   of C and no `inertia_flags`. Four earlier reruns (`sweep-1208e`,
+   `-1208f`, `-1208g`, `-1208h`) had stopped the `main` at the budget
+   (127.21–128.00 s): three under a VM, the fourth with a niced pytest
+   concurrent. An in-process A/B on the suite's worker command (same tree and
+   caches, the cut against its emulated pre-cut behaviour) puts the part after
+   the DCE step at 31.5 s against 36.5 s and 20.7 s against 24.6 s, and the
+   cut's two scans cost 0.2–0.6 s, so those timeouts were host-load effects.
+   The `main` stays on the edge of the budget (118 s of 120 s): its pass needs
+   a quiet host until the per-callsite derivation recorded on 2026-11-27 gets
+   its owner fix. The classifier module still carries
    uncommitted edits.
 7. `word_comparisons@bc31` and `multidim_alias@bc31`: the IR census context
    (20,000 units) and selector-dependent jump windows — cost and evidence
