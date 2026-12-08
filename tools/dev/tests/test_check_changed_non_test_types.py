@@ -392,6 +392,24 @@ def test_changed_public_module_assignment_with_annotation_is_allowed(monkeypatch
     assert diagnostics == []
 
 
+def test_changed_explicit_type_alias_assignment_is_allowed(monkeypatch, tmp_path):
+    """A ``typing.TypeAliasType`` call is the alias's type: annotating it hides the alias from mypy."""
+    module = _write_module(
+        tmp_path / "module.py",
+        '"""Module contract."""\n\n'
+        "from __future__ import annotations\n\n"
+        "import typing\n"
+        "from typing import Any\n"
+        'AstValue = typing.TypeAliasType("AstValue", Any)\n',
+    )
+    monkeypatch.setattr(check_changed_non_test_types, "_tracked_by_git", lambda _path: True)
+    monkeypatch.setattr(check_changed_non_test_types, "_changed_lines", lambda _path: {7})
+
+    diagnostics = check_changed_non_test_types._changed_public_assignments_missing_annotations(module)
+
+    assert diagnostics == []
+
+
 def test_changed_public_class_assignment_without_annotation_is_rejected(monkeypatch, tmp_path):
     module = _write_module(
         tmp_path / "module.py",

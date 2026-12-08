@@ -24,6 +24,7 @@ from inertia.alias.callsite_stack_merge import (
     CallsitePredecessorStackMerge8616,
     CallsitePushTrace8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 def _summary(*, mismatched_trace: bool = False) -> CallsiteSummary8616:
@@ -136,8 +137,8 @@ def test_materialized_call_replay_passes_all_path_addresses_to_pruning(
         captured.append(instruction_addrs)
         return False
 
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "prune_consumed_call_push_stack_assignments_8616",
         capture,
     )

@@ -16,18 +16,21 @@ from inertia.lowering.real_mode_linear import lower_stable_ss_linear_stack_deref
 from tests.lowering.test_x86_16_segmented_runtime_lowering import _project
 
 
-def _load_real_mode_linear_source_lane():
-    """Load ``real_mode_linear`` as interpreted source for instrumentation.
+def _load_stack_cvars_source_lane():
+    """Load the ``real_mode_linear_stack_cvars`` part as interpreted source for instrumentation.
 
     The installed extension resolves first in a normal import and its
-    intra-module calls bypass module-attribute patching, so an
+    same-part ``ccall`` calls bypass module-attribute patching, so an
     instrumented observer requires a genuinely interpreted module object.
+    ``_ensure_stack_cvar_has_identifier_8616`` and its imported
+    ``_preferred_stack_object_name_8616`` binding live in this part of the
+    split ``real_mode_linear`` module.
     Loading under a private name keeps the canonical module (and its
     native consumers) untouched; ``__package__`` stays ``inertia.lowering``
     so relative imports work.
     """
-    path = Path(inertia.lowering.__file__).resolve().parent / "real_mode_linear.py"
-    name = "inertia.lowering._rml_source_lane_8616"
+    path = Path(inertia.lowering.__file__).resolve().parent / "real_mode_linear_stack_cvars.py"
+    name = "inertia.lowering._rml_stack_cvars_source_lane_8616"
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_file_location(name, path, loader=loader)
     module = importlib.util.module_from_spec(spec)
@@ -75,7 +78,7 @@ def test_stack_identifier_updates_native_storage_not_read_only_cvar_name(unified
 def test_stack_identifier_controlled_preference_source_lane(monkeypatch, unified, existing_name):
     """A controlled preference reaches the helper on the interpreted lane.
 
-    The installed extension's intra-module ``ccall`` bypasses
+    The installed extension's same-part ``ccall`` bypasses
     ``monkeypatch`` on ``_preferred_stack_object_name_8616`` — sentinel
     probes observe zero calls while the real policy still publishes its
     name — so the controlled-preference check runs on an explicitly
@@ -83,7 +86,7 @@ def test_stack_identifier_controlled_preference_source_lane(monkeypatch, unified
     trusted. The counter also proves the valid-identifier early return:
     an existing valid name must not consult the preference helper.
     """
-    lane = _load_real_mode_linear_source_lane()
+    lane = _load_stack_cvars_source_lane()
     assert type(lane.__loader__) is importlib.machinery.SourceFileLoader, (
         f"instrumented lane resolved to {type(lane.__loader__).__name__}; "
         "observations would be unverifiable"

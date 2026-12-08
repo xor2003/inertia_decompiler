@@ -20,6 +20,7 @@ from inertia.pipeline.structured_ast_generation import structured_ast_generation
 from inertia.pipeline.structured_ast_query_index import (
     TaggedAssignmentAddressIndex8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _Codegen:
@@ -71,7 +72,7 @@ def test_tagged_reload_reports_already_present_without_ast_churn(monkeypatch) ->
         codegen=_Codegen(),
     )
     root, assignment, source, fact = _reload_surface(equivalent_source)
-    monkeypatch.setattr(real_mode_linear, "_node_has_instruction_address_8616", lambda *_args: True)
+    patch_real_mode_linear(monkeypatch, "_node_has_instruction_address_8616", lambda *_args: True)
 
     result = real_mode_linear._replace_tagged_register_reload_assignment_8616(
         root,
@@ -87,7 +88,7 @@ def test_tagged_reload_reports_already_present_without_ast_churn(monkeypatch) ->
 def test_tagged_reload_reports_materialized_only_for_a_real_replacement(monkeypatch) -> None:
     codegen = _Codegen()
     root, assignment, source, fact = _reload_surface(CConstant(7, SimTypeShort(False), codegen=codegen))
-    monkeypatch.setattr(real_mode_linear, "_node_has_instruction_address_8616", lambda *_args: True)
+    patch_real_mode_linear(monkeypatch, "_node_has_instruction_address_8616", lambda *_args: True)
 
     result = real_mode_linear._replace_tagged_register_reload_assignment_8616(
         root,
@@ -112,8 +113,8 @@ def test_tagged_reload_stops_after_first_materialized_assignment(monkeypatch) ->
         )
     )
     visited: list[object] = []
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_node_has_instruction_address_8616",
         lambda node, *_args: visited.append(node) or True,
     )
@@ -134,8 +135,8 @@ def test_tagged_reload_candidate_index_skips_absent_addresses(monkeypatch) -> No
     codegen = _Codegen()
     root, _assignment, source, fact = _reload_surface(CConstant(7, SimTypeShort(False), codegen=codegen))
     candidate_index = TaggedAssignmentAddressIndex8616(set())
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_node_has_instruction_address_8616",
         lambda *_args: (_ for _ in ()).throw(AssertionError("absent candidate traversed the AST")),
     )

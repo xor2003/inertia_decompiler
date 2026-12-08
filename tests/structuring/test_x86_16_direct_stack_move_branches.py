@@ -39,6 +39,7 @@ from inertia.structuring.direct_stack_move_branches import (
     place_direct_stack_move_assignment_8616,
     recover_direct_stack_move_branch_facts_8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 def _move_fact() -> DirectStackMoveFact8616:
@@ -375,18 +376,18 @@ def test_lowering_uses_branch_service_when_generic_fallback_is_disabled(
             built_assignment,
         )
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_direct_stack_move_instruction_facts_for_codegen_8616",
         lambda *_args: (_move_fact(),),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "prune_frame_prologue_stack_assignments_8616",
         lambda *_args, **_kwargs: False,
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "materialize_stack_aggregate_objects_8616",
         lambda *_args, **_kwargs: False,
     )

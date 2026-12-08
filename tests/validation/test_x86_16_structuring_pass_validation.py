@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import CStatements, CWhileLoop
 
-import inertia.lowering.real_mode_linear as real_mode_linear
 import inertia.lowering.segment_global_materialization as segment_global_materialization
 import inertia.postprocess.decompiler_postprocess as legacy_postprocess
 import inertia.postprocess.decompiler_postprocess_stage as post_stage
@@ -31,6 +30,7 @@ from inertia.validation.tail_validation import (
     X86_16TailValidationSummary,
     loop_exit_return_guard_repair_delta_8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 def test_loop_free_canonical_pass_needs_no_validation_baseline(monkeypatch):
@@ -2184,8 +2184,8 @@ def test_structuring_validation_prime_refreshes_conditions_after_final_lowering_
     monkeypatch.setattr(stage._codegen, "split_distinct_condition_call_occurrences_8616", unchanged)
     monkeypatch.setattr(stage._segmented_mem, "apply_x86_16_segmented_memory_reasoning", unchanged)
     monkeypatch.setattr(stage, "transfer_typed_conditions_to_codegen_8616", unchanged)
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "lower_stable_ds_es_linear_global_dereferences_8616",
         unchanged,
     )

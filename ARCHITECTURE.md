@@ -127,7 +127,7 @@ Applied in `_validated_generated_c_acceptance_8616()`:
 | `fact_transfer.py` (13K) | Propagates alias/condition facts through IR to codegen |
 | `segmented_lowering.py` (15K) | Segment:offset address lowering |
 | `segmented_memory_lowering.py` (7K) | Memory model lowering for segmented accesses |
-| `real_mode_linear.py` (44K) | Real-mode linear address computation |
+| `real_mode_linear.py` + `real_mode_linear_*.py` (18 parts) | Real-mode linear address computation; the first file is a re-export facade, each part is one compilation unit of the former monolith |
 | `condition_transfer.py` | Condition expression lowering |
 | `object_lowering.py` (8K) | Object/structure lowering |
 | `stack_variable_binding.py` / `ss_bp_substitution.py` | BP/SS register substitution |

@@ -147,6 +147,7 @@ from inertia.structuring.direct_stack_move_loop_entries import (
 )
 from inertia.validation.validation_dataflow import validate_structured_def_use_8616
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _EmptyFixtureFunctions:
@@ -811,7 +812,7 @@ def test_register_read_classification_reuses_memoized_subtree(monkeypatch):
         classifications += 1
         return original(node, reg_name)
 
-    monkeypatch.setattr(real_mode_linear, "_same_register_cvar_name_8616", count_classification)
+    patch_real_mode_linear(monkeypatch, "_same_register_cvar_name_8616", count_classification)
     memo: dict[int, bool] = {}
 
     assert real_mode_linear._node_reads_register_name_8616(expr, "ax", memo=memo) is True
@@ -2589,8 +2590,8 @@ def test_materialize_direct_stack_inc_separates_shared_iterators_by_binary_guard
         addr=0x4010,
         blocks=(SimpleNamespace(capstone=SimpleNamespace(insns=instructions)),),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_direct_global_update_ordered_insns_8616",
         lambda _project_obj, _function_obj: instructions,
     )
@@ -3189,7 +3190,7 @@ def test_direct_stack_update_blocks_append_linear_block_when_existing_block_has_
     linear = SimpleNamespace(addr=0x1000, size=0x40, capstone=SimpleNamespace(insns=(first_insn, later_insn)))
     function = SimpleNamespace(addr=0x1000, blocks=(partial,))
 
-    monkeypatch.setattr(real_mode_linear, "_linear_capstone_function_block_8616", lambda _project, _function: (linear,))
+    patch_real_mode_linear(monkeypatch, "_linear_capstone_function_block_8616", lambda _project, _function: (linear,))
 
     blocks = real_mode_linear._direct_global_update_blocks_8616(project, function)
 
@@ -3640,12 +3641,12 @@ def test_materialize_direct_stack_mov_classified_refusal_fails_pipeline_contract
     function = SimpleNamespace(addr=0x4010, blocks=(SimpleNamespace(capstone=SimpleNamespace(insns=(insn,))),))
 
     real_replace_tagged = real_mode_linear._replace_tagged_statement_assignment_8616
-    monkeypatch.setattr(real_mode_linear, "_replace_tagged_statement_assignment_8616", lambda *_, **__: False)
-    monkeypatch.setattr(real_mode_linear, "_insert_at_do_while_body_start_8616", lambda *_, **__: False)
-    monkeypatch.setattr(real_mode_linear, "_insert_into_conditional_branch_for_direct_stack_move_8616", lambda *_, **__: False)
-    monkeypatch.setattr(real_mode_linear, "_replace_precontrol_stack_assignment_8616", lambda *_, **__: False)
-    monkeypatch.setattr(real_mode_linear, "_insert_after_nearest_preceding_tagged_statement_8616", lambda *_, **__: False)
-    monkeypatch.setattr(real_mode_linear, "_insert_before_nearest_following_tagged_statement_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_replace_tagged_statement_assignment_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_insert_at_do_while_body_start_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_insert_into_conditional_branch_for_direct_stack_move_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_replace_precontrol_stack_assignment_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_insert_after_nearest_preceding_tagged_statement_8616", lambda *_, **__: False)
+    patch_real_mode_linear(monkeypatch, "_insert_before_nearest_following_tagged_statement_8616", lambda *_, **__: False)
 
     changed = materialize_direct_stack_mov_instructions_8616(codegen, project=project, function=function)
 
@@ -3657,8 +3658,8 @@ def test_materialize_direct_stack_mov_classified_refusal_fails_pipeline_contract
     with pytest.raises(PipelineHardError, match="direct_stack_mov: 1 facts classified but 0 materialized"):
         assert_pipeline_contracts_8616(codegen)
 
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_replace_tagged_statement_assignment_8616",
         real_replace_tagged,
     )
@@ -3819,8 +3820,8 @@ def test_materialize_direct_stack_mov_scalar_immediate_refuses_padding_function_
             tags={"ins_addr": 0x4018},
         )
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "canonicalize_x86_16_padding_call_target_8616",
         lambda _project, target: 0x10010 if target == 0x10001 else target,
     )
@@ -4938,7 +4939,7 @@ def test_materialize_direct_stack_mov_keeps_posttest_loop_copy_in_body():
 
 def test_materialize_direct_stack_mov_relocates_fallback_copy_after_nested_loop_read(monkeypatch):
     project, codegen = _project()
-    monkeypatch.setattr(real_mode_linear, "_strict_same_instruction_block_8616", lambda *_args: True)
+    patch_real_mode_linear(monkeypatch, "_strict_same_instruction_block_8616", lambda *_args: True)
     cur_var = SimStackVariable(-6, 2, base="bp", name="iRow", region=0x4010)
     next_var = SimStackVariable(-2, 2, base="bp", name="iRowTmp", region=0x4010)
     cur_cvar = CVariable(cur_var, variable_type=SimTypeShort(False), codegen=codegen)
@@ -5829,8 +5830,8 @@ def test_aggregate_reload_refuses_unscoped_source_replay(monkeypatch: pytest.Mon
     aggregate = StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
     codegen._inertia_stack_aggregate_object_facts_8616 = (aggregate,)
     codegen._inertia_stack_aggregate_cvars_8616 = {-90: array_cvar}
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "materialize_stack_aggregate_objects_8616",
         lambda *_args, **_kwargs: False,
     )
@@ -9811,15 +9812,15 @@ def test_callee_saved_frame_evidence_retries_after_incomplete_decode(monkeypatch
     ret = SimpleNamespace(address=0x4031, id=X86_INS_RET, operands=())
     current_insns = [push_di]
 
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_direct_global_update_blocks_8616",
         lambda _project, _function: (
             SimpleNamespace(capstone=SimpleNamespace(insns=tuple(current_insns))),
         ),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_capstone_insns_for_direct_global_update_8616",
         lambda _project, block: block.capstone.insns,
     )
@@ -9868,8 +9869,8 @@ def test_callee_saved_frame_evidence_accepts_far_return_and_segment_pair(monkeyp
         operands=(),
     )
     trailing = SimpleNamespace(address=0x4022, id=X86_INS_MOV, groups=(), operands=())
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_direct_global_update_blocks_8616",
         lambda _project, _function: (
             SimpleNamespace(
@@ -9877,8 +9878,8 @@ def test_callee_saved_frame_evidence_accepts_far_return_and_segment_pair(monkeyp
             ),
         ),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_capstone_insns_for_direct_global_update_8616",
         lambda _project, block: block.capstone.insns,
     )
@@ -9939,7 +9940,7 @@ def test_callee_saved_frame_evidence_deduplicates_and_rejects_post_pop_write(mon
     )
     ret = SimpleNamespace(address=0x4023, id=X86_INS_RET, operands=())
     decoded = (push_si, push_si, push_di, push_di, pop_di, pop_di, pop_si, pop_si, inc_si, inc_si, ret)
-    monkeypatch.setattr(real_mode_linear, "_decode_function_insns_8616", lambda *_args, **_kwargs: decoded)
+    patch_real_mode_linear(monkeypatch, "_decode_function_insns_8616", lambda *_args, **_kwargs: decoded)
 
     assert real_mode_linear._callee_saved_register_names_from_frame_evidence_8616(
         project,
@@ -9992,8 +9993,8 @@ def test_prune_frame_round_trip_before_explicit_register_update(monkeypatch):
         _si_insn(0x4022, X86_INS_INC),
         SimpleNamespace(address=0x4023, id=X86_INS_RET, operands=()),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda *_args, **_kwargs: decoded,
     )
@@ -10033,8 +10034,8 @@ def test_prune_callee_saved_stack_spills_refuses_mismatched_restore(monkeypatch)
         reg_name=lambda reg: "si" if reg == X86_REG_SI else "",
     )
     ret = SimpleNamespace(address=0x4031, id=X86_INS_RET, operands=())
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda _project, _addr, limit=0x100, function=None: (push_di, pop_si, ret),
     )
@@ -10076,15 +10077,15 @@ def test_prune_callee_saved_stack_spills_uses_current_structuring_function(monke
     project.kb = SimpleNamespace(
         functions=SimpleNamespace(function=lambda *, addr, create: stale_function if addr == 0x4010 else None)
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_direct_global_update_blocks_8616",
         lambda _project, function: (
             SimpleNamespace(capstone=SimpleNamespace(insns=function.evidence)),
         ),
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_capstone_insns_for_direct_global_update_8616",
         lambda _project, block: block.capstone.insns,
     )
@@ -10127,8 +10128,8 @@ def test_prune_callee_saved_stack_spills_refuses_later_argument_push(monkeypatch
     argument_push_di = _di_insn(0x4020, X86_INS_PUSH)
     pop_di = _di_insn(0x4030, X86_INS_POP)
     ret = SimpleNamespace(address=0x4031, id=X86_INS_RET, operands=())
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda _project, _addr, limit=0x100, function=None: (
             push_di,

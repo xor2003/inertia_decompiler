@@ -239,9 +239,28 @@ _DIRECT_GLOBAL_OBJECT_INERTIA_NAMES_8616 = (
     "project_evidence_transport.py",
 )
 
+# real_mode_linear.py is the re-export facade of the split module; its parts own the implementation.
 _DIRECT_GLOBAL_OBJECT_LOWERING_NAMES_8616 = (
     "project_global_object_layout.py",
     "real_mode_linear.py",
+    "real_mode_linear_branch_inserters.py",
+    "real_mode_linear_call_frame_prunes.py",
+    "real_mode_linear_contracts.py",
+    "real_mode_linear_expressions.py",
+    "real_mode_linear_global_facts.py",
+    "real_mode_linear_incdec.py",
+    "real_mode_linear_loop_inserters.py",
+    "real_mode_linear_low_half.py",
+    "real_mode_linear_matchers.py",
+    "real_mode_linear_mov_evidence.py",
+    "real_mode_linear_mov_exprs.py",
+    "real_mode_linear_mov_facts.py",
+    "real_mode_linear_mov_run.py",
+    "real_mode_linear_ss_run.py",
+    "real_mode_linear_stack_cvars.py",
+    "real_mode_linear_stack_offsets.py",
+    "real_mode_linear_statement_prunes.py",
+    "real_mode_linear_tagged_replacers.py",
     "segmented_global_loads.py",
 )
 

@@ -11,6 +11,7 @@ from inertia.lowering.assignment_lvalue_casts import (
     AssignmentLvalueCastStats8616,
     normalize_scalar_assignment_lvalues_8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _Codegen:
@@ -108,10 +109,10 @@ def test_stack_lowering_requests_lvalues_only_for_assignment_targets(monkeypatch
         requests.append(require_lvalue)
         return None if require_lvalue else scalar
 
-    monkeypatch.setattr(real_mode_linear, "match_stable_ss_linear_stack_access_8616",
+    patch_real_mode_linear(monkeypatch, "match_stable_ss_linear_stack_access_8616",
                         lambda *_args: real_mode_linear.RealModeLinearStackAccess8616(-2, 1))
-    monkeypatch.setattr(real_mode_linear, "_has_stack_storage_evidence_for_displacement_8616", lambda *_args: True)
-    monkeypatch.setattr(real_mode_linear, "stack_cvar_for_stable_ss_linear_access_8616", materialize)
+    patch_real_mode_linear(monkeypatch, "_has_stack_storage_evidence_for_displacement_8616", lambda *_args: True)
+    patch_real_mode_linear(monkeypatch, "stack_cvar_for_stable_ss_linear_access_8616", materialize)
 
     real_mode_linear.lower_stable_ss_linear_stack_dereferences_8616(codegen, project=codegen.project)
 

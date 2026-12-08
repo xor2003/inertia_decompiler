@@ -24,6 +24,7 @@ from inertia.lowering.real_mode_linear import (
 from inertia.pipeline.structured_ast_query_index import (
     StructuredAstQueryIndex8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _DummyCodegen:
@@ -115,7 +116,7 @@ def test_existing_stack_update_indexes_rendered_owners_once(monkeypatch) -> None
         traversal_count += 1
         yield from original_iter(node)
 
-    monkeypatch.setattr(real_mode_linear, "_iter_structured_c_nodes_8616", _counted_iter)
+    patch_real_mode_linear(monkeypatch, "_iter_structured_c_nodes_8616", _counted_iter)
 
     assert _has_existing_stack_update_assignment_8616(
         root,
@@ -136,8 +137,8 @@ def test_existing_stack_update_reuses_request_index(monkeypatch) -> None:
     def _unexpected_walk(_node):
         raise AssertionError("existing-update query ignored its request index")
 
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_iter_structured_c_nodes_8616",
         _unexpected_walk,
     )

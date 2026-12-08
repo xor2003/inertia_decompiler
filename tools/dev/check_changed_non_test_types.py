@@ -275,6 +275,22 @@ def _changed_enum_members_missing_string_values(path: Path, review: _ModuleRevie
     return diagnostics
 
 
+def _is_explicit_type_alias(stmt: ast.Assign) -> bool:
+    """Return whether the assignment declares a type alias through ``TypeAliasType``.
+
+    Annotating such an assignment turns the alias into a plain variable for
+    mypy, so the explicit call is its type annotation.
+    """
+
+    call = stmt.value
+    if not isinstance(call, ast.Call):
+        return False
+    func = call.func
+    return (isinstance(func, ast.Attribute) and func.attr == "TypeAliasType") or (
+        isinstance(func, ast.Name) and func.id == "TypeAliasType"
+    )
+
+
 def _changed_public_assignments_missing_annotations(path: Path, review: _ModuleReview | None = None) -> list[str]:
     """Return diagnostics for changed public module/class assignments without annotations."""
 
@@ -292,7 +308,11 @@ def _changed_public_assignments_missing_annotations(path: Path, review: _ModuleR
     )
     for scope_name, body in scopes:
         for stmt in body:
-            if not isinstance(stmt, ast.Assign) or not _definition_touches_changed_lines(stmt, changed):
+            if (
+                not isinstance(stmt, ast.Assign)
+                or _is_explicit_type_alias(stmt)
+                or not _definition_touches_changed_lines(stmt, changed)
+            ):
                 continue
             for target_name in _assignment_target_names(stmt):
                 if not _is_public_definition_name(target_name):

@@ -2206,6 +2206,24 @@ _PROMOTED_TYPED_FILES = (
     "inertia/lowering/live_stack_word_inputs.py",
     "inertia/lowering/project_global_object_layout.py",
     "inertia/lowering/real_mode_linear.py",
+    "inertia/lowering/real_mode_linear_branch_inserters.py",
+    "inertia/lowering/real_mode_linear_call_frame_prunes.py",
+    "inertia/lowering/real_mode_linear_contracts.py",
+    "inertia/lowering/real_mode_linear_expressions.py",
+    "inertia/lowering/real_mode_linear_global_facts.py",
+    "inertia/lowering/real_mode_linear_incdec.py",
+    "inertia/lowering/real_mode_linear_loop_inserters.py",
+    "inertia/lowering/real_mode_linear_low_half.py",
+    "inertia/lowering/real_mode_linear_matchers.py",
+    "inertia/lowering/real_mode_linear_mov_evidence.py",
+    "inertia/lowering/real_mode_linear_mov_exprs.py",
+    "inertia/lowering/real_mode_linear_mov_facts.py",
+    "inertia/lowering/real_mode_linear_mov_run.py",
+    "inertia/lowering/real_mode_linear_ss_run.py",
+    "inertia/lowering/real_mode_linear_stack_cvars.py",
+    "inertia/lowering/real_mode_linear_stack_offsets.py",
+    "inertia/lowering/real_mode_linear_statement_prunes.py",
+    "inertia/lowering/real_mode_linear_tagged_replacers.py",
     "inertia/lowering/linear_global_decomposition_cache.py",
     "inertia/lowering/callsite_inventory_presence.py",
     "inertia/lowering/callsite_segment_provenance.py",
@@ -3369,6 +3387,24 @@ _PROMOTED_TYPED_FILES = (
     "inertia/lowering/project_global_object_source_collection.py",
     "inertia/lowering/project_global_signedness.py",
     "inertia/lowering/real_mode_linear.py",
+    "inertia/lowering/real_mode_linear_branch_inserters.py",
+    "inertia/lowering/real_mode_linear_call_frame_prunes.py",
+    "inertia/lowering/real_mode_linear_contracts.py",
+    "inertia/lowering/real_mode_linear_expressions.py",
+    "inertia/lowering/real_mode_linear_global_facts.py",
+    "inertia/lowering/real_mode_linear_incdec.py",
+    "inertia/lowering/real_mode_linear_loop_inserters.py",
+    "inertia/lowering/real_mode_linear_low_half.py",
+    "inertia/lowering/real_mode_linear_matchers.py",
+    "inertia/lowering/real_mode_linear_mov_evidence.py",
+    "inertia/lowering/real_mode_linear_mov_exprs.py",
+    "inertia/lowering/real_mode_linear_mov_facts.py",
+    "inertia/lowering/real_mode_linear_mov_run.py",
+    "inertia/lowering/real_mode_linear_ss_run.py",
+    "inertia/lowering/real_mode_linear_stack_cvars.py",
+    "inertia/lowering/real_mode_linear_stack_offsets.py",
+    "inertia/lowering/real_mode_linear_statement_prunes.py",
+    "inertia/lowering/real_mode_linear_tagged_replacers.py",
     "inertia/lowering/register_constant_segmented_store.py",
     "inertia/lowering/register_indirect_call_targets.py",
     "inertia/lowering/register_local_declarations.py",
@@ -10976,6 +11012,30 @@ _POSTPROCESS_CALLS_NARROWED_CLASS_FIELDS: dict[str, set[str]] = {
 }
 
 
+# Parts of the split real_mode_linear module (the facade is real_mode_linear.py); the file-bound
+# checks below run over the facade and every part.
+_REAL_MODE_LINEAR_PARTS: tuple[str, ...] = (
+    "real_mode_linear_branch_inserters.py",
+    "real_mode_linear_call_frame_prunes.py",
+    "real_mode_linear_contracts.py",
+    "real_mode_linear_expressions.py",
+    "real_mode_linear_global_facts.py",
+    "real_mode_linear_incdec.py",
+    "real_mode_linear_loop_inserters.py",
+    "real_mode_linear_low_half.py",
+    "real_mode_linear_matchers.py",
+    "real_mode_linear_mov_evidence.py",
+    "real_mode_linear_mov_exprs.py",
+    "real_mode_linear_mov_facts.py",
+    "real_mode_linear_mov_run.py",
+    "real_mode_linear_ss_run.py",
+    "real_mode_linear_stack_cvars.py",
+    "real_mode_linear_stack_offsets.py",
+    "real_mode_linear_statement_prunes.py",
+    "real_mode_linear_tagged_replacers.py",
+)
+
+
 _REAL_MODE_LINEAR_NARROWED_CLASS_FIELDS: dict[str, set[str]] = {
     "SimMemoryVariable": {"addr", "size"},
     "SimRegisterVariable": {"name", "reg", "size"},
@@ -12136,22 +12196,13 @@ def check_decompiler_architecture(
             _lowering_package_root(root) / "stack_lowering_impl.py"
         )
     )
-    violations.extend(
-        _check_stack_lowering_impl_binding_dot_access(
-            _lowering_package_root(root) / "real_mode_linear.py"
-        )
-    )
-    violations.extend(
-        _check_real_mode_alias_fact_dot_access(_lowering_package_root(root) / "real_mode_linear.py")
-    )
-    violations.extend(
-        _check_real_mode_stack_probe_fact_dot_access(_lowering_package_root(root) / "real_mode_linear.py")
-    )
-    violations.extend(
-        _check_real_mode_linear_narrowed_fields_use_dot(
-            _lowering_package_root(root) / "real_mode_linear.py"
-        )
-    )
+    # the former real_mode_linear monolith: its facade and every real_mode_linear_* part
+    for linear_name in ("real_mode_linear.py", *_REAL_MODE_LINEAR_PARTS):
+        linear_path = _lowering_package_root(root) / linear_name
+        violations.extend(_check_stack_lowering_impl_binding_dot_access(linear_path))
+        violations.extend(_check_real_mode_alias_fact_dot_access(linear_path))
+        violations.extend(_check_real_mode_stack_probe_fact_dot_access(linear_path))
+        violations.extend(_check_real_mode_linear_narrowed_fields_use_dot(linear_path))
     violations.extend(
         _check_stack_probe_return_summary_dot_access(
             _lowering_package_root(root) / "stack_probe_return_facts.py"

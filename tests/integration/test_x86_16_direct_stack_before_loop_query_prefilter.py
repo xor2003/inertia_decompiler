@@ -15,6 +15,7 @@ from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimStackVariable
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 import inertia.lowering.real_mode_linear as real_mode_linear
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _Codegen:
@@ -69,28 +70,28 @@ def test_absent_tag_skips_expensive_before_loop_proofs(monkeypatch) -> None:
     def unexpected_expensive_query(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("expensive placement proof ran without a tagged assignment")
 
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_instruction_addr_range_in_node_8616",
         unexpected_expensive_query,
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_following_instruction_addr_in_node_8616",
         unexpected_expensive_query,
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_node_reads_stack_cvar_8616",
         unexpected_expensive_query,
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_candidate_function_ins_addrs_8616",
         unexpected_expensive_query,
     )
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_structured_loopback_edges_covering_instruction_8616",
         unexpected_expensive_query,
     )

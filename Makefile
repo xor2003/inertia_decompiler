@@ -126,6 +126,24 @@ LINTERS_DEV_MYPY_FILES ?= \
 	inertia/lowering/call_return_stack_conditions.py \
 	inertia/lowering/callee_saved_frame.py \
 	inertia/lowering/real_mode_linear.py \
+	inertia/lowering/real_mode_linear_branch_inserters.py \
+	inertia/lowering/real_mode_linear_call_frame_prunes.py \
+	inertia/lowering/real_mode_linear_contracts.py \
+	inertia/lowering/real_mode_linear_expressions.py \
+	inertia/lowering/real_mode_linear_global_facts.py \
+	inertia/lowering/real_mode_linear_incdec.py \
+	inertia/lowering/real_mode_linear_loop_inserters.py \
+	inertia/lowering/real_mode_linear_low_half.py \
+	inertia/lowering/real_mode_linear_matchers.py \
+	inertia/lowering/real_mode_linear_mov_evidence.py \
+	inertia/lowering/real_mode_linear_mov_exprs.py \
+	inertia/lowering/real_mode_linear_mov_facts.py \
+	inertia/lowering/real_mode_linear_mov_run.py \
+	inertia/lowering/real_mode_linear_ss_run.py \
+	inertia/lowering/real_mode_linear_stack_cvars.py \
+	inertia/lowering/real_mode_linear_stack_offsets.py \
+	inertia/lowering/real_mode_linear_statement_prunes.py \
+	inertia/lowering/real_mode_linear_tagged_replacers.py \
 	inertia/alias/stack_coordinate_projection.py \
 	inertia/lowering/instruction_bp_stack_access.py \
 	inertia/lowering/stack_coordinate_rebinding.py \
@@ -947,6 +965,24 @@ QA_TYPED_FILES := \
 	inertia/lowering/live_stack_word_inputs.py \
 	inertia/lowering/project_global_object_layout.py \
 	inertia/lowering/real_mode_linear.py \
+	inertia/lowering/real_mode_linear_branch_inserters.py \
+	inertia/lowering/real_mode_linear_call_frame_prunes.py \
+	inertia/lowering/real_mode_linear_contracts.py \
+	inertia/lowering/real_mode_linear_expressions.py \
+	inertia/lowering/real_mode_linear_global_facts.py \
+	inertia/lowering/real_mode_linear_incdec.py \
+	inertia/lowering/real_mode_linear_loop_inserters.py \
+	inertia/lowering/real_mode_linear_low_half.py \
+	inertia/lowering/real_mode_linear_matchers.py \
+	inertia/lowering/real_mode_linear_mov_evidence.py \
+	inertia/lowering/real_mode_linear_mov_exprs.py \
+	inertia/lowering/real_mode_linear_mov_facts.py \
+	inertia/lowering/real_mode_linear_mov_run.py \
+	inertia/lowering/real_mode_linear_ss_run.py \
+	inertia/lowering/real_mode_linear_stack_cvars.py \
+	inertia/lowering/real_mode_linear_stack_offsets.py \
+	inertia/lowering/real_mode_linear_statement_prunes.py \
+	inertia/lowering/real_mode_linear_tagged_replacers.py \
 	inertia/lowering/linear_global_decomposition_cache.py \
 	inertia/lowering/instruction_bp_stack_access.py \
 	inertia/lowering/stack_coordinate_rebinding.py \
@@ -1758,6 +1794,24 @@ QA_RUFF_TARGETS := \
 	inertia/lowering/live_stack_word_inputs.py \
 	inertia/lowering/project_global_object_layout.py \
 	inertia/lowering/real_mode_linear.py \
+	inertia/lowering/real_mode_linear_branch_inserters.py \
+	inertia/lowering/real_mode_linear_call_frame_prunes.py \
+	inertia/lowering/real_mode_linear_contracts.py \
+	inertia/lowering/real_mode_linear_expressions.py \
+	inertia/lowering/real_mode_linear_global_facts.py \
+	inertia/lowering/real_mode_linear_incdec.py \
+	inertia/lowering/real_mode_linear_loop_inserters.py \
+	inertia/lowering/real_mode_linear_low_half.py \
+	inertia/lowering/real_mode_linear_matchers.py \
+	inertia/lowering/real_mode_linear_mov_evidence.py \
+	inertia/lowering/real_mode_linear_mov_exprs.py \
+	inertia/lowering/real_mode_linear_mov_facts.py \
+	inertia/lowering/real_mode_linear_mov_run.py \
+	inertia/lowering/real_mode_linear_ss_run.py \
+	inertia/lowering/real_mode_linear_stack_cvars.py \
+	inertia/lowering/real_mode_linear_stack_offsets.py \
+	inertia/lowering/real_mode_linear_statement_prunes.py \
+	inertia/lowering/real_mode_linear_tagged_replacers.py \
 	inertia/lowering/linear_global_decomposition_cache.py \
 	inertia/lowering/instruction_bp_stack_access.py \
 	inertia/lowering/stack_coordinate_rebinding.py \
@@ -3259,6 +3313,8 @@ QA_PYTEST_TARGETS := \
 	tests/cli/test_tail_validation_display_outcome.py
 
 # Focused owner tests are appended while the legacy QA lists remain curated.
+# real_mode_linear split: the test helper that patches names across the parts
+QA_RUFF_TARGETS += tests/lowering/x86_16_real_mode_linear_modules.py
 LINTERS_DEV_MYPY_FILES += inertia/lowering/return_witness_source.py
 QA_TYPED_FILES += inertia/lowering/return_witness_source.py
 QA_RUFF_TARGETS += inertia/lowering/return_witness_source.py

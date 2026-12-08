@@ -34,6 +34,7 @@ from inertia.lowering.callee_saved_frame import (
 from inertia.validation.tail_validation_frame_spills import (
     callee_saved_frame_prune_delta_8616,
 )
+from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
 class _Codegen:
@@ -240,8 +241,8 @@ def test_lowering_publishes_exact_segmented_frame_prune_record(monkeypatch: pyte
     project, codegen = _project_codegen()
     assignment = _segmented_sp_store(project, codegen, ins_addr=0x4014)
     codegen.cfunc.statements.statements.append(assignment)
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda *_args, **_kwargs: _frame_instructions(),
     )
@@ -260,8 +261,8 @@ def test_lowering_refuses_later_argument_push_without_publishing_evidence(
     project, codegen = _project_codegen()
     assignment = _segmented_sp_store(project, codegen, ins_addr=0x4020)
     codegen.cfunc.statements.statements.append(assignment)
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda *_args, **_kwargs: _frame_instructions(argument_push=True),
     )
@@ -331,8 +332,8 @@ def test_lowering_keeps_frame_bookkeeping_a_survivor_still_reads(
         tags={"ins_addr": 0x4050},
     )
     codegen.cfunc.statements.statements.extend((store, capture, publish, restore))
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda *_args, **_kwargs: _frame_instructions(),
     )
@@ -354,8 +355,8 @@ def test_lowering_prunes_the_whole_frame_pair_when_nothing_outside_reads_it(
     store = _segmented_sp_store(project, codegen, ins_addr=0x4014)
     capture, publish = _push_bookkeeping(project, codegen, ins_addr=0x4014)
     codegen.cfunc.statements.statements.extend((store, capture, publish))
-    monkeypatch.setattr(
-        real_mode_linear,
+    patch_real_mode_linear(
+        monkeypatch,
         "_decode_function_insns_8616",
         lambda *_args, **_kwargs: _frame_instructions(),
     )
