@@ -29,7 +29,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CWhileLoop,
 )
 from angr.sim_type import SimTypeBottom, SimTypeFunction, SimTypeInt, SimTypePointer, SimTypeShort
-from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
+from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 import inertia.postprocess.decompiler_postprocess_stage as postprocess_stage
 import inertia.postprocess.pass_validation_policy as pass_validation_policy
@@ -9390,3 +9390,158 @@ def test_tail_validation_compare_canonicalizes_ds_global_and_duplicate_or_operan
 
     assert diff["changed"] is False
     assert diff["status"] == "stable"
+
+
+def _segment_store(project, codegen, offset, value):
+    """Build ``SEG_U8(es, offset) = value``."""
+    access = CFunctionCall("SEG_U8", None, [_reg(project, "es", codegen), offset], codegen=codegen)
+    return CAssignment(access, value, codegen=codegen)
+
+
+def _temporary_read(codegen, tmp_id: int):
+    return CVariable(SimTemporaryVariable(tmp_id, 2), variable_type=SimTypeShort(False), codegen=codegen)
+
+
+def _temporary_write(codegen, tmp_id: int, rhs):
+    """Build ``tmp_<id> = rhs``."""
+    return CAssignment(_temporary_read(codegen, tmp_id), rhs, codegen=codegen)
+
+
+def _named_store_statements(project, codegen, shape: str):
+    """Statements around ``SEG_U8(es, tmp_7) = 7`` for one shape of the temporary's definition."""
+    offset = CBinaryOp("Add", _reg(project, "ax", codegen), _const(4, codegen), codegen=codegen)
+    other = CAssignment(_reg(project, "bx", codegen), _const(1, codegen), codegen=codegen)
+    load = CFunctionCall("SEG_U8", None, [_reg(project, "ds", codegen), _const(9, codegen)], codegen=codegen)
+    store = _segment_store(project, codegen, _temporary_read(codegen, 7), _const(7, codegen))
+    if shape == "far":
+        return [_temporary_write(codegen, 7, offset), other, store]
+    if shape == "unrelated-reader":
+        return [
+            _temporary_write(codegen, 7, offset),
+            CAssignment(_reg(project, "bx", codegen), _temporary_read(codegen, 7), codegen=codegen),
+            store,
+        ]
+    if shape == "impure":
+        return [_temporary_write(codegen, 7, CUnaryOp("Dereference", _reg(project, "bx", codegen), codegen=codegen)), store]
+    if shape == "division":
+        return [_temporary_write(codegen, 7, CBinaryOp("Div", _reg(project, "ax", codegen), _const(4, codegen), codegen=codegen)), store]
+    if shape == "call":
+        store.rhs = CFunctionCall("rand", None, [], codegen=codegen)
+        return [_temporary_write(codegen, 7, offset), store]
+    if shape == "conditional":
+        store.rhs = CITE(_const(1, codegen), load, _const(0, codegen), codegen=codegen)
+        return [_temporary_write(codegen, 7, offset), store]
+    if shape == "twice-defined":
+        return [_temporary_write(codegen, 7, offset), _temporary_write(codegen, 7, offset), store]
+    raise AssertionError(shape)
+
+
+def test_store_location_is_read_through_an_adjacent_pure_temporary():
+    """A temporary defined by a pure expression right before a store names that expression's location."""
+    project = _project()
+    plain_codegen = _DummyCodegen()
+    plain_offset = CBinaryOp("Add", _reg(project, "ax", plain_codegen), _const(4, plain_codegen), codegen=plain_codegen)
+    before = collect_x86_16_tail_validation_summary(
+        project, _codegen([_segment_store(project, plain_codegen, plain_offset, _const(7, plain_codegen))], plain_codegen), mode="coarse"
+    )
+    named_codegen = _DummyCodegen()
+    named_offset = CBinaryOp("Add", _reg(project, "ax", named_codegen), _const(4, named_codegen), codegen=named_codegen)
+    definition = _temporary_write(named_codegen, 7, named_offset)
+    store = _segment_store(project, named_codegen, _temporary_read(named_codegen, 7), _const(7, named_codegen))
+    codegen = _codegen([definition, store], named_codegen)
+    after = collect_x86_16_tail_validation_summary(project, codegen, mode="coarse")
+
+    assert before.segmented_writes == ("deref:Add(Mul(reg:es,const:16),reg:ax,const:4)",)
+    assert after.segmented_writes == before.segmented_writes
+    assert tail_validation_module._adjacent_temporary_definitions_8616(codegen.cfunc.body) == {id(store): {7: definition}}
+
+
+def test_store_through_adjacent_temporary_keeps_its_location_inside_a_loop_body():
+    """The loop-body write summary reads the same temporary the same way."""
+    project = _project()
+    codegen = _DummyCodegen()
+    offset = CBinaryOp("Add", _reg(project, "ax", codegen), _const(4, codegen), codegen=codegen)
+    body = CStatements(
+        [
+            _temporary_write(codegen, 7, offset),
+            _segment_store(project, codegen, _temporary_read(codegen, 7), _const(7, codegen)),
+        ],
+        codegen=codegen,
+    )
+    summary = collect_x86_16_tail_validation_summary(
+        project, _codegen([CWhileLoop(_const(1, codegen), body, codegen=codegen)], codegen), mode="coarse"
+    )
+    location = "deref:Add(Mul(reg:es,const:16),reg:ax,const:4)"
+
+    assert summary.segmented_writes == (location,)
+    assert f"while-body-writes:const:1:{location}" in summary.control_flow_effects
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["far", "unrelated-reader", "impure", "division", "call", "conditional", "twice-defined"],
+)
+def test_store_through_unproven_temporary_keeps_naming_the_temporary(shape: str):
+    """Only the proven shape resolves; every other temporary stays in the write location."""
+    project = _project()
+    codegen = _DummyCodegen()
+    root = _codegen(_named_store_statements(project, codegen, shape), codegen)
+    summary = collect_x86_16_tail_validation_summary(project, codegen, mode="coarse")
+
+    assert summary.segmented_writes == ("deref:Add(Mul(reg:es,const:16),virtual:tmp_7)",)
+    # The unrelated reader ``bx = tmp_7`` is itself adjacent to the definition;
+    # it is not the store, so the store's location keeps naming the temporary.
+    assert len(tail_validation_module._adjacent_temporary_definitions_8616(root.cfunc.body)) == (
+        1 if shape == "unrelated-reader" else 0
+    )
+
+
+def test_store_through_temporary_resolves_with_a_pure_segment_load_in_the_reader():
+    """A runtime segment load in the store's value acts nothing before the store."""
+    project = _project()
+    codegen = _DummyCodegen()
+    offset = CBinaryOp("Add", _reg(project, "ax", codegen), _const(4, codegen), codegen=codegen)
+    load = CFunctionCall("SEG_U8", None, [_reg(project, "ds", codegen), _const(9, codegen)], codegen=codegen)
+    root = _codegen(
+        [
+            _temporary_write(codegen, 7, offset),
+            _segment_store(project, codegen, _temporary_read(codegen, 7), load),
+        ],
+        codegen,
+    )
+    summary = collect_x86_16_tail_validation_summary(project, codegen, mode="coarse")
+
+    assert summary.segmented_writes == ("deref:Add(Mul(reg:es,const:16),reg:ax,const:4)",)
+    assert len(tail_validation_module._adjacent_temporary_definitions_8616(root.cfunc.body)) == 1
+
+
+def _address_exposed_load(codegen, project, offset):
+    """Build ``slot = SEG_U8(ds, offset); observe(&slot)``."""
+    slot = _stack(-2, codegen)
+    load = CFunctionCall("SEG_U8", None, [_reg(project, "ds", codegen), offset], codegen=codegen)
+    observe = CFunctionCall("observe", None, [CUnaryOp("Reference", slot, codegen=codegen)], codegen=codegen)
+    return [CAssignment(slot, load, codegen=codegen), observe]
+
+
+def test_stack_value_read_through_adjacent_temporary_keeps_its_fingerprint():
+    """A stack write whose value loads through the temporary keeps the value fingerprint."""
+    project = _project()
+    plain_codegen = _DummyCodegen()
+    before = collect_x86_16_tail_validation_summary(
+        project, _codegen(_address_exposed_load(plain_codegen, project, _const(9, plain_codegen)), plain_codegen)
+    )
+    named_codegen = _DummyCodegen()
+    after = collect_x86_16_tail_validation_summary(
+        project,
+        _codegen(
+            [
+                _temporary_write(named_codegen, 7, _const(9, named_codegen)),
+                *_address_exposed_load(named_codegen, project, _temporary_read(named_codegen, 7)),
+            ],
+            named_codegen,
+        ),
+    )
+
+    assert before.exposed_stack_values
+    assert after.exposed_stack_values == before.exposed_stack_values
+    assert after.stack_writes == before.stack_writes

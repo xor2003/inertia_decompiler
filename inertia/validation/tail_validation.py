@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import json
@@ -56,7 +57,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CWhileLoop,
 )
 from angr.sim_type import SimTypeBottom
-from angr.sim_variable import SimMemoryVariable
+from angr.sim_variable import SimMemoryVariable, SimTemporaryVariable
 
 from inertia.cli.telemetry import span
 from inertia.ir.condition_ir import (
@@ -76,12 +77,13 @@ from inertia.ir.machine_uninitialized_stack_reads import (
     collect_machine_uninitialized_stack_reads_8616,
 )
 from inertia.ir.segment_state import SegmentStateArtifact, SegmentValueKind8616
-from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _iter_c_statement_nodes_8616
 from inertia.lowering.call_addressed_frame_objects import CalleeWrittenFrameRange8616
 from inertia.lowering.call_output_stack_objects import CallOutputStackObjectFact8616
 from inertia.lowering.indexed_global_evidence import IndexedSegmentedGlobalEvidence8616
 from inertia.lowering.real_mode_linear import DirectStackMoveFact8616
 from inertia.lowering.return_type_evidence import function_result_is_proven_unobserved_8616
+from inertia.lowering.runtime_segment_access import offset_expression_is_pure_8616
 from inertia.lowering.segmented_global_loads import (
     DwordGlobalZeroTestEvidence8616,
     IndexedGlobalReadCarrierMaterializationRecord8616,
@@ -5460,11 +5462,211 @@ def _dirty_expression_write_width_bytes_8616(lhs: TailValidationValue) -> cython
     return size
 
 
+def _temporary_id_of_8616(node: TailValidationValue) -> int | None:
+    """Return the identifier of the temporary one structured-C variable holds, else None."""
+    variable: object
+    tmp_id: object
+    if not isinstance(node, CVariable):
+        return None
+    variable = node.variable
+    if not isinstance(variable, SimTemporaryVariable):
+        return None
+    tmp_id = variable.tmp_id
+    return tmp_id if isinstance(tmp_id, int) else None
+
+
+def _assignment_effects_before_store_8616(reader: TailValidationValue) -> cython.bint:
+    """Return whether one assignment can act or branch before its own store."""
+    node: object
+    for node in _iter_c_nodes_deep_8616(reader):
+        if node is reader:
+            continue
+        if isinstance(node, CFunctionCall) and not _is_runtime_segment_helper_call_8616(node):
+            return True
+        if isinstance(node, (CAssignment, CITE)) or (
+            isinstance(node, CBinaryOp) and str(node.op) in {"LogicalAnd", "LogicalOr"}
+        ):
+            return True
+    return False
+
+
+_AdjacentTemporaryIndex8616 = typing.TypeAliasType("_AdjacentTemporaryIndex8616", dict[int, dict[int, TailValidationValue]])
+
+
+def _temporary_definitions_8616(
+    root: TailValidationValue,
+) -> tuple[dict[int, TailValidationValue], Counter[int]]:
+    """Return every temporary assignment of one tree and how often each temporary is defined."""
+    definitions: dict[int, TailValidationValue] = {}
+    definition_counts: Counter[int] = Counter()
+    node: object
+    tmp_id: object
+    for node in _iter_c_statement_nodes_8616(root):
+        if not isinstance(node, CAssignment):
+            continue
+        tmp_id = _temporary_id_of_8616(node.lhs)
+        if tmp_id is not None:
+            definition_counts[tmp_id] += 1
+            definitions[tmp_id] = node
+    return definitions, definition_counts
+
+
+def _adjacent_temporary_definitions_8616(
+    root: TailValidationValue,
+) -> _AdjacentTemporaryIndex8616:
+    """Index, per assignment, the temporaries that assignment may be read through.
+
+    A temporary that one function defines exactly once, from a pure expression,
+    in the statement immediately before an assignment that reads it holds that
+    expression's value at that read. That reader must make no call and evaluate
+    no conditional operator, so nothing between the definition and the
+    assignment's own store can change what the expression reads. Such a
+    temporary is transparent for that reader only: a naming step may move a
+    long store offset into it, and the location is still the one of the
+    defining expression.
+
+    Returns ``reader statement id -> {tmp_id -> defining assignment}`` for the
+    proven pairs only. A second definition, a reader that does not read the
+    temporary or is not the next statement of the same list, a call or a
+    conditional operator in the reader, or an impure expression leaves the
+    temporary out, so its reads keep naming the temporary itself.
+    """
+    proven: _AdjacentTemporaryIndex8616 = {}
+    definitions, definition_counts = _temporary_definitions_8616(root)
+    if not definitions:
+        return proven
+    for node in _iter_c_statement_nodes_8616(root):
+        if isinstance(node, CStatements):
+            _index_adjacent_temporaries_8616(
+                list(node.statements), definitions, definition_counts, proven
+            )
+    return proven
+
+
+def _index_adjacent_temporaries_8616(
+    statements: list[TailValidationValue],
+    definitions: dict[int, TailValidationValue],
+    definition_counts: Counter[int],
+    proven: _AdjacentTemporaryIndex8616,
+) -> None:
+    """Add the proven definition and reader pairs of one statement list to the index."""
+    index: object
+    definition: object
+    reader: object
+    defining_value: object
+    tmp_id: object
+    for index in range(len(statements) - 1):
+        definition = statements[index]
+        reader = statements[index + 1]
+        if not isinstance(definition, CAssignment) or not isinstance(reader, CAssignment):
+            continue
+        tmp_id = _temporary_id_of_8616(getattr(definition, "lhs", None))
+        defining_value = getattr(definition, "rhs", None)
+        if tmp_id is None or definition_counts[tmp_id] != 1 or definitions.get(tmp_id) is not definition:
+            continue
+        if not offset_expression_is_pure_8616(defining_value) or _assignment_effects_before_store_8616(reader):
+            continue
+        if any(
+            isinstance(read, CVariable) and _temporary_id_of_8616(read) == tmp_id
+            for read in _iter_c_nodes_deep_8616(reader)
+        ):
+            proven.setdefault(id(reader), {})[tmp_id] = definition
+
+
+def _defining_expression_or_self_8616(
+    variable: TailValidationValue,
+    adjacent_temporary_definitions: Mapping[int, TailValidationValue],
+) -> TailValidationValue:
+    """Return the defining expression of one transparent temporary, or the variable itself."""
+    tmp_id = _temporary_id_of_8616(variable)
+    if tmp_id is not None and tmp_id in adjacent_temporary_definitions:
+        return getattr(adjacent_temporary_definitions[tmp_id], "rhs", None)
+    return variable
+
+
+def _through_adjacent_temporaries_8616(
+    expression: TailValidationValue,
+    adjacent_temporary_definitions: Mapping[int, TailValidationValue],
+) -> TailValidationValue:
+    """Return one expression with each transparent temporary replaced by its defining expression.
+
+    Only nodes on the path to a replaced temporary are copied; the tree under
+    validation is not modified. The result fingerprints as the expression did
+    before a naming step moved part of it into the temporary.
+    """
+    operand: object
+    right: object
+    if isinstance(expression, CVariable):
+        return _defining_expression_or_self_8616(expression, adjacent_temporary_definitions)
+    if isinstance(expression, CTypeCast):
+        operand = _through_adjacent_temporaries_8616(expression.expr, adjacent_temporary_definitions)
+        if operand is expression.expr:
+            return expression
+        return _copied_c_node_8616(expression, (("expr", operand),))
+    if isinstance(expression, CUnaryOp):
+        operand = _through_adjacent_temporaries_8616(expression.operand, adjacent_temporary_definitions)
+        if operand is expression.operand:
+            return expression
+        return _copied_c_node_8616(expression, (("operand", operand),))
+    if isinstance(expression, CBinaryOp):
+        operand = _through_adjacent_temporaries_8616(expression.lhs, adjacent_temporary_definitions)
+        right = _through_adjacent_temporaries_8616(expression.rhs, adjacent_temporary_definitions)
+        if operand is expression.lhs and right is expression.rhs:
+            return expression
+        return _copied_c_node_8616(expression, (("lhs", operand), ("rhs", right)))
+    if isinstance(expression, CFunctionCall):
+        return _call_through_adjacent_temporaries_8616(expression, adjacent_temporary_definitions)
+    return expression
+
+
+def _call_through_adjacent_temporaries_8616(
+    call: TailValidationValue,
+    adjacent_temporary_definitions: Mapping[int, TailValidationValue],
+) -> TailValidationValue:
+    """Return one call with every transparent temporary in its arguments replaced."""
+    arguments: object
+    if not isinstance(call.args, list):
+        return call
+    arguments = [
+        _through_adjacent_temporaries_8616(argument, adjacent_temporary_definitions)
+        for argument in call.args
+    ]
+    if all(argument is original for argument, original in zip(arguments, call.args, strict=True)):
+        return call
+    return _copied_c_node_8616(call, (("args", arguments),))
+
+
+def _copied_c_node_8616(
+    node: TailValidationValue,
+    attributes: tuple[tuple[str, TailValidationValue], ...],
+) -> TailValidationValue:
+    """Return a shallow copy of one angr node with the given slots replaced.
+
+    A third-party node that cannot be copied is returned unchanged: its read
+    then keeps naming the temporary, and the comparison reports the difference.
+    """
+    rebuilt: object = node
+    try:
+        rebuilt = copy.copy(node)
+        for name, value in attributes:
+            setattr(rebuilt, name, value)
+    except (AttributeError, TypeError, ValueError):
+        return node
+    return rebuilt
+
+
 def _assignment_write_locations_8616(
     lhs: TailValidationValue,
     project: TailValidationValue,
+    adjacent_temporary_definitions: Mapping[int, TailValidationValue] | None = None,
 ) -> tuple[str, ...]:
-    """Return byte-precise locations for a fixed-width direct memory write."""
+    """Return byte-precise locations for a fixed-width direct memory write.
+
+    A write read through a transparent temporary keeps the location of the
+    temporary's defining expression (``_adjacent_temporary_definitions_8616``).
+    """
+    if adjacent_temporary_definitions:
+        lhs = _through_adjacent_temporaries_8616(lhs, adjacent_temporary_definitions)
     if _dirty_expression_is_temporary_lvalue_8616(lhs):
         return ()
     indexed_locations = _indexed_global_write_location_fingerprints_8616(lhs, project)
@@ -5888,6 +6090,7 @@ class _ControlFlowEffectRun8616:
     prunable_segment_write_ids: object
     conditions: object
     control_flow_effects: object
+    adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
     def _observable_body_write_locations(
@@ -5905,7 +6108,11 @@ class _ControlFlowEffectRun8616:
                 or id(child) in suppressed_write_ids
             ):
                 continue
-            for location in _assignment_write_locations_8616(getattr(child, "lhs", None), self.project):
+            for location in _assignment_write_locations_8616(
+                getattr(child, "lhs", None),
+                self.project,
+                self.adjacent_temporary_definitions.get(id(child), {}),
+            ):
                 if location.startswith("reg:"):
                     if self.mode == "coarse" or location in self.observed_locations:
                         locations.add(location)
@@ -6126,6 +6333,7 @@ def _process_control_flow_node_8616(
     prunable_segment_write_ids: object,
     conditions: object,
     control_flow_effects: object,
+    adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 | None = None,
 ) -> cython.bint:
     run = _ControlFlowEffectRun8616(
         node=node,
@@ -6143,6 +6351,7 @@ def _process_control_flow_node_8616(
         conditions=conditions,
         control_flow_effects=control_flow_effects,
     )
+    run.adjacent_temporary_definitions = adjacent_temporary_definitions or {}
     return run.run()
 
 @cython.dataclasses.dataclass
@@ -6172,6 +6381,7 @@ class _TailValidationNodeRun8616:
     returns: object
     conditions: object
     control_flow_effects: object
+    adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
     def _record_helper_call(self, call_node: TailValidationValue) -> None:
@@ -6240,7 +6450,11 @@ class _TailValidationNodeRun8616:
             ):
                 self.stack_writes.add(location)
                 if isinstance(self.observed_locations, StackObservedLocations8616):
-                    self.observed_locations.record_write(location, _expr_fingerprint(node.rhs, self.project))
+                    value = node.rhs
+                    definitions = self.adjacent_temporary_definitions.get(id(node), {})
+                    if definitions:
+                        value = _through_adjacent_temporaries_8616(value, definitions)
+                    self.observed_locations.record_write(location, _expr_fingerprint(value, self.project))
             return
         if location.startswith("global:"):
             self.global_writes.add(location)
@@ -6271,6 +6485,7 @@ class _TailValidationNodeRun8616:
         for location in _assignment_write_locations_8616(
             node.lhs,
             self.project,
+            self.adjacent_temporary_definitions.get(id(node), {}),
         ):
             self._record_assignment_location(node, location)
 
@@ -6304,6 +6519,7 @@ class _TailValidationNodeRun8616:
             prunable_segment_write_ids=self.prunable_segment_write_ids,
             conditions=self.conditions,
             control_flow_effects=self.control_flow_effects,
+            adjacent_temporary_definitions=self.adjacent_temporary_definitions,
         )
 
 
@@ -6333,10 +6549,11 @@ def _process_tail_validation_node_8616(
     returns: object,
     conditions: object,
     control_flow_effects: object,
+    adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 | None = None,
 ) -> None:
     """Collect one structured node's validation-visible semantic effects."""
 
-    _TailValidationNodeRun8616(
+    node_run = _TailValidationNodeRun8616(
         node=node,
         project=project,
         mode=mode,
@@ -6360,7 +6577,9 @@ def _process_tail_validation_node_8616(
         returns=returns,
         conditions=conditions,
         control_flow_effects=control_flow_effects,
-    ).run()
+    )
+    node_run.adjacent_temporary_definitions = adjacent_temporary_definitions or {}
+    node_run.run()
 
 def _build_tail_validation_stage_rows_8616(
     *,
@@ -7144,6 +7363,7 @@ class _TailSummaryBuildRun8616:
     suppressed_control_flow_nodes: object = field(default_factory=set)
     canonical_loop_node_ids: object = field(default_factory=set)
     canonical_loop_body_suppressed_write_ids: object = field(default_factory=dict)
+    adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
     def collect_context(self, func_addr: object, summary_inventory: Mapping[int, CallsiteSummary8616] | None) -> None:
@@ -7200,6 +7420,8 @@ class _TailSummaryBuildRun8616:
                 if self.mode == "live_out"
                 else set()
             )
+        with span("x86_16.tail_validation.summary.adjacent_temporaries", function=func_addr):
+            self.adjacent_temporary_definitions = _adjacent_temporary_definitions_8616(self.root)
         with span("x86_16.tail_validation.summary.split_tail_returns", function=func_addr):
             self.split_tail_return_call_fingerprints = (
                 ()
@@ -7289,6 +7511,7 @@ class _TailSummaryBuildRun8616:
                     returns=self.returns,
                     conditions=self.conditions,
                     control_flow_effects=self.control_flow_effects,
+                    adjacent_temporary_definitions=self.adjacent_temporary_definitions,
                 )
                 _maybe_add_coarse_conditions_8616(node, self.project, self.conditions, self.mode)
 

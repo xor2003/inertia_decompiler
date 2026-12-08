@@ -9,9 +9,11 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CFunctionCall,
     CStatements,
+    CTypeCast,
+    CUnaryOp,
     CVariable,
 )
-from angr.sim_type import SimTypeShort
+from angr.sim_type import SimTypeInt, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from archinfo import ArchX86
 
@@ -23,8 +25,11 @@ from inertia.ir.segment_contract import (
     SegmentFunctionContract,
 )
 from inertia.lowering.runtime_segment_access import (
+    _PURE_OFFSET_BINARY_OPS_8616,
+    _PURE_OFFSET_UNARY_OPS_8616,
     build_runtime_segment_access_context_8616,
     is_runtime_segment_load_helper_8616,
+    offset_expression_is_pure_8616,
     runtime_segment_access_offset_expr_8616,
 )
 from inertia.lowering.segmented_global_loads import (
@@ -32,6 +37,7 @@ from inertia.lowering.segmented_global_loads import (
     _match_byte_store_lvalue_8616,
     _runtime_indexed_global_load_site_8616,
 )
+from inertia.postprocess.optimization.dce_purity import PURE_LOCAL_BINARY_OPS_8616, PURE_LOCAL_UNARY_OPS_8616
 
 
 class _Codegen:
@@ -321,3 +327,29 @@ def test_runtime_indexed_load_joins_exact_entry_ds_instruction() -> None:
         )
         is None
     )
+
+
+def test_offset_expression_is_pure_accepts_only_computing_nodes() -> None:
+    """Only constants, variables, casts and non-faulting operators compute a value."""
+    codegen = _Codegen()
+    base = _segment_variable(codegen, "ds")
+    constant = CConstant(0xB4C, SimTypeShort(False), codegen=codegen)
+    assert offset_expression_is_pure_8616(constant)
+    assert offset_expression_is_pure_8616(base)
+    assert offset_expression_is_pure_8616(CBinaryOp("Add", base, constant, codegen=codegen))
+    assert offset_expression_is_pure_8616(CUnaryOp("Neg", base, codegen=codegen))
+    assert offset_expression_is_pure_8616(CTypeCast(SimTypeInt(32, False), SimTypeShort(False), base, codegen=codegen))
+    for node in (
+        None,
+        _segmented_access(codegen, "ds", constant),
+        CUnaryOp("Dereference", base, codegen=codegen),
+        CBinaryOp("Div", base, constant, codegen=codegen),
+        CBinaryOp("LogicalAnd", base, constant, codegen=codegen),
+    ):
+        assert not offset_expression_is_pure_8616(node)
+
+
+def test_offset_purity_vocabulary_stays_within_the_dce_pure_operators() -> None:
+    """Early evaluation may only use operators DCE already knows as side-effect free."""
+    assert _PURE_OFFSET_BINARY_OPS_8616 <= PURE_LOCAL_BINARY_OPS_8616
+    assert _PURE_OFFSET_UNARY_OPS_8616 <= PURE_LOCAL_UNARY_OPS_8616

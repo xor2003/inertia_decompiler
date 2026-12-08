@@ -10,25 +10,95 @@ It may also retire declaration-only entries whose authoritative DCE keys have
 no remaining body or argument references. Names alone never prove dead storage.
 Unreferenced fixed scalar declarators may be retired after a complete body and
 parameter inventory; opaque code, unknown types and uncertain aliases are kept.
+It may also declare one temporary for a segmented-access offset whose rendered
+text exceeds the target compiler's macro-argument budget; that temporary is a
+name for an already-proven address expression and moves no effect. The carrier
+cleanup in ``trivial_copy`` runs that naming after folding copy carriers.
 It must not merge expressions, infer alias/type facts, or repair rendered C text.
+
+Dynamic boundary: the codegen and C AST objects cross a third-party angr
+boundary; dynamic access is restricted to that boundary.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import logging
+import operator
 import os
 import sys
 from collections.abc import Callable
+from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeBool, SimTypeChar, SimTypeFloat, SimTypeInt, SimTypeNum
-from angr.sim_variable import SimRegisterVariable, SimStackVariable
-import operator
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
+
+from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
+from inertia.lowering.runtime_segment_access import (
+    is_runtime_segment_load_helper_8616,
+    offset_expression_is_pure_8616,
+)
 
 _DeclarationKey8616 = tuple[str, int | str]
 _UNIFIED_ENTRY_ARITY_8616: cython.longlong = 2
+
+# MS C 5.1 stops with `C1056: compiler limit : out of macro expansion space` on a
+# `SEG_U8` whose offset argument renders to 249 characters; 192 characters still
+# compile (struct_value_abi@msc51, 2026-12-08). The runtime macros repeat every
+# argument inside their body, so the argument text itself spends the budget.
+SEGMENT_ARGUMENT_RENDER_LIMIT_8616: int = 120
+
+# Position of the offset in a segmented-access helper: `SEG_U*(segment, offset)`.
+_OFFSET_INDEX_8616: int = 1
+
+# Operators whose right operand may not be evaluated at all.
+_CONDITIONAL_BINARY_OPS_8616: frozenset[str] = frozenset({"LogicalAnd", "LogicalOr"})
+_LOOP_NODE_NAMES_8616: frozenset[str] = frozenset({"CWhileLoop", "CDoWhileLoop", "CForLoop"})
+_SWITCH_NODE_NAMES_8616: frozenset[str] = frozenset({"CSwitchCase", "CIncompleteSwitchCase"})
+_NAMING_STATS_ATTR_8616 = "_inertia_segment_offset_naming_stats_8616"
+
+
+class SegmentOffsetNamingRefusal8616(StrEnum):
+    """Typed reason a long segmented-access offset was left in place."""
+
+    IMPURE_OFFSET = "impure_offset"
+    CALL_IN_STATEMENT = "call_in_statement"
+    CONDITIONAL_STATEMENT = "conditional_statement"
+    NESTED_ASSIGNMENT = "nested_assignment"
+    UNTYPED_OFFSET = "untyped_offset"
+
+
+@dataclasses.dataclass(frozen=True, )
+class SegmentOffsetNamingStats8616:
+    """Closed evidence account of one offset-naming pass over one function.
+
+    ``access_count`` counts the segmented-access calls visited and
+    ``candidate_count`` those whose offset renders at or over the limit; every
+    candidate ends as one named offset or as one typed refusal.
+    ``failure_count`` is set when the pass was interrupted. ``closed`` holds
+    only when the account balances and nothing failed.
+    """
+
+    access_count: int = 0
+    candidate_count: int = 0
+    named_count: int = 0
+    refusal_reasons: tuple[tuple[str, int], ...] = ()
+    failure_count: int = 0
+
+    @property
+    def refused_count(self) -> int:
+        """Return the number of candidates refused with a typed reason."""
+        return sum(count for _reason, count in iter(self.refusal_reasons))
+
+    @property
+    def closed(self) -> cython.bint:
+        """Return True when every candidate is accounted for and nothing failed."""
+        return bool(
+            self.candidate_count == self.named_count + self.refused_count and not self.failure_count
+        )
 
 
 @cython.ccall
@@ -166,7 +236,7 @@ def _declaration_references_8616(
     storage: set[tuple[object, ...]] = set()
     any_reference = False
     unknown_storage = False
-    for root in (body, ) + tuple(arguments):
+    for root in (body, *tuple(arguments)):
         for node in _iter_c_nodes_deep_8616(root):
             if isinstance(node, (structured_c.CDirtyExpression, structured_c.CDirtyStatement)):
                 return None
@@ -351,4 +421,285 @@ def dedupe_equivalent_stack_local_declarations_8616(codegen: _CodegenLike) -> cy
     return _dedupe_unified_local_vars_8616(cfunc, debug) or changed
 
 
-__all__ = ["dedupe_equivalent_stack_local_declarations_8616", "prune_dce_proven_declarations_8616", "prune_unreferenced_scalar_declarations_8616"]
+class _OffsetNodeLike(Protocol):
+    """Third-party structured-C node surface a segmented-access offset exposes."""
+
+    @property
+    def type(self) -> object:
+        """Return the node's type; its ``size`` is in bits."""
+        ...
+
+    def c_repr(self) -> str:
+        """Return the rendered C text of the node."""
+        ...
+
+
+class _VariableManagerLike(Protocol):
+    """Third-party variable manager surface: the type registration of one variable."""
+
+    def set_variable_type(self, variable: object, variable_type: object) -> None:
+        """Bind one variable to the type its emitted declaration shows."""
+        ...
+
+
+class _NamingFunctionLike(Protocol):
+    """Third-party C function surface the offset naming registers its carriers in."""
+
+    variables_in_use: dict[object, object]
+    variable_manager: _VariableManagerLike
+
+
+@cython.ccall
+def _segment_accesses_8616(
+    statement: object,
+) -> tuple[tuple[structured_c.CFunctionCall, _OffsetNodeLike], ...]:
+    """Return the ``(call, offset)`` pair of every segmented access in one statement."""
+    node: object
+    call: structured_c.CFunctionCall
+    args: object
+    found: list[tuple[structured_c.CFunctionCall, _OffsetNodeLike]] = []
+    for node in _iter_c_nodes_deep_8616(statement):
+        if not is_runtime_segment_load_helper_8616(node):
+            continue
+        call = cast(structured_c.CFunctionCall, node)
+        args = call.args
+        if not isinstance(args, list) or len(args) <= _OFFSET_INDEX_8616:
+            continue
+        found.append((call, cast(_OffsetNodeLike, args[_OFFSET_INDEX_8616])))
+    return tuple(found)
+
+
+@cython.ccall
+def _offset_is_long_8616(offset: _OffsetNodeLike) -> cython.bint:
+    """Return whether one offset renders at or over the compiler's macro-argument budget."""
+    return len(offset.c_repr()) >= SEGMENT_ARGUMENT_RENDER_LIMIT_8616
+
+
+@cython.ccall
+def _statement_naming_refusal_8616(statement: object) -> SegmentOffsetNamingRefusal8616 | None:
+    """Return why no offset of one assignment may be named, or None.
+
+    A call in the assignment may write what a hoisted offset reads, and a
+    conditional operator means the offset is not always evaluated. Both leave
+    every offset of the statement in place.
+    """
+    node: object
+    for node in _iter_c_nodes_deep_8616(statement):
+        if node is statement:
+            continue
+        if isinstance(node, structured_c.CFunctionCall) and not is_runtime_segment_load_helper_8616(node):
+            return SegmentOffsetNamingRefusal8616.CALL_IN_STATEMENT
+        if isinstance(node, structured_c.CITE) or (
+            isinstance(node, structured_c.CBinaryOp) and str(node.op) in _CONDITIONAL_BINARY_OPS_8616
+        ):
+            return SegmentOffsetNamingRefusal8616.CONDITIONAL_STATEMENT
+        if isinstance(node, structured_c.CAssignment):
+            return SegmentOffsetNamingRefusal8616.NESTED_ASSIGNMENT
+    return None
+
+
+@dataclasses.dataclass
+class _SegmentOffsetNamingWalk8616:
+    """State of one offset-naming walk over a structured C function.
+
+    The codegen and function cross a dynamic third-party angr boundary: the
+    function is typed by the ``_NamingFunctionLike`` protocol and attribute
+    access on the codegen stays on that boundary. The class is a plain dataclass
+    with plain methods: a fast-call method needs an extension type, and the walk
+    is one pass over a function's statements.
+    """
+
+    codegen: object
+    cfunc: _NamingFunctionLike
+    debug: bool
+    next_tmp_id: int = 0
+    access_count: int = 0
+    candidate_count: int = 0
+    named_count: int = 0
+    refusals: dict[str, int] = dataclasses.field(default_factory=dict)
+    seen_statement_lists: set[int] = dataclasses.field(default_factory=set)
+
+    def refuse(self, reason: SegmentOffsetNamingRefusal8616) -> None:
+        """Account one candidate left in place with its typed reason."""
+        self.refusals[reason.value] = operator.add(self.refusals.get(reason.value, 0), 1)
+        if self.debug:
+            logging.getLogger(__name__).warning("[segment-offset-naming] refused %s", reason.value)
+
+    def name_offset(self, offset: _OffsetNodeLike) -> object:
+        """Return the carrier that now holds one offset, or None when the offset has no size.
+
+        ``SimType.size`` is in bits; the carrier's size is that in bytes, the unit
+        the tree's other temporary carriers use. Its C type is the offset's own type.
+        """
+        offset_type = offset.type
+        size = getattr(offset_type, "size", None)
+        if not isinstance(size, int):
+            return None
+        temporary = SimTemporaryVariable(self.next_tmp_id, operator.floordiv(operator.add(size, 7), 8))
+        self.next_tmp_id = operator.add(self.next_tmp_id, 1)
+        carrier = structured_c.CVariable(temporary, variable_type=offset_type, codegen=self.codegen)
+        self.cfunc.variables_in_use[temporary] = carrier
+        self.cfunc.variable_manager.set_variable_type(temporary, offset_type)
+        return carrier
+
+    def name_assignment_offsets(self, statement: object) -> list[object]:
+        """Return the hoists followed by one assignment, or the assignment alone.
+
+        A named offset is evaluated in the statement right before its
+        assignment. Nothing between the two positions can write, because the
+        assignment makes no call and evaluates no conditional operator.
+        """
+        accesses = _segment_accesses_8616(statement)
+        self.access_count = operator.add(self.access_count, len(accesses))
+        long_accesses: list[tuple[structured_c.CFunctionCall, _OffsetNodeLike]] = []
+        for access, offset in accesses:
+            if _offset_is_long_8616(offset):
+                long_accesses.append((access, offset))
+        if not long_accesses:
+            return [statement]
+        self.candidate_count = operator.add(self.candidate_count, len(long_accesses))
+        refusal = _statement_naming_refusal_8616(statement)
+        hoists: list[object] = []
+        for access, offset in long_accesses:
+            if refusal is not None:
+                self.refuse(refusal)
+            elif not offset_expression_is_pure_8616(offset):
+                self.refuse(SegmentOffsetNamingRefusal8616.IMPURE_OFFSET)
+            else:
+                carrier = self.name_offset(offset)
+                if carrier is None:
+                    self.refuse(SegmentOffsetNamingRefusal8616.UNTYPED_OFFSET)
+                    continue
+                access.args[_OFFSET_INDEX_8616] = carrier
+                hoists.append(structured_c.CAssignment(carrier, offset, codegen=self.codegen))
+                self.named_count = operator.add(self.named_count, 1)
+        if not hoists:
+            return [statement]
+        return [*hoists, statement]
+
+    def walk_statement_list(self, statements: list[object]) -> None:
+        """Name the offsets of one statement list from a dynamic boundary: angr structured C."""
+        rewritten: list[object] = []
+        for statement in tuple(statements):
+            rewritten.extend(self.walk_statement(statement))
+        if operator.ne(len(rewritten), len(statements)):
+            statements[:] = rewritten
+
+    def walk_statement(self, statement: object) -> list[object]:
+        """Return the replacement of one statement, descending into nested statement lists.
+
+        Conditions, loop initializers and loop iterators hold no statement
+        position in front of them and are not rewritten.
+        """
+        if isinstance(statement, structured_c.CStatements):
+            self.walk_statement_list_once(statement)
+            return [statement]
+        self.walk_compound_children(statement)
+        if isinstance(statement, structured_c.CAssignment):
+            return self.name_assignment_offsets(statement)
+        return [statement]
+
+    def walk_statement_list_once(self, block: structured_c.CStatements) -> None:
+        """Name the offsets of one statement list this walk has not entered yet."""
+        statements = block.statements
+        list_id = id(statements)
+        if list_id not in self.seen_statement_lists:
+            self.seen_statement_lists.add(list_id)
+            self.walk_statement_list(statements)
+
+    def walk_compound_children(self, statement: object) -> None:
+        """Walk the nested statement lists of one compound statement."""
+        child: object
+        body: object
+        if isinstance(statement, structured_c.CIfElse):
+            for _condition, child in tuple(statement.condition_and_nodes or ()):
+                self.walk_statement(child)
+            if statement.else_node is not None:
+                self.walk_statement(statement.else_node)
+        elif type(statement).__name__ in _LOOP_NODE_NAMES_8616:
+            body = getattr(statement, "body", None)
+            if body is not None:
+                self.walk_statement(body)
+        elif type(statement).__name__ in _SWITCH_NODE_NAMES_8616:
+            for _case_value, case_body in tuple(getattr(statement, "cases", ()) or ()):
+                self.walk_statement(case_body)
+            body = getattr(statement, "default", None)
+            if body is not None:
+                self.walk_statement(body)
+
+
+def name_long_segmented_access_offsets_8616(codegen: object) -> cython.bint:
+    """Name every long segmented-access offset of one function's assignments.
+
+    A runtime segment macro repeats each argument inside its body, and MS C 5.1
+    refuses an argument of about 250 characters with ``C1056``. An offset that
+    renders at or over ``SEGMENT_ARGUMENT_RENDER_LIMIT_8616`` moves into a fresh
+    temporary assigned in the statement right before its assignment. That is
+    unobservable only when the offset is pure and its assignment makes no call
+    and evaluates no conditional operator; any other candidate keeps its place
+    with a typed refusal. Tail validation stays the acceptance gate: it reads a
+    location through such a temporary only under the same proof.
+    ``prune_adjacent_temporary_copy_assignments_8616`` runs this after folding
+    copy carriers, which is the last C-AST step both in the postprocess stage
+    and in the emission-time cleanup that re-materializes stores.
+
+    Returns True when at least one offset moved. The typed account is published
+    on the codegen as ``SegmentOffsetNamingStats8616``; an interrupted pass
+    publishes its partial account with ``failure_count`` set, and the original
+    exception still propagates.
+
+    Dynamic boundary: the codegen and C AST objects cross a third-party angr
+    boundary; dynamic access is restricted to that boundary.
+    """
+    cfunc: object
+    root: object
+    identities: list[int]
+    cfunc = getattr(codegen, "cfunc", None)
+    root = getattr(cfunc, "statements", None)
+    if root is None:
+        return False
+    identities = [
+        node.variable.tmp_id
+        for node in _iter_c_nodes_deep_8616(root)
+        if isinstance(node, structured_c.CVariable) and isinstance(node.variable, SimTemporaryVariable)
+    ]
+    identities.extend(
+        variable.tmp_id
+        for variable in iter(getattr(cfunc, "variables_in_use", {}) or {})
+        if isinstance(variable, SimTemporaryVariable)
+    )
+    walk = _SegmentOffsetNamingWalk8616(
+        codegen=codegen,
+        cfunc=cast(_NamingFunctionLike, cfunc),
+        debug=os.environ.get("INERTIA_DEBUG_SEGMENT_OFFSET_NAMING") == "1",
+        next_tmp_id=operator.add(max(identities, default=-1), 1),
+    )
+    interrupted = True
+    try:
+        walk.walk_statement(root)
+        interrupted = False
+    finally:
+        stats = SegmentOffsetNamingStats8616(
+            access_count=walk.access_count,
+            candidate_count=walk.candidate_count,
+            named_count=walk.named_count,
+            refusal_reasons=tuple(
+                (reason, count) for reason, count in sorted(walk.refusals.items())
+            ),
+            failure_count=1 if interrupted else 0,
+        )
+        setattr(codegen, _NAMING_STATS_ATTR_8616, stats)
+        if walk.debug:
+            logging.getLogger(__name__).warning("[segment-offset-naming] %r", stats)
+    return stats.named_count > 0
+
+
+__all__ = [
+    "SEGMENT_ARGUMENT_RENDER_LIMIT_8616",
+    "SegmentOffsetNamingRefusal8616",
+    "SegmentOffsetNamingStats8616",
+    "dedupe_equivalent_stack_local_declarations_8616",
+    "name_long_segmented_access_offsets_8616",
+    "prune_dce_proven_declarations_8616",
+    "prune_unreferenced_scalar_declarations_8616",
+]

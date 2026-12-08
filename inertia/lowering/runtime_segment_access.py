@@ -2,8 +2,9 @@
 """Classify typed runtime segmented accesses.
 
 Layer: Types/Lowering.
-Responsibility: prove a runtime helper's segment space and expose its typed
-offset expression to lowering and validation consumers.
+Responsibility: prove a runtime helper's segment space, expose its typed
+offset expression to lowering and validation consumers, and classify whether
+such an offset only computes a value.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 
@@ -18,14 +19,16 @@ traversal and project architecture lookup.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
+import typing
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from types import MappingProxyType
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
 
@@ -33,10 +36,8 @@ from inertia.ir.core import MemSpace
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
 
 from .segment_register_state import runtime_segment_name_for_variable_8616
-import dataclasses
-import operator
-import builtins
 
+# ``typing.TypeAliasType``, not the ``type`` statement: Cython 3.3.1 parses only the former.
 _VariableKey8616 = typing.TypeAliasType("_VariableKey8616", tuple[str, object, object, object])
 _AssignmentSources8616 = typing.TypeAliasType("_AssignmentSources8616", Mapping[_VariableKey8616, tuple[object, ...]])
 _CHILD_ATTRIBUTES_8616 = (
@@ -279,3 +280,36 @@ def runtime_segment_access_offset_expr_8616(
         return None
     args = tuple(node.args or ())
     return args[1] if len(args) == 2 else None
+
+
+# Operators an offset may use and still be evaluated one statement earlier:
+# none of them calls, writes, branches or faults.
+_PURE_OFFSET_BINARY_OPS_8616: frozenset[str] = frozenset(
+    {"Add", "Sub", "Mul", "And", "Or", "Xor", "Shl", "Shr", "Sar"}
+)
+_PURE_OFFSET_UNARY_OPS_8616: frozenset[str] = frozenset({"BitNot", "BitwiseNeg", "BitwiseNegate", "Neg"})
+
+
+def offset_expression_is_pure_8616(offset: object) -> cython.bint:
+    """Return whether one access-offset expression only computes a value.
+
+    Constants, variable reads, casts and the arithmetic and bitwise operators
+    above can neither call, write, branch nor fault, so evaluating such an
+    offset in the statement before its access changes nothing observable. Any
+    other node — a call, an indexed access, a dereference, a conditional
+    operator, an unresolved dirty expression — refuses. Purity alone authorizes
+    nothing: the consumer must still prove that nothing between the two
+    positions writes what the offset reads.
+    """
+    node: object
+    if offset is None:
+        return False
+    for node in _iter_ast_nodes_8616(offset):
+        if isinstance(node, (structured_c.CConstant, structured_c.CVariable, structured_c.CTypeCast)):
+            continue
+        if isinstance(node, structured_c.CBinaryOp) and str(node.op) in _PURE_OFFSET_BINARY_OPS_8616:
+            continue
+        if isinstance(node, structured_c.CUnaryOp) and str(node.op) in _PURE_OFFSET_UNARY_OPS_8616:
+            continue
+        return False
+    return True

@@ -1,30 +1,34 @@
 # cython: language_level=3, infer_types=True
 """Layer: Rewrite/Postprocess cleanup.
 
-Responsibility: prune adjacent temporary or dead register copy carriers after their value has moved.
+Responsibility: prune adjacent temporary or dead register copy carriers after their value has moved,
+then name segmented-access offsets that would exceed the target compiler's
+macro-argument budget.
 Consumes already-proven IR, alias, widening, typed, and structuring facts.
 Do not recover new semantics, storage identity, types, call signatures, control flow, or facts from rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import logging
+import operator
 import os
+import typing
 from collections.abc import Iterable, Set
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CAssignment, CConstant, CFunctionCall, CStatements, CVariable
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.postprocess.decompiler_postprocess_utils import _iter_c_nodes_deep_8616
-import dataclasses
-import operator
+
+from .local_declarations import name_long_segmented_access_offsets_8616
 
 __all__ = ["prune_adjacent_temporary_copy_assignments_8616"]
 
+# ``typing.TypeAliasType``, not the ``type`` statement: Cython 3.3.1 parses only the former.
 TrivialCopyKey8616 = typing.TypeAliasType("TrivialCopyKey8616", tuple[object, ...])
 
 
@@ -523,7 +527,18 @@ class _TrivialCopyWalk8616:
 
 @cython.ccall
 def prune_adjacent_temporary_copy_assignments_8616(codegen: object) -> cython.bint:
-    """Fold dead copy carriers across a dynamic boundary: angr codegen C AST."""
+    """Fold dead copy carriers, then name long segmented-access offsets.
+
+    Folding a carrier can itself leave a segmented access with an offset too
+    long for the compiler's macro budget, and a later emission-time replay can
+    rebuild a store with such an offset, so the naming runs right after the
+    fold. Both the postprocess stage and the emission-time cleanup run this
+    function on the live C AST; tail validation reads a location through a
+    named temporary only under its own proof.
+
+    Dynamic boundary: the codegen and its C function cross a third-party angr
+    boundary; the statement list is read from that boundary.
+    """
     cfunc: object
     typed_codegen = cast(TrivialCopyCodegen8616, codegen)
     cfunc = typed_codegen.cfunc
@@ -536,4 +551,4 @@ def prune_adjacent_temporary_copy_assignments_8616(codegen: object) -> cython.bi
         log=logging.getLogger(__name__),
     )
     walk._walk_structural_children(getattr(cfunc, "statements", None))
-    return walk.changed
+    return name_long_segmented_access_offsets_8616(codegen) or walk.changed

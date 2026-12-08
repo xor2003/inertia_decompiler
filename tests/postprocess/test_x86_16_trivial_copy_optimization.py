@@ -12,6 +12,11 @@ from inertia.postprocess.decompiler_postprocess_stage import finalize_late_ast_c
 from inertia.postprocess.optimization.trivial_copy import (
     prune_adjacent_temporary_copy_assignments_8616,
 )
+from tests.postprocess.test_x86_16_local_declarations import (
+    _offset,
+    _segment_access,
+    _segment_world,
+)
 
 
 class _FakeCodegen(SimpleNamespace):
@@ -346,3 +351,24 @@ def test_prune_adjacent_temporary_copy_refuses_when_temp_is_live_after_do_while(
     assert codegen.trivial_copy_candidates_8616 == 1
     assert codegen.trivial_copy_pruned_8616 == 0
     assert codegen.trivial_copy_refused_live_temp_8616 == 1
+
+
+def test_carrier_cleanup_names_long_segment_offsets_after_folding() -> None:
+    """The cleanup ends by naming an offset too long for the compiler's macro budget."""
+    codegen, root = _segment_world([])
+    root.statements.append(
+        structured_c.CAssignment(
+            _segment_access(codegen, "inertia_es", _offset(codegen, terms=30)),
+            _const(codegen, 7),
+            codegen=codegen,
+        )
+    )
+    store = root.statements[0]
+
+    assert prune_adjacent_temporary_copy_assignments_8616(codegen) is True
+    carrier, named = root.statements
+    assert named is store
+    assert store.lhs.args[1] is carrier.lhs
+    assert codegen._inertia_segment_offset_naming_stats_8616.named_count == 1
+    assert prune_adjacent_temporary_copy_assignments_8616(codegen) is False
+    assert len(root.statements) == 2

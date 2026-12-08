@@ -7,12 +7,15 @@ from types import SimpleNamespace
 import archinfo
 import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeArray, SimTypePointer, SimTypeShort
-from angr.sim_variable import SimStackVariable
+from angr.sim_type import SimTypeArray, SimTypeInt, SimTypePointer, SimTypeShort
+from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.postprocess.optimization.dce import _dead_code_elimination_8616
 from inertia.postprocess.optimization.local_declarations import (
+    SEGMENT_ARGUMENT_RENDER_LIMIT_8616,
+    SegmentOffsetNamingRefusal8616,
     dedupe_equivalent_stack_local_declarations_8616,
+    name_long_segmented_access_offsets_8616,
     prune_dce_proven_declarations_8616,
     prune_unreferenced_scalar_declarations_8616,
 )
@@ -213,3 +216,186 @@ def test_dce_declaration_cleanup_refuses_unknown_unified_entries(entry):
         key_of=lambda cvar: ("stack", cvar.variable.offset),
     )
     assert declarations == {variable: entry}
+
+
+class _SegmentCodegen(SimpleNamespace):
+    """Third-party codegen surface that renders segmented accesses."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            project=SimpleNamespace(arch=archinfo.ArchX86()),
+            cfunc=None,
+            cstyle_null_cmp=False,
+            stmt_comments={},
+            expr_comments={},
+            indent_delta=4,
+            braces_on_own_lines=False,
+            show_casts=True,
+            const_formats={},
+            max_str_len=600,
+            cexterns=[],
+            prettify_thiscall=False,
+            display_vvar_ids=False,
+            use_compound_assignments=False,
+            show_local_types=True,
+            show_externs=True,
+            comment_gotos=False,
+        )
+        self._next_index = 0
+        self._variable_types: dict[object, object] = {}
+
+    def next_idx(self, _kind: str) -> int:
+        self._next_index += 1
+        return self._next_index
+
+    def next_node_idx(self) -> int:
+        return self.next_idx("")
+
+    def next_ident(self, name: str) -> str:
+        return name
+
+
+def _segment_world(statements: list) -> tuple[_SegmentCodegen, structured_c.CStatements]:
+    """Build a function whose only declarations are the temporaries naming creates."""
+    codegen = _SegmentCodegen()
+    root = structured_c.CStatements(statements, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        statements=root,
+        variables_in_use={},
+        unified_local_vars={},
+        variable_manager=SimpleNamespace(set_variable_type=codegen._variable_types.setdefault),
+    )
+    return codegen, root
+
+
+def _register(codegen: _SegmentCodegen, name: str) -> structured_c.CVariable:
+    return structured_c.CVariable(
+        SimRegisterVariable(0x10, 4, name=name), variable_type=SimTypeInt(32, False), codegen=codegen
+    )
+
+
+def _constant(codegen: _SegmentCodegen, value: int) -> structured_c.CConstant:
+    return structured_c.CConstant(value, SimTypeInt(32, False), codegen=codegen)
+
+
+def _offset(codegen: _SegmentCodegen, *, terms: int, impure: bool = False) -> object:
+    """Build ``base + 1 + 1 ...``; ``impure`` starts from a dereference instead of a register."""
+    offset: object = (
+        structured_c.CUnaryOp("Dereference", _register(codegen, "inertia_bx"), codegen=codegen)
+        if impure
+        else _register(codegen, "inertia_ebp")
+    )
+    for _ in range(terms):
+        offset = structured_c.CBinaryOp("Add", offset, _constant(codegen, 1), codegen=codegen)
+    return offset
+
+
+def _segment_access(codegen: _SegmentCodegen, segment: str, offset: object) -> structured_c.CFunctionCall:
+    return structured_c.CFunctionCall("SEG_U8", None, [_register(codegen, segment), offset], codegen=codegen)
+
+
+def _store(codegen: _SegmentCodegen, value: object = None) -> structured_c.CAssignment:
+    """Build a store of a long offset through ``inertia_es``."""
+    return structured_c.CAssignment(
+        _segment_access(codegen, "inertia_es", _offset(codegen, terms=30)),
+        _constant(codegen, 7) if value is None else value,
+        codegen=codegen,
+    )
+
+
+def test_long_segment_offsets_are_named_before_their_assignment() -> None:
+    """A long pure offset moves into a temporary assigned right before its assignment."""
+    codegen, root = _segment_world([])
+    store_offset = _offset(codegen, terms=30)
+    load_offset = _offset(codegen, terms=30)
+    assert len(store_offset.c_repr()) >= SEGMENT_ARGUMENT_RENDER_LIMIT_8616
+    root.statements.append(
+        structured_c.CAssignment(
+            _segment_access(codegen, "inertia_es", store_offset),
+            _segment_access(codegen, "inertia_ds", load_offset),
+            codegen=codegen,
+        )
+    )
+    store = root.statements[0]
+
+    assert name_long_segmented_access_offsets_8616(codegen) is True
+    load_carrier, store_carrier, named = root.statements
+    assert named is store
+    assert load_carrier.rhs is load_offset and store_carrier.rhs is store_offset
+    assert store.lhs.args[1] is store_carrier.lhs
+    assert store.rhs.args[1] is load_carrier.lhs
+    assert codegen.cfunc.variables_in_use[load_carrier.lhs.variable] is load_carrier.lhs
+    assert codegen._variable_types[load_carrier.lhs.variable] is load_offset.type
+    # The offset type is sized in bits; a carrier records its size in bytes.
+    assert load_offset.type.size == 32 and load_carrier.lhs.variable.size == 4
+    assert store_carrier.lhs.variable.tmp_id == load_carrier.lhs.variable.tmp_id + 1
+    stats = codegen._inertia_segment_offset_naming_stats_8616
+    assert (stats.access_count, stats.candidate_count, stats.named_count, stats.refusal_reasons) == (2, 2, 2, ())
+    assert stats.closed
+    assert name_long_segmented_access_offsets_8616(codegen) is False
+    assert len(root.statements) == 3
+
+
+@pytest.mark.parametrize(("impure", "terms"), [(False, 2), (True, 6), (True, 30), (False, 30)])
+def test_offset_naming_names_long_pure_offsets_only(impure: bool, terms: int) -> None:
+    """A short offset is no candidate and a long impure one is refused with its reason.
+
+    The store offset is long and pure in every row; the load offset varies.
+    """
+    codegen, root = _segment_world([])
+    store_offset = _offset(codegen, terms=30)
+    load_offset = _offset(codegen, terms=terms, impure=impure)
+    load_is_candidate = len(load_offset.c_repr()) >= SEGMENT_ARGUMENT_RENDER_LIMIT_8616
+    load_is_named = load_is_candidate and not impure
+    root.statements.append(
+        structured_c.CAssignment(
+            _segment_access(codegen, "inertia_es", store_offset),
+            _segment_access(codegen, "inertia_ds", load_offset),
+            codegen=codegen,
+        )
+    )
+    store = root.statements[0]
+
+    assert name_long_segmented_access_offsets_8616(codegen) is True
+    assert root.statements[-1] is store
+    assert store.lhs.args[1] is not store_offset
+    assert (store.rhs.args[1] is not load_offset) is load_is_named
+    hoisted = [statement.rhs for statement in root.statements[:-1]]
+    assert hoisted == ([load_offset, store_offset] if load_is_named else [store_offset])
+    stats = codegen._inertia_segment_offset_naming_stats_8616
+    assert stats.access_count == 2
+    assert stats.candidate_count == (2 if load_is_candidate else 1)
+    assert stats.named_count == (2 if load_is_named else 1)
+    assert stats.refusal_reasons == (
+        ((SegmentOffsetNamingRefusal8616.IMPURE_OFFSET.value, 1),) if load_is_candidate and impure else ()
+    )
+    assert stats.closed
+
+
+@pytest.mark.parametrize(
+    ("effect", "reason"),
+    [
+        ("call", SegmentOffsetNamingRefusal8616.CALL_IN_STATEMENT),
+        ("ite", SegmentOffsetNamingRefusal8616.CONDITIONAL_STATEMENT),
+    ],
+)
+def test_offset_naming_refuses_an_assignment_that_may_act_or_branch(effect: str, reason: object) -> None:
+    """A call or a conditional operator next to the offset leaves every offset in place."""
+    codegen, root = _segment_world([])
+    value: object = _segment_access(codegen, "inertia_ds", _offset(codegen, terms=30))
+    if effect == "call":
+        value = structured_c.CFunctionCall("rand", None, [value], codegen=codegen)
+    else:
+        value = structured_c.CITE(_constant(codegen, 1), value, _constant(codegen, 0), codegen=codegen)
+    root.statements.append(_store(codegen, value))
+    store = root.statements[0]
+    store_offset = store.lhs.args[1]
+
+    assert name_long_segmented_access_offsets_8616(codegen) is False
+    assert root.statements == [store]
+    assert store.lhs.args[1] is store_offset
+    stats = codegen._inertia_segment_offset_naming_stats_8616
+    assert stats.candidate_count == 2
+    assert stats.refusal_reasons == ((reason.value, 2),)
+    assert stats.closed
+    assert not codegen.cfunc.variables_in_use
