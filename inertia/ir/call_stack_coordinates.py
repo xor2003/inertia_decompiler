@@ -16,17 +16,22 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+import typing
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+import cython
+
 from .core import MemSpace
-import dataclasses
-import operator
-import builtins
+
 CallStackCoordinateSource8616 = typing.TypeVar("CallStackCoordinateSource8616")
 CalleeStackCallResult8616 = typing.TypeVar("CalleeStackCallResult8616")
 
@@ -37,10 +42,12 @@ if TYPE_CHECKING:
 __all__ = [
     "CALL_STACK_COORDINATE_SLOTS_8616",
     "CallArgumentAnchorKind8616",
+    "CallStackCoordinateObservationMemo8616",
     "CallStackCoordinateRefusal8616",
     "IRCallArgumentTop8616",
     "IRCallStackCoordinateObservation8616",
     "IRCallStackCoordinates8616",
+    "call_stack_coordinate_observation_scope_8616",
 ]
 
 #: Coordinate slots each proof evaluates: return frame width, callee purge,
@@ -68,6 +75,45 @@ class IRCallStackCoordinateObservation8616:
         return self.coordinates._observation_payload(
             self.callee_return_sp_delta, self.sp_delta_proven,
         )
+
+
+@dataclasses.dataclass()
+class CallStackCoordinateObservationMemo8616:
+    """Fresh observations shared by one synchronous consumer.
+
+    One entry per coordinates object in first-observed order. The scope that
+    owns this memo drops it on exit; it is never retained proof authority.
+    """
+
+    entries: list[tuple[IRCallStackCoordinates8616, IRCallStackCoordinateObservation8616]] = field(
+        default_factory=list,
+    )
+
+
+_AMBIENT_OBSERVATION_MEMO_8616: ContextVar[CallStackCoordinateObservationMemo8616 | None] = ContextVar(
+    "inertia_call_stack_coordinate_observation_memo_8616", default=None,
+)
+
+
+@contextmanager
+def call_stack_coordinate_observation_scope_8616(
+) -> Iterator[CallStackCoordinateObservationMemo8616]:
+    """Share one fresh observation per coordinates object inside one synchronous consumer.
+
+    A consumer that serializes or compares several projections of the same
+    CALLs in one synchronous step opens this scope. Every distinct coordinates
+    object is still observed once in that step, and changed caller, callee,
+    coverage or producer evidence is observed by the next scope: nothing
+    survives the exit, so no observation becomes retained proof authority.
+    Retained caller, callee and producer state must not be mutated while the
+    scope is active. Each entry opens a fresh memo.
+    """
+    memo = CallStackCoordinateObservationMemo8616()
+    token = _AMBIENT_OBSERVATION_MEMO_8616.set(memo)
+    try:
+        yield memo
+    finally:
+        _AMBIENT_OBSERVATION_MEMO_8616.reset(token)
 
 
 class CallArgumentAnchorKind8616(StrEnum):
@@ -134,7 +180,7 @@ class IRCallArgumentTop8616:
             and 0 <= self.extent_bytes <= 0xFFFF
             and self.extent_bytes % 2 == 0
             and all(type(address) is int and address >= 0 for address in iter(addresses))
-            and operator.eq(tuple(sorted(tuple(set(addresses)))), addresses)
+            and operator.eq(tuple(sorted(set(addresses))), addresses)
             and 2 * len(addresses) <= self.extent_bytes <= 4 * len(addresses)
         )
 
@@ -261,7 +307,24 @@ class IRCallStackCoordinates8616:
         Retained values establish only the census. Closure still reproduces
         their source, and the independent call/body proof remains mandatory.
         Do not retain this observation across mutations or later admissions.
+        A consumer's synchronous observation scope shares one fresh check per
+        coordinates object; outside such a scope every call observes again.
         """
+        memo: object
+        retained: object
+        observation: object
+        memo = _AMBIENT_OBSERVATION_MEMO_8616.get()
+        if memo is not None:
+            for retained, observation in memo.entries:
+                if retained is self:
+                    return observation
+        observation = self._observe_fresh()
+        if memo is not None:
+            memo.entries.append((self, observation))
+        return observation
+
+    def _observe_fresh(self) -> IRCallStackCoordinateObservation8616:
+        """Run the census, source and body checks once for the current evidence."""
         delta: object
         proof: object
         closed = self.closed

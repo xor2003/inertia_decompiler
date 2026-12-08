@@ -342,3 +342,40 @@ def test_semantic_consume_pins_source_and_entry(monkeypatch, damage):
         with pytest.raises(PipelineHardError):
             semantic.scoped_call_semantic_input_8616(*arguments)
     assert observed == [None]
+
+
+def test_output_authentication_shares_coordinate_observations_per_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One output authentication observes each coordinates object once; the next repeats."""
+    from inertia.ir.call_stack_coordinates import IRCallStackCoordinates8616
+
+    surface, _source, _entry, codegen = _prepared_codegen()
+    _stub_downstream_alias_owners(monkeypatch)
+    _prepare_structuring_stack_semantics_8616(surface.project, codegen)
+    projection = codegen._inertia_call_semantic_projection_8616
+    scoped = projection.scoped_input
+    assert scoped is not None
+    fresh = IRCallStackCoordinates8616._observe_fresh
+    walked: list[object] = []
+
+    def counted(self: object) -> object:
+        walked.append(self)
+        return fresh(self)
+
+    def authenticate() -> bool:
+        return scoped.authenticates_outputs(
+            projection.effects, projection.outputs, projection.function_ssa,
+        )
+
+    monkeypatch.setattr(IRCallStackCoordinates8616, "_observe_fresh", counted)
+    assert authenticate()
+    assert walked, "the retained projection must carry call coordinates"
+    # No coordinates object is walked twice inside one authentication ...
+    assert len(walked) == len({id(item) for item in walked})
+    per_read = len(walked)
+    # ... and nothing survives it.
+    assert authenticate()
+    assert len(walked) == 2 * per_read
+    surface.project.loader.memory.store(surface.call.addr, b"\x90")
+    assert not authenticate()

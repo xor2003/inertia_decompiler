@@ -6072,8 +6072,18 @@ work*; steps 4–7 of *Execution And Completion* are open.
    one attempt tail failure, while its six other functions decompile `conditional` in
    7–21 s. A linear estimate from the machine probe (about 108 s at 0.60) was wrong;
    the `main` needs more than its budget on every host state seen. The budget, not a
-   later gate, is this cell's refusal.
-   it and `array_pointer_writes@msc51` under a machine probe below 0.65 s).
+   later gate, is this cell's refusal. **One clean-owner cut, 2026-12-08
+   (afternoon):** the comparison phase of the thirteen output authentications of
+   that `main` was 98 % `to_dict()` conversions, and each CALL instruction's
+   serialization re-ran its coordinate proof (27 coordinates objects observed 410
+   times per authentication). `call_stack_coordinate_observation_scope_8616()`
+   shares one fresh observation per coordinates object inside one synchronous
+   comparison and retains nothing across reads: the attached side costs 80 %
+   less (14.2 s → 2.8 s, 4,920 → 324 walks), the emitted C is byte-identical and
+   the verdicts of the eleven neighbouring test files are unchanged (details in
+   known-issues). Its effect on the suite lane's budget is not yet measured: the
+   host carried another build all afternoon, and the strict gate has to rerun it
+   and `array_pointer_writes@msc51` under a machine probe below 0.65 s.
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
    step later: MS C 5.1 compiled the file and the linker refused

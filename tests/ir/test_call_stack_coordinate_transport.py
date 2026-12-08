@@ -121,3 +121,64 @@ def test_nonadjacent_argument_push_never_proves_empty_region():
     coordinates = _prove(project, artifact, summary)
     assert coordinates.argument_top is None or coordinates.argument_top.extent_bytes == 2
     assert coordinates.has_proven_sp_delta and coordinates.net_sp_delta == 2
+
+
+def test_observation_scope_shares_one_fresh_check_per_coordinates(monkeypatch):
+    """One synchronous consumer observes each coordinates object once; nothing survives."""
+    from inertia.ir.call_stack_coordinates import (
+        IRCallStackCoordinates8616,
+        call_stack_coordinate_observation_scope_8616,
+    )
+
+    _code, _project, _result, coordinates = _effect('c3')
+    fresh = IRCallStackCoordinates8616._observe_fresh
+    walked = []
+
+    def counted(self):
+        walked.append(self)
+        return fresh(self)
+
+    monkeypatch.setattr(IRCallStackCoordinates8616, '_observe_fresh', counted)
+    # Outside a scope every consumer observes again.
+    first, second = coordinates.observe(), coordinates.observe()
+    assert walked == [coordinates, coordinates]
+    assert first is not second and first.to_dict() == second.to_dict()
+    with call_stack_coordinate_observation_scope_8616() as memo:
+        shared = coordinates.observe()
+        assert coordinates.observe() is shared
+        assert coordinates.has_proven_sp_delta is shared.sp_delta_proven
+        assert coordinates.to_dict() == first.to_dict()
+        # Another object never borrows this object's observation.
+        other = replace(coordinates, failure_count=coordinates.failure_count + 1)
+        assert other.observe() is other.observe() and other.observe() is not shared
+        assert walked.count(coordinates) == 3 and walked.count(other) == 1
+        assert [retained for retained, _observed in memo.entries] == [coordinates, other]
+    # The scope dropped its observations; the next consumer observes again.
+    assert coordinates.observe() is not shared
+    with call_stack_coordinate_observation_scope_8616():
+        outer = coordinates.observe()
+        # Each entry opens a fresh memo; the outer one resumes afterwards.
+        with call_stack_coordinate_observation_scope_8616():
+            inner = coordinates.observe()
+            assert inner is coordinates.observe() and inner is not outer
+        assert coordinates.observe() is outer
+    # An abandoned scope leaves nothing behind.
+    with pytest.raises(LookupError), call_stack_coordinate_observation_scope_8616():
+        coordinates.observe()
+        raise LookupError('consumer abandoned')
+    assert coordinates.observe() is not coordinates.observe()
+
+
+def test_observation_scope_never_outlives_changed_evidence():
+    """Evidence changed after a scope is observed by the next consumer."""
+    from inertia.ir.call_stack_coordinates import call_stack_coordinate_observation_scope_8616
+
+    _code, project, _result, coordinates = _effect('c3')
+    with call_stack_coordinate_observation_scope_8616():
+        assert coordinates.observe().sp_delta_proven
+    # Same object; the callee's return no longer matches what was proved.
+    project.loader.memory.store(0x1010, b'\xc2')
+    with call_stack_coordinate_observation_scope_8616():
+        changed = coordinates.observe()
+        assert changed is coordinates.observe()
+    assert not changed.sp_delta_proven and changed.proven_net_sp_delta is None

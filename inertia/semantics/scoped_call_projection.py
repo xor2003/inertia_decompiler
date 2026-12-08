@@ -17,11 +17,13 @@ import operator
 import os
 import time
 import typing
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import cython
 
+from inertia.ir.call_stack_coordinates import call_stack_coordinate_observation_scope_8616
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRValue, MemSpace
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryPipeline8616,
@@ -145,7 +147,12 @@ class ScopedCallSemanticInput8616:
         self, effects: CallStackEffectArtifact8616, outputs: CallOutputArtifact8616,
         function_ssa: SSAFunctionArtifact,
     ) -> cython.bint:
-        """Recompute owned transforms, rejecting forged or changed output artifacts."""
+        """Recompute owned transforms, rejecting forged or changed output artifacts.
+
+        The diagnostic forms of both sides are compared inside one coordinate
+        observation scope: every distinct coordinates object is observed once
+        per authentication and again on the next one.
+        """
         from .call_stack_effect_pipeline import build_semantic_function_ssa_8616
 
         started = time.perf_counter()
@@ -173,30 +180,30 @@ class ScopedCallSemanticInput8616:
                 current_effects, current_outputs, current_ssa = build_semantic_function_ssa_8616(
                     self.project, self.function, ir_artifact=self.input_ir,
                 )
-                try:
+                with suppress(AttributeError, TypeError):
                     object.__setattr__(
                         self,
                         "_inertia_rebuild_memo_8616",
                         (self.input_ir, self.project, self.function, current_effects, current_outputs, current_ssa),
                     )
-                except (AttributeError, TypeError):
-                    pass
             rebuilt = time.perf_counter()
-            if not self._proofs_bound(effects, current_effects):
-                return False
-            same = bool(
-                effects == current_effects
-                and outputs == current_outputs
-                and function_ssa == current_ssa
-                and effects.function.condition_evidence is self.input_ir.condition_evidence
-                and outputs.function.condition_evidence is self.input_ir.condition_evidence
-                and function_ssa.condition_evidence is self.input_ir.condition_evidence
-                and operator.eq(effects.to_dict(), current_effects.to_dict())
-                and operator.eq(outputs.to_dict(), current_outputs.to_dict())
-                and operator.eq(outputs.function.to_dict(), current_outputs.function.to_dict())
-                and operator.eq(effects.function.to_dict(), current_effects.function.to_dict())
-                and operator.eq(function_ssa.to_dict(), current_ssa.to_dict())
-            )
+            same = False
+            with call_stack_coordinate_observation_scope_8616():
+                if not self._proofs_bound(effects, current_effects):
+                    return False
+                same = bool(
+                    effects == current_effects
+                    and outputs == current_outputs
+                    and function_ssa == current_ssa
+                    and effects.function.condition_evidence is self.input_ir.condition_evidence
+                    and outputs.function.condition_evidence is self.input_ir.condition_evidence
+                    and function_ssa.condition_evidence is self.input_ir.condition_evidence
+                    and operator.eq(effects.to_dict(), current_effects.to_dict())
+                    and operator.eq(outputs.to_dict(), current_outputs.to_dict())
+                    and operator.eq(outputs.function.to_dict(), current_outputs.function.to_dict())
+                    and operator.eq(effects.function.to_dict(), current_effects.function.to_dict())
+                    and operator.eq(function_ssa.to_dict(), current_ssa.to_dict())
+                )
             _log_scoped_8616(
                 "[scoped-input] outputs function=%#x memo=%s rebuild=%.3fs compare=%.3fs same=%s",
                 self.source_ir.function_addr, memo_hit, rebuilt - authenticated,
