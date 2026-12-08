@@ -6062,6 +6062,13 @@ work*; steps 4–7 of *Execution And Completion* are open.
    `main` `0x211d` at 121 s, while every other function of both cells
    decompiles `conditional` in 6–20 s: two more cells whose first refusal
    is the budget of one `main`.
+   **Uncapped, 2026-12-08 12:22–12:30:** the `word_comparisons@msc51` `main` `0x211d`
+   run through the suite's own worker command with `--timeout 900` ends
+   `conditional` (the `inertia-terminal` status; both the structuring and the
+   postprocess stage `conditional`) in 472 s under a host load of 15 — the cell's
+   only refusal is the budget of that one `main`, so it is a candidate for the
+   next whole-file conditional pass on a quiet host (`.cache/sweep-1208n` reruns
+   it and `array_pointer_writes@msc51` under a machine probe below 0.65 s).
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
    step later: MS C 5.1 compiled the file and the linker refused
