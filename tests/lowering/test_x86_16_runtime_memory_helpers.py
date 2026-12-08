@@ -7,13 +7,16 @@ from angr.analyses.decompiler.structured_codegen.c import CConstant, CFunctionCa
 from angr.sim_type import SimTypeShort
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering.packed_flags_calls import call_has_no_implicit_status_inputs_8616
 from inertia.lowering.real_mode_linear import (
     _pure_consumed_push_carrier_expression_8616,
 )
 from inertia.lowering.runtime_memory_helpers import (
     MemoryPointerHelper8616,
+    PointerStorageViewHelper8616,
     SegmentedMemoryReadHelper8616,
     memory_pointer_helper_8616,
+    proven_generated_runtime_accessor_8616,
     segmented_memory_read_helper_8616,
 )
 
@@ -103,3 +106,49 @@ def test_consumed_push_purity_accepts_value_only_dereference() -> None:
     memory_read = CUnaryOp("Dereference", pointer, codegen=codegen)
 
     assert _pure_consumed_push_carrier_expression_8616(memory_read) is True
+
+
+def test_generated_runtime_accessor_needs_its_owned_tag() -> None:
+    """A runtime accessor counts only with its owned marker; a name alone never proves it."""
+    codegen = _Codegen()
+    pointer = CConstant(0x1234, SimTypeShort(False), codegen=codegen)
+    pointer_view = CFunctionCall(
+        "PTR_U16", None, [pointer], codegen=codegen,
+        tags={"inertia_x86_16_runtime_pointer_helper": "PTR_U16"},
+    )
+    segmented_read = CFunctionCall(
+        "SEG_U16", None, [pointer, pointer], codegen=codegen,
+        tags={"inertia_x86_16_runtime_segment_helper": "SEG_U16"},
+    )
+    untagged_view = CFunctionCall("PTR_U16", None, [pointer], codegen=codegen)
+    foreign_tag = CFunctionCall(
+        "SEG_U16", None, [pointer, pointer], codegen=codegen,
+        tags={"inertia_x86_16_runtime_pointer_helper": "SEG_U16"},
+    )
+    machine_callee = SimpleNamespace(name="PTR_U16", addr=0x1000)
+    machine_named_view = CFunctionCall(
+        "PTR_U16", machine_callee, [pointer], codegen=codegen,
+        tags={"inertia_x86_16_runtime_pointer_helper": "PTR_U16"},
+    )
+
+    assert proven_generated_runtime_accessor_8616(pointer_view) is PointerStorageViewHelper8616.PTR_U16
+    assert proven_generated_runtime_accessor_8616(segmented_read) is SegmentedMemoryReadHelper8616.SEG_U16
+    assert proven_generated_runtime_accessor_8616(untagged_view) is None
+    assert proven_generated_runtime_accessor_8616(foreign_tag) is None
+    assert proven_generated_runtime_accessor_8616(machine_named_view) is None
+
+
+def test_status_input_proof_accepts_only_a_generated_runtime_accessor() -> None:
+    """A proven accessor reads no status flags; an unknown call still refuses the proof."""
+    codegen = _Codegen()
+    pointer = CConstant(0x1234, SimTypeShort(False), codegen=codegen)
+    pointer_view = CFunctionCall(
+        "PTR_U16", None, [pointer], codegen=codegen,
+        tags={"inertia_x86_16_runtime_pointer_helper": "PTR_U16"},
+    )
+    untagged_view = CFunctionCall("PTR_U16", None, [pointer], codegen=codegen)
+    unknown_callee = CFunctionCall("sub_10010", None, [pointer], codegen=codegen)
+
+    assert call_has_no_implicit_status_inputs_8616(pointer_view, None) is True
+    assert call_has_no_implicit_status_inputs_8616(untagged_view, None) is False
+    assert call_has_no_implicit_status_inputs_8616(unknown_callee, None) is False

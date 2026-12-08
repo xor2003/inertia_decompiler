@@ -17,13 +17,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, replace
+import dataclasses
+import operator
+from dataclasses import replace
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import (
     SimStruct,
@@ -49,8 +50,6 @@ from .stack_variable_coordinates import (
     StackVariableCoordinateRegistry8616,
     stack_variable_coordinate_registry_8616,
 )
-import dataclasses
-import operator
 
 
 class StackValueProjectionStatus8616(StrEnum):
@@ -234,6 +233,7 @@ def project_pointer_storage_value_8616(
         helper_name,
         None,
         [expression],
+        tags={"inertia_x86_16_runtime_pointer_helper": helper_name},
         codegen=codegen,
     )
 
@@ -499,16 +499,12 @@ def project_stack_value_range_8616(
         size,
         owner_hint,
     )
-    if not owners:
-        return _publish_result_8616(
-            codegen,
-            StackValueProjectionResult8616(StackValueProjectionStatus8616.NO_OWNER),
-        )
     if len(owners) != 1:
-        return _publish_result_8616(
-            codegen,
-            StackValueProjectionResult8616(StackValueProjectionStatus8616.AMBIGUOUS_OWNER),
+        # No owner and several owners refuse alike; only the typed status differs.
+        owner_status: StackValueProjectionStatus8616 = (
+            StackValueProjectionStatus8616.AMBIGUOUS_OWNER if owners else StackValueProjectionStatus8616.NO_OWNER
         )
+        return _publish_result_8616(codegen, StackValueProjectionResult8616(owner_status))
     owner = owners[0]
     relative_offset = bp_offset - owner.bp_offset
     if relative_offset < 0 or relative_offset + size > owner.value_size:

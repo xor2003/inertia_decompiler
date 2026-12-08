@@ -3768,6 +3768,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
             "inertia/postprocess/optimization/dce.py",
             "inertia/postprocess/optimization/dce_local_array_reads.py",
             "inertia/postprocess/optimization/dce_value_identity.py",
+            "inertia/postprocess/optimization/dce_strong_liveness.py",
             "inertia/postprocess/optimization/local_liveness.py",
         ),
         tests=(
@@ -3775,6 +3776,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
             "tests/postprocess/test_x86_16_dce_purity.py",
             "tests/postprocess/test_x86_16_dce_lvalue_reads.py",
             "tests/postprocess/test_x86_16_local_liveness.py",
+            "tests/postprocess/test_x86_16_dce_strong_liveness.py",
         ),
     ),
     TestOwnershipRule(

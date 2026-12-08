@@ -11,18 +11,19 @@ targets or summaries refuse it. This does not make calls pure or removable.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
+
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall, CStatement
 
 from inertia.ir.status_flag_lift_context import (
     StatusFlagLiftArtifact8616,
     resolve_status_flag_lift_artifact_8616,
 )
+from inertia.lowering.runtime_memory_helpers import proven_generated_runtime_accessor_8616
 from inertia.semantics.status_flag_contracts import StatusFlag8616
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
-import operator
 
 
 @cython.ccall
@@ -42,9 +43,15 @@ def flag_artifact_for_structured_root_8616(root: object) -> StatusFlagLiftArtifa
 def call_has_no_implicit_status_inputs_8616(
     call: CFunctionCall, artifact: object,
 ) -> cython.bint:
-    """Require a typed memory projection or an exact binary callee summary."""
+    """Require a typed memory projection, a generated runtime accessor, or an exact binary callee summary.
+
+    A generated runtime accessor is a macro of the runtime header proven by its
+    owned tag: it has no machine callee and reads no status flags.
+    """
     attached_target: object
     if segmented_load_identity_8616(call) is not None:
+        return True
+    if proven_generated_runtime_accessor_8616(call) is not None:
         return True
     if artifact is None or call.callee_func is None:
         return False

@@ -1947,8 +1947,11 @@ def test_dce_keeps_remaining_wrapper_statements_after_boundary_duplicate_delete(
 
 @pytest.mark.parametrize("unified_only", [False, True])
 def test_dce_keeps_architectural_register_without_dead_effect_proof(unified_only):
+    # The offset must name a register of the fixture architecture (ArchX86 ``ax``): the
+    # strong-liveness scan treats register storage outside the architecture register file
+    # as dead once no retained statement reads it.
     codegen = _mk_codegen_with_statements([])
-    register = SimRegisterVariable(0, 2, name="arbitrary")
+    register = SimRegisterVariable(8, 2, name="arbitrary")
     variable = SimStackVariable(-2, 2, base="bp") if unified_only else register
     lhs = structured_c.CVariable(variable, codegen=codegen)
     if unified_only:
@@ -1961,9 +1964,10 @@ def test_dce_keeps_architectural_register_without_dead_effect_proof(unified_only
 
 
 def test_dce_keeps_partial_register_views_with_shared_unified_identity():
+    # ArchX86 ``ax`` and its low byte ``al`` share offset 8 and stay with the ladder.
     codegen = _mk_codegen_with_statements([])
-    word = SimRegisterVariable(0, 2, name="word")
-    byte = SimRegisterVariable(0, 1, name="byte")
+    word = SimRegisterVariable(8, 2, name="word")
+    byte = SimRegisterVariable(8, 1, name="byte")
     lhs_word = structured_c.CVariable(word, codegen=codegen)
     lhs_byte = structured_c.CVariable(byte, codegen=codegen)
     lhs_word.unified_variable = word

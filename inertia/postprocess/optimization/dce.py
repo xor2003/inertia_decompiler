@@ -7,18 +7,22 @@ Do not recover new semantics, storage identity, types, call signatures, control 
 
 Conservative dead-code elimination.
 Only removes plain local/temp assignments proven unread by backward liveness.
+After that fixpoint, strong liveness removes the pure register carriers that no
+retained statement reads (the dead packed-FLAGS chains the ladder keeps as
+observable register writes); the fixpoint then runs again for their feeders.
 Unknown cases are refused and preserved.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
 import os
 import sys
 import typing
 from collections.abc import Callable, Iterable, Iterator
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -54,6 +58,7 @@ from .dce_noop_conditionals import (
     prune_explicit_empty_if_else_after_dce_8616,
 )
 from .dce_purity import PURE_LOCAL_BINARY_OPS_8616, PURE_LOCAL_UNARY_OPS_8616
+from .dce_strong_liveness import DceStrongLivenessStats8616, prune_dead_register_carriers_8616
 from .dce_value_identity import assignment_reads_destination_8616, same_local_value_expression_8616
 from .dce_walk import (
     DceValuePurity8616,
@@ -64,7 +69,6 @@ from .dce_walk import (
 )
 from .local_declarations import prune_dce_proven_declarations_8616
 from .local_liveness import has_architectural_register_storage_8616
-import builtins
 
 __all__ = ["_dead_code_elimination_8616"]
 
@@ -1498,14 +1502,14 @@ class _DeadCodeEliminationRun8616:
         """Collect statement and expression evidence for the pass."""
         self.consumed_boolean_carrier_addrs = frozenset(
             address
-            for address in iter((
+            for address in iter(
                 _dynamic_dce_getattr_8616(
                     self.codegen,
                     "_inertia_consumed_direct_global_boolean_carrier_ins_addrs_8616",
                     (),
                 )
                 or ()
-            ))
+            )
             if isinstance(address, int)
         )
         return False, None
@@ -1520,14 +1524,14 @@ class _DeadCodeEliminationRun8616:
         """Collect liveness, alias, and carrier evidence for the pass."""
         self.consumed_call_cleanup_carrier_addrs = frozenset(
             address
-            for address in iter((
+            for address in iter(
                 _dynamic_dce_getattr_8616(
                     self.codegen,
                     "_inertia_consumed_call_cleanup_carrier_ins_addrs_8616",
                     (),
                 )
                 or ()
-            ))
+            )
             if isinstance(address, int)
         )
         return False, None
@@ -1805,10 +1809,36 @@ class _DeadCodeEliminationRun8616:
             self.noop_conditional_stats,
         )
         self.changed = self.walk_context.changed
+        self.changed = self._prune_dead_register_carriers_to_fixpoint_8616() or self.changed
         self.changed = self._drop_pruned_codegen_declarations_8616() or self.changed
         if self.debug_optimization:
             self._debug_completion_dump_8616()
         return True, self.changed
+
+    def _prune_dead_register_carriers_to_fixpoint_8616(self) -> cython.bint:
+        """Alternate strong liveness with the ordinary fixpoint until the tree is stable.
+
+        Strong liveness removes the pure register carriers that no retained
+        statement reads; the ordinary sweep then retires the stack and temporary
+        feeders that lost their last reader. Return whether a scan removed
+        anything. The merged evidence counters are published on the codegen.
+        """
+        total: DceStrongLivenessStats8616 = DceStrongLivenessStats8616()
+        stats: DceStrongLivenessStats8616
+        changed: cython.bint = False
+        for _ in range(128):
+            stats = prune_dead_register_carriers_8616(self)
+            total = total.merge(stats)
+            if not stats.changed:
+                break
+            changed = True
+            for _ in range(128):
+                if not self._dce_fixpoint_iteration_8616():
+                    break
+            self.changed = self.walk_context.changed or self.changed
+        # Dynamic codegen compatibility boundary.
+        _dynamic_dce_setattr_8616(self.codegen, "_inertia_dce_strong_liveness_stats_8616", total)
+        return changed
 
 
     def _expr_debug_label_8616(self, expr: object) -> object:
@@ -1936,8 +1966,8 @@ class _DeadCodeEliminationRun8616:
                                     f"dirty={type(self.dirty).__name__} dirty_public={self.dirty_attrs}"
                                 )
                         self.lhs_samples.append(f"{self.lhs_name}:{self.name}")
-        self.top_classes = ",".join(f"{name}:{count}" for name, count in iter(sorted(tuple(self.class_counts.items()))[:8]))
-        self.top_lhs = ",".join(f"{name}:{count}" for name, count in iter(sorted(tuple(self.lhs_counts.items()))[:8]))
+        self.top_classes = ",".join(f"{name}:{count}" for name, count in iter(sorted(self.class_counts.items())[:8]))
+        self.top_lhs = ",".join(f"{name}:{count}" for name, count in iter(sorted(self.lhs_counts.items())[:8]))
         print(
             "[optimization] dce_walk "
             f"blocks={self.block_count} stmts={self.stmt_count} assignments={self.assign_count} "

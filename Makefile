@@ -2344,6 +2344,7 @@ QA_RUFF_TARGETS := \
 		tests/structuring/test_x86_16_structuring_sequences.py \
 		tests/postprocess/test_x86_16_dce_optimization.py \
 		tests/postprocess/test_x86_16_dce_noop_conditionals.py \
+		tests/postprocess/test_x86_16_dce_strong_liveness.py \
 		tests/frontend/test_x86_16_packed_flags_state.py \
 		tests/postprocess/test_x86_16_flags_physical_register_contract.py \
 		tests/postprocess/test_x86_16_dce_lvalue_reads.py \
@@ -3085,6 +3086,7 @@ QA_PYTEST_TARGETS := \
 	tests/structuring/test_x86_16_wide_condition_provenance.py \
 	tests/postprocess/test_x86_16_dce_optimization.py \
 	tests/postprocess/test_x86_16_dce_noop_conditionals.py \
+	tests/postprocess/test_x86_16_dce_strong_liveness.py \
 	tests/frontend/test_x86_16_packed_flags_state.py \
 	tests/frontend/test_x86_16_packed_flags_cycles.py \
 	tests/lowering/test_x86_16_packed_flags_call_evidence.py \
