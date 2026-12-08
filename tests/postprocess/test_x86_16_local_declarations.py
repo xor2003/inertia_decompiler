@@ -377,14 +377,17 @@ def test_offset_naming_names_long_pure_offsets_only(impure: bool, terms: int) ->
     [
         ("call", SegmentOffsetNamingRefusal8616.CALL_IN_STATEMENT),
         ("ite", SegmentOffsetNamingRefusal8616.CONDITIONAL_STATEMENT),
+        ("increment", SegmentOffsetNamingRefusal8616.WRITE_IN_STATEMENT),
     ],
 )
 def test_offset_naming_refuses_an_assignment_that_may_act_or_branch(effect: str, reason: object) -> None:
-    """A call or a conditional operator next to the offset leaves every offset in place."""
+    """A call, an increment or a conditional operator next to the offset leaves every offset in place."""
     codegen, root = _segment_world([])
     value: object = _segment_access(codegen, "inertia_ds", _offset(codegen, terms=30))
     if effect == "call":
         value = structured_c.CFunctionCall("rand", None, [value], codegen=codegen)
+    elif effect == "increment":
+        value = structured_c.CUnaryOp("PostIncrement", value, codegen=codegen)
     else:
         value = structured_c.CITE(_constant(codegen, 1), value, _constant(codegen, 0), codegen=codegen)
     root.statements.append(_store(codegen, value))

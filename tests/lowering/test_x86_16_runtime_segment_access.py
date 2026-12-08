@@ -27,6 +27,7 @@ from inertia.ir.segment_contract import (
 from inertia.lowering.runtime_segment_access import (
     _PURE_OFFSET_BINARY_OPS_8616,
     _PURE_OFFSET_UNARY_OPS_8616,
+    WRITING_UNARY_OPS_8616,
     build_runtime_segment_access_context_8616,
     is_runtime_segment_load_helper_8616,
     offset_expression_is_pure_8616,
@@ -343,10 +344,21 @@ def test_offset_expression_is_pure_accepts_only_computing_nodes() -> None:
         None,
         _segmented_access(codegen, "ds", constant),
         CUnaryOp("Dereference", base, codegen=codegen),
+        CUnaryOp("PostIncrement", base, codegen=codegen),
         CBinaryOp("Div", base, constant, codegen=codegen),
         CBinaryOp("LogicalAnd", base, constant, codegen=codegen),
     ):
         assert not offset_expression_is_pure_8616(node)
+
+
+def test_writing_unary_operators_are_never_pure() -> None:
+    """An operator that writes its operand is never one an offset may be evaluated through."""
+    assert sorted(WRITING_UNARY_OPS_8616) == ["PostDecrement", "PostIncrement", "PreDecrement", "PreIncrement"]
+    assert WRITING_UNARY_OPS_8616.isdisjoint(_PURE_OFFSET_UNARY_OPS_8616)
+    codegen = _Codegen()
+    base = _segment_variable(codegen, "ds")
+    for operator in WRITING_UNARY_OPS_8616:
+        assert not offset_expression_is_pure_8616(CUnaryOp(operator, base, codegen=codegen))
 
 
 def test_offset_purity_vocabulary_stays_within_the_dce_pure_operators() -> None:

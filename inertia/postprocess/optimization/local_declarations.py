@@ -38,6 +38,7 @@ from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporar
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.runtime_segment_access import (
+    WRITING_UNARY_OPS_8616,
     is_runtime_segment_load_helper_8616,
     offset_expression_is_pure_8616,
 )
@@ -69,6 +70,7 @@ class SegmentOffsetNamingRefusal8616(StrEnum):
     CONDITIONAL_STATEMENT = "conditional_statement"
     NESTED_ASSIGNMENT = "nested_assignment"
     UNTYPED_OFFSET = "untyped_offset"
+    WRITE_IN_STATEMENT = "write_in_statement"
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -479,9 +481,10 @@ def _offset_is_long_8616(offset: _OffsetNodeLike) -> cython.bint:
 def _statement_naming_refusal_8616(statement: object) -> SegmentOffsetNamingRefusal8616 | None:
     """Return why no offset of one assignment may be named, or None.
 
-    A call in the assignment may write what a hoisted offset reads, and a
-    conditional operator means the offset is not always evaluated. Both leave
-    every offset of the statement in place.
+    A call or an increment in the assignment may write what a hoisted offset
+    reads before the assignment's own store, and a conditional operator means
+    the offset is not always evaluated. Each leaves every offset of the
+    statement in place.
     """
     node: object
     for node in _iter_c_nodes_deep_8616(statement):
@@ -495,6 +498,8 @@ def _statement_naming_refusal_8616(statement: object) -> SegmentOffsetNamingRefu
             return SegmentOffsetNamingRefusal8616.CONDITIONAL_STATEMENT
         if isinstance(node, structured_c.CAssignment):
             return SegmentOffsetNamingRefusal8616.NESTED_ASSIGNMENT
+        if isinstance(node, structured_c.CUnaryOp) and str(node.op) in WRITING_UNARY_OPS_8616:
+            return SegmentOffsetNamingRefusal8616.WRITE_IN_STATEMENT
     return None
 
 
@@ -547,7 +552,8 @@ class _SegmentOffsetNamingWalk8616:
 
         A named offset is evaluated in the statement right before its
         assignment. Nothing between the two positions can write, because the
-        assignment makes no call and evaluates no conditional operator.
+        assignment makes no call, writes nothing and evaluates no conditional
+        operator.
         """
         accesses = _segment_accesses_8616(statement)
         self.access_count = operator.add(self.access_count, len(accesses))
@@ -635,10 +641,11 @@ def name_long_segmented_access_offsets_8616(codegen: object) -> cython.bint:
     refuses an argument of about 250 characters with ``C1056``. An offset that
     renders at or over ``SEGMENT_ARGUMENT_RENDER_LIMIT_8616`` moves into a fresh
     temporary assigned in the statement right before its assignment. That is
-    unobservable only when the offset is pure and its assignment makes no call
-    and evaluates no conditional operator; any other candidate keeps its place
-    with a typed refusal. Tail validation stays the acceptance gate: it reads a
-    location through such a temporary only under the same proof.
+    unobservable only when the offset is pure and its assignment makes no call,
+    writes nothing and evaluates no conditional operator; any other candidate
+    keeps its place with a typed refusal. Tail validation stays the acceptance
+    gate: it reads a location through such a temporary only under the same
+    proof.
     ``prune_adjacent_temporary_copy_assignments_8616`` runs this after folding
     copy carriers, which is the last C-AST step both in the postprocess stage
     and in the emission-time cleanup that re-materializes stores.

@@ -4,7 +4,8 @@
 Layer: Types/Lowering.
 Responsibility: prove a runtime helper's segment space, expose its typed
 offset expression to lowering and validation consumers, and classify whether
-such an offset only computes a value.
+such an offset only computes a value, naming the C unary operators that write
+their operand.
 Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 
@@ -288,6 +289,13 @@ _PURE_OFFSET_BINARY_OPS_8616: frozenset[str] = frozenset(
     {"Add", "Sub", "Mul", "And", "Or", "Xor", "Shl", "Shr", "Sar"}
 )
 _PURE_OFFSET_UNARY_OPS_8616: frozenset[str] = frozenset({"BitNot", "BitwiseNeg", "BitwiseNegate", "Neg"})
+
+# Unary operators that write their operand. An assignment evaluating one of
+# them acts before its own store, so it is no transparent reader of a temporary
+# that the preceding statement defines.
+WRITING_UNARY_OPS_8616: frozenset[str] = frozenset(
+    {"PreIncrement", "PostIncrement", "PreDecrement", "PostDecrement"}
+)
 
 
 def offset_expression_is_pure_8616(offset: object) -> cython.bint:

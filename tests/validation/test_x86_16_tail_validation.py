@@ -9433,6 +9433,15 @@ def _named_store_statements(project, codegen, shape: str):
         return [_temporary_write(codegen, 7, offset), store]
     if shape == "twice-defined":
         return [_temporary_write(codegen, 7, offset), _temporary_write(codegen, 7, offset), store]
+    if shape == "self-defined":
+        # Renders as ``tmp_7 += ax + 4``: the definition reads the temporary itself,
+        # so its right-hand side is not the value the store reads.
+        summed = CBinaryOp("Add", _temporary_read(codegen, 7), offset, codegen=codegen)
+        return [_temporary_write(codegen, 7, summed), store]
+    if shape == "increment":
+        # ``bx++`` in the store's value writes before the store's own write.
+        store.rhs = CUnaryOp("PostIncrement", _reg(project, "bx", codegen), codegen=codegen)
+        return [_temporary_write(codegen, 7, offset), store]
     raise AssertionError(shape)
 
 
@@ -9479,7 +9488,7 @@ def test_store_through_adjacent_temporary_keeps_its_location_inside_a_loop_body(
 
 @pytest.mark.parametrize(
     "shape",
-    ["far", "unrelated-reader", "impure", "division", "call", "conditional", "twice-defined"],
+    ["far", "unrelated-reader", "impure", "division", "call", "conditional", "twice-defined", "self-defined", "increment"],
 )
 def test_store_through_unproven_temporary_keeps_naming_the_temporary(shape: str):
     """Only the proven shape resolves; every other temporary stays in the write location."""

@@ -83,7 +83,7 @@ from inertia.lowering.call_output_stack_objects import CallOutputStackObjectFact
 from inertia.lowering.indexed_global_evidence import IndexedSegmentedGlobalEvidence8616
 from inertia.lowering.real_mode_linear import DirectStackMoveFact8616
 from inertia.lowering.return_type_evidence import function_result_is_proven_unobserved_8616
-from inertia.lowering.runtime_segment_access import offset_expression_is_pure_8616
+from inertia.lowering.runtime_segment_access import WRITING_UNARY_OPS_8616, offset_expression_is_pure_8616
 from inertia.lowering.segmented_global_loads import (
     DwordGlobalZeroTestEvidence8616,
     IndexedGlobalReadCarrierMaterializationRecord8616,
@@ -5476,7 +5476,7 @@ def _temporary_id_of_8616(node: TailValidationValue) -> int | None:
 
 
 def _assignment_effects_before_store_8616(reader: TailValidationValue) -> cython.bint:
-    """Return whether one assignment can act or branch before its own store."""
+    """Return whether one assignment can act, branch or write before its own store."""
     node: object
     for node in _iter_c_nodes_deep_8616(reader):
         if node is reader:
@@ -5486,6 +5486,8 @@ def _assignment_effects_before_store_8616(reader: TailValidationValue) -> cython
         if isinstance(node, (CAssignment, CITE)) or (
             isinstance(node, CBinaryOp) and str(node.op) in {"LogicalAnd", "LogicalOr"}
         ):
+            return True
+        if isinstance(node, CUnaryOp) and str(node.op) in WRITING_UNARY_OPS_8616:
             return True
     return False
 
@@ -5500,7 +5502,7 @@ def _temporary_definitions_8616(
     definitions: dict[int, TailValidationValue] = {}
     definition_counts: Counter[int] = Counter()
     node: object
-    tmp_id: object
+    tmp_id: int | None
     for node in _iter_c_statement_nodes_8616(root):
         if not isinstance(node, CAssignment):
             continue
@@ -5518,18 +5520,20 @@ def _adjacent_temporary_definitions_8616(
 
     A temporary that one function defines exactly once, from a pure expression,
     in the statement immediately before an assignment that reads it holds that
-    expression's value at that read. That reader must make no call and evaluate
-    no conditional operator, so nothing between the definition and the
-    assignment's own store can change what the expression reads. Such a
-    temporary is transparent for that reader only: a naming step may move a
-    long store offset into it, and the location is still the one of the
-    defining expression.
+    expression's value at that read. That reader must make no call, write
+    nothing and evaluate no conditional operator, so nothing between the
+    definition and the assignment's own store can change what the expression
+    reads. Such a temporary is transparent for that reader only: a naming step
+    may move a long store offset into it, and the location is still the one of
+    the defining expression.
 
     Returns ``reader statement id -> {tmp_id -> defining assignment}`` for the
-    proven pairs only. A second definition, a reader that does not read the
-    temporary or is not the next statement of the same list, a call or a
-    conditional operator in the reader, or an impure expression leaves the
-    temporary out, so its reads keep naming the temporary itself.
+    proven pairs only. A second definition, a definition that reads the
+    temporary itself (``tmp = tmp + …``), a reader that does not read the
+    temporary or is not the next statement of the same list, a call, an
+    increment or a conditional operator in the reader, or an impure
+    expression leaves the temporary out, so its reads keep naming the
+    temporary itself.
     """
     proven: _AdjacentTemporaryIndex8616 = {}
     definitions, definition_counts = _temporary_definitions_8616(root)
@@ -5543,6 +5547,20 @@ def _adjacent_temporary_definitions_8616(
     return proven
 
 
+def _expression_reads_temporary_8616(expression: TailValidationValue, tmp_id: int) -> cython.bint:
+    """Return whether one expression reads the given temporary.
+
+    ``tmp = tmp + …`` renders as a compound assignment: its right-hand side is
+    not the value a later read of the temporary sees, so it defines nothing
+    that a reader may be read through.
+    """
+    node: object
+    for node in _iter_c_nodes_deep_8616(expression):
+        if isinstance(node, CVariable) and _temporary_id_of_8616(node) == tmp_id:
+            return True
+    return False
+
+
 def _index_adjacent_temporaries_8616(
     statements: list[TailValidationValue],
     definitions: dict[int, TailValidationValue],
@@ -5554,7 +5572,7 @@ def _index_adjacent_temporaries_8616(
     definition: object
     reader: object
     defining_value: object
-    tmp_id: object
+    tmp_id: int | None
     for index in range(len(statements) - 1):
         definition = statements[index]
         reader = statements[index + 1]
@@ -5563,6 +5581,8 @@ def _index_adjacent_temporaries_8616(
         tmp_id = _temporary_id_of_8616(getattr(definition, "lhs", None))
         defining_value = getattr(definition, "rhs", None)
         if tmp_id is None or definition_counts[tmp_id] != 1 or definitions.get(tmp_id) is not definition:
+            continue
+        if _expression_reads_temporary_8616(defining_value, tmp_id):
             continue
         if not offset_expression_is_pure_8616(defining_value) or _assignment_effects_before_store_8616(reader):
             continue
