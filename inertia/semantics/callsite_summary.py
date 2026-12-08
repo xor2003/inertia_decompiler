@@ -84,6 +84,7 @@ from inertia.semantics.register_value_preservation import (
     ByteReturnExtensionKind8616,
     decoded_ax_read_view_8616,
     decoded_byte_return_extension_8616,
+    decoded_instruction_leaves_register_untouched_8616,
     decoded_instruction_preserves_register_value_8616,
     decoded_instruction_self_clears_register_8616,
     register_value_family_8616,
@@ -3600,15 +3601,28 @@ def _wide_low_compare_with_branch_8616(
 
 @cython.ccall
 def _transparent_return_epilogue_insn_8616(insn: object) -> cython.bint:
+    """Return whether one instruction between a call and its reader leaves AX alone.
+
+    The frame instructions and the jumps keep the return carrier by their
+    decoding; any other instruction keeps it only when its decoded register
+    effects prove that it touches no AX bit.
+    """
     mnemonic = _mnemonic(insn)
     operands = _instruction_operands(insn)
     if mnemonic == "add" and len(operands) == 2 and _operand_is_reg(insn, operands[0], {"sp", "esp"}):
         return True
-    if mnemonic == "mov" and len(operands) == 2:
-        return _operand_is_reg(insn, operands[0], {"sp", "esp"}) and _operand_is_reg(insn, operands[1], {"bp", "ebp"})
+    if (
+        mnemonic == "mov"
+        and len(operands) == 2
+        and _operand_is_reg(insn, operands[0], {"sp", "esp"})
+        and _operand_is_reg(insn, operands[1], {"bp", "ebp"})
+    ):
+        return True
     if mnemonic == "pop" and len(operands) == 1:
         return True
-    return bool(mnemonic.startswith("j"))
+    if mnemonic.startswith("j"):
+        return True
+    return decoded_instruction_leaves_register_untouched_8616(insn, "ax")
 
 
 @cython.ccall

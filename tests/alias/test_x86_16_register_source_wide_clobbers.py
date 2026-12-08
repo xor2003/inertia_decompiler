@@ -10,6 +10,7 @@ from inertia.cli.project_loading import _build_project_from_bytes
 from inertia.semantics.callsite_register_instruction_facts import instruction_writes_register_8616
 from inertia.semantics.callsite_register_provenance import recover_register_source_before_instruction_8616
 from inertia.semantics.register_value_preservation import (
+    decoded_instruction_leaves_register_untouched_8616,
     decoded_instruction_self_clears_register_8616,
     decoded_register_bit_effects_8616,
     register_value_family_8616,
@@ -58,6 +59,50 @@ def test_family_overlap_does_not_prove_full_width_clear():
     assert "ax" in register_value_family_8616("eax")
     assert not decoded_instruction_self_clears_register_8616(decode("31 c0"), "eax")
     assert not decoded_instruction_self_clears_register_8616(decode("30 c0"), "ah")
+
+
+@pytest.mark.parametrize("code", [
+    "8d 7e ec",  # lea di,[bp-20]: an address computation
+    "83 c4 0a",  # add sp,10
+    "57",        # push di
+    "bf d8 01",  # mov di,0x1d8
+    "fc",        # cld
+    "89 0f",     # mov word [bx],cx
+    "31 db",     # xor bx,bx reads no incoming value
+])
+def test_decoded_instruction_leaves_the_return_carrier_untouched(code):
+    """An instruction whose decoded register effects name no AX bit leaves AX alone."""
+    assert decoded_instruction_leaves_register_untouched_8616(decode(code), "ax")
+
+
+@pytest.mark.parametrize("code", [
+    "8b f0",        # mov si,ax reads the carrier
+    "8d 46 fe",     # lea ax,[bp-2] writes it
+    "f7 e3",        # mul bx reads and writes it implicitly
+    "d7",           # xlat: the decoder reports no accumulator access
+    "d4 0a",        # aam
+    "27",           # daa
+    "6c",           # insb
+    "6e",           # outsb
+    "cd 21",        # int 21h continues into undecoded code
+    "f4",           # hlt
+    "e8 33 ff",     # a nested call
+])
+def test_decoded_instruction_touching_or_leaving_the_carrier_is_not_untouched(code):
+    """A read, a write, an unreported accumulator effect or an unseen continuation refuses."""
+    assert not decoded_instruction_leaves_register_untouched_8616(decode(code), "ax")
+
+
+def test_untouched_is_decided_for_the_requested_register_view():
+    assert not decoded_instruction_leaves_register_untouched_8616(decode("8d 7e ec"), "di")
+    assert decoded_instruction_leaves_register_untouched_8616(decode("8a 07"), "ah")
+    assert not decoded_instruction_leaves_register_untouched_8616(decode("8a 07"), "ax")
+
+
+def test_untouched_refuses_without_decoded_register_detail():
+    double = SimpleNamespace(mnemonic="lea", insn=SimpleNamespace(operands=(), reg_name=lambda _reg: ""))
+    assert not decoded_instruction_leaves_register_untouched_8616(double, "ax")
+    assert not decoded_instruction_leaves_register_untouched_8616(object(), "ax")
     assert decoded_instruction_self_clears_register_8616(decode("66 31 c0"), "ax")
     assert decoded_instruction_self_clears_register_8616(decode("66 31 c0"), "ah")
 

@@ -17,7 +17,7 @@ import cython
 from dataclasses import dataclass
 
 from inertia.alias.domains import AX, BX, DX, register_domain_for_name
-from inertia.ir.core import IRAddress, IRAtom, IRValue, MemSpace
+from inertia.ir.core import IRAddress, IRAtom, IRInstr, IRValue, MemSpace
 from inertia.ir.logical_memory_contracts import (
     IRLogicalMemoryAccess8616,
     IRMemoryAccessKind8616,
@@ -282,12 +282,18 @@ class _FarUseScan8616:
         refused: object
         argument: object
         index: object
-        instruction: object
+        instruction: IRInstr
         for index, instruction in enumerate(self.successor.instrs):
             if instruction.addr is None:
                 return _refuse_8616(FarReturnPointerUseFailure8616.CALLSITE_UNPROVEN, normalized=True)
             if instruction.op == "CALL":
                 return _refuse_8616(FarReturnPointerUseFailure8616.CARRIER_CLOBBERED, normalized=True)
+            if instruction.op == "CALL_OUTPUT":
+                # The call's own output definition restates an entry register at the
+                # continuation: it is the input this scan tracks, not a write that ends it.
+                if operator.ne(instruction.addr, self.callsite_addr):
+                    return _refuse_8616(FarReturnPointerUseFailure8616.CALLSITE_UNPROVEN, normalized=True)
+                continue
             if instruction.op in {"LOAD", "STORE"}:
                 for argument in instruction.args:
                     if isinstance(argument, IRAddress) and argument.space is MemSpace.ES and argument.base == ("bx",):

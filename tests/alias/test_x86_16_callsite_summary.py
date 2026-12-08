@@ -2627,14 +2627,14 @@ def test_callsite_summary_does_not_claim_stack_address_when_probe_return_is_not_
 
 
 def test_collect_caller_return_use_evidence_proves_all_direct_call_results_unused():
-    # Two calls to 0x1020, each followed by caller stack cleanup and a non-AX instruction.
-    code = bytes.fromhex("e81d0083c40290e8160083c40290")
+    # Two calls to 0x1020, each followed by caller stack cleanup, a non-AX instruction and an AX clobber.
+    code = bytes.fromhex("e81d0083c40290b8002ce8130083c40290b8002c")
     project = SimpleNamespace(
         arch=Arch86_16(),
         loader=SimpleNamespace(memory=_Memory({0x1000: code})),
     )
 
-    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x100E),))
+    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x1014),))
 
     assert evidence.verdict is CallerReturnUseVerdict8616.UNUSED
     assert evidence.raw_fact_count == 2
@@ -2644,7 +2644,28 @@ def test_collect_caller_return_use_evidence_proves_all_direct_call_results_unuse
     assert evidence.failure_count == 0
     assert evidence.used_callsite_count == 0
     assert evidence.unused_callsite_count == 2
-    assert evidence.callsite_addrs == (0x1000, 0x1007)
+    assert evidence.callsite_addrs == (0x1000, 0x100A)
+
+
+def test_collect_caller_return_use_evidence_does_not_call_an_unobserved_run_unused():
+    # Two calls to 0x1020, each followed by caller stack cleanup and a non-AX instruction.
+    # The first result meets the second call; nothing proves the second one unused before the range ends.
+    code = bytes.fromhex("e81d0083c40290e8160083c40290")
+    project = SimpleNamespace(
+        arch=Arch86_16(),
+        loader=SimpleNamespace(memory=_Memory({0x1000: code})),
+    )
+
+    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x100E),))
+
+    assert evidence.verdict is CallerReturnUseVerdict8616.UNKNOWN
+    assert evidence.raw_fact_count == 2
+    assert evidence.normalized_fact_count == 2
+    assert evidence.classified_fact_count == 1
+    assert evidence.materialized_count == 1
+    assert evidence.failure_count == 1
+    assert evidence.used_callsite_count == 0
+    assert evidence.unused_callsite_count == 1
 
 
 def test_collect_caller_return_use_evidence_reports_any_ax_consumer():
@@ -2665,20 +2686,39 @@ def test_collect_caller_return_use_evidence_reports_any_ax_consumer():
 
 
 def test_collect_caller_return_use_evidence_does_not_treat_memory_compare_as_ax_use():
-    # call 0x1020; add sp, 4; cmp byte ptr [bp-10], 3
-    code = bytes.fromhex("e81d0083c404807ef603")
+    # call 0x1020; add sp, 4; cmp byte ptr [bp-10], 3; mov ax, 0x2c00
+    code = bytes.fromhex("e81d0083c404807ef603b8002c")
     project = SimpleNamespace(
         arch=Arch86_16(),
         loader=SimpleNamespace(memory=_Memory({0x1000: code})),
     )
 
-    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x100A),))
+    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x100D),))
 
     assert evidence.verdict is CallerReturnUseVerdict8616.UNUSED
     assert evidence.raw_fact_count == 1
     assert evidence.classified_fact_count == 1
     assert evidence.used_callsite_count == 0
     assert evidence.unused_callsite_count == 1
+    assert evidence.failure_count == 0
+
+
+def test_collect_caller_return_use_evidence_sees_the_reader_behind_a_memory_compare():
+    # call 0x1020; add sp, 4; cmp byte ptr [bp-10], 3; mov si, ax
+    code = bytes.fromhex("e81d0083c404807ef6038bf0")
+    project = SimpleNamespace(
+        arch=Arch86_16(),
+        loader=SimpleNamespace(memory=_Memory({0x1000: code})),
+    )
+
+    evidence = collect_caller_return_use_evidence_8616(project, 0x1020, ((0x1000, 0x100C),))
+
+    assert evidence.verdict is CallerReturnUseVerdict8616.USED
+    assert evidence.raw_fact_count == 1
+    assert evidence.classified_fact_count == 1
+    assert evidence.materialized_count == 1
+    assert evidence.used_callsite_count == 1
+    assert evidence.unused_callsite_count == 0
     assert evidence.failure_count == 0
 
 

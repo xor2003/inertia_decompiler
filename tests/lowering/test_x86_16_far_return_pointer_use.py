@@ -422,3 +422,18 @@ def test_two_binary_far_calls_join_to_one_target_without_sidecars() -> None:
     assert result.complete
     assert result.stats.raw_fact_count == result.stats.materialized_count == 2
     assert tuple(use.callee_addr for use in result.uses) == (0x1030, 0x1030)
+
+
+def test_call_output_definition_row_is_the_tracked_input_not_a_clobber() -> None:
+    artifact, definitions = _case()
+    successor = next(block for block in artifact.blocks if block.addr != 0x1000)
+
+    result = prove_far_return_pointer_use_8616(artifact, 0x1000, definitions)
+
+    assert successor.instrs[0].op == "CALL_OUTPUT"
+    assert successor.instrs[0].addr == 0x1000
+    assert successor.instrs[0].dst.name == "ax"
+    assert result.complete
+    assert result.evidence is not None
+    assert result.evidence.offset_copy.instr_addr == 0x1007
+    assert result.evidence.segment_copy.instr_addr == 0x1005

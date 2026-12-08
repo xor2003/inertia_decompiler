@@ -3,7 +3,8 @@
 
 Layer: Semantics.
 Responsibility: classify exact identity operations on decoded x86-16 register
-values for downstream Alias and recovery-metadata consumers.
+values for downstream Alias and recovery-metadata consumers, and prove which
+decoded instructions leave a register's value untouched.
 Forbidden: source/COD/rendered-C inference or call-argument materialization.
 Owns instruction effects, flags, branch meaning, and expression interpretation.
 Do not perform alias-state ownership, widening, lowering/materialization,
@@ -22,6 +23,7 @@ from capstone import CsError
 from capstone.x86_const import X86_OP_REG
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
 import operator
 import builtins
 
@@ -30,6 +32,7 @@ __all__ = (
     "ByteReturnExtensionKind8616",
     "decoded_ax_read_view_8616",
     "decoded_byte_return_extension_8616",
+    "decoded_instruction_leaves_register_untouched_8616",
     "decoded_instruction_preserves_register_value_8616",
     "decoded_instruction_self_clears_register_8616",
     "decoded_register_bit_effects_8616",
@@ -90,6 +93,18 @@ _REGISTER_VALUE_FAMILIES_8616: dict[str, frozenset[str]] = {
     parent: frozenset(name for name, view in builtins.iter(_REGISTER_VALUE_VIEWS_8616.items()) if operator.eq(view[0], parent))
     for parent, _offset, _size in builtins.iter(_REGISTER_VALUE_VIEWS_8616.values())
 }
+# Capstone 5.0.7 (16-bit mode) reports none of these instructions' accumulator
+# access in ``regs_access`` although each reads or writes AL, AH or AX.
+_UNREPORTED_ACCUMULATOR_MNEMONICS_8616: frozenset[str] = frozenset({
+    "aaa", "aad", "aam", "aas", "daa", "das",
+    "insb", "insd", "insw", "outsb", "outsd", "outsw",
+    "xlat", "xlatb",
+})
+# These transfer into code the decoder of one instruction never sees, so no
+# register value is proved for what follows them.
+_UNSEEN_CONTINUATION_MNEMONICS_8616: frozenset[str] = frozenset({
+    "hlt", "int", "into", "iret", "rsm", "sysexit", "sysenter",
+})
 
 
 @cython.ccall
@@ -267,6 +282,34 @@ def decoded_instruction_preserves_register_value_8616(
         return False
     repeated = _same_decoded_register_pair_8616(decoded)
     return mnemonic in {"and", "mov", "or"} and repeated in register_value_family_8616(register)
+
+
+@cython.ccall
+def decoded_instruction_leaves_register_untouched_8616(
+    instruction: object,
+    register: object,
+) -> cython.bint:
+    """Prove one decoded instruction neither reads nor writes any bit of ``register``.
+
+    The decoded register effects must be available and empty for the register's
+    view. An instruction whose accumulator access the decoder does not report,
+    and one that continues into code no decoder sees (a call, an interrupt, a
+    halt, a system transfer), refuses: nothing is proved about the register
+    there. An instruction without decoded register detail refuses as well.
+    """
+    decoded = cast(_Instruction8616, instruction)
+    try:
+        mnemonic = str(decoded.mnemonic).lower()
+    except AttributeError:
+        return False
+    if (
+        mnemonic in _UNREPORTED_ACCUMULATOR_MNEMONICS_8616
+        or mnemonic in _UNSEEN_CONTINUATION_MNEMONICS_8616
+        or is_x86_16_call_mnemonic_8616(mnemonic)
+    ):
+        return False
+    effects = cast("tuple[int, int] | None", decoded_register_bit_effects_8616(instruction, register))
+    return effects is not None and effects[0] == 0 and effects[1] == 0
 
 
 @cython.ccall

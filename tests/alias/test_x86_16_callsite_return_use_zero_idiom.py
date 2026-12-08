@@ -205,3 +205,59 @@ def test_linear_return_use_retains_byte_extension_until_ax_use(
     assert return_register == "ax"
     assert return_used is True
     assert return_use_kind is CallsiteReturnUseKind8616.VALUE
+
+
+def _decoded_window(code: str) -> tuple[object, ...]:
+    """Decode one call and its successors as the pipeline's instruction wrappers."""
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    return tuple(
+        SimpleNamespace(insn=insn, mnemonic=insn.mnemonic, address=insn.address, size=insn.size)
+        for insn in decoder.disasm(bytes.fromhex(code), 0x1000)
+    )
+
+
+_RETURNED_ADDRESS_READ = "8b f0"  # mov si,ax: the caller reads the returned address
+
+
+@pytest.mark.parametrize("barrier", [
+    "83 c4 0a",  # add sp,10: caller cleanup
+    "8d 7e ec",  # lea di,[bp-20]: the copy destination
+    "bf d8 01",  # mov di,0x1d8
+    "57",        # push di
+])
+def test_return_use_sees_through_instructions_that_leave_ax_untouched(barrier: str) -> None:
+    """A caller reads the returned value after instructions that leave AX alone."""
+    insns = _decoded_window("e8 33 ff " + barrier + " " + _RETURNED_ADDRESS_READ)
+    reader_address = insns[-1].address
+
+    return_register, return_used, return_use_kind = _return_use_after_call(
+        SimpleNamespace(), insns, 0, 0x1000)
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (return_register, return_used, return_use_kind) == (
+        "ax", True, CallsiteReturnUseKind8616.VALUE)
+    assert fact.verdict is CallerReturnUseVerdict8616.USED
+    assert fact.kind is CallsiteReturnUseKind8616.VALUE
+    assert fact.witness_instruction_addr == reader_address
+
+
+@pytest.mark.parametrize("barrier", [
+    "d7",        # xlat
+    "d4 0a",     # aam
+    "27",        # daa
+    "6c",        # insb
+    "6e",        # outsb
+    "cd 21",     # int 21h
+    "f4",        # hlt
+    "e8 00 00",  # a nested call
+])
+def test_return_use_stops_at_an_instruction_with_an_unproved_effect(barrier: str) -> None:
+    """Nothing is proved about AX after an unreported accumulator effect or an unseen continuation."""
+    insns = _decoded_window("e8 33 ff " + barrier + " " + _RETURNED_ADDRESS_READ)
+
+    _register, return_used, _kind = _return_use_after_call(SimpleNamespace(), insns, 0, 0x1000)
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert return_used is False
+    assert fact.verdict is CallerReturnUseVerdict8616.UNUSED
