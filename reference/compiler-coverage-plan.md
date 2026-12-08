@@ -6056,6 +6056,25 @@ work*; steps 4–7 of *Execution And Completion* are open.
    that the naming moves one statement earlier must leave every other compared
    family unchanged; a wrong resolution would hide a real write change, so the
    rule has to refuse everything but that exact shape.
+   **Shape of that route (read further, 2026-12-08, 17:10).** The hook has a
+   precedent: `_cvariable_location_fingerprint_impl_8616` in
+   `inertia/validation/tail_validation_fingerprint.py` already resolves a
+   named variable through a proof kept on the codegen
+   (`_widened_carrier_slot_fingerprint_8616`, for widened carriers), and
+   `_assignment_write_locations_8616` reaches every write-location consumer,
+   per-pass and final. A named offset needs the same kind of resolution: a
+   variable named by the naming step fingerprints as its defining expression.
+   The validation must not trust a map written by the pass — it has to verify
+   from the tree that the variable is defined once, by a pure expression, in
+   the statement immediately before its only use; the naming step of the draft
+   emits exactly that shape (`.cache/agent-tool-output/segmented_argument_naming.draft.py`).
+   The pass needs a home that needs no new file: the draft is a new module,
+   and a new module is registered in `tools/dev/test_ownership_manifest.py` and
+   the Makefile lists, which carry other sessions' uncommitted edits, so the
+   function belongs in an existing clean optimization module with one spec in
+   `pass_driver.py`. Confirmed again on 2026-12-08 (17:08, scratch export
+   tree, `sub_1f60`): the per-pass validation rejects the draft
+   (`pass=optimization:segmented_argument_naming verdict=changed`, restored).
    `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
    proof or a byte-proven helper contract in the manner of the stack probes).
