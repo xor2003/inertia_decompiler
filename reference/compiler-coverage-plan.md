@@ -1103,14 +1103,17 @@ cells hold a suite pass; strict accepted coverage is 0 of 118.
 at launch, the same tree). No new suite pass. `word_comparisons@msc51`
 `decompile_failed`: its `main` `0x211d` "Timed out after 121s" on a quiet
 host — on the tree with cut #9 the cell holds no pass (it passed once, in
-`sweep-1207d`), so the passes claimed for the current tree are two:
+`sweep-1207d`); from `sweep-1208a` the tree with cut #9 holds the passes of
 `bitfield_neighbors@msc51` and `array_pointer_writes@bc31`.
 `bitfield_neighbors@bc31` `decompile_failed` as before. `multidim_alias@msc51`
 ended without a verdict: its `main` `0x1ab8` ended `conditional` inside the
 budget for the first time (119.4 s), the whole-file C compiled, the DOS link
 refused the file's `inertia_flags` reference (a dead cycle of flag
 recombinations keeps the EFLAGS read at entry alive), and the suite then
-crashed in its classifier (`KeyError: 'fallback_rebuild'`). Details, the A/B
+crashed in its classifier (`KeyError: 'fallback_rebuild'`). `sweep-1208d`
+(02:12–02:14, probe 0.84 s) gave `branches_loops@msc51` its pass on this tree
+(138 s) — three whole-file conditional suite passes on the current tree.
+Details, the A/B
 that clears cut #9 of the runtime question, the corrected reading of the
 MS C `C1056` gate and the `real_mode_linear` split commit are in known-issues.
 
@@ -5953,16 +5956,16 @@ the table "The ten other cells, by first refusal" under *Acceptance and current
 work*; steps 4–7 of *Execution And Completion* are open.
 
 1. Quiet-host suite evidence (machine probe at the 0.9–1.0 s reference). On
-   the tree with cut #9 two cells hold a whole-file conditional suite pass:
+   the tree with cut #9 three cells hold a whole-file conditional suite pass:
    `bitfield_neighbors@msc51` (153 s) and `array_pointer_writes@bc31` (174 s),
-   both in `sweep-1208a`. `sweep-1208c` (2026-12-08 night, probe 0.83 s) added
-   none: `word_comparisons@msc51` lost its `main` to the stage budget again
-   ("Timed out after 121s" on a quiet host; the cell passed once, in
-   `sweep-1207d`), `bitfield_neighbors@bc31` ended as in `sweep-1208a`, and
-   `multidim_alias@msc51` ended without a verdict (item 6a).
-   `branches_loops@msc51` has no suite run on this tree: its pass is from
-   `sweep-1207d` and `sweep-1207e`. Cut #9 did not move the runtime of the
-   `word_comparisons` `main` (direct-lane A/B in known-issues).
+   both in `sweep-1208a`, and `branches_loops@msc51` (138 s, `sweep-1208d`,
+   2026-12-08 night, probe 0.84 s). `sweep-1208c` (the same night, probe
+   0.83 s) added none: `word_comparisons@msc51` lost its `main` to the stage
+   budget again ("Timed out after 121s" on a quiet host; the cell passed once,
+   in `sweep-1207d`), `bitfield_neighbors@bc31` ended as in `sweep-1208a`,
+   and `multidim_alias@msc51` ended without a verdict (item 6a). Cut #9 did
+   not move the runtime of the `word_comparisons` `main` (direct-lane A/B in
+   known-issues).
 2. `array_pointer_writes@msc51`: the only cell whose suite verdict is a wrong
    rebuilt program after a `conditional` decompile. Night reading (known-issues,
    section of the cell): two coupled cuts. (A) The native stack tracker adapter
@@ -6021,9 +6024,13 @@ work*; steps 4–7 of *Execution And Completion* are open.
    harness defines no such symbol on purpose. The suite then crashed in its
    own classifier (`KeyError: 'fallback_rebuild'` in
    `tools/compiler_toolchain/compiler_coverage_result.py` when a rebuilt
-   program does not run as expected), so the cell has no verdict. Both owners
-   are outside this session's reach at present: the cycle needs a fixpoint
-   liveness with the compared validation as evidence, and the classifier
+   program does not run as expected), so the cell has no verdict. The cycle's
+   owner is the dead-code elimination ladder
+   (`inertia/postprocess/optimization/dce*.py`, no uncommitted edits): it keeps
+   a value that has one read outside its own block, and two runtime experiments
+   excluded the loop back-edge rule and register observability as the cause.
+   Removing a dead cycle needs a liveness that starts from observable
+   statements, with the compared validation as the evidence. The classifier
    module carries uncommitted edits.
 7. `word_comparisons@bc31` and `multidim_alias@bc31`: the IR census context
    (20,000 units) and selector-dependent jump windows — cost and evidence
