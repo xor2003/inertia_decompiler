@@ -6043,6 +6043,19 @@ work*; steps 4–7 of *Execution And Completion* are open.
    (`segmented_writes` delta), so the step needs either a delta arm in
    `decompiler_postprocess_stage.py` or a write-location fingerprint that
    resolves an adjacent temporary; neither is in the tree.
+   For the second route (read, 2026-12-08 afternoon, not implemented): the
+   fingerprint owner is `inertia/validation/tail_validation_fingerprint.py`
+   (clean) — `_location_fingerprint` → `_deref_location_fingerprint_8616`;
+   its `resolve_copy_alias` flag concerns dirty expressions, not temporaries.
+   `_assignment_write_locations_8616` (`inertia/validation/tail_validation.py`,
+   clean) receives only the left-hand side, and its two call sites — the block
+   walk and the assignment recorder — each iterate statements, so a per-block
+   map of temporaries defined by the immediately preceding statement can be
+   threaded from there. The substituted fingerprint must equal the one of the
+   original address expression, and the reads of `inertia_ebp` and `flags_5`
+   that the naming moves one statement earlier must leave every other compared
+   family unchanged; a wrong resolution would hide a real write change, so the
+   rule has to refuse everything but that exact shape.
    `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
    proof or a byte-proven helper contract in the manner of the stack probes).
