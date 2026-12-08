@@ -5985,7 +5985,13 @@ work*; steps 4–7 of *Execution And Completion* are open.
    in `sweep-1207d`), `bitfield_neighbors@bc31` ended as in `sweep-1208a`,
    and `multidim_alias@msc51` ended without a verdict (item 6a). Cut #9 did
    not move the runtime of the `word_comparisons` `main` (direct-lane A/B in
-   known-issues).
+   known-issues). **On the current tree** (with `0145e0923`, the dead-flag
+   carrier cut) four cells hold a whole-file conditional suite pass — the
+   three above, reconfirmed in `sweep-1208e` and `-1208f`, and
+   `multidim_alias@msc51` (`sweep-1208j`, 171 s, probe 0.60 s) — and
+   `word_comparisons@msc51` holds none: its `main` met the budget in
+   `sweep-1208k` (load about 10) and in `sweep-1208l` (probe 0.71 s). Strict
+   accepted coverage is 0 of 118.
 2. `array_pointer_writes@msc51`: the only cell whose suite verdict is a wrong
    rebuilt program after a `conditional` decompile. Night reading (known-issues,
    section of the cell): two coupled cuts. (A) The native stack tracker adapter
