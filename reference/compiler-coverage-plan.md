@@ -1043,7 +1043,7 @@ unchanged at 0 of 118 cells. The ten other cells, by first refusal:
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
-| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load). Fixed on 12-07 evening by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm — see the paragraph below the table): direct lane exit 5 `conditional` on the rebuilt module (6 min 38 s under host load 14–22, same C with the pass served from source). Suite lane, `sweep-1208c` (2026-12-08 night, quiet host): the `main` ended `conditional` inside the budget (119.4 s), MS C 5.1 compiled the whole-file C and the DOS link refused `_inertia_flags` — a dead cycle of flag recombinations keeps the EFLAGS read at entry alive, and the harness defines no such symbol — then the suite crashed in its classifier (`KeyError: 'fallback_rebuild'`): no verdict, and an earlier suite-shaped run stopped this `main` at its 127.9 s budget, so its runtime is the next question for the cell |
+| `multidim_alias@msc51` | `timed_out` | suite: timeout, inconclusive by the host rule; direct lane `main` `0x1ab8`: `Tail validation failed (structuring=conditional; postprocess=failed)` — the structured C nests two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`, the test of the outer `for`): the inner column loop becomes `if ((short)local_3a >= 4) break;` and `col = 0` stays outside, so rows 1 and 2 would be skipped; the postprocess discards its C for `duplicate-surface` and the final guard refuses (265 s under host load). Fixed on 12-07 evening by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm — see the paragraph below the table): direct lane exit 5 `conditional` on the rebuilt module (6 min 38 s under host load 14–22, same C with the pass served from source). Suite lane, `sweep-1208c` (2026-12-08 night, quiet host): the `main` ended `conditional` inside the budget (119.4 s), MS C 5.1 compiled the whole-file C and the DOS link refused `_inertia_flags` — a dead cycle of flag recombinations keeps the EFLAGS read at entry alive, and the harness defines no such symbol — then the suite crashed in its classifier (`KeyError: 'fallback_rebuild'`): no verdict. The cycle is closed (`0145e0923`, 2026-12-08: strong liveness after the DCE fixpoint removes pure register carriers that no retained statement reads, and the runtime-header accessor macros prove that they read no status flags): direct lane `main` 117 s and `sub_1a67` 38 s, 0 discards, no `inertia_flags`; the suite reruns `sweep-1208e`, `sweep-1208f` and `sweep-1208g` link the rebuilt program but stop the `main` at its 120 s budget while a VM runs on the host (127.6–128.0 s, machine probe 0.95–1.35 s) — inconclusive by the host rule; the quiet-host rerun `.cache/sweep-1208h` is pending; the `main` was on the edge of the budget before the cut (119.4 s), so its runtime is the next question for the cell |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
 **Sweep `.cache/sweep-1207d`** (2026-12-07 19:05–20:21, the tree with cuts #5–#8, `f44e5844b`;
@@ -1110,7 +1110,9 @@ ended without a verdict: its `main` `0x1ab8` ended `conditional` inside the
 budget for the first time (119.4 s), the whole-file C compiled, the DOS link
 refused the file's `inertia_flags` reference (a dead cycle of flag
 recombinations keeps the EFLAGS read at entry alive), and the suite then
-crashed in its classifier (`KeyError: 'fallback_rebuild'`). `sweep-1208d`
+crashed in its classifier (`KeyError: 'fallback_rebuild'`). The cycle is
+closed by `0145e0923` (item 6a: the cell's reruns now link and wait for a
+quiet host). `sweep-1208d`
 (02:12–02:14, probe 0.84 s) gave `branches_loops@msc51` its pass on this tree
 (138 s) — three whole-file conditional suite passes on the current tree.
 Details, the A/B
@@ -6017,21 +6019,37 @@ work*; steps 4–7 of *Execution And Completion* are open.
    collects, and the `multidim_alias@msc51` `main` ended at 119.4 s. Profile,
    then remove redundant work; budgets stay.
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
-   ended `conditional` inside the budget (119.4 s, `sweep-1208c`) fails one
-   step later. MS C 5.1 compiles the file and the linker refuses
-   `_inertia_flags`: two functions carry the EFLAGS read at entry through a
-   dead cycle of flag recombinations across the loop back edge, and the
-   harness defines no such symbol on purpose. The suite then crashed in its
-   own classifier (`KeyError: 'fallback_rebuild'` in
-   `tools/compiler_toolchain/compiler_coverage_result.py` when a rebuilt
-   program does not run as expected), so the cell has no verdict. The cycle's
-   owner is the dead-code elimination ladder
-   (`inertia/postprocess/optimization/dce*.py`, no uncommitted edits): it keeps
-   a value that has one read outside its own block, and two runtime experiments
-   excluded the loop back-edge rule and register observability as the cause.
-   Removing a dead cycle needs a liveness that starts from observable
-   statements, with the compared validation as the evidence. The classifier
-   module carries uncommitted edits.
+   ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
+   step later: MS C 5.1 compiled the file and the linker refused
+   `_inertia_flags`, carried by a dead cycle of flag recombinations across the
+   loop back edge in two functions, and the harness defines no such symbol on
+   purpose; the suite then crashed in its classifier (`KeyError:
+   'fallback_rebuild'` in
+   `tools/compiler_toolchain/compiler_coverage_result.py`), so the cell had
+   no verdict. **The cycle is closed** (`0145e0923`). Its owner was the
+   dead-code elimination ladder: every statement of the cycle is a
+   register-storage assignment (the entry reads are runtime-FLAGS live-ins
+   of the Lowering owner; the recombinations write the flags register, their
+   bit carriers instruction-addressed register storage), and the ladder keeps
+   every register-backed left side as an observable architectural write.
+   `inertia/postprocess/optimization/dce_strong_liveness.py` now removes a
+   pure register-storage assignment that no retained statement reads,
+   transitively, after the ordinary fixpoint; the runtime-header accessor
+   macros (`PTR_U*`, `SEG_U*`, `MEM_U*`, `MK_FP`, `SEG_PTR`) prove through
+   their owned tag that they read no status flags, which `sub_1a67` needed.
+   Neither function references `inertia_flags` (direct lane: 117 s and 38 s,
+   0 discards; the compared validation stayed equal in the experiment that
+   removed 55 statements). An earlier version of this item excluded register
+   observability as the cause on the strength of a probe whose log was never
+   written (it wrote to stderr, which the pipeline redirects); the correction
+   is in `reference/known-issues.md`. **The cell still has no verdict:** three
+   suite reruns on the rebuilt tree (`sweep-1208e`, `-1208f`, `-1208g`) end
+   `decompile_failed` because the `main` meets the 120 s function budget while
+   a VM runs on the host (127.6–128.0 s, machine probe 0.95–1.35 s; the quiet
+   sweep-1208c measured 0.83 s) — inconclusive by the host rule; the rerun
+   `.cache/sweep-1208h` waits for a quiet host (`quiet_then_run.sh`). The `main` was on the edge of the budget before the cut (119.4 s),
+   so its runtime is the cell's next question. The classifier module carries
+   uncommitted edits.
 7. `word_comparisons@bc31` and `multidim_alias@bc31`: the IR census context
    (20,000 units) and selector-dependent jump windows — cost and evidence
    structure, not limits.
