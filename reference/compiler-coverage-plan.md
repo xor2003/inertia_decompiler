@@ -1043,17 +1043,21 @@ a verdict** — the four passes (`bitfield_neighbors@msc51` 171 s,
 `array_pointer_writes@bc31` 220 s) and the first refusals of
 `array_pointer_writes@msc51`, `branches_loops@bc31`, `word_comparisons@msc51`
 and both `call_composition` cells; its five other cells were not run (the chain
-was stopped at its gate on a busy host):
+was stopped at its gate on a busy host). **`sweep-1208p` (2026-12-08, 16:10–18:59,
+the same tree, every case behind the quiet gate) ran those five: no verdict moved,
+and the rows below carry its receipts.** The chain's closing step — an in-process
+A/B of the observation scope on the `word_comparisons@msc51` `main` — was stopped
+at its gate (it repeats the measurements that entry already holds).
 | Cell | Verdict | First refusal |
 | --- | --- | --- |
-| `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: `validation_failed` — the postprocess discards its C for `stack_writes: -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`; the emitted pre-postprocess C fails at `call_argument_classes=5` (addresses passed through temporaries) and `control_flow=2`; the earlier `type_unproven`, `def_use`, member-placement and slot-identity gates are fixed (12-07) |
-| `struct_value_abi@msc51` | `decompile_failed` | `0x1f60` (`shift_mixrec`): `validation_failed` — MS C 5.1 `C1056: compiler limit : out of macro expansion space` at `GEN.C(216)`, the byte load of its third `movsw`, whose `SEG_U8` offset renders to 249 characters (`sweep-1208m`, 51 s; the direction term there is an entry live-in, not a missed `cld` — see the corrected entry in known-issues); `mixrec_score` `0x1fb6` decompiles `conditional`; `main` `0x1fdf` leaves no receipt before the stage timeout (370 s). History: `main` `0x1fdf`: `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`, 4 refusals; 79 s) — the callee returns a pointer to its static result and the caller copies it (`movsw ×4`) |
+| `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: `validation_failed` — the postprocess discards its C for `stack_writes: -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`; the emitted pre-postprocess C fails at `call_argument_classes=5` (addresses passed through temporaries) and `control_flow=2`; the earlier `type_unproven`, `def_use`, member-placement and slot-identity gates are fixed (12-07); `sweep-1208p`: the `main` stopped at 126 s and the cell ended `decompile_failed` in 280 s with its three callees `conditional` (11–15 s) — a timeout under host load, inconclusive by the host rule; the function sits on the edge of the budget |
+| `struct_value_abi@msc51` | `decompile_failed` | `main` `0x1fdf`: `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`; 4 raw facts, 1 normalized, none classified or materialized) in 46 s, `sweep-1208p` (254 s) — a receipt where `sweep-1208m` (370 s) left none before the stage timeout; the callee returns a pointer to its static result and the caller copies it (`movsw ×4`). History: `0x1f60` (`shift_mixrec`) failed the MS C 5.1 check with `C1056: compiler limit : out of macro expansion space` at `GEN.C(216)` — the byte load of its third `movsw`, whose `SEG_U8` offset renders to 249 characters (the direction term there is an entry live-in, not a missed `cld`); **closed on 2026-12-08 evening by the long-offset naming** (item 4: on the compiled tree `0x1f60` ends `conditional`, exit 5, and the suite's MS C 5.1 check passes on its function C); `mixrec_score` `0x1fb6` decompiles `conditional` (17 s). The suite-lane rerun of the cell is `sweep-1208q` |
 | `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: the function budget — its five other functions decompile `conditional` (9–20 s each) and the `main` is stopped at 122 s (`sweep-1208m`, machine probe 0.78), and at 121 s on the tree with the coordinate observation scope cut (`sweep-1208o`, probe 0.62). History: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `main` `0x2291`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x22b1` targets the switch function `0x225a`, whose body SP proof has no premise-free boundary (BC++ jump table `jmp word ptr cs:[bx+0x339]`) |
 | `word_comparisons@msc51` | `decompile_failed` | `main` `0x211d`: the function budget — its six other functions decompile `conditional` (6–20 s each) and the `main` is stopped at 121 s — at machine probe 0.78 (`sweep-1208m`) and again at 0.60, the quietest host state seen (`sweep-1208n`, 127 s wall), and at 122 s on the tree with the coordinate observation scope cut (`sweep-1208o`, probe 0.63); run uncapped the `main` ends `conditional` (item 6); the row was missing from this table until 2026-12-08 |
-| `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
-| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
-| `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
+| `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context; reconfirmed in `sweep-1208p` (195 s): six callees `conditional` in 3–13 s, the `main` `validation_failed` in 51 s |
+| `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s); `sweep-1208p` (2026-12-08 afternoon): `timed_out` (368 s) — `0x2212` and `0x2432` end `attempt=fallback validation=failed` on `call_interfaces: call stack input positions unproven`, `0x225d` is `conditional`, `0x2453` and `0x24ff` are `ok`, and the `main` `0x2281` gets none of the 360 s stage budget |
+| `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved`; reconfirmed in `sweep-1208p` (170 s): `0x2212` and `0x222e` `conditional`, the `main` `validation_failed` in 14 s — 15 call targets raw, none normalized (`STALE_SOURCE`), 45 jump facts all materialized |
 | `multidim_alias@msc51` | `passed` | suite: `passed` / `full_program` / `conditional` on a quiet host (`sweep-1208j`, 171 s; the `main` `0x1ab8` in 118 s of its 120 s budget, `sub_1a67` in 24 s). History: the structured C once nested two `while ((short)local_32 < 3)` loops for one JCC (`0x1ae6`), fixed on 12-07 by two owner cuts (the shared `while (true)` constant, then the CFG-proven roles of loop-body statements below the arm); then the DOS link refused the file's `inertia_flags` reference (a dead packed-FLAGS cycle), closed by `0145e0923` (strong liveness after the DCE fixpoint, the runtime accessor proof; direct lane 117 s and 38 s); four reruns under host load stopped the `main` at the budget before the quiet-host pass |
 | `call_composition` ×2 | `decompile_failed` | msc51 `main` `0x2056`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x2069` targets `apply_twice` (`0x1f90`), whose two indirect CALLs (`call word ptr [bp+4]`) leave its own stack effect unproven; bc31 `main` `0x22af` (the declared entry): the scoped CFG is unproved — `APPLICATION_EMPTY`, five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22e8 lacks a bound preservation proof`; in the run every call of `main` to a non-leaf callee (to `pick` `0x2247` and to `0x228b`) ends `entry_domain_call_callee_incomplete`, while its two calls to the leaf `compose` (`0x2228`) keep a required scope (49–66 s) |
 
@@ -6075,6 +6079,31 @@ work*; steps 4–7 of *Execution And Completion* are open.
    `pass_driver.py`. Confirmed again on 2026-12-08 (17:08, scratch export
    tree, `sub_1f60`): the per-pass validation rejects the draft
    (`pass=optimization:segmented_argument_naming verdict=changed`, restored).
+   **Done (2026-12-08, evening; evidence and the traps of the port are in
+   known-issues).** The second route is in the tree, in four clean modules and
+   without a spec in `pass_driver.py`: a spec of its own, and a naming at the
+   end of the dedupe pass, each lost the store offsets again before the emitted
+   C, because angr regenerates the tree and the CLI re-materializes store
+   destinations after the optimization step. `name_long_segmented_access_offsets_8616`
+   (`inertia/postprocess/optimization/local_declarations.py`) now runs as the
+   last step of the carrier cleanup `prune_adjacent_temporary_copy_assignments_8616`,
+   which both the stage and the emission-time cleanup run on the live C AST. It
+   names a segmented-access offset of 120 characters or more only when the
+   offset is pure (`offset_expression_is_pure_8616`,
+   `inertia/lowering/runtime_segment_access.py`) and its assignment makes no
+   call and evaluates no conditional operator; every other candidate stays with
+   a typed refusal and the account is published on the codegen.
+   `inertia/validation/tail_validation.py` resolves a write location through a
+   temporary that the preceding statement defines from a pure expression — the
+   index is derived from the tree at every collect, not read from the pass — so
+   a named store keeps the fingerprint of its address expression and the
+   per-pass validation needs no delta arm in the stage. On the compiled tree
+   `sub_1f60` ends `conditional` (exit 5) and the suite's MS C 5.1 check passes
+   on its function C where the `sweep-1208p` payload fails with `C1056`. The
+   compiled eight-file regression keeps every baseline verdict (30 failed, 505
+   passed, 21 new tests). **The cell's first refusal is now its `main`
+   `0x1fdf`** (`Cannot reopen unproved call contexts`), whose owner carries
+   another session's uncommitted edits; the suite-lane rerun is `sweep-1208q`.
    `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
    proof or a byte-proven helper contract in the manner of the stack probes).
@@ -6141,6 +6170,12 @@ work*; steps 4–7 of *Execution And Completion* are open.
    call-target entries still replay). Five cells of the sweep were not run
    (`bitfield_neighbors@bc31`, `struct_value_abi` ×2, `word_comparisons@bc31`,
    `multidim_alias@bc31`): the chain was stopped at its gate on a busy host.
+   **`sweep-1208p` ran them in the afternoon (16:10–18:59): no verdict moved.**
+   Both cost cuts leave the typed first refusal of each of the five as it was;
+   `struct_value_abi@msc51` is the only one whose set of receipts changed, because
+   its `main` `0x1fdf` now ends in 46 s with `Cannot reopen unproved call
+   contexts` where it earlier left no receipt (the scoreboard table and
+   known-issues carry the five receipts).
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
    step later: MS C 5.1 compiled the file and the linker refused
@@ -6182,7 +6217,16 @@ work*; steps 4–7 of *Execution And Completion* are open.
    uncommitted edits.
 7. `word_comparisons@bc31` and `multidim_alias@bc31`: the IR census context
    (20,000 units) and selector-dependent jump windows — cost and evidence
-   structure, not limits.
+   structure, not limits. **Receipts of `sweep-1208p` (2026-12-08):** in
+   `0x22f3` the receipt is `Alias consumption refused: IR evidence is
+   unknown_refuse` — `blocking_stage` IR, `failure` `stage_not_produced` —
+   51 s in, after its six callees decompiled `conditional` in 3–13 s (earlier
+   probes attribute it to the per-context work cap: known-issues, the entry on
+   that `main`); in `0x226d` the jump side closes (45 raw facts, 8
+   normalized, classified and materialized, none failed) and the refusal is the
+   call-target side alone: 15 raw targets, none normalized, 15 failures
+   (`STALE_SOURCE`), so the retained dependencies do not close over the source
+   CALL census; `application_status` is `STALE_INPUT`.
 8. The undeclared lane: `full_program_accepted` needs the C startup
    authenticated (owner projects U1–U4); 0 of 118 cells are accepted.
 9. The matrix cells outside first16 and the Watcom lane.
