@@ -4,12 +4,26 @@ from dataclasses import replace
 
 import pytest
 
-from inertia.ir.entry_projection_mode import EntryProjectionMode8616
+from inertia.ir.declared_entry_pipeline import (
+    prepare_declared_entry_pipeline_8616,
+    retain_declared_entry_pipeline_8616,
+)
+from inertia.ir.entry_projection_mode import (
+    EntryProjectionMode8616,
+    entry_projection_mode_for_scope_8616,
+)
+from inertia.ir.scoped_function_ir_view import ScopedFunctionIRView8616
+from inertia.ir.segment_state import build_x86_16_segment_state_artifact
 from inertia.semantics.call_stack_effect_pipeline import (
     CallSemanticProjection8616,
+    _publish_semantic_artifacts_8616,
     build_semantic_function_ssa_8616,
 )
-from inertia.semantics.scoped_call_projection import ScopedCallSemanticInput8616, scoped_call_blocks_8616
+from inertia.semantics.scoped_call_projection import (
+    ScopedCallSemanticInput8616,
+    scoped_call_blocks_8616,
+    scoped_call_semantic_input_8616,
+)
 from inertia.validation.declared_entry_premise import (
     EntryPremiseStatus8616,
     collect_entry_premise_8616,
@@ -49,3 +63,85 @@ def test_native_near_call_semantic_projection_stays_conditional() -> None:
     refused = collect_entry_premise_8616(project, codegen)
     assert refused is not None
     assert refused.status is EntryPremiseStatus8616.REFUSED
+
+
+def _declared_projection() -> tuple[object, object, object, object]:
+    """Build a declared control-only entry whose call-Semantics projection is complete."""
+    import inertia.ir.entry_domain_call_preservation as call_owner
+    from tests.lowering.test_scoped_call_stack_inputs import _codegen_for
+    from tests.support.scoped_stack_fixture import (
+        CALLEE_LOOP,
+        CALLER,
+        CALLSITE,
+        build_scoped_stack_parts_8616,
+    )
+
+    parts = build_scoped_stack_parts_8616(4, CALLEE_LOOP, two_calls=False)
+    project = parts['project']
+    codegen = _codegen_for(project, CALLER, (CALLSITE,))
+    call_owner.install_real16_invocation_source_8616(
+        project,
+        call_owner.Real16InvocationSource8616(
+            boot=parts['boot'], boot_recompute=parts['recompute'],
+            callsite_index=parts['index'], function_entries=(parts['admission'],),
+        ),
+    )
+    entry = prepare_declared_entry_pipeline_8616(project, codegen, CALLER)
+    retain_declared_entry_pipeline_8616(codegen, entry)
+    source = entry.bundle.artifact
+    scoped = scoped_call_semantic_input_8616(
+        project, codegen, project.kb.functions.function(addr=CALLER, create=True), source,
+    )
+    assert scoped is not None
+    effects, outputs, ssa = build_semantic_function_ssa_8616(
+        project, scoped.function, ir_artifact=scoped.input_ir,
+    )
+    _publish_semantic_artifacts_8616(
+        project, codegen, source, effects, outputs, ssa, scoped_input=scoped,
+    )
+    codegen._inertia_segment_state_artifact = build_x86_16_segment_state_artifact(
+        source, invocation_scope=entry.scope, scoped_view=entry.view,
+    )
+    return project, codegen, entry, codegen._inertia_call_semantic_projection_8616
+
+
+def test_declared_projection_premise_authenticates_the_view_once_per_collect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A complete projection consumed its view in this call; the collect does not replay it again."""
+    project, codegen, entry, projection = _declared_projection()
+    assert entry_projection_mode_for_scope_8616(entry.scope) is EntryProjectionMode8616.CONTROL_ONLY
+    assert projection.complete
+    replays: list[object] = []
+    real = ScopedFunctionIRView8616._validated_application_for
+
+    def counted(self: object, *args: object) -> object:
+        replays.append(self)
+        return real(self, *args)
+
+    monkeypatch.setattr(ScopedFunctionIRView8616, '_validated_application_for', counted)
+    receipt = collect_entry_premise_8616(project, codegen)
+    assert receipt is not None and receipt.status is EntryPremiseStatus8616.CONDITIONAL
+    # One authentication of the scoped view: the projection's own.
+    assert len(replays) == 1 and replays[0] is entry.view
+    # A binding without a scoped input is refused before any replay.
+    state = codegen._inertia_segment_state_artifact
+    codegen._inertia_call_semantic_projection_8616 = replace(projection, scoped_input=None)
+    replays.clear()
+    assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+    assert replays == []
+    # Raw input has no projection: the collect authenticates the view itself.
+    codegen._inertia_vex_ir_artifact = state.source_artifact
+    codegen._inertia_call_semantic_projection_8616 = None
+    replays.clear()
+    assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.CONDITIONAL
+    assert len(replays) == 1 and replays[0] is entry.view
+    # Changed native bytes are refused by the next collect's own authentication.
+    codegen._inertia_vex_ir_artifact = projection.outputs.function
+    codegen._inertia_vex_ir_function_ssa = projection.function_ssa
+    codegen._inertia_call_semantic_projection_8616 = projection
+    assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.CONDITIONAL
+    project.loader.memory.store(entry.bundle.artifact.function_addr, b'\x90')
+    replays.clear()
+    assert collect_entry_premise_8616(project, codegen).status is EntryPremiseStatus8616.REFUSED
+    assert replays and all(view is entry.view for view in replays)

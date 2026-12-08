@@ -6113,10 +6113,13 @@ work*; steps 4–7 of *Execution And Completion* are open.
    `main`, which needs about 180 s on a lightly loaded host: the per-pass
    postprocess loop (eleven passes at 6–12 s) is the rest, and its cost is in
    the callsite-input owner and the per-pass stage, which carry other sessions'
-   uncommitted edits. The next redundancy with a clean owner is one replay per
-   summary collect (the collect authenticates the scoped view twice); a sound
-   skip needs a test world with a declared control-only entry and a complete
-   projection, which does not exist yet. Five cells of the sweep were not run
+   uncommitted edits. **Second cut, same afternoon:** each entry-premise
+   collect replayed the scoped view twice (the projection's authentication,
+   then its own `complete_for`); the binding is now typed
+   (`CodegenSourceBinding8616`) and a complete control-only projection's
+   authentication is the collect's one authentication (eight collects of
+   that `main`: 7.3 s → 0.0 s in `complete_for`; emitted C byte-identical;
+   call-target entries still replay). Five cells of the sweep were not run
    (`bitfield_neighbors@bc31`, `struct_value_abi` ×2, `word_comparisons@bc31`,
    `multidim_alias@bc31`): the chain was stopped at its gate on a busy host.
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`

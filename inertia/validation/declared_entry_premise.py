@@ -21,6 +21,7 @@ from enum import StrEnum
 import cython
 
 from inertia.ir.core import IRFunctionArtifact
+from inertia.ir.entry_projection_mode import EntryProjectionMode8616
 from inertia.ir.near_call_jump_scope import NearCallJumpScope8616
 from inertia.ir.real16_invocation_domain import DeclaredFunctionEntryLink8616, Real16InvocationKind8616
 from inertia.ir.scoped_function_ir_view import ScopedFunctionIRView8616
@@ -52,6 +53,32 @@ class EntryPremiseAuthority8616(StrEnum):
     NATIVE_NEAR_CALL = 'native_near_call'
 
 
+class SourceBindingStatus8616(StrEnum):
+    """How the codegen attachments bind to the state's source artifact."""
+
+    RAW_IR = 'raw_ir'
+    AUTHENTICATED_PROJECTION = 'authenticated_projection'
+    REFUSED = 'refused'
+
+
+@dataclasses.dataclass(frozen=True, )
+class CodegenSourceBinding8616:
+    """Typed result of binding the codegen attachments to one source artifact.
+
+    ``view``, ``scope`` and ``mode`` name the scoped view, the consuming entry
+    and the projection mode of the authentication that ran in this call; they
+    are set only for ``AUTHENTICATED_PROJECTION`` and are never retained past it.
+    """
+
+    status: SourceBindingStatus8616
+    view: object = None
+    scope: object = None
+    mode: object = None
+
+
+_REFUSED_BINDING_8616 = CodegenSourceBinding8616(SourceBindingStatus8616.REFUSED)
+
+
 @dataclasses.dataclass(frozen=True, )
 class EntryPremiseReceipt8616:
     """Immutable canonical projection of one freshly authenticated scope."""
@@ -73,7 +100,9 @@ def _receipt(status: EntryPremiseStatus8616, payload: object) -> EntryPremiseRec
 
 
 @cython.ccall
-def _codegen_source_bound_8616(project: object, codegen: object, state: SegmentStateArtifact) -> cython.bint:
+def _codegen_source_bound_8616(
+    project: object, codegen: object, state: SegmentStateArtifact,
+) -> CodegenSourceBinding8616:
     """Bind native IR or its authenticated, private call-Semantics projection."""
     current: object
     current_ssa: object
@@ -85,24 +114,55 @@ def _codegen_source_bound_8616(project: object, codegen: object, state: SegmentS
     current = getattr(codegen, '_inertia_vex_ir_artifact', None)
     projection = getattr(codegen, '_inertia_call_semantic_projection_8616', None)
     if current is state.source_artifact and projection is None:
-        return True
+        return CodegenSourceBinding8616(SourceBindingStatus8616.RAW_IR)
     if not isinstance(projection, CallSemanticProjection8616) or projection.scoped_input is None:
-        return False
+        return _REFUSED_BINDING_8616
     current_ssa = getattr(codegen, '_inertia_vex_ir_function_ssa', None)
     context = projection.scoped_input
-    return bool(
+    if not (
         isinstance(current, IRFunctionArtifact) and isinstance(current_ssa, SSAFunctionArtifact)
         and projection.source_ir is state.source_artifact
         and context.project is project
         and context.scope is (state.near_call_scope or state.invocation_scope)
         and context.view is state.scoped_view
         and projection.matches_codegen(current, current_ssa) and projection.complete
+    ):
+        return _REFUSED_BINDING_8616
+    return CodegenSourceBinding8616(
+        SourceBindingStatus8616.AUTHENTICATED_PROJECTION, context.view, context.scope, context.projection_mode,
+    )
+
+
+@cython.ccall
+def _view_consumed_by_projection_8616(
+    binding: CodegenSourceBinding8616, view: object, scope: object,
+) -> cython.bint:
+    """Return whether the projection's authentication already consumed this view under this entry.
+
+    ``ScopedCallSemanticInput8616.authenticate`` consumed the same view object
+    under the same consuming entry in this same call, and a control-only entry
+    consumed it in the mode ``complete_for`` would repeat; that consume runs the
+    view's own replay plus the coverage checks. A call-target entry consumed it
+    in its wider mode, which is not the check ``complete_for`` makes, so that
+    entry still replays the view here.
+    """
+    return bool(
+        binding.status is SourceBindingStatus8616.AUTHENTICATED_PROJECTION
+        and binding.view is view
+        and binding.scope is scope
+        and binding.mode is EntryProjectionMode8616.CONTROL_ONLY
     )
 
 
 @cython.ccall
 def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremiseReceipt8616 | None:
-    """Authenticate attached scoped state once; never discover ambient declarations."""
+    """Authenticate attached scoped state once; never discover ambient declarations.
+
+    A projection's authentication that consumed the scoped view under the
+    consuming entry in this call is that one authentication: the view is not
+    replayed again for it. Raw input, and every other binding, authenticates
+    the view itself.
+    """
     scope: object
     state: object
     view: object
@@ -135,9 +195,13 @@ def collect_entry_premise_8616(project: object, codegen: object) -> EntryPremise
     if scope.project is not project or state.source_artifact is not link.artifact:
         return refused
     started = time.perf_counter()
-    bound = _codegen_source_bound_8616(project, codegen, state)
+    binding = _codegen_source_bound_8616(project, codegen, state)
     bound_at = time.perf_counter()
-    closed = bound and view.source_artifact is link.artifact and view.complete_for(scope)
+    closed = (
+        binding.status is not SourceBindingStatus8616.REFUSED
+        and view.source_artifact is link.artifact
+        and (_view_consumed_by_projection_8616(binding, view, scope) or view.complete_for(scope))
+    )
     _log_scoped_8616(
         "[entry-premise] declared function=%#x bound=%.3fs complete=%.3fs closed=%s",
         link.artifact.function_addr, bound_at - started, time.perf_counter() - bound_at, closed,
@@ -183,9 +247,12 @@ def _collect_near_call_premise_8616(
     if view.source_artifact is not scope.artifact or view.near_call_scope is not scope:
         return refused
     started = time.perf_counter()
-    bound = _codegen_source_bound_8616(project, codegen, state)
+    binding = _codegen_source_bound_8616(project, codegen, state)
     bound_at = time.perf_counter()
-    closed = bound and view.complete_for(scope)
+    closed = (
+        binding.status is not SourceBindingStatus8616.REFUSED
+        and (_view_consumed_by_projection_8616(binding, view, scope) or view.complete_for(scope))
+    )
     _log_scoped_8616(
         "[entry-premise] near-call function=%#x bound=%.3fs complete=%.3fs closed=%s",
         scope.artifact.function_addr, bound_at - started, time.perf_counter() - bound_at, closed,
