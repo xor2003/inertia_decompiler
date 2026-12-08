@@ -52,6 +52,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CTypeCast,
     CUnaryOp,
     CVariable,
+    CVariableField,
     CWhileLoop,
 )
 from angr.sim_type import SimTypeBottom
@@ -4847,13 +4848,29 @@ def summarize_x86_16_tail_validation_records(
 
 
 @cython.ccall
+def _record_variable_location_8616(
+    node: TailValidationValue, project: TailValidationValue, observed_locations: StackObservedLocations8616
+) -> None:
+    """Record the storage that a read of a variable or of a frame-object member observes."""
+    location: object
+    location = _location_fingerprint(node, project)
+    if isinstance(node, CVariable) or (isinstance(location, str) and location.startswith("stack_slot:")):
+        observed_locations.add(location)
+
+
+@cython.ccall
 def _record_expr_locations(
     node: TailValidationValue, project: TailValidationValue, observed_locations: StackObservedLocations8616
 ) -> None:
     """Retain direct address exposure separately from ordinary value reads."""
     arg: object
-    if isinstance(node, CVariable):
-        observed_locations.add(_location_fingerprint(node, project))
+    if isinstance(node, (CVariable, CVariableField)):
+        # A member of a local frame object is one storage location. Its read in
+        # an observed position observes that member exactly as the scalar read
+        # observed the scalar before the frame-object pass, so a store to the
+        # member stays an observable write. A member reached through a pointer
+        # reads the pointer and names no stack slot of its own.
+        _record_variable_location_8616(node, project, observed_locations)
         return
     if isinstance(node, CTypeCast):
         _record_expr_locations(node.expr, project, observed_locations)

@@ -1137,6 +1137,7 @@
     "tests/validation/test_generation_pair_purity_review.py",
     "tests/validation/test_x86_16_tail_validation_micro_slices.py",
     "tests/validation/test_cite_observed_locations.py",
+    "tests/validation/test_x86_16_observed_frame_object_members.py",
     "tests/validation/test_x86_16_tail_validation_projection_coordinates.py",
     "tests/validation/test_x86_16_tail_validation_routing.py",
     "tests/validation/test_x86_16_tail_validation_selector_returns.py",

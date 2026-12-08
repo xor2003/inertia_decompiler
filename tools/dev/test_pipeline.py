@@ -576,6 +576,7 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/postprocess/test_x86_16_dce_purity.py",
     "tests/validation/test_x86_16_tail_validation_alias_cycles.py",
     "tests/validation/test_cite_observed_locations.py",
+    "tests/validation/test_x86_16_observed_frame_object_members.py",
     "tests/validation/test_x86_16_validation_owned_condition_precision.py",
     "tests/postprocess/test_x86_16_trivial_copy_optimization.py",
     "tests/widening/test_x86_16_widening_copyprop.py",

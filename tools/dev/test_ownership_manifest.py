@@ -4010,6 +4010,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         paths=("inertia/validation/tail_validation.py",),
         tests=(
             "tests/validation/test_cite_observed_locations.py",
+            "tests/validation/test_x86_16_observed_frame_object_members.py",
             "tests/validation/test_x86_16_validation_dataflow.py::"
             "test_tail_validation_refuses_def_use_failure_even_when_baseline_already_lost_definition",
             "tests/validation/test_x86_16_validation_control_flow.py::"
