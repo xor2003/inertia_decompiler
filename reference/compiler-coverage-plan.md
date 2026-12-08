@@ -1035,14 +1035,22 @@ keeps four whole-file conditional passes: `bitfield_neighbors@msc51` (187 s),
 unchanged at 0 of 118 cells. The ten other cells, by first refusal (all ten are
 still refused; `multidim_alias@msc51` passed in `sweep-1208j` and keeps its row
 for history; the three `msc51` rows are refreshed from `sweep-1208m`, which waited
-for a quiet host, and the `word_comparisons@msc51` row was missing until 2026-12-08):
+for a quiet host, and the `word_comparisons@msc51` row was missing until 2026-12-08).
+**`sweep-1208o` (2026-12-08, afternoon: the tree with the coordinate observation
+scope cut, every case behind the quiet gate) reconfirms nine cells without moving
+a verdict** — the four passes (`bitfield_neighbors@msc51` 171 s,
+`branches_loops@msc51` 168 s, `multidim_alias@msc51` 199 s,
+`array_pointer_writes@bc31` 220 s) and the first refusals of
+`array_pointer_writes@msc51`, `branches_loops@bc31`, `word_comparisons@msc51`
+and both `call_composition` cells; its five other cells were not run (the chain
+was stopped at its gate on a busy host):
 | Cell | Verdict | First refusal |
 | --- | --- | --- |
 | `bitfield_neighbors@bc31` | `decompile_failed` | `main` `0x2273`: `validation_failed` — the postprocess discards its C for `stack_writes: -stack-slot:SS:BP-0xd:size1` and `invalid-fingerprint` of `jcc 0x22ce`; the emitted pre-postprocess C fails at `call_argument_classes=5` (addresses passed through temporaries) and `control_flow=2`; the earlier `type_unproven`, `def_use`, member-placement and slot-identity gates are fixed (12-07) |
 | `struct_value_abi@msc51` | `decompile_failed` | `0x1f60` (`shift_mixrec`): `validation_failed` — MS C 5.1 `C1056: compiler limit : out of macro expansion space` at `GEN.C(216)`, the byte load of its third `movsw`, whose `SEG_U8` offset renders to 249 characters (`sweep-1208m`, 51 s; the direction term there is an entry live-in, not a missed `cld` — see the corrected entry in known-issues); `mixrec_score` `0x1fb6` decompiles `conditional`; `main` `0x1fdf` leaves no receipt before the stage timeout (370 s). History: `main` `0x1fdf`: `Cannot reopen unproved call contexts` (`types:call_stack_inputs`, `type_unproven`, 4 refusals; 79 s) — the callee returns a pointer to its static result and the caller copies it (`movsw ×4`) |
-| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: the function budget — its five other functions decompile `conditional` (9–20 s each) and the `main` is stopped at 122 s (`sweep-1208m`, machine probe 0.78). History: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
+| `array_pointer_writes@msc51` | `decompile_failed` | `main` `0x205d`: the function budget — its five other functions decompile `conditional` (9–20 s each) and the `main` is stopped at 122 s (`sweep-1208m`, machine probe 0.78), and at 121 s on the tree with the coordinate observation scope cut (`sweep-1208o`, probe 0.62). History: regression fixed on 12-07 (dropped ladder guards, then member placement in the frame-object pass — see the dated paragraphs above); direct lane exit 5; quiet-host rerun on 12-07: `behavior_failed` — the rebuilt program exits 5 (every PUSH after the fixed stack probe is bound to a frame slot; see the dated entry above) |
 | `branches_loops@bc31` | `decompile_failed` | `main` `0x2291`: the postprocess refuses to run — `call stack input positions unproven`: the call at `0x22b1` targets the switch function `0x225a`, whose body SP proof has no premise-free boundary (BC++ jump table `jmp word ptr cs:[bx+0x339]`) |
-| `word_comparisons@msc51` | `decompile_failed` | `main` `0x211d`: the function budget — its six other functions decompile `conditional` (6–20 s each) and the `main` is stopped at 121 s — at machine probe 0.78 (`sweep-1208m`) and again at 0.60, the quietest host state seen (`sweep-1208n`, 127 s wall); run uncapped the `main` ends `conditional` (item 6); the row was missing from this table until 2026-12-08 |
+| `word_comparisons@msc51` | `decompile_failed` | `main` `0x211d`: the function budget — its six other functions decompile `conditional` (6–20 s each) and the `main` is stopped at 121 s — at machine probe 0.78 (`sweep-1208m`) and again at 0.60, the quietest host state seen (`sweep-1208n`, 127 s wall), and at 122 s on the tree with the coordinate observation scope cut (`sweep-1208o`, probe 0.63); run uncapped the `main` ends `conditional` (item 6); the row was missing from this table until 2026-12-08 |
 | `word_comparisons@bc31` | `decompile_failed` | `main` `0x22f3`: IR `unknown_refuse` (`stage_not_produced`), the 20,000-unit context |
 | `struct_value_abi@bc31` | `decompile_failed` | `main` `0x2281`: `APPLICATION_EMPTY` — five `entry_jump_domain_call_on_path` refusals, `reachable call at 0x22c3 lacks a bound preservation proof`: the in-run records refuse each of the three calls to the BC++ struct copy helper `0x2453` (`pop bx; sub sp, cx; push cs; push bx; …; rep movsw; pop ds; pop di; retf`) with `entry_domain_call_cs_not_preserved` — the helper allocates `cx` bytes on the caller's stack and returns far to the selector its own `push cs` stored, and no proof carries that selector across the allocation; the call to `0x2212` is `entry_domain_call_callee_incomplete` (45 s) |
 | `multidim_alias@bc31` | `decompile_failed` | `main` `0x226d`: `APPLICATION_REFUSED` — `retained dependencies do not close over the source CALL census`; 15 call targets unproven, 8 `terminal_jump_selector_window_unproved` |
@@ -6081,9 +6089,23 @@ work*; steps 4–7 of *Execution And Completion* are open.
    comparison and retains nothing across reads: the attached side costs 80 %
    less (14.2 s → 2.8 s, 4,920 → 324 walks), the emitted C is byte-identical and
    the verdicts of the eleven neighbouring test files are unchanged (details in
-   known-issues). Its effect on the suite lane's budget is not yet measured: the
-   host carried another build all afternoon, and the strict gate has to rerun it
-   and `array_pointer_writes@msc51` under a machine probe below 0.65 s.
+   known-issues). **Suite lane, `sweep-1208o` (2026-12-08, 15:08–15:48, machine
+   probe 0.62–0.80):** no verdict moved. The four whole-file conditional passes
+   hold on the tree with the cut (`bitfield_neighbors@msc51` 171 s,
+   `branches_loops@msc51` 168 s, `multidim_alias@msc51` 199 s,
+   `array_pointer_writes@bc31` 220 s); `word_comparisons@msc51` still loses its
+   `main` `0x211d` at 122 s and `array_pointer_writes@msc51` its `main` `0x205d`
+   at 121 s, and `branches_loops@bc31` and both `call_composition` cells keep
+   their first refusals. The cut removes a phase of about 20 s from that
+   `main`, which needs about 180 s on a lightly loaded host: the per-pass
+   postprocess loop (eleven passes at 6–12 s) is the rest, and its cost is in
+   the callsite-input owner and the per-pass stage, which carry other sessions'
+   uncommitted edits. The next redundancy with a clean owner is one replay per
+   summary collect (the collect authenticates the scoped view twice); a sound
+   skip needs a test world with a declared control-only entry and a complete
+   projection, which does not exist yet. Five cells of the sweep were not run
+   (`bitfield_neighbors@bc31`, `struct_value_abi` ×2, `word_comparisons@bc31`,
+   `multidim_alias@bc31`): the chain was stopped at its gate on a busy host.
 6a. `multidim_alias@msc51`: the first suite run in which its `main` `0x1ab8`
    ended `conditional` inside the budget (119.4 s, `sweep-1208c`) failed one
    step later: MS C 5.1 compiled the file and the linker refused
