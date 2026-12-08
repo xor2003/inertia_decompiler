@@ -1087,6 +1087,18 @@ pass from one of the two sweeps on this tree; `array_pointer_writes@bc31` has
 reached the budget in both and keeps the direct-lane exit 5 `conditional` of
 the same build. None of these verdicts is an accepted one.
 
+**Sweep `.cache/sweep-1208a`** (2026-12-08 00:49–01:06, machine probe 0.90 s at
+launch, the tree with cut #9 `89e1d703d` — the compared validation keeps a
+write to a frame-object member). Two whole-file conditional passes:
+`bitfield_neighbors@msc51` (153 s) and `array_pointer_writes@bc31` (174 s) —
+the latter is the cell that had lost its `main` to the stage budget in both
+earlier sweeps. Two `decompile_failed`: `bitfield_neighbors@bc31` (its `main`
+`0x2273` reaches the budget after the postprocess discard described under
+item 5 below) and `word_comparisons@msc51` (its `main` `0x211d` "Timed out
+after 120s", validation uncollected — the cell passed in `sweep-1207d` and its
+C is unchanged by cut #9). On this tree three of the four conditional-lane
+cells hold a suite pass; strict accepted coverage is 0 of 118.
+
 A sequential direct-lane survey of the eight unmeasured mains on the tree
 with `762353f9d` (`survey1207a`, 12:04–12:19, battery, host load 7–12:
 the verdicts are semantic, the times are not evidence) gave the first
@@ -5931,6 +5943,10 @@ work*; steps 4–7 of *Execution And Completion* are open.
    conditional pass on this tree and `branches_loops@msc51` a second one;
    `array_pointer_writes@bc31` and `word_comparisons@msc51` lost their `main`
    to the stage budget again (126 s and 122 s) and still need the quiet host.
+   `sweep-1208a` (night, with cut #9) gave `array_pointer_writes@bc31` its
+   pass (174 s) and `bitfield_neighbors@msc51` a second one; only
+   `word_comparisons@msc51` (its `main` sits at the budget itself) and the
+   two bc31 cells remain without a pass on this tree.
 2. `array_pointer_writes@msc51`: the only cell whose suite verdict is a wrong
    rebuilt program after a `conditional` decompile. Night reading (known-issues,
    section of the cell): two coupled cuts. (A) The native stack tracker adapter
@@ -5963,8 +5979,14 @@ work*; steps 4–7 of *Execution And Completion* are open.
    shape that compiler accepts. `struct_value_abi@bc31`: a
    selector round trip through the BC++ struct copy helper (a segment-state
    proof or a byte-proven helper contract in the manner of the stack probes).
-5. `bitfield_neighbors@bc31`: the fourth gate — a byte write inside an object
-   field and call arguments passed through temporaries.
+5. `bitfield_neighbors@bc31`: the fourth gate had two causes. The first is
+   fixed (2026-12-08 night, cut #9 `89e1d703d`): the compared validation dropped a write
+   to a frame-object member because a member read did not observe its slot
+   (`inertia/validation/tail_validation.py`). The `main` `0x2273` keeps exit 4
+   on one delta that is a real defect: the result of `call 0x2242` is
+   published into `inertia_eax` while the guard reads a never-assigned
+   `tmp_9` (`if (tmp_9 != 897)`); the owner is the call-result binding of
+   the call-input lowering, a module with uncommitted edits.
 6. The runtime of the large mains against the 120 s stage budget:
    `multidim_alias@msc51` now decompiles `conditional` but needs minutes on the
    direct lane, and `word_comparisons@msc51` sits at 116 s. Profile, then remove
