@@ -81,8 +81,14 @@ def _apply_allocation(
 ) -> None:
     """Keep guarded allocation identities from becoming scalar SP proofs.
 
-    No authenticated guard-discharge owner currently exists. Retain the CALL
-    while invalidating its scalar stack coordinate; ordinary calls stay intact.
+    Semantics proves a registered probe's release
+    (``proven_stack_probe_allocation_8616``), and this adapter still invalidates
+    the scalar stack coordinate instead of shifting it by that word: a scalar
+    SP makes the native code generator resolve the argument pushes behind the
+    probe into plain stores to stack variables, and the call-input lowering
+    then loses the pushed values. The projection lands only together with a
+    lowering that reads those stores; until then the CALL stays and its
+    coordinate is refused. Ordinary calls stay intact.
     """
     bound: object
     candidate: object

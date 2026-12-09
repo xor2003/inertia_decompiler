@@ -45,7 +45,11 @@ from .call_register_effects import (
     classify_synthetic_call_register_effect_8616,
 )
 from .call_return_segment import ReturnSegmentFrame8616
-from .call_stack_allocation import CallStackAllocationCandidate8616, resolve_call_stack_allocation_8616
+from .call_stack_allocation import (
+    CallStackAllocationCandidate8616,
+    proven_stack_probe_allocation_8616,
+    resolve_call_stack_allocation_8616,
+)
 from .call_stack_coordinates import prove_call_stack_coordinates_8616
 from .call_stack_effect_contracts import (
     CallStackEffectFact8616,
@@ -194,20 +198,9 @@ def _effect_from_summary_8616(
         from .call_stack_coordinates import _measured_probe_allocation_8616
 
         allocation_size = _measured_probe_allocation_8616(summary, instruction, block)
-    if summary.stack_probe_helper and project is not None:
-        from .compiler_helpers import (
-            identify_x86_16_compiler_helper_at_8616,
-            is_x86_16_stack_probe_evidence_kind_8616,
-        )
-
-        helper_evidence = identify_x86_16_compiler_helper_at_8616(project, summary.target_addr)
-        if helper_evidence is None or not is_x86_16_stack_probe_evidence_kind_8616(helper_evidence.kind):
-            allocation_size = None
-    if (
-        summary.stack_probe_helper
-        and isinstance(allocation_size, int) and not isinstance(allocation_size, bool)
-        and 0 <= allocation_size < 0x8000
-    ):
+    if summary.stack_probe_helper:
+        allocation_size = proven_stack_probe_allocation_8616(project, summary.target_addr, allocation_size)
+    if summary.stack_probe_helper and allocation_size is not None:
         # The registered near stack-probe pattern writes no memory: the whole
         # caller-visible effect is the measured allocation release and every
         # BP range is preserved. The coordinate proof for the same site is

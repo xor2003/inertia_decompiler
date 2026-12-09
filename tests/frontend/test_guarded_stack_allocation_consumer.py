@@ -1,4 +1,5 @@
 """Guarded helper identity must invalidate, not project, native SP state."""
+
 from types import SimpleNamespace
 
 import pytest
@@ -6,11 +7,24 @@ import pytest
 import inertia.frontend.x86_16.stack_tracker_allocation as consumer
 from inertia.ir import IRBlock, IRInstr, IRValue, MemSpace
 
+# One registered near stack-probe trampoline under both tails its pattern owner
+# accepts: the aborting tail and the mutated tail returning to the caller.
+PROBE_HELPERS = {
+    "aborting-tail": "59 8b dc 2b d8 72 0a 3b 1e ec 00 72 04 8b e3 ff e1 33 c0 e9 45 fe",
+    "returning-tail": "59 8b dc 2b d8 72 0a 3b 1e ec 00 72 04 8b e3 ff e1 bd ef be ff e1",
+}
 
+
+@pytest.mark.parametrize("tail", sorted(PROBE_HELPERS))
 @pytest.mark.parametrize("allocation_size", [None, 0, 18, 32])
-def test_native_consumer_keeps_guarded_call_and_refuses_sp(monkeypatch, allocation_size):
-    """Even a returning failure tail cannot make prefix identity authoritative."""
-    helper = bytes.fromhex("59 8b dc 2b d8 72 0a 3b 1e ec 00 72 04 8b e3 ff e1 bd ef be ff e1")
+def test_native_consumer_keeps_guarded_call_and_refuses_sp(monkeypatch, tail, allocation_size):
+    """A measured request behind a registered probe still loses the scalar SP.
+
+    Semantics proves this release (`proven_stack_probe_allocation_8616`) under
+    either tail. The adapter keeps invalidating until the call-input lowering
+    reads the argument stores a scalar SP produces; the CALL itself stays.
+    """
+    helper = bytes.fromhex(PROBE_HELPERS[tail])
     puts = []
     call = IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x206a, size=2),), addr=0x1003)
     writes = (() if allocation_size is None else (IRInstr(
@@ -24,9 +38,8 @@ def test_native_consumer_keeps_guarded_call_and_refuses_sp(monkeypatch, allocati
     )
     tracker = SimpleNamespace(project=project, reg_offsets={16})
     state = SimpleNamespace(put=lambda offset, value, *, force: puts.append((offset, value, force)))
-    vex = SimpleNamespace(addr=0x1000, jumpkind="Ijk_Call")
     monkeypatch.setattr(consumer, "_bound_terminal_direct_call_8616", lambda *_: (block, call, 0x206a))
-    consumer._apply_allocation(tracker, vex, state, 0x1003)
+    consumer._apply_allocation(tracker, SimpleNamespace(addr=0x1000, jumpkind="Ijk_Call"), state, 0x1003)
     assert puts == [(16, None, True)]
     assert block.instrs[-1] is call
 

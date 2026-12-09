@@ -27,10 +27,11 @@ from inertia.semantics.call_return_segment import collect_return_segment_frames_
 from inertia.semantics.call_stack_allocation import (
     CallStackAllocationCandidate8616,
     collect_call_stack_allocation_candidates_8616,
+    proven_stack_probe_allocation_8616,
     resolve_call_stack_allocation_8616,
 )
 from inertia.semantics.call_stack_effect_contracts import CallStackEffectFailure8616
-from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
+from inertia.semantics.call_stack_effects import _effect_from_summary_8616, materialize_call_stack_effects_8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.compiler_helpers import (
     CompilerHelperEvidenceKind8616,
@@ -271,3 +272,53 @@ def test_ordinary_call_keeps_normal_handling() -> None:
     candidates = collect_call_stack_allocation_candidates_8616(project, _artifact(18))
     assert SITE not in candidates
     assert resolve_call_stack_allocation_8616(_summary(marked=False, allocation_size=None), None) is None
+
+
+_PROBE_CODES = [
+    (NATIVE_BYTES, "native"),
+    (RETURNING_TAIL_BYTES, "returning-tail"),
+    (FAR_BYTES, "far"),
+]
+_PROBE_IDS = [name for _code, name in _PROBE_CODES]
+
+
+@pytest.mark.parametrize("code,name", _PROBE_CODES, ids=_PROBE_IDS)
+@pytest.mark.parametrize("allocation_size", [0, 18, 32])
+def test_measured_request_behind_a_registered_probe_is_one_release(code: bytes, name: str, allocation_size: int) -> None:
+    """Identity on the live bytes plus the request reaching the call prove the release."""
+    assert proven_stack_probe_allocation_8616(_project(code), HELPER, allocation_size) == allocation_size
+
+
+@pytest.mark.parametrize("allocation_size", [None, -1, 0x8000, 0x10000, True, 18.0])
+def test_unmeasured_request_proves_no_release(allocation_size: object) -> None:
+    """Only one non-negative word below the sign range is a measured request."""
+    assert proven_stack_probe_allocation_8616(_project(NATIVE_BYTES), HELPER, allocation_size) is None
+
+
+@pytest.mark.parametrize("code", [b"\x90" * 0x11, b"\xc3"], ids=["unrecognized", "plain-return"])
+@pytest.mark.parametrize("allocation_size", [0, 18])
+def test_request_behind_an_unregistered_helper_is_no_release(code: bytes, allocation_size: int) -> None:
+    """A measured request grants nothing without the registered byte pattern."""
+    assert proven_stack_probe_allocation_8616(_project(code), HELPER, allocation_size) is None
+
+
+@pytest.mark.parametrize("code,name", [*_PROBE_CODES, (b"\x90" * 0x11, "unrecognized")], ids=[*_PROBE_IDS, "unrecognized"])
+def test_effect_owner_and_tracker_predicate_share_one_authority(code: bytes, name: str) -> None:
+    """The published net delta is the negated release every other consumer gets."""
+    project = _project(code)
+    release = proven_stack_probe_allocation_8616(project, HELPER, 18)
+    effect, failure = _effect_from_summary_8616(_summary(marked=True, allocation_size=18), (), project=project)
+    if release is None:
+        assert not effect.complete
+    else:
+        assert failure is None
+        assert effect.complete
+        assert effect.net_stack_delta == -release
+
+
+@pytest.mark.parametrize("code", [NATIVE_BYTES, b"\x90" * 0x11], ids=["native", "unrecognized"])
+def test_an_unmeasured_marked_summary_still_refuses(code: bytes) -> None:
+    """Without a reaching request the marked summary keeps its explicit refusal."""
+    effect, failure = _effect_from_summary_8616(_summary(marked=True, allocation_size=None), (), project=_project(code))
+    assert not effect.complete
+    assert failure is CallStackEffectFailure8616.STACK_ALLOCATION_UNPROVEN

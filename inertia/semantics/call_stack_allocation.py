@@ -3,7 +3,9 @@
 
 Layer: Semantics.
 Responsibility: retain binary helper identity and reaching allocation operands,
-then refuse unproved guard continuations before Alias assigns storage identities.
+refuse unproved guard continuations before Alias assigns storage identities, and
+decide whether one stack-probe call carries a measured release; every consumer
+projects that one release identically.
 Owns instruction effects, flags, branch meaning, and expression interpretation.
 Do not perform alias-state ownership, widening, lowering/materialization,
 structuring, rewrite, postprocess, or CLI/reporting work here.
@@ -29,6 +31,7 @@ from inertia.semantics.callsite_summary import (
 from inertia.semantics.compiler_helpers import (
     CompilerHelperEvidenceKind8616,
     identify_x86_16_compiler_helper_at_8616,
+    is_x86_16_stack_probe_evidence_kind_8616,
 )
 
 from .call_stack_effect_contracts import CallStackEffectFailure8616
@@ -38,6 +41,7 @@ import operator
 
 _WORD_BYTES = 2
 _WORD_LIMIT = 1 << 16
+_STACK_ALLOCATION_SIGN_LIMIT = 1 << 15
 _AX_FAMILY = register_value_family_8616("ax")
 
 
@@ -91,6 +95,46 @@ def _constant_ax_write(instruction: IRInstr) -> int | None:
         return None
     value = source.const
     return value if isinstance(value, int) and 0 <= value < _WORD_LIMIT else None
+
+
+@cython.ccall
+def measured_stack_allocation_8616(allocation_size: object) -> int | None:
+    """Return the reaching request of one stack-probe call when it is measured.
+
+    A measured request is one complete AX word below the sign range. A boolean,
+    a negative count, a value in the sign range and every non-integer request
+    measure nothing, so no release is proved for them.
+    """
+    if (
+        isinstance(allocation_size, int) and not isinstance(allocation_size, bool)
+        and 0 <= allocation_size < _STACK_ALLOCATION_SIGN_LIMIT
+    ):
+        return allocation_size
+    return None
+
+
+@cython.ccall
+def proven_stack_probe_allocation_8616(
+    project: object, target_addr: object, allocation_size: object,
+) -> int | None:
+    """Return the stack release one identified probe call proves, else None.
+
+    A registered stack-probe trampoline releases exactly the request that
+    reaches its call: the helper keeps the caller's return address and moves the
+    stack pointer by the measured word. The request must reach the call as one
+    AX constant word and the helper identity must hold under the registered byte
+    pattern on the live project's bytes. Without a project the identity is the
+    caller's own statement; only the measurement is checked there.
+    """
+    measured = measured_stack_allocation_8616(allocation_size)
+    if measured is None:
+        return None
+    if project is None:
+        return measured
+    evidence = identify_x86_16_compiler_helper_at_8616(project, target_addr)
+    if evidence is None or not is_x86_16_stack_probe_evidence_kind_8616(evidence.kind):
+        return None
+    return measured
 
 
 @cython.ccall
