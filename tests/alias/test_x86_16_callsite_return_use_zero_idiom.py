@@ -207,13 +207,13 @@ def test_linear_return_use_retains_byte_extension_until_ax_use(
     assert return_use_kind is CallsiteReturnUseKind8616.VALUE
 
 
-def _decoded_window(code: str) -> tuple[object, ...]:
+def _decoded_window(code: str, address: int = 0x1000) -> tuple[object, ...]:
     """Decode one call and its successors as the pipeline's instruction wrappers."""
     decoder = Cs(CS_ARCH_X86, CS_MODE_16)
     decoder.detail = True
     return tuple(
         SimpleNamespace(insn=insn, mnemonic=insn.mnemonic, address=insn.address, size=insn.size)
-        for insn in decoder.disasm(bytes.fromhex(code), 0x1000)
+        for insn in decoder.disasm(bytes.fromhex(code.replace(" ", "")), address)
     )
 
 
@@ -261,3 +261,162 @@ def test_return_use_stops_at_an_instruction_with_an_unproved_effect(barrier: str
 
     assert return_used is False
     assert fact.verdict is CallerReturnUseVerdict8616.UNUSED
+
+
+# MDALIAS.EXE sub_1a67 (multidim_alias@msc51) from its fixed stack probe on: a
+# four-iteration loop. The first loop test always enters the body, so the exit
+# edge is taken only after the body replaced AX: the function never returns the
+# probe's value.
+_MDA_PROBE_CALL = 0x1A6D
+_MDA_LOOP_HEAD = (
+    "e8 d6 04"        # call 0x1f46: the fixed stack probe
+    "57"              # push di
+    "56"              # push si
+    "c7 46 fe 00 00"  # mov word ptr [bp - 2], 0
+    "e9 03 00"        # jmp 0x1a7d: loop test
+    "ff 46 fe"        # inc word ptr [bp - 2]
+    "83 7e fe 04"     # cmp word ptr [bp - 2], 4
+    "7c 03"           # jl 0x1a86: loop body
+    "e9 2c 00"        # jmp 0x1ab2: loop exit
+)
+_MDA_LOOP_BODY = (
+    "8b 5e 08"        # mov bx, [bp + 8]
+    "b1 03"           # mov cl, 3
+    "d3 e3"           # shl bx, cl
+    "8b 46 fe"        # mov ax, [bp - 2]: the body replaces the return register
+    "d1 e0"           # shl ax, 1
+    "03 d8"           # add bx, ax
+    "8b 76 06"        # mov si, [bp + 6]
+    "8b 00"           # mov ax, [bx + si]
+    "03 46 0a"        # add ax, [bp + 0xa]
+    "8b 5e 08"        # mov bx, [bp + 8]
+    "b1 03"           # mov cl, 3
+    "d3 e3"           # shl bx, cl
+    "8b 4e fe"        # mov cx, [bp - 2]
+    "d1 e1"           # shl cx, 1
+    "03 d9"           # add bx, cx
+    "8b 76 04"        # mov si, [bp + 4]
+    "89 00"           # mov [bx + si], ax
+    "e9 c8 ff"        # jmp 0x1a7a: loop increment
+)
+_MDA_EPILOGUE = "5e 5f 8b e5 5d c3"  # pop si; pop di; mov sp, bp; pop bp; ret
+
+
+def test_summary_does_not_report_a_return_reached_past_a_conditional_branch() -> None:
+    """The caller's return instruction proves a pass-through only in tail position.
+
+    The bounded window follows one continuation of a conditional branch. A
+    return it reaches that way is not evidence that the caller returns the
+    callee's value, so the stack-probe owner still sees no use of the probe.
+    """
+    insns = _decoded_window(_MDA_LOOP_HEAD, _MDA_PROBE_CALL)
+    epilogue = SimpleNamespace(
+        capstone=SimpleNamespace(insns=_decoded_window(_MDA_EPILOGUE, 0x1AB2))
+    )
+
+    def block_for_addr(addr: int, **_kwargs: object) -> object:
+        if addr == 0x1AB2:
+            return epilogue
+        raise KeyError(addr)
+
+    function = SimpleNamespace(
+        project=SimpleNamespace(factory=SimpleNamespace(block=block_for_addr))
+    )
+
+    assert _return_use_after_call(function, insns, 0, _MDA_PROBE_CALL) == (None, False, None)
+
+
+def test_summary_reports_an_unconditional_pass_through() -> None:
+    """A direct jump to the return keeps the pass-through the tail-call shape proves."""
+    insns = _decoded_window("e8 33 ff e9 04 00 90 90 90 5d c3")  # call; jmp 0x100a; nop x3; pop bp; ret
+    epilogue = SimpleNamespace(capstone=SimpleNamespace(insns=_decoded_window("5d c3", 0x100A)))
+
+    function = SimpleNamespace(
+        project=SimpleNamespace(factory=SimpleNamespace(block=lambda *_a, **_k: epilogue))
+    )
+
+    assert _return_use_after_call(function, insns, 0, 0x1000) == (
+        "ax", True, CallsiteReturnUseKind8616.FUNCTION_RETURN,
+    )
+
+
+def test_census_scan_reads_every_continuation_of_a_conditional_branch() -> None:
+    """One continuation of a conditional branch overwrites the register; the other reads it."""
+    insns = _decoded_window("e8 33 ff 74 04 b8 01 00 c3 8b f0 c3")  # call; jz +4; mov ax,1; ret; mov si,ax; ret
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.USED, CallsiteReturnUseKind8616.VALUE, 0x1009,
+    )
+
+
+def test_census_scan_proves_a_value_unused_only_when_every_continuation_overwrites_it() -> None:
+    insns = _decoded_window("e8 33 ff 74 04 b8 01 00 c3 b8 02 00 c3")  # both continuations overwrite
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind) == (
+        CallerReturnUseVerdict8616.UNUSED, CallsiteReturnUseKind8616.CLOBBERED,
+    )
+    assert fact.witness_instruction_addr == 0x1005
+
+
+def test_census_scan_refuses_a_target_outside_the_decoded_range() -> None:
+    """A conditional branch whose target is not decoded leaves one continuation unproved."""
+    insns = _decoded_window("e8 33 ff 74 10 b8 01 00 c3")  # jz 0x1015 is not decoded
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.UNKNOWN, None, 0x1003,
+    )
+    assert not fact.classified
+
+
+def test_census_scan_refuses_when_a_continuation_leaves_the_decoded_range() -> None:
+    """A continuation that runs past the decoded range proves nothing, even if the other closes."""
+    insns = _decoded_window("e8 33 ff 74 fb")  # call; jz 0x1000: the target is the call, the fallthrough is undecoded
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.UNKNOWN, None, None,
+    )
+
+
+def test_census_scan_keeps_a_pass_through_that_is_one_continuation_of_a_branch() -> None:
+    """The census fact is about one caller path: the loop exit does return the register untouched.
+
+    It names no reader, so the census resolves it through the caller's own
+    callers; the bounded summary does not report it.
+    """
+    insns = (
+        _decoded_window(_MDA_LOOP_HEAD, _MDA_PROBE_CALL)
+        + _decoded_window(_MDA_LOOP_BODY, 0x1A86)
+        + _decoded_window(_MDA_EPILOGUE, 0x1AB2)
+    )
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1A67, _MDA_PROBE_CALL)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.USED, CallsiteReturnUseKind8616.FUNCTION_RETURN, 0x1AB7,
+    )
+
+
+def test_census_scan_keeps_the_byte_extension_of_the_path_that_reads() -> None:
+    """Each continuation carries the accumulator extension seen on its own path.
+
+    The fallthrough clears AH and then overwrites AX; the taken branch reads
+    the value without any extension.
+    """
+    insns = _decoded_window("e8 33 ff 74 06 28 e4 b8 01 00 c3 8b f0 c3")
+    # call; jz 0x100b; sub ah,ah; mov ax,1; ret; mov si,ax; ret
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.USED, CallsiteReturnUseKind8616.VALUE, 0x100B,
+    )
+    assert fact.byte_extension is None
+    assert fact.byte_extension_instruction_addr is None

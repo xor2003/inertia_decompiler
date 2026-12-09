@@ -3626,6 +3626,41 @@ def _transparent_return_epilogue_insn_8616(insn: object) -> cython.bint:
 
 
 @cython.ccall
+def _conditional_branch_mnemonic_8616(mnemonic: object) -> cython.bint:
+    """Return whether one decoder mnemonic branches on a condition.
+
+    Such an instruction has two continuations; a scan that follows one of them
+    observes one possible path only. Dynamic boundary: third-party Capstone
+    instruction wrappers expose the mnemonic without a static type.
+    """
+    if not isinstance(mnemonic, str):
+        return False
+    return mnemonic.startswith("loop") or (
+        mnemonic.startswith("j") and mnemonic not in {"jmp", "jmpw", "ljmp"}
+    )
+
+
+@cython.ccall
+def _jump_mnemonic_8616(mnemonic: object) -> cython.bint:
+    """Return whether one decoder mnemonic is a jump, conditional or not."""
+    return isinstance(mnemonic, str) and (
+        mnemonic in {"jmp", "jmpw", "ljmp"} or _conditional_branch_mnemonic_8616(mnemonic)
+    )
+
+
+@cython.ccall
+def _tail_position_8616(follow_insns: object, index: int) -> cython.bint:
+    """Return whether the scanned window reaches an instruction with no conditional branch before it."""
+    candidate: object
+    for examined, candidate in enumerate(cast(Iterable[object], follow_insns)):
+        if examined >= index:
+            break
+        if _conditional_branch_mnemonic_8616(_mnemonic(candidate)):
+            return False
+    return True
+
+
+@cython.ccall
 def _direct_jump_target_8616(insn: object) -> int | None:
     mnemonic = _mnemonic(insn)
     if mnemonic not in {"jmp", "jmpw", "ljmp"}:
@@ -3842,7 +3877,12 @@ def _return_use_insn_verdict_8616(
     follow_index: cython.longlong,
     caller_returns_explicit_void: cython.bint,
 ) -> object:
-    """Classify one post-call instruction, or None to keep scanning."""
+    """Classify one post-call instruction, or None to keep scanning.
+
+    The caller's return instruction proves a pass-through of the callee's value
+    only in tail position: a return that the window reaches past a conditional
+    branch is one continuation of that branch and proves nothing.
+    """
     operands = _instruction_operands(insn)
     mnemonic = _mnemonic(insn)
     if mnemonic == "add" and len(operands) == 2 and _operand_is_reg(insn, operands[0], {"sp", "esp"}):
@@ -3869,7 +3909,7 @@ def _return_use_insn_verdict_8616(
             CallsiteReturnUseKind8616.CONDITION if mnemonic in {"cmp", "test"} else CallsiteReturnUseKind8616.VALUE,
         )
     if mnemonic in {"ret", "retf", "retw", "iret"}:
-        if caller_returns_explicit_void:
+        if caller_returns_explicit_void or not _tail_position_8616(bounded_follow_insns, follow_index):
             return None, False, None
         return "ax", True, CallsiteReturnUseKind8616.FUNCTION_RETURN
     if _transparent_return_epilogue_insn_8616(insn):
@@ -3901,19 +3941,53 @@ def _linear_call_target_8616(insn: object) -> int | DecodedFarCallTarget8616 | N
     return None if target is None else DecodedFarCallTarget8616(target)
 
 
+@dataclasses.dataclass()
+class _LinearReturnUseContinuation8616:
+    """One pending continuation of a linear return-use scan.
+
+    ``conditional`` records that a conditional branch is already on the path.
+    ``byte_extension`` is the accumulator extension seen on that path so far.
+    """
+
+    index: int
+    conditional: cython.bint
+    byte_extension: ByteReturnExtensionKind8616 | None = None
+    byte_extension_instruction_addr: int | None = None
+
+
 @cython.dataclasses.dataclass()
 class _LinearReturnUseScan8616:
-    """Bounded forward scan state for one caller return-use observation."""
+    """Bounded forward scan state for one caller return-use observation.
+
+    Every continuation starts with the return register still holding the
+    callee's value: an instruction that overwrites it ends its path. The paths
+    of one scan are joined; a read on any of them is a use.
+    """
 
     insns: object
     caller_addr: cython.longlong
     callsite_addr: cython.longlong
-    addr_to_index: object
-    pending: object
-    visited: object = field(default_factory=set)
-    examined: cython.longlong = 0
+    addr_to_index: dict[int, int]
+    pending: list[_LinearReturnUseContinuation8616]
+    visited: set[tuple[int, bool]] = field(default_factory=set)
+    examined: int = 0
+    conditional: cython.bint = False
     byte_extension: ByteReturnExtensionKind8616 | None = None
     byte_extension_instruction_addr: int | None = None
+    unused: CallerReturnUseFact8616 | None = None
+    unknown: CallerReturnUseFact8616 | None = None
+
+    @cython.ccall
+    def _continuation(
+        self, index: int, conditional: cython.bint = False
+    ) -> _LinearReturnUseContinuation8616:
+        """Build the continuation that leaves the current instruction with the extension seen so far."""
+        return _LinearReturnUseContinuation8616(
+            index,
+            conditional,
+            self.byte_extension,
+            self.byte_extension_instruction_addr,
+        )
 
     @cython.ccall
     def _fact(
@@ -3951,7 +4025,7 @@ class _LinearReturnUseScan8616:
             )
         self.byte_extension = current_extension
         self.byte_extension_instruction_addr = witness_addr
-        self.pending.append(index + 1)
+        self.pending.append(self._continuation(index + 1, self.conditional))
         return True, None
 
     @cython.ccall
@@ -3963,7 +4037,7 @@ class _LinearReturnUseScan8616:
         instruction_addr = _instruction_address_8616(insn)
         witness_addr = instruction_addr if isinstance(instruction_addr, int) else None
         if mnemonic == "add" and len(operands) == 2 and _operand_is_reg(insn, operands[0], {"sp", "esp"}):
-            self.pending.append(index + 1)
+            self.pending.append(self._continuation(index + 1))
             return None
         if (
             mnemonic == "mov"
@@ -3972,7 +4046,7 @@ class _LinearReturnUseScan8616:
             and _operand_is_reg(insn, operands[1], {"dx"})
         ):
             # DX may carry the far segment; this exact copy preserves AX.
-            self.pending.append(index + 1)
+            self.pending.append(self._continuation(index + 1))
             return None
         if _wide_return_condition_use_8616(self.insns, index):
             return self._fact(
@@ -4010,10 +4084,10 @@ class _LinearReturnUseScan8616:
                 CallsiteReturnUseKind8616.FUNCTION_RETURN,
                 witness_addr,
             )
-        if mnemonic in {"jmp", "jmpw", "ljmp"}:
-            return self._jump_step(insn, witness_addr)
+        if _jump_mnemonic_8616(mnemonic):
+            return self._transfer_step(insn, index, witness_addr)
         if _transparent_return_epilogue_insn_8616(insn):
-            self.pending.append(index + 1)
+            self.pending.append(self._continuation(index + 1))
             return None
         return self._fact(CallerReturnUseVerdict8616.UNUSED, None, witness_addr)
 
@@ -4028,23 +4102,96 @@ class _LinearReturnUseScan8616:
             return self._fact(
                 CallerReturnUseVerdict8616.UNKNOWN, None, witness_addr
             )
-        self.pending.append(target_index)
+        self.pending.append(self._continuation(target_index))
         return None
 
     @cython.ccall
+    def _transfer_step(
+        self, insn: object, index: int, witness_addr: int | None
+    ) -> CallerReturnUseFact8616 | None:
+        """Continue past one jump: an unconditional jump has one successor, a conditional one two."""
+        if _mnemonic(insn) in {"jmp", "jmpw", "ljmp"}:
+            return self._jump_step(insn, witness_addr)
+        return self._branch_step(insn, index, witness_addr)
+
+    @cython.ccall
+    def _branch_step(
+        self, insn: object, index: int, witness_addr: int | None
+    ) -> CallerReturnUseFact8616 | None:
+        """Continue on both continuations of one conditional branch.
+
+        Neither continuation alone stands for the branch: the fallthrough and
+        the direct target are both scanned as conditional paths. A target the
+        decoded range does not hold leaves it: that path proves nothing.
+        """
+        operands = _instruction_operands(insn)
+        target = _operand_imm_value(operands[0]) if len(operands) == 1 else None
+        target_index = self.addr_to_index.get(target) if isinstance(target, int) else None
+        if target_index is not None:
+            # The fallthrough leaves last and is scanned first: a path is
+            # followed in address order until it closes.
+            self.pending.append(self._continuation(target_index, True))
+        self.pending.append(self._continuation(index + 1, True))
+        if target_index is None:
+            return self._fact(
+                CallerReturnUseVerdict8616.UNKNOWN, None, witness_addr
+            )
+        return None
+
+    @cython.ccall
+    def _outcome(
+        self, continuation: _LinearReturnUseContinuation8616
+    ) -> CallerReturnUseFact8616 | None:
+        """Classify the instruction of one continuation on its own path state.
+
+        None keeps the path running, or drops a continuation already scanned
+        with the same path kind. A continuation that leaves the decoded range
+        closes its path as UNKNOWN.
+        """
+        index: int = continuation.index
+        if index < 0 or index >= len(self.insns):
+            return self._fact(CallerReturnUseVerdict8616.UNKNOWN, None, None)
+        if (index, continuation.conditional) in self.visited:
+            return None
+        self.visited.add((index, continuation.conditional))
+        self.examined += 1
+        self.conditional = continuation.conditional
+        self.byte_extension = continuation.byte_extension
+        self.byte_extension_instruction_addr = continuation.byte_extension_instruction_addr
+        return self._step(index)
+
+    @cython.ccall
+    def _retain(self, fact: CallerReturnUseFact8616) -> None:
+        """Keep the first closed path of each non-use outcome for the final verdict."""
+        if fact.verdict is CallerReturnUseVerdict8616.UNUSED:
+            if self.unused is None:
+                self.unused = fact
+        elif self.unknown is None:
+            self.unknown = fact
+
+    @cython.ccall
     def run(self) -> CallerReturnUseFact8616:
-        """Walk pending blocks until a verdict or the bounded budget ends."""
-        fact: object
-        index: object
+        """Join the explored continuations of one call.
+
+        A read of the return register on any continuation is a use. UNUSED
+        needs every continuation closed by a clobber, a nested call or an
+        escape. Otherwise the first continuation that proved nothing names
+        the verdict: it keeps its own witness, or none when it left the
+        decoded range or met the budget.
+        """
+        fact: CallerReturnUseFact8616 | None
         while self.pending and self.examined < 24:
-            index = self.pending.pop()
-            if index in self.visited or index < 0 or index >= len(self.insns):
-                continue
-            self.visited.add(index)
-            self.examined += 1
-            fact = self._step(index)
+            fact = self._outcome(self.pending.pop())
             if fact is not None:
-                return fact
+                if fact.verdict is CallerReturnUseVerdict8616.USED:
+                    return fact
+                self._retain(fact)
+        if self.pending and self.unknown is None:
+            self.unknown = self._fact(CallerReturnUseVerdict8616.UNKNOWN, None, None)
+        if self.unknown is not None:
+            return self.unknown
+        if self.unused is not None:
+            return self.unused
         return self._fact(CallerReturnUseVerdict8616.UNKNOWN, None, None)
 
 
@@ -4086,7 +4233,7 @@ def _linear_return_use_after_call_8616(
         caller_addr=caller_addr,
         callsite_addr=callsite_addr,
         addr_to_index=addr_to_index,
-        pending=[call_idx + 1],
+        pending=[_LinearReturnUseContinuation8616(call_idx + 1, False)],
     ).run()
 
 
