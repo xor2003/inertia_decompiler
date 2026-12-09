@@ -594,12 +594,26 @@ def _manager_unified_variable_8616(cfunc: object, variable: SimStackVariable) ->
     return lookup(variable) if callable(lookup) else None
 
 
+def _manager_typed_variables_8616(cfunc: object) -> list[object]:
+    """Return the variables the function's variable manager filed a type under.
+
+    The manager is a third-party object: a function state that states no type
+    table filed none.
+    """
+    # Dynamic boundary: the angr variable manager reaches this pass through a function state.
+    manager: object = getattr(cfunc, "variable_manager", None)
+    # Dynamic boundary: an angr manager keeps its types in a map that an incomplete state may omit.
+    table: object = getattr(manager, "variable_to_types", None)
+    return list(table.keys()) if isinstance(table, dict) else []
+
+
 def _filed_twins_8616(codegen: object, base_cvar: object, variable: SimStackVariable) -> list[SimStackVariable]:
     """Return every stack variable the function filed for the slot ``variable`` names.
 
-    A filing is a key of either variable map of the function, the unified
-    variable of the object's own variable in the C, or the manager's unified
-    variable. Two such filings compare equal while they name one slot.
+    A filing is a key of either variable map of the function, a key of the
+    variable manager's type table, the unified variable of the object's own
+    variable in the C, or the manager's unified variable. Two such filings
+    compare equal while they name one slot.
     """
     cfunc: object = codegen.cfunc
     # Dynamic boundary: angr files a function's variables in maps that a function state may omit.
@@ -610,6 +624,10 @@ def _filed_twins_8616(codegen: object, base_cvar: object, variable: SimStackVari
     for mapping in (used, declared):
         if isinstance(mapping, dict):
             candidates.extend(mapping.keys())
+    # A validation clone types its own copy of a slot in the live manager; the
+    # table then answers under that copy, and only a copy grown with the slot
+    # still names it to the declaration.
+    candidates.extend(_manager_typed_variables_8616(cfunc))
     candidates.append(_manager_unified_variable_8616(cfunc, variable))
     twins: list[SimStackVariable] = []
     for candidate in builtins.iter(candidates):

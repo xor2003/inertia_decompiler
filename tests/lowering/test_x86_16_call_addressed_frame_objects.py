@@ -63,11 +63,11 @@ class _Types:
 class _VariableManager:
     def __init__(self):
         self.types = _Types()
-        self.variable_types = {}
+        self.variable_to_types = {}
         self.unified_variables = {}
 
     def set_variable_type(self, variable, type_, **_kwargs):
-        self.variable_types[variable] = type_
+        self.variable_to_types[variable] = type_
 
     def unified_variable(self, variable):
         return self.unified_variables.get(variable)
@@ -202,7 +202,7 @@ def test_the_word_and_tag_slots_become_one_object_the_callee_reaches() -> None:
     assert changed is True
     fields = _fields(codegen, base_variable)
     assert sorted(node.field.offset for node in fields) == [0, 2, 2]
-    struct_type = codegen.cfunc.variable_manager.variable_types[base_variable]
+    struct_type = codegen.cfunc.variable_manager.variable_to_types[base_variable]
     assert isinstance(struct_type, SimStruct)
     arch_bound = struct_type.with_arch(codegen.project.arch)
     assert [(name, offset) for name, offset in arch_bound.offsets.items()] == [("field_0", 0), ("field_2", 2)]
@@ -307,8 +307,8 @@ def test_the_slots_filed_copies_grow_with_it_and_stay_its_keys() -> None:
     bystander = SimStackVariable(-24, 2, base="bp", name="local_2", region=0x1000)
     codegen.cfunc.unified_local_vars = {declaration_key: {(base, SimTypeShort(False))}}
     manager = codegen.cfunc.variable_manager
-    manager.variable_types[declaration_key] = SimTypeShort(False)
-    manager.variable_types[bystander] = SimTypeShort(False)
+    manager.variable_to_types[declaration_key] = SimTypeShort(False)
+    manager.variable_to_types[bystander] = SimTypeShort(False)
     manager.unified_variables[base_variable.copy()] = manager_twin
 
     assert lower_call_addressed_frame_objects_8616(codegen) is True
@@ -316,7 +316,7 @@ def test_the_slots_filed_copies_grow_with_it_and_stay_its_keys() -> None:
     assert (base_variable.size, declaration_key.size, manager_twin.size) == (4, 4, 4)
     assert declaration_key == base_variable
     assert hash(declaration_key) == filed_hash == hash(base_variable) == hash(manager_twin)
-    assert isinstance(manager.variable_types[base_variable], SimStruct)
+    assert isinstance(manager.variable_to_types[base_variable], SimStruct)
     entry = next(iter(codegen.cfunc.unified_local_vars[base_variable]))
     assert entry[0] is base
     assert isinstance(entry[1], SimStruct)
@@ -324,7 +324,30 @@ def test_the_slots_filed_copies_grow_with_it_and_stay_its_keys() -> None:
     codegen.cfunc.unified_local_vars[base_variable] = {entry}
     assert list(codegen.cfunc.unified_local_vars) == [declaration_key]
     assert codegen.cfunc.variables_in_use[base_variable] is base
-    assert (bystander.size, manager.variable_types[bystander]) == (2, SimTypeShort(False))
+    assert (bystander.size, manager.variable_to_types[bystander]) == (2, SimTypeShort(False))
+
+
+def test_a_copy_the_manager_typed_alone_grows_with_it_and_stays_its_key() -> None:
+    """A copy filed only in the manager's type table is a filing of the slot too.
+
+    A validation clone types its own copy of the slot's variable in the live
+    manager before the frame object is materialized. Filed under that copy
+    and grown without it, the base variable stops comparing equal to the key
+    and no longer finds the struct: the declaration renders the object as
+    ``int`` where the C reads its fields.
+    """
+    codegen, base_variable, _tag_variable = _fixture()
+    typed_copy = base_variable.copy()
+    filed_hash = hash(typed_copy)
+    manager = codegen.cfunc.variable_manager
+    manager.variable_to_types[typed_copy] = SimTypeShort(False)
+
+    assert lower_call_addressed_frame_objects_8616(codegen) is True
+
+    assert (typed_copy.size, base_variable.size) == (4, 4)
+    assert hash(typed_copy) == filed_hash == hash(base_variable)
+    assert typed_copy == base_variable
+    assert isinstance(manager.variable_to_types[base_variable], SimStruct)
 
 
 def test_an_extent_the_base_fills_alone_leaves_the_frame_alone() -> None:
@@ -332,7 +355,7 @@ def test_an_extent_the_base_fills_alone_leaves_the_frame_alone() -> None:
 
     assert lower_call_addressed_frame_objects_8616(codegen) is False
 
-    assert codegen.cfunc.variable_manager.variable_types == {}
+    assert codegen.cfunc.variable_manager.variable_to_types == {}
     assert tag_variable in codegen.cfunc.variables_in_use
     assert base_variable.size == 2
     assert codegen._inertia_call_addressed_frame_object_refusals_8616 == ()
@@ -347,7 +370,7 @@ def test_an_extent_that_cuts_a_slot_refuses_and_keeps_the_slots() -> None:
     assert refusal.failure is CallAddressedFrameObjectFailure8616.SLOT_STRADDLES_OBJECT
     assert (refusal.callsite_addr, refusal.callee_addr, refusal.base_offset) == (_CALLSITE, _CALLEE, _BASE_BP)
     assert tag_variable in codegen.cfunc.variables_in_use
-    assert codegen.cfunc.variable_manager.variable_types == {}
+    assert codegen.cfunc.variable_manager.variable_to_types == {}
 
 
 @pytest.mark.parametrize(
