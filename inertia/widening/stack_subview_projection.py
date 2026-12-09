@@ -12,6 +12,10 @@ This pass consumes structured C AST shape as a materialization target, not as
 semantic evidence. It refuses missing, stale, incomplete, ambiguous,
 cross-region, wrong-offset, wrong-scale, or unsafe write projections. Do not
 move this work to postprocess or infer it from rendered C or assembly text.
+
+An owner operand that a materialized plan built is read as the whole object: the
+read decision never resolves it again as a wider carrier of a narrower logical
+read, for the real pass and for the applicability probe alike.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from typing import Any, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 
-from inertia.lowering.c_ast_utils import _clone_c_ast_tree_8616, _replace_c_children_8616
+from inertia.lowering.c_ast_utils import _replace_c_children_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.widening.stack_memory_objects_contracts import (
     StackMemoryObjectWideningArtifact8616,
@@ -33,6 +37,8 @@ from inertia.widening.stack_subview_expression import (
     StackSubviewRhsEffect8616,
     StackSubviewRhsEffectKind8616,
     classify_subview_rhs_8616,
+    clone_stack_subview_owner_operand_8616,
+    is_stack_subview_owner_operand_8616,
     make_scalar_subview_read_expr_8616,
     make_scalar_subview_write_assignment_8616,
     scalar_subview_proof_8616,
@@ -321,7 +327,7 @@ def _materialize_subview_plan_8616(
             ),
         )
     if plan.kind is _StackSubviewPlanKind8616.PROJECTION:
-        return _clone_c_ast_tree_8616(plan.proof.owner)
+        return clone_stack_subview_owner_operand_8616(plan.proof.owner)
     return make_scalar_subview_read_expr_8616(codegen, plan.proof)
 
 
@@ -467,7 +473,11 @@ def _read_subview_plan_8616(
     if not isinstance(node, structured_c.CVariable):
         return None
     resolution = resolve_stack_object_view_8616(codegen, cfunc, artifact, node)
-    if resolution.kind is StackObjectViewResolutionKind8616.NOT_CANDIDATE:
+    if (
+        resolution.kind is StackObjectViewResolutionKind8616.NOT_CANDIDATE
+        and not is_stack_subview_owner_operand_8616(node)
+    ):
+        # An owner operand is read as the whole object: never a wider carrier of a narrower read.
         resolution = resolve_widened_stack_object_read_8616(
             codegen,
             cfunc,

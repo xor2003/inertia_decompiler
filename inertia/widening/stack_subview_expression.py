@@ -13,6 +13,12 @@ This module is a structured-C materialization boundary. Never infer a view from
 rendered C, assembly text, variable names, or expression shape here. A call-bearing
 write is materializable only when its exact callsite has an owner-preserving typed
 effect in the consumed Widening proof; all other side effects remain unchanged.
+
+A materialized plan reads its owner as the whole object: the mask and the shift
+around the operand select the view's bytes. Every owner operand built here carries
+that binding on its node (:func:`is_stack_subview_owner_operand_8616`), so the
+traversal that built it, a later traversal, and the applicability probe all read it
+as the object and never resolve it again as a wider carrier of a narrower read.
 """
 
 from __future__ import annotations
@@ -143,6 +149,37 @@ def _expression_type_or_width_8616(expr: structured_c.CExpression, size: cython.
     return expr_type if isinstance(expr_type, SimType) else fallback
 
 
+# Tag of a structured-C owner operand built by a materialized plan. Structured-C nodes
+# are slotted third-party angr objects; their ``tags`` mapping is the one per-node
+# state this boundary may own, and it survives node clones.
+_OWNER_OPERAND_TAG_8616 = "inertia_stack_subview_owner_operand"
+
+
+@cython.ccall
+def clone_stack_subview_owner_operand_8616(owner: object) -> object:
+    """Clone one proven owner into an operand a materialized plan reads as the whole object."""
+    operand = cast(structured_c.CConstruct, _clone_c_ast_tree_8616(owner))
+    # The clone shares the registry node's mapping: bind on a copy, never on the shared one.
+    operand.tags = {**(operand.tags or {}), _OWNER_OPERAND_TAG_8616: True}
+    return operand
+
+
+@cython.ccall
+def is_stack_subview_owner_operand_8616(node: object) -> cython.bint:
+    """Return whether a structured-C node is an owner operand built by a materialized plan.
+
+    A materialized read or write reads its owner as the whole object: the mask and
+    the shift around the operand select the view's bytes. The plan's proof bound
+    that occurrence, so no read plan may resolve it again as a wider carrier of a
+    narrower logical read: an owner that is also a wider carrier would otherwise
+    nest its own replacement without end, and a later traversal would narrow the
+    preserved part of a write.
+    """
+    if not isinstance(node, structured_c.CConstruct):
+        return False
+    return node.tags.get(_OWNER_OPERAND_TAG_8616) is True
+
+
 @cython.ccall
 def make_scalar_subview_read_expr_8616(
     codegen: object,
@@ -154,7 +191,7 @@ def make_scalar_subview_read_expr_8616(
     owner_type = _unsigned_scalar_type_8616(proof.owner_size)
     if owner_type is None:
         raise ValueError(f"unsupported scalar stack owner width {proof.owner_size}")
-    owner = cast(structured_c.CExpression, _clone_c_ast_tree_8616(proof.owner))
+    owner = cast(structured_c.CExpression, clone_stack_subview_owner_operand_8616(proof.owner))
     value: structured_c.CExpression = structured_c.CTypeCast(
         _expression_type_or_width_8616(owner, proof.owner_size),
         owner_type,
@@ -193,7 +230,7 @@ def make_scalar_subview_write_assignment_8616(
     owner_type = _unsigned_scalar_type_8616(proof.owner_size)
     if owner_type is None:
         raise ValueError(f"unsupported scalar stack owner width {proof.owner_size}")
-    owner_read = cast(structured_c.CExpression, _clone_c_ast_tree_8616(proof.owner))
+    owner_read = cast(structured_c.CExpression, clone_stack_subview_owner_operand_8616(proof.owner))
     owner_value = structured_c.CTypeCast(
         _expression_type_or_width_8616(owner_read, proof.owner_size),
         owner_type,
@@ -230,7 +267,7 @@ def make_scalar_subview_write_assignment_8616(
             codegen=codegen,
         )
     replacement = cast(structured_c.CAssignment, _clone_c_ast_tree_8616(assignment))
-    replacement.lhs = cast(structured_c.CExpression, _clone_c_ast_tree_8616(proof.owner))
+    replacement.lhs = cast(structured_c.CExpression, clone_stack_subview_owner_operand_8616(proof.owner))
     replacement.rhs = structured_c.CBinaryOp("Or", preserved, inserted, codegen=codegen)
     return replacement
 
@@ -239,6 +276,8 @@ __all__ = [
     "StackSubviewRhsEffect8616",
     "StackSubviewRhsEffectKind8616",
     "classify_subview_rhs_8616",
+    "clone_stack_subview_owner_operand_8616",
+    "is_stack_subview_owner_operand_8616",
     "make_scalar_subview_read_expr_8616",
     "make_scalar_subview_write_assignment_8616",
     "scalar_subview_proof_8616",
