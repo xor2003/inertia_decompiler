@@ -135,7 +135,7 @@ _KNOWN_8616 = (
     | _NO_EFFECT_8616 | _TERMINALS_8616 | _CALLS_8616 | _JUMPS_8616 | _STRINGS_8616
     | frozenset({
         "mov", "xchg", "lea", "inc", "dec", "push", "pop", "mul", "div", "idiv", "xlat",
-        "enter", "leave", "lahf", "cbw", "cwd", "lds", "les",
+        "enter", "leave", "lahf", "cbw", "cwde", "cwd", "cdq", "lds", "les",
     })
 )
 
@@ -769,14 +769,14 @@ def _apply_load_far_8616(state: _FlowState8616, instruction: _Instruction8616, s
 
 
 def _apply_cbw_8616(state: _FlowState8616, instruction: _Instruction8616, sites: object) -> None:
-    """Interpret ``cbw``: AX is extended from its own low byte."""
+    """Interpret ``cbw`` (``cwde`` in the decoder's spelling): AX is extended from its own low byte."""
     del instruction, sites
     if state.registers.get(_AX8616) is not None:
         state.registers[_AX8616] = _DERIVED
 
 
 def _apply_cwd_8616(state: _FlowState8616, instruction: _Instruction8616, sites: object) -> None:
-    """Interpret ``cwd``: DX is the sign extension of AX."""
+    """Interpret ``cwd`` (``cdq`` in the decoder's spelling): DX is the sign extension of AX."""
     del instruction, sites
     if state.registers.get(_AX8616) is not None:
         state.registers[_DX8616] = _DERIVED
@@ -884,11 +884,14 @@ def _apply_multiply_8616(state: _FlowState8616, mnemonic: str, instruction: _Ins
 
 
 #: Mnemonics with an exact handler; every other known mnemonic belongs to a class.
-_HANDLERS_8616: dict[str, Callable[[object, object, object], None]] = {
+_HANDLER_8616 = Callable[[_FlowState8616, _Instruction8616, object], None]
+# Every handler reads one flow state and one decoded instruction; the table is typed as they are.
+_HANDLERS_8616: dict[str, _HANDLER_8616] = {
     "mov": _apply_mov_8616, "lea": _apply_lea_8616, "xchg": _apply_xchg_8616,
     "pop": _apply_pop_8616, "enter": _apply_enter_8616, "leave": _apply_leave_8616,
     "lahf": _apply_lahf_8616, "xlat": _apply_xlat_8616, "lds": _apply_load_far_8616,
-    "les": _apply_load_far_8616, "cbw": _apply_cbw_8616, "cwd": _apply_cwd_8616,
+    "les": _apply_load_far_8616, "cbw": _apply_cbw_8616, "cwde": _apply_cbw_8616,
+    "cwd": _apply_cwd_8616, "cdq": _apply_cwd_8616,
     "mul": _apply_multiply_8616, "imul": _apply_multiply_8616,
     "div": _apply_multiply_8616, "idiv": _apply_multiply_8616,
 }

@@ -13,6 +13,7 @@ from capstone.x86_const import (
     X86_REG_BX,
     X86_REG_CX,
     X86_REG_DI,
+    X86_REG_DX,
     X86_REG_INVALID,
     X86_REG_SI,
     X86_REG_SP,
@@ -312,6 +313,24 @@ def test_an_instruction_outside_the_model_refuses() -> None:
     program.add("lar", 3, _reg(X86_REG_AX, CS_AC_WRITE), _reg(X86_REG_BX))
 
     assert _walk(program).failure is PointerParameterAccessSpanFailure8616.UNKNOWN_INSTRUCTION
+
+
+@pytest.mark.parametrize("mnemonic", ["cwd", "cdq"])
+def test_sign_extension_under_both_decoder_spellings_keeps_the_walk(mnemonic: str) -> None:
+    # Capstone names the 16-bit sign extensions `cwde` and `cdq`; the model must know
+    # both spellings, or a callee that widens an argument word refuses as unknown.
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    program.add("mov", 3, _reg(X86_REG_AX, CS_AC_WRITE), _mem(X86_REG_BX, disp=0))
+    program.add(mnemonic, 1)
+    program.add("mov", 2, _mem(X86_REG_BX, disp=2, access=CS_AC_WRITE), _reg(X86_REG_DX))
+    program.epilogue()
+
+    evidence = _walk(program)
+
+    assert evidence.complete is True, evidence.failure
+    assert evidence.spans == (PointerParameterAccessSpan8616(4, 0, 4, 1, 1),)
 
 
 def test_a_frame_slot_addressed_through_bp_needs_the_frame() -> None:
