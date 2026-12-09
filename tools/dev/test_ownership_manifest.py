@@ -3780,7 +3780,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
             "tests/postprocess/test_x86_16_dce_optimization.py",
             "tests/postprocess/test_x86_16_dce_purity.py",
             "tests/postprocess/test_x86_16_dce_lvalue_reads.py",
-            "tests/postprocess/test_x86_16_dce_local_liveness.py",
+            "tests/postprocess/test_x86_16_local_liveness.py",
             "tests/postprocess/test_x86_16_dce_strong_liveness.py",
         ),
     ),
