@@ -488,9 +488,10 @@ def _callsite_cbw_verdict_8616(caller: object, callsite_addr: cython.longlong) -
     if call_idx is None:
         return None
     for follow in insns[call_idx + 1 : call_idx + 5]:
-        # Dynamic capstone compatibility boundary.
+        # Dynamic capstone compatibility boundary: it names the 16-bit sign
+        # extension (`98`) `cwde`.
         mnemonic = str(getattr(follow, "mnemonic", "") or "").lower()
-        if mnemonic == "cbw":
+        if mnemonic in {"cbw", "cwde"}:
             return True
         if _instruction_reads_reg_8616(follow, {"al"}) or _instruction_writes_reg_8616(follow, "ax"):
             break

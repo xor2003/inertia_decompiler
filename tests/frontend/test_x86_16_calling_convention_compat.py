@@ -7,10 +7,12 @@ import archinfo
 import pytest
 from angr.errors import SimEngineError
 from angr.sim_type import SimTypeBottom, SimTypeFunction, SimTypeLong, SimTypeShort
+from capstone import CS_ARCH_X86, CS_MODE_16, Cs
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.calling_convention_compat import (
     _caller_sign_extends_byte_return_8616,
+    _callsite_cbw_verdict_8616,
     _promote_wide_return_and_stack_args_8616,
     _set_function_prototype_8616,
     _terminal_byte_return_evidence_8616,
@@ -35,6 +37,19 @@ from inertia.semantics.caller_return_use_contracts import (
     CallsiteReturnUseKind8616,
 )
 from inertia.semantics.callsite_summary import record_caller_return_use_evidence_8616
+
+
+def test_callsite_cbw_verdict_knows_the_decoder_spelling(monkeypatch) -> None:
+    """Capstone prints the 16-bit `98` as `cwde`; the CFG verdict must still see the CBW."""
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    insns = tuple(decoder.disasm(bytes.fromhex("e8 33 ff 98"), 0x1000))  # call; cbw
+    assert insns[1].mnemonic in {"cbw", "cwde"}
+    monkeypatch.setattr(
+        "inertia.semantics.callsite_summary._block_insns_for_callsite", lambda _caller, _addr: insns
+    )
+
+    assert _callsite_cbw_verdict_8616(SimpleNamespace(), 0x1000) is True
 
 
 @pytest.mark.parametrize(

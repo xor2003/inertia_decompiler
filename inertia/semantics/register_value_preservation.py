@@ -252,13 +252,17 @@ def decoded_ax_read_view_8616(instruction: object) -> AxValueView8616 | None:
 def decoded_byte_return_extension_8616(
     instruction: object,
 ) -> ByteReturnExtensionKind8616 | None:
-    """Classify an exact caller-side AL-to-AX promotion instruction."""
+    """Classify an exact caller-side AL-to-AX promotion instruction.
+
+    Dynamic boundary: the installed Capstone names the 16-bit sign extension
+    (`98`) `cwde`, so both spellings of the one opcode are accepted.
+    """
     decoded = cast(_Instruction8616, instruction)
     try:
         mnemonic = decoded.mnemonic.lower()
     except AttributeError:
         return None
-    if mnemonic == "cbw":
+    if mnemonic in {"cbw", "cwde"}:
         return ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
     if mnemonic in {"sub", "xor"} and _same_decoded_register_pair_8616(instruction) == "ah":
         return ByteReturnExtensionKind8616.ZERO_EXTEND_AL_TO_AX

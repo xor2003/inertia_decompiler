@@ -82,6 +82,32 @@ def test_self_clear_requires_coverage_of_queried_register(written, queried, expe
     assert decoded_instruction_self_clears_register_8616(instruction, queried) is expected
 
 
+def test_direct_capstone_sign_extension_under_the_decoder_spelling() -> None:
+    """Capstone prints the 16-bit `98` as `cwde`; the census must still name it a sign extension."""
+    disassembler = Cs(CS_ARCH_X86, CS_MODE_16)
+    disassembler.detail = True
+    instruction = next(iter(disassembler.disasm(bytes.fromhex("98"), 0x1000)))
+
+    assert instruction.mnemonic in {"cbw", "cwde"}
+    assert decoded_byte_return_extension_8616(
+        instruction
+    ) is ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
+
+
+def test_census_scan_retains_a_sign_extension_under_the_decoder_spelling() -> None:
+    """The fact of a reader behind a decoded `cbw` carries the sign extension and names the reader."""
+    insns = _decoded_window("e8 33 ff 98 8b f0 c3")  # call; cbw; mov si,ax; ret
+    assert insns[1].mnemonic in {"cbw", "cwde"}
+
+    fact = _linear_return_use_after_call_8616(insns, 0, 0x1000, 0x1000)
+
+    assert (fact.verdict, fact.kind, fact.witness_instruction_addr) == (
+        CallerReturnUseVerdict8616.USED, CallsiteReturnUseKind8616.VALUE, 0x1004,
+    )
+    assert fact.byte_extension is ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
+    assert fact.byte_extension_instruction_addr == 0x1003
+
+
 def test_direct_capstone_high_byte_clear_is_zero_extension() -> None:
     disassembler = Cs(CS_ARCH_X86, CS_MODE_16)
     disassembler.detail = True
