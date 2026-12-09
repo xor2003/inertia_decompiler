@@ -57,11 +57,23 @@ class TranslationContext:
         raise DosUnitError(f"unsupported SSA term: {term}")
 
     def assignment(self, ident: str) -> object:
-        """Memoize an assignment while preserving operand order and refusal."""
-        if ident in self.cache:
-            return self.cache[ident]
-        item = self.assignments[ident]
-        args = [self.term(arg) for arg in item.get("args", []) or []]
-        result = apply_operator(str(item.get("op")), int(item.get("width", 16)), args, self.backend)
-        self.cache[ident] = result
-        return result
+        """Translate each reachable SSA definition after its dependencies."""
+        pending = [(ident, False)]
+        active: set[str] = set()
+        while pending:
+            current, dependencies_ready = pending.pop()
+            if current in self.cache:
+                continue
+            item = self.assignments[current]
+            terms = item.get("args", []) or []
+            if dependencies_ready:
+                args = [self.term(term) for term in terms]
+                self.cache[current] = apply_operator(str(item.get("op")), int(item.get("width", 16)), args, self.backend)
+                active.remove(current)
+                continue
+            if current in active:
+                raise DosUnitError(f"cyclic SSA assignment {current}")
+            active.add(current)
+            pending.append((current, True))
+            pending.extend((str(term["ref"]), False) for term in reversed(terms) if "ref" in term)
+        return self.cache[ident]

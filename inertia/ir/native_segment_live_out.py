@@ -36,13 +36,14 @@ no ABI contract for the unknown destination.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 import networkx as nx
 from angr.ailment import Block
 from angr.ailment.block_walker import AILBlockViewer
@@ -62,9 +63,17 @@ from angr.knowledge_plugins.key_definitions.constants import ObservationPoint, O
 
 from .native_stack_anchor import native_stack_anchor_8616
 from .segment_state_transfer import SEGMENT_REGISTERS
-import dataclasses
-import operator
-import builtins
+
+NATIVE_STACK_GP_OUTPUT_TAG_8616: str = "inertia_native_stack_gp_output"
+
+
+@dataclasses.dataclass(frozen=True)
+class NativeStackGpOutput8616:
+    """One exact stack-backed GP definition that reaches an observed return."""
+
+    variable_id: int
+    register_offset: int
+    size: int
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -126,21 +135,21 @@ class _StackLoadAnchorViewer8616:
 
 
 @cython.ccall
-def _stack_output_ids_8616(analysis: SReachingDefinitions) -> frozenset[cython.longlong]:
+def _stack_output_definitions_8616(analysis: SReachingDefinitions) -> dict[int, list[Assignment]]:
     """Find remaining stack-backed GP definitions without inventing save pairs."""
     graph: object
     block: object
     statement: object
     graph = analysis.func_graph
     if graph is None:
-        return frozenset()
+        return {}
     arch = analysis.project.arch
     frame_offsets = {arch.sp_offset, arch.bp_offset, arch.ip_offset}
     offsets = {
         reg.vex_offset for reg in iter(arch.register_list)
         if reg.general_purpose and reg.vex_offset not in frame_offsets
     }
-    candidates: set[cython.longlong] = set()
+    candidates: dict[int, list[Assignment]] = {}
     for block in graph:
         for statement in block.statements:
             if not isinstance(statement, Assignment):
@@ -153,8 +162,21 @@ def _stack_output_ids_8616(analysis: SReachingDefinitions) -> frozenset[cython.l
             viewer = _StackLoadAnchorViewer8616()
             viewer.walk_expression(statement.src)
             if viewer.has_stack_load:
-                candidates.add(destination.varid)
-    return frozenset(candidates)
+                candidates.setdefault(destination.varid, []).append(statement)
+    return candidates
+
+
+def _mark_stack_outputs_8616(definitions: dict[int, list[Assignment]], retained: set[int]) -> None:
+    """Carry the unique retained definition into structured lowering."""
+    for variable_id in sorted(retained):
+        matches = definitions[variable_id]
+        if len(matches) != 1:
+            continue
+        statement = matches[0]
+        destination = cast(VirtualVariable, statement.dst)
+        statement.tags[NATIVE_STACK_GP_OUTPUT_TAG_8616] = NativeStackGpOutput8616(
+            variable_id, destination.oident, destination.size,
+        )
 
 
 class _NativeSegmentBoundary8616(Protocol):
@@ -244,7 +266,9 @@ def preserve_native_segment_live_outs_8616(analysis: SReachingDefinitions) -> Na
     count = 0
     stack_count = 0
     unknown_count = 0
-    stack_outputs = _stack_output_ids_8616(analysis)
+    stack_definitions = _stack_output_definitions_8616(analysis)
+    stack_outputs = frozenset(stack_definitions)
+    retained_stack_outputs: set[int] = set()
     for (_, key, _), registers in observations.items():
         block = blocks[key]
         terminal = block.statements[-1]
@@ -253,6 +277,7 @@ def preserve_native_segment_live_outs_8616(analysis: SReachingDefinitions) -> Na
         )
         if isinstance(terminal, Return):
             outputs, reaching_stack_count = _return_output_ids_8616(analysis, registers, stack_outputs)
+            retained_stack_outputs.update(outputs & stack_outputs)
             stack_count += reaching_stack_count
         else:
             outputs = {varid for views in builtins.iter(registers.values()) for varid in builtins.iter(views.values())}
@@ -261,6 +286,7 @@ def preserve_native_segment_live_outs_8616(analysis: SReachingDefinitions) -> Na
             if (None, location) not in analysis.model.all_vvar_uses[variable_id]:
                 analysis.model.add_vvar_use(variable_id, None, location)
         count += len(outputs)
+    _mark_stack_outputs_8616(stack_definitions, retained_stack_outputs)
     return NativeSegmentLiveOutReport8616(count, count, count, count, 0, stack_count, unknown_count)
 
 

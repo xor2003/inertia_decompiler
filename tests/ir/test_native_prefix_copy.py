@@ -26,19 +26,48 @@ def native_world() -> tuple[object, ExactFunctionRangeBoundary8616]:
 
 def _select(project: object, boundary: ExactFunctionRangeBoundary8616,
             selected: frozenset[int] | None = None,
-            terminal: tuple[int, int] | None = None) -> cache.NativeCensusBlockSelection8616 | None:
+            terminal: tuple[int, int] | None = None, *,
+            retain_cold_projection: bool = True) -> cache.NativeCensusBlockSelection8616 | None:
     return cache._request_native_census_blocks_8616(
         project, boundary, vex._census_raw_native_blocks_8616,
         selected_blocks=selected,
         producers=(domain._census_reimport_8616, *vex._census_finishing_producers_8616(),
                    *vex._native_import_producers_8616()),
-        terminal=terminal,
+        terminal=terminal, retain_cold_projection=retain_cold_projection,
     )
 
 
 def _prefix_len(block: object, stop: int) -> int:
     """Count rows an exact cutoff consumes, mirroring the census helper."""
     return sum(1 for row in block.instrs if row.addr <= stop)
+
+
+def test_one_use_cold_prefix_detaches_once_and_cannot_poison_warm_selection(native_world, monkeypatch):
+    """A selective terminal read may skip retention while keeping source and prefix evidence."""
+    project, boundary = native_world
+    head = boundary.addr
+    copies = []
+    detach = cache.deepcopy
+
+    def observed(blocks, memo=None):
+        if isinstance(blocks, dict):
+            copies.append(set(blocks))
+        return detach(blocks, memo)
+
+    monkeypatch.setattr(cache, "deepcopy", observed)
+    with cache.native_import_request_8616():
+        prefix = _select(project, boundary, frozenset({head}), (head, head), retain_cold_projection=False)
+        assert copies == [{head}]
+        assert prefix is not None and prefix.prefix_rows == ((head, head),)
+        assert prefix.source_binding is not None
+        object.__setattr__(prefix.blocks[head].instrs[0], "addr", -1)
+        full = _select(project, boundary)
+        assert full is not None and full.blocks[head].instrs[0].addr == head
+        copies.clear()
+        warm = _select(project, boundary, frozenset({head}), (head, head), retain_cold_projection=False)
+        assert warm is not None and set(warm.blocks) == {head}
+        assert warm.prefix_rows == ((head, head),)
+        assert copies == [{head}]
 
 
 def test_cold_prefix_never_copies_unrequested_rows(native_world, monkeypatch):

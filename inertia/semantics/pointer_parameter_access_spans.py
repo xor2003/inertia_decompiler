@@ -864,10 +864,10 @@ def _apply_unary_8616(state: _FlowState8616, mnemonic: str, instruction: _Instru
     _write_result_8616(state, destination, _DERIVED if old is not None else None, sites, destination_site)
 
 
-def _apply_multiply_8616(state: _FlowState8616, mnemonic: str, instruction: _Instruction8616, sites: object) -> None:
+def _apply_multiply_8616(state: _FlowState8616, instruction: _Instruction8616, sites: object) -> None:
     """Interpret the multiply and divide forms; no result keeps an exact offset."""
     operands = instruction.operands
-    if mnemonic == "imul" and len(operands) >= 2:
+    if instruction.mnemonic == "imul" and len(operands) >= 2:
         source_value = _value_8616(state, operands[1], sites, (instruction.address, 1))
         old = _register_value_8616(state, operands[0].reg, operands[0].size) if len(operands) == 2 else None
         _set_register_8616(state, operands[0].reg, operands[0].size, _union_8616(old, source_value))

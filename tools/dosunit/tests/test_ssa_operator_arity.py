@@ -4,6 +4,7 @@ import pytest
 import z3
 
 from tools.dosunit.contracts.model import DosUnitError
+from tools.dosunit.ssa.translation import TranslationContext
 from tools.dosunit.ssa.z3_ops import apply_operator
 
 pytestmark = pytest.mark.ssa_z3
@@ -63,3 +64,21 @@ def test_malformed_or_cannot_prove_equality_to_zero() -> None:
     right = {"inputs": [], "assignments": [], "outputs": {"eax": zero}}
     with pytest.raises(DosUnitError, match="expects 2 args"):
         _compare_functions(left, right, timeout_ms=1000)
+
+
+def test_translation_preserves_a_deep_assignment_chain() -> None:
+    """Translation depth follows the SSA graph rather than Python's call stack."""
+    constant = {"op": "const", "width": 16, "value": 1}
+    assignments = {"0": {"op": "add", "width": 16, "args": [constant, constant]}}
+    for index in range(1, 900):
+        assignments[str(index)] = {"op": "add", "width": 16, "args": [{"ref": str(index - 1)}, constant]}
+    context = TranslationContext({}, {}, assignments, {}, z3, lambda value, **_: value)
+    assert z3.simplify(context.assignment("899")).as_long() == 901
+
+
+def test_translation_refuses_a_cyclic_assignment() -> None:
+    """A malformed dependency graph cannot become an unconstrained result."""
+    assignments = {"cycle": {"op": "not", "width": 16, "args": [{"ref": "cycle"}]}}
+    context = TranslationContext({}, {}, assignments, {}, z3, lambda value, **_: value)
+    with pytest.raises(DosUnitError, match="cyclic SSA assignment"):
+        context.assignment("cycle")

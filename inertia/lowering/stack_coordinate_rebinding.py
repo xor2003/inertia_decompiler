@@ -12,12 +12,13 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from enum import StrEnum
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimStackVariable
 
@@ -31,9 +32,6 @@ from .stack_variable_coordinates import (
     reset_stack_variable_coordinate_registry_8616,
     stack_variable_coordinate_registry_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 
 class StackCoordinateRebindRefusal8616(StrEnum):
@@ -64,7 +62,7 @@ def _projection_idents_8616(
     """Return durable non-empty angr identifiers from one projection."""
     return frozenset(
         variable.ident
-        for variable in iter((projection.variable, ) + tuple(projection.equivalent_variables))
+        for variable in iter((projection.variable, *projection.equivalent_variables))
         if isinstance(variable.ident, (int, str)) and variable.ident != ""
     )
 
@@ -100,15 +98,22 @@ def _matches_recorded_backing_view_8616(
         and operator.eq(variable.base, recorded.base)
         and operator.eq(variable.offset, recorded.offset)
         and operator.eq(variable.size, recorded.size)
-        for recorded in iter((projection.variable, ) + tuple(projection.equivalent_variables))
+        for recorded in iter((projection.variable, *projection.equivalent_variables))
     )
 
 
 def _live_projection_cvars_8616(
     projection: StackVariableCoordinateProjection8616,
     cvars: object,
+    clone_aliases: dict[int, SimStackVariable],
 ) -> object:
-    """Select exact restored identities, falling back to one unique name."""
+    """Prefer the exact snapshot correspondence, then durable identity or name."""
+    if clone_aliases:
+        recorded = (projection.variable, *projection.equivalent_variables)
+        clone_ids = {id(clone_aliases.get(id(variable), variable)) for variable in recorded}
+        cloned = tuple(cvar for cvar in iter(cvars) if id(cvar.variable) in clone_ids)
+        if cloned:
+            return cloned
     candidates = _numeric_projection_candidates_8616(projection, cvars)
     idents = _projection_idents_8616(projection)
     identified = tuple(
@@ -129,6 +134,19 @@ def _live_projection_cvars_8616(
     )
     named_variable_ids = {id(cvar.variable) for cvar in iter(named)}
     return named if len(named_variable_ids) == 1 else ()
+
+
+def stack_coordinate_clone_aliases_8616(
+    codegen: object, memo: dict[int, object],
+) -> dict[int, SimStackVariable]:
+    """Keep only exact stack-variable correspondences from the AST copy memo."""
+    aliases: dict[int, SimStackVariable] = {}
+    for projection in stack_variable_coordinate_registry_8616(codegen).projections:
+        for variable in (projection.variable, *projection.equivalent_variables):
+            clone = memo.get(id(variable))
+            if isinstance(clone, SimStackVariable):
+                aliases[id(variable)] = clone
+    return aliases
 
 
 @cython.ccall
@@ -181,12 +199,15 @@ def reset_local_stack_coordinate_projections_8616(
 def rebind_restored_stack_coordinate_registry_8616(
     codegen: object,
     root: object,
+    *,
+    clone_aliases: dict[int, SimStackVariable] | None = None,
 ) -> StackCoordinateRebindReport8616:
     """Rebind registry entries to exact C variables in restored AST roots."""
     cvar: object
     projection: object
     registry = stack_variable_coordinate_registry_8616(codegen)
     roots = tuple(root) if isinstance(root, (list, tuple)) else (root,)
+    aliases = clone_aliases if clone_aliases is not None else {}
     seen: set[cython.longlong] = set()
     cvars = tuple(
         node
@@ -201,9 +222,9 @@ def rebind_restored_stack_coordinate_registry_8616(
     reset_stack_variable_coordinate_registry_8616(codegen)
     for projection in registry.projections:
         numeric_candidates = _numeric_projection_candidates_8616(projection, cvars)
-        if numeric_candidates:
+        live_cvars = _live_projection_cvars_8616(projection, cvars, aliases)
+        if numeric_candidates or live_cvars:
             normalized += 1
-        live_cvars = _live_projection_cvars_8616(projection, cvars)
         if not live_cvars:
             if numeric_candidates and not _projection_idents_8616(projection):
                 classified += 1
@@ -250,4 +271,5 @@ __all__ = [
     "StackCoordinateRebindReport8616",
     "rebind_restored_stack_coordinate_registry_8616",
     "reset_local_stack_coordinate_projections_8616",
+    "stack_coordinate_clone_aliases_8616",
 ]

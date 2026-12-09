@@ -22,20 +22,18 @@ as the object and never resolve it again as a wider carrier of a narrower read.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
 from enum import StrEnum
 from typing import cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeLong, SimTypeShort
+from angr.sim_type import SimType, SimTypeChar, SimTypeLong, SimTypeNum, SimTypeShort
 
 from inertia.lowering.c_ast_utils import _clone_c_ast_tree_8616
 
 from .stack_subview_proof import StackObjectViewProof8616
-import dataclasses
 
 
 @cython.ccall
@@ -67,12 +65,21 @@ def _matching_view_type_8616(proof: StackObjectViewProof8616) -> SimType | None:
 def scalar_subview_proof_8616(
     proof: object,
 ) -> StackObjectViewProof8616 | None:
-    """Accept one strict scalar subrange of a supported scalar owner."""
+    """Accept a strict scalar subrange when the owner value covers its storage."""
     if proof is None or proof.owner_size not in {2, 4} or proof.view_size not in {1, 2}:
         return None
     if proof.view_size >= proof.owner_size or proof.relative_offset < 0:
         return None
     if proof.relative_offset + proof.view_size > proof.owner_size:
+        return None
+    owner_type = proof.owner.variable_type
+    if type(owner_type) not in (SimTypeShort, SimTypeLong, SimTypeNum):
+        return None
+    try:
+        if owner_type.size != proof.owner_size * 8:
+            return None
+    except (AttributeError, ValueError):
+        # An architecture-dependent C type may have no established width.
         return None
     return proof
 
@@ -133,7 +140,7 @@ def classify_subview_rhs_8616(node: object) -> StackSubviewRhsEffect8616:
             return combined
         return StackSubviewRhsEffect8616(
             StackSubviewRhsEffectKind8616.OWNER_PRESERVING_CALLS,
-            tuple(combined.callsite_addrs) + (callsite_addr,),
+            (*combined.callsite_addrs, callsite_addr),
         )
     return StackSubviewRhsEffect8616(StackSubviewRhsEffectKind8616.UNSUPPORTED)
 

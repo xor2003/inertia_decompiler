@@ -77,6 +77,7 @@ from inertia.semantics.status_flag_liveness import (
     StatusFlag8616,
     binop_status_flag_writes_8616,
     decoded_status_flag_instruction_8616,
+    status_flag_internal_reads_8616,
     status_flags_dead_before_use_8616,
 )
 
@@ -596,7 +597,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             size=size,
             status=status if status is not None else AddressStatus.STABLE,
             segment_origin=segment_origin if segment_origin is not None else SegmentOrigin.PROVEN,
-            expr=(seg, ) + tuple(base),
+            expr=(seg, *base),
         )
         func_addr = get_current_function_addr()
         if isinstance(func_addr, int):
@@ -913,6 +914,11 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
         cfg_dead: object
         decoded: object
         instruction: object
+        if self.instr.repeat_class != "none":
+            current = decoded_status_flag_instruction_8616(self)
+            if current is None:
+                return StatusFlag8616.NONE
+            written &= ~status_flag_internal_reads_8616(current)
         try:
             instruction_address = int(self.addr)
         except (AttributeError, TypeError, ValueError):

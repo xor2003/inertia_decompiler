@@ -1071,6 +1071,7 @@ def _run(
     timeout: int | float = 60,
     env: dict[str, str] | None = None,
     cleanup_process_group: bool = False,
+    stdin_fd: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command with captured output and explicit environment overrides."""
     runtime_env = os.environ.copy()
@@ -1080,6 +1081,7 @@ def _run(
         return subprocess.run(
             cmd,
             cwd=str(cwd) if cwd is not None else None,
+            stdin=stdin_fd,
             capture_output=True,
             text=True,
             errors="replace",
@@ -1091,6 +1093,7 @@ def _run(
     process = subprocess.Popen(
         cmd,
         cwd=str(cwd) if cwd is not None else None,
+        stdin=stdin_fd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

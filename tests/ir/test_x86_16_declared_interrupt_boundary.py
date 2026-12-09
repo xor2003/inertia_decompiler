@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import cast
 
 import angr
+import pytest
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_function_boundary import (
@@ -690,3 +691,181 @@ def test_frame_overlapping_fetched_code_refuses() -> None:
         Real16InvocationFailure8616.CODE_WRITE_VIOLATION,
         Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN,
     )
+
+
+def test_device_answer_change_revokes_live_interrupt_evidence() -> None:
+    """A relation minted for a character device cannot cross a pipe-bound boot."""
+    from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
+
+    base = _environment()
+    device = replace(base, device_info_policy=DeviceInfoPolicy((DeviceInformation(0, 0x80A0),)))
+    pipe = replace(base, device_info_policy=DeviceInfoPolicy((DeviceInformation(0, 0x8002),)))
+    boot = _boot(pipe)
+    project, _, _, coverage = _world(boot)
+    for environment in (device, pipe):
+        relation = declared_int21_version_service_8616(environment, caller_addr=MODULE_BASE, callsite_addr=INT_ADDR)
+        assert isinstance(relation, DeclaredInterruptService8616)
+        result = _premise(project, coverage, boot, (relation,))
+        if environment == pipe:
+            assert result.complete, result.failure
+        else:
+            assert not result.complete
+            assert result.failure is Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+
+
+@pytest.mark.parametrize("suffix", ["75f9c3", "c3"])
+def test_queried_interrupt_requires_return_effect_only_on_a_live_backedge(suffix: str) -> None:
+    """A queried INT may end a prefix; re-entry also requires its real return effects."""
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+
+    code = bytes.fromhex("b80044 cd21 " + suffix)
+    boot = native._boot(code)
+    project, _, coverage = native._world(boot, len(code))
+    site = native.MODULE_BASE + 3
+    result = native._resize_premise(project, coverage, site, boot)
+    if suffix == "c3":
+        assert result.complete, result.failure
+        assert dict(result.callsite_call_state)["ax"] == 0x4400
+    else:
+        assert result.failure is Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+        assert result.refusal_site.instruction_addr == site
+
+
+def test_live_backedge_uses_authenticated_interrupt_and_captures_pre_call_ax() -> None:
+    """The version result may flow to the loop while its queried entry keeps AX=3000h."""
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+
+    code = bytes.fromhex("b80030 cd21 75f9 c3")
+    boot = native._boot(code)
+    project, _, coverage = native._world(boot, len(code))
+    site = native.MODULE_BASE + 3
+    service = declared_int21_version_service_8616(boot.environment, caller_addr=native.MODULE_BASE, callsite_addr=site)
+    assert isinstance(service, DeclaredInterruptService8616)
+    result = native._resize_premise(project, coverage, site, boot, (service,))
+    assert result.complete, result.failure
+    assert dict(result.callsite_call_state)["ax"] == 0x3000
+    assert {item.callsite_addr for item in result.service_consumptions} == {site}
+
+
+def test_device_query_authenticates_site_and_live_launch_handle() -> None:
+    """A returned query requires the bound site and a declared, live BX."""
+    from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_device_info_service_8616
+
+    env = replace(native._environment(), device_info_policy=DeviceInfoPolicy((DeviceInformation(4, 0x8002),)))
+    code = bytes.fromhex("66ba78563412 bb0400 b80044 cd21 e80100 c3")
+    boot = native._boot(code, env)
+    project, _, coverage = native._world(boot, len(code))
+    site = native.MODULE_BASE + 12
+    service = declared_int21_device_info_service_8616(env, caller_addr=native.MODULE_BASE, callsite_addr=site)
+    assert isinstance(service, DeclaredInterruptService8616)
+    accepted = native._resize_premise(project, coverage, native.MODULE_BASE + len(code) - 4, boot, (service,))
+    assert accepted.complete, accepted.failure
+    receipt, = accepted.service_consumptions
+    assert (receipt.handle, receipt.answer_dx) == (4, 0x8002)
+    lanes = dict(accepted.callsite_call_state)
+    assert (lanes["dx"], lanes["edx"], lanes["bx"]) == (0x8002, 0x12348002, 4)
+    foreign_code = bytes.fromhex("66ba78563412 bb0300 b80044 cd21 e80100 c3")
+    foreign_boot = native._boot(foreign_code, env)
+    foreign_project, _, foreign_coverage = native._world(foreign_boot, len(foreign_code))
+    absent = native._resize_premise(
+        foreign_project, foreign_coverage, native.MODULE_BASE + len(foreign_code) - 4, foreign_boot, (service,)
+    )
+    assert absent.failure is Real16InvocationFailure8616.DEVICE_HANDLE_UNDECLARED
+    assert not absent.service_consumptions
+    for relation, expected in (
+        (replace(service, selector=1), Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN),
+        (replace(service, answer_bx=4), Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN),
+        (replace(service, environment_sha256="0" * 64), Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN),
+    ):
+        result = native._resize_premise(project, coverage, native.MODULE_BASE + len(code) - 4, boot, (relation,))
+        assert result.failure is expected
+        assert not result.complete and not result.service_consumptions
+
+
+def test_bios_clock_consumes_live_bda_and_reaches_native_call_boundary() -> None:
+    from inertia.frontend.real16_bios_clock8616 import BiosClockPolicy
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int1a_clock_service_8616
+    from tools.dosunit.runtime.real16_program_memory import InitialMemoryRegion
+    from tools.dosunit.runtime.real16_replay_model import SegOffset
+
+    policy = BiosClockPolicy(0xF000, 0x1234)
+    ivt = bytearray(native._ivt_bytes())
+    ivt[0x68:0x6C] = policy.vector_bytes()
+    env = native._environment(ivt=bytes(ivt))
+    bda = bytes.fromhex("7856341201")
+    env = replace(env, bios_clock_policy=policy,
+                  extra_memory=(*env.extra_memory, InitialMemoryRegion(SegOffset(0, 0x46C), bda)))
+    code = bytes.fromhex("b8a500 cd1a e80100 c3 c3")
+    boot = native._boot(code, env)
+    project, _, coverage = native._world(boot, len(code))
+    head = native.MODULE_BASE
+    relation = declared_int1a_clock_service_8616(env, caller_addr=head, callsite_addr=head + 3)
+    result = native._resize_premise(project, coverage, head + 5, boot, (relation,))
+    assert result.complete, result.failure
+    assert result.service_consumptions[-1].bda_before == bda
+    lanes = dict(result.callsite_call_state)
+    assert (lanes["ax"], lanes["cx"], lanes["dx"]) == (1, 0x1234, 0x5678)
+    assert result.callsite_memory is not None
+    assert dict(result.callsite_memory.known)[0x470] == 0
+
+
+def test_device_info_ax_effect_reaches_native_call_boundary() -> None:
+    from inertia.frontend.real16_device_info_response8616 import DeviceInfoAxEffect, DeviceInfoPolicy, DeviceInformation
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_device_info_service_8616
+
+    code = bytes.fromhex("66b80044adde bb0400 cd21 e80100 c3 c3")
+    policy = DeviceInfoPolicy((DeviceInformation(4, 0x80D3),), DeviceInfoAxEffect.COPY_INFORMATION)
+    env = replace(native._environment(), device_info_policy=policy)
+    boot = native._boot(code, env)
+    project, _, coverage = native._world(boot, len(code))
+    head = native.MODULE_BASE
+    relation = declared_int21_device_info_service_8616(env, caller_addr=head, callsite_addr=head + 9)
+    result = native._resize_premise(project, coverage, head + 11, boot, (relation,))
+    assert result.complete, result.failure
+    assert result.service_consumptions[-1].answer_ax == 0x80D3
+    lanes = dict(result.callsite_call_state)
+    assert (lanes["eax"], lanes["dx"]) == (0xDEAD80D3, 0x80D3)
+
+
+@pytest.mark.parametrize("absent", (None, 2))
+@pytest.mark.parametrize("after", (False, True))
+def test_descending_service_loop_covers_every_handle_and_store(absent: int | None, after: bool) -> None:
+    """BX identifies a different byte and DOS response on each return around JNS."""
+    from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_device_info_service_8616
+
+    code = bytes.fromhex("bb0400 80a7c200bf b80044 cd21 4b 79f3 e80100 c3")
+    env = replace(native._environment(), device_info_policy=DeviceInfoPolicy(tuple(
+        DeviceInformation(handle, 0x8000 + handle) for handle in range(5) if handle != absent
+    )))
+    boot = native._boot(code, env)
+    project, _, coverage = native._world(boot, len(code))
+    site = native.MODULE_BASE + 11
+    relation = declared_int21_device_info_service_8616(env, caller_addr=native.MODULE_BASE, callsite_addr=site)
+    target = native.MODULE_BASE + len(code) - 4 if after else site
+    result = native._resize_premise(project, coverage, target, boot, (relation,))
+    if absent is not None:
+        assert result.failure is Real16InvocationFailure8616.DEVICE_HANDLE_UNDECLARED
+        assert not result.complete and not result.service_consumptions
+        return
+    assert result.complete, result.failure
+    assert [(r.handle, r.answer_dx) for r in result.service_consumptions] == [
+        (handle, 0x8000 + handle) for handle in (4, 3, 2, 1, 0)
+    ]
+    lanes = dict(result.callsite_call_state)
+    assert lanes["ax"] == 0x4400 and lanes["ds"] == native.PSP_SEGMENT
+    overlay = result.callsite_memory
+    assert overlay is not None
+    first_byte = native.PSP_SEGMENT * 16 + 0xC6
+    assert first_byte in dict(overlay.known)
+    if after:
+        assert lanes["bx"] == 0xffff and lanes["dx"] == 0x8000
+        assert set(range(first_byte - 4, first_byte + 1)) <= dict(overlay.known).keys()
+    else:
+        assert "bx" not in lanes and "bl" not in lanes and "dx" not in lanes
+        assert set(range(first_byte - 4, first_byte)) <= set(overlay.unknown)

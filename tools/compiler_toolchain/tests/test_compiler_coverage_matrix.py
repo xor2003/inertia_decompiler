@@ -9,6 +9,7 @@ import pytest
 from tools.compiler_toolchain.compiler_coverage_matrix import audit_matrix
 from tools.compiler_toolchain.compiler_profile import resolve_case_toolchain
 from tools.compiler_toolchain.tests.test_compiler_coverage_profile import _msc51_record, _registry
+from tools.compiler_toolchain.tests.test_coverage_scope_verdict import _fallback_profile, _scope_record
 
 pytestmark = pytest.mark.compiler_toolchain
 
@@ -50,11 +51,11 @@ def _audit(path: Path, matrix: dict):
 
 def _evidence(tmp_path: Path, matrix: dict) -> None:
     """Create a synthetic existing-runner receipt, never native acceptance."""
-    function = {"returncode": 0, "tail_validation_status": "passed", "asm_fallback": False,
-                "timeout": False, "tail_validation_changed": False, "tail_validation_uncollected": False}
-    profile = {"fallback_rebuild": {"functions": ["sample"],
-                                   "function_debug": [["sample", None, None, function]],
-                                   "source_contracts_passed": True}}
+    profile = _fallback_profile(
+        functions=["sub_1000"],
+        binding={"status": "bound", "symbol": "sub_1000", "kind": "result_propagating"},
+        program_scope=_scope_record(main=0x1000, required=[0x1000], emitted=[0x1000]),
+    )
     report = [{"name": "sample", "build_ok": True, "run_ok": True,
                "decompile_ok": True, "decompile_skipped": False, "decompile_recompile_ok": True,
                "decompile_run_ok": True, "run_exit_code": 255, "decompile_run_exit_code": 255,
@@ -142,6 +143,24 @@ def test_compatible_receipt_allows_progress_beyond_initial_state(tmp_path):
     path, matrix = _matrix(tmp_path)
     _evidence(tmp_path, matrix)
     assert _audit(path, matrix).passed
+
+
+@pytest.mark.parametrize("field,value", [
+    ("entrypoint_binding", {"kind": "premise_adapter"}),
+    ("conditional_case", {"status": "conditional_ready", "functions": [0x1000], "unconditional_acceptance": False}),
+])
+def test_passing_execution_alone_cannot_earn_matrix_cell(tmp_path, field, value):
+    path, matrix = _matrix(tmp_path)
+    _evidence(tmp_path, matrix)
+    report = tmp_path / "report.json"
+    rows = json.loads(report.read_text())
+    profile = json.loads(rows[0]["decompile_profile"])
+    profile[field] = value
+    rows[0]["decompile_profile"] = json.dumps(profile)
+    report.write_text(json.dumps(rows))
+    audit = _audit(path, matrix)
+    assert not audit.passed
+    assert any("full-program acceptance" in issue.reason for issue in audit.issues)
 
 
 @pytest.mark.parametrize("corruption", ["missing_receipt", "source_identity", "profile", "report",

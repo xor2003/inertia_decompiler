@@ -1473,14 +1473,40 @@ def _transparent_between_push_args_8616(insn: object) -> cython.bint:
 
 
 @cython.ccall
+def _nested_argument_rewind_barrier_8616(insn: object) -> cython.bint:
+    """Recognize instructions whose stack barrier can have an exact rewind."""
+    mnemonic = _mnemonic(insn)
+    return mnemonic in {"add", "pop"} or is_x86_16_call_mnemonic_8616(mnemonic)
+
+
+def _word_replacement_call_window_8616(
+    function: object, insns: object, pop_idx: cython.longlong, sink_idx: cython.longlong,
+) -> tuple[int, int] | None:
+    """Find the exact call and one input word retired at the replacement POP."""
+    if pop_idx == 0:
+        return None
+    source_addr = _instruction_address_8616(insns[0])
+    sink_addr = _instruction_address_8616(insns[sink_idx])
+    if source_addr is None or sink_addr is None:
+        return None
+    if not _unique_cfg_predecessor_chain_8616(function, source_addr, sink_addr):
+        return None
+    call_idx = pop_idx - 1
+    if _proven_word_replacement_after_call_8616(function, insns[call_idx], insns[pop_idx:pop_idx + 2]):
+        return call_idx, 2
+    return None
+
+
 def _nested_call_argument_window_8616(
-    function: object, insns: object, call_idx: cython.longlong,
+    function: object, insns: object, call_idx: cython.longlong, sink_idx: cython.longlong,
 ) -> object:
     """Prove which call and byte count an argument-scan barrier consumes."""
     call_addr: object
     caller_cleanup: object
     cleanup: object
     helper_widths: object
+    if _mnemonic(insns[call_idx]) == "pop":
+        return _word_replacement_call_window_8616(function, insns, call_idx, sink_idx)
     caller_cleanup = None
     if _mnemonic(insns[call_idx]) == "add":
         if call_idx == 0 or not is_x86_16_call_mnemonic_8616(_mnemonic(insns[call_idx - 1])):
@@ -1510,10 +1536,12 @@ def _nested_call_argument_window_8616(
 
 
 @cython.ccall
-def _rewind_nested_call_args_8616(function: object, insns: object, call_idx: cython.longlong) -> int | None:
-    """Rewind nested arguments using exact caller/callee cleanup or helper ABI."""
+def _rewind_nested_call_args_8616(
+    function: object, insns: object, call_idx: cython.longlong, sink_idx: cython.longlong,
+) -> int | None:
+    """Pass the nested call using exact cleanup or a proven word replacement."""
     window: object
-    window = _nested_call_argument_window_8616(function, insns, call_idx)
+    window = _nested_call_argument_window_8616(function, insns, call_idx, sink_idx)
     if window is None:
         return None
     call_idx, argument_bytes = window
@@ -1916,9 +1944,9 @@ def _collect_push_args_before_call(
                 widths
                 and target_total is not None
                 and sum(widths) < target_total
-                and (is_x86_16_call_mnemonic_8616(_mnemonic(insn)) or _mnemonic(insn) == "add")
+                and _nested_argument_rewind_barrier_8616(insn)
             ):
-                rewound = _rewind_nested_call_args_8616(function, insns, scan)
+                rewound = _rewind_nested_call_args_8616(function, insns, scan, idx)
                 if rewound is not None and rewound < scan:
                     scan = rewound
                     skipped_transparents = 0
@@ -2476,11 +2504,17 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
             or _operand_reg_name(insn, operands[0]) not in self.source_regs
         ):
             return None
-        base_source = _source_from_mov_operand(insn, operands[1])
-        if base_source is None:
-            base_source = _indexed_global_source_from_mov_operand_8616(
-                self.insns, self.scan, insn, operands[1],
+        word_registers = {"ax", "bx", "cx", "dx", "si", "di"}
+        if _operand_is_reg(insn, operands[0], word_registers) and _operand_is_reg(insn, operands[1], word_registers):
+            base_source = _mov_rhs_source_8616(
+                self.insns, self.scan, insn, operands[1], self.source_regs, self.depth,
             )
+        else:
+            base_source = _source_from_mov_operand(insn, operands[1])
+            if base_source is None:
+                base_source = _indexed_global_source_from_mov_operand_8616(
+                    self.insns, self.scan, insn, operands[1],
+                )
         if base_source is None:
             return _RegisterScanStep8616(advance=False)
         if (
@@ -3144,9 +3178,9 @@ def _collect_push_arg_sources_before_call(
                 sources
                 and target_total is not None
                 and total < target_total
-                and (is_x86_16_call_mnemonic_8616(_mnemonic(insn)) or _mnemonic(insn) == "add")
+                and _nested_argument_rewind_barrier_8616(insn)
             ):
-                rewound = _rewind_nested_call_args_8616(function, insns, scan)
+                rewound = _rewind_nested_call_args_8616(function, insns, scan, idx)
                 if rewound is not None and rewound < scan:
                     scan = rewound
                     skipped_transparents = 0
@@ -3201,9 +3235,9 @@ def _collect_push_arg_instruction_addrs_before_call(
             addresses
             and target_total is not None
             and total < target_total
-            and (is_x86_16_call_mnemonic_8616(_mnemonic(insn)) or _mnemonic(insn) == "add")
+            and _nested_argument_rewind_barrier_8616(insn)
         ):
-            rewound = _rewind_nested_call_args_8616(function, insns, scan)
+            rewound = _rewind_nested_call_args_8616(function, insns, scan, idx)
             if rewound is not None and rewound < scan:
                 scan = rewound
                 skipped_transparents = 0
@@ -4778,6 +4812,65 @@ class _TrimmedArgEvidence8616:
     push_arg_address_break_evidence: object
 
 
+def _near_stack_word_replacement_8616(follow: object) -> cython.bint:
+    """Recognize a contiguous POP/PUSH pair that replaces one stack word."""
+    if len(follow) != 2:
+        return False
+    pop, push = follow
+    pop_addr = _instruction_address_8616(pop)
+    push_addr = _instruction_address_8616(push)
+    if pop_addr is None or operator.ne(push_addr, pop_addr + 1):
+        return False
+    registers = {"ax", "bx", "cx", "dx", "si", "di"}
+    for instruction, mnemonic in ((pop, "pop"), (push, "push")):
+        operands = _instruction_operands(instruction)
+        if _mnemonic(instruction) != mnemonic or len(operands) != 1:
+            return False
+        if not _operand_is_reg(instruction, operands[0], registers):
+            return False
+    return True
+
+
+def _proven_word_replacement_after_call_8616(
+    function: object, call: object, follow: object, target_addr: int | None = None,
+) -> cython.bint:
+    """Prove a direct near call reads only the word replaced by its continuation."""
+    operands = _instruction_operands(call)
+    if _mnemonic(call) != "call" or len(operands) != 1 or _operand_imm_value(operands[0]) is None:
+        return False
+    if not _near_stack_word_replacement_8616(follow):
+        return False
+    if operator.ne(_instruction_address_8616(follow[0]), _call_return_addr_from_insn_8616(call)):
+        return False
+    resolved_target = _direct_call_target_for_insn_8616(function, call)
+    if resolved_target is None or (target_addr is not None and operator.ne(target_addr, resolved_target)):
+        return False
+    project = _dynamic_callsite_getattr_8616(function, "project", None)
+    if project is None:
+        return False
+    from inertia.semantics.callee_stack_effects import callee_stack_word_replacement_proven_8616
+
+    return callee_stack_word_replacement_proven_8616(project, resolved_target)
+
+
+def _callee_confirmed_argument_limit_8616(
+    function: object,
+    insns: object,
+    call_idx: cython.longlong,
+    callsite_addr: cython.longlong,
+    target_addr: int | None,
+    raw: _RawPushArgEvidence8616,
+    existing_limit: int | None,
+) -> int | None:
+    """Bound the first call's inputs when its continuation replaces just one word."""
+    if existing_limit not in (None, 0) or len(raw.widths) < 2:
+        return existing_limit
+    follow = _follow_insns_after_call_8616(function, insns, call_idx, callsite_addr, limit=2)
+    if _proven_word_replacement_after_call_8616(function, insns[call_idx], follow, target_addr):
+        return 2
+    return existing_limit
+
+
 def _trimmed_arg_evidence_8616(
     raw: _RawPushArgEvidence8616,
     insns: object,
@@ -4930,6 +5023,9 @@ def _summarize_callsite_impl_8616(
         callsite_addr,
         argument_byte_limit,
         request_cache,
+    )
+    argument_byte_limit = _callee_confirmed_argument_limit_8616(
+        function, insns, call_idx, callsite_addr, target_addr, raw, argument_byte_limit,
     )
     trimmed = _trimmed_arg_evidence_8616(raw, insns, argument_byte_limit)
     arg_widths = trimmed.arg_widths

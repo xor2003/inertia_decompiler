@@ -43,6 +43,8 @@ class ProgramEventKind(StrEnum):
     DOS_DEVICE_INFO = "dos_device_info"
     BIOS_VIDEO_QUERY = "bios_video_query"
     BIOS_VIDEO_STATE = "bios_video_state"
+    BIOS_CLOCK = "bios_clock"
+    HOST_TERMINATION = "host_termination"
     CPU_FAULT = "cpu_fault"
     UNSUPPORTED_INSTRUCTION = "unsupported_instruction"
     CONTROL_ESCAPE = "control_escape"

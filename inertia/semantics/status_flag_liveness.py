@@ -11,12 +11,12 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Sequence
 from typing import Protocol, cast
 
+import cython
 from capstone import CS_OP_IMM
 
 from .status_flag_contracts import (
@@ -31,7 +31,6 @@ from .status_flag_contracts import (
     StatusFlagLivenessStats8616,
     StatusFlagLivenessVerdict8616,
 )
-import operator
 
 
 class _CapstoneOperandBoundary8616(Protocol):
@@ -120,6 +119,14 @@ _LAHF_FLAGS_8616 = (
     | StatusFlag8616.ZERO
     | StatusFlag8616.SIGN
 )
+
+
+@cython.ccall
+def status_flag_internal_reads_8616(instruction: DecodedStatusFlagInstruction8616) -> StatusFlag8616:
+    """Return newly written flags read before the same instruction retires."""
+    if instruction.repeat_prefix and instruction.mnemonic in _REPEAT_COMPARE_MNEMONICS_8616:
+        return StatusFlag8616.ZERO
+    return StatusFlag8616.NONE
 
 
 @cython.ccall

@@ -21,6 +21,7 @@ import inertia.ir.real16_edge_feasibility8616 as edge
 import inertia.ir.real16_invocation_domain as domain
 import inertia.ir.vex_import as vex_import
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.lift_86_16 import Lifter86_16  # noqa: F401 -- register the lifter with pyvex
 from inertia.ir.core import (
     IRActiveUnary8616,
     IRValue,
@@ -361,3 +362,20 @@ def test_active_evidence_mutations_break_equality_and_binding() -> None:
         ),
     )
     assert not domain._native_value_equal_8616(signed_inner, forged_bits, 0)
+
+
+@pytest.mark.parametrize(("low_mask", "low_value", "truth"), [(1, 0, True), (1, 1, False), (0, 0, None)])
+def test_i1_projection_in_byte_sized_zero_guard(low_mask, low_value, truth) -> None:
+    """A typed I1 result has zero padding even when its low bit is unknown."""
+    value = _convert(
+        pyvex.expr.Unop("Iop_16to1", [pyvex.expr.RdTmp(7)]),
+        {7: IRValue(MemSpace.TMP, size=2, source_tmp=7)},
+        _env(*["Ity_I16"] * 8),
+    )
+    assert edge._kb_eval_truth_8616("zero", value, {}, {7: (low_mask, low_value)}) is truth
+
+
+def test_byte_guard_requires_evidence_for_high_bits() -> None:
+    """A zero low bit alone cannot prove an ordinary byte equals zero."""
+    value = IRValue(MemSpace.TMP, size=1, source_tmp=7)
+    assert edge._kb_eval_truth_8616("zero", value, {}, {7: (1, 0)}) is None

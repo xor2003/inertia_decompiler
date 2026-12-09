@@ -405,6 +405,10 @@
                   "kind": {
                     "enum": [
                       "dos_version",
+                      "dos_resize",
+                      "dos_vector",
+                      "dos_device_info",
+                      "output_write",
                       "bios_video_query"
                     ]
                   },
@@ -421,7 +425,12 @@
                   "function": {
                     "enum": [
                       15,
-                      48
+                      37,
+                      48,
+                      53,
+                      64,
+                      68,
+                      74
                     ]
                   },
                   "data": {

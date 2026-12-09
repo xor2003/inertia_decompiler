@@ -22,6 +22,10 @@ def test_diagnostics_retain_behavior_failure_without_dumping_profile():
 
 @pytest.mark.parametrize(("profile", "recovery"), [
     (
+        {"declared_preflight_status": "closure_refused", "declared_preflight_detail": "unresolved callsites"},
+        {"declared_preflight_status": "closure_refused", "declared_preflight_detail": "unresolved callsites"},
+    ),
+    (
         {"acceptance_reason": "tail_validation_failed", "timed_out_functions": 1, "commands_tried": ["internal"]},
         {"acceptance_reason": "tail_validation_failed", "timed_out_functions": 1},
     ),

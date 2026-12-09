@@ -12,12 +12,13 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import operator
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
+
+import cython
 
 from inertia.semantics.register_value_preservation import (
     register_value_family_8616,
@@ -32,11 +33,11 @@ from .scalar_value_projection import (
     scalar_produced_decoration_8616,
     scalar_read_projection_8616,
 )
-import dataclasses
 
 _BINARY: dict[ScalarBinaryKind8616, Callable[[int, int], cython.longlong]] = {
     ScalarBinaryKind8616.ADD: operator.add,
     ScalarBinaryKind8616.SUB: operator.sub,
+    ScalarBinaryKind8616.MUL: operator.mul,
     ScalarBinaryKind8616.AND: operator.and_,
     ScalarBinaryKind8616.OR: operator.or_,
     ScalarBinaryKind8616.XOR: operator.xor,
@@ -407,7 +408,7 @@ class IRConstantFlow8616:
         value: object
         name: object
         snapshot: dict[str, cython.longlong] = {}
-        for name in sorted(tuple(set(names))):
+        for name in sorted(set(names)):
             if type(name) is not str:
                 continue
             value = self._register(name)

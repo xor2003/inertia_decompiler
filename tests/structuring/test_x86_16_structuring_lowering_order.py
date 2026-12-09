@@ -416,8 +416,9 @@ def test_return_closure_replays_segment_owner_only_after_mutation(
     )
 
 
-def test_word_projection_widening_precedes_first_condition_ownership(monkeypatch):
-    """Required byte casts become one word before shared-return orientation."""
+@pytest.mark.parametrize(("stop_at_cleanup", "trace"), [(False, False), (True, False), (True, True)])
+def test_word_projection_widening_precedes_first_condition_ownership(monkeypatch, tmp_path, stop_at_cleanup, trace):
+    """Preserve lowering order and select the same cleanup with or without tracing."""
     from angr.analyses.decompiler.structured_codegen.c import CVariable
 
     from inertia.lowering import real_mode_linear
@@ -426,6 +427,9 @@ def test_word_projection_widening_precedes_first_condition_ownership(monkeypatch
     codegen, assignment, _ = _fixture()
     codegen.cfunc.addr = 0x4010
     codegen._inertia_typed_conditions_transferred = True
+    monkeypatch.delenv("INERTIA_DEBUG_PASS_TIMES", raising=False)
+    if trace:
+        monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(tmp_path / "passes.log"))
     calls = []
     for owner, name in (
         (stage, '_prepare_structuring_stack_semantics_8616'),
@@ -452,6 +456,15 @@ def test_word_projection_widening_precedes_first_condition_ownership(monkeypatch
         assert isinstance(assignment.rhs, CVariable)
         raise ReachedCondition
 
-    monkeypatch.setattr(stage, '_materialize_structuring_wide_stack_return_predicate_8616', first_condition)
+    if stop_at_cleanup:
+        def unexpected_fallback(*args):
+            pytest.fail("known function must run the full condition cleanup")
+
+        monkeypatch.setattr(stage, '_materialize_structuring_wide_stack_return_predicate_8616', lambda *args: False)
+        monkeypatch.setattr(stage, 'run_structuring_condition_cleanup_8616', first_condition)
+        monkeypatch.setattr(stage._structuring_conditions, 'apply_structuring_condition_materialization_8616',
+                            unexpected_fallback)
+    else:
+        monkeypatch.setattr(stage, '_materialize_structuring_wide_stack_return_predicate_8616', first_condition)
     with pytest.raises(ReachedCondition):
         stage._prime_validation_pipeline_prefix_8616(codegen.project, codegen)

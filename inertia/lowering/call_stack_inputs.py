@@ -34,7 +34,7 @@ from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputStatus8616,
 )
 from inertia.pipeline.errors import PipelineHardError
-from inertia.semantics.callsite_summary import structured_callsite_addr_8616
+from inertia.semantics.callsite_summary import callsite_summary_inventory_8616, structured_callsite_addr_8616
 from inertia.semantics.compiler_helpers import is_x86_16_registered_stack_probe_target_8616
 
 from .c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616, _same_c_expression_8616
@@ -53,6 +53,7 @@ from .call_stack_input_contracts import (
     saved_call_context_result_8616,
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
+from .call_stack_word_arguments import project_call_stack_word_arguments_8616
 from .entry_stack_pointer_capture import (
     EntryStackPointerCapture8616,
     ScopedCallPositionAuthority8616,
@@ -725,7 +726,12 @@ def _collect_plans_8616(
             return tuple(plans), CallStackInputFailure8616.RESULT_USE_UNPROVEN, probe_consumed
         if value_use is CallStackValueUse8616.VALUE and call_stack_value_size_8616(call.type) == 0:
             return tuple(plans), CallStackInputFailure8616.TYPE_UNPROVEN, probe_consumed
-        plans.append(_CallPlan8616(call, authority, tuple(call.args or []), value_use))
+        arguments = tuple(call.args or ())
+        if not arguments and scoped_context is not None:
+            summary = callsite_summary_inventory_8616(codegen).get(position.callsite_addr)
+            if summary is not None and call.callee_func is not None:
+                arguments = project_call_stack_word_arguments_8616(codegen, call, nodes, position, summary) or ()
+        plans.append(_CallPlan8616(call, authority, arguments, value_use))
     return tuple(plans), None, probe_consumed
 
 

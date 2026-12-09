@@ -394,9 +394,22 @@ def test_applicable_stays_true_for_subview_direct_read() -> None:
     assert isinstance(assignment.rhs, CBinaryOp)
 
 
-def test_applicable_stays_true_for_subview_recomposition() -> None:
+def test_high_byte_read_is_not_projected_from_narrow_owner() -> None:
+    """Two bytes of backing storage do not give a byte-typed C value high bits."""
+    codegen, assignment = _subview_read_fixture()
+    owner = next(iter(codegen.cfunc.variables_in_use.values()))
+    owner.variable_type = SimTypeChar(False)
+    original = assignment.rhs
+    overlay_materialize_subviews(codegen)
+    assert assignment.rhs is original
+
+
+@pytest.mark.parametrize("word_value", [True, False])
+def test_subview_recomposition_requires_word_value(word_value: bool) -> None:
     codegen = _DummyCodegen()
     word = _stack_var(-4, 2, "local_4", codegen)
+    if not word_value:
+        word.variable_type = SimTypeChar(False)
     high_byte = _stack_var(-3, 1, "local_3", codegen)
     recomposed = CBinaryOp(
         "Or",
@@ -416,9 +429,14 @@ def test_applicable_stays_true_for_subview_recomposition() -> None:
     )
     _attach_word_proof(codegen, -4)
 
-    assert widening_subview_copyprop_applicable_8616(codegen) is True
-    assert _run_structuring_widening_copy_propagation_8616(codegen) is True
-    assert isinstance(assignment.rhs.lhs, CVariable)
+    if word_value:
+        assert widening_subview_copyprop_applicable_8616(codegen) is True
+        assert _run_structuring_widening_copy_propagation_8616(codegen) is True
+        assert isinstance(assignment.rhs.lhs, CVariable)
+    else:
+        overlay_materialize_subviews(codegen)
+        assert isinstance(assignment.rhs.lhs, CBinaryOp)
+        assert assignment.rhs.lhs.op == "Or"
 
 
 def test_applicable_stays_true_for_subview_direct_write() -> None:

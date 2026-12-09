@@ -147,6 +147,13 @@ Applied in `_validated_generated_c_acceptance_8616()`:
 | `decompiler_postprocess_loads.py` | Load instruction lowering |
 
 ### Structuring (`structuring/` — 20+ files)
+
+The structuring stage preserves its existing import surface in
+`decompiler_structuring_stage.py`. Its prepared-stack lowering sequence lives
+in `structuring_stack_lowering.py`, and its pass-specific validation delta
+checks live in `structuring_validation_deltas.py`. Each is a separate Cython
+extension. Rebuild an edited unit with
+`tools/dev/build_cython_module.py inertia.structuring.<module>`.
 | File | Purpose |
 |------|---------|
 | `structuring_analysis.py` (22K) | CFG structural analysis |

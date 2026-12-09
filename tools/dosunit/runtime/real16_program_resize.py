@@ -1,19 +1,10 @@
 """An explicit native-compatible tail-allocation resize contract.
 
 Layer: dosunit concrete environment.
-Responsibility: model INT21/AH4A for a declared single final Kvikdos MCB,
-including metadata writes, carry/errors and preserved register halves, and
-to carry the reviewed DOSBox declared initial MCB-chain profile as pure
-declaration plumbing. Both are opt-in backend environment profiles, not
-general DOS allocators. Other blocks and nonterminal chains require
-additional state and refuse.
-The KvikDOS service identity, native MCB invariants and the pure response
-computation project the single shared platform-neutral owner
-``inertia.frontend.real16_resize_response8616``; the DOSBox profile's
-policy and response semantics project the reviewed
-``inertia.frontend.real16_dosbox_resize`` owner — this module keeps its
-public names and the policy/receipt/serialization plumbing but never
-re-implements either canonical semantics.
+Responsibility: bind manifest policies and event receipts to the corresponding
+frontend allocator relations. The legacy kvikdos final-block model changes the
+size word; the fresh PSP-owned kvikdos model also creates a signed free header.
+The DOSBox policy binds a declared chain and its own interrupt entry effects.
 """
 
 from __future__ import annotations
@@ -22,6 +13,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from inertia.frontend.real16_dosbox_resize import DOSBOX_MCB_BYTES, DosboxMcbEntry, DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_resize import (
+    KvikdosResizeReturn,
+    KvikdosSplitTailPolicy,
+    kvikdos_initial_resize,
+)
 from inertia.frontend.real16_resize_response8616 import (
     INT21_RESIZE_FUNCTION_8616,
     RESIZE_CONVENTIONAL_END_8616,
@@ -166,13 +162,37 @@ def resize_event_data(
             + bytes((result.carry,)) + before + result.metadata)
 
 
+_SPLIT_RECEIPT: bytes = b"KSR1"
+SPLIT_TAIL_PROFILE: str = "kvikdos_psp_split_tail"
+
+
+def split_resize_receipt(es: int, ax: int, bx: int, header: bytes, result: KvikdosResizeReturn) -> bytes:
+    """Bind proven inputs, both low-word results, carry and all changed spans."""
+    inputs = b"".join(n.to_bytes(2, "little") for n in (es, ax, bx))
+    outputs = result.ax.to_bytes(2, "little") + result.bx.to_bytes(2, "little") + bytes([result.carry])
+    writes = b"".join(addr.to_bytes(4, "little") + data for addr, data in result.memory_writes())
+    return _SPLIT_RECEIPT + inputs + header + outputs + writes
+
+
+def _split_receipt_complete(data: bytes) -> bool:
+    """Recompute the entire split-tail response from its bounded input fields."""
+    if len(data) < 31 or data[7] != INT21_RESIZE_FUNCTION_8616:
+        return False
+    es, ax, bx = (int.from_bytes(data[i:i + 2], "little") for i in (4, 6, 8))
+    header = data[10:26]
+    result = kvikdos_initial_resize(es=es, ax=ax, bx=bx, header=header)
+    return isinstance(result, KvikdosResizeReturn) and data == split_resize_receipt(es, ax, bx, header, result)
+
+
 def resize_receipt_complete(data: bytes) -> bool:
     """Recompute a receipt's complete response; malformed effects never admit.
 
     DOSBox-profile events carry the explicit ``DOSBOX_RESIZE_RECEIPT_PREFIX``
-    schema and dispatch to its canonical verifier; every other payload takes
-    the unchanged legacy KvikDOS receipt path.
+    schema. Split-tail events carry a KSR1 prefix and both projected headers.
+    The legacy kvikdos receipt keeps its fixed size and service tag.
     """
+    if isinstance(data, bytes) and data.startswith(_SPLIT_RECEIPT):
+        return _split_receipt_complete(data)
     if isinstance(data, bytes) and data.startswith(DOSBOX_RESIZE_RECEIPT_PREFIX):
         return dosbox_resize_receipt_complete(data)
     if len(data) != RECEIPT_BYTES or data[:2] != b"\x21\x4a" or data[12] not in (0, 1):
@@ -199,11 +219,13 @@ def resize_receipt_complete(data: bytes) -> bool:
 
 
 def resize_policy_document(
-    policy: TailResizePolicy | DosboxResizePolicy | None,
+    policy: TailResizePolicy | KvikdosSplitTailPolicy | DosboxResizePolicy | None,
 ) -> dict[str, object] | None:
     """Serialize every initial allocation field into boot and environment identity."""
     if policy is None:
         return None
+    if isinstance(policy, KvikdosSplitTailPolicy):
+        return {"profile": SPLIT_TAIL_PROFILE, "segment": policy.psp_segment, "mcb_hex": policy.initial_mcb.hex()}
     if isinstance(policy, TailResizePolicy):
         return {"profile": "kvikdos_single_tail", "segment": policy.segment, "mcb_hex": policy.initial_mcb.hex()}
     if isinstance(policy, DosboxResizePolicy):
@@ -249,7 +271,7 @@ def _parse_dosbox_resize(document: dict[str, object]) -> DosboxResizePolicy:
     return DosboxResizePolicy(psp_segment, tuple(entries))
 
 
-def parse_resize_policy(value: object) -> TailResizePolicy | DosboxResizePolicy | None:
+def parse_resize_policy(value: object) -> TailResizePolicy | KvikdosSplitTailPolicy | DosboxResizePolicy | None:
     """Parse the opt-in native profile; absence retains the existing refusal."""
     if value is None:
         return None
@@ -259,9 +281,11 @@ def parse_resize_policy(value: object) -> TailResizePolicy | DosboxResizePolicy 
         return _parse_dosbox_resize(value)
     if set(value) != {"profile", "segment", "mcb_hex"}:
         raise ValueError("dos_resize requires profile, segment and mcb_hex")
-    if value["profile"] != "kvikdos_single_tail":
+    if value["profile"] not in ("kvikdos_single_tail", SPLIT_TAIL_PROFILE):
         raise ValueError("unsupported resize profile")
     segment, metadata = value["segment"], value["mcb_hex"]
     if type(segment) is not int or not isinstance(metadata, str) or len(metadata) != MCB_BYTES * 2:
         raise ValueError("resize requires an integer segment and hexadecimal metadata")
+    if value["profile"] == SPLIT_TAIL_PROFILE:
+        return KvikdosSplitTailPolicy(segment, bytes.fromhex(metadata))
     return TailResizePolicy(segment, bytes.fromhex(metadata))

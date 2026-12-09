@@ -11,13 +11,15 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Callable
-from dataclasses import dataclass
 from hashlib import sha256
 from typing import Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
@@ -31,9 +33,6 @@ from .real16_fused_caller_prefix import FusedCallerPrefix8616
 from .real16_path_memory8616 import restore_path_memory_8616
 from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 from .vex_import import IRImportRefusalReason8616, _block_to_ir
-import dataclasses
-import operator
-import builtins
 
 
 @cython.ccall
@@ -230,7 +229,7 @@ def _discover(
         deadline=census._census_deadline_8616(),
         initial_memory=census._invocation_initial_memory_for_entry_8616(evidence, invocation.chain),
     )
-    state = census._PathState8616(registers, restore_path_memory_8616(invocation.callsite_memory))
+    state = census._PathState8616(registers, restore_path_memory_8616(invocation.callsite_memory), invocation.callsite_direction)
     if operator.ne(_seed_authority(invocation), seed_authority):
         return None
     return _walk_sealed_8616(ctx, invocation, decoded_call, binding.target_addr, state, seed_authority)
@@ -434,6 +433,6 @@ def _seed_authority(invocation: census.Real16InvocationDomain8616) -> object:
         return None
     return (
         id(invocation.project), id(invocation.boot), id(invocation.chain), invocation.callsite_addr,
-        invocation.callsite_call_state, memory.known, memory.unknown, memory.tainted,
+        invocation.callsite_call_state, invocation.callsite_direction, memory.known, memory.unknown, memory.tainted,
         initial.chunks, initial.write_ranges, evidence.source, evidence.environment_digest,
     )

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from inertia.ir import real16_invocation_domain as owner
-from tests.ir.test_raw_callee_scoped_call_chain import _collect
+from tests.ir.test_raw_callee_scoped_call_chain import _calls_with_helper_8616, _collect
 from tests.ir.test_raw_callee_scoped_call_chain import calls_with_pending_helper as calls_with_pending_helper
 from tests.ir.test_raw_callee_scoped_call_chain import (
     calls_with_unconditional_helper as calls_with_unconditional_helper,
@@ -23,6 +23,11 @@ pytestmark = pytest.mark.decompiler
         ([{"ax": 1}, {}], {}),
         ([{"ax": 1}, {"ax": 2}], {"ah": 0}),
         ([{"sp": 128, "ax": 0}, {"ax": 0}], {"ax": 0, "al": 0, "ah": 0}),
+        (
+            [{"ds": 0x192, "es": 0xF000, "ss": 0x110}, {"ds": 0x192, "es": 0, "ss": 0x110}],
+            {"ds": 0x192},
+        ),
+        ([{"ds": 0x192, "es": 0xF000}, {"es": 0xF000}], {"es": 0xF000}),
         ([{"ip": 3, "eip": 3, "cs": 256, "flags": 0, "ax": 0}], {"ax": 0, "al": 0, "ah": 0}),
     ],
 )
@@ -88,3 +93,29 @@ def test_straight_line_caller_adds_no_speculative_call_walk(
     records = _collect(calls_with_pending_helper)
     assert len(records) == 2 and all(record.failure is None for record in records)
     assert speculative_calls == 0
+
+@pytest.mark.parametrize(("helper", "expected"), [("fcc3", False), ("fdc3", True)])
+def test_returned_direction_reaches_next_call(helper: str, expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An authenticated callee can establish DF even when its complete FLAGS word is unknown."""
+    directions = []
+    original = owner._census_invocation_8616
+
+    def observe(ctx: owner._PathCensusContext8616, *args: object, **kwargs: object) -> object:
+        result = original(ctx, *args, **kwargs)
+        if ctx.callsite_addr == 0x1046 and ctx.callsite_call_state is not None:
+            directions.append(ctx.callsite_direction)
+        return result
+
+    monkeypatch.setattr(owner, "_census_invocation_8616", observe)
+    records = _collect(_calls_with_helper_8616(bytes.fromhex(helper)))
+    assert len(records) == 2 and all(record.failure is None for record in records)
+    assert directions and all(value is expected for value in directions)
+
+
+@pytest.mark.parametrize(
+    ("directions", "expected"), [((True, True), True), ((False, False), False), ((False, True), None), ((False, None), None), ((True,), None)]
+)
+def test_every_return_must_agree_on_direction(directions: tuple[bool | None, ...], expected: bool | None) -> None:
+    """Missing, unknown and conflicting exits cannot supply a partial FLAGS fact."""
+    exits = {i: owner._PathState8616({}, owner.PathMemory8616(), df) for i, df in enumerate(directions)}
+    assert owner._post_call_direction_8616((0, 1), exits) is expected

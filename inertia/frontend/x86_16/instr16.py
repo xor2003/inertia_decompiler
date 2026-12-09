@@ -6,11 +6,11 @@ Forbidden: decompiler postprocess repair, source/COD-backed semantics, or valida
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Callable
 
+import cython
 from pyvex import IRConst
 from pyvex.expr import Const
 from pyvex.lifting.util import JumpKind
@@ -71,10 +71,8 @@ from .control_coordinates import NearTargetDomain
 from .debug import ERROR
 from .emulator import Emulator
 from .exception import EXP_UD
-from .exec import OpcodeExecHandler
 from .instr_base import InstrBase, VexExpr, _vex_expr
-from .instruction import CHK_IMM8, CHK_IMM16, CHK_MODRM, CHK_MOFFS, CHK_PTR16, InstrData, InstrFlags
-import operator
+from .instruction import CHK_IMM8, CHK_IMM16, CHK_MODRM, CHK_MOFFS, CHK_PTR16, InstrData
 
 X86_16_OPCODE_HELPERS: tuple[tuple[cython.longlong, cython.longlong, str, cython.longlong], ...] = (
     (0x40, 0x47, "inc_r16", 0),
@@ -556,14 +554,29 @@ class Instr16(InstrBase):
 
     def xor_rm16_r16(self) -> None:
         """Execute decoded ``XOR_RM16_R16`` semantics through frontend emulator effects."""
-        binary_operation(
-            self.emu, self.get_rm16, self.get_r16, self.set_rm16, self.emu.update_eflags_xor, lambda lhs, rhs: lhs ^ rhs
-        )
+        self._xor_modrm16_8616(self.get_rm16, self.get_r16, self.set_rm16)
 
     def xor_r16_rm16(self) -> None:
         """Execute decoded ``XOR_R16_RM16`` semantics through frontend emulator effects."""
+        self._xor_modrm16_8616(self.get_r16, self.get_rm16, self.set_r16)
+
+    def _xor_modrm16_8616(
+        self,
+        get_lhs: Callable[[], object],
+        get_rhs: Callable[[], object],
+        set_result: Callable[[object], None],
+    ) -> None:
+        """Emit the exact zero result when both decoded operands are one register."""
+        modrm = self.instr.modrm
+        if modrm.mod == 3 and modrm.rm == modrm.reg:
+            zero = self.emu.constant(0, Type.int_16)
+            binary_operation(
+                self.emu, lambda: zero, lambda: zero, set_result,
+                self.emu.update_eflags_xor, lambda lhs, _rhs: lhs,
+            )
+            return
         binary_operation(
-            self.emu, self.get_r16, self.get_rm16, self.set_r16, self.emu.update_eflags_xor, lambda lhs, rhs: lhs ^ rhs
+            self.emu, get_lhs, get_rhs, set_result, self.emu.update_eflags_xor, lambda lhs, rhs: lhs ^ rhs,
         )
 
     def xor_ax_imm16(self) -> None:

@@ -9,19 +9,18 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Callable
 from typing import Any
 
+import cython
 from pyvex.lifting.util.vex_helper import Type
 
 from inertia.frontend.x86_16.addressing_helpers import type_for_bits
 from inertia.ir.condition_ir import build_condition_ir_8616, harmonize_condition_args_8616
 from inertia.ir.core import IRCondition, IRValue, MemSpace
 from inertia.ir.regs import REG16_OFFSET_MAP, register_name_from_offset
-import operator
 
 __all__ = (
     "binary_operation",
@@ -367,6 +366,17 @@ def unary_operation(
     set_result(operator(value))
 
 
+def _concrete_shift_count(count: _SymbolicValue8616) -> int | None:
+    """Read a literal or a concrete PyVEX value without narrowing its width."""
+    if isinstance(count, int):
+        return count
+    try:
+        value = count.value
+    except (AttributeError, ValueError):
+        return None
+    return value if isinstance(value, int) else None
+
+
 @cython.ccall
 def masked_shift_count(
     emu: _SymbolicValue8616,
@@ -376,13 +386,8 @@ def masked_shift_count(
 ) -> _SymbolicValue8616:
     """Mask an x86 shift count to the architecturally active bits."""
     value_type = type_for_bits(width_bits)
-    if isinstance(count, int):
-        return emu.constant(count & mask, value_type)
-    try:
-        constant_count = count.value
-    except (AttributeError, ValueError):
-        constant_count = None
-    if isinstance(constant_count, int):
+    constant_count = _concrete_shift_count(count)
+    if constant_count is not None:
         return emu.constant(constant_count & mask, value_type)
     count_v = count.cast_to(value_type)
     return count_v & emu.constant(mask, value_type)
@@ -408,7 +413,12 @@ def rotate_through_carry_count(
     mask: cython.longlong = 0x1F,
 ) -> _SymbolicValue8616:
     """Normalize a rotate-through-carry count for the target width."""
-    return masked_shift_count(emu, count, width_bits, mask) % emu.constant(width_bits + 1, type_for_bits(width_bits))
+    masked = masked_shift_count(emu, count, width_bits, mask)
+    value_type = type_for_bits(width_bits)
+    concrete = _concrete_shift_count(masked)
+    if concrete is not None:
+        return emu.constant(concrete % (width_bits + 1), value_type)
+    return masked % emu.constant(width_bits + 1, value_type)
 
 
 @cython.ccall

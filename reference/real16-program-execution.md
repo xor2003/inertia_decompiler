@@ -63,8 +63,11 @@ explicit stable handle inventory:
 {"handles": [{"handle": 4, "information": 32770}]}
 ```
 
-The exact returned word goes into DX and CF clears; AX, upper EDX and every
-other register/flag bit survive. The normal INT entry frame remains observable.
+The exact returned word goes into DX and CF clears. AX is preserved by
+default. The explicit `"ax_effect": "copy_information"` option also
+copies the information word to AX, as observed with the pinned DOSBox
+Staging runner. Both modes preserve the upper halves of EAX and EDX
+and all other register and flag bits. The normal INT entry frame remains observable.
 The example response is a declaration, not a default or a host-device probe.
 Unknown handles refuse rather than inventing a DOS invalid-handle error.
 Other IOCTL selectors, handle creation/close/duplication and device-state changes
@@ -72,6 +75,22 @@ remain unsupported. The inventory is bounded to256 unique handle records;
 canonical order and every response bind boot/execution identities. Complete
 query/response receipts participate in comparison even if code later overwrites
 DX. Absent/null policy leaves these queries refused.
+
+`environment.bios_clock` optionally binds a live `INT 1Ah / AH=00h`
+handler with `{"segment": 61440, "offset": 0}`. The declared memory must
+include the matching four-byte IVT slot at physical `0068h` and the five
+clock bytes at `046Ch`. Replay reads the live tick count and rollover
+byte into `CX:DX` and `AL`, then clears the rollover byte at `0470h`.
+It leaves flags and the other register bits intact. The event records the
+five bytes consumed by the query. Replay uses declared guest memory and
+has no asynchronous host clock source.
+
+For the native path census, a `bios_clock` service site in the declared
+input binds the same environment to the exact caller and interrupt.
+The proof requires `AH=00h`, an unchanged IVT slot, a checked interrupt
+frame and known clock bytes on that path. It records the bytes consumed
+before applying the reset. The service leaves flags intact and attaches
+the usual declared-environment premise to the result.
 
 `environment.bios_video` optionally supplies a **static, declared** INT10/AH0F
 response and its external service entry:
@@ -137,6 +156,25 @@ report retains the declaration as `contract.read_only_rom`.
 
 An explicit `environment.dos_resize` declaration optionally enables a
 **single final-block Kvikdos allocator profile** for INT21/AH4A:
+
+The PSP-owned launch allocator uses this declaration:
+
+```json
+{"profile": "kvikdos_psp_split_tail", "segment": 256,
+ "mcb_hex": "5a0001009f0000b24b56314b50523047"}
+```
+
+Supply the entire conventional arena and its exact preceding MCB. On the
+first shrink, replay stages the new free header, the original block marker
+and its size field. It checks all three spans against the memory, code and
+interrupt-frame boundaries before committing any allocator write. Its
+receipt binds the inputs, live MCB, guest register response and ordered
+memory effects. A request for 0x9eff paragraphs records host termination
+and ends replay without a guest exit. A subsequent call with an altered
+header requires a separate chain model. This profile supports concrete
+program replay; static callsite admission is still pending.
+
+The legacy size-word-only allocator uses the following declaration:
 
 ```json
 {"profile": "kvikdos_single_tail", "segment": 256,

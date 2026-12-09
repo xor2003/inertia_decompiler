@@ -124,9 +124,11 @@ def test_capstone_boundary_adapter_normalizes_semantic_instruction_prefixes(
 
 
 def test_simple_lifter_suppresses_add_flags_before_later_cmp() -> None:
+    from inertia.frontend.x86_16.instruction import InstrData
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
 
     instruction = Instruction_ANY.__new__(Instruction_ANY)
+    instruction.instr = InstrData()
     instruction._future_instructions = (
         SimpleNamespace(cs=SimpleNamespace(mnemonic="mov")),
         SimpleNamespace(cs=SimpleNamespace(mnemonic="cmp")),
@@ -136,17 +138,21 @@ def test_simple_lifter_suppresses_add_flags_before_later_cmp() -> None:
 
 
 def test_simple_lifter_without_lookahead_keeps_flags() -> None:
+    from inertia.frontend.x86_16.instruction import InstrData
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
 
     instruction = Instruction_ANY.__new__(Instruction_ANY)
+    instruction.instr = InstrData()
 
     assert instruction._should_update_binop_flags_8616("add", logical_condition_recorded=False)
 
 
 def test_simple_lifter_keeps_sub_carry_for_inc_then_adc() -> None:
+    from inertia.frontend.x86_16.instruction import InstrData
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
 
     instruction = Instruction_ANY.__new__(Instruction_ANY)
+    instruction.instr = InstrData()
     instruction._future_instructions = (
         SimpleNamespace(cs=SimpleNamespace(mnemonic="inc")),
         SimpleNamespace(cs=SimpleNamespace(mnemonic="adc")),

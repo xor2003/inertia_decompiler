@@ -489,7 +489,7 @@ def test_malformed_fields_refuse_before_boot_mint() -> None:
         foreign,
         services=[{"kind": "reboot", "caller_addr": 0, "callsite_addr": 0}],
     )
-    with pytest.raises(ValueError, match="service kind must be version, resize, vector_query or vector_update"):
+    with pytest.raises(ValueError, match="service kind must be version, resize, vector_query, vector_update or device_info"):
         _parse(document, foreign)
     document = _document(foreign)
     document["source_sha256"] = _sha(b"other")
@@ -604,3 +604,53 @@ def test_read_requires_a_real_json_document(tmp_path: Path) -> None:
         read_declared_real16_input_8616(path, source)
     with pytest.raises(ValueError, match="exact source bytes"):
         read_declared_real16_input_8616(path, "not-bytes")  # type: ignore[arg-type]
+
+
+def test_declared_environment_binds_exact_device_handles_and_answers() -> None:
+    """Static service evidence changes when the declared DOS handle table changes."""
+    from dataclasses import replace
+
+    from tools.dosunit.runtime.real16_program_device_info import DeviceInfoPolicy, DeviceInformation
+
+    source = mz(EXIT_PROGRAM)
+    environment = _parse(_document(source, services=[_service()]), source).boot.environment
+    base = declared_environment_digest_8616(environment)
+
+    def digest(*answers: tuple[int, int]) -> str:
+        policy = DeviceInfoPolicy(tuple(DeviceInformation(*answer) for answer in answers))
+        return declared_environment_digest_8616(replace(environment, device_info_policy=policy))
+
+    first = digest((1, 0x81), (2, 0x82))
+    assert isinstance(base, str) and isinstance(first, str)
+    assert first == digest((2, 0x82), (1, 0x81))
+    assert len({base, first, digest((1, 0x81)), digest((1, 0x81), (3, 0x82)),
+                digest((1, 0x81), (2, 0x83))}) == 5
+
+
+def test_device_info_site_binds_handle_table_without_a_fixed_dx_answer() -> None:
+    """A declared IOCTL site binds its environment; BX selects the response at execution."""
+    source = mz(EXIT_PROGRAM)
+    document = _document(source, services=[_service(kind="device_info")])
+    with pytest.raises(ValueError, match="environment_incomplete"):
+        _parse(document, source)
+    document["program"]["environment"]["dos_device_info"] = {
+        "handles": [{"handle": 4, "information": 0x8002}],
+    }
+    declaration = _parse(document, source)
+    (relation,) = declaration.services
+    assert (relation.vector, relation.function, relation.selector) == (0x21, 0x44, 0)
+    assert relation.environment_sha256 == declared_environment_digest_8616(declaration.boot.environment)
+    assert relation.answer_ax is relation.answer_bx is relation.answer_cx is None
+    assert "ax" in relation.preserved
+
+    from inertia.ir.real16_declared_interrupt8616 import declared_device_info_consumption_8616
+
+    document["program"]["environment"]["dos_device_info"]["ax_effect"] = "copy_information"
+    copied = _parse(document, source)
+    (copied_relation,) = copied.services
+    assert copied_relation.environment_sha256 != relation.environment_sha256
+    assert "ax" not in copied_relation.preserved
+    receipt = declared_device_info_consumption_8616(copied.boot.environment, copied_relation, 4, 0x1200)
+    assert receipt is not None
+    assert (receipt.answer_ax, receipt.answer_dx) == (0x8002, 0x8002)
+    assert "ds" in relation.preserved and "bx" in relation.preserved

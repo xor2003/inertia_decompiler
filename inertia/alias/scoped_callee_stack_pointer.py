@@ -39,9 +39,12 @@ from inertia.ir.scoped_function_ir_view import (
     ScopedFunctionIRView8616,
 )
 from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
+from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
+from inertia.semantics.callsite_summary import CallsiteMachineFrameKind8616
 from inertia.semantics.register_value_preservation import register_value_family_8616
 
-from .callee_stack_pointer import _word_delta_8616
+from .bp_preservation import prove_bp_preservation_8616
+from .callee_stack_pointer import _word_delta_8616, prove_callee_stack_pointer_8616
 from .segment_stack_restore import _solve_stack_states
 from .stack_pointer_snapshots import _GENERAL_WORD_REGISTERS
 
@@ -52,7 +55,7 @@ _SCOPED_BODY_VIEWS_8616: tuple[type, ...] = (
     ScopedFunctionIRView8616,
     ScopedIndirectTargetView8616,
 )
-_EXTERNAL_OPS_8616 = frozenset({"CALL", "INT", "INTERRUPT", "SYSCALL", "IRET"})
+_EXTERNAL_OPS_8616 = frozenset({"INT", "INTERRUPT", "SYSCALL", "IRET"})
 _SEEDABLE_REGISTERS_8616 = frozenset(
     member
     for register in builtins.iter(sorted(_GENERAL_WORD_REGISTERS))
@@ -99,6 +102,7 @@ class ScopedCalleeStackPointerResult8616:
     classified_fact_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
     failure_count: cython.longlong = 1
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...] = ()
 
     def _retained_transfer_is_accepted(self) -> cython.bint:
         """Require an accepted publication, independently of its source."""
@@ -140,7 +144,7 @@ class ScopedCalleeStackPointerResult8616:
         if not self.coverage.complete_for(offered_scope):
             return False
         failure, transfers, _detail = _scoped_return_transfers_8616(
-            self.coverage, offered_scope,
+            self.coverage, offered_scope, self.call_preservations,
         )
         return failure is None and operator.eq(transfers, self.return_transfers)
 
@@ -280,12 +284,69 @@ def _scoped_projection_8616(
     return projection, None
 
 
+def _stack_body_surface_8616(
+    coverage: IRBoundaryCoverageResult8616,
+    scope: Real16InvocationDomain8616,
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...],
+) -> tuple[object, object, ScopedCalleeStackPointerFailure8616 | None]:
+    """Select a projected body or the exact closed body of the chained scope."""
+    if coverage.scoped_view is not None or not call_preservations:
+        projection, failure = _scoped_projection_8616(coverage, scope)
+        if projection is None or failure is not None:
+            return None, None, failure
+        return _live_scoped_blocks_8616(projection)
+    chain = scope.chain
+    if (type(chain) is not Real16CallChainLink8616 or chain.callee_artifact is not coverage.artifact
+            or chain.callee_boundary is not coverage.boundary or not scope.complete):
+        return None, None, ScopedCalleeStackPointerFailure8616.SCOPE_UNBOUND
+    if not coverage.complete:
+        return None, None, ScopedCalleeStackPointerFailure8616.COVERAGE_INCOMPLETE
+    blocks = coverage.artifact.blocks
+    return blocks, {block.addr: block.successor_addrs for block in blocks}, None
+
+
+def _scoped_register_call_transfers_8616(
+    coverage: IRBoundaryCoverageResult8616,
+    scope: Real16InvocationDomain8616,
+    live: tuple[IRBlock, ...],
+    proofs: tuple[SegmentCallPreservationResult8616, ...],
+) -> tuple[dict[int, int], frozenset[int]] | None:
+    """Compose authenticated near-word register calls as detached stack transfers."""
+    rows = tuple(row for block in live for row in block.instrs)
+    if any(row.op in _EXTERNAL_OPS_8616 for row in rows):
+        return None
+    sites = [row.addr for row in rows if row.op == "CALL"]
+    if len(sites) != len(proofs) or len(sites) != len(set(sites)):
+        return None
+    deltas: dict[int, int] = {}
+    preserves_bp: set[int] = set()
+    for proof in proofs:
+        if type(proof) is not SegmentCallPreservationResult8616 or proof.caller is not coverage:
+            return None
+        if (proof.callsite_addr not in sites
+                or proof.callsite_addr in deltas or proof.register_target is None
+                or not proof.complete_for(scope)):
+            return None
+        callee_coverage = proof.callee.coverage
+        delta = prove_callee_stack_pointer_8616(callee_coverage).return_sp_delta
+        if delta is None:
+            return None
+        deltas[proof.callsite_addr] = _word_delta_8616(
+            delta - CallsiteMachineFrameKind8616.NEAR.return_frame_width,
+        )
+        if prove_bp_preservation_8616(callee_coverage).complete:
+            preserves_bp.add(proof.callsite_addr)
+    return deltas, frozenset(preserves_bp)
+
+
 def _exit_transfers_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
     live: object,
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
     exits: object,
+    call_deltas: dict[int, int],
+    bp_preserving: frozenset[int],
 ) -> tuple[ScopedCalleeStackPointerFailure8616 | None, tuple[tuple[cython.longlong, cython.longlong], ...], str]:
     """Seed authenticated entry constants and read a common exit delta."""
     delta: object
@@ -300,6 +361,8 @@ def _exit_transfers_8616(
         entry_constants=seed,
         scoped_blocks=live,
         scoped_successors=successors,
+        call_deltas=call_deltas,
+        bp_preserving_calls=bp_preserving,
     )
     transfers: list[tuple[cython.longlong, cython.longlong]] = []
     for block in sorted(exits, key=lambda item: item.addr):
@@ -316,45 +379,42 @@ def _exit_transfers_8616(
 def _scoped_return_transfers_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...],
 ) -> object:
     """Solve the scope's live surface and collect a common returning delta."""
     exits: object
     failure: object
     live: object
-    projection: object
-    projection, failure = _scoped_projection_8616(coverage, scope)
-    if projection is None or failure is not None:
-        return failure, (), ""
-    live, successors, failure = _live_scoped_blocks_8616(projection)
+    live, successors, failure = _stack_body_surface_8616(coverage, scope, call_preservations)
     if live is None or failure is not None:
         return failure, (), ""
     if any(
         coverage.artifact.function_addr in outgoing for outgoing in builtins.iter(successors.values())
     ):
         return ScopedCalleeStackPointerFailure8616.ENTRY_REENTERED, (), ""
-    if any(
-        row.op in _EXTERNAL_OPS_8616 for block in iter(live) for row in iter(block.instrs)
-    ):
+    call_transfers = _scoped_register_call_transfers_8616(coverage, scope, live, call_preservations)
+    if call_transfers is None:
         return ScopedCalleeStackPointerFailure8616.EXTERNAL_EFFECT, (), ""
     exits, failure = _scoped_exit_blocks_8616(live, successors)
     if exits is None or failure is not None:
         return failure, (), ""
-    return _exit_transfers_8616(coverage, scope, live, successors, exits)
+    deltas, preserves_bp = call_transfers
+    return _exit_transfers_8616(coverage, scope, live, successors, exits, deltas, preserves_bp)
 
 
 @cython.ccall
 def prove_scoped_callee_stack_pointer_8616(
     coverage: IRBoundaryCoverageResult8616 | None,
     consuming_scope: object,
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...] = (),
 ) -> ScopedCalleeStackPointerResult8616:
     """Publish one scope-bound returning-SP transfer or a typed refusal.
 
-    The offered scope must be a typed invocation domain; the retained
-    coverage must still authenticate under it (``coverage.complete_for``),
-    its scoped view must yield a projection owning the identical raw
-    artifact, and the chain must carry proven entry register facts. The
-    solve runs on the live effective surface only — pending unreachable
-    markers on the shared artifact are never removed or ignored.
+    The invocation domain supplies authenticated entry registers. Coverage
+    supplies either its scope-authenticated CFG projection or the exact
+    closed body bound by the invocation chain. Each live register CALL
+    needs a scope-bound proof before its SP transfer participates in the
+    solve. The solver retains the supplied proofs for revalidation.
     """
     failure: object
     if consuming_scope is None:
@@ -369,7 +429,7 @@ def prove_scoped_callee_stack_pointer_8616(
         return ScopedCalleeStackPointerResult8616(
             None, consuming_scope, ScopedCalleeStackPointerFailure8616.COVERAGE_INCOMPLETE, "",
         )
-    failure, transfers, detail = _scoped_return_transfers_8616(coverage, consuming_scope)
+    failure, transfers, detail = _scoped_return_transfers_8616(coverage, consuming_scope, call_preservations)
     accepted = int(failure is None)
     return ScopedCalleeStackPointerResult8616(
         coverage,
@@ -382,4 +442,5 @@ def prove_scoped_callee_stack_pointer_8616(
         accepted,
         accepted,
         1 - accepted,
+        call_preservations,
     )

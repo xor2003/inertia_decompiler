@@ -17,13 +17,12 @@ the four exact slot bytes.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
-from enum import StrEnum
 import dataclasses
 import operator
+from enum import StrEnum
+
+import cython
 
 __all__ = [
     "DOS_DISPATCH_SLOT_8616",
@@ -73,19 +72,13 @@ class VectorResponseEffect8616:
 
 
 @cython.ccall
-def _word_8616(value: object) -> cython.bint:
-    """Return whether ``value`` is a strict 16-bit word, bool excluded."""
-    return type(value) is int and 0 <= value <= 0xFFFF
-
-
-@cython.ccall
 def vector_response_8616(
     *,
-    function: cython.longlong,
-    number: cython.longlong,
+    function: object,
+    number: object,
     slot_before: object,
-    ds: int | None = None,
-    dx: int | None = None,
+    ds: object = None,
+    dx: object = None,
 ) -> VectorResponseEffect8616 | VectorResponseRefusal8616:
     """Compute an AH=35h/AH=25h response over one live IVT slot.
 
@@ -117,7 +110,7 @@ def vector_response_8616(
             bx=int.from_bytes(slot_before[:2], "little"),
             slot_after=None,
         )
-    if ds is None or dx is None or not _word_8616(ds) or not _word_8616(dx):
+    if type(ds) is not int or type(dx) is not int or not 0 <= ds <= 0xFFFF or not 0 <= dx <= 0xFFFF:
         return VectorResponseRefusal8616.FUNCTION_UNSUPPORTED
     slot_after = dx.to_bytes(2, "little") + ds.to_bytes(2, "little")
     if number == DOS_DISPATCH_SLOT_8616 and slot_after != slot_before:

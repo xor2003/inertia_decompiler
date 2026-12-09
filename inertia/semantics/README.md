@@ -26,6 +26,9 @@ remaining file moves.
 metadata. Repeated SCAS/CMPS may execute zero iterations, so their flag writes
 are not definite overwrites and cannot alone make an earlier flag definition
 dead. Ordinary non-repeated comparisons retain their definite overwrite set.
+An executing repeated comparison also consumes its newly written `ZF` before
+branching back or falling through. The lifter protects that write before
+consulting either CFG evidence or decoded lookahead for dead writes.
 This contract belongs to `status_flag_liveness.py`, before lifting suppresses
 writes. Native decoder controls live in
 `tests/semantics/test_x86_16_status_flag_liveness.py`; zero-count binary equality

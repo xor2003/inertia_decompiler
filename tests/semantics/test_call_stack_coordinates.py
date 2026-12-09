@@ -172,6 +172,8 @@ def test_unknown_target_never_guesses_callee_purge() -> None:
 
     coordinates = _prove(project, artifact, summary)
 
+    assert coordinates.return_frame_bytes == 2
+
     assert coordinates.callee_purged_bytes is None
     assert coordinates.net_sp_delta is None
     assert CallStackCoordinateRefusal8616.CALL_TARGET_UNRESOLVED in coordinates.refusals
@@ -292,6 +294,44 @@ def test_caller_cleanup_never_replaces_callee_purge_evidence() -> None:
     assert result.facts[0].effect.net_stack_delta == 2
 
 
+@pytest.mark.parametrize(
+    ("continuation", "amount"),
+    [
+        ("59 59 c3", 4),
+        ("59 5d c3", None),
+        ("59 59 59 c3", None),
+        ("59 50 59 c3", None),
+        ("59 59 83 c4 02 c3", None),
+    ],
+)
+def test_bound_return_word_pop_cleanup_preserves_register_effects(continuation, amount) -> None:
+    code = _image(f"6a01 6a02 e8 0900 {continuation}", "55 89 e5 8b 46 04 5d c3")
+    project, _function, artifact, summary = _world(code, 0x1004)
+
+    coordinates = _prove(project, artifact, summary)
+
+    assert coordinates.callee_purged_bytes == 0
+    assert coordinates.caller_cleanup_bytes == amount
+    assert coordinates.caller_cleanup_instruction_addr == (0x1007 if amount is not None else None)
+    if amount is not None:
+        assert summary.stack_cleanup_instruction_addr is None
+        for address in (0x1007, 0x1008):
+            assert any(
+                instruction.addr == address and instruction.dst is not None and instruction.dst.name == "cx"
+                for block in artifact.blocks for instruction in block.instrs
+            )
+
+
+def test_pop_then_push_replaces_a_word_without_reclaiming_it() -> None:
+    code = _image("6a01 e8 0b00 59 50 c3", "55 89 e5 8b 46 04 5d c3")
+    project, _function, artifact, summary = _world(code, 0x1002)
+
+    coordinates = _prove(project, artifact, summary)
+
+    assert coordinates.caller_cleanup_bytes is None
+    assert coordinates.caller_cleanup_instruction_addr is None
+
+
 def test_saved_segment_prefix_keeps_independent_facts() -> None:
     """PUSH DS before the call is not an argument and POP ES is not a proof."""
     code = _image("1e 6a01 e8 0a00 07 c3", "55 89 e5 8b 46 04 5d c2 0200")
@@ -350,3 +390,44 @@ def test_registered_stub_callee_cannot_publish_placeholder_purge() -> None:
     assert coordinates.callee_purged_bytes is None
     assert coordinates.net_sp_delta is None
     assert refused.net_stack_delta is None
+
+
+def test_indirect_word_call_proves_frame_without_a_callee() -> None:
+    """The decoded CALL pushes one return word even when its target stays unknown."""
+    code = _image("55 8bec ff7606 ff5604 83c402 5d c3", "c3")
+    project, _, artifact, summary = _world(code, 0x1006)
+    coordinates = _prove(project, artifact, summary)
+
+    assert coordinates.target_addr is None
+    assert coordinates.return_addr == 0x1009
+    assert coordinates.return_frame_bytes == 2
+    assert coordinates.caller_cleanup_bytes == 2
+    assert coordinates.net_sp_delta is None
+    assert coordinates.callee_sp_proof is None
+
+
+@pytest.mark.parametrize(("encoding", "width"), (
+    ("ffd0", 2),
+    ("ff5e04", 4),
+    ("66ff5604", None),
+    ("66ff5e04", None),
+    ("e80000", None),
+))
+def test_indirect_frame_requires_the_admitted_word_operand(encoding, width):
+    """Near and far word frames remain distinct from wide or direct transfers."""
+    from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+
+    from inertia.semantics.call_stack_coordinates import (
+        _admitted_call_head_8616,
+        _indirect_word_frame_8616,
+    )
+
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    _, _, artifact, summary = _world(_image("55 8bec ff7606 ff5604 83c402 5d c3", "c3"), 0x1006)
+    instruction, _ = _call_site(artifact, summary.callsite_addr)
+    head, = decoder.disasm(bytes.fromhex(encoding), summary.callsite_addr)
+    current = replace(summary, return_addr=head.address + head.size)
+    admitted = _admitted_call_head_8616((head,), instruction, current, [])
+    kind = _indirect_word_frame_8616(admitted)
+    assert (None if kind is None else kind.return_frame_width) == width

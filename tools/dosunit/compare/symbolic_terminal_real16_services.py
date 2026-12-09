@@ -41,6 +41,7 @@ from tools.dosunit.compare import straightline_ssa as S
 from tools.dosunit.compare.terminal_memory_effects import (
     TerminalRefusal,
     TerminalRefusalKind,
+    concrete_memory_bytes,
     const_eval,
 )
 from tools.dosunit.contracts.proof_contracts import FactCounters
@@ -127,173 +128,15 @@ def declared_frame_aliases(environment: ProgramEnvironment) -> tuple[tuple[Linea
     return tuple(aliases)
 
 
-_STORE_ADDRESS_MODULUS = 1 << 32
-"""Modulus of the SSA store-address domain.
-
-``_z3_store`` resizes every store address to 32 bits and indexes bytes
-with 32-bit ``BitVecVal`` offsets, so a store's byte positions are
-``(base + index) mod _STORE_ADDRESS_MODULUS`` — not unbounded integer
-arithmetic.
-"""
-
-
 def live_ivt_bytes(
     mem_version: S.SsaExpr,
     address: int,
     initial_bytes: Callable[[int, int], bytes | None],
+    *,
+    evaluate: Callable[[S.SsaExpr], int | None] = const_eval,
 ) -> bytes | None:
-    """Derive the effective ``VECTOR_BYTES`` at ``address`` under the current memory.
-
-    Admitted query domain: ``address`` is a nonnegative linear base whose
-    half-open range ``[address, address + VECTOR_BYTES)`` stays inside
-    the 32-bit store-address modulus — every caller passes a proved low
-    IVT slot, so anything else is outside the declared contract and
-    refuses.
-
-    Store byte positions follow the SSA memory semantics exactly —
-    ``_z3_store`` truncates each address to 32 bits and indexes bytes
-    modulo ``_STORE_ADDRESS_MODULUS`` — so a proved base is truncated the
-    same way, and a store whose byte range still wraps the modulus
-    boundary while queried bytes are unresolved refuses rather than
-    claim disjointness over an interval that cannot express the wrapped
-    tail; splitting coverage across the boundary is deliberately not
-    modeled. Store data must be byte-addressable: ``_z3_store`` rejects
-    ``width % 8 != 0`` terms, and a zero-width term is equally malformed,
-    so any such store anywhere in the walked chain is unproved — the
-    same malformed-chain stance as the ``mem_input`` root check.
-
-    Newest stores win, exactly as concrete execution observes them: a
-    store whose proved concrete range still reaches an unresolved vector
-    byte must carry proved concrete data or the live bytes are
-    unprovable. A store that cannot touch an unresolved byte — proved
-    disjoint, or overlapping only bytes newer stores already covered —
-    needs no data proof, and once every vector byte is covered the
-    remaining older stores cannot change the answer, so the walk only
-    has to reach the shared input root. Bytes no store covered resolve
-    to the declared initial bytes. ``None`` means unproved — an
-    out-of-domain query range, a malformed store term, a possibly
-    overlapping symbolic store address over unresolved bytes, a store
-    range wrapping the 32-bit boundary, symbolic store data covering an
-    unresolved byte, a non-``mem_input`` chain root or undeclared
-    initial coverage — and every caller turns it into a typed refusal.
-    """
-    if not 0 <= address <= _STORE_ADDRESS_MODULUS - VECTOR_BYTES:
-        return None
-    data = bytearray(VECTOR_BYTES)
-    covered = [False] * VECTOR_BYTES
-    expr = mem_version
-    while expr.op in {"storele", "storebe"}:
-        width_bytes = _store_data_bytes(expr)
-        if width_bytes is None:
-            return None
-        if not all(covered):
-            span = _concrete_span(expr, width_bytes)
-            if span is None:
-                return None
-            base, end = span
-            if _store_reaches_unresolved(base, end, address, covered):
-                value = const_eval(expr.args[2])
-                if value is None:
-                    return None
-                _apply_store_bytes(expr, base, value, address, data, covered)
-        expr = expr.args[0]
-    if expr.op != "mem_input":
-        return None
-    return _resolve_uncovered(data, covered, address, initial_bytes)
-
-
-def _store_data_bytes(expr: S.SsaExpr) -> int | None:
-    """Return the store's byte width, or ``None`` when the term is malformed.
-
-    ``_z3_store`` rejects non-byte-addressable data widths with
-    ``DosUnitError``; a ``width % 8 != 0`` or zero-width store term
-    cannot be produced by the admitted semantics, so the chain is
-    malformed and the live bytes are unproved.
-    """
-    width = int(expr.args[2].width)
-    if width <= 0 or width % 8 != 0:
-        return None
-    return width // 8
-
-
-def _concrete_span(expr: S.SsaExpr, width_bytes: int) -> tuple[int, int] | None:
-    """Return ``(base, end)`` for a store's proved range, or ``None`` to refuse.
-
-    The SSA store semantics truncate the address term to 32 bits
-    (``_resize_z3`` unsigned), and every stored byte is addressed modulo
-    ``_STORE_ADDRESS_MODULUS``; this helper applies the same truncation,
-    then refuses — rather than splits — a range that would cross the
-    modulus boundary, since the wrapped tail may hit queried bytes the
-    plain half-open interval would miss. ``None`` also marks a symbolic
-    (unproved) base.
-    """
-    base = const_eval(expr.args[1])
-    if base is None:
-        return None
-    base %= _STORE_ADDRESS_MODULUS
-    end = base + width_bytes
-    if end > _STORE_ADDRESS_MODULUS:
-        return None
-    return base, end
-
-
-def _store_reaches_unresolved(
-    base: int, end: int, address: int, covered: list[bool]
-) -> bool:
-    """Return whether one non-wrapping store still touches an unresolved byte.
-
-    The caller guarantees ``[base, end)`` does not wrap the 32-bit
-    modulus boundary, so a plain half-open interval is exact. ``True``
-    means at least one byte inside ``[address, address + VECTOR_BYTES)``
-    is written by this store and not already covered by a newer store,
-    so the store's data term must be proved concrete.
-    """
-    lo = max(base, address)
-    hi = min(end, address + VECTOR_BYTES)
-    return any(not covered[at - address] for at in range(lo, hi))
-
-
-def _apply_store_bytes(
-    expr: S.SsaExpr,
-    base: int,
-    value: int,
-    address: int,
-    data: bytearray,
-    covered: list[bool],
-) -> None:
-    """Copy one proved store's still-unresolved bytes into ``data``.
-
-    Newest stores win: only bytes inside the queried range that no newer
-    store covered are written, in the store's declared endness.
-    """
-    width_bytes = expr.args[2].width // 8
-    for index in range(width_bytes):
-        offset = index if expr.op == "storele" else width_bytes - 1 - index
-        at = base + offset
-        if address <= at < address + VECTOR_BYTES and not covered[at - address]:
-            data[at - address] = (value >> (index * 8)) & 0xFF
-            covered[at - address] = True
-
-
-def _resolve_uncovered(
-    data: bytearray,
-    covered: list[bool],
-    address: int,
-    initial_bytes: Callable[[int, int], bytes | None],
-) -> bytes | None:
-    """Fill still-uncovered bytes from the declared initial state.
-
-    ``None`` means at least one uncovered byte has no declared initializer,
-    so the live vector bytes are unproved.
-    """
-    for index in range(VECTOR_BYTES):
-        if covered[index]:
-            continue
-        initial = initial_bytes(address + index, 1)
-        if initial is None:
-            return None
-        data[index] = initial[0]
-    return bytes(data)
+    """Read an IVT slot using only proved effects of preceding stores."""
+    return concrete_memory_bytes(mem_version, address, VECTOR_BYTES, initial_bytes, evaluate=evaluate)
 
 
 def check_dos_vector(
@@ -302,6 +145,7 @@ def check_dos_vector(
     layout: ProgramMemoryLayout,
     mem_version: S.SsaExpr,
     initial_bytes: Callable[[int, int], bytes | None],
+    evaluate: Callable[[S.SsaExpr], int | None],
 ) -> None:
     """Authenticate the declared external DOS entry before any INT21 dispatch.
 
@@ -326,7 +170,7 @@ def check_dos_vector(
         raise TerminalRefusal(
             TerminalRefusalKind.UNSUPPORTED_ENVIRONMENT, VectorRefusal.OWNED_HANDLER.value
         )
-    live = live_ivt_bytes(mem_version, DOS_VECTOR_RANGE.address, initial_bytes)
+    live = live_ivt_bytes(mem_version, DOS_VECTOR_RANGE.address, initial_bytes, evaluate=evaluate)
     if live is None:
         raise TerminalRefusal(
             TerminalRefusalKind.SERVICE_GUARD_UNPROVED,
@@ -475,7 +319,7 @@ class ReturningBoundary:
     receipt: bytes
 
 
-_MIDDLE_JUMPKINDS = frozenset({"Ijk_Boring", "Ijk_Call"})
+_MIDDLE_JUMPKINDS = frozenset({"Ijk_Boring", "Ijk_Call", "Ijk_Ret"})
 """Jumpkinds an honest acyclic walk may carry before its closing block."""
 
 
@@ -484,9 +328,62 @@ def _stale_census(detail: str) -> TerminalRefusal:
     return TerminalRefusal(TerminalRefusalKind.STALE_EVIDENCE, detail)
 
 
+def real16_guarded_targets(instruction: capstone.CsInsn) -> tuple[int, int] | None:
+    """Derive the successors of one admitted direct branch or repeated compare."""
+    encoding = bytes(instruction.bytes)
+    fallthrough = instruction.address + instruction.size
+    if len(encoding) == 2 and encoding[0] in (0xF2, 0xF3) and encoding[1] in (0xA6, 0xA7, 0xAE, 0xAF):
+        return fallthrough, instruction.address
+    if len(encoding) == 2 and 0xE0 <= encoding[0] <= 0xE3 and instruction.id in (
+        decoded_ids.X86_INS_LOOPNE, decoded_ids.X86_INS_LOOPE,
+        decoded_ids.X86_INS_LOOP, decoded_ids.X86_INS_JCXZ,
+    ):
+        return fallthrough, fallthrough + int.from_bytes(encoding[1:], "little", signed=True)
+    if not instruction.group(capstone.CS_GRP_JUMP):
+        return None
+    if len(encoding) == 2 and 0x70 <= encoding[0] <= 0x7F:
+        return fallthrough, fallthrough + int.from_bytes(encoding[1:], "little", signed=True)
+    if len(encoding) == 4 and encoding[0] == 0x0F and 0x80 <= encoding[1] <= 0x8F:
+        return fallthrough, fallthrough + int.from_bytes(encoding[2:], "little", signed=True)
+    return None
+
+
+def real16_near_call_target(instruction: capstone.CsInsn) -> int | None:
+    """Identify the unprefixed rel16 CALL and derive its linear target."""
+    encoding = bytes(instruction.bytes)
+    if instruction.id != decoded_ids.X86_INS_CALL or len(encoding) != 3 or encoding[0] != 0xE8:
+        return None
+    return instruction.address + instruction.size + int.from_bytes(encoding[1:], "little", signed=True)
+
+
+def real16_near_return(instruction: capstone.CsInsn) -> bool:
+    """Recognize a native near RET, optionally with immediate stack cleanup."""
+    encoding = bytes(instruction.bytes)
+    return instruction.id == decoded_ids.X86_INS_RET and (
+        encoding == b"\xc3" or (len(encoding) == 3 and encoding[0] == 0xC2)
+    )
+
+
+def _checked_near_transfer(
+    block: ServiceBlockEnding, instruction: capstone.CsInsn, returns: list[int],
+) -> TerminalRefusal | None:
+    """Require native near edges to match the recorded target and return stack."""
+    if block.jumpkind == "Ijk_Call":
+        target = real16_near_call_target(instruction)
+        if target is None or block.next_target != target:
+            return _stale_census("native near call disagrees with its recorded successor")
+        returns.append(instruction.address + instruction.size)
+        return None
+    if block.jumpkind != "Ijk_Ret" or not real16_near_return(instruction):
+        return _stale_census("retained control transfer is not an admitted near call or return")
+    if not returns or block.next_target != returns.pop():
+        return _stale_census("recorded near return disagrees with its caller continuation")
+    return None
+
+
 def _native_interrupt_boundary(
     block: ServiceBlockEnding, read: Callable[[int, int], bytes | None],
-    limits: NativeDecodeLimits,
+    limits: NativeDecodeLimits, returns: list[int],
 ) -> tuple[int, int] | TerminalRefusal | None:
     """Authenticate an INT ending from complete decoded instructions and bytes."""
     if not 0 < block.size <= limits.max_block_bytes:
@@ -500,7 +397,9 @@ def _native_interrupt_boundary(
         return _stale_census(f"block receipt cannot be decoded: {error}")
     transfers = (capstone.CS_GRP_INT, capstone.CS_GRP_CALL, capstone.CS_GRP_RET,
                  capstone.CS_GRP_IRET, capstone.CS_GRP_JUMP)
-    if any(instruction.group(group) for instruction in instructions[:-1] for group in transfers):
+    if any(instruction.group(group) for instruction in instructions[:-1] for group in transfers) or any(
+        real16_guarded_targets(instruction) is not None for instruction in instructions[:-1]
+    ):
         return _stale_census("block receipt crosses an earlier native control transfer")
     final = instructions[-1]
     if final.id == decoded_ids.X86_INS_INT:
@@ -508,7 +407,9 @@ def _native_interrupt_boundary(
         if block.jumpkind != "Ijk_Call" or len(encoding) != 2 or encoding[0] != 0xCD:
             return _stale_census("native INT disagrees with retained transfer or supported encoding")
         return final.address, encoding[1]
-    if block.jumpkind == "Ijk_Call" or any(final.group(group) for group in transfers[:-1]):
+    if final.group(capstone.CS_GRP_CALL) or final.group(capstone.CS_GRP_RET):
+        return _checked_near_transfer(block, final, returns)
+    if block.jumpkind in ("Ijk_Call", "Ijk_Ret") or any(final.group(group) for group in transfers[:-1]):
         return _stale_census("retained service boundary is not an admitted native INT")
     return _ordinary_successor_refusal(block, final)
 
@@ -519,6 +420,8 @@ def _ordinary_successor_refusal(
     """Authenticate ordinary fallthrough/direct-jump edges before the census."""
     if block.next_target is None:
         return None  # Fault outcome and fault-site evidence are checked separately.
+    if real16_guarded_targets(final) is not None:
+        return _stale_census("guarded real16 successor requires semantic rederivation")
     expected = final.address + final.size
     if final.group(capstone.CS_GRP_JUMP):
         operands = final.operands
@@ -613,11 +516,12 @@ def returning_service_census(
     if fault_outcome and terminal_site is not None:
         return _stale_census("trace claims a processor fault and terminal site together")
     boundaries: list[ReturningBoundary] = []
+    returns: list[int] = []
     for index, block in enumerate(endings):
         is_last = index == len(endings) - 1
         if not is_last and block.next_target != endings[index + 1].address:
             return _stale_census("block does not continue to its recorded successor")
-        native = _native_interrupt_boundary(block, read, limits)
+        native = _native_interrupt_boundary(block, read, limits, returns)
         if isinstance(native, TerminalRefusal):
             return native
         boundary = _census_block(

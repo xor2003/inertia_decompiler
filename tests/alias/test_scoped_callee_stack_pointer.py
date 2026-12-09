@@ -351,28 +351,34 @@ def test_validated_projection_inter_operation_mutation_detected(
 def test_validated_projection_during_validation_mutation_refuses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A deadline-hook mutation delivered inside validation still refuses.
+    """A mutation after native rebind and before the live seal still refuses.
 
     The post-capture mutation test pins this at the seal; the atomic
     accessor must preserve that gate — a verdict/projection pair can never
     carry a surface authenticated before its mutation.
     """
-    from inertia.ir import ir_boundary_cfg as cov_mod
+    from inertia.ir import vex_import as native_import
 
     scope, coverage, _raw, artifact = build_scoped_stack_fixture_8616(0, CALLEE_LOOP)
     instruction = next(
         insn for block in artifact.blocks for insn in block.instrs if insn.op != "CALL"
     )
-    original_native = cov_mod._scoped_native_failure_8616
+    original_rebind = native_import.native_census_facts_rebind_8616
+    mutated = False
 
-    def native_then_mutate(*args):
-        object.__setattr__(instruction, "op", "CHANGED")
-        return original_native(*args)
+    def native_then_mutate(project, boundary, caller_facts):
+        nonlocal mutated
+        result = original_rebind(project, boundary, caller_facts)
+        if boundary is coverage.boundary:
+            object.__setattr__(instruction, "op", "CHANGED")
+            mutated = True
+        return result
 
     monkeypatch.setattr(
-        cov_mod, "_scoped_native_failure_8616", native_then_mutate
+        native_import, "native_census_facts_rebind_8616", native_then_mutate
     )
     failure, projection = coverage.validated_projection_for(scope)
+    assert mutated
     assert failure is not None
     assert projection is None
 

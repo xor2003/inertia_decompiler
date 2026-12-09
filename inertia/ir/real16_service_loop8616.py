@@ -1,0 +1,181 @@
+"""Layer: IR.
+Responsibility: prove the visits of a single-entry loop containing a queried DOS service and indexed writes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+
+from inertia.ir import real16_edge_feasibility8616 as edge
+from inertia.ir import real16_invocation_domain as domain
+from inertia.ir.core import IRBlock, IRFunctionArtifact
+from inertia.ir.real16_comparison_loop8616 import _branch_successors, _reachable
+from inertia.ir.real16_declared_interrupt8616 import DeclaredDeviceInfoConsumption8616, DeclaredInterruptService8616
+
+
+@dataclass(slots=True)
+class ServiceLoop8616:
+    """Single-entry component with an authenticated interrupt and at most one outgoing in-scope edge."""
+
+    members: frozenset[int]
+    header: int
+    predecessor: int
+    service_block: int
+    site: int
+    outgoing: tuple[int, int] | None
+    escaping: domain._PathState8616 | None = None
+    entry: domain._PathState8616 | None = None
+    visited: set[int] = field(default_factory=set)
+
+    def simulate(
+        self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact,
+        blocks: Mapping[int, IRBlock], exits: dict[int, domain._PathState8616],
+        excluded: Collection[tuple[int, int]],
+    ) -> domain.Real16InvocationFailure8616 | bool:
+        """Publish per-block must states after every branch has one proved successor."""
+        incoming = exits.get(self.predecessor)
+        if incoming is None:
+            return False
+        if self.entry is not None:
+            if incoming != self.entry:
+                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+            return False
+        exact = incoming
+        bits = edge._KbPathState8616(edge._kb_seed_state_8616(exact.registers, exact.direction), exact.memory.copy())
+        address = self.header
+        states: dict[int, domain._PathState8616] = {}
+        while address in self.members:
+            ctx.work_units += 1
+            failure = domain._census_resource_failure_8616(ctx)
+            if failure is not None:
+                return failure
+            block = blocks[address]
+            before = len(ctx.service_consumptions)
+            transferred = domain._simulate_path_block_8616(ctx, artifact, block, exact, stop_after=None)
+            if isinstance(transferred, domain.Real16InvocationFailure8616):
+                return transferred
+            if address == self.service_block:
+                projected = self._return_bits(ctx, block, before, transferred)
+                if projected is None:
+                    return domain.Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+                bits = projected
+                successors = block.successor_addrs
+            else:
+                bits, successors = _branch_successors(ctx, artifact, block, bits, None)
+            if len(successors) != 1 or (address, successors[0]) in excluded:
+                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+            previous = states.get(address)
+            states[address] = transferred if previous is None else domain._meet_path_state_8616((previous, transferred))
+            source = address
+            exact, address = transferred, successors[0]
+        if self.service_block not in states or (self.outgoing is not None and self.outgoing != (source, address)):
+            return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        self.entry = incoming
+        self.escaping = exact
+        self.visited = set(states)
+        exits.update(states)
+        return True
+
+
+    def _return_bits(
+        self, ctx: domain._PathCensusContext8616, block: IRBlock, before: int, state: domain._PathState8616,
+    ) -> edge._KbPathState8616 | None:
+        """Project CF and the scalar return directly from the authenticated device receipt."""
+        if len(ctx.service_consumptions) != before + 1 or len(block.successor_addrs) != 1:
+            return None
+        receipt = ctx.service_consumptions[-1]
+        if not isinstance(receipt, DeclaredDeviceInfoConsumption8616) or receipt.callsite_addr != self.site:
+            return None
+        regs = edge._kb_seed_state_8616(state.registers, state.direction)
+        mask, value = edge._kb_read_register_8616("eflags", regs) or (0, 0)
+        edge._kb_write_register_8616("eflags", 4, (mask | 1, value & ~1), regs)
+        return edge._KbPathState8616(regs, state.memory.copy())
+
+    def predecessor_exits(
+        self, target: int, predecessors: Sequence[int], exits: dict[int, domain._PathState8616],
+    ) -> dict[int, domain._PathState8616]:
+        """Transport only the state from the visit which actually left the loop."""
+        if self.outgoing is None or target != self.outgoing[1] or self.escaping is None:
+            return exits
+        incoming = {p: exits[p] for p in predecessors if p in exits}
+        if self.outgoing[0] in predecessors:
+            incoming[self.outgoing[0]] = self.escaping
+        return incoming
+
+
+def _service_component(
+    ctx: domain._PathCensusContext8616, start: int, blocks: Mapping[int, IRBlock],
+    predecessors: Mapping[int, Sequence[int]], scope: Collection[int], excluded: Collection[tuple[int, int]],
+) -> tuple[frozenset[int], set[tuple[int, int]], set[tuple[int, int]]] | None:
+    """Find the service component within its forward closure and collect its boundary edges."""
+    reverse: dict[int, list[int]] = {}
+    todo = [start]
+    while todo:
+        addr = todo.pop()
+        if addr in reverse:
+            continue
+        preds = predecessors.get(addr, ())
+        successors = blocks[addr].successor_addrs
+        ctx.work_units += 1 + len(preds) + len(successors)
+        reverse[addr] = [p for p in preds if p in scope and (p, addr) not in excluded]
+        todo.extend(b for b in successors if b in scope and (addr, b) not in excluded)
+    interior_reverse = {a: [p for p in preds if p in reverse] for a, preds in reverse.items()}
+    ctx.work_units += sum(1 + 2 * len(preds) for preds in reverse.values())
+    members = frozenset(_reachable(start, interior_reverse))
+    if len(members) == 1 and start not in reverse[start]:
+        return None
+    incoming = {(p, a) for a in members for p in reverse[a] if p not in members}
+    outgoing = {(p, a) for a in reverse if a not in members for p in reverse[a] if p in members}
+    return members, incoming, outgoing
+
+
+def queried_service_loop_8616(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, site: int, excluded: Collection[tuple[int, int]], predecessors: Mapping[int, Sequence[int]],
+) -> ServiceLoop8616 | None:
+    """Locate a cyclic component by its declared service and its admitted incoming and outgoing edges."""
+    sites = {relation.callsite_addr for relation in ctx.declared_services
+             if isinstance(relation, DeclaredInterruptService8616) and relation.caller_addr == head
+             and relation.function == domain.DEVICE_INFO_FUNCTION}
+    if not sites:
+        return None
+    if site in sites:
+        start = ctx.stop_block_addr
+        if start not in scope:
+            return None
+    else:
+        ctx.work_units += len(scope)
+        candidates = [(a, blocks[a].instrs[-1].addr) for a in scope if blocks[a].instrs
+                      and blocks[a].instrs[-1].op == "CALL" and blocks[a].instrs[-1].addr in sites]
+        if len(candidates) != 1:
+            return None
+        start, site = candidates[0]
+    component = _service_component(ctx, start, blocks, predecessors, scope, excluded)
+    if component is None:
+        return None
+    members, incoming, outgoing = component
+    if head in members or len(incoming) != 1 or len(outgoing) > 1:
+        return None
+    if not _has_service_loop_body(ctx, blocks, members, start, site):
+        return None
+    predecessor, header = incoming.pop()
+    return ServiceLoop8616(members, header, predecessor, start, site, next(iter(outgoing), None))
+
+
+def _has_service_loop_body(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock],
+    members: Collection[int], start: int, site: int,
+) -> bool:
+    """Require writes and a single terminal call row with no unmodeled interior branches."""
+    writes = False
+    for a in members:
+        block = blocks[a]
+        ctx.work_units += len(block.instrs)
+        for row in block.instrs:
+            if row.op == "CALL" and (a != start or row.addr != site or row is not block.instrs[-1]):
+                return False
+            if row.op == "RET" or (row.op == "CJMP" and row is not block.instrs[-1]):
+                return False
+            writes |= row.op == "STORE"
+    return writes

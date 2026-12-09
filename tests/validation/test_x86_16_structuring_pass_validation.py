@@ -10,6 +10,7 @@ import inertia.lowering.segment_global_materialization as segment_global_materia
 import inertia.postprocess.decompiler_postprocess as legacy_postprocess
 import inertia.postprocess.decompiler_postprocess_stage as post_stage
 import inertia.structuring.decompiler_structuring_stage as stage
+import inertia.structuring.structuring_stack_lowering as stack_lowering
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.real_mode_linear import DirectStackMoveSourceKind8616
 from inertia.lowering.segmented_global_loads import (
@@ -340,8 +341,8 @@ def test_structuring_stable_stack_semantics_owner_records_pass(monkeypatch):
         calls.append("carrier")
         return False
 
-    monkeypatch.setattr(stage, "transfer_semantic_alias_facts_to_codegen_8616", _transfer)
-    monkeypatch.setattr(stage, "lower_stack_accesses_from_alias_facts_8616", _alias_lowering)
+    monkeypatch.setattr(stack_lowering, "transfer_semantic_alias_facts_to_codegen_8616", _transfer)
+    monkeypatch.setattr(stack_lowering, "lower_stack_accesses_from_alias_facts_8616", _alias_lowering)
     monkeypatch.setattr(
         stage._vex_ir,
         "apply_x86_16_vex_ir_artifact",
@@ -353,15 +354,15 @@ def test_structuring_stable_stack_semantics_owner_records_pass(monkeypatch):
         lambda *_args: calls.append("memory-alias") or False,
     )
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "lower_x86_16_stack_memory_ssa_alias_artifact",
         lambda *_args: calls.append("memory-lowering") or None,
     )
-    monkeypatch.setattr(stage, "lower_runtime_ss_segment_helpers_to_stack_8616", _runtime_ss_lowering)
-    monkeypatch.setattr(stage, "lower_stable_ss_linear_stack_dereferences_8616", _ss_lowering)
-    monkeypatch.setattr(stage, "prune_unread_stack_lowered_register_carriers_8616", _prune_carriers)
+    monkeypatch.setattr(stack_lowering, "lower_runtime_ss_segment_helpers_to_stack_8616", _runtime_ss_lowering)
+    monkeypatch.setattr(stack_lowering, "lower_stable_ss_linear_stack_dereferences_8616", _ss_lowering)
+    monkeypatch.setattr(stack_lowering, "prune_unread_stack_lowered_register_carriers_8616", _prune_carriers)
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "materialize_positive_bp_arguments_8616",
         lambda *_args: calls.append("positive-bp") or False,
     )
@@ -405,29 +406,29 @@ def test_structuring_stable_stack_semantics_prefers_memory_ssa_lowering(monkeypa
         actual_codegen._inertia_semantic_stack_materialized_count = 1
         return object()
 
-    monkeypatch.setattr(stage, "lower_x86_16_stack_memory_ssa_alias_artifact", memory_lowering)
+    monkeypatch.setattr(stack_lowering, "lower_x86_16_stack_memory_ssa_alias_artifact", memory_lowering)
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "transfer_semantic_alias_facts_to_codegen_8616",
         lambda *_args: pytest.fail("legacy Alias re-lift must not run"),
     )
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "lower_runtime_ss_segment_helpers_to_stack_8616",
         lambda *_args, **_kwargs: calls.append("runtime-ss") or False,
     )
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "materialize_positive_bp_arguments_8616",
         lambda *_args: calls.append("positive-bp") or False,
     )
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "lower_stable_ss_linear_stack_dereferences_8616",
         lambda *_args, **_kwargs: calls.append("ss") or False,
     )
     monkeypatch.setattr(
-        stage,
+        stack_lowering,
         "prune_unread_stack_lowered_register_carriers_8616",
         lambda *_args: calls.append("carrier") or False,
     )

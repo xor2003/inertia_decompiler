@@ -149,9 +149,10 @@ def _ctx(**overrides: object) -> domain._PathCensusContext8616:
 
 
 def _closure(child: IRFunctionArtifact) -> SegmentEffectClosureResult8616:
-    """Build a closure proof over ``child`` whose completeness the crossing never replays."""
+    """Build a universal closure proof over ``child`` whose completeness the crossing never replays."""
     return SegmentEffectClosureResult8616(
-        SimpleNamespace(artifact=child), SimpleNamespace(invocation_scope=None), None, (), (), 0, 0, 0, 0, 0,
+        SimpleNamespace(artifact=child, scoped_view=None), SimpleNamespace(invocation_scope=None),
+        None, (), (), 0, 0, 0, 0, 0,
     )
 
 
@@ -390,6 +391,54 @@ def test_a_root_row_refusal_needs_no_record_to_be_inherited(monkeypatch: pytest.
         assert _fresh(project, boot, link, SECOND_CALL) is None
         assert constructed == []
         assert sum(traversal.root_row_refusal_inheritances.values()) == 1
+
+
+@pytest.mark.parametrize("row_index", [0, -1])
+def test_a_call_row_refused_for_want_of_a_record_derives_once_the_pool_binds_it(row_index: int) -> None:
+    """A refused CALL row that consumed no record is not the crossing a record-bearing pool binds."""
+    project, boot, link, child = _world()
+    block = link.artifact.blocks[0]
+    row = next(item for item in block.instrs if item.addr == FIRST_CALL) if row_index == 0 else block.instrs[-1]
+    record = _record(link, _closure(child))
+    refused = _refusal(
+        project, boot, link, child, None, block=block, instruction=row, callee=None,
+        failure=domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN,
+    )
+    # The same root inputs with a pool that still binds nothing: the same refusal.
+    assert domain._pool_binds_same_crossing_8616((), refused) is True
+    assert domain._pool_binds_same_crossing_8616((record,), refused) is False
+
+
+def test_a_call_row_refused_under_an_offered_record_inherits_only_that_record() -> None:
+    """A CALL row the census refused under a bound record keeps that record; only it inherits."""
+    project, boot, link, child = _world()
+    block = link.artifact.blocks[0]
+    record = _record(link, _closure(child))
+    root_site = domain.Real16InvocationRefusalSite8616(0x1020, 0x1020, FIRST_CALL)
+    refused = domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    root = domain._declared_root_identity_8616(project, link, boot, _recompute, None, ())
+
+    def observed(**pool: object) -> domain._RootRowRefusal8616:
+        """Return the refusal a root census with this entry pool retains, as enrollment binds its root."""
+        return replace(domain._root_row_refusal_8616(
+            _ctx(first_failure_site=root_site, **pool), link.artifact, refused,
+        ), root=root)
+
+    own = observed(entry_call_preservations=(record,))
+    assert own.block is block and own.proof is None and own.callee is None
+    assert own.offered is record
+    assert domain._pool_binds_same_crossing_8616((record,), own) is True
+    # A refreshed record at the same row may now be consumable: it derives.
+    assert domain._pool_binds_same_crossing_8616((replace(record),), own) is False
+    assert domain._pool_binds_same_crossing_8616((), own) is False
+    # No record, or two, leaves the row without a single offered record.
+    bare = observed()
+    assert bare.offered is None
+    assert domain._pool_binds_same_crossing_8616((), bare) is True
+    assert domain._pool_binds_same_crossing_8616((record,), bare) is False
+    doubled = observed(entry_call_preservations=(record, replace(record)))
+    assert doubled.offered is None
+    assert domain._pool_binds_same_crossing_8616((record,), doubled) is False
 
 
 def test_a_resource_refusal_is_never_enrolled(monkeypatch: pytest.MonkeyPatch) -> None:

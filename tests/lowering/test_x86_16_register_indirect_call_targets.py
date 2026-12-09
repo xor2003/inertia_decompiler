@@ -2,15 +2,19 @@
 
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.lowering.near_pointer_type import SimTypeNearPointer16_8616
 from inertia.lowering.register_indirect_call_targets import (
     materialize_register_indirect_call_target_types_8616,
 )
+from inertia.lowering.segment_register_state import runtime_segment_state_cvar_8616
+from inertia.pipeline.errors import PipelineHardError
+from inertia.semantics.callsite_summary import CallsiteSummary8616
 
 
 class _Codegen(SimpleNamespace):
@@ -151,3 +155,76 @@ def test_register_indirect_target_materialization_is_idempotent() -> None:
     assert materialize_register_indirect_call_target_types_8616(codegen) is False
     assert assignment.rhs is first_rhs
     assert codegen._inertia_register_indirect_call_target_stats_8616.materialized_count == 1
+
+
+def test_function_pointer_cast_binds_before_call_arguments() -> None:
+    """A cast in callee position must convert the offset before the call."""
+    codegen, assignment, call = _fixture()
+    codegen.const_formats = {}
+    assert materialize_register_indirect_call_target_types_8616(codegen)
+    call.callee_target = assignment.rhs
+    cast_text = "".join(text for text, _ in assignment.rhs.c_repr_chunks(asexpr=True))
+    assert cast_text.startswith("((") and cast_text.endswith(")")
+    assert cast_text + "()" in "".join(text for text, _ in call.c_repr_chunks(asexpr=True))
+
+
+def _linear_callee(
+    segment: str, width: int, address: int, *, widen_selector: bool = True,
+) -> tuple[_Codegen, structured_c.CFunctionCall]:
+    """Build the tagged CS-base addition produced for a word register CALL."""
+    codegen, _, call = _fixture()
+    codegen.cstyle_null_cmp = False
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    wide = SimTypeLong(False).with_arch(codegen.project.arch)
+    selector = runtime_segment_state_cvar_8616(
+        segment, codegen=codegen, variable_type=word, function_addr=codegen.cfunc.addr
+    )
+    if widen_selector:
+        selector = structured_c.CTypeCast(word, wide, selector, codegen=codegen)
+    base = structured_c.CBinaryOp(
+        "Shl", selector, structured_c.CConstant(4, word, codegen=codegen), codegen=codegen
+    )
+    offset = structured_c.CConstant(7, word if width == 16 else wide, codegen=codegen)
+    call.callee_target = structured_c.CBinaryOp(
+        "Add", base, offset, codegen=codegen, tags={"ins_addr": address}
+    )
+    return codegen, call
+
+
+def test_cs_relative_word_call_projects_only_its_offset() -> None:
+    """The original CALL site and CS base prove the word used as a near pointer."""
+    codegen, call = _linear_callee("cs", 16, 0x10069)
+    offset = call.callee_target.rhs
+    assert materialize_register_indirect_call_target_types_8616(codegen)
+    assert isinstance(call.callee_target.dst_type, SimTypeNearPointer16_8616)
+    assert call.callee_target.expr.expr is offset
+    assert not materialize_register_indirect_call_target_types_8616(codegen)
+
+
+@pytest.mark.parametrize("segment,width,address", [
+    ("ds", 16, 0x10069), ("cs", 32, 0x10069), ("cs", 16, 0x10068),
+])
+def test_unproved_linear_call_refuses(segment: str, width: int, address: int) -> None:
+    """Other spaces, wider offsets and foreign instruction tags retain their AST."""
+    codegen, call = _linear_callee(segment, width, address)
+    original = call.callee_target
+    with pytest.raises(PipelineHardError):
+        materialize_register_indirect_call_target_types_8616(codegen)
+    assert call.callee_target is original
+
+
+def test_replay_rejects_changed_offset_in_linear_witness() -> None:
+    """A previously materialized pointer cannot attest to a replaced word."""
+    codegen, call = _linear_callee("cs", 16, 0x10069)
+    original = call.callee_target
+    assert materialize_register_indirect_call_target_types_8616(codegen)
+    original.rhs = structured_c.CConstant(9, original.rhs.type, codegen=codegen)
+    with pytest.raises(PipelineHardError):
+        materialize_register_indirect_call_target_types_8616(codegen)
+
+
+def test_narrow_segment_shift_is_not_a_linear_call_witness() -> None:
+    """A word-sized shift can lose selector bits before the offset is added."""
+    codegen, _ = _linear_callee("cs", 16, 0x10069, widen_selector=False)
+    with pytest.raises(PipelineHardError):
+        materialize_register_indirect_call_target_types_8616(codegen)

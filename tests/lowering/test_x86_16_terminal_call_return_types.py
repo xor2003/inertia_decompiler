@@ -198,6 +198,22 @@ def test_terminal_call_path_proves_frame_teardown_to_return(register_id, expecte
     assert result.path_block_addrs == (0x1000,)
 
 
+@pytest.mark.parametrize("restore_register, expected_status", (
+    (5, TerminalCallPathStatus8616.PROVEN),
+    (6, TerminalCallPathStatus8616.UNSAFE_POST_CALL_EFFECT),
+))
+def test_terminal_call_path_checks_both_halves_of_ax_register_roundtrip(restore_register, expected_status) -> None:
+    project, function = _project_and_function(post_call_instructions=(
+        _Insn(0x1001, "mov", (_Operand(1, reg=5), _Operand(1, reg=1))),
+        _Insn(0x1002, "mov", (_Operand(1, reg=1), _Operand(1, reg=restore_register))),
+        _Insn(0x1003, "ret"),
+    ))
+
+    proof = prove_terminal_call_path_8616(0x1000, angr_terminal_call_path_callbacks_8616(project, function))
+
+    assert proof.status is expected_status
+
+
 def test_terminal_call_return_type_refuses_without_observed_caller_result(monkeypatch) -> None:
     project, function = _project_and_function(post_call_instructions=(_Insn(0x1003, "ret"),))
     monkeypatch.setattr(

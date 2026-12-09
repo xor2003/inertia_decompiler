@@ -10,27 +10,29 @@ work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
 import dataclasses
 import operator
+import typing
+from collections.abc import Mapping
+from dataclasses import field, replace
+from types import MappingProxyType
+from typing import TYPE_CHECKING, cast
+
+import cython
+
 DeclaredCallAdmission8616 = typing.TypeVar("DeclaredCallAdmission8616")
 NearCallJumpScope8616 = typing.TypeVar("NearCallJumpScope8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 ScopedFunctionCFGProjection8616 = typing.TypeVar("ScopedFunctionCFGProjection8616")
 ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
+ScopedNativeReturnView8616 = typing.TypeVar("ScopedNativeReturnView8616")
 ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
 ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
 SegmentCallPreservationResult8616 = typing.TypeVar("SegmentCallPreservationResult8616")
 SegmentEntryContext8616 = typing.TypeVar("SegmentEntryContext8616")
 
 if TYPE_CHECKING:
-    from inertia.frontend.x86_16.declared_external_call_evidence import DeclaredCallAdmission8616
 
     from .direct_call_segment_context import SegmentEntryContext8616
     from .near_call_jump_scope import NearCallJumpScope8616
@@ -43,7 +45,7 @@ if TYPE_CHECKING:
         ScopedFunctionIRView8616,
     )
     from .scoped_indirect_target_view import ScopedIndirectTargetView8616
-    from .segment_call_preservation import SegmentCallPreservationResult8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
 
 from .core import IRFunctionArtifact
 from .declared_selector_native_effects import NativeEffectSurvey8616
@@ -51,7 +53,6 @@ from .segment_state_transfer import (
     SEGMENT_REGISTERS,
     InstructionStateKey,
     SegmentRegisterState,
-    SegmentRestoreSource,
     SegmentValueKind8616,
     architectural_live_in_state,
     join_register_states,
@@ -81,6 +82,7 @@ class SegmentStateSolution8616:
     scoped_projection: ScopedFunctionCFGProjection8616 | None = field(
         default=None, repr=False, compare=False
     )
+    return_call_retentions: Mapping[int, frozenset[str]] = field(default_factory=dict, repr=False, compare=False)
 
 
 def _predecessor_register_states(
@@ -134,7 +136,7 @@ def _contextual_live_in_8616(
 def _scoped_predecessor_map_8616(
     artifact: IRFunctionArtifact,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616
     ),
     invocation_scope: object,
     near_call_scope: object,
@@ -268,7 +270,7 @@ def _solve_once(
     invocation_scope: Real16InvocationDomain8616 | None,
     declared_call_effects: object = (),
     near_call_effects: Mapping[int, frozenset[str]] | None = None,
-    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
+    native_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateSolution8616:
     """Solve one CFG fixed point using the prior restore-source state surface."""
     block_addr: object
@@ -304,7 +306,7 @@ def _solve_once(
                 source_artifact=artifact, invocation_scope=invocation_scope,
                 declared_call_effects=declared_call_effects,
                 near_call_effects=near_call_effects,
-                probe_call_retentions=probe_call_retentions,
+                probe_call_retentions=native_call_retentions,
             )
             sweep_entries.update(block_entries)
             sweep_exits.update(block_exits)
@@ -333,7 +335,7 @@ def _solve_once(
                 source_artifact=artifact, invocation_scope=invocation_scope,
                 declared_call_effects=declared_call_effects,
                 near_call_effects=near_call_effects,
-                probe_call_retentions=probe_call_retentions,
+                probe_call_retentions=native_call_retentions,
             )
             instruction_entries.update(block_entries)
             instruction_exits.update(block_exits)
@@ -397,7 +399,7 @@ def _restore_chain_fixed_point_8616(
     invocation_scope: Real16InvocationDomain8616 | None,
     declared_call_effects: object,
     near_call_effects: Mapping[int, frozenset[str]] | None,
-    probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
+    native_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
 ) -> SegmentStateSolution8616:
     """Re-solve while prior instruction entries still feed restore chains.
 
@@ -411,7 +413,7 @@ def _restore_chain_fixed_point_8616(
     solution = _solve_once(
         artifact, predecessor_map, restore_sources, saved_entries,
         call_preservations, entry_context, invocation_scope,
-        declared_call_effects, near_call_effects, probe_call_retentions,
+        declared_call_effects, near_call_effects, native_call_retentions,
     )
     if restore_sources or call_preservations or declared_call_effects:
         for _ in range(len(restore_sources) + 2):
@@ -421,7 +423,7 @@ def _restore_chain_fixed_point_8616(
             solution = _solve_once(
                 artifact, predecessor_map, restore_sources, saved_entries,
                 call_preservations, entry_context, invocation_scope,
-                declared_call_effects, near_call_effects, probe_call_retentions,
+                declared_call_effects, near_call_effects, native_call_retentions,
             )
     return solution
 
@@ -470,7 +472,7 @@ def solve_segment_state_8616(
     invocation_scope: Real16InvocationDomain8616 | None = None,
     near_call_scope: NearCallJumpScope8616 | None = None,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ) = None,
     declared_call_effects: object = (),
     probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
@@ -516,10 +518,12 @@ def solve_segment_state_8616(
         )
         from .scoped_function_ir_view import ScopedFunctionIRView8616
         from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+        from .scoped_return_reachability import ScopedNativeReturnView8616
 
         if (
             type(scoped_view) is not ScopedFunctionIRView8616
             and type(scoped_view) is not ScopedNearReturnContinuationView8616
+            and type(scoped_view) is not ScopedNativeReturnView8616
             and type(scoped_view) is not ScopedIndirectTargetView8616
         ):
             raise TypeError(
@@ -532,15 +536,21 @@ def solve_segment_state_8616(
             _require_supplied_predecessor_map_8616(
                 function_ssa, set(predecessor_map), predecessor_map
             )
+    from .scoped_return_reachability import authenticated_return_call_segments_8616
+
+    return_effects = authenticated_return_call_segments_8616(artifact, invocation_scope, scoped_view)
+    native_effects = dict(probe_call_retentions or {})
+    for addr, lanes in return_effects.items():
+        native_effects[addr] = native_effects.get(addr, lanes).intersection(lanes)
     near_call_effects, source_before, dependencies_before = _prepare_near_call_effects(artifact, near_call_scope)
     solution = _restore_chain_fixed_point_8616(
         artifact, predecessor_map, restore_sources, call_preservations,
         entry_context, invocation_scope, declared_call_effects, near_call_effects,
-        probe_call_retentions,
+        native_effects,
     )
     _reconcile_near_call_effects(artifact, near_call_scope, source_before, dependencies_before)
     if scoped_projection is not None:
-        solution = replace(solution, scoped_projection=scoped_projection)
+        solution = replace(solution, scoped_projection=scoped_projection, return_call_retentions=MappingProxyType(return_effects))
     return solution
 
 

@@ -4,7 +4,9 @@ from dataclasses import replace
 
 import pytest
 
+from inertia.frontend.real16_bios_clock8616 import BiosClockPolicy
 from tools.dosunit.runtime.real16_program_boot import ProgramEnvironment, program_from_mz_bytes
+from tools.dosunit.runtime.real16_program_memory import InitialMemoryRegion
 from tools.dosunit.runtime.real16_program_model import (
     ProgramAgreement,
     ProgramEventKind,
@@ -13,7 +15,7 @@ from tools.dosunit.runtime.real16_program_model import (
     compare_programs,
 )
 from tools.dosunit.runtime.real16_program_replay import replay_program
-from tools.dosunit.runtime.real16_replay_model import LinearRange
+from tools.dosunit.runtime.real16_replay_model import LinearRange, SegOffset
 
 
 def mz(code: bytes, *, entry_ip: int = 0, stack_sp: int = 0x1000) -> bytes:
@@ -33,6 +35,35 @@ def environment() -> ProgramEnvironment:
     arena[0x200] = 3
     values = tuple((name, 0) for name in ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"))
     return ProgramEnvironment(0x1000, bytes(arena), (*values, ("eflags", 2)), 0, 0)
+
+
+def clock_environment(*, slot: bytes = bytes.fromhex("341200f0")):
+    return replace(
+        environment(), bios_clock_policy=BiosClockPolicy(0xF000, 0x1234),
+        extra_memory=(InitialMemoryRegion(SegOffset(0, 0x68), slot),
+                      InitialMemoryRegion(SegOffset(0, 0x46C), bytes.fromhex("7856341201"))),
+    )
+
+
+def test_clock_returns_live_tick_words_and_consumes_the_rollover_byte():
+    code = bytes.fromhex("b80000cd1a89c6 b80000cd1a89c7 b8004ccd21")
+    result = replay_program(program_from_mz_bytes(mz(code), clock_environment()))
+    assert result.status is ProgramStatus.TERMINATED
+    registers = dict(result.registers)
+    assert (registers["cx"], registers["dx"], registers["si"], registers["di"]) == (0x1234, 0x5678, 1, 0)
+    assert [event.data for event in result.events if event.kind is ProgramEventKind.BIOS_CLOCK] == [
+        bytes.fromhex("7856341201"), bytes.fromhex("7856341200"),
+    ]
+    assert (0x470, b"\x00") in result.writes
+
+
+def test_clock_refuses_an_unbound_live_interrupt_vector_without_a_response():
+    code = bytes.fromhex("b80000cd1ab8004ccd21")
+    incorrect_slot = bytes.fromhex("341300f0")
+    result = replay_program(program_from_mz_bytes(mz(code), clock_environment(slot=incorrect_slot)))
+    assert result.status is ProgramStatus.UNSUPPORTED
+    assert result.events[-1].data == b"bios_clock_vector_redirected"
+    assert not result.writes
 
 
 def run(code: bytes, *, outputs: bool = False, limit: int = 100):

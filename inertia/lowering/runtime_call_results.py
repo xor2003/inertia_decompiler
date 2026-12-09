@@ -11,17 +11,18 @@ or intervening effects refuse reuse; physical register spelling is not proof.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_variable import SimStackVariable, SimTemporaryVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.semantics.callsite_summary import structured_callsite_addr_8616
@@ -32,9 +33,6 @@ from .gp_register_state import (
     runtime_gp_name_for_variable_8616,
     runtime_gp_state_expr_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 _WORD_BYTES: cython.longlong = 2
 _DWORD_BYTES: cython.longlong = 4
@@ -212,6 +210,47 @@ def _preserves_result_8616(statement: object, parent_name: object) -> cython.bin
     return register is not None and operator.ne(register, parent_name)
 
 
+def _register_result_capture_8616(
+    statement: object,
+    call: structured_c.CFunctionCall,
+    requested: RuntimeGPExpressionView8616,
+    codegen: object,
+) -> structured_c.CVariable | None:
+    """Recognize the exact virtual register assigned by a standalone call."""
+    if not isinstance(statement, structured_c.CAssignment) or statement.rhs is not call:
+        return None
+    target = statement.lhs
+    if not isinstance(target, structured_c.CVariable) or not isinstance(target.variable, SimRegisterVariable):
+        return None
+    # Read optional project metadata from the dynamic angr codegen boundary.
+    project = getattr(codegen, "project", None)
+    if project is None or project.arch.registers.get(requested.register_name) != (target.variable.reg, requested.width):
+        return None
+    if operator.ne(target.variable.size, requested.width) or target.type is None:
+        return None
+    try:
+        if operator.ne(target.type.size, requested.width * _BITS_PER_BYTE):
+            return None
+    except ValueError:
+        return None
+    return target
+
+
+def _result_publication_8616(
+    statements: Sequence[object],
+    index: cython.longlong,
+    call: structured_c.CFunctionCall,
+    requested: RuntimeGPExpressionView8616,
+    expression: structured_c.CExpression,
+    codegen: object,
+) -> tuple[int | RuntimeCallResultRefusal8616, structured_c.CExpression]:
+    """Return the producer position and its reusable expression."""
+    capture = _register_result_capture_8616(statements[index], call, requested, codegen)
+    if capture is not None:
+        return index, capture
+    return _publication_index_8616(statements, index, call, requested), expression
+
+
 def materialize_runtime_call_result_read_8616(
     root: object,
     prefix: Sequence[object],
@@ -259,7 +298,7 @@ def materialize_runtime_call_result_read_8616(
     view = runtime_gp_expression_view_8616(expression)
     if view is None or len(call) != 1:
         return refuse(RuntimeCallResultRefusal8616.REGISTER_VIEW, index)
-    publication_index = _publication_index_8616(statements, index, call[0], view)
+    publication_index, expression = _result_publication_8616(statements, index, call[0], view, expression, codegen)
     if isinstance(publication_index, RuntimeCallResultRefusal8616):
         return refuse(publication_index, index)
     for following_index in range(publication_index + 1, len(statements)):

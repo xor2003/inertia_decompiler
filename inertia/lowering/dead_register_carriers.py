@@ -19,15 +19,17 @@ without C AST reads; this local-carrier pass cannot prove them dead.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -40,22 +42,23 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
+from inertia.ir.native_segment_live_out import NATIVE_STACK_GP_OUTPUT_TAG_8616, NativeStackGpOutput8616
 from inertia.ir.segment_state_transfer import SEGMENT_REGISTER_SET
 from inertia.lowering.c_ast_utils import (
     _iter_c_nodes_deep_8616,
     _structured_codegen_node_8616,
     _structured_slot_names_8616,
 )
+from inertia.lowering.native_stack_gp_outputs import (
+    NativeStackGpLoweringStats8616,
+    publish_native_stack_gp_outputs_8616,
+)
 from inertia.pipeline.errors import PipelineHardError
 
 from .gp_register_state import runtime_gp_live_in_name_8616, runtime_gp_state_names_8616
 from .register_overwrite_evidence import (
-    StackMoveRegisterOverwriteFact8616,
     stack_initializer_overwrites_register_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "LoweredRegisterCarrierPruneStats8616",
@@ -113,10 +116,13 @@ class _CFunctionSurface8616(Protocol):
     """Third-party codegen function surface needed by the Lowering consumer."""
 
     statements: object
+    addr: int
 
 
 class _CodegenSurface8616(Protocol):
     """Third-party codegen surface plus the owned result attached by this pass."""
+
+    _inertia_native_stack_gp_output_stats_8616: NativeStackGpLoweringStats8616
 
     cfunc: _CFunctionSurface8616
     _inertia_direct_stack_move_facts_8616: object
@@ -417,7 +423,9 @@ class _CarrierPruneScan8616:
         )
         physical_overwrite_proven = physical_next_event[0] == "overwrite"
         register_name = node.lhs.codegen.project.arch.register_names.get(node.lhs.variable.reg)
-        caller_visible_state = register_name in SEGMENT_REGISTER_SET or (
+        caller_visible_state = isinstance(
+            node.tags.get(NATIVE_STACK_GP_OUTPUT_TAG_8616), NativeStackGpOutput8616,
+        ) or register_name in SEGMENT_REGISTER_SET or (
             register_name is not None and runtime_gp_live_in_name_8616(register_name) in self.runtime_gp_names
         )
         if identity is None and not physical_overwrite_proven:
@@ -463,7 +471,7 @@ def _remove_removable_8616(root: CStatements, removable_ids: object) -> cython.l
     materialized = 0
     seen_blocks: set[cython.longlong] = set()
     blocks: list[CStatements] = []
-    for node in (root, ) + tuple(_iter_c_nodes_deep_8616(root)):
+    for node in (root, *_iter_c_nodes_deep_8616(root)):
         if isinstance(node, CStatements) and id(node) not in seen_blocks:
             seen_blocks.add(id(node))
             blocks.append(node)
@@ -478,7 +486,7 @@ def _remove_removable_8616(root: CStatements, removable_ids: object) -> cython.l
 
 @cython.ccall
 def prune_unread_stack_lowered_register_carriers_8616(codegen: object) -> cython.bint:
-    """Delete only globally unread register SSA assignments consumed by stack lowering.
+    """Publish native stack outputs and prune evidence-backed local carriers.
 
     ``codegen`` and its C AST are dynamic third-party angr boundaries. The
     attached stats object is an owned typed contract and is written through a
@@ -493,6 +501,9 @@ def prune_unread_stack_lowered_register_carriers_8616(codegen: object) -> cython
         return False
     if root is None:
         return False
+    publication = publish_native_stack_gp_outputs_8616(root, typed_codegen.cfunc)
+    if publication.raw_fact_count:
+        typed_codegen._inertia_native_stack_gp_output_stats_8616 = publication
     try:
         stack_move_facts = typed_codegen._inertia_direct_stack_move_facts_8616
     except AttributeError:
@@ -503,7 +514,7 @@ def prune_unread_stack_lowered_register_carriers_8616(codegen: object) -> cython
         read_owner_ids=_register_read_owner_ids_8616(root),
         runtime_gp_names=runtime_gp_state_names_8616(codegen),
     )
-    for node in (root, ) + tuple(_iter_c_nodes_deep_8616(root)):
+    for node in (root, *_iter_c_nodes_deep_8616(root)):
         scan.scan_node(node)
     materialized = _remove_removable_8616(root, scan.removable_ids)
 
@@ -536,4 +547,4 @@ def prune_unread_stack_lowered_register_carriers_8616(codegen: object) -> cython
                 "failure_count": failures,
             },
         )
-    return materialized > 0
+    return materialized > 0 or publication.materialized_count > 0

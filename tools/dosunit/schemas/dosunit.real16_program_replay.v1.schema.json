@@ -312,6 +312,7 @@
                 "enum": [
                   "pe_exit",
                   "cpu_fault",
+                  "host_termination",
                   "unsupported_instruction",
                   "control_escape",
                   "undeclared_access",
@@ -586,6 +587,7 @@
                 "enum": [
                   "pe_exit",
                   "cpu_fault",
+                  "host_termination",
                   "unsupported_instruction",
                   "control_escape",
                   "undeclared_access",

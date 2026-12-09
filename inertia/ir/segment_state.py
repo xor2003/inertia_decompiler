@@ -9,27 +9,29 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, cast
+import builtins
 import dataclasses
 import operator
-import builtins
+import typing
+from collections.abc import Mapping
+from dataclasses import field
+from typing import TYPE_CHECKING, Protocol, cast
+
+import cython
+
 DeclaredCallAdmission8616 = typing.TypeVar("DeclaredCallAdmission8616")
 DeclaredCallEffectConsumption8616 = typing.TypeVar("DeclaredCallEffectConsumption8616")
 NearCallJumpScope8616 = typing.TypeVar("NearCallJumpScope8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
+ScopedNativeReturnView8616 = typing.TypeVar("ScopedNativeReturnView8616")
 ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
 ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
 SegmentEntryContext8616 = typing.TypeVar("SegmentEntryContext8616")
 
 if TYPE_CHECKING:
     from inertia.frontend.x86_16.declared_external_call_evidence import (
-        DeclaredCallAdmission8616,
         DeclaredCallEffectConsumption8616,
     )
 
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
     from .real16_invocation_domain import Real16InvocationDomain8616
     from .scoped_function_ir_view import ScopedFunctionIRView8616
     from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
 
 from .core import IRFunctionArtifact, IRValue, MemSpace, SegmentOrigin
 from .declared_selector_native_effects import NativeEffectSurvey8616, survey_native_effects_8616
@@ -134,8 +137,11 @@ class SegmentStateArtifact:
     near_call_scope: NearCallJumpScope8616 | None = field(default=None, repr=False, compare=False)
     invocation_scope: Real16InvocationDomain8616 | None = field(default=None, repr=False, compare=False)
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ) = field(default=None, repr=False, compare=False)
+
+    #: Segment identities certified by this scoped native return, keyed by CALL site.
+    return_call_retentions: Mapping[int, frozenset[str]] = field(default_factory=dict, repr=False, compare=False)
 
     def state_for_register(self, register: object) -> SegmentRegisterState | None:
         """Return the one proven identity held throughout the function."""
@@ -176,6 +182,7 @@ class SegmentStateArtifact:
         return {
             "near_call_scope": None if self.near_call_scope is None else self.near_call_scope.to_dict(),
             "invocation_scope": None if self.invocation_scope is None else self.invocation_scope.to_dict(),
+            "return_call_retentions": {str(addr): sorted(lanes) for addr, lanes in self.return_call_retentions.items()},
             "scoped_view": None if self.scoped_view is None else self.scoped_view.to_dict(),
             "entry_context_callsite": None if self.entry_context is None else self.entry_context.candidate.callsite_addr,
             "entry_context_complete": None if self.entry_context is None else self.entry_context.complete,
@@ -220,7 +227,7 @@ def build_x86_16_segment_state_artifact(
     invocation_scope: Real16InvocationDomain8616 | None = None,
     near_call_scope: NearCallJumpScope8616 | None = None,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ) = None,
     declared_call_effects: object = (),
     probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
@@ -305,9 +312,7 @@ def build_x86_16_segment_state_artifact(
         ][instruction.dst.name].origin
         is SegmentOrigin.PROVEN
     )
-    probe_retained_addrs = (
-        frozenset(probe_call_retentions) if probe_call_retentions is not None else frozenset()
-    )
+    retained_addrs = set(probe_call_retentions or ()) | solution.return_call_retentions.keys()
     classified_call_count = 0
     for block in iter(artifact.blocks):
         for instruction in iter(block.instrs):
@@ -318,7 +323,7 @@ def build_x86_16_segment_state_artifact(
                     or declared_call_effect_at_instruction_8616(
                         artifact, block, instruction, declared_call_effects) is not None
                     or (isinstance(instruction.addr, int)
-                        and instruction.addr in probe_retained_addrs)
+                        and instruction.addr in retained_addrs)
                     or (near_call_scope is not None
                         and isinstance(instruction.addr, int)
                         and operator.eq(
@@ -329,7 +334,7 @@ def build_x86_16_segment_state_artifact(
         artifact, solution, explicit_write_count, call_boundary_count,
         classified_write_count, classified_call_count, declared_consumptions,
         call_preservations, entry_context, invocation_scope, near_call_scope, scoped_view,
-        probe_call_retentions)
+        probe_call_retentions, solution.return_call_retentions)
 
 
 def _assemble_segment_state_8616(
@@ -343,6 +348,7 @@ def _assemble_segment_state_8616(
     near_call_scope: NearCallJumpScope8616 | None,
     scoped_view: object,
     probe_call_retentions: Mapping[cython.longlong, frozenset[str]] | None = None,
+    return_effects: Mapping[int, frozenset[str]] | None = None,
 ) -> SegmentStateArtifact:
     """Assemble one authoritative summary from a solved state and classified counts."""
     scoped_projection: object
@@ -398,6 +404,7 @@ def _assemble_segment_state_8616(
         declared_call_consumptions=tuple(declared_consumptions),
         entry_context=entry_context, invocation_scope=invocation_scope,
         scoped_view=scoped_view, near_call_scope=near_call_scope,
+        return_call_retentions=dict(return_effects or {}),
         probe_call_retentions=(probe_call_retentions if probe_call_retentions is not None else {}),
     )
 
@@ -429,7 +436,7 @@ def _retained_refresh_context_8616(
 ) -> tuple[
     Real16InvocationDomain8616 | None,
     NearCallJumpScope8616 | None,
-    ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None,
+    ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None,
 ]:
     """Retain a consumed scoped context; never infer one from the project."""
     active_scope: object
@@ -547,7 +554,7 @@ def apply_x86_16_segment_state_artifact(
     invocation_scope: Real16InvocationDomain8616 | None = None,
     near_call_scope: NearCallJumpScope8616 | None = None,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ) = None,
 ) -> cython.bint:
     """Attach state retaining the consuming caller's explicit conditional inputs.

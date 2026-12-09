@@ -76,6 +76,18 @@ def test_stack_boundary_24_is_supported():
     assert result.writes[2].offset == 0
 
 
+@pytest.mark.parametrize("ax", [0x2500, 0x3500, 0x4400])
+def test_declared_vector_and_device_info_services_save_registers(ax):
+    result = dosbox_int21_frame_effects_8616(
+        psp_segment=0x192, ss=0x234, sp=0x9DE,
+        registers=_registers(ax=ax),
+    )
+    assert result.failure is None
+    assert len(result.writes) == 11
+    assert result.writes[1].data == bytes.fromhex("c6093402")
+    assert result.writes[2].data == ax.to_bytes(2, "little")
+
+
 @pytest.mark.parametrize("ax", [None, 0, 0x0900, 0x5000, 0x6200, 0x6C00])
 def test_undeclared_service_refuses(ax):
     result = dosbox_int21_frame_effects_8616(

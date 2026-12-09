@@ -10,18 +10,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-import contextlib
+import dataclasses
+import operator
 from collections.abc import Iterable, Set
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
+from capstone import CS_GRP_CALL, CS_GRP_INT, CS_GRP_JUMP, CS_GRP_RET, CsError
 from capstone.x86_const import X86_INS_CALL, X86_INS_POP, X86_INS_PUSH, X86_INS_RET, X86_OP_REG
-import dataclasses
-import operator
 
 
 class _CapstoneOperand8616(Protocol):
@@ -200,101 +198,80 @@ def callee_saved_frame_pairs_8616(
     instructions: Iterable[object],
     saved_registers: Set[str],
 ) -> tuple[CalleeSavedFramePair8616, ...]:
-    """Return sequential register-save pairs not owned by a following call.
-
-    A register PUSH immediately followed by CALL is typed call-argument
-    evidence.  Its eventual POP is caller cleanup and must not be consumed as
-    a callee-saved frame restoration merely because the register is otherwise
-    eligible for preservation.
-    """
-    instruction: object
-    instruction_index: object
+    """Pair save candidates with the POP that actually consumes their stack word."""
     normalized_saved = frozenset(name.lower() for name in iter(saved_registers))
-    pending_pushes: dict[str, cython.longlong] = {}
+    pending: list[tuple[int, str | None]] = []
     pairs: list[CalleeSavedFramePair8616] = []
     seen_addresses: set[tuple[cython.longlong, cython.longlong]] = set()
-    decoded_instructions = tuple(instructions)
-    for instruction_index, instruction in enumerate(decoded_instructions):
-        instruction_surface = cast(_CapstoneInstruction8616, instruction)
+    for instruction in instructions:
+        surface = cast(_CapstoneInstruction8616, instruction)
         try:
-            address = instruction_surface.address
-            instruction_id = instruction_surface.id
+            address = surface.address
+            instruction_id = surface.id
         except AttributeError:
+            pending.clear()
             continue
         if not isinstance(address, int) or not isinstance(instruction_id, int):
+            pending.clear()
             continue
         key = (address, instruction_id)
         if key in seen_addresses:
             continue
         seen_addresses.add(key)
-        _track_saved_push_8616(
-            instruction_index,
-            instruction_surface,
-            address,
-            decoded_instructions,
-            normalized_saved,
-            pending_pushes,
-        )
-        _match_saved_pop_8616(
-            instruction_surface,
-            address,
-            normalized_saved,
-            pending_pushes,
-            pairs,
-        )
         if instruction_id == X86_INS_RET:
             break
+        if instruction_id not in {X86_INS_PUSH, X86_INS_POP}:
+            if _frame_pair_stack_barrier_8616(surface):
+                pending.clear()
+            continue
+        pair = _observe_word_stack_transfer_8616(surface, normalized_saved, pending)
+        if pair is not None:
+            pairs.append(pair)
     return tuple(sorted(pairs, key=lambda pair: (pair.push_addr, pair.pop_addr, pair.register_name)))
 
 
-@cython.ccall
-def _track_saved_push_8616(
-    instruction_index: cython.longlong,
-    instruction_surface: _CapstoneInstruction8616,
-    address: cython.longlong,
-    decoded_instructions: object,
-    normalized_saved: object,
-    pending_pushes: object,
-) -> None:
-    """Record one saved-register PUSH not immediately consumed by a CALL."""
-    register_name: object
-    register_name = _decoded_register_name_8616(instruction_surface, X86_INS_PUSH)
-    if register_name is None or register_name not in normalized_saved:
-        return
-    next_instruction_id = None
-    if instruction_index + 1 < len(decoded_instructions):
-        with contextlib.suppress(AttributeError):
-            next_instruction_id = cast(
-                _CapstoneInstruction8616,
-                decoded_instructions[instruction_index + 1],
-            ).id
-    if next_instruction_id != X86_INS_CALL:
-        pending_pushes.setdefault(register_name, address)
-
-
-@cython.ccall
-def _match_saved_pop_8616(
-    instruction_surface: _CapstoneInstruction8616,
-    address: cython.longlong,
-    normalized_saved: object,
-    pending_pushes: object,
-    pairs: object,
-) -> None:
-    """Pair one saved-register POP with its pending PUSH."""
-    push_addr: object
-    register_name: object
-    register_name = _decoded_register_name_8616(instruction_surface, X86_INS_POP)
-    if register_name is None or register_name not in normalized_saved:
-        return
-    push_addr = pending_pushes.pop(register_name, None)
-    if push_addr is not None:
-        pairs.append(
-            CalleeSavedFramePair8616(
-                register_name=register_name,
-                push_addr=push_addr,
-                pop_addr=address,
-            )
+def _observe_word_stack_transfer_8616(
+    instruction: _CapstoneInstruction8616,
+    saved_registers: frozenset[str],
+    pending: list[tuple[int, str | None]],
+) -> CalleeSavedFramePair8616 | None:
+    """Consume one word transfer and report its matched save when present."""
+    register_name = _decoded_register_name_8616(instruction, instruction.id)
+    # Dynamic third-party boundary: synthetic instructions may omit Capstone prefixes.
+    prefix = getattr(instruction, "prefix", ())
+    if 0x66 in prefix or (instruction.id == X86_INS_POP and register_name in {"sp", "esp"}):
+        pending.clear()
+        return None
+    if instruction.id == X86_INS_PUSH:
+        # An intervening duplicate occupies a word without an independent frame role.
+        eligible = register_name in saved_registers and all(
+            name != register_name for _, name in pending
         )
+        pending.append((instruction.address, register_name if eligible else None))
+    elif pending:
+        push_addr, saved_name = pending.pop()
+        if saved_name is not None and saved_name == register_name:
+            return CalleeSavedFramePair8616(saved_name, push_addr, instruction.address)
+    return None
+
+
+def _frame_pair_stack_barrier_8616(instruction: _CapstoneInstruction8616) -> cython.bint:
+    """Invalidate open pairs across a control edge or an unmodeled stack change."""
+    if instruction.id == X86_INS_CALL:
+        return True
+    try:
+        # Dynamic third-party boundary: external decoders can omit Capstone groups.
+        groups = getattr(instruction, "groups", ())
+        if any(group in {CS_GRP_CALL, CS_GRP_INT, CS_GRP_JUMP, CS_GRP_RET} for group in groups):
+            return True
+        # Dynamic third-party boundary: external decoders can omit register metadata.
+        access = getattr(instruction, "regs_access", None)
+        if access is None:
+            return False
+        _, written = access()
+        return any(instruction.reg_name(reg) in {"sp", "esp"} for reg in written)
+    except CsError:
+        return True
 
 
 __all__ = [

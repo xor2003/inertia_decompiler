@@ -6,6 +6,7 @@ the complete loader-linear coordinate space, matching the DOS MZ loader.
 
 from __future__ import annotations
 
+import inertia.frontend.x86_16.lift_86_16  # noqa: F401 - register the decoder for standalone proof runners
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 
 

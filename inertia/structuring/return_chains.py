@@ -12,18 +12,22 @@ out of legacy postprocess code.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 import typing
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
+    CITE,
     CAssignment,
     CBinaryOp,
     CBreak,
@@ -35,7 +39,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CForLoop,
     CFunctionCall,
     CGoto,
-    CITE,
     CIfElse,
     CLabel,
     CReturn,
@@ -83,8 +86,16 @@ from inertia.semantics.register_value_preservation import register_value_family_
 from inertia.semantics.return_register_preservation import instruction_preserves_return_registers_8616
 from inertia.semantics.terminal_call_paths import (
     TerminalCallPathCallbacks8616,
+    TerminalCallPathResult8616,
+    terminal_call_path_has_no_bypass_8616,
     TerminalCallPathStatus8616,
     prove_terminal_call_path_8616,
+)
+from inertia.structuring.terminal_call_result_capture import (
+    TERMINAL_CALL_CAPTURE_TAG_8616,
+    TerminalCallCapture8616,
+    capture_terminal_call_result_8616,
+    terminal_call_capture_site_8616,
 )
 
 from .expression_substitution import unique_tagged_conditions_8616
@@ -109,9 +120,6 @@ from .terminal_register_values import (
 from .terminal_register_values import (
     terminal_ax_value_supports_widths_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 
 class _ReturnChainCFunction8616(Protocol):
@@ -1003,6 +1011,7 @@ class _TerminalCallReturnCandidate8616:
     already_materialized: cython.bint
     return_use_proven_locally: cython.bint
     return_statement: CReturn | None
+    capture: TerminalCallCapture8616 | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -1091,6 +1100,9 @@ def _container_assigned_carriers_8616(
         if isinstance(leaf_statement, CAssignment) and isinstance(
             leaf_statement.rhs, CFunctionCall
         ):
+            if (leaf_statement.tags.get(TERMINAL_CALL_CAPTURE_TAG_8616)
+                    or leaf_statement.lhs.tags.get(TERMINAL_CALL_CAPTURE_TAG_8616)):
+                continue
             assigned_calls.append(
                 _TerminalAssignedCall8616(
                     container=container,
@@ -1326,21 +1338,24 @@ def _terminal_call_path_frame_teardown_8616(insn: object) -> cython.bint:
     )
 
 
-@cython.ccall
-def prove_terminal_call_result_path_8616(
+def _terminal_call_path_callbacks_8616(
+    callbacks: TerminalCallResultReturnCallbacks8616,
+) -> TerminalCallPathCallbacks8616:
+    """Adapt the structuring callbacks to the native CFG proof."""
+    return TerminalCallPathCallbacks8616(
+        function_block_ranges=callbacks.function_block_ranges,
+        load_block=callbacks.load_block,
+        successor_addrs=callbacks.successor_addrs,
+        branch_target_imm=callbacks.branch_target_imm,
+    )
+
+
+def _terminal_call_result_path_details_8616(
     call_ins_addr: cython.longlong,
     callbacks: TerminalCallResultReturnCallbacks8616,
-) -> tuple[TerminalCallResultReturnStatus8616, tuple[cython.longlong, ...]]:
+) -> tuple[TerminalCallResultReturnStatus8616, TerminalCallPathResult8616]:
     """Prove one AX-preserving CFG path from an exact call instruction to return."""
-    result = prove_terminal_call_path_8616(
-        call_ins_addr,
-        TerminalCallPathCallbacks8616(
-            function_block_ranges=callbacks.function_block_ranges,
-            load_block=callbacks.load_block,
-            successor_addrs=callbacks.successor_addrs,
-            branch_target_imm=callbacks.branch_target_imm,
-        ),
-    )
+    result = prove_terminal_call_path_8616(call_ins_addr, _terminal_call_path_callbacks_8616(callbacks))
     status = {
         TerminalCallPathStatus8616.PROVEN: TerminalCallResultReturnStatus8616.MATERIALIZED,
         TerminalCallPathStatus8616.CALL_BLOCK_MISSING_OR_AMBIGUOUS: (
@@ -1353,6 +1368,16 @@ def prove_terminal_call_result_path_8616(
         TerminalCallPathStatus8616.UNSAFE_POST_CALL_EFFECT: TerminalCallResultReturnStatus8616.UNSAFE_POST_CALL_EFFECT,
         TerminalCallPathStatus8616.RETURN_NOT_REACHED: TerminalCallResultReturnStatus8616.RETURN_NOT_REACHED,
     }[result.status]
+    return status, result
+
+
+@cython.ccall
+def prove_terminal_call_result_path_8616(
+    call_ins_addr: cython.longlong,
+    callbacks: TerminalCallResultReturnCallbacks8616,
+) -> tuple[TerminalCallResultReturnStatus8616, tuple[cython.longlong, ...]]:
+    """Project the typed result and block path for the caller's terminal CALL."""
+    status, result = _terminal_call_result_path_details_8616(call_ins_addr, callbacks)
     return status, result.path_block_addrs
 
 
@@ -1367,6 +1392,13 @@ def materialize_terminal_call_result_return_8616(
     """Replace one CFG-proven terminal call plus empty return with a returned call."""
     refusal: object
     candidates, non_adjacent = _terminal_call_return_candidates_8616(root, callbacks)
+    if not candidates:
+        capture = terminal_call_capture_site_8616(root)
+        if capture is not None:
+            candidates = (_TerminalCallReturnCandidate8616(
+                capture.container, capture.return_container, capture.call, capture.index,
+                capture.return_index, False, False, capture.terminal, capture,
+            ),)
     raw_count = len(candidates) or int(non_adjacent)
     if not candidates:
         return TerminalCallResultReturnStats8616(
@@ -1407,7 +1439,8 @@ def materialize_terminal_call_result_return_8616(
     if refusal is not None:
         return refusal
 
-    path_status, path = prove_terminal_call_result_path_8616(call_ins_addr, callbacks)
+    path_status, path_result = _terminal_call_result_path_details_8616(call_ins_addr, callbacks)
+    path = path_result.path_block_addrs
     if path_status is not TerminalCallResultReturnStatus8616.MATERIALIZED:
         return TerminalCallResultReturnStats8616(
             status=path_status,
@@ -1431,7 +1464,20 @@ def materialize_terminal_call_result_return_8616(
             path_block_addrs=path,
         )
 
-    _splice_terminal_call_return_8616(candidate, codegen)
+    if candidate.capture is None:
+        _splice_terminal_call_return_8616(candidate, codegen)
+    elif not (
+        terminal_call_path_has_no_bypass_8616(path_result, _terminal_call_path_callbacks_8616(callbacks))
+        and capture_terminal_call_result_8616(
+            root, codegen, candidate.capture, path_result.call_target_addr, path_result.return_instruction_addr,
+        )
+    ):
+        return TerminalCallResultReturnStats8616(
+            status=TerminalCallResultReturnStatus8616.RETURN_NOT_REACHED,
+            raw_fact_count=1, normalized_fact_count=1, classified_fact_count=0,
+            materialized_count=0, failure_count=1, call_ins_addr=call_ins_addr,
+            path_block_addrs=path,
+        )
     return TerminalCallResultReturnStats8616(
         status=TerminalCallResultReturnStatus8616.MATERIALIZED,
         raw_fact_count=1,
@@ -4217,7 +4263,7 @@ def c_node_semantically_empty_8616(node: object, callbacks: ReturnChainFlattenCa
     if node is None:
         return True
     if isinstance(node, CStatements):
-        return all(c_node_semantically_empty_8616(stmt, callbacks) for stmt in iter((node.statements or ())))
+        return all(c_node_semantically_empty_8616(stmt, callbacks) for stmt in iter(node.statements or ()))
     if isinstance(node, CIfElse):
         if node_contains_call_8616(getattr(node, "condition", None), callbacks):
             return False

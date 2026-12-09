@@ -120,7 +120,7 @@ import operator
 import re
 import time
 import typing
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import field, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
@@ -130,9 +130,22 @@ from angr.errors import AngrError
 from capstone import CsError
 from pyvex.errors import PyVEXError
 
+from inertia.frontend.real16_bios_clock8616 import (
+    BIOS_CLOCK_BDA_ADDRESS,
+    BIOS_CLOCK_BDA_BYTES,
+    BIOS_CLOCK_ROLLOVER_ADDRESS,
+    BIOS_CLOCK_VECTOR,
+    bios_clock_reading,
+)
+from inertia.frontend.real16_device_info_response8616 import DEVICE_INFO_FUNCTION
 from inertia.frontend.real16_dosbox_int21_frame import (
     DosBoxInt21Registers8616,
     dosbox_int21_frame_effects_8616,
+)
+from inertia.frontend.real16_kvikdos_resize import (
+    KvikdosResizeRefusal,
+    KvikdosResizeTermination,
+    kvikdos_initial_resize,
 )
 from inertia.frontend.real16_resize_response8616 import ResizeRefusal8616, resize_response_8616
 from inertia.frontend.real16_vector_response8616 import (
@@ -148,6 +161,11 @@ from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsiteIndex8616,
 )
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_repeated_compare8616 import (
+    RepeatedComparison8616,
+    decoded_repeated_comparison_8616,
+    repeated_comparison_encoding_8616,
+)
 from inertia.frontend.x86_16.mz_invocation_source import (
     MzInvocationSource8616,
     mz_invocation_source_8616,
@@ -200,6 +218,8 @@ from .real16_census_fact_ownership import (
     new_census_fact_sets_8616,
 )
 from .real16_declared_interrupt8616 import (
+    DeclaredClockConsumption8616,
+    DeclaredDeviceInfoConsumption8616,
     DeclaredInterruptRefusal8616,
     DeclaredInterruptService8616,
     DeclaredResizeConsumption8616,
@@ -207,6 +227,9 @@ from .real16_declared_interrupt8616 import (
     DeclaredServiceConsumption8616,
     DeclaredVectorConsumption8616,
     DeclaredVectorSurface8616,
+    declared_clock_consumption_8616,
+    declared_device_info_consumption_8616,
+    declared_device_info_expectation_8616,
     declared_environment_digest_8616,
     declared_memory_span_8616,
     declared_resize_consumption_8616,
@@ -223,6 +246,7 @@ from .real16_dosbox_resize_effects import (
 )
 from .real16_edge_feasibility8616 import (
     BranchSnapshotReplay8616,
+    DeclaredServiceFlags8616,
     DirectionTracker8616,
     LoadSnapshotReplay8616,
     Real16EdgeFeasibility8616,
@@ -249,6 +273,13 @@ from .real16_path_memory8616 import (
     restore_path_memory_8616,
     snapshot_path_memory_8616,
     store_atom_clean_8616,
+)
+from .real16_repeated_compare8616 import (
+    COMPARISON_FLAGS_8616,
+    ComparisonFailure8616,
+    RepeatedComparisonEffect8616,
+    RepeatedComparisonRefusal8616,
+    repeated_comparison_effect_8616,
 )
 from .real16_repeated_store8616 import (
     RepeatedStoreStatus8616,
@@ -284,6 +315,7 @@ if TYPE_CHECKING:
     from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBinding8616
 
     from .declared_selector_invariant import DeclaredSegmentInvariant
+    from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 
 
 __all__ = [
@@ -384,13 +416,18 @@ class Real16InvocationFailure8616(StrEnum):
     CS_PATH_UNPROVEN = "cs_path_unproven"
     CALL_BOUNDARY_UNPROVEN = "call_boundary_unproven"
     STORE_ADDRESS_UNPROVEN = "store_address_unproven"
+    COMPARISON_DESTINATION_INDEX_UNPROVEN = "comparison_destination_index_unproven"
     CODE_WRITE_VIOLATION = "code_write_violation"
     NATIVE_EFFECT_UNPROVEN = "native_effect_unproven"
     PATH_EFFECT_UNPROVEN = "path_effect_unproven"
     CALLEE_WRITE_UNPROVEN = "callee_write_unproven"
     CHAIN_LINK_UNPROVEN = "chain_link_unproven"
     ENCLOSED_LINK_UNPROVEN = "enclosed_link_unproven"
+    DECLARED_SERVICE_HOST_TERMINATION = "declared_service_host_termination"
     DECLARED_SERVICE_UNPROVEN = "declared_service_unproven"
+    DEVICE_HANDLE_VALUE_UNPROVEN = "device_handle_value_unproven"
+    DEVICE_HANDLE_UNDECLARED = "device_handle_undeclared"
+    DEVICE_HANDLE_BINDING_UNPROVEN = "device_handle_binding_unproven"
     CENSUS_WORK_EXCEEDED = "census_work_exceeded"
     CENSUS_DEADLINE_EXCEEDED = "census_deadline_exceeded"
 
@@ -681,6 +718,7 @@ class _DerivedDomain8616:
     #: invocation-local known-bits feasibility pass; empty when nothing
     #: was proven dead.
     infeasible_edges: tuple[tuple[cython.longlong, cython.longlong], ...] = ()
+    callsite_direction: bool | None = None
 
 
 class _DecodedNativeInstruction8616(Protocol):
@@ -729,11 +767,16 @@ class _NestedRefusal8616:
     A chained or enclosed parent replay that refuses at a classified
     census row keeps that exact site so the outer derivation reports the
     failing instruction instead of a bare ``*_LINK_UNPROVEN`` with the
-    location erased.
+    location erased. ``cause`` is the typed failure of that parent replay:
+    a semantic refusal keeps the link failure and names its cause, while a
+    parent replay that exhausted the shared work budget or deadline reports
+    that resource refusal itself, so no later stop inherits it as a
+    semantic verdict.
     """
 
     failure: Real16InvocationFailure8616
     refusal_site: Real16InvocationRefusalSite8616 | None
+    cause: Real16InvocationFailure8616 | None = None
 
 
 #: Census failures that report this derivation's own work budget or deadline.
@@ -753,9 +796,13 @@ class _RootRowRefusal8616:
     itself, or the interior CALL whose crossing was in progress when a
     simulated callee refused. ``proof`` is the record that crossing consumed
     and ``callee`` the artifact its effect closure covers — both ``None`` for a
-    row that is not a CALL. ``failure`` is the typed refusal. ``root`` holds
-    the stop-independent derivation inputs as one identity tuple. Evidence of
-    an observed refusal — never a proof, a verdict, or a positive cache.
+    row that is not a CALL. ``offered`` is the one record the pool bound at a
+    root CALL row the census refused at without consuming it; ``None`` for a
+    row that is not a CALL, a row the pool bound no single record at, and
+    every crossing that consumed its record. ``failure`` is the typed
+    refusal. ``root`` holds the stop-independent derivation inputs as one
+    identity tuple. Evidence of an observed refusal — never a proof, a
+    verdict, or a positive cache.
     """
 
     root: tuple[object, ...]
@@ -764,6 +811,7 @@ class _RootRowRefusal8616:
     proof: object
     callee: IRFunctionArtifact | None
     failure: Real16InvocationFailure8616
+    offered: object = None
 
 
 class _EntryCallPoolConsultation8616(StrEnum):
@@ -792,7 +840,9 @@ class _Derivation8616:
     seen, normalized, classified, materialized, refused — so a refusal
     still reports how far the bounded census progressed. ``refusal_site``
     names the first classified row that failed; it stays ``None`` for
-    pre-census refusals that never observed an instruction row.
+    pre-census refusals that never observed an instruction row. ``cause``
+    names the typed failure of the nested parent replay a link refusal
+    stands on.
     """
 
     domain: _DerivedDomain8616 | None
@@ -803,6 +853,7 @@ class _Derivation8616:
     materialized_count: cython.longlong
     failure_count: cython.longlong
     refusal_site: Real16InvocationRefusalSite8616 | None = None
+    cause: Real16InvocationFailure8616 | None = field(default=None, compare=False)
     #: Edges the invocation-local feasibility pass proved untraversable
     #: before the refusal; diagnostic evidence, never universal.
     infeasible_edges: tuple[tuple[cython.longlong, cython.longlong], ...] = ()
@@ -826,6 +877,7 @@ def _early_derivation_8616(
     failure: Real16InvocationFailure8616,
     *,
     refusal_site: Real16InvocationRefusalSite8616 | None = None,
+    cause: Real16InvocationFailure8616 | None = None,
 ) -> _Derivation8616:
     """Return a refused derivation before any census row was observed.
 
@@ -834,7 +886,8 @@ def _early_derivation_8616(
     ``failure`` field carries the refusal itself and
     ``classified == materialized + failure`` stays closed. A nested
     replay may still supply a real ``refusal_site`` its own census
-    recorded; refusals with no classified row keep ``None``.
+    recorded, and the parent failure a link refusal stands on as its
+    ``cause``; refusals with no classified row keep ``None``.
     """
     return _Derivation8616(
         domain=None,
@@ -845,6 +898,7 @@ def _early_derivation_8616(
         materialized_count=0,
         failure_count=0,
         refusal_site=refusal_site,
+        cause=cause,
     )
 
 
@@ -1501,6 +1555,8 @@ class _PathCensusContext8616:
     # identity and recompares.
     binding_memo: object = None
     binding_verdicts: object = field(default_factory=dict)
+    # Strong references retain the exact native and scalar blocks whose REP shape matched.
+    comparison_bindings: dict[tuple[int, bytes], tuple[object, IRBlock]] = field(default_factory=dict)
     # Identity-keyed consumed CALL boundaries: the boundary proof and its
     # preserved-register projection depend only on the exact artifact/block/
     # instruction objects and this ctx's consuming scope — never on the
@@ -1515,6 +1571,8 @@ class _PathCensusContext8616:
     #: Exact raw terminals whose current callee projection proves a return.
     #: Scoped to synchronous callee replay; never inherited by another body.
     callee_return_rows: tuple[IRInstr, ...] = ()
+    #: Present only during transfer under the exact authenticated return partition.
+    nested_return_scope: Real16InvocationDomain8616 | None = None
     accounted_work_units: cython.longlong = 0
     #: The first classified instruction row the census refused — real
     #: diagnostic evidence for the exact failing site, never a guess.
@@ -1562,6 +1620,7 @@ class _PathCensusContext8616:
     #: ``_flag_policy_native_blocks_8616``); ``False`` records a replay that
     #: produced no usable view so a census never rebuilds it per block.
     flag_policy_native_blocks: object = field(default_factory=dict, repr=False)
+    callsite_direction: bool | None = None
 
 
 @cython.ccall
@@ -1684,6 +1743,10 @@ def _native_effect_blocks_8616(
                     ) + tuple(_census_finishing_producers_8616()) + tuple(_native_import_producers_8616()),
                 terminal=terminal,
                 allow_conditional_source=ctx.prefix_capture_requested,
+                retain_cold_projection=not (
+                    terminal is not None and isinstance(ctx, _PathCensusContext8616)
+                    and isinstance(ctx.chain, Real16CallChainLink8616)
+                ),
             )
         except _DECODE_REFUSAL_TYPES_8616:
             return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
@@ -3316,6 +3379,8 @@ def _simulate_instruction_8616(
     dirty: object,
     memory: PathMemory8616,
     row: object,
+    call_direction: bool | None = None,
+    returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Apply one in-path instruction's typed effect to the abstract state.
 
@@ -3345,7 +3410,7 @@ def _simulate_instruction_8616(
             Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
             if instruction.dst is not None
             else _cross_call_8616(
-                ctx, artifact, block, instruction, registers, memory
+                ctx, artifact, block, instruction, registers, memory, call_direction, returned_state
             )
         )
     elif op in ("CJMP", "JMP", "RET"):
@@ -3805,9 +3870,10 @@ def _consume_call_boundary_8616(
     proof = bound_call_preservation_at_instruction_8616(
         artifact, block, instruction, ctx.call_preservations
     )
-    if proof is not None and proof.complete_for(None):
-        names = proof.preserved_registers_for(None) if project_registers else None
-        return _ConsumedCallBoundary8616(proof, None, names)
+    if proof is not None and (
+        consumed := _consume_registry_call_record_8616(proof, None, project_registers)
+    ) is not None:
+        return consumed
     if instruction.op == "CALL" and any(
         candidate is block for candidate in iter(artifact.blocks)
     ):
@@ -3823,12 +3889,11 @@ def _consume_call_boundary_8616(
         )
         if len(scoped) == 1:
             scope = _ctx_consuming_scope_8616(ctx, artifact, scoped[0])
-            if scope is not _CTX_SCOPE_REFUSE_8616 and scoped[0].complete_for(
-                cast(Real16InvocationDomain8616 | None, scope)
-            ):
+            if scope is not _CTX_SCOPE_REFUSE_8616:
                 typed_scope = cast(Real16InvocationDomain8616 | None, scope)
-                names = scoped[0].preserved_registers_for(typed_scope) if project_registers else None
-                return _ConsumedCallBoundary8616(scoped[0], typed_scope, names)
+                consumed = _consume_registry_call_record_8616(scoped[0], typed_scope, project_registers)
+                if consumed is not None:
+                    return consumed
     # Reaching the pool lookup is itself a consultation, hit or miss.
     ctx.entry_call_pool_consulted = True
     if not ctx.entry_call_preservations:
@@ -3852,6 +3917,20 @@ def _consume_call_boundary_8616(
 
 
 @cython.ccall
+def _consume_registry_call_record_8616(
+    record: SegmentCallPreservationResult8616,
+    scope: Real16InvocationDomain8616 | None,
+    project_registers: cython.bint,
+) -> _ConsumedCallBoundary8616 | None:
+    """Authenticate a registry proof once for the immediate consumption."""
+    if project_registers:
+        names = record.checked_preserved_registers_for(scope)
+        return None if names is None else _ConsumedCallBoundary8616(record, scope, names)
+    if not record.complete_for(scope):
+        return None
+    return _ConsumedCallBoundary8616(record, scope, None)
+
+
 def _consume_entry_call_record_8616(
     record: _BoundaryProof8616,
     scope: object,
@@ -3911,9 +3990,12 @@ def _declared_service_frame_8616(
     fetched: object
     ss = _register_read_8616("ss", registers)
     sp = _register_read_8616("sp", registers)
-    if ss is None or sp is None or sp < bound.frame_bytes:
+    if ss is None or sp is None:
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
-    frame_linear = (ss << _SEGMENT_SHIFT_8616) + (sp - bound.frame_bytes)
+    stack_top = sp or 0x10000
+    if stack_top < bound.frame_bytes:
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    frame_linear = (ss << _SEGMENT_SHIFT_8616) + (stack_top - bound.frame_bytes)
     frame_end = frame_linear + bound.frame_bytes
     slot_linear = bound.vector * 4
     if frame_linear < slot_linear + 4 and slot_linear < frame_end:
@@ -4091,7 +4173,7 @@ def _cross_authenticated_declared_service_8616(
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     ah = _register_read_8616("ah", registers)
     al = _register_read_8616("al", registers)
-    if ah is None or al is None:
+    if ah is None or (al is None and vector != BIOS_CLOCK_VECTOR):
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     bound = service_relation_for_8616(
         ctx.declared_services,
@@ -4115,6 +4197,15 @@ def _cross_authenticated_declared_service_8616(
         # declared dispatch evidence is revoked — even when the stored
         # value was unknown.
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    return _apply_bound_declared_service_8616(ctx, bound, artifact, registers, memory, al)
+
+
+@cython.ccall
+def _apply_bound_declared_service_8616(
+    ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616,
+    artifact: IRFunctionArtifact, registers: object, memory: PathMemory8616, al: object,
+) -> Real16InvocationFailure8616 | None:
+    """Dispatch one already authenticated service to its exact effect owner."""
     if bound.resize is not None:
         return _declared_resize_service_apply_8616(
             ctx, bound, bound.resize, registers, artifact, memory
@@ -4128,13 +4219,91 @@ def _cross_authenticated_declared_service_8616(
     )
     if isinstance(frame_linear, Real16InvocationFailure8616):
         return frame_linear
+    if bound.vector == BIOS_CLOCK_VECTOR:
+        return _declared_clock_service_apply_8616(ctx, bound, registers, artifact, memory, frame_linear)
     entry_writes = _declared_dosbox_entry_writes_8616(ctx, bound, registers, artifact)
     if isinstance(entry_writes, Real16InvocationFailure8616):
         return entry_writes
+    if bound.function == DEVICE_INFO_FUNCTION:
+        return _declared_device_info_service_apply_8616(
+            ctx, bound, registers, memory, frame_linear, entry_writes
+        )
     _commit_dosbox_entry_writes_8616(ctx, memory, entry_writes)
     _declared_version_service_apply_8616(
         ctx, bound, registers, frame_linear, memory
     )
+    return None
+
+
+def _declared_clock_service_apply_8616(
+    ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616, registers: object,
+    artifact: IRFunctionArtifact, memory: PathMemory8616, frame_linear: cython.longlong,
+) -> Real16InvocationFailure8616 | None:
+    """Consume authenticated clock bytes and record the native rollover clear."""
+    bda_end = BIOS_CLOCK_BDA_ADDRESS + BIOS_CLOCK_BDA_BYTES
+    if memory.tainted or (frame_linear < bda_end and frame_linear + bound.frame_bytes > BIOS_CLOCK_BDA_ADDRESS):
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    initial = declared_memory_span_8616(ctx.environment, BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES)
+    if not isinstance(initial, bytes):
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    live = bytearray(initial)
+    for address in range(BIOS_CLOCK_BDA_ADDRESS, bda_end):
+        if address in memory.unknown:
+            return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+        if address in memory.known:
+            live[address - BIOS_CLOCK_BDA_ADDRESS] = memory.known[address]
+    before = bytes(live)
+    reading = bios_clock_reading(before)
+    failure = _apply_service_byte_write_8616(ctx, artifact, BIOS_CLOCK_ROLLOVER_ADDRESS, b"\x00", memory)
+    if failure is not None:
+        return failure
+    memory.apply_write(frame_linear, bound.frame_bytes, None)
+    ctx.checked_stores += 1
+    ctx.service_consumptions.append(declared_clock_consumption_8616(bound, frame_linear, before))
+    dirty: set[str] = set()
+    for lane, answer in (("ax", reading.al), ("cx", reading.cx), ("dx", reading.dx)):
+        wide_lane = "e" + lane
+        old_value = _register_read_8616(wide_lane, registers)
+        if old_value is None:
+            _apply_register_write_8616(lane, 2, answer, registers, dirty)
+        else:
+            _apply_register_write_8616(wide_lane, 4, (old_value & 0xffff0000) | answer, registers, dirty)
+    return None
+
+
+def _declared_device_info_service_apply_8616(
+    ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616, registers: object,
+    memory: PathMemory8616, frame_linear: int, entry_writes: object,
+) -> Real16InvocationFailure8616 | None:
+    """Commit frame, DX and carry only after authenticating the live handle."""
+    handle = _register_read_8616("bx", registers)
+    if handle is None:
+        return Real16InvocationFailure8616.DEVICE_HANDLE_VALUE_UNPROVEN
+    if (memory.initial_device_environment_sha256 is None
+            or memory.initial_device_environment_sha256 != bound.environment_sha256):
+        return Real16InvocationFailure8616.DEVICE_HANDLE_BINDING_UNPROVEN
+    receipt = declared_device_info_consumption_8616(ctx.environment, bound, handle, frame_linear)
+    if receipt is None:
+        return Real16InvocationFailure8616.DEVICE_HANDLE_UNDECLARED
+    _commit_dosbox_entry_writes_8616(ctx, memory, entry_writes)
+    memory.apply_write(frame_linear, bound.frame_bytes, None)
+    ctx.checked_stores += 1
+    ctx.service_consumptions.append(receipt)
+    dirty: set[str] = set()
+    for lane, answer in (("dx", receipt.answer_dx), ("ax", receipt.answer_ax)):
+        if answer is None:
+            continue
+        wide_lane = "e" + lane
+        old_value = _register_read_8616(wide_lane, registers)
+        if old_value is None:
+            _apply_register_write_8616(lane, 2, answer, registers, dirty)
+        else:
+            _apply_register_write_8616(wide_lane, 4, (old_value & 0xffff0000) | answer, registers, dirty)
+    for lane, width in (("eflags", 4), ("flags", 2)):
+        flags = _register_read_8616(lane, registers)
+        if flags is not None:
+            _apply_register_write_8616(lane, width, flags & ~1, registers, dirty)
+            break
     return None
 
 
@@ -4238,14 +4407,14 @@ def _vector_current_slot_8616(
 
 
 @cython.ccall
-def _vector_slot_write_8616(
+def _apply_service_byte_write_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
     slot_linear: cython.longlong,
     slot_after: object,
     memory: PathMemory8616,
 ) -> Real16InvocationFailure8616 | None:
-    """Serialize one canonical IVT slot write into the path memory overlay.
+    """Serialize a canonical service write into the path memory overlay.
 
     The exact four-byte span must be disjoint from every fetched byte and
     the module manifest, then commits with its proven bytes so a later
@@ -4369,7 +4538,7 @@ def _declared_vector_service_apply_8616(
     ctx.checked_stores += 1
     _commit_dosbox_entry_writes_8616(ctx, memory, entry_writes)
     if response.slot_after is not None:
-        failure = _vector_slot_write_8616(
+        failure = _apply_service_byte_write_8616(
             ctx, artifact, slot_linear, response.slot_after, memory
         )
         if failure is not None:
@@ -4597,6 +4766,42 @@ def _declared_dosbox_resize_apply_8616(
     return None
 
 
+def _apply_split_tail_resize_8616(
+    ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616,
+    artifact: IRFunctionArtifact, registers: object, memory: PathMemory8616,
+    frame: int, ax: int, es: int, bx: int, current: bytes,
+) -> Real16InvocationFailure8616 | None:
+    """Commit the frame and every allocator span only after whole-effect preflight."""
+    result = kvikdos_initial_resize(es=es, ax=ax, bx=bx, header=current)
+    if isinstance(result, KvikdosResizeTermination):
+        return Real16InvocationFailure8616.DECLARED_SERVICE_HOST_TERMINATION
+    if isinstance(result, KvikdosResizeRefusal):
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    writes = result.memory_writes()
+    code = _dosbox_resize_code_spans_8616(ctx, artifact)
+    for start, data in writes:
+        end = start + len(data)
+        if start < 0x400 or (start < frame + bound.frame_bytes and frame < end):
+            return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+        if any(start < base + size and base < end for base, size in code):
+            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+        if declared_memory_span_8616(ctx.environment, start, len(data)) is None:
+            return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    memory.apply_write(frame, bound.frame_bytes, None)
+    ctx.checked_stores += 1
+    for start, data in writes:
+        memory.apply_write(start, len(data), data)
+        ctx.checked_stores += 1
+    ctx.service_consumptions.append(declared_resize_consumption_8616(
+        bound, frame_linear=frame, request_ax=ax, answer_ax=result.ax,
+        answer_bx=result.bx, carry=result.carry, metadata_before=current,
+        metadata_after=result.allocated_header.data if result.allocated_header is not None else current,
+        split_request=(es, bx), split_writes=writes,
+    ))
+    _resize_register_effects_8616(bound, result.ax, result.bx, result.carry, registers)
+    return None
+
+
 @cython.ccall
 def _declared_resize_service_apply_8616(
     ctx: _PathCensusContext8616,
@@ -4649,6 +4854,9 @@ def _declared_resize_service_apply_8616(
     current = _resize_current_metadata_8616(memory, surface)
     if current is None:
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    if surface.split_policy is not None:
+        return _apply_split_tail_resize_8616(ctx, bound, artifact, registers, memory,
+                                             frame_linear, ax, es, bx, current)
     response = resize_response_8616(
         block_segment=surface.block_segment,
         maximum=surface.maximum,
@@ -4782,6 +4990,8 @@ def _unsimulable_callee_crossing_8616(proof: _BoundaryProof8616) -> object:
     callee = proof.callee
     if type(callee) is not SegmentEffectClosureResult8616:
         return None
+    if callee.coverage.scoped_view is not None:
+        return None
     if type(callee.coverage.artifact) is not IRFunctionArtifact:
         return None
     with segment_call_dependency_traversal_scope_8616() as traversal:
@@ -4819,17 +5029,18 @@ def _callee_scope_crossing_8616(
     instruction: IRInstr,
     registers: object,
     memory: PathMemory8616,
+    direction: bool | None,
+    returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
-    """Cross one CALL row inside a simulated callee scope.
-
-    A native interrupt has a separate source-bound declared effect: consume
-    its frame, memory and register evidence. An ordinary nested call still
-    needs a separate callee-write proof and refuses; when it is the head
-    block's own pre-transfer CALL it refuses under every entry state, so the
-    callee is retained and no later crossing re-simulates it.
-    """
+    """Consume a service or a child call authenticated by the current return partition."""
     if interrupt_call_vector_8616(instruction) is not None:
         return _declared_service_crossing_8616(ctx, artifact, instruction, registers, memory)
+    if ctx.nested_return_scope is not None:
+        from .real16_nested_return import cross_scoped_nested_call_8616
+
+        return cross_scoped_nested_call_8616(
+            ctx, ctx.nested_return_scope, artifact, block, instruction, registers, memory, direction, returned_state,
+        )
     if _entry_nested_call_8616(artifact, block, instruction):
         _record_unsimulable_callee_8616(artifact, block, instruction)
     return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
@@ -4859,6 +5070,58 @@ def _unsimulable_closure_refusal_8616(
     return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
 
 
+def _retain_query_visit_8616(
+    ctx: _PathCensusContext8616, registers: dict[str, int], memory: PathMemory8616,
+) -> Real16InvocationFailure8616 | None:
+    """Retain only register and memory facts valid before every visit to the queried CALL."""
+    if ctx.callsite_memory is None:
+        ctx.callsite_call_state = dict(registers)
+        ctx.callsite_memory = memory.copy()
+        return None
+    prior = ctx.callsite_memory
+    ctx.work_units += len(ctx.callsite_call_state) + len(prior.known) + len(memory.known)
+    ctx.work_units += len(prior.unknown) + len(memory.unknown) + 1
+    failure = _census_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
+    ctx.callsite_call_state = _meet_registers_8616((ctx.callsite_call_state, registers))
+    ctx.callsite_memory = meet_path_memory_8616((prior, memory))
+    # A single terminal's temporaries cannot resume a multi-visit premise.
+    ctx.prefix_capture_requested = False
+    ctx.prefix_terminal_call = None
+    return None
+
+
+def _finish_queried_call_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616,
+) -> Real16InvocationFailure8616 | None:
+    """Retain the pre-call premise and authenticate INT returns used by a live loop."""
+    failure = _retain_query_visit_8616(ctx, registers, memory)
+    if failure is not None:
+        return failure
+    feasible = ctx.edge_feasibility
+    if interrupt_call_vector_8616(instruction) is not None and feasible is not None:
+        # Live blocks here belong to the predecessors of this queried site.
+        # A surviving outgoing edge therefore propagates the return into a
+        # subsequent visit; the pre-call snapshot cannot model that return.
+        ctx.work_units += len(block.successor_addrs)
+        if any(succ in feasible.live_blocks and (block.addr, succ) not in feasible.infeasible_edges
+               for succ in block.successor_addrs):
+            if block.instrs[-1] is not instruction:
+                return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+            failure = _bind_path_block_before_transfer_8616(ctx, artifact, block, None)
+            if failure is not None:
+                return failure
+            failure = _unbound_call_failure_8616(ctx, artifact, instruction, registers, memory)
+            if failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN:
+                return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+            return failure
+    memory.initial_device_environment_sha256 = None
+    registers.clear()
+    return None
+
+
 @cython.ccall
 def _cross_call_8616(
     ctx: _PathCensusContext8616,
@@ -4867,23 +5130,16 @@ def _cross_call_8616(
     instruction: IRInstr,
     registers: object,
     memory: PathMemory8616,
+    direction: bool | None = None,
+    returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Close one interior CALL boundary or the proved callsite itself."""
     consumed: object
     failure: object
     if ctx.callsite_addr is None:
-        return _callee_scope_crossing_8616(ctx, artifact, block, instruction, registers, memory)
+        return _callee_scope_crossing_8616(ctx, artifact, block, instruction, registers, memory, direction, returned_state)
     if operator.eq(instruction.addr, ctx.callsite_addr):
-        # The proven callsite: its own stack push was already censused as a
-        # STORE row. The register and memory state at this row — after that
-        # machine instruction's push effects — is the callee's exact entry
-        # state; retain both so a CALL_CHAINED premise can transport the
-        # identical state, then the callee the call reaches is bound by
-        # the discharge check.
-        ctx.callsite_call_state = dict(registers)
-        ctx.callsite_memory = memory.copy()
-        registers.clear()
-        return None
+        return _finish_queried_call_8616(ctx, artifact, block, instruction, registers, memory)
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None:
         # No near-call boundary proof binds this row: either it lifts to an
@@ -4911,15 +5167,17 @@ def _cross_call_8616(
         return failure
     preserved_scope = consumed.scope
     derived = _callee_effects_8616(
-        ctx, proof, _PathState8616(dict(registers), memory.copy()),
+        ctx, proof, _PathState8616(dict(registers), memory.copy(), direction),
     )
     if isinstance(derived, Real16InvocationFailure8616):
         return derived
     return_block_addrs, callee_exits = derived
     failure = _reconcile_call_exit_8616(
         proof, preserved_scope, return_block_addrs, callee_exits, registers, memory,
-        selector_scope=consumed.selector_scope,
+        selector_scope=consumed.selector_scope, returned_state=returned_state,
     )
+    # The ordinary return contract authenticates registers and guest memory only.
+    memory.initial_device_environment_sha256 = None
     if failure is None and ctx.prefix_capture_requested:
         _record_prefix_call_8616(ctx, artifact, block, instruction, consumed)
     return failure
@@ -4954,6 +5212,19 @@ def _record_prefix_call_8616(
 
 
 @cython.ccall
+def _post_call_direction_8616(
+    return_blocks: Collection[int], exits: Mapping[int, _PathState8616],
+) -> bool | None:
+    """Transport DF only when every authenticated return has the same known bit."""
+    directions: set[bool | None] = set()
+    for address in return_blocks:
+        if address not in exits:
+            return None
+        directions.add(exits[address].direction)
+    return directions.pop() if len(directions) == 1 else None
+
+
+@cython.ccall
 def _unbound_call_failure_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
@@ -4979,6 +5250,7 @@ def _reconcile_call_exit_8616(
     registers: object,
     memory: PathMemory8616,
     *, selector_scope: DeclaredSegmentInvariant | None = None,
+    returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Reauthenticate after simulation before transporting any callee effects."""
     width: object
@@ -5006,6 +5278,8 @@ def _reconcile_call_exit_8616(
         if width is not None:
             _apply_register_write_8616(name, width // 8, returned[name], registers, dirty)
     memory.assign(_post_call_memory_8616(return_block_addrs, callee_exits))
+    if returned_state is not None:
+        returned_state.direction = _post_call_direction_8616(return_block_addrs, callee_exits)
     return None
 
 
@@ -5017,8 +5291,10 @@ def _post_call_registers_8616(
 
     Normalize overlapping register views through the canonical lane owner
     before meeting: a return with AX and one with AL/AH can prove the same
-    AX. Missing or disagreeing values stay unknown independently, including
-    SP. Callee IP/EIP describe its return transfer, never caller data state.
+    AX. Apply the same meet to data segments because the simulated callee
+    may set or restore them on its checked returns. Missing or disagreeing
+    values stay unknown independently, including SP. Control coordinates
+    remain governed by the call preservation and return contracts.
     """
     name: object
     state: object
@@ -5030,7 +5306,7 @@ def _post_call_registers_8616(
     candidates = {
         member
         for register in iter(Arch86_16.register_list)
-        if register.general_purpose
+        if register.general_purpose or register.name in ("ds", "es", "fs", "gs")
         for member in builtins.iter(register_value_family_8616(register.name))
     }
     normalized: list[dict[str, cython.longlong]] = []
@@ -5130,6 +5406,9 @@ def _census_callee_bytes_8616(
     A current scoped projection may reduce detached native IR copying only.
     All raw bytes remain protected, and simulation independently establishes
     its live scope and binds every executed row to the selected native IR.
+    The detached rows follow each call's own scoped selection: a later call
+    to the same function under another branch outcome widens them, since
+    the first call's selection cannot bind the rows the second one executes.
     """
     failure: object
     selected_blocks: object
@@ -5144,11 +5423,17 @@ def _census_callee_bytes_8616(
     if not isinstance(artifact, IRFunctionArtifact):
         return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     callee_addr = artifact.function_addr
-    if callee_addr in ctx.censused_callees:
-        return None
     selected_blocks = _callee_selected_native_blocks_8616(callee, artifact)
     if isinstance(selected_blocks, Real16InvocationFailure8616):
         return selected_blocks
+    censused = callee_addr in ctx.censused_callees
+    if censused:
+        if _censused_callee_blocks_cover_8616(ctx, callee, selected_blocks):
+            return None
+        if selected_blocks is not None and ctx.native_block_boundaries.get(callee_addr) is callee.coverage.boundary:
+            # One census context crosses this function under two branch
+            # outcomes: keep the rows both live scopes bind.
+            selected_blocks = frozenset(ctx.native_blocks[callee_addr]) | frozenset(selected_blocks)
     native = (
         _native_effect_blocks_8616(ctx, callee.coverage.boundary)
         if selected_blocks is None else
@@ -5163,14 +5448,41 @@ def _census_callee_bytes_8616(
         return native
     ctx.native_blocks[callee_addr] = native
     ctx.native_block_boundaries[callee_addr] = callee.coverage.boundary
-    for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
-        failure = _census_block_bytes_8616(
-            ctx, block, stop_after=None, boundary=callee.coverage.boundary,
-        )
-        if failure is not None:
-            return failure
-    ctx.censused_callees.add(callee_addr)
+    if not censused:
+        for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
+            failure = _census_block_bytes_8616(
+                ctx, block, stop_after=None, boundary=callee.coverage.boundary,
+            )
+            if failure is not None:
+                return failure
+        ctx.censused_callees.add(callee_addr)
     return None
+
+
+@cython.ccall
+def _censused_callee_blocks_cover_8616(
+    ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
+    selected_blocks: object,
+) -> cython.bint:
+    """Return whether the rows a censused callee already keeps serve this call.
+
+    The byte census covers every raw block of the callee once, but the
+    detached native rows a census context keeps are those of the selection
+    its first call made under that call's own scoped view. A later call to
+    the same function under another branch outcome executes rows that
+    selection excluded, and a stored truncated prefix never serves a whole
+    block; either case leaves the call uncovered.
+    """
+    artifact = callee.coverage.artifact
+    callee_addr = artifact.function_addr
+    boundary = callee.coverage.boundary
+    retained = ctx.native_blocks.get(callee_addr)
+    if retained is None or ctx.native_block_boundaries.get(callee_addr) is not boundary:
+        return False
+    for block in iter(artifact.blocks) if selected_blocks is None else iter(selected_blocks):
+        if block not in retained or (boundary.addr, block) in ctx.prefix_native_entries:
+            return False
+    return True
 
 
 @cython.ccall
@@ -5363,6 +5675,14 @@ def _callee_effects_8616(
     window on the callee head.
     """
     callee: object
+    if type(proof) is SegmentCallPreservationResult8616:
+        target = proof.register_target
+        if target is not None and (
+            seed.registers.get("cs") != target.selector
+            or seed.registers.get("ip") != target.offset
+            or seed.registers.get(target.register) != target.offset
+        ):
+            return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee = proof.callee
     if callee is None:
         return _helper_callee_exits_8616(ctx, proof, seed)
@@ -5442,7 +5762,7 @@ def _callee_feasible_scope_8616(
                 predecessor_map=build_x86_16_ir_predecessor_map(artifact),
                 head_addr=artifact.function_addr, call_block_addr=terminal.addr,
                 callsite_addr=terminal.instrs[-1].addr,
-                seed=seed.registers, seed_memory=seed.memory, read_load=read_load,
+                seed=seed.registers, seed_memory=seed.memory, seed_direction=seed.direction, read_load=read_load,
                 apply_service=lambda _instruction, _registers, _memory: False,
                 iteration_limit=_PATH_STATE_ITERATION_LIMIT_8616,
                 deadline=ctx.deadline, work_limit=_callee_feasibility_work_limit_8616(ctx, transfer_order),
@@ -5472,11 +5792,10 @@ def _callee_feasible_scope_8616(
 
 @cython.ccall
 def _projected_callee_return_rows_8616(
-    callee: SegmentEffectClosureResult8616,
-) -> object:
-    """Bind raw return terminals to the current authenticated callee projection."""
+    callee: SegmentEffectClosureResult8616, projection: ScopedFunctionCFGProjection8616 | None = None,
+) -> tuple[IRInstr, ...] | None:
+    """Bind raw return terminals using the projection validated for this immediate transfer."""
     projected: object
-    projection: object
     scope: object
     view: object
     block: object
@@ -5486,7 +5805,10 @@ def _projected_callee_return_rows_8616(
     scope = callee.state.invocation_scope
     if scope is None:
         return None
-    projection = view.cfg_projection_for(scope)
+    if projection is None:
+        projection = view.cfg_projection_for(scope)
+    elif projection.scope is not scope:
+        return None
     artifact = callee.coverage.artifact
     if projection is None or projection.source_artifact is not artifact:
         return None
@@ -5540,6 +5862,51 @@ def _callee_transfer_order_8616(
         return blocks
 
 
+def _callee_entry_capture_matches_8616(
+    seed: _PathState8616, parent: Real16InvocationDomain8616,
+) -> bool:
+    """Match all transported register, memory and DF evidence at the same CALL."""
+    return (seed.direction is parent.callsite_direction
+            and seed.registers == dict(parent.callsite_call_state)
+            and snapshot_path_memory_8616(seed.memory) == parent.callsite_memory)
+
+
+def _bound_return_partition_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616,
+    callee: SegmentEffectClosureResult8616, seed: _PathState8616,
+) -> ScopedFunctionCFGProjection8616 | Real16InvocationFailure8616 | None:
+    """Use a native return partition only at the original call with the identical seed."""
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    view = callee.coverage.scoped_view
+    if type(view) is not ScopedNativeReturnView8616:
+        return None
+    scope = view.invocation_scope
+    chain = scope.chain
+    if type(chain) is not Real16CallChainLink8616 or ctx.crossing_row is None:
+        return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    block, instruction, crossing = ctx.crossing_row
+    parent = chain.parent
+    if (crossing is not proof or proof.required_scope is not parent
+            or instruction.addr != parent.callsite_addr
+            or not any(row is instruction for row in block.instrs)):
+        return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    if (not _derivation_scope_bound_8616(ctx, chain.callsite_artifact, parent)
+            or not _callee_entry_capture_matches_8616(seed, parent)
+            or len(ctx.declared_services) != len(scope.declared_services)
+            or any(a is not b for a, b in zip(ctx.declared_services, scope.declared_services, strict=True))):
+        return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    projection = view.cfg_projection_for(callee.state.invocation_scope)
+    if projection is None or projection.source_artifact is not callee.coverage.artifact:
+        return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    exits = tuple(block.addr for block in projection.blocks if block.addr in projection.successors
+                  and block.instrs and block.instrs[-1].addr == scope.callsite_addr
+                  and block.instrs[-1].op == "RET")
+    if len(exits) != 1 or frozenset(exits) != frozenset(callee.return_block_addrs):
+        return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    return projection
+
+
 def _simulate_callee_8616(
     ctx: _PathCensusContext8616,
     proof: _BoundaryProof8616,
@@ -5572,18 +5939,35 @@ def _simulate_callee_8616(
         if isinstance(order, Real16InvocationFailure8616):
             return order
         transfer_order = order
-    feasible = _callee_feasible_scope_8616(
-        ctx, artifact, frozenset(callee.return_block_addrs), seed,
-        transfer_order=transfer_order,
-    )
-    if isinstance(feasible, Real16InvocationFailure8616):
-        return feasible
-    scope, dead_edges = feasible
-    return_rows = _projected_callee_return_rows_8616(callee)
+    projection = _bound_return_partition_8616(ctx, proof, callee, seed)
+    if isinstance(projection, Real16InvocationFailure8616):
+        return projection
+    scoped_partition = projection is not None
+    if projection is None:
+        feasible = _callee_feasible_scope_8616(
+            ctx, artifact, frozenset(callee.return_block_addrs), seed,
+            transfer_order=transfer_order,
+        )
+        if isinstance(feasible, Real16InvocationFailure8616):
+            return feasible
+        scope, dead_edges = feasible
+    else:
+        scope = frozenset(projection.successors)
+        dead_edges = frozenset(cast(Real16InvocationDomain8616, projection.scope).infeasible_edges)
+    return_rows = _projected_callee_return_rows_8616(callee, projection)
     if return_rows is None:
         return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     fused_operations = _BASE_FUSED_CALLEE_OPERATIONS_8616 if not callee.callsite_addrs else None
     prior_return_rows = ctx.callee_return_rows
+    prior_stop_block = ctx.stop_block_addr
+    prior_scope = ctx.nested_return_scope
+    stop = None
+    if scoped_partition:
+        # A return view authenticates exactly one live RET. Use its own terminal
+        # coordinate for loop replay even though this scope queries no CALL.
+        stop = callee.state.invocation_scope.callsite_addr
+        ctx.stop_block_addr, = callee.return_block_addrs
+    ctx.nested_return_scope = callee.state.invocation_scope if scoped_partition else None
     ctx.callee_return_rows = return_rows
     try:
         with source_bound_callee_transfer_8616(ctx, artifact, fused_operations):
@@ -5593,15 +5977,18 @@ def _simulate_callee_8616(
                 scope,
                 artifact.function_addr,
                 seed,
-                stop_after=None,
+                stop_after=stop,
                 callsite_addr=None,
                 infeasible_edges=dead_edges,
+                comparison_loops=scoped_partition,
                 transfer_order=(
                     tuple(addr for addr in iter(transfer_order) if addr in scope)
                     if transfer_order is not None else None
                 ),
             )
     finally:
+        ctx.nested_return_scope = prior_scope
+        ctx.stop_block_addr = prior_stop_block
         ctx.callee_return_rows = prior_return_rows
 
 
@@ -5666,11 +6053,77 @@ def _repeated_store_native_8616(
     return full.get(block.addr), None
 
 
+def _bound_repeated_comparison_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, encoded: bytes,
+) -> RepeatedComparison8616 | Real16InvocationFailure8616 | None:
+    """Recheck the current machine fetch and reuse only an identical native IR binding."""
+    key = (id(block), encoded)
+    previous = ctx.comparison_bindings.get(key)
+    if previous is None and not repeated_store_candidate_shape_8616(block, encoded):
+        return None
+    instruction = decoded_repeated_comparison_8616(ctx.project, block.addr, encoded)
+    if instruction is None:
+        return None
+    native, failure = _repeated_store_native_8616(ctx, artifact, block)
+    if failure is not None:
+        return failure
+    if previous is not None and previous[0] is native:
+        ctx.work_units += 1
+    else:
+        ctx.work_units += len(block.instrs) + 1
+        if not _ctx_bound_native_block_8616(ctx, native, block, None):
+            return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+        ctx.comparison_bindings[key] = (native, block)
+    return instruction
+
+
+def _apply_repeated_comparison_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, encoded: bytes,
+    registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+) -> tuple[RepeatedStoreStatus8616 | RepeatedComparisonEffect8616, Real16InvocationFailure8616 | None]:
+    """Consume a comparison only after authenticating fetch, IR and operands."""
+    instruction = _bound_repeated_comparison_8616(ctx, artifact, block, encoded)
+    if instruction is None:
+        return RepeatedStoreStatus8616.NOT_APPLICABLE, None
+    if isinstance(instruction, Real16InvocationFailure8616):
+        return RepeatedStoreStatus8616.REFUSED, instruction
+    effect = repeated_comparison_effect_8616(
+        instruction, registers, direction, memory, ctx.initial_memory, ctx.work_limit - ctx.work_units, ctx.deadline,
+    )
+    if effect is not None:
+        ctx.work_units += effect.iterations
+    if isinstance(effect, RepeatedComparisonRefusal8616):
+        if effect.failure is ComparisonFailure8616.DESTINATION_INDEX_UNKNOWN:
+            return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.COMPARISON_DESTINATION_INDEX_UNPROVEN
+        if effect.failure is ComparisonFailure8616.WORK_EXCEEDED:
+            return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+        if effect.failure is ComparisonFailure8616.DEADLINE_EXCEEDED:
+            return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
+    resource = _census_resource_failure_8616(ctx)
+    if resource is not None:
+        return RepeatedStoreStatus8616.REFUSED, resource
+    if not isinstance(effect, RepeatedComparisonEffect8616):
+        return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    if effect.iterations:
+        _apply_register_write_8616("cx", 2, effect.count, registers, set())
+        _apply_register_write_8616("di", 2, effect.destination, registers, set())
+        if effect.source is not None:
+            _apply_register_write_8616("si", 2, effect.source, registers, set())
+        flags = _register_read_8616("eflags", registers)
+        lane, width = ("eflags", 4) if flags is not None else ("flags", 2)
+        if flags is None:
+            flags = _register_read_8616("flags", registers)
+        assert effect.flags is not None
+        result = None if flags is None else (flags & ~COMPARISON_FLAGS_8616) | effect.flags
+        _apply_register_write_8616(lane, width, result, registers, set())
+    return effect, None
+
+
 def _apply_repeated_store_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     registers: object, memory: PathMemory8616, direction: bool | None,
     *, count_store: cython.bint = True,
-) -> tuple[RepeatedStoreStatus8616, Real16InvocationFailure8616 | None]:
+) -> tuple[RepeatedStoreStatus8616 | RepeatedComparisonEffect8616, Real16InvocationFailure8616 | None]:
     """Bind and consume one whole REP effect, including all fetched-byte checks."""
     effect: object
     encoded: object
@@ -5679,6 +6132,8 @@ def _apply_repeated_store_8616(
     encoded = ctx.machine_bytes.get(block.addr)
     if encoded is None:
         return RepeatedStoreStatus8616.NOT_APPLICABLE, None
+    if repeated_comparison_encoding_8616(encoded):
+        return _apply_repeated_comparison_8616(ctx, artifact, block, encoded, registers, memory, direction)
     repeat = native_repeated_store_8616(ctx.project, block, encoded)
     if repeat is None:
         return RepeatedStoreStatus8616.NOT_APPLICABLE, None
@@ -5738,6 +6193,7 @@ def _simulate_path_block_8616(
     entry: _PathState8616,
     *,
     stop_after: int | None,
+    comparison_effects: list[RepeatedComparisonEffect8616] | None = None,
 ) -> _PathState8616 | Real16InvocationFailure8616:
     """Bind then simulate one block's ordered effects; return exit state."""
     fused: object
@@ -5747,7 +6203,7 @@ def _simulate_path_block_8616(
         return fused
     prefix = _try_fused_caller_prefix_8616(ctx, artifact, block, entry, stop_after)
     if prefix is None:
-        prefix = _prepare_ordinary_path_block_8616(ctx, artifact, block, entry, stop_after)
+        prefix = _prepare_ordinary_path_block_8616(ctx, artifact, block, entry, stop_after, comparison_effects)
     if not isinstance(prefix, FusedCallerPrefix8616):
         assert prefix is not None
         return prefix
@@ -5759,6 +6215,7 @@ def _simulate_path_block_8616(
 def _prepare_ordinary_path_block_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     entry: _PathState8616, stop_after: int | None,
+    comparison_effects: list[RepeatedComparisonEffect8616] | None = None,
 ) -> FusedCallerPrefix8616 | _PathState8616 | Real16InvocationFailure8616:
     """Preserve ordinary bind-before-effects ordering, including repeated stores."""
     binding_failure: object
@@ -5773,7 +6230,11 @@ def _prepare_ordinary_path_block_8616(
     )
     if status is not RepeatedStoreStatus8616.NOT_APPLICABLE:
         _record_repeated_store_rows_8616(ctx, artifact, block, failure)
-        return failure if failure is not None else _PathState8616(registers, memory, entry.direction)
+        if failure is not None:
+            return failure
+        if comparison_effects is not None and isinstance(status, RepeatedComparisonEffect8616):
+            comparison_effects.append(status)
+        return _PathState8616(registers, memory, entry.direction)
     return FusedCallerPrefix8616(
         0, registers, memory, DirectionTracker8616(registers, entry.direction),
         {}, set(), dict(registers), None,
@@ -5801,22 +6262,37 @@ def _resume_path_block_8616(
             ctx.prefix_capture_requested and instruction.op == "CALL"
             and operator.eq(instruction.addr, ctx.callsite_addr) and operator.eq(index, len(block.instrs) - 1)
         )
-        direction_before_call = state.direction.direction() if capture_terminal else None
+        is_entry_call = instruction.op == "CALL" and instruction.addr == ctx.callsite_addr
+        previous_visit = is_entry_call and ctx.callsite_memory is not None
+        direction_before_call = state.direction.direction() if instruction.op == "CALL" else None
+        returned_state = _PathState8616(state.registers, state.memory) if instruction.op == "CALL" else None
+        before_services = len(ctx.service_consumptions)
         failure = _simulate_instruction_8616(
             ctx, artifact, block, instruction,
             state.registers, state.tmps, state.instruction_entry, state.dirty, state.memory,
-            (block.addr, index),
+            (block.addr, index), direction_before_call, returned_state,
         )
         if failure is not None:
             return failure
-        if capture_terminal:
+        if capture_terminal and ctx.prefix_capture_requested:
             # The row's existing charge includes constant-size continuation
             # metadata. No scalar container or fact set is copied here.
             ctx.prefix_terminal_call = _PrefixTerminalCall8616(
                 artifact, block, index, instruction, direction_before_call,
                 state.tmps, state.dirty, state.instruction_entry, instruction.addr,
             )
-        state.direction.step(instruction, state.registers, state.tmps)
+        if is_entry_call and ctx.callsite_call_state is not None:
+            if not previous_visit or ctx.callsite_direction == direction_before_call:
+                ctx.callsite_direction = direction_before_call
+            else:
+                ctx.callsite_direction = None
+        if (len(ctx.service_consumptions) > before_services
+                and _service_preserves_direction_8616(ctx.service_consumptions[-1])):
+            state.direction.after_call(state.registers, direction_before_call)
+        elif returned_state is not None and returned_state.direction is not None:
+            state.direction.after_call(state.registers, returned_state.direction)
+        else:
+            state.direction.step(instruction, state.registers, state.tmps)
     return _PathState8616(state.registers, state.memory, state.direction.direction())
 
 
@@ -5878,6 +6354,7 @@ def _prefix_cut_state_matches_8616(
         return False
     if (
         operator.ne(len(cut.registers), len(state.registers))
+        or cut.initial_device_environment_sha256 != state.memory.initial_device_environment_sha256
         or operator.ne(len(cut.memory_known), len(state.memory.known))
         or operator.ne(len(cut.memory_unknown), len(state.memory.unknown))
     ):
@@ -5969,6 +6446,7 @@ def _simulate_scope_8616(
     infeasible_edges: object = frozenset(),
     transfer_order: object = None,
     prefix_exit: object = None,
+    comparison_loops: bool = False,
 ) -> object:
     """Fixpoint-simulate every in-scope block's effects under the seed.
 
@@ -6002,6 +6480,16 @@ def _simulate_scope_8616(
     predecessor_map = build_x86_16_ir_predecessor_map(artifact)
     entries: dict[cython.longlong, _PathState8616] = {}
     exits: object = {} if prefix_exit is None else {prefix_exit[0]: prefix_exit[1]}
+    replays = ()
+    loop_by_block = {}
+    service_loop = None
+    if comparison_loops and stop_after is not None:
+        from .real16_comparison_loop8616 import ComparisonLoopStep8616, loop_replays_8616
+        from .real16_service_loop8616 import queried_service_loop_8616
+
+        service_loop = queried_service_loop_8616(ctx, blocks_by_addr, scope, head, stop_after, infeasible_edges, predecessor_map)
+        replays = loop_replays_8616(ctx, blocks_by_addr, scope, head, stop_after, infeasible_edges, service_loop)
+        loop_by_block = {member: replay for replay in replays for member in replay.region.members}
     scope_callsite = ctx.callsite_addr
     ctx.callsite_addr = callsite_addr
     try:
@@ -6010,12 +6498,31 @@ def _simulate_scope_8616(
                 return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
             changed = False
             for addr in order:
+                if service_loop is not None and addr in service_loop.members:
+                    outcome = service_loop.simulate(ctx, artifact, blocks_by_addr, exits, infeasible_edges)
+                    if isinstance(outcome, Real16InvocationFailure8616):
+                        return outcome
+                    changed |= outcome
+                    continue
+                replay = loop_by_block.get(addr)
+                if replay is not None:
+                    step = replay.update(ctx, artifact, blocks_by_addr, exits, infeasible_edges, entries)
+                    if isinstance(step, Real16InvocationFailure8616):
+                        return step
+                    if step is not ComparisonLoopStep8616.ORDINARY:
+                        changed |= step is ComparisonLoopStep8616.CHANGED
+                        continue
                 predecessors = [
                     pred for pred in builtins.iter(predecessor_map.get(addr, ()))
                     if (pred in scope or (prefix_exit is not None and operator.eq(pred, prefix_exit[0])))
                     and (pred, addr) not in infeasible_edges
                 ]
-                entry = _scope_path_entry_8616(addr, head, predecessors, exits, seed)
+                incoming_exits = exits
+                for replay in replays:
+                    incoming_exits = replay.predecessor_exits(addr, predecessors, incoming_exits)
+                if service_loop is not None:
+                    incoming_exits = service_loop.predecessor_exits(addr, predecessors, incoming_exits)
+                entry = _scope_path_entry_8616(addr, head, predecessors, incoming_exits, seed)
                 if entry is None:
                     continue
                 if operator.eq(entries.get(addr), entry) and addr in exits:
@@ -6036,8 +6543,18 @@ def _simulate_scope_8616(
             return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
     finally:
         ctx.callsite_addr = scope_callsite
-    if any(addr not in exits for addr in iter(scope)):
-        return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    missing = {addr for addr in scope if addr not in exits}
+    if service_loop is not None and service_loop.entry is not None:
+        missing.difference_update(service_loop.members - service_loop.visited)
+    if missing:
+        if not replays or ctx.stop_block_addr in missing:
+            return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        excluded_blocks = set().union(*(replay.excluded_blocks(ctx, blocks_by_addr, scope, head, infeasible_edges) for replay in replays))
+        resource = _census_resource_failure_8616(ctx)
+        if resource is not None:
+            return resource
+        if missing != excluded_blocks:
+            return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
     return exits
 
 
@@ -6051,6 +6568,14 @@ def _invocation_seed_8616(evidence: _BootEvidence8616) -> object:
     return seed
 
 
+def _service_preserves_direction_8616(receipt: object) -> bool:
+    """Declared BIOS and DOS summaries preserve DF."""
+    return type(receipt) in (
+        DeclaredClockConsumption8616, DeclaredDeviceInfoConsumption8616, DeclaredServiceConsumption8616,
+        DeclaredVectorConsumption8616, DeclaredResizeConsumption8616,
+    )
+
+
 @cython.ccall
 def _feasibility_apply_service_8616(
     ctx: _PathCensusContext8616,
@@ -6058,7 +6583,7 @@ def _feasibility_apply_service_8616(
     instruction: IRInstr,
     registers: object,
     memory: PathMemory8616,
-) -> cython.bint:
+) -> bool | DeclaredServiceFlags8616:
     """Apply a declared interrupt-service answer for edge feasibility.
 
     Runs the identical authenticated crossing — relation binding, IVT
@@ -6082,6 +6607,7 @@ def _feasibility_apply_service_8616(
         prefix_call_consumptions=[],
         callsite_call_state=None,
         callsite_memory=None,
+        callsite_direction=None,
         first_failure_site=None,
         edge_feasibility=None,
     )
@@ -6094,21 +6620,29 @@ def _feasibility_apply_service_8616(
             ctx.entry_call_pool_consulted or scratch.entry_call_pool_consulted
         )
     ctx.work_units += scratch.work_units - before
+    if result is None and scratch.service_consumptions:
+        receipt = scratch.service_consumptions[-1]
+        if isinstance(receipt, DeclaredDeviceInfoConsumption8616):
+            return DeclaredServiceFlags8616.CLEARS_CARRY_ONLY
+        if isinstance(receipt, DeclaredResizeConsumption8616):
+            return DeclaredServiceFlags8616.SETS_CARRY_ONLY if receipt.carry else DeclaredServiceFlags8616.CLEARS_CARRY_ONLY
+        if _service_preserves_direction_8616(receipt):
+            return DeclaredServiceFlags8616.PRESERVES_DIRECTION
     return result is None
 
 
 @cython.ccall
-def _feasibility_caller_range_8616(
+def _feasibility_caller_footprint_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616,
-) -> object:
-    """Protect the closed native interval after charged block-extent checks.
+) -> tuple[tuple[int, int], tuple[tuple[int, int], ...]] | None:
+    """Capture proven native code extents within the checked decode range.
 
     Frontend closure partitions every decoded block into contiguous positive
     instructions inside decode_start..decode_end. Recheck primitive native
     extents and complete block-head correspondence here, rather than expanding
-    every native instruction into all its IR rows. Including intervening gaps
-    is conservative protection, never evidence authorizing effects.
+    every native instruction into all its IR rows. A contiguous footprint
+    can use the single-range fast path.
     """
     block: object
     candidate: object
@@ -6121,6 +6655,7 @@ def _feasibility_caller_range_8616(
     if type(start) is not int or type(end) is not int or not 0 <= start <= boundary.addr < end:
         return None
     native_heads: set[cython.longlong] = set()
+    native_spans: list[tuple[int, int]] = []
     for candidate in boundary.blocks:
         ctx.work_units += 1
         if time.monotonic() > ctx.deadline or _census_work_exceeded_8616(ctx):
@@ -6129,6 +6664,7 @@ def _feasibility_caller_range_8616(
         if type(native_block.addr) is not int or type(native_block.size) is not int or native_block.size <= 0 or native_block.addr in native_heads or not start <= native_block.addr < native_block.addr + native_block.size <= end:
             return None
         native_heads.add(native_block.addr)
+        native_spans.append((native_block.addr, native_block.size))
     artifact_heads: set[cython.longlong] = set()
     for block in artifact.blocks:
         ctx.work_units += 1
@@ -6137,7 +6673,7 @@ def _feasibility_caller_range_8616(
         artifact_heads.add(block.addr)
     if not native_heads or operator.ne(native_heads, boundary.block_addrs_set) or artifact_heads != native_heads:
         return None
-    return start, end
+    return (start, end), tuple(native_spans)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -6154,7 +6690,8 @@ class _FeasibilityCallBinding8616:
     selected_rows: object
     blocks: object
     native_blocks: object
-    captured: object
+    captured: tuple[int, int]
+    native_spans: tuple[tuple[int, int], ...]
 
     def __call__(
         self, instruction: IRInstr, registers: object, memory: PathMemory8616,
@@ -6172,10 +6709,11 @@ class _FeasibilityCallBinding8616:
         if pair is None or pair[1] is not instruction:
             return False
         start, end = self.captured
+        whole_range = ScratchCallerRange8616(start, end) if self.native_spans == ((start, end - start),) else None
         return _feasibility_call_scratch_8616(
             ctx, self.artifact, pair[0], instruction, registers, memory,
-            tuple(ctx.manifest) + ((start, end - start),),
-            caller_range=ScratchCallerRange8616(start, end),
+            (*ctx.manifest, *self.native_spans),
+            caller_range=whole_range,
         )
 
     def terminal_noop(self, instruction: IRInstr) -> cython.bint:
@@ -6195,23 +6733,31 @@ def _feasibility_call_handler_8616(
     boundary: ExactFunctionRangeBoundary8616,
     call_rows: object,
 ) -> _FeasibilityCallBinding8616 | None:
-    """Capture a conservative native range and a detached private call map.
+    """Capture verified caller code extents and a detached private call map.
 
-    The closed Frontend boundary protects every native instruction byte,
-    including gaps between reachable blocks. Current fetched spans and all
-    call/native proofs remain fresh per crossing.
+    The closed Frontend boundary protects every decoded native instruction
+    byte. Current fetched spans and all call/native proofs remain fresh per
+    crossing.
     """
-    captured: object
     if ctx.callsite_addr is None or not call_rows or time.monotonic() > ctx.deadline or _census_work_exceeded_8616(ctx):
         return None
-    captured = _feasibility_caller_range_8616(ctx, artifact, boundary)
-    if captured is None:
+    footprint = _feasibility_caller_footprint_8616(ctx, artifact, boundary)
+    if footprint is None:
         return None
+    captured, native_spans = footprint
     ctx.work_units += len(call_rows)
     if time.monotonic() > ctx.deadline or _census_work_exceeded_8616(ctx):
         return None
+    start, end = captured
+    covered_until = start
+    for address, size in native_spans:
+        if address > covered_until:
+            break
+        covered_until = max(covered_until, address + size)
+    if covered_until == end:
+        native_spans = ((start, end - start),)
     return _FeasibilityCallBinding8616(
-        ctx, artifact, boundary, dict(call_rows), artifact.blocks, boundary.blocks, captured,
+        ctx, artifact, boundary, dict(call_rows), artifact.blocks, boundary.blocks, captured, native_spans,
     )
 
 
@@ -6439,6 +6985,17 @@ def _feasibility_call_effect_8616(
         return False
     if _call_scope_uses_owned_identity_8616(ctx) and _ctx_consuming_scope_8616(ctx, artifact, proof) is not consumed.scope:
         return False
+    # The scoped simulator requires the caller's captured DF before it can
+    # use its return partition. A speculative seed can lack this lane.
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    callee = proof.callee
+    if type(callee) is SegmentEffectClosureResult8616:
+        view = callee.coverage.scoped_view
+        if type(view) is ScopedNativeReturnView8616:
+            required = proof.required_scope
+            if required is None or state.direction is not required.callsite_direction:
+                return False
     if _census_callee_bytes_8616(ctx, proof) is not None:
         return False
     if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
@@ -6449,7 +7006,7 @@ def _feasibility_call_effect_8616(
     return_block_addrs, exits = derived
     return _feasibility_callsite_bytes_current_8616(ctx, instruction) and _reconcile_call_exit_8616(
         proof, consumed.scope, return_block_addrs, exits, state.registers, state.memory,
-        selector_scope=consumed.selector_scope,
+        selector_scope=consumed.selector_scope, returned_state=state,
     ) is None
 
 
@@ -6505,6 +7062,7 @@ def _feasibility_call_scratch_8616(
         prefix_call_consumptions=[],
         callsite_call_state=None,
         callsite_memory=None,
+        callsite_direction=None,
         manifest=set(protected_spans),
         fetched_span_admissions=0,
         machine_bytes={instruction.addr: ctx.machine_bytes[instruction.addr]} if instruction.addr in ctx.machine_bytes else {},
@@ -6534,6 +7092,7 @@ def _feasibility_call_scratch_8616(
         registers.clear()
         registers.update(state.registers)
         memory.assign(state.memory)
+        memory.initial_device_environment_sha256 = None
         return True
     finally:
         ctx.work_units += scratch.work_units - before
@@ -7227,7 +7786,7 @@ def _census_invocation_8616(
     def apply_repeat(
         block: IRBlock, registers: object, memory: PathMemory8616,
         direction: bool | None,
-    ) -> RepeatedStoreStatus8616:
+    ) -> RepeatedStoreStatus8616 | RepeatedComparisonEffect8616:
         """Consume the identical source-bound repeat before any edge pruning."""
         status, _ = _apply_repeated_store_8616(ctx, artifact, block, registers, memory, direction, count_store=False)
         return status
@@ -7272,10 +7831,11 @@ def _census_invocation_8616(
         call_block_addr=call_block.addr,
         callsite_addr=callsite_addr,
         seed=seed.registers,
-        seed_memory=seed.memory,
+        seed_memory=seed.memory, seed_direction=seed.direction,
         read_load=read_load,
         apply_repeat=apply_repeat,
         apply_call=apply_call,
+        retain_pure_terminal=repeat_consult_noop is not None,
         repeat_consult_noop=repeat_consult_noop,
         load_reader_readonly=load_reader_readonly,
         terminal_call_noop=terminal_call_noop,
@@ -7327,6 +7887,7 @@ def _finish_invocation_scope_8616(
         stop_after=callsite_addr,
         callsite_addr=callsite_addr,
         infeasible_edges=frozenset(feasible.infeasible_edges),
+        comparison_loops=True,
     )
     if isinstance(exits, Real16InvocationFailure8616):
         return exits
@@ -7353,6 +7914,8 @@ def _census_feasible_path_callees_8616(
     failure = _census_resource_failure_8616(ctx)
     if failure is not None:
         return failure
+    if feasibility.target_unreachable:
+        return Real16InvocationFailure8616.CALLSITE_UNREACHABLE
     return _census_path_callees_8616(
         ctx, artifact, blocks_by_addr, feasibility.live_blocks, callsite_addr,
     )
@@ -8050,6 +8613,54 @@ def _derive_parent_for_chain_8616(
     )
 
 
+@cython.ccall
+def _accepted_chain_parent_replay_8616(
+    parent: Real16InvocationDomain8616,
+) -> _Derivation8616 | None:
+    """Recall the parent replay this traversal already accepted for a chain seed.
+
+    A chained derivation replays its parent in full to authenticate the
+    transported seed. Inside one synchronous traversal the identical parent
+    domain — the same retained link, records, services and memory snapshot —
+    derives nothing new a second time, so the replay an earlier seed already
+    accepted is recalled. The recall is kept only while the parent's live
+    channels still authenticate: the ordinary currency rule of
+    ``_enrolled_verdict_current_8616`` (coverage census, boot recompute, every
+    linked boundary's bytes). A changed executable byte in any linked surface,
+    a withdrawn or refused verdict, or an expired census gate drops the replay
+    and the caller runs the ordinary forced derivation, which refuses by its
+    own gates. A recall performs no derivation and charges no unit; every
+    consumer still re-checks replay equality, the captured call-row state and
+    its own use binding on the returned derivation.
+    """
+    entry: object
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        entry = traversal.chain_parent_replays.get(id(parent))
+        if entry is None or entry[0] is not parent:
+            return None
+        if (
+            traversal.domain_verdicts.get(id(parent)) is False
+            or time.monotonic() > _census_deadline_8616()
+            or not _enrolled_verdict_current_8616(parent, True)
+        ):
+            traversal.chain_parent_replays.pop(id(parent), None)
+            return None
+        return cast(_Derivation8616, entry[1])
+
+
+@cython.ccall
+def _retain_accepted_chain_parent_replay_8616(
+    parent: Real16InvocationDomain8616, derived: _Derivation8616,
+) -> None:
+    """Keep one accepted parent replay beside its domain for this traversal only."""
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.chain_parent_replays[id(parent)] = (parent, derived)
+
+
 def _consume_chain_parent_8616(
     chain: Real16CallChainLink8616, chain_depth: cython.longlong,
 ) -> _Derivation8616 | None:
@@ -8063,7 +8674,9 @@ def _consume_chain_parent_8616(
         def verify() -> cython.bint:
             """Capture source-bound effects while the parent remains active."""
             nonlocal captured
-            captured = _derive_parent_for_chain_8616(parent, chain_depth)
+            captured = _accepted_chain_parent_replay_8616(parent)
+            if captured is None:
+                captured = _derive_parent_for_chain_8616(parent, chain_depth)
             if captured.failure is not None or captured.domain is None:
                 return False
             accepted = (
@@ -8126,13 +8739,32 @@ def _chain_link_seed_8616(
     retained_state = _transported_call_state_8616(chain.call_state)
     if retained_state is None:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
-    derived = (
-        _consume_chain_parent_8616(chain, chain_depth) if consume_entry
-        else _derive_parent_for_chain_8616(parent, chain_depth)
-    )
+    derived = _accepted_chain_parent_replay_8616(parent)
+    if derived is None:
+        derived = (
+            _consume_chain_parent_8616(chain, chain_depth) if consume_entry
+            else _derive_parent_for_chain_8616(parent, chain_depth)
+        )
     if derived is None:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
     return _chain_seed_from_capture_8616(chain, derived, retained_state)
+
+
+@cython.ccall
+def _parent_replay_refusal_8616(
+    link_failure: Real16InvocationFailure8616, derived: _Derivation8616,
+) -> object:
+    """Refuse a link whose forced parent replay refused, keeping the typed cause.
+
+    A parent replay that exhausted the shared work budget or deadline
+    reports that resource refusal itself: it depends on the work that
+    preceded it, and no later stop may inherit it as a semantic verdict. A
+    semantic parent refusal keeps the link failure, names the parent's real
+    row site, and carries the parent's failure as its cause.
+    """
+    if derived.failure in _CENSUS_RESOURCE_FAILURES_8616:
+        return _NestedRefusal8616(derived.failure, derived.refusal_site)
+    return _NestedRefusal8616(link_failure, derived.refusal_site, derived.failure)
 
 
 @cython.ccall
@@ -8150,9 +8782,8 @@ def _chain_seed_from_capture_8616(
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
     retained_state = current_state
     if derived.failure is not None or derived.domain is None:
-        return _NestedRefusal8616(
-            Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN,
-            derived.refusal_site,
+        return _parent_replay_refusal_8616(
+            Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN, derived,
         )
     replayed = derived.domain
     if not _replayed_domain_equal_8616(derived, parent):
@@ -8175,7 +8806,8 @@ def _chain_seed_from_capture_8616(
     # Memory transports from the *freshly replayed* capture, never a
     # retained field: the replayed equality above binds it to the same
     # callsite row the registers were captured at.
-    return captured, restore_path_memory_8616(replayed.callsite_memory)
+    _retain_accepted_chain_parent_replay_8616(parent, derived)
+    return captured, restore_path_memory_8616(replayed.callsite_memory), replayed.callsite_direction
 
 
 @cython.ccall
@@ -8293,9 +8925,8 @@ def _enclosed_link_seed_8616(
         chain_depth=chain_depth + 1,
     )
     if derived.failure is not None or derived.domain is None:
-        return _NestedRefusal8616(
-            Real16InvocationFailure8616.ENCLOSED_LINK_UNPROVEN,
-            derived.refusal_site,
+        return _parent_replay_refusal_8616(
+            Real16InvocationFailure8616.ENCLOSED_LINK_UNPROVEN, derived,
         )
     replayed = derived.domain
     if not _replayed_domain_equal_8616(derived, parent):
@@ -8312,7 +8943,7 @@ def _enclosed_link_seed_8616(
         return Real16InvocationFailure8616.ENCLOSED_LINK_UNPROVEN
     if replayed.callsite_memory is None:
         return Real16InvocationFailure8616.ENCLOSED_LINK_UNPROVEN
-    return captured, restore_path_memory_8616(replayed.callsite_memory)
+    return captured, restore_path_memory_8616(replayed.callsite_memory), replayed.callsite_direction
 
 
 @cython.ccall
@@ -8338,6 +8969,7 @@ def _replayed_domain_equal_8616(
         and operator.eq(replayed.checked_store_count, domain.checked_store_count)
         and operator.eq(replayed.assumptions, domain.assumptions)
         and operator.eq(replayed.callsite_call_state, tuple(domain.callsite_call_state))
+        and replayed.callsite_direction is domain.callsite_direction
         and operator.eq(replayed.callsite_memory, domain.callsite_memory)
         and operator.eq(replayed.service_consumptions, tuple(domain.service_consumptions))
         and operator.eq(derived.raw_fact_count, domain.raw_fact_count)
@@ -8596,11 +9228,14 @@ def _invocation_entry_seed_8616(
     if chain is None or type(chain) is RawBootEntrySurface8616:
         if operator.ne(evidence.entry_linear, artifact.function_addr):
             return Real16InvocationFailure8616.ENTRY_NOT_FUNCTION_HEAD
+        memory = path_memory_initial_8616()
+        if isinstance(evidence.environment_digest, str) and not isinstance(
+            declared_device_info_expectation_8616(evidence.environment), DeclaredInterruptRefusal8616
+        ):
+            memory.initial_device_environment_sha256 = evidence.environment_digest
         return (
             evidence.entry_segment,
-            _PathState8616(
-                _invocation_seed_8616(evidence), path_memory_initial_8616()
-            ),
+            _PathState8616(_invocation_seed_8616(evidence), memory),
             evidence.entry_segment,
             evidence.entry_offset,
             evidence.stack_segment,
@@ -8627,14 +9262,14 @@ def _invocation_entry_seed_8616(
         link_failure = Real16InvocationFailure8616.ENCLOSED_LINK_UNPROVEN
     else:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
-    seed_registers, seed_memory = seed
+    seed_registers, seed_memory, direction = seed
     selector = seed_registers["cs"]
     entry_offset = artifact.function_addr - (selector << _SEGMENT_SHIFT_8616)
     if not 0 <= entry_offset <= _WORD_LIMIT_8616 or "ss" not in seed_registers:
         return link_failure
     return (
         selector,
-        _PathState8616(seed_registers, seed_memory),
+        _PathState8616(seed_registers, seed_memory, direction),
         selector,
         entry_offset,
         seed_registers["ss"],
@@ -8727,7 +9362,7 @@ def _seeded_refusal_derivation_8616(
     """
     if isinstance(seeded, _NestedRefusal8616):
         return _early_derivation_8616(
-            seeded.failure, refusal_site=seeded.refusal_site
+            seeded.failure, refusal_site=seeded.refusal_site, cause=seeded.cause
         )
     return _early_derivation_8616(seeded)
 
@@ -8876,6 +9511,7 @@ def _derive_invocation_domain_body_8616(
         callsite_addr=callsite_addr,
         callsite_call_state=None,
         callsite_memory=None,
+        callsite_direction=None,
         manifest=set(),
         machine_bytes={},
         native_blocks={},
@@ -8956,6 +9592,7 @@ def _derive_invocation_domain_body_8616(
                 if ctx.callsite_call_state is None
                 else tuple(sorted(tuple(ctx.callsite_call_state.items())))
             ),
+            callsite_direction=ctx.callsite_direction,
             callsite_memory=(
                 None
                 if ctx.callsite_memory is None
@@ -8991,7 +9628,8 @@ def _retain_prefix_census_8616(
     it grants no authentication, replay verdict or extension permission.
     """
     lower: object
-    if ctx.prefix_consumed or not ctx.prefix_capture_requested or ctx.prefix_terminal_call is None:
+    # Extension admission requires a service-free prefix. Keep the receipts on the domain.
+    if ctx.prefix_consumed or not ctx.prefix_capture_requested or ctx.prefix_terminal_call is None or ctx.service_consumptions:
         return None
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
@@ -9031,10 +9669,23 @@ def _service_consumption_dict_8616(
     consumption: (
         DeclaredServiceConsumption8616
         | DeclaredResizeConsumption8616
+        | DeclaredDeviceInfoConsumption8616
         | DeclaredVectorConsumption8616
+        | DeclaredClockConsumption8616
     ),
 ) -> object:
     """Serialize one consumed declared-service record with its kind tag."""
+    if isinstance(consumption, DeclaredClockConsumption8616):
+        return {
+            "kind": "bios_clock", "callsite_addr": consumption.callsite_addr,
+            "frame_linear": consumption.frame_linear, "frame_bytes": consumption.frame_bytes,
+            "bda_before_hex": consumption.bda_before.hex(), "relation_sha256": consumption.relation_sha256,
+        }
+    if isinstance(consumption, DeclaredDeviceInfoConsumption8616):
+        device_info = dataclasses.asdict(consumption)
+        if consumption.answer_ax is None:
+            del device_info["answer_ax"]
+        return {"kind": "device_info", **device_info}
     if isinstance(consumption, DeclaredVectorConsumption8616):
         return {
             "kind": "vector",
@@ -9086,6 +9737,9 @@ def _service_consumption_dict_8616(
         "frame_bytes": consumption.frame_bytes,
         "relation_sha256": consumption.relation_sha256,
     }
+    if consumption.split_request is not None:
+        record["split_request_es"], record["split_request_bx"] = consumption.split_request
+        record["split_writes"] = [{"address": start, "data_hex": data.hex()} for start, data in consumption.split_writes]
     if consumption.dosbox_writes is not None:
         record["dosbox_writes"] = [
             {"address": write.address, "data_hex": write.data.hex()}
@@ -9154,7 +9808,9 @@ class Real16InvocationDomain8616:
     service_consumptions: tuple[
         DeclaredServiceConsumption8616
         | DeclaredResizeConsumption8616
-        | DeclaredVectorConsumption8616,
+        | DeclaredDeviceInfoConsumption8616
+        | DeclaredVectorConsumption8616
+        | DeclaredClockConsumption8616,
         ...,
     ] = ()
     #: The exact classified census row that first failed, when the census
@@ -9165,6 +9821,11 @@ class Real16InvocationDomain8616:
     #: this exact invocation by the converged known-bits feasibility pass.
     #: Invocation-local evidence only — never a universal dead-code claim.
     infeasible_edges: tuple[tuple[cython.longlong, cython.longlong], ...] = ()
+    callsite_direction: bool | None = None
+    #: The typed failure of a nested parent replay a ``*_LINK_UNPROVEN``
+    #: refusal stands on; ``None`` for every other outcome. Diagnostic
+    #: evidence of the cause — never a verdict or a proof of its own.
+    cause: Real16InvocationFailure8616 | None = field(default=None, compare=False)
 
     #: Historical canonical consultation is scheduling advice only. Sharing
     #: still requires a fresh UNUSED receipt, not this retained observation.
@@ -9258,6 +9919,7 @@ class Real16InvocationDomain8616:
         return {
             "verdict": "proven" if self.complete else "unknown_refuse",
             "failure": self.failure.value if self.failure else None,
+            "cause": None if self.cause is None else self.cause.value,
             "refusal_site": (
                 None
                 if self.refusal_site is None
@@ -9304,6 +9966,7 @@ class Real16InvocationDomain8616:
                 and self.chain.entry_binding is not None else None
             ),
             "callsite_call_state": dict(self.callsite_call_state),
+            "callsite_direction": self.callsite_direction,
             "callsite_memory": (
                 None
                 if self.callsite_memory is None
@@ -9311,6 +9974,8 @@ class Real16InvocationDomain8616:
                     "known": [list(pair) for pair in iter(self.callsite_memory.known)],
                     "unknown": list(self.callsite_memory.unknown),
                     "tainted": self.callsite_memory.tainted,
+                    **({"initial_device_environment_sha256": self.callsite_memory.initial_device_environment_sha256}
+                       if self.callsite_memory.initial_device_environment_sha256 is not None else {}),
                 }
             ),
             "service_consumptions": [
@@ -9421,13 +10086,13 @@ def _construction_entry_seed_8616(
     captured_seed = _chain_seed_from_capture_8616(actual, parent_capture)
     if isinstance(captured_seed, _NestedRefusal8616 | Real16InvocationFailure8616):
         return captured_seed, actual
-    registers, memory = captured_seed
+    registers, memory, direction = captured_seed
     selector = registers["cs"]
     offset = artifact.function_addr - (selector << _SEGMENT_SHIFT_8616)
     if not 0 <= offset <= _WORD_LIMIT_8616 or "ss" not in registers:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN, actual
     return (
-        selector, _PathState8616(registers, memory), selector, offset,
+        selector, _PathState8616(registers, memory, direction), selector, offset,
         registers["ss"], registers["sp"],
         (*actual.parent.assumptions, Real16InvocationAssumption8616.CHAINED_CALL_ENTRY),
     ), actual
@@ -9692,7 +10357,7 @@ def _nested_scope_inputs_8616(subject: Real16InvocationDomain8616) -> tuple[obje
         subject.path_block_addrs, subject.fetched_range_count, subject.checked_store_count,
         subject.assumptions, subject.failure, subject.raw_fact_count, subject.normalized_fact_count,
         subject.classified_fact_count, subject.materialized_count, subject.failure_count,
-        subject.callsite_call_state, memory, subject.service_consumptions, subject.infeasible_edges,
+        subject.callsite_call_state, subject.callsite_direction, memory, subject.service_consumptions, subject.infeasible_edges,
         None if memory is None else memory.known, None if memory is None else memory.unknown,
         None if memory is None else memory.tainted,
     )
@@ -10076,6 +10741,7 @@ def _domain_from_derivation_8616(
             entry_call_preservations=entry_preservations,
             declared_services=declared_services,
             refusal_site=derived.refusal_site,
+            cause=derived.cause,
             infeasible_edges=derived.infeasible_edges,
             entry_call_pool_advice=derived.entry_call_pool_consultation,
         )
@@ -10110,6 +10776,7 @@ def _domain_from_derivation_8616(
         entry_call_preservations=entry_preservations,
         callsite_call_state=domain.callsite_call_state,
         callsite_memory=domain.callsite_memory,
+        callsite_direction=domain.callsite_direction,
         declared_services=declared_services,
         service_consumptions=domain.service_consumptions,
         infeasible_edges=domain.infeasible_edges,
@@ -10413,7 +11080,9 @@ def _root_row_refusal_8616(
     """Return the root artifact row a refused census refused at, or ``None`` when it names none.
 
     A refusal at a machine instruction of this artifact names its first IR
-    row. A refusal inside a simulated callee names the interior CALL row whose
+    row; when the pool bound exactly one record at a CALL row it refused at
+    without consuming, that record is retained as the offered one. A
+    refusal inside a simulated callee names the interior CALL row whose
     crossing was in progress — the row the record pool binds to — with the
     proof it consumed; a resource refusal and a site outside both name
     nothing.
@@ -10429,7 +11098,13 @@ def _root_row_refusal_8616(
             if block.addr == site.block_addr:
                 instruction = _first_row_at_8616(block, site.instruction_addr)
                 if instruction is not None:
-                    return _RootRowRefusal8616((), block, instruction, None, None, failure)
+                    offered = _call_rows_bound_records_8616(
+                        ctx.entry_call_preservations, artifact, block, instruction,
+                    )
+                    return _RootRowRefusal8616(
+                        (), block, instruction, None, None, failure,
+                        offered[0] if len(offered) == 1 else None,
+                    )
         return None
     if ctx.crossing_row is None:
         return None
@@ -10439,17 +11114,55 @@ def _root_row_refusal_8616(
     return _RootRowRefusal8616((), block, instruction, proof, _closure_callee_artifact_8616(proof), failure)
 
 
+def _machine_call_row_8616(block: IRBlock, instruction: IRInstr) -> cython.bint:
+    """Return whether any row at ``instruction``'s machine address is a CALL."""
+    row: IRInstr
+    for row in iter(block.instrs):
+        if operator.eq(row.addr, instruction.addr) and row.op == "CALL":
+            return True
+    return False
+
+
+def _call_rows_bound_records_8616(
+    pool: object, artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+) -> tuple:
+    """Return the pool records bound to the CALL rows of one machine address.
+
+    One machine instruction lifts to several rows that share its address;
+    a record binds to the row the collector selected, so every CALL row at
+    ``instruction``'s address is consulted. An address without a CALL row
+    binds no record.
+    """
+    row: IRInstr
+    bound: list = []
+    for row in iter(block.instrs):
+        if operator.eq(row.addr, instruction.addr) and row.op == "CALL":
+            bound.extend(_entry_pool_candidates_8616(pool, artifact, block, row))
+    return tuple(bound)
+
+
 def _pool_binds_same_crossing_8616(pool: object, refusal: _RootRowRefusal8616) -> cython.bint:
     """Return whether ``pool`` binds at the refused row the same crossing the refused census consumed.
 
-    A row that is not a CALL reads no record. A CALL row needs exactly one
-    bound record whose closure covers the identical callee artifact; an
-    absent or doubled record, a helper certificate, or a closure over another
-    callee is a different crossing and derives normally.
+    A row that is not a CALL reads no record. A CALL row the census refused
+    at without consuming a record refused for want of one, or under the one
+    record it was offered: the same crossing binds no record there, or that
+    identical record — never a new or a refreshed one, which may now cross. A
+    crossing that consumed its record needs exactly one bound record whose
+    closure covers the identical callee artifact; an absent or doubled
+    record, a helper certificate, or a closure over another callee is a
+    different crossing and derives normally.
     """
     callee: object
     if refusal.proof is None:
-        return True
+        if not _machine_call_row_8616(refusal.block, refusal.instruction):
+            return True
+        bound = _call_rows_bound_records_8616(
+            pool, refusal.root[1], refusal.block, refusal.instruction,
+        )
+        if refusal.offered is None:
+            return not bound
+        return len(bound) == 1 and bound[0] is refusal.offered
     candidates = _entry_pool_candidates_8616(
         pool, refusal.root[1], refusal.block, refusal.instruction,
     )
@@ -10550,6 +11263,7 @@ def _derive_declared_function_entry_domain_8616(
     boot: object,
     boot_recompute: Callable[[object], object] | None,
     coverage: IRBoundaryCoverageResult8616 | None = None,
+    call_preservations: Sequence[SegmentCallPreservationResult8616] = (),
     entry_call_preservations: Sequence[object] = (),
     declared_services: Sequence[DeclaredInterruptService8616] = (),
     prefix_capture: cython.bint = False,
@@ -10559,18 +11273,19 @@ def _derive_declared_function_entry_domain_8616(
     Missing declarations refuse; this route never substitutes the MZ header's
     entry or publishes a function artifact universally.
     """
+    call_proofs = tuple(call_preservations)
     records = tuple(entry_call_preservations)
     services = tuple(declared_services)
     derived = (
         _early_derivation_8616(Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN)
         if type(surface) is not DeclaredFunctionEntryLink8616 else _derive_invocation_domain_8616(
-            project, coverage, callsite_addr, boot, boot_recompute, (),
+            project, coverage, callsite_addr, boot, boot_recompute, call_proofs,
             chain=surface, entry_call_preservations=records, declared_services=services,
             prefix_capture=prefix_capture,
         )
     )
     domain = _domain_from_derivation_8616(
-        project, coverage, callsite_addr, boot, boot_recompute, (), records,
+        project, coverage, callsite_addr, boot, boot_recompute, call_proofs, records,
         services, Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY, surface, derived,
     )
     if derived.root_row_refusal is not None and type(surface) is DeclaredFunctionEntryLink8616:
@@ -10590,13 +11305,14 @@ def prove_real16_declared_function_entry_domain_8616(
     boot: object,
     boot_recompute: Callable[[object], object] | None,
     coverage: IRBoundaryCoverageResult8616 | None = None,
+    call_preservations: Sequence[SegmentCallPreservationResult8616] = (),
     entry_call_preservations: Sequence[object] = (),
     declared_services: Sequence[DeclaredInterruptService8616] = (),
 ) -> Real16InvocationDomain8616:
-    """Construct a retained conditional domain; later completeness replays normally."""
+    """Construct a retained conditional domain that can replay checked call effects."""
     domain, _derived = _derive_declared_function_entry_domain_8616(
         project, surface, callsite_addr, boot=boot, boot_recompute=boot_recompute,
-        coverage=coverage, entry_call_preservations=entry_call_preservations,
+        coverage=coverage, call_preservations=call_preservations, entry_call_preservations=entry_call_preservations,
         declared_services=declared_services,
     )
     return domain
@@ -11512,6 +12228,9 @@ def _fused_callee_producers_8616() -> tuple[object, ...]:
         _eval_value_inner_8616, _eval_plain_value_8616, _eval_base_value_8616,
         _native_instr_equal_8616, _native_term_equal_8616,
         _native_fields_current_8616, _apply_repeated_store_8616,
+        _bound_repeated_comparison_8616, _apply_repeated_comparison_8616, decoded_repeated_comparison_8616,
+        repeated_comparison_encoding_8616, repeated_comparison_effect_8616,
+        _service_preserves_direction_8616, DirectionTracker8616.after_call, _post_call_direction_8616,
         native_repeated_store_8616, scalar_instruction_effect_8616,
         scalar_select_result_bits_8616, scalar_owner_8616._SELECT_BITS_8616,
         path_load_value_8616, path_memory_owner_8616._path_byte_8616, _census_work_exceeded_8616,
@@ -11783,19 +12502,23 @@ def _bind_path_block_before_transfer_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     block: IRBlock, stop_after: object,
 ) -> Real16InvocationFailure8616 | None:
-    """Preserve the original charged whole-block binding for ordinary transfers."""
+    """Charge a fresh row comparison or reuse its exact census-local binding."""
     native_blocks: object
     prefix_count: object
     if time.monotonic() > ctx.deadline:
         return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
-    prefix_count = None if stop_after is None else _native_prefix_count_8616(block, stop_after)
-    ctx.work_units += (len(block.instrs) if prefix_count is None else prefix_count) + 1
-    if _census_work_exceeded_8616(ctx):
-        return Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
     native_blocks = ctx.native_blocks.get(artifact.function_addr)
     native_block = (
         None if native_blocks is None else native_blocks.get(block.addr)
     )
+    if ctx.binding_verdicts.get((id(native_block), id(block), stop_after)) is True:
+        # The census already compared this exact frozen pair at this cutoff.
+        ctx.work_units += 1
+        return _census_resource_failure_8616(ctx)
+    prefix_count = None if stop_after is None else _native_prefix_count_8616(block, stop_after)
+    ctx.work_units += (len(block.instrs) if prefix_count is None else prefix_count) + 1
+    if _census_work_exceeded_8616(ctx):
+        return Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
     if not _ctx_bound_native_block_8616(ctx, native_block, block, stop_after):
         twin = _rebind_under_flag_policy_8616(ctx, artifact, block, stop_after)
         _bind_failure_debug_8616(ctx, artifact, block, stop_after, native_block, twin)
@@ -12105,6 +12828,8 @@ def _snapshot_omission_producers_8616() -> tuple[object, ...]:
     return (
         *_CANONICAL_FUSED_PRODUCER_BUILDER_8616(),
         _apply_repeated_store_8616,
+        _bound_repeated_comparison_8616, _apply_repeated_comparison_8616, repeated_comparison_encoding_8616,
+        decoded_repeated_comparison_8616, repeated_comparison_effect_8616,
         repeated_store_candidate_shape_8616,
         repeated_store_owner_8616.repeated_store_candidate_shape_8616,
         repeated_store_owner_8616.native_repeated_store_8616,

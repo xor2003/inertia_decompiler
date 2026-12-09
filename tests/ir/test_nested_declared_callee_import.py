@@ -11,6 +11,7 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.declared_function_entry import admit_declared_function_entry_8616
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir import entry_domain_call_preservation as owner
+from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.real16_invocation_domain import real16_native_census_import_8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 from tests.ir.test_declared_function_entry_domain import _recompute
@@ -113,6 +114,49 @@ def test_nested_proof_rejects_parent_scope_and_changed_native_bytes():
     assert not nested.complete_for(records[0].required_scope)
     world[0].loader.memory.store(0x1050, bytes.fromhex('5affe2'))
     assert not outer.complete_for(outer.required_scope)
+
+
+def test_nested_direct_call_closes_through_the_verified_return() -> None:
+    """A callee that calls its helper directly is bound by its replay through RET.
+
+    Like a register call, the interior direct call keeps the entry-scope
+    closure conditional, so a caller census cannot cross the callee without
+    a return witness. The ordinary collector must bind the record to the
+    replay through the callee's own RET, carrying the direct row with it.
+    """
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        Real16InvocationFailure8616,
+        Real16InvocationRefusalSite8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+    from inertia.ir.scoped_return_reachability import ScopedNativeReturnView8616
+
+    world = _nested_world()
+    project, boot, artifact, boundary, _resolver, admission = world
+    records = _collect(world)
+    assert len(records) == 2 and all(record.failure is None for record in records)
+    record = records[1]
+    callee = record.callee
+    assert callee is not None
+    assert type(callee.coverage.scoped_view) is ScopedNativeReturnView8616
+    terminal = callee.state.invocation_scope
+    assert terminal is not None and terminal.callsite_addr == 0x1063
+    nested, = callee.state.call_preservations
+    assert nested.register_target is None and nested.complete_for(terminal)
+    assert record.complete_for(record.required_scope)
+    link = DeclaredFunctionEntryLink8616(admission, artifact, boundary)
+    with native_import_request_8616():
+        following = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x1049, boot=boot, boot_recompute=_recompute,
+            entry_call_preservations=tuple(records),
+        )
+        assert following.complete, (following.failure, following.refusal_site)
+        bare = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x1049, boot=boot, boot_recompute=_recompute,
+        )
+        assert bare.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        assert bare.refusal_site == Real16InvocationRefusalSite8616(0x1040, 0x1040, 0x1043)
 
 
 def test_revoked_parent_after_nested_replay_is_a_refusal(monkeypatch):

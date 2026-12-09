@@ -143,3 +143,18 @@ def test_native_word_repeat_changes_second_word() -> None:
 def test_unsupported_repeat_width_refuses() -> None:
     """A fabricated or unsupported element width cannot create an empty write."""
     assert repeated_store_effect_8616(RepeatedStore8616(0,b"",0),{"cx":2,"es":0x100,"di":0x200,"al":0},False) is None
+
+
+def test_partial_flags_publish_only_a_fully_determined_mask_result() -> None:
+    """A proven DF settles a DF-only mask, while CF remains unknown."""
+    from inertia.ir.core import IRInstr, IRValue, MemSpace
+    from inertia.ir.real16_edge_feasibility8616 import DirectionTracker8616
+
+    flags = IRValue(MemSpace.REG, name="flags", size=2)
+    tracker = DirectionTracker8616({}, True)
+    tmps = {}
+    for index, mask in enumerate((0x400, 0x401)):
+        dst = IRValue(MemSpace.TMP, name=f"t{index}", source_tmp=index, size=2)
+        row = IRInstr("Iop_And16", dst, (flags, IRValue(MemSpace.CONST, const=mask, size=2)), size=2, addr=0x100)
+        tracker.step(row, {}, tmps)
+    assert tmps == {0: 0x400}

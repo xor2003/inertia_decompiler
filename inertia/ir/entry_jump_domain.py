@@ -46,15 +46,18 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
+import operator
+import typing
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+import cython
 import pyvex
 from angr.errors import SimEngineError, SimTranslationError
 from pyvex.errors import PyVEXError
@@ -100,9 +103,7 @@ from .vex_terminal_jump import (
     TerminalJumpEvidence8616,
     TerminalJumpRefusalReason8616,
 )
-import dataclasses
-import operator
-import builtins
+
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 
 if TYPE_CHECKING:
@@ -2947,6 +2948,46 @@ def _timed_requested_calls_8616(
     return calls
 
 
+def _materialize_terminal_jumps_8616(
+    artifact: IRFunctionArtifact, admitted: tuple[AdmittedTerminalJump8616, ...],
+) -> tuple[IRBlock, ...]:
+    """Apply already authenticated edges to their IR instructions and block refusals."""
+    admitted_by_block = {jump.block_addr: jump for jump in iter(admitted)}
+    patched: list[IRBlock] = []
+    for block in artifact.blocks:
+        jump = admitted_by_block.get(block.addr)
+        if jump is None:
+            patched.append(block)
+            continue
+        instrs = tuple(
+            replace(
+                instr,
+                args=(IRValue(MemSpace.CONST, const=jump.target, size=4),),
+            )
+            if instr.op == "JMP" and operator.eq(instr.addr, jump.head)
+            # CALL proof bindings require a distinct effective instruction.
+            # Other unchanged instructions can retain their shared identity.
+            else replace(instr) if instr.op == "CALL" else instr
+            for instr in iter(block.instrs)
+        )
+        patched.append(IRBlock(
+            addr=block.addr,
+            instrs=instrs,
+            refusals=tuple(
+                refusal for refusal in iter(block.refusals)
+                if not (
+                    operator.eq(refusal.kind, TerminalJumpRefusalReason8616
+                    .SELECTOR_WINDOW_UNPROVED.value)
+                    and operator.eq(refusal.block_addr, block.addr)
+                )
+            ),
+            successor_addrs=tuple(sorted(
+                set(block.successor_addrs) | {jump.target}
+            )),
+        ))
+    return tuple(patched)
+
+
 def _apply_entry_jump_domain_core_8616(
     artifact: IRFunctionArtifact, proof: EntryJumpDomainProof8616,
     *, invocation_scope: Real16InvocationDomain8616 | None,
@@ -2966,9 +3007,7 @@ def _apply_entry_jump_domain_core_8616(
     admission solver — a source surface moved inside those callbacks is
     caught by the seal instead of publishing a stale application.
     """
-    jump: object
     stale_detail: object
-    block: object
     raw_calls = sum(instruction.op == "CALL" for block in iter(artifact.blocks) for instruction in iter(block.instrs))
     unproved_call_stats = EntryJumpDomainStats8616(raw_calls, 0, 0, 0, raw_calls)
     binding = proof.source_binding
@@ -3009,39 +3048,7 @@ def _apply_entry_jump_domain_core_8616(
             applied=(),
             refusals=(),
         )
-    admitted_by_block = {jump.block_addr: jump for jump in iter(proof.admitted)}
-    patched: list[IRBlock] = []
-    for block in artifact.blocks:
-        jump = admitted_by_block.get(block.addr)
-        if jump is None:
-            patched.append(block)
-            continue
-        instrs = tuple(
-            replace(
-                instr,
-                args=(IRValue(MemSpace.CONST, const=jump.target, size=4),),
-            )
-            if instr.op == "JMP" and operator.eq(instr.addr, jump.head)
-            # CALL proof bindings require a distinct effective instruction.
-            # Other unchanged instructions can retain their shared identity.
-            else replace(instr) if instr.op == "CALL" else instr
-            for instr in iter(block.instrs)
-        )
-        patched.append(IRBlock(
-            addr=block.addr,
-            instrs=instrs,
-            refusals=tuple(
-                refusal for refusal in iter(block.refusals)
-                if not (
-                    operator.eq(refusal.kind, TerminalJumpRefusalReason8616
-                    .SELECTOR_WINDOW_UNPROVED.value)
-                    and operator.eq(refusal.block_addr, block.addr)
-                )
-            ),
-            successor_addrs=tuple(sorted(
-                set(block.successor_addrs) | {jump.target}
-            )),
-        ))
+    patched = _materialize_terminal_jumps_8616(artifact, proof.admitted)
     calls = _timed_requested_calls_8616(
         artifact, proof, tuple(patched), near_call_scope, projection_mode, seal, invocation_scope,
     )

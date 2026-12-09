@@ -13,7 +13,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypePointer, SimTypeShort
-from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 from capstone.x86_const import (
     X86_INS_POP,
     X86_INS_PUSH,
@@ -345,6 +345,42 @@ def test_lowering_keeps_frame_bookkeeping_a_survivor_still_reads(
     record = codegen._inertia_callee_saved_frame_prune_record_8616
     assert record.segmented_stack_write_evidence == (_prune_fact(),)
     assert tuple(record.evidence) == (_prune_fact(),)
+
+
+@pytest.mark.parametrize("read_offset,read_size", [(-2, 2), (-1, 1)])
+def test_lowering_keeps_a_frame_store_read_outside_its_pair(
+    monkeypatch: pytest.MonkeyPatch,
+    read_offset: int,
+    read_size: int,
+) -> None:
+    """A stack read outside the restore still depends on the push store."""
+    project, codegen = _project_codegen()
+
+    def slot(offset: int, size: int) -> CVariable:
+        """Create an independent structured view of the same saved word."""
+        return CVariable(
+            SimStackVariable(offset, size, base="bp", name="local_2", region=0x4010),
+            variable_type=SimTypeShort(False),
+            codegen=codegen,
+        )
+    source = CVariable(
+        SimRegisterVariable(project.arch.registers["si"][0], 2, name="si"),
+        variable_type=SimTypeShort(False), codegen=codegen,
+    )
+    store = CAssignment(
+        slot(-2, 2), source,
+        codegen=codegen, tags={"ins_addr": 0x4014},
+    )
+    read = CAssignment(
+        CVariable(SimTemporaryVariable(10, 2), variable_type=SimTypeShort(False), codegen=codegen),
+        slot(read_offset, read_size), codegen=codegen, tags={"ins_addr": 0x4016},
+    )
+    codegen.cfunc.statements.statements.extend((store, read))
+    patch_real_mode_linear(
+        monkeypatch, "_decode_function_insns_8616", lambda *_args, **_kwargs: _frame_instructions(),
+    )
+    assert not real_mode_linear.prune_callee_saved_stack_spills_8616(codegen, project)
+    assert codegen.cfunc.statements.statements == [store, read]
 
 
 def test_lowering_prunes_the_whole_frame_pair_when_nothing_outside_reads_it(

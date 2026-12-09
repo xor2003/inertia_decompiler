@@ -682,6 +682,34 @@ restore every patched SSA owner on normal and exceptional exit. Driver loader,
 CFG-boundary and ELF behavior remain unchanged. This bounded API does not prove
 arbitrary program termination, recursive member entry or full DOS/Windows APIs.
 
+For real16, the symbolic lane consumes the lifted writes of unprefixed
+`CLI` and `STI` to `IF`, and word `MOV` into `SS` from a checked register
+or memory operand. Software interrupts and stack accesses use the resulting
+`SS:SP` and flags. The synchronous service model excludes asynchronous
+interrupt and debug-trap delivery across the interrupt shadow. The resulting
+stack effects still require their normal memory-coverage checks.
+
+The real16 symbolic lane also admits isolated counted `REP STOSB` and
+`REP STOSW` under the shared exact-repeat limit. A nonempty repeat requires
+proved `CX`, `ES:DI`, and direction. It stores the low accumulator bytes in
+execution order, clears `CX`, advances `DI` modulo 16 bits, and retains the
+flags. Each element must fit its segment and every store must satisfy the
+ordinary declared-memory and fetched-code checks. A zero counter retires
+without a destination access.
+For a proved constant fill over disjoint contiguous elements, the symbolic
+lane coalesces bytes into exact stores of up to eight bytes and charges the
+bound per emitted store. Other fills retain the per-element expansion bound.
+The audited evaluator and solver translation process SSA dependencies
+without a Python recursion-depth limit on the expression graph.
+
+A near indirect `JMP` can close a pending real16 `CALL` when the trace proves
+that a leading `POP r16` loaded its saved continuation from the current
+`SS:SP` and consumed the word. The exact loaded SSA version must reach the
+jump in that register, and the proved target must match the pending
+continuation in the same code segment. Verification re-derives the consuming
+edge from native bytes. An equal address with no surviving load provenance
+does not close the frame.
+
 #### Declared returning DOS/BIOS queries
 
 The real16 path also admits INT21/AH30/AL00 (DOS version) and INT10/AH0F
@@ -703,6 +731,32 @@ code, IVT or authenticated allocator metadata refuse. This premise participates
 in boot, service and replay identities and never certifies that a native handler
 executed. Absence retains the existing frame-only contract. Allocator responses
 remain a separate declared-service obligation.
+
+The symbolic DOS version service applies this entry premise to the current
+SSA memory. Saved words retain their register expressions, and the PSP
+saved-stack pointer can be consumed by later guest instructions. Trace
+verification re-derives the entry stores from the executable and environment.
+
+For `INT 21h/AH=4Ah` with a declared DOSBox allocator profile, the symbolic
+lane proves `AX`, `ES` and `BX` and audits reads of the live MCB chain and,
+for a shrink, the prospective split header. The shared allocator relation
+produces the ordered byte writes and `AX`, `BX`, and `CF` response. The
+symbolic lane applies the entry prologue, checks write coverage and overlap,
+and retains a canonical resize receipt. Verification independently replays
+the service from the same executable and declared boot.
+
+DOS vector checks evaluate the live IVT bytes through the same audited store
+addresses and values as program memory. A store through a loaded pointer can
+prove disjointness or expose a real vector update. Unproved aliases still
+refuse. For `INT 21h/AX=4400h` the symbolic lane consumes only declared
+handle responses. It writes `DX`, applies the declared low-`AX` response,
+clears carry, and records the same device receipt as concrete replay.
+
+A satisfiable difference in terminal payload under the common audited boot
+bytes is a counterexample to the complete observable transition. This query
+needs only the payload expressions. A missing witness leaves the full
+comparison required for equivalence. The solver budget begins after the two
+lane traces and their premises have been verified.
 
 Ordered `service_events` remain observable even when response registers are
 dead. Event verification starts at the re-derived executable entry, decodes

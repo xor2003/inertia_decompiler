@@ -20,6 +20,22 @@ def test_partial_store_keeps_unwritten_initial_read_lanes() -> None:
     assert {0x1001, 0x1002, 0x1003} <= covered
 
 
+def test_audited_load_remains_concrete_inside_a_deep_expression() -> None:
+    """Audited bytes still determine a result after many SSA operations."""
+    memory = ssa.SsaExpr("mem_input", 0, name="mem")
+    address = ssa.SsaExpr("const", 32, value=0x1000)
+    term = ssa.SsaExpr("loadle", 16, (memory, address))
+    one = ssa.SsaExpr("const", 16, value=1)
+    for _ in range(80):
+        term = ssa.SsaExpr("add", 16, (term, one))
+    image = b"\x30\x00"
+    auditor = MemoryReadAuditor(admit=lambda address, size: None,
+                                initial_bytes=lambda address, size: image[address - 0x1000:address - 0x1000 + size])
+    assert auditor.constant(term) is None
+    auditor.audit_term(term)
+    assert auditor.constant(term) == 128
+
+
 def test_discarded_terms_do_not_hide_new_read_effects() -> None:
     """Temporary object lifetime cannot suppress later native read admission."""
     memory = ssa.SsaExpr('mem_input', 0, name='mem')

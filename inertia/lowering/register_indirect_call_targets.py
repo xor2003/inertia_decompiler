@@ -11,15 +11,25 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
+from angr.sim_type import (
+    SimType,
+    SimTypeChar,
+    SimTypeFunction,
+    SimTypeInt,
+    SimTypeLong,
+    SimTypeNum,
+    SimTypePointer,
+    SimTypeShort,
+)
 from angr.sim_variable import SimRegisterVariable
 from archinfo import Arch
 
@@ -29,11 +39,9 @@ from inertia.semantics.callsite_summary import CallsiteSummary8616, structured_c
 
 from .callee_global_object_type_surface import cfunc_roots_8616
 from .near_pointer_type import SimTypeNearPointer16_8616, near_pointer_type_8616
+from .real_mode_linear_stack_offsets import _segment_base_name_8616
 from .register_local_declarations import register_typed_register_local_8616
 from .semantic_cast import CSemanticCast8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "RegisterIndirectCallTargetStats8616",
@@ -233,6 +241,75 @@ def _identity_census_8616(
     return assignments, variables
 
 
+class _CSRelativeCallCast8616(CSemanticCast8616):
+    """Near callable retaining its original linear operand for proof replay."""
+
+    linear_operand: structured_c.CBinaryOp
+
+
+def _unsigned_bits_at_least_8616(node: structured_c.CExpression, bits: int) -> bool:
+    """Check the structured integer width before replacing linear address arithmetic."""
+    typ = node.type
+    return isinstance(typ, (SimTypeInt, SimTypeNum)) and typ.signed is False and typ.size >= bits
+
+
+def _full_cs_base_8616(base: object, codegen: _CodegenSurface8616) -> bool:
+    """Authenticate the CS scale and refuse discarded or sign-extended selector bits."""
+    if not isinstance(base, structured_c.CBinaryOp) or base.op not in ("Shl", "Mul"):
+        return False
+    if not _unsigned_bits_at_least_8616(base, 20):
+        return False
+    selector = base.rhs if base.op == "Mul" and isinstance(base.lhs, structured_c.CConstant) else base.lhs
+    if not isinstance(selector, structured_c.CExpression) or not _unsigned_bits_at_least_8616(selector, 20):
+        return False
+    while isinstance(selector, structured_c.CTypeCast):
+        if not _unsigned_bits_at_least_8616(selector, 16):
+            return False
+        selector = selector.expr
+    return (
+        isinstance(selector, structured_c.CVariable) and _unsigned_bits_at_least_8616(selector, 16)
+        and _segment_base_name_8616(base, codegen.project, codegen) == "cs"
+    )
+
+
+def _materialize_cs_relative_call_8616(
+    codegen: _CodegenSurface8616, call: structured_c.CFunctionCall, summary: CallsiteSummary8616,
+) -> tuple[bool, bool]:
+    """Project a tagged CS-base addition at a word register call to its near offset."""
+    current = call.callee_target
+    linear = current.linear_operand if isinstance(current, _CSRelativeCallCast8616) else current
+    if not isinstance(linear, structured_c.CBinaryOp) or linear.op != "Add":
+        return False, False
+    if not linear.tags or linear.tags.get("ins_addr") != summary.callsite_addr:
+        return False, False
+    arch = codegen.project.arch
+    shape = _register_shape_8616(arch, summary.target_source[1])
+    if shape is None or shape[1] != 2 or summary.arg_count != len(call.args or ()):
+        return False, False
+    offset = linear.rhs
+    if not isinstance(offset, structured_c.CExpression):
+        return False, False
+    word = offset.type
+    if not isinstance(word, SimTypeShort) or word.signed is not False or word.size != 16:
+        return False, False
+    if not _unsigned_bits_at_least_8616(linear, 21) or not _full_cs_base_8616(linear.lhs, codegen):
+        return False, False
+    pointer = _function_pointer_type_8616(summary, arch)
+    if isinstance(current, _CSRelativeCallCast8616):
+        return (
+            current.dst_type == pointer and isinstance(current.expr, CSemanticCast8616)
+            and current.expr.expr is offset and isinstance(current.expr.dst_type, SimTypeLong)
+            and current.expr.dst_type.signed is False,
+            False,
+        )
+    wide = SimTypeLong(False)
+    widened = CSemanticCast8616(word, wide, offset, codegen=codegen)
+    converted = _CSRelativeCallCast8616(wide, pointer, widened, codegen=codegen)
+    converted.linear_operand = linear
+    call.callee_target = converted
+    return True, True
+
+
 @cython.ccall
 def _materialize_call_8616(
     codegen: _CodegenSurface8616,
@@ -245,6 +322,8 @@ def _materialize_call_8616(
     identity: object
     assignment: object
     variable: object
+    if isinstance(call.callee_target, (structured_c.CBinaryOp, _CSRelativeCallCast8616)):
+        return _materialize_cs_relative_call_8616(codegen, call, summary)
     identity = _proven_call_identity_8616(codegen, call, summary)
     if identity is None:
         return False, False
@@ -258,7 +337,7 @@ def _materialize_call_8616(
     if declaration is None:
         return False, False
     changed = False
-    for variable in tuple(variables) + (declaration,):
+    for variable in (*variables, declaration):
         if operator.ne(variable.variable_type, pointer_type):
             variable.variable_type = pointer_type
             changed = True

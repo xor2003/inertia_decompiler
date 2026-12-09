@@ -90,8 +90,11 @@ def roundtrip_diagnostics(payload: object) -> dict[str, object]:
         return result
     if row.get("decompile_ok") is False:
         recovery: dict[str, object] = {}
-        for name, field_type in (("acceptance_reason", str), ("timeout", bool), ("timed_out_functions", int),
-                                 ("declared_indirect_callsites", list)):
+        for name, field_type in (
+            ("acceptance_reason", str), ("timeout", bool), ("timed_out_functions", int),
+            ("declared_preflight_status", str), ("declared_preflight_detail", str),
+            ("declared_indirect_callsites", list),
+        ):
             value = profile.get(name)
             if type(value) is field_type:
                 recovery[name] = value
@@ -128,15 +131,27 @@ def _validated_functions(profile_text: object) -> bool:
                 and len(premises) == len(functions)
             )
         return False
+    return _fallback_discharge(fallback) is not ProofDischarge.MISSING
+
+
+def _fallback_discharge(fallback: dict[str, object]) -> ProofDischarge:
+    """Aggregate the final validation attempt of each selected emitted body."""
     functions, attempts = fallback.get("functions"), fallback.get("function_debug")
     if not isinstance(functions, list) or not functions or not isinstance(attempts, list):
-        return False
-    if any(not isinstance(name, str) or not name for name in functions):
-        return False
-    if len(set(functions)) != len(functions):
-        return False
+        return ProofDischarge.MISSING
+    if any(not isinstance(name, str) or not name for name in functions) or len(set(functions)) != len(functions):
+        return ProofDischarge.MISSING
     final = _final_function_attempts(attempts)
-    return final is not None and all(_clean_function(final.get(name)) for name in functions)
+    if final is None:
+        return ProofDischarge.MISSING
+    discharge = ProofDischarge.UNCONDITIONAL
+    for name in functions:
+        body = final.get(name)
+        if body is None or not _clean_function(body):
+            return ProofDischarge.MISSING
+        if body["tail_validation_status"] == "conditional":
+            discharge = ProofDischarge.CONDITIONAL
+    return discharge
 
 
 def _final_function_attempts(attempts: list[object]) -> dict[str, dict[str, object]] | None:
@@ -203,6 +218,8 @@ def _decompilation_failure(profile_text: object) -> CoverageOutcome:
         profile = json.loads(profile_text)
     except json.JSONDecodeError:
         return CoverageOutcome.DECOMPILE_FAILED
+    if isinstance(profile, dict) and isinstance(profile.get("declared_preflight_status"), str):
+        return CoverageOutcome.HARNESS_FAILED
     fallback = profile.get("fallback_rebuild") if isinstance(profile, dict) else None
     attempts = fallback.get("function_debug") if isinstance(fallback, dict) else None
     final = _final_function_attempts(attempts) if isinstance(attempts, list) else None
@@ -491,18 +508,13 @@ def _roundtrip_scope(row: dict[str, object]) -> tuple[CoverageScope, str]:
 
 
 def _proof_discharge(profile: dict[str, object] | None) -> ProofDischarge:
-    """Read the recorded premise-discharge state of the emitted program.
-
-    A missing or malformed profile has no semantic evidence at all:
-    MISSING. An absent or null ``conditional_case`` means no
-    premise-conditioned composition was emitted: UNCONDITIONAL. A
-    non-null malformed record cannot silently upgrade proof: MISSING.
-    """
+    """Use the composition's discharge receipt, or aggregate final fallback body proofs."""
     if not isinstance(profile, dict):
         return ProofDischarge.MISSING
     conditional = profile.get("conditional_case")
     if conditional is None:
-        return ProofDischarge.UNCONDITIONAL
+        fallback = profile.get("fallback_rebuild")
+        return _fallback_discharge(fallback) if isinstance(fallback, dict) else ProofDischarge.MISSING
     if not isinstance(conditional, dict):
         return ProofDischarge.MISSING
     flag = conditional.get("unconditional_acceptance")

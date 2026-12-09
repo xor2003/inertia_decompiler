@@ -167,6 +167,8 @@ LINTERS_DEV_MYPY_FILES ?= \
 	inertia/structuring/shared_call_result_aliases.py \
 	inertia/structuring/stored_call_return_early_exit.py \
 	inertia/structuring/decompiler_structuring_stage.py \
+	inertia/structuring/structuring_stack_lowering.py \
+	inertia/structuring/structuring_validation_deltas.py \
 	inertia/validation/tail_validation_frame_spills.py \
 	inertia/validation/validation_call_return_storage.py \
 	inertia/lowering/call_argument_shape.py \
@@ -661,6 +663,8 @@ QA_TYPED_FILES := \
 	inertia/structuring/structuring_region.py \
 	inertia/structuring/structuring_codegen.py \
 	inertia/structuring/decompiler_structuring_stage.py \
+	inertia/structuring/structuring_stack_lowering.py \
+	inertia/structuring/structuring_validation_deltas.py \
 	inertia/structuring/structuring_grouped_pass.py \
 	inertia/structuring/structuring_grouped_units.py \
 	inertia/cli/structured_function_helpers.py \
@@ -1492,6 +1496,8 @@ QA_RUFF_TARGETS := \
 	inertia/structuring/structuring_region.py \
 	inertia/structuring/structuring_codegen.py \
 	inertia/structuring/decompiler_structuring_stage.py \
+	inertia/structuring/structuring_stack_lowering.py \
+	inertia/structuring/structuring_validation_deltas.py \
 	inertia/structuring/structuring_grouped_pass.py \
 	inertia/structuring/structuring_grouped_units.py \
 	inertia/cli/structured_function_helpers.py \
@@ -3896,7 +3902,7 @@ REPEATED_STORE_FILES := inertia/frontend/x86_16/frontend_repeated_store8616.py \
 QA_TYPED_FILES += $(REPEATED_STORE_FILES)
 LINTERS_DEV_MYPY_FILES += $(REPEATED_STORE_FILES)
 QA_RUFF_TARGETS += $(REPEATED_STORE_FILES)
-DECLARED_INTERRUPT_FILES := inertia/frontend/real16_version_response8616.py \
+DECLARED_INTERRUPT_FILES := inertia/frontend/real16_device_info_response8616.py inertia/frontend/real16_version_response8616.py \
 	inertia/frontend/real16_resize_response8616.py \
 	inertia/ir/real16_path_memory8616.py \
 	inertia/ir/real16_initial_memory8616.py \
@@ -5324,3 +5330,7 @@ QA_PYTEST_TARGETS += tests/ir/test_machine_uninitialized_stack_reads.py
 QA_TYPED_FILES += inertia/semantics/pointer_parameter_access_spans.py inertia/lowering/call_addressed_frame_objects.py
 QA_RUFF_TARGETS += inertia/semantics/pointer_parameter_access_spans.py inertia/lowering/call_addressed_frame_objects.py tests/semantics/test_x86_16_pointer_parameter_access_spans.py tests/lowering/test_x86_16_call_addressed_frame_objects.py
 QA_PYTEST_TARGETS += tests/semantics/test_x86_16_pointer_parameter_access_spans.py tests/lowering/test_x86_16_call_addressed_frame_objects.py
+
+.PHONY: cython-auto
+cython-auto:
+	$(PYTHON) -m tools.dev.enable_cython_sync

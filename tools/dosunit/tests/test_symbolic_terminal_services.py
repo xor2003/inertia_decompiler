@@ -23,10 +23,13 @@ import jsonschema
 import pytest
 
 import tools.dosunit.compare.symbolic_terminal as ST
+from tools.dosunit.reporting.symbolic_terminal_cli import terminal_document
 from tools.dosunit.runtime.real16_program_boot import ProgramEnvironment
+from tools.dosunit.runtime.real16_program_device_info import DeviceInfoAxEffect, DeviceInfoPolicy, DeviceInformation
 from tools.dosunit.runtime.real16_program_memory import InitialMemoryRegion
 from tools.dosunit.runtime.real16_program_model import ProgramEventKind
-from tools.dosunit.runtime.real16_program_vectors import VectorPolicy, vector_bytes
+from tools.dosunit.runtime.real16_program_output import OutputPolicy, OutputRefusal
+from tools.dosunit.runtime.real16_program_vectors import VectorPolicy, vector_bytes, vector_event_data
 from tools.dosunit.runtime.real16_program_version import VersionPolicy, version_event_data
 from tools.dosunit.runtime.real16_program_video import (
     VideoQueryPolicy,
@@ -102,6 +105,57 @@ def compare_mz(
     )
 
 
+def test_dos_output_proof_rederives_bytes_written_from_live_memory() -> None:
+    environment = replace(dos_environment(), output_policy=OutputPolicy(frozenset({2}), 8, 8))
+    trace = ST.trace_real16_terminal(
+        mz(bytes.fromhex(
+            "c70600024849 bb0200 b90200 ba0002 b80040 f9 cd21 "
+            "7209 3d0200 7504 b44ccd21 b8094ccd21"
+        )),
+        environment,
+    )
+    (event,) = trace.service_events
+    assert event.kind is ProgramEventKind.OUTPUT_WRITE
+    assert event.data == b"\x02HI"
+    assert trace.site is not None and trace.site.address == trace.entry + 30
+    assert ST.verify_terminal_trace(trace) is None
+    refusal = ST.verify_terminal_trace(replace(trace, service_events=(replace(event, data=b"\x02NO"),)))
+    assert refusal is not None and refusal.kind is ST.TerminalRefusalKind.STALE_EVIDENCE
+
+
+def test_dos_output_proof_counts_the_aggregate_across_calls() -> None:
+    environment = replace(dos_environment(), output_policy=OutputPolicy(frozenset({2}), 8, 3))
+    with pytest.raises(ST.TerminalRefusal) as caught:
+        ST.trace_real16_terminal(
+            mz(bytes.fromhex("bb0200 b90200 ba0002 b80040 cd21 b80040 cd21 b8074ccd21")),
+            environment,
+        )
+    assert caught.value.kind is ST.TerminalRefusalKind.UNDECLARED_SERVICE
+    assert caught.value.detail == OutputRefusal.AGGREGATE_EXCEEDED.value
+
+
+def test_vector_query_update_and_query_rederive_the_live_slot() -> None:
+    trace = ST.trace_real16_terminal(
+        mz(bytes.fromhex(
+            "b80435cd21 c70600023412 c70602020010 c5160002 "
+            "b80425cd21 b80435cd21 b8074ccd21"
+        )),
+        version_environment(),
+    )
+    initial = bytes(4)
+    updated = vector_bytes(SegOffset(0x1000, 0x1234))
+    assert [event.data for event in trace.service_events] == [
+        vector_event_data(0x35, 4, initial, initial),
+        vector_event_data(0x25, 4, initial, updated),
+        vector_event_data(0x35, 4, updated, updated),
+    ]
+    assert ST.verify_terminal_trace(trace) is None
+    first, second, final = trace.service_events
+    forged = replace(trace, service_events=(first, second, replace(final, data=first.data)))
+    refusal = ST.verify_terminal_trace(forged)
+    assert refusal is not None and refusal.kind is ST.TerminalRefusalKind.STALE_EVIDENCE
+
+
 def test_version_query_continues_to_terminal_and_records_event() -> None:
     """The declared query returns, applies its effects and reaches AH=4C."""
     environment = version_environment()
@@ -127,7 +181,6 @@ def test_identical_version_programs_proved_equivalent() -> None:
 
 def test_returning_service_report_schema_retains_events() -> None:
     """Public lane projection preserves typed event fields and rejects unknown kinds."""
-    from tools.dosunit.reporting.symbolic_terminal_cli import terminal_document
 
     result = compare_mz(QUERY_THEN_EXIT, QUERY_THEN_EXIT, version_environment())
     report = terminal_document(result)
@@ -149,6 +202,46 @@ def test_equivalent_register_setup_proved() -> None:
     alternate = bytes.fromhex("b000b430cd21b8004ccd21")  # mov al,0; mov ah,30h
     result = compare_mz(oracle, alternate, version_environment())
     assert result.status is ST.TerminalComparisonStatus.EQUIVALENT
+
+
+def test_dos_vector_authentication_checks_audited_store_addresses() -> None:
+    """An audited pointer can prove either disjointness or an actual IVT overwrite."""
+    environment = version_environment()
+    arena = bytearray(environment.allocation)
+    arena[0x200:0x202] = (0x0300).to_bytes(2, "little")
+    disjoint = replace(environment, allocation=bytes(arena))
+    store_through_pointer = bytes.fromhex("8b1e0002 b0a5 8807")
+    trace = ST.trace_real16_terminal(mz(store_through_pointer + QUERY_THEN_EXIT), disjoint)
+    assert ST.verify_terminal_trace(trace) is None
+
+    arena[0x200:0x202] = (0x0084).to_bytes(2, "little")
+    redirected = replace(environment, allocation=bytes(arena))
+    store_through_es = bytes.fromhex("31c0 8ec0 8b1e0002 b0a5 268807")
+    with pytest.raises(ST.TerminalRefusal) as caught:
+        ST.trace_real16_terminal(mz(store_through_es + QUERY_THEN_EXIT), redirected)
+    assert caught.value.kind is ST.TerminalRefusalKind.UNSUPPORTED_ENVIRONMENT
+
+
+def test_symbolic_device_query_uses_declared_dx_ax_and_rejects_unknown_handles() -> None:
+    """A declared device response has explicit register effects and a reported receipt."""
+    environment = replace(
+        version_environment(),
+        device_info_policy=DeviceInfoPolicy((DeviceInformation(0, 0x80D3),), DeviceInfoAxEffect.COPY_INFORMATION),
+    )
+    query = bytes.fromhex("b80044 cd21")
+    payload = bytes.fromhex("01d0 b44c cd21")
+    both_answers = query + b"\x90" * 6 + payload
+    expected = query + bytes.fromhex("b8d380 bad380") + payload
+    result = compare_mz(both_answers, expected, environment)
+    assert result.status is ST.TerminalComparisonStatus.EQUIVALENT
+    report = terminal_document(result)
+    schema_path = Path(__file__).resolve().parents[3] / "tools/dosunit/schemas/dosunit.symbolic_terminal_compare.v1.schema.json"
+    schema = json.loads(schema_path.read_text())
+    jsonschema.validate(report["oracle"], {"$defs": schema["$defs"], "$ref": "#/$defs/lane"})
+
+    with pytest.raises(ST.TerminalRefusal) as caught:
+        ST.trace_real16_terminal(mz(bytes.fromhex("bb0100") + both_answers), environment)
+    assert caught.value.kind is ST.TerminalRefusalKind.SERVICE_GUARD_UNPROVED
 
 
 def test_flag_changing_setup_remains_observable() -> None:

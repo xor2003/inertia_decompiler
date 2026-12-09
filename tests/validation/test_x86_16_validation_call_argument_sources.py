@@ -90,6 +90,56 @@ def _call_with_first_argument(codegen: _Codegen, first_argument: object) -> CFun
     return call
 
 
+def test_word_copy_dependencies_replay_push_origin_and_live_definitions() -> None:
+    from dataclasses import replace
+
+    from angr.analyses.decompiler.structured_codegen.c import (
+        CAssignment,
+        CExpressionStatement,
+        CMultiStatementExpression,
+    )
+
+    from inertia.validation.call_argument_copy_dependencies import call_argument_copy_dependencies_8616
+
+    codegen = _Codegen()
+    byte = SimTypeChar(False).with_arch(codegen.project.arch)
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+
+    def variable(offset, size, ty):
+        return CVariable(SimStackVariable(offset, size, region=0x1000, base="bp"),
+                         variable_type=ty, codegen=codegen)
+
+    source = variable(6, 2, word)
+    low = variable(-4, 1, byte)
+    high = variable(-3, 1, byte)
+    pushed = {"ins_addr": 0x1004}
+    low_store = CAssignment(low, source, tags=dict(pushed), codegen=codegen)
+    high_store = CAssignment(high, source, tags=dict(pushed), codegen=codegen)
+    argument = CBinaryOp("Or", low, high, codegen=codegen)
+    call = _call_with_first_argument(codegen, argument)
+    codegen._inertia_callsite_summaries[id(call)] = replace(
+        _summary(), push_arg_sources=(("imm", 104), ("bp", 6, 2)),
+        push_arg_instruction_addrs=(0x1002, 0x1004),
+    )
+    wrapper = CMultiStatementExpression(CStatements([], codegen=codegen), call, codegen=codegen)
+    body = CStatements([low_store, high_store, CExpressionStatement(wrapper, codegen=codegen)], codegen=codegen)
+
+    def dependencies():
+        return call_argument_copy_dependencies_8616(body, call, argument, 0x1004, lambda node: node.variable.offset)
+
+    assert dependencies() == (6,)
+    assert validate_call_argument_classes_8616(codegen, body).passed
+    high_store.rhs = variable(8, 2, word)
+    assert dependencies() == (6, 8)
+    assert not validate_call_argument_classes_8616(codegen, body).passed
+    high_store.rhs = source
+    high_store.tags["ins_addr"] = 0x1005
+    assert dependencies() is None
+    high_store.tags["ins_addr"] = 0x1004
+    body.statements.insert(2, CAssignment(low, source, codegen=codegen))
+    assert dependencies() is None
+
+
 def test_call_argument_source_validation_accepts_exact_stack_dependencies() -> None:
     codegen = _Codegen()
     short_type = SimTypeShort(False)

@@ -507,6 +507,21 @@ def test_a_callee_that_only_loads_through_the_pointer_proves_no_store() -> None:
     assert pointer_parameter_store_slots_8616(evidence) == {}
 
 
+def test_three_operand_imul_keeps_only_derived_pointer_store_evidence() -> None:
+    program = _Program()
+    program.prologue()
+    _load(program, X86_REG_BX, 4)
+    program.add("imul", 3, _reg(X86_REG_BX, CS_AC_WRITE), _reg(X86_REG_BX), _imm(3, size=1))
+    program.add("mov", 2, _mem(X86_REG_BX, access=CS_AC_WRITE), _reg(X86_REG_AX))
+    program.epilogue()
+
+    evidence = _stores(program)
+
+    assert evidence.complete is True
+    assert evidence.stores == ()
+    assert evidence.derived_stores == 1
+
+
 def test_exact_stores_keep_their_argument_words_and_sites() -> None:
     program = _Program()
     program.prologue()

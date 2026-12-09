@@ -242,6 +242,15 @@ def _recording_recompute(calls: list[object]) -> Callable[[object], object]:
     return replay
 
 
+def test_self_xor_proves_store_base_after_an_unknown_load() -> None:
+    """Both word XOR encodings cancel an unknown BX read from memory."""
+    for xor in ("31 db", "33 db"):
+        code = bytes.fromhex(f"8b 1e 00 40 {xor} 89 87 20 11 e8 00 00 c3")
+        boot = _boot(code)
+        premise, _, _ = _prove_stub(boot, code, 0x103A)
+        _assert_proven(premise)
+
+
 def test_register_lanes_recompose_wide_base_for_store() -> None:
     """``mov bl,0x20; mov bh,0x11; mov [bx],ax`` recomposes bx=0x1120.
 

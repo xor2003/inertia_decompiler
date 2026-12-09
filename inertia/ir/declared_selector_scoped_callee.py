@@ -9,19 +9,19 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import cast
 
+import cython
+
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
-    DecodedDirectCallsite8616,
     DecodedDirectCallsiteIndex8616,
     DirectCallTargetResolver8616,
 )
-from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBinding8616
 
 from .core import IRFunctionArtifact
 from .entry_domain_call_preservation import (
@@ -35,14 +35,9 @@ from .entry_domain_call_preservation import (
 from .real16_invocation_domain import (
     DeclaredFunctionEntryLink8616,
     Real16CallChainLink8616,
-    Real16CallInvocation8616,
-    Real16InvocationDomain8616,
     _dangerous_block_addrs_8616,
 )
 from .segment_call_preservation import SegmentCallPreservationResult8616
-import dataclasses
-import operator
-import builtins
 
 
 @cython.ccall
@@ -127,7 +122,7 @@ def _scope_facts(scope: object, seen: object) -> object:
             scope.materialized_count, scope.failure_count, chain_facts,
             tuple(_proof_facts(record, seen) for record in iter(scope.call_preservations)),
             tuple(_proof_facts(record, seen) for record in iter(scope.entry_call_preservations)),
-            deepcopy((scope.assumptions, scope.callsite_call_state, scope.callsite_memory,
+            deepcopy((scope.assumptions, scope.callsite_call_state, scope.callsite_memory, scope.callsite_direction,
                       scope.declared_services, scope.service_consumptions,
                       scope.refusal_site, scope.infeasible_edges)))
 

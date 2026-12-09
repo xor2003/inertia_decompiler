@@ -1,0 +1,400 @@
+"""Layer: IR.
+Responsibility: preserve visit-specific state in bounded comparison and counted loops.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import TYPE_CHECKING
+
+from inertia.frontend.x86_16.frontend_repeated_compare8616 import repeated_comparison_encoding_8616
+from inertia.ir import real16_edge_feasibility8616 as edge
+from inertia.ir import real16_invocation_domain as domain
+from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
+from inertia.ir.real16_path_memory8616 import PathMemory8616, path_load_value_8616
+from inertia.ir.real16_repeated_compare8616 import RepeatedComparisonEffect8616
+from inertia.ir.real16_repeated_store8616 import RepeatedStoreStatus8616
+
+if TYPE_CHECKING:
+    from inertia.ir.real16_service_loop8616 import ServiceLoop8616
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonLoop8616:
+    """A cyclic component with one admitted incoming edge and its outgoing in-scope edges."""
+
+    members: frozenset[int]
+    predecessor: int
+    header: int
+    outgoing: frozenset[tuple[int, int]]
+    counted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonLoopExit8616:
+    """Must exits by block, plus the exact state that took the outgoing edge."""
+
+    states: dict[int, domain._PathState8616]
+    escaping: domain._PathState8616
+    taken: tuple[int, int]
+
+
+def _reachable(start: int, adjacency: Mapping[int, Sequence[int]]) -> set[int]:
+    """Collect the finite graph closure; its traversal is charged by the caller."""
+    seen = {start}
+    todo = [start]
+    while todo:
+        for target in adjacency[todo.pop()]:
+            if target not in seen:
+                seen.add(target)
+                todo.append(target)
+    return seen
+
+
+def comparison_loop_8616(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, stop: int, excluded: Collection[tuple[int, int]],
+) -> ComparisonLoop8616 | None:
+    """Find the comparison's component from admitted CFG edges, without pruning any edge."""
+    start = min((a for a in scope if repeated_comparison_encoding_8616(ctx.machine_bytes.get(a, b""))), default=None)
+    if start is None:
+        return None
+    return _loop_component_8616(ctx, blocks, scope, head, stop, excluded, start, counted=False)
+
+
+def counted_loop_8616(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, stop: int, excluded: Collection[tuple[int, int]], owned: Sequence[Collection[int]],
+) -> ComparisonLoop8616 | None:
+    """Select a native backwards LOOP whose cyclic component can be checked visit by visit."""
+    for addr in sorted(scope):
+        ctx.work_units += 1
+        rows = blocks[addr].instrs
+        if not rows or rows[-1].op != "CJMP" or any(addr in members for members in owned):
+            continue
+        encoding = ctx.machine_bytes.get(rows[-1].addr, b"")
+        if len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
+            return _loop_component_8616(ctx, blocks, scope, head, stop, excluded, addr, counted=True)
+    return None
+
+
+def _loop_component_8616(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, stop: int, excluded: Collection[tuple[int, int]], start: int, *, counted: bool,
+) -> ComparisonLoop8616 | None:
+    """Derive a single-entry cyclic region from the already admitted machine graph."""
+    forward: dict[int, list[int]] = {a: [] for a in scope}
+    reverse: dict[int, list[int]] = {a: [] for a in scope}
+    for a in scope:
+        ctx.work_units += 1 + len(blocks[a].successor_addrs) * 3
+        for b in blocks[a].successor_addrs:
+            if b in forward and (a, b) not in excluded:
+                forward[a].append(b)
+                reverse[b].append(a)
+    members = frozenset(_reachable(start, forward) & _reachable(start, reverse))
+    if head in members or (len(members) == 1 and start not in forward[start]):
+        return None
+    entering = {(p, a) for a in members for p in reverse[a] if p not in members}
+    leaving = {(a, b) for a in members for b in forward[a] if b not in members}
+    if len(entering) != 1:
+        return None
+    if counted:
+        if len(leaving) != 1 or ctx.stop_block_addr in members:
+            return None
+        if not all(_counted_member_8616(ctx, blocks[a]) for a in sorted(members)):
+            return None
+    elif not all(_read_only_member(ctx, blocks[a], stop) for a in sorted(members)):
+        return None
+    predecessor, header = entering.pop()
+    return ComparisonLoop8616(members, predecessor, header, frozenset(leaving), counted)
+
+
+def _counted_member_8616(ctx: domain._PathCensusContext8616, block: IRBlock) -> bool:
+    """Require scalar rows and a terminal branch; loads must precede this block's stores."""
+    stored = False
+    ctx.work_units += len(block.instrs)
+    for index, row in enumerate(block.instrs):
+        if row.addr not in ctx.machine_bytes or row.op in ("CALL", "RET"):
+            return False
+        if row.op == "LOAD" and stored:
+            return False
+        if row.op == "CJMP" and index != len(block.instrs) - 1:
+            return False
+        stored |= row.op == "STORE"
+    return True
+
+
+def _read_only_member(ctx: domain._PathCensusContext8616, block: IRBlock, stop: int) -> bool:
+    """Require every row through the loop transfer to be admitted and free of writes and calls."""
+    rows = block.instrs
+    ctx.work_units += len(rows)
+    if domain.native_repeated_store_8616(ctx.project, block, ctx.machine_bytes.get(block.addr, b"")) is not None:
+        return False
+    if any(row.op == "CJMP" for row in rows[:-1]):
+        encoded = ctx.machine_bytes.get(block.addr, b"")
+        if not repeated_comparison_encoding_8616(encoded) or not domain.repeated_store_candidate_shape_8616(block, encoded):
+            return False
+    return all(
+        row.addr in ctx.machine_bytes and row.op not in ("STORE", "CALL", "RET")
+        and (block.addr != ctx.stop_block_addr or (row.addr is not None and row.addr <= stop))
+        for row in rows
+    )
+
+
+def _no_service(_row: IRInstr, _registers: dict[str, int], _memory: PathMemory8616) -> bool:
+    """No declared service or call is admitted within a read-only component."""
+    return False
+
+
+def _branch_successors(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, bits: edge._KbPathState8616,
+    effect: RepeatedComparisonEffect8616 | None,
+) -> tuple[edge._KbPathState8616, list[int]]:
+    """Evaluate the bound block's typed control condition under the current visit state."""
+    comparison_proved = True
+
+    def repeat(block: IRBlock, regs: dict[str, int], mem: PathMemory8616, df: bool | None
+               ) -> RepeatedStoreStatus8616 | RepeatedComparisonEffect8616:
+        nonlocal comparison_proved
+        encoded = ctx.machine_bytes.get(block.addr, b"")
+        if not repeated_comparison_encoding_8616(encoded):
+            return RepeatedStoreStatus8616.NOT_APPLICABLE
+        if effect is not None:
+            # Both projections describe the same visit to this read-only block.
+            return effect
+        status, _ = domain._apply_repeated_comparison_8616(ctx, artifact, block, encoded, regs, mem, df)
+        comparison_proved = isinstance(status, RepeatedComparisonEffect8616)
+        return status
+
+    def load(row: IRInstr, span: tuple[int, int] | None, mem: PathMemory8616) -> int | None:
+        # The scalar transfer above binds the complete native block before
+        # the known-bits transfer queries its LOAD rows.
+        encoded = ctx.machine_bytes.get(row.addr)
+        if encoded is None or not domain._address_domain16_8616(encoded):
+            return None
+        return path_load_value_8616(row, span, mem, ctx.initial_memory)
+
+    before = ctx.work_limit - ctx.work_units
+    budget = [before]
+    selected: list[int | None] = []
+
+    def branch(row: IRInstr, regs: edge._KbRegs8616, tmps: edge._KbTmps8616) -> None:
+        """Use only the terminal CJMP's typed guard to select between two successors."""
+        selected.append(edge._cjmp_live_successor_8616(row, block.successor_addrs, regs, tmps))
+
+    bits = edge._kb_block_exit_8616(
+        block, bits, _no_service, stop_after=None, sink=branch,
+        budget=budget, read_load=load, apply_repeat=repeat,
+    )
+    ctx.work_units += before - budget[0] + len(block.successor_addrs)
+    if not comparison_proved:
+        return bits, []
+    if len(block.successor_addrs) == 1:
+        return bits, list(block.successor_addrs)
+    if len(selected) == 1 and selected[0] is not None and selected[0] in block.successor_addrs:
+        return bits, [selected[0]]
+    return bits, []
+
+
+def _counted_visits_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+    loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
+) -> tuple[int, ...] | domain.Real16InvocationFailure8616 | None:
+    """Preflight the entire itinerary on private known bits before recording any store."""
+    bits = edge._KbPathState8616(edge._kb_seed_state_8616(entry.registers, entry.direction), entry.memory.copy())
+    visits: list[int] = []
+    address = loop.header
+    while address in loop.members and len(visits) < domain._PATH_STATE_ITERATION_LIMIT_8616:
+        failure = domain._bind_path_block_before_transfer_8616(ctx, artifact, blocks[address], None)
+        if failure is not None:
+            return failure
+        visits.append(address)
+        bits, successors = _branch_successors(ctx, artifact, blocks[address], bits, None)
+        failure = domain._census_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+        if len(successors) != 1 or (address, successors[0]) in excluded:
+            return None
+        address = successors[0]
+    if not visits or (visits[-1], address) not in loop.outgoing or set(visits) != loop.members:
+        return None
+    return (*visits, address)
+
+
+def walk_comparison_loop_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+    loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
+) -> ComparisonLoopExit8616 | domain.Real16InvocationFailure8616 | None:
+    """Preflight writable loops before committing any evidence from their scalar transfer."""
+    visits = _counted_visits_8616(ctx, artifact, blocks, loop, entry, excluded) if loop.counted else None
+    if isinstance(visits, domain.Real16InvocationFailure8616):
+        return visits
+    if loop.counted and visits is None:
+        return domain._census_resource_failure_8616(ctx)
+    return _walk_visits_8616(ctx, artifact, blocks, loop, entry, excluded, visits)
+
+
+def _walk_visits_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+    loop: ComparisonLoop8616, entry: domain._PathState8616, excluded: Collection[tuple[int, int]],
+    visits: tuple[int, ...] | None,
+) -> ComparisonLoopExit8616 | domain.Real16InvocationFailure8616 | None:
+    """Bind every visited row and require the same exact successor at each counted step."""
+    exact = entry
+    bits = edge._KbPathState8616(edge._kb_seed_state_8616(entry.registers, entry.direction), entry.memory.copy())
+    states: dict[int, domain._PathState8616] = {}
+    address = loop.header
+
+    step = 0
+    while address in loop.members:
+        ctx.work_units += 1
+        failure = domain._census_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+        block = blocks[address]
+        effects: list[RepeatedComparisonEffect8616] = []
+        transfer = domain._simulate_path_block_8616(
+            ctx, artifact, block, exact, stop_after=None, comparison_effects=effects,
+        )
+        if isinstance(transfer, domain.Real16InvocationFailure8616):
+            return transfer
+        bits, successors = _branch_successors(ctx, artifact, block, bits, effects[0] if effects else None)
+        failure = domain._census_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+        if visits is not None:
+            step += 1
+            if step >= len(visits) or successors != [visits[step]]:
+                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+            bits = edge._KbPathState8616(bits.registers, transfer.memory.copy())
+        if len(successors) != 1 or (address, successors[0]) in excluded:
+            return None
+        exact = transfer
+        prior = states.get(address)
+        states[address] = exact if prior is None else domain._meet_path_state_8616((prior, exact))
+        previous, address = address, successors[0]
+    if states.keys() != loop.members or (loop.outgoing and (previous, address) not in loop.outgoing):
+        return None
+    return ComparisonLoopExit8616(states, exact, (previous, address))
+
+
+class ComparisonLoopStep8616(Enum):
+    """Whether ordinary scope iteration still owes this block a transfer."""
+
+    ORDINARY = "ordinary"
+    HANDLED = "handled"
+    CHANGED = "changed"
+
+
+def _predecessor_enters_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    entry: domain._PathState8616 | None, header: int,
+) -> bool | domain.Real16InvocationFailure8616:
+    """Prove the preheader's exact conditional edge from its current input and bound rows."""
+    if entry is None or len(block.successor_addrs) != 2 or not block.instrs or block.instrs[-1].op != "CJMP":
+        return False
+    ctx.work_units += len(block.instrs)
+    if any(row.op in ("CALL", "CJMP", "RET") for row in block.instrs[:-1]):
+        return False
+    failure = domain._bind_path_block_before_transfer_8616(ctx, artifact, block, None)
+    if failure is not None:
+        return failure
+    bits = edge._KbPathState8616(edge._kb_seed_state_8616(entry.registers, entry.direction), entry.memory.copy())
+    _, successors = _branch_successors(ctx, artifact, block, bits, None)
+    return domain._census_resource_failure_8616(ctx) or successors == [header]
+
+
+@dataclass(slots=True)
+class ComparisonLoopReplay8616:
+    """Cache a completed component only for its current exterior input."""
+
+    region: ComparisonLoop8616
+    entry: domain._PathState8616 | None = None
+    result: ComparisonLoopExit8616 | None = None
+
+    predecessor_entry: domain._PathState8616 | None = None
+    enters_loop: bool = False
+
+    def update(
+        self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, blocks: Mapping[int, IRBlock],
+        exits: dict[int, domain._PathState8616], excluded: Collection[tuple[int, int]],
+        entries: Mapping[int, domain._PathState8616] | None = None,
+    ) -> ComparisonLoopStep8616 | domain.Real16InvocationFailure8616:
+        """Re-evaluate when the exterior predecessor changes and publish atomically."""
+        incoming = exits.get(self.region.predecessor)
+        if incoming is None:
+            return ComparisonLoopStep8616.HANDLED
+        guard_entry = entries.get(self.region.predecessor) if self.region.counted and entries is not None else None
+        if incoming == self.entry and guard_entry == self.predecessor_entry:
+            return ComparisonLoopStep8616.ORDINARY if self.result is None else ComparisonLoopStep8616.HANDLED
+        candidate = walk_comparison_loop_8616(ctx, artifact, blocks, self.region, incoming, excluded)
+        if isinstance(candidate, domain.Real16InvocationFailure8616):
+            return candidate
+        if self.result is not None:
+            if candidate is None or candidate.taken != self.result.taken:
+                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        elif self.entry is not None and candidate is not None and len(self.region.outgoing) > 1:
+            # Ordinary simulation already published states for competing exits.
+            return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+        enters = False
+        if candidate is not None and guard_entry is not None:
+            enters = _predecessor_enters_8616(ctx, artifact, blocks[self.region.predecessor], guard_entry, self.region.header)
+            if isinstance(enters, domain.Real16InvocationFailure8616):
+                return enters
+        self.predecessor_entry, self.enters_loop = guard_entry, enters
+        self.entry, self.result = incoming, candidate
+        if candidate is None:
+            return ComparisonLoopStep8616.ORDINARY
+        exits.update(candidate.states)
+        return ComparisonLoopStep8616.CHANGED
+
+    def predecessor_exits(
+        self, addr: int, predecessors: Sequence[int], exits: dict[int, domain._PathState8616],
+    ) -> dict[int, domain._PathState8616]:
+        """Use only the exiting visit for the exterior successor's must meet."""
+        if self.result is None or not any(p in self.region.members for p in predecessors):
+            return exits
+        incoming = {p: exits[p] for p in predecessors if p in exits and p not in self.region.members}
+        if self.enters_loop:
+            incoming.pop(self.region.predecessor, None)
+        source, target = self.result.taken
+        if target == addr and source in predecessors:
+            incoming[source] = self.result.escaping
+        return incoming
+
+    def excluded_blocks(
+        self, ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock],
+        scope: Collection[int], head: int, excluded: Collection[tuple[int, int]],
+    ) -> set[int]:
+        """Prove which formerly reachable blocks lose every path after exact loop replay."""
+        if self.result is None or len(self.region.outgoing) < 2:
+            return set()
+        denied = self.region.outgoing.difference((self.result.taken,))
+        admitted: dict[int, list[int]] = {}
+        refined: dict[int, list[int]] = {}
+        for source in scope:
+            successors = blocks[source].successor_addrs
+            ctx.work_units += 3 * (1 + len(successors))
+            admitted[source] = [b for b in successors if b in scope and (source, b) not in excluded]
+            refined[source] = [b for b in admitted[source] if (source, b) not in denied]
+        return _reachable(head, admitted) - _reachable(head, refined)
+
+
+def loop_replays_8616(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, stop: int, excluded: Collection[tuple[int, int]], service: ServiceLoop8616 | None,
+) -> tuple[ComparisonLoopReplay8616, ...]:
+    """Keep independent loop replays whose external entries use ordinary predecessor state."""
+    comparison = comparison_loop_8616(ctx, blocks, scope, head, stop, excluded)
+    replays = () if comparison is None else (ComparisonLoopReplay8616(comparison),)
+    owned = [region.members for region in (comparison, service) if region is not None]
+    counted = counted_loop_8616(ctx, blocks, scope, head, stop, excluded, owned)
+    if counted is None:
+        return replays
+    for other in (comparison, service):
+        if other is not None and (counted.members.intersection(other.members)
+                or other.predecessor in counted.members or counted.predecessor in other.members):
+            return replays
+    return (*replays, ComparisonLoopReplay8616(counted))

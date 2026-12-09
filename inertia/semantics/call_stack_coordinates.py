@@ -27,6 +27,8 @@ from angr.errors import SimEngineError, SimTranslationError
 from capstone import CsInsn
 from capstone.x86 import X86Op
 from capstone.x86_const import (
+    X86_INS_CALL,
+    X86_INS_LCALL,
     X86_INS_LEA,
     X86_INS_MOV,
     X86_OP_IMM,
@@ -46,6 +48,7 @@ from inertia.frontend.x86_16.frontend_block_inventory import (
 from inertia.frontend.x86_16.frontend_instruction_kinds import (
     is_x86_16_call_mnemonic_8616,
 )
+from inertia.frontend.x86_16.near_register_call import unprefixed_near_word_call_register_8616
 from inertia.ir.call_stack_coordinates import (
     CALL_STACK_COORDINATE_SLOTS_8616,
     CallArgumentAnchorKind8616,
@@ -196,7 +199,7 @@ def _admitted_call_head_8616(
     instruction: IRInstr,
     summary: CallsiteSummary8616,
     refusals: object,
-) -> cython.bint:
+) -> object | None:
     """Bind the summary's return edge to the decoded CALL head.
 
     The callsite must be a real decoded head, decode as a machine CALL, and
@@ -211,19 +214,19 @@ def _admitted_call_head_8616(
     )
     if call_head is None or not is_x86_16_call_mnemonic_8616(_mnemonic_8616(call_head)):
         refusals.append(CallStackCoordinateRefusal8616.CALL_HEAD_NOT_FOUND)
-        return False
+        return None
     operand_bits = decoded_return_operand_bits_8616(_inner_instruction_8616(call_head))
     if operand_bits != _OPERAND_BITS_WORD_8616:
         refusals.append(CallStackCoordinateRefusal8616.CALL_OPERAND_WIDTH_UNPROVEN)
-        return False
+        return None
     size = _instruction_size_8616(call_head)
     if size is None or operator.ne(summary.return_addr, summary.callsite_addr + size):
         refusals.append(CallStackCoordinateRefusal8616.RETURN_ADDRESS_MISMATCH)
-        return False
+        return None
     if operator.ne(instruction.addr, summary.callsite_addr):
         refusals.append(CallStackCoordinateRefusal8616.CALL_IDENTITY_UNPROVEN)
-        return False
-    return True
+        return None
+    return _inner_instruction_8616(call_head)
 
 
 def _bound_target_8616(
@@ -263,6 +266,24 @@ def _bound_target_8616(
     if not bound:
         refusals.append(CallStackCoordinateRefusal8616.CALL_TARGET_CONFLICT)
     return bound
+
+
+@cython.ccall
+def _indirect_word_frame_8616(head: object) -> CallsiteMachineFrameKind8616 | None:
+    """Read an indirect word CALL's physical frame from its admitted native head."""
+    if not isinstance(head, CsInsn) or len(head.operands) != 1:
+        return None
+    operand = cast(X86Op, head.operands[0])
+    if head.id == X86_INS_CALL and operand.size == 2:
+        if operand.type == X86_OP_REG:
+            if head.size == 2 and unprefixed_near_word_call_register_8616(bytes(head.bytes)) != head.reg_name(operand.reg):
+                return None
+            return CallsiteMachineFrameKind8616.NEAR
+        if operand.type == X86_OP_MEM:
+            return CallsiteMachineFrameKind8616.NEAR
+    if head.id == X86_INS_LCALL and operand.type == X86_OP_MEM and operand.size == 4:
+        return CallsiteMachineFrameKind8616.FAR
+    return None
 
 
 @cython.ccall
@@ -349,6 +370,48 @@ def _decoded_add_sp_amount_8616(head: object) -> int | None:
 
 
 @cython.ccall
+def _decoded_word_pop_8616(head: object, address: cython.longlong) -> cython.bint:
+    """Prove a contiguous one-byte pop into an ordinary word register."""
+    if (
+        _mnemonic_8616(head) != "pop"
+        or _instruction_addr_8616(head) != address
+        or _instruction_size_8616(head) != 1
+    ):
+        return False
+    operands = _operands_8616(head)
+    if len(operands) != 1:
+        return False
+    try:
+        inner = cast(Any, _inner_instruction_8616(head))
+        operand = cast(Any, operands[0])
+        return operand.size == 2 and inner.reg_name(operand.reg) in {"ax", "bx", "cx", "dx", "si", "di"}
+    except (AttributeError, TypeError):
+        # Dynamic Capstone wrappers may omit optional operand metadata.
+        return False
+
+
+def _decoded_word_pop_cleanup_8616(
+    edge_heads: object, summary: CallsiteSummary8616, return_addr: cython.longlong,
+) -> int | None:
+    """Prove the exact return prefix reclaims the already observed argument words."""
+    widths = summary.arg_widths
+    count = len(widths)
+    if summary.stack_cleanup not in (None, 0) or count == 0 or len(edge_heads) <= count:
+        return None
+    if any(width != 2 for width in iter(widths)):
+        return None
+    for index in range(count):
+        if not _decoded_word_pop_8616(edge_heads[index], return_addr + index):
+            return None
+    continuation = edge_heads[count]
+    if _instruction_addr_8616(continuation) != return_addr + count:
+        return None
+    if _mnemonic_8616(continuation).startswith(("pop", "push")) or _decoded_add_sp_amount_8616(continuation) is not None:
+        return None
+    return count * 2
+
+
+@cython.ccall
 def _caller_cleanup_8616(
     project: object,
     summary: CallsiteSummary8616,
@@ -357,9 +420,9 @@ def _caller_cleanup_8616(
 ) -> tuple[int | None, int | None]:
     """Classify caller post-call cleanup from the decoded return-edge head.
 
-    The reclaim amount is proven only when the real head at the admitted
-    return address decodes as ``add sp, imm`` and the summary claim agrees on
-    both the instruction address and the amount. Anything else is refused.
+    A summarized ``add sp, imm`` must match the exact decoded head. A bounded
+    word-pop prefix can also reclaim a proven argument extent. This observation
+    leaves each POP's register assignment and stack effect in the IR.
     """
     claimed_addr: object
     decoded_amount: object
@@ -380,6 +443,8 @@ def _caller_cleanup_8616(
     decoded_amount = _decoded_add_sp_amount_8616(head) if head is not None else None
     claimed_addr = summary.stack_cleanup_instruction_addr
     if claimed_addr is None:
+        if decoded_amount is None:
+            decoded_amount = _decoded_word_pop_cleanup_8616(edge_heads, summary, summary.return_addr)
         if decoded_amount is None:
             refusals.append(CallStackCoordinateRefusal8616.CALLER_CLEANUP_UNPROVEN)
             return None, None
@@ -636,6 +701,39 @@ def _admitted_body_sp_proof_8616(
     )
 
 
+def _bind_call_heads_8616(
+    project: object, instruction: IRInstr | None, block: IRBlock | None,
+    summary: CallsiteSummary8616, frame_kind: CallsiteMachineFrameKind8616 | None,
+    refusals: list[CallStackCoordinateRefusal8616],
+) -> tuple[object, bool, bool, CallsiteMachineFrameKind8616 | None]:
+    """Bind the caller's fetched head, physical frame and optional callee independently."""
+    heads = None
+    call_bound = False
+    target_bound = False
+    admitted_ir = bool(
+        instruction is not None and block is not None
+        and instruction.op == "CALL"
+        and any(row is instruction for row in iter(block.instrs))
+    )
+    if project is not None and instruction is not None and block is not None and admitted_ir:
+        heads = _caller_block_heads_8616(project, block)
+        if heads is None:
+            refusals.append(CallStackCoordinateRefusal8616.CALL_HEAD_DECODE_REFUSED)
+        else:
+            call_head = _admitted_call_head_8616(heads, instruction, summary, refusals)
+            call_bound = call_head is not None
+            if call_bound and summary.target_addr is None:
+                frame_kind = _indirect_word_frame_8616(call_head) or frame_kind
+            if call_bound:
+                target_bound = _bound_target_8616(
+                    project, heads, instruction, block, summary, refusals,
+                )
+    elif project is not None:
+        refusals.append(CallStackCoordinateRefusal8616.CALL_IDENTITY_UNPROVEN)
+
+    return heads, call_bound, target_bound, frame_kind
+
+
 def prove_call_stack_coordinates_8616(
     project: object,
     summary: CallsiteSummary8616,
@@ -699,26 +797,9 @@ def prove_call_stack_coordinates_8616(
         if contract is not None:
             return contract
 
-    heads = None
-    call_bound = False
-    target_bound = False
-    admitted_ir = bool(
-        instruction is not None and block is not None
-        and instruction.op == "CALL"
-        and any(row is instruction for row in iter(block.instrs))
+    heads, call_bound, target_bound, frame_kind = _bind_call_heads_8616(
+        project, instruction, block, summary, frame_kind, refusals,
     )
-    if project is not None and instruction is not None and block is not None and admitted_ir:
-        heads = _caller_block_heads_8616(project, block)
-        if heads is None:
-            refusals.append(CallStackCoordinateRefusal8616.CALL_HEAD_DECODE_REFUSED)
-        else:
-            call_bound = _admitted_call_head_8616(heads, instruction, summary, refusals)
-            if call_bound:
-                target_bound = _bound_target_8616(
-                    project, heads, instruction, block, summary, refusals,
-                )
-    elif project is not None:
-        refusals.append(CallStackCoordinateRefusal8616.CALL_IDENTITY_UNPROVEN)
 
     # The frame width is published only once the call is admitted; a bare
     # summary kind spelling is not physical return-frame proof.

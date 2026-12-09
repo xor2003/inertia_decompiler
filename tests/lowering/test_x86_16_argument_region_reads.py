@@ -200,3 +200,47 @@ def test_a_world_without_an_artifact_is_a_no_op() -> None:
     stats = redirect_argument_region_reads_8616(codegen)
 
     assert stats.changed is False and stats.raw_fact_count == 0
+
+
+def test_call_operand_load_does_not_reidentify_its_argument() -> None:
+    """Only the call target reads the word at the CALL's own instruction address."""
+    from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
+
+    codegen, root, argument, parameter = _world(((0x226C, "LOAD", 4),))
+    target = CVariable(SimStackVariable(-8, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen)
+    call = CFunctionCall(target, None, [argument], tags={"ins_addr": 0x226C}, codegen=codegen)
+    root.statements[0].rhs = call
+    redirect_argument_region_reads_8616(codegen)
+    assert call.args[0] is argument
+    assert call.callee_target is parameter
+
+
+def test_shared_read_with_disagreeing_instruction_sources_stays() -> None:
+    """A shared C node needs compatible instruction evidence at every use."""
+    codegen, root, shared, _ = _world(((0x226C, "LOAD", 4), (0x2270, "LOAD", 8)))
+    original = root.statements[0].rhs
+    other = CBinaryOp("And", shared, original.rhs, tags={"ins_addr": 0x2270}, codegen=codegen)
+    root.statements[0].rhs = CBinaryOp("Add", other, original, codegen=codegen)
+    redirect_argument_region_reads_8616(codegen)
+    assert original.lhs is shared and other.lhs is shared
+
+
+def test_tagged_call_argument_keeps_its_own_load_evidence() -> None:
+    """The argument's own instruction still identifies the loaded parameter."""
+    from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
+
+    codegen, root, _, parameter = _world(((0x226C, "LOAD", 4),))
+    value = root.statements[0].rhs
+    call = CFunctionCall(CConstant(7, SimTypeShort(False), codegen=codegen), None, [value],
+                         tags={"ins_addr": 0x2270}, codegen=codegen)
+    root.statements[0].rhs = call
+    redirect_argument_region_reads_8616(codegen)
+    assert value.lhs is parameter
+
+
+def test_adjacent_formals_from_same_word_load_keep_distinct_bytes() -> None:
+    """A word load tagged on both reads cannot turn one argument into its neighbor."""
+    codegen, root, spill, _parameter = _world(((0x226C, "LOAD", 4), (0x226C, "LOAD", 5)), unified_offset=5)
+    stats = redirect_argument_region_reads_8616(codegen)
+    assert stats.materialized_count == 0
+    assert root.statements[0].rhs.lhs is spill

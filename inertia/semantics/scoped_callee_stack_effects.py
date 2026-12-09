@@ -44,6 +44,7 @@ from inertia.ir.real16_invocation_domain import (
     Real16InvocationDomain8616,
     same_real16_entry_scope_8616,
 )
+from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
 
 from .callsite_summary import CallsiteMachineFrameKind8616
 from .direct_ret_call_effect import direct_call_target_is_bound_8616
@@ -250,6 +251,7 @@ def prove_scoped_direct_callee_stack_effect_8616(
     caller_scope: Real16InvocationDomain8616 | None,
     callee_scope: Real16InvocationDomain8616 | None,
     coverage: IRBoundaryCoverageResult8616 | None,
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...] = (),
 ) -> ScopedCalleeStackCallResult8616:
     """Publish a scope-bound returning call effect or a typed refusal.
 
@@ -320,7 +322,7 @@ def prove_scoped_direct_callee_stack_effect_8616(
             ScopedCalleeStackCallFailure8616.COVERAGE_MISSING,
             caller_scope=caller_scope, callee_scope=callee_scope,
         )
-    body = prove_scoped_callee_stack_pointer_8616(coverage, callee_scope)
+    body = prove_scoped_callee_stack_pointer_8616(coverage, callee_scope, call_preservations)
     if body.failure is not None:
         return _failure_result_8616(
             project, callsite_addr, return_addr, target_addr, frame_kind,

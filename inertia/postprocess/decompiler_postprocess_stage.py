@@ -74,6 +74,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CDoWhileLoop,
     CExpression,
     CForLoop,
+    CFunction,
     CFunctionCall,
     CGoto,
     CIfBreak,
@@ -154,6 +155,10 @@ from inertia.lowering.stack_aggregate_objects import (
     decay_stack_aggregate_call_arguments_8616,
     reapply_stack_aggregate_object_facts_8616,
 )
+from inertia.lowering.stack_coordinate_rebinding import (
+    rebind_restored_stack_coordinate_registry_8616,
+    stack_coordinate_clone_aliases_8616,
+)
 from inertia.lowering.stack_lowering import run_stack_lowering_pass_8616
 from inertia.lowering.stack_lowering_from_facts import (
     _canonical_stack_offset_8616,
@@ -180,7 +185,6 @@ from inertia.lowering.stack_variable_coordinates import (
 from inertia.lowering.stack_variable_display_names import (
     publish_stack_variable_projection_display_names_8616,
     reapply_stack_variable_projection_names_8616,
-    rebind_restored_stack_coordinate_registry_8616,
 )
 from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputFailure8616,
@@ -216,6 +220,7 @@ from inertia.postprocess.decompiler_postprocess_utils import (
     _same_c_expression_8616,
     _structured_slot_names_8616,
 )
+from inertia.postprocess.optimization.boolean_not_hygiene import normalize_boolean_not_hygiene_8616
 from inertia.postprocess.optimization.dce import _dead_code_elimination_8616
 from inertia.postprocess.optimization.dead_condition_carriers import prune_unread_pure_condition_carriers_8616
 from inertia.postprocess.optimization.dead_setup import _count_dead_setup_escaped_8616
@@ -232,7 +237,6 @@ from inertia.postprocess.optimization.rule_runtime import (
     run_optimization_rules_8616,
 )
 from inertia.postprocess.optimization.structured_braces import normalize_multi_statement_braces_8616
-from inertia.postprocess.optimization.boolean_not_hygiene import normalize_boolean_not_hygiene_8616
 from inertia.postprocess.optimization.trivial_copy import prune_adjacent_temporary_copy_assignments_8616
 from inertia.postprocess.pass_runtime import (
     CallArgumentAstEffect8616,
@@ -9418,8 +9422,19 @@ def describe_x86_16_decompiler_postprocess_stage() -> tuple[tuple[str, cython.bi
     return tuple((spec.name, spec.needs_project) for spec in iter(DECOMPILER_POSTPROCESS_PASSES))
 
 
+_STACK_COORDINATE_ROLLBACK_KEY_8616 = "_rollback_stack_coordinates_8616"
+
+
+@dataclasses.dataclass(frozen=True)
+class _StackCoordinateRollbackBinding8616:
+    """Exact variable correspondences for one detached function snapshot."""
+
+    root: CFunction
+    aliases: dict[int, SimStackVariable]
+
+
 def _snapshot_codegen_cfunc(codegen: StructuredAstValue) -> StructuredAstValue:
-    """Clone rollback syntax while retaining exact call occurrence provenance."""
+    """Clone rollback syntax and keep exact call and stack provenance."""
     cfunc: object
     cfunc = getattr(codegen, "cfunc", None)
     if cfunc is None:
@@ -9431,6 +9446,11 @@ def _snapshot_codegen_cfunc(codegen: StructuredAstValue) -> StructuredAstValue:
 
         memo: dict[cython.longlong, StructuredAstValue] = {}
         cloned = _deepcopy_cfunc_for_validation_8616(cfunc, call_clone_memo=memo)
+        if isinstance(cloned, CFunction):
+            aliases = stack_coordinate_clone_aliases_8616(codegen, memo)
+            if aliases:
+                cloned.tags = dict(cloned.tags or {})
+                cloned.tags[_STACK_COORDINATE_ROLLBACK_KEY_8616] = _StackCoordinateRollbackBinding8616(cloned, aliases)
         if cloned.statements is not cfunc.statements:
             retain_call_clone_binding_8616(
                 cloned.statements,
@@ -9494,13 +9514,18 @@ def _set_cfunc_statements_root_8616(codegen: StructuredAstValue, root: CStatemen
 
 @cython.ccall
 def _restore_codegen_cfunc(codegen: StructuredAstValue, snapshot: object) -> cython.bint:
-    """Restore syntax and detach rollback-only call clone provenance."""
+    """Restore syntax and detach rollback-only provenance from the AST."""
     node: object
     from inertia.postprocess.call_summary_rollback import take_call_clone_binding_8616
 
     if snapshot is None:
         return False
     take_call_clone_binding_8616(codegen, snapshot.statements)
+    vars(codegen).pop(_STACK_COORDINATE_ROLLBACK_KEY_8616, None)
+    if isinstance(snapshot, CFunction) and snapshot.tags:
+        binding = snapshot.tags.pop(_STACK_COORDINATE_ROLLBACK_KEY_8616, None)
+        if isinstance(binding, _StackCoordinateRollbackBinding8616) and binding.root is snapshot:
+            vars(codegen)[_STACK_COORDINATE_ROLLBACK_KEY_8616] = binding
     codegen.cfunc = snapshot
     with contextlib.suppress(Exception):
         codegen.cfunc.codegen = codegen
@@ -9781,13 +9806,18 @@ def _restore_codegen_inertia_metadata_8616(
             with contextlib.suppress(Exception):
                 delattr(codegen, name)
     for name, value in snapshot.items():
-        if is_call_clone_snapshot_key_8616(name):
+        if is_call_clone_snapshot_key_8616(name) or name == _STACK_COORDINATE_ROLLBACK_KEY_8616:
             continue
         with contextlib.suppress(Exception):
             setattr(codegen, name, value)
     cfunc = getattr(codegen, "cfunc", None)
     if cfunc is not None:
-        rebind_restored_stack_coordinate_registry_8616(codegen, cfunc)
+        pending = attrs.pop(_STACK_COORDINATE_ROLLBACK_KEY_8616, None)
+        if isinstance(pending, _StackCoordinateRollbackBinding8616) and pending.root is cfunc:
+            snapshot[_STACK_COORDINATE_ROLLBACK_KEY_8616] = pending
+        binding = snapshot.get(_STACK_COORDINATE_ROLLBACK_KEY_8616)
+        aliases = binding.aliases if isinstance(binding, _StackCoordinateRollbackBinding8616) and binding.root is cfunc else None
+        rebind_restored_stack_coordinate_registry_8616(codegen, cfunc, clone_aliases=aliases)
         restore_call_clone_binding_8616(
             codegen, snapshot, cfunc.statements,
             tuple(node for node in builtins.iter(_iter_c_nodes_deep_8616(cfunc.statements)) if isinstance(node, CFunctionCall)),
@@ -10038,7 +10068,8 @@ def _clone_codegen_for_validation_summary_8616(codegen: StructuredAstValue) -> S
         return None
     try:
         cloned_codegen = copy.copy(codegen)
-        cloned_codegen.cfunc = _deepcopy_cfunc_for_validation_8616(cfunc)
+        memo: dict[cython.longlong, StructuredAstValue] = {}
+        cloned_codegen.cfunc = _deepcopy_cfunc_for_validation_8616(cfunc, call_clone_memo=memo)
     except Exception as ex:
         logging.getLogger(__name__).debug(
             "Failed to clone codegen at function=%#x stage=tail-validation-baseline: %s",
@@ -10062,6 +10093,7 @@ def _clone_codegen_for_validation_summary_8616(codegen: StructuredAstValue) -> S
     rebind_report = rebind_restored_stack_coordinate_registry_8616(
         cloned_codegen,
         tuple(tuple(getattr(cloned_codegen.cfunc, "arg_list", ()) or ())) + (cloned_codegen.cfunc,),
+        clone_aliases=stack_coordinate_clone_aliases_8616(codegen, memo),
     )
     cloned_codegen._inertia_validation_clone_stack_coordinate_rebind_8616 = rebind_report
     if rebind_report.failure_count:

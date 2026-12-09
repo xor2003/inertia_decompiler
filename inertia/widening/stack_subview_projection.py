@@ -19,13 +19,12 @@ read, for the real pass and for the applicability probe alike.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
 from enum import Enum
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 
 from inertia.lowering.c_ast_utils import _replace_c_children_8616
@@ -52,7 +51,7 @@ from inertia.widening.stack_subview_proof import (
     resolve_widened_stack_object_read_8616,
     stack_variable_range_8616,
 )
-import dataclasses
+from inertia.widening.word_projection_recomposition import _unsigned_integer_width_8616
 
 
 @cython.dataclasses.dataclass()
@@ -434,11 +433,12 @@ def _candidate_projection_proven_8616(
     codegen: object,
     artifact: StackMemoryObjectWideningArtifact8616 | None,
 ) -> cython.bint:
-    """Check the projection shape, proof, and owner range all agree."""
+    """Require both the proven storage range and a value representing its full word."""
     return (
         candidate.projection_bits == 8
         and resolution.kind is StackObjectViewResolutionKind8616.ACCEPTED
         and proof.relative_offset == 1
+        and _unsigned_integer_width_8616(proof.owner.variable_type, 16)
         and _owner_range_matches_8616(proof, candidate, artifact, codegen)
     )
 

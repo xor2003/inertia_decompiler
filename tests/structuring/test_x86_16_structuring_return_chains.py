@@ -2383,6 +2383,53 @@ def test_structuring_linear_terminal_ax_scan_returns_combined_expr_at_return():
     assert processed == ["mov"]
 
 
+def test_structuring_terminal_call_result_keeps_register_cleanup_order():
+    from angr.analyses.decompiler.structured_codegen.c import CAssignment, CConstant, CVariable
+    from angr.sim_type import SimTypeFunction, SimTypeShort
+    from angr.sim_variable import SimRegisterVariable
+
+    codegen = _DummyCodegen()
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    prototype = SimTypeFunction([], word).with_arch(codegen.project.arch)
+    codegen.cfunc = SimpleNamespace(functy=prototype, variables_in_use={})
+    callee = SimpleNamespace(addr=0x200, project=codegen.project, prototype=prototype, prototype_libname=None)
+    call = CFunctionCall("callee", callee, [], tags={"ins_addr": 0x104}, codegen=codegen)
+    cx = CVariable(SimRegisterVariable(codegen.project.arch.registers["cx"][0], 2),
+                   variable_type=word, codegen=codegen)
+    cleanup = CAssignment(cx, CConstant(42, word, codegen=codegen), codegen=codegen)
+    tail = CReturn(None, tags={"ins_addr": 0x10D}, codegen=codegen)
+    before = CStatements([call], codegen=codegen)
+    after = CStatements([cleanup, tail], codegen=codegen)
+    root = CStatements([before, after], codegen=codegen)
+    blocks = {
+        0x100: _block(_insn_at(0x104, _Insn("call", [_imm_operand(0x200)]))),
+        0x106: _block(_insn_at(0x106, _Insn("pop", [_reg_operand(4)])), _insn_at(0x10C, _Insn("ret"))),
+    }
+    callbacks = _terminal_call_callbacks(blocks, ((0x100, 6), (0x106, 7)), {0x100: (0x106,), 0x106: ()})
+
+    def materialize(cbs=callbacks):
+        return materialize_terminal_call_result_return_8616(
+            root, codegen, caller_use=CallerReturnUseVerdict8616.USED, callbacks=cbs,
+        )
+
+    assert materialize().status is TerminalCallResultReturnStatus8616.RETURN_NOT_REACHED
+    assert before.statements[0] is call and tail.retval is None
+    tail.tags["ins_addr"] = 0x10C
+    bypass = _terminal_call_callbacks(
+        {**blocks, 0x90: _block(_insn_at(0x90, _target_insn("jmp", 0x106)))},
+        ((0x90, 3), (0x100, 6), (0x106, 7)),
+        {0x90: (0x106,), 0x100: (0x106,), 0x106: ()},
+    )
+    assert materialize(bypass).status is TerminalCallResultReturnStatus8616.RETURN_NOT_REACHED
+    assert materialize().status is TerminalCallResultReturnStatus8616.MATERIALIZED
+    capture = before.statements[0]
+    assert isinstance(capture, CAssignment) and capture.rhs is call
+    assert after.statements == [cleanup, tail]
+    assert tail.retval is capture.lhs
+    assert materialize().status is not TerminalCallResultReturnStatus8616.MATERIALIZED
+    assert before.statements[0] is capture
+
+
 def test_structuring_terminal_call_result_materializes_exact_cfg_proven_return():
     codegen = _DummyCodegen()
     call = CFunctionCall("apply_twice", None, [], tags={"ins_addr": 0x104}, codegen=codegen)

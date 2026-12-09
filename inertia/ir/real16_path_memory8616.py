@@ -24,12 +24,14 @@ boundary.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Iterable, Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol, cast
+
+import cython
 
 from .core import IRAddress, IRBinaryValue, IRInstr, IRValue, MemSpace
 from .real16_initial_memory8616 import InvocationInitialMemory8616
@@ -37,8 +39,6 @@ from .real16_persistent_bytes8616 import (
     PersistentBytes8616,
     canonical_known_root_8616,
 )
-import dataclasses
-import operator
 
 #: Linear-address formation from a proven 16-bit segment base.
 SEGMENT_SHIFT_8616: cython.longlong = 4
@@ -94,6 +94,8 @@ class PathMemory8616:
     )
     unknown: object = field(default_factory=set)
     tainted: cython.bint = False
+    # Identity of the launch whose external DOS handle bindings still hold.
+    initial_device_environment_sha256: str | None = None
 
     def __post_init__(self) -> None:
         """Normalize containers so no external alias can reach the state.
@@ -110,6 +112,8 @@ class PathMemory8616:
         else:
             self.known = PersistentBytes8616(self.known)
         self.unknown = set(self.unknown)
+        if self.tainted:
+            self.initial_device_environment_sha256 = None
 
     def __copy__(self) -> PathMemory8616:
         """``copy.copy`` takes the same isolated-snapshot route."""
@@ -127,6 +131,7 @@ class PathMemory8616:
             known=self.known,
             unknown=self.unknown,
             tainted=self.tainted,
+            initial_device_environment_sha256=self.initial_device_environment_sha256,
         )
 
     @cython.ccall
@@ -168,6 +173,7 @@ class PathMemory8616:
         self.unknown.clear()
         self.unknown.update(other.unknown)
         self.tainted = other.tainted
+        self.initial_device_environment_sha256 = other.initial_device_environment_sha256
 
     @cython.ccall
     def taint(self) -> None:
@@ -180,6 +186,7 @@ class PathMemory8616:
         self.known.clear()
         self.unknown.clear()
         self.tainted = True
+        self.initial_device_environment_sha256 = None
 
     @cython.ccall
     def apply_write(self, base: cython.longlong, size: cython.longlong, data: object) -> None:
@@ -230,6 +237,7 @@ class PathMemorySnapshot8616:
     known: object
     unknown: object
     tainted: cython.bint
+    initial_device_environment_sha256: str | None = None
 
 
 @cython.ccall
@@ -241,6 +249,7 @@ def snapshot_path_memory_8616(
         known=tuple(sorted(tuple(memory.known.items()))),
         unknown=tuple(sorted(memory.unknown)),
         tainted=memory.tainted,
+        initial_device_environment_sha256=memory.initial_device_environment_sha256,
     )
 
 
@@ -253,6 +262,7 @@ def restore_path_memory_8616(
         known=dict(snapshot.known),
         unknown=set(snapshot.unknown),
         tainted=snapshot.tainted,
+        initial_device_environment_sha256=snapshot.initial_device_environment_sha256,
     )
 
 
@@ -289,8 +299,11 @@ def meet_path_memory_8616(
         for byte_addr in state.known:
             if byte_addr not in result.known:
                 result.unknown.add(byte_addr)
+        if result.initial_device_environment_sha256 != state.initial_device_environment_sha256:
+            result.initial_device_environment_sha256 = None
         result.tainted = result.tainted or state.tainted
     if result.tainted:
+        result.initial_device_environment_sha256 = None
         # Canonical form: once a path may have written anywhere, no byte
         # fact is provable and the maps must not pretend otherwise.
         result.known.clear()

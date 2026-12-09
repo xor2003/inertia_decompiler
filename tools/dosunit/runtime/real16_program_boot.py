@@ -18,12 +18,21 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
+from inertia.frontend.real16_bios_clock8616 import (
+    BIOS_CLOCK_BDA_ADDRESS,
+    BIOS_CLOCK_BDA_BYTES,
+    BIOS_CLOCK_VECTOR,
+    BiosClockPolicy,
+    bios_clock_policy_document,
+)
 from inertia.frontend.real16_dosbox_entry_policy import (
     DosBoxInt21EntryPolicy8616,
     dosbox_entry_policy_document,
     dosbox_entry_policy_matches,
 )
+from inertia.frontend.real16_dosbox_parent_return import DosboxParentStackSnapshot
 from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
 from inertia.frontend.x86_16.mz_invocation_source import mz_boot_coordinates_8616
 from tools.dosunit.contracts.model import canonical_json_bytes
 from tools.dosunit.reporting.real16_program_input_manifest import input_policy_document
@@ -125,7 +134,7 @@ class ProgramEnvironment:
     never a claim about an installed DOS. ``resize_policy`` adds a declared
     first/final native MCB before the arena and bounded tail-block resize;
     the physical bytes stay mapped after shrink. It is an explicit union:
-    the KvikDOS ``TailResizePolicy`` keeps its fixed loader profile, while
+    the kvikdos tail policies bind their respective fixed loader MCBs, while
     the reviewed ``DosboxResizePolicy`` declares the complete initial MCB
     chain whose single PSP-owned final block is exactly this arena and
     requires the matching explicit ``dosbox_int21_entry_policy`` premise.
@@ -154,7 +163,7 @@ class ProgramEnvironment:
     output_policy: OutputPolicy | None = None
     input_policy: InputPolicy | None = None
     version_policy: VersionPolicy | None = None
-    resize_policy: TailResizePolicy | DosboxResizePolicy | None = None
+    resize_policy: TailResizePolicy | KvikdosSplitTailPolicy | DosboxResizePolicy | None = None
     extra_memory: tuple[InitialMemoryRegion, ...] = ()
     vector_policy: VectorPolicy | None = None
     device_info_policy: DeviceInfoPolicy | None = None
@@ -162,6 +171,8 @@ class ProgramEnvironment:
     video_state_policy: VideoStatePolicy | None = None
     rom: ProgramRom | None = None
     dosbox_int21_entry_policy: DosBoxInt21EntryPolicy8616 | None = None
+    bios_clock_policy: BiosClockPolicy | None = None
+    dosbox_parent_stack: DosboxParentStackSnapshot | None = None
 
     def __post_init__(self) -> None:
         """Validate the arena shape, ceiling and complete register file."""
@@ -190,7 +201,18 @@ class ProgramEnvironment:
         check_vector_policy(self.vector_policy, self.memory_layout())
         check_video_policy(self.video_policy, self.memory_layout())
         self._check_video_state()
+        self._check_bios_clock()
         check_rom(self.rom)
+
+    def _check_bios_clock(self) -> None:
+        """Require initialized IVT and BDA bytes for the optional clock summary."""
+        if self.bios_clock_policy is None:
+            return
+        if not isinstance(self.bios_clock_policy, BiosClockPolicy):
+            raise ValueError("bios_clock_policy requires a typed BIOS clock policy")
+        memory = self.memory_layout()
+        if not memory.contains(BIOS_CLOCK_VECTOR * 4, 4) or not memory.contains(BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES):
+            raise ValueError("bios_clock requires the complete vector and clock BDA bytes")
 
     def _check_entry_policy(self) -> None:
         """Require an explicitly typed entry premise bound to this PSP."""
@@ -199,12 +221,31 @@ class ProgramEnvironment:
 
     def _check_resize_policy(self, allocation_size: int) -> None:
         """Dispatch the optional declared resize profile on its type."""
-        if isinstance(self.resize_policy, TailResizePolicy):
+        if isinstance(self.resize_policy, (TailResizePolicy, KvikdosSplitTailPolicy)):
+            if isinstance(self.resize_policy, KvikdosSplitTailPolicy) and self.dosbox_int21_entry_policy is not None:
+                raise ValueError("split-tail resize requires the kvikdos interrupt frame")
             self.resize_policy.check_arena(self.psp_segment, allocation_size)
         elif isinstance(self.resize_policy, DosboxResizePolicy):
             self._check_dosbox_resize(self.resize_policy)
         elif self.resize_policy is not None:
             raise ValueError("resize_policy requires a declared typed resize policy")
+
+        self._check_dosbox_parent_stack()
+
+    def _check_dosbox_parent_stack(self) -> None:
+        """Bind the separate kernel snapshot without granting any guest memory access."""
+        snapshot = self.dosbox_parent_stack
+        if snapshot is None:
+            return
+        if not isinstance(snapshot, DosboxParentStackSnapshot) or self.dosbox_int21_entry_policy is None:
+            raise ValueError("DOSBox parent stack requires a typed snapshot and DOSBox entry policy")
+        if snapshot.parent_psp == self.psp_segment:
+            raise ValueError("DOSBox parent stack cannot name the child PSP")
+        regions = self.memory_layout().ranges
+        if self.rom is not None:
+            regions = (*regions, *self.rom.ranges)
+        if any(region.overlaps(address, size) for region in regions for address, size in snapshot.input_spans()):
+            raise ValueError("DOSBox parent stack overlaps guest memory or declared ROM")
 
     def _check_dosbox_resize(self, policy: DosboxResizePolicy) -> None:
         """Bind the DOSBox allocator to this exact PSP arena and entry premise.
@@ -393,6 +434,10 @@ def _boot_identity(image: Real16Image, exe: MzExe, environment: ProgramEnvironme
         "video_state_policy": video_state_document(environment.video_state_policy),
         "rom": rom_document(environment.rom),
         "dosbox_int21_entry": dosbox_entry_policy_document(environment.dosbox_int21_entry_policy),
+        **({"dosbox_parent_stack": environment.dosbox_parent_stack.identity_document()}
+           if environment.dosbox_parent_stack is not None else {}),
+        **({"bios_clock": bios_clock_policy_document(environment.bios_clock_policy)}
+           if environment.bios_clock_policy is not None else {}),
     })
     environment_digest = hashlib.sha256(
         environment.psp_segment.to_bytes(2, "little")

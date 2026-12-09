@@ -9,12 +9,11 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final, Protocol, cast
 
+import cython
 from angr.sim_variable import SimStackVariable
 
 from .stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
@@ -34,6 +33,7 @@ class _FunctionBoundary(Protocol):
     """Argument list supplied by native structured codegen."""
 
     arg_list: Sequence[_ArgumentBoundary] | None
+    variables_in_use: Mapping[object, object]
 
 
 class _ArgumentBoundary(Protocol):
@@ -59,4 +59,17 @@ def machine_bp_stack_object_name_8616(offset: cython.longlong, *, codegen: objec
             bp_offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
             if bp_offset == offset:
                 return f"arg_{offset:x}"
-    return f"local_{abs(offset):x}"
+    name = f"local_{abs(offset):x}"
+    try:
+        variables = cast(_CodegenBoundary, codegen).cfunc.variables_in_use
+    except AttributeError:
+        return name
+    if isinstance(variables, Mapping):
+        for variable in variables:
+            if not isinstance(variable, SimStackVariable) or variable.name != name:
+                continue
+            existing = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+            if existing is not None and existing != offset:
+                direction = "minus" if offset < 0 else "plus"
+                return f"local_bp_{direction}_{abs(offset):x}"
+    return name

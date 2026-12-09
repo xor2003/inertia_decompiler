@@ -14,15 +14,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
 from enum import StrEnum
 
+import cython
+
 from .core import IRInstr, IRValue, MemSpace
-import operator
 
 
 class ScalarBinaryKind8616(StrEnum):
@@ -30,6 +29,7 @@ class ScalarBinaryKind8616(StrEnum):
 
     ADD = "Add"
     SUB = "Sub"
+    MUL = "Mul"
     AND = "And"
     OR = "Or"
     XOR = "Xor"
@@ -46,7 +46,7 @@ _SCALAR_BINARY_OPS_8616: dict[str, tuple[ScalarBinaryKind8616, cython.longlong]]
 _SCALAR_CONVERSIONS_8616: dict[str, tuple[cython.longlong, cython.longlong, cython.bint]] = {
     f"Iop_{source}{sign}to{target}": (source, target, sign == "S")
     for source in iter((1, 8, 16, 32, 64)) for target in iter((1, 8, 16, 32, 64))
-    for sign in iter((tuple(("U", "S")) if source < target else tuple(("",)))) if source != target
+    for sign in iter(("U", "S") if source < target else ("",)) if source != target
 }
 
 

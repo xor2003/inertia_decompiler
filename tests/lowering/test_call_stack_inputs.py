@@ -59,6 +59,38 @@ def _fixture(*, returns_call_value: bool = True, code: bytes | None = None, call
     return codegen, invoked
 
 
+def test_word_arguments_require_the_exact_outgoing_byte_stores():
+    from angr.sim_type import SimTypeChar
+    from angr.sim_variable import SimStackVariable
+
+    from inertia.alias.call_stack_positions import CallStackPosition8616
+    from inertia.lowering.call_stack_word_arguments import project_call_stack_word_arguments_8616
+    from inertia.semantics.callsite_summary import CallsiteSummary8616
+
+    codegen, call = _fixture(returns_call_value=False, target_arguments=(SimTypeShort(False), SimTypeShort(False)))
+    position = CallStackPosition8616(0x1000, 0x1000, 4, 0x1004, 0x1008, 0x1007, 2, -4, -6, -4)
+    summary = CallsiteSummary8616(
+        0x1004, 0x1008, 0x1007, "near", 2, (2, 2), 4, None, False,
+        push_arg_instruction_addrs=(0x1000, 0x1002),
+    )
+    byte = SimTypeChar(False).with_arch(codegen.project.arch)
+    stores = []
+    for offset, site in ((-2, 0x1000), (-1, 0x1000), (-4, 0x1002), (-3, 0x1002)):
+        stack = SimStackVariable(offset, 1, base="bp", region=0x1000)
+        lhs = c.CVariable(stack, variable_type=byte, codegen=codegen)
+        stores.append(c.CAssignment(lhs, c.CConstant(offset & 0xff, byte, codegen=codegen),
+                                    codegen=codegen, tags={"ins_addr": site}))
+    body = c.CStatements([*stores, call], codegen=codegen)
+    args = project_call_stack_word_arguments_8616(codegen, call, (body,), position, summary)
+    assert args is not None
+    assert len(args) == 2
+    assert args[0].expr.lhs.lhs.expr is stores[2].lhs
+    assert args[1].expr.lhs.lhs.expr is stores[0].lhs
+    assert args[0].expr.lhs.rhs.value == 0xff
+    stores[-1].tags["ins_addr"] = 0x1003
+    assert project_call_stack_word_arguments_8616(codegen, call, (body,), position, summary) is None
+
+
 def _wrapper(codegen):
     return codegen.cfunc.statements.statements[-1].retval.lhs
 

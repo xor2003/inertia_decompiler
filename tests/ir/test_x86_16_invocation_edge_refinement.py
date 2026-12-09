@@ -196,8 +196,9 @@ def test_round_cap_keeps_only_completed_proof(monkeypatch: pytest.MonkeyPatch) -
 def test_loop_seed_is_not_a_converged_branch_fact() -> None:
     """Backedge disagreement invalidates the initially known seed condition."""
     artifact=IRFunctionArtifact(0,(
-        IRBlock(0,(_branch(0,"cx",0,40),),successor_addrs=(10,40)),
+        IRBlock(0,(_branch(0,"cx",0,30),),successor_addrs=(10,30)),
         IRBlock(10,(IRInstr("MOV",IRValue(MemSpace.REG,name="cx",size=2),(_value(1),),size=2,addr=10),),successor_addrs=(0,)),
+        IRBlock(30, (_branch(30, "bx", 0, 40),), successor_addrs=(10, 40)),
         IRBlock(40,(IRInstr("NOP",None,(),addr=40),)),
     ))
     assert not _feasible(artifact,iterations=1).infeasible_edges
@@ -290,3 +291,20 @@ def test_downstream_callback_cannot_leave_opposite_dead_edges(callback: str) -> 
     assert result.converged
     assert result.infeasible_edges == ((0, 10),)
     assert 20 in result.live_blocks
+
+
+@pytest.mark.parametrize("backedge_ax", (0, 1))
+def test_seeded_loop_head_waits_for_executable_predecessors(backedge_ax: int) -> None:
+    """A backedge from an untaken arm cannot erase the seed that rules it out."""
+    ax = IRValue(MemSpace.REG, name="ax", size=2)
+    artifact = IRFunctionArtifact(0, (
+        IRBlock(0, (_branch(0, "ax", 0, 10),), successor_addrs=(10, 20)),
+        IRBlock(10, (_branch(10, "bx", 0, 40),), successor_addrs=(30, 40)),
+        IRBlock(20, (IRInstr("MOV", ax, (_value(1),), size=2, addr=20),), successor_addrs=(0,)),
+        IRBlock(30, (IRInstr("MOV", ax, (_value(backedge_ax),), size=2, addr=30),), successor_addrs=(0,)),
+        IRBlock(40, ()),
+    ))
+    result = _feasible(artifact)
+    assert result.converged
+    assert ((0, 20) in result.infeasible_edges) == (backedge_ax == 0)
+    assert (20 in result.live_blocks) == (backedge_ax == 1)

@@ -1513,9 +1513,10 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
     context = FrozenCompilerContext("test", "small", "/test", "/test/evidence", "d" * 64, "e" * 64)
     contract = FrozenCaseCompositionInput((target,), target, "f" * 64, (), b"exit=255", context, 0x10000)
     payload = "int sub_10010(void) { return 255; }"
+    premise = _conditional_entry_premise()
     composition = ConditionalCaseComposition(
         CaseCompositionStatus.CONDITIONAL_READY, ((target, payload),),
-        ((target.address, '{"status":"conditional"}'),), contract,
+        ((target.address, json.dumps(premise)),), contract,
     )
     if not ready:
         composition = ConditionalCaseComposition(CaseCompositionStatus.INVENTORY_REFUSED)
@@ -1539,10 +1540,12 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
         order.append("decompile")
         return False, tmp_path / "stdout.c", tmp_path / "stderr.log", 1.0, {"returncode": 5}
 
-    def rebuild(_options: object, source: Path, _profile: dict, *, main_address: int) -> tuple:
+    def rebuild(_options: object, source: Path, _profile: dict, *, main_address: int, entry_premise: dict | None) -> tuple:
         assert ready, "incomplete inventories must never reach compilation"
         assert order == ["freeze", "decompile"]
-        assert source.read_text() == payload + "\n"
+        assert payload in source.read_text()
+        assert entry_premise == premise["payload"]["declaration"]["spec"]
+        assert _profile["conditional_case"]["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
         assert main_address == target.address
         return True, "", "", "", "", 255, "", ""
 
@@ -1557,7 +1560,7 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
         decompile_cod_path=None, decompile_max_functions=0, expected_exit_code=255,
         decompile_declared_input=tmp_path / "entry.json",
     )
-    assert result[0] is False
+    assert result[0] is ready
     if not ready:
         assert result[3:6] == (False, False, None)
         return
@@ -1566,7 +1569,7 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
     assert report["returncode"] == 5
     assert report["conditional_case"]["unconditional_acceptance"] is False
     assert report["conditional_case"]["premises"] == [
-        {"address": target.address, "premise": {"status": "conditional"}},
+        {"address": target.address, "premise": premise},
     ]
 
 
@@ -1989,7 +1992,7 @@ def test_rebuild_includes_owned_integer_and_boolean_headers_without_changing_bod
         decompile_rizin_timeout=8, decompile_force_rizin_8616=False,
         decompile_ignore_local_sidecar_hints=True, decompile_pat_backend=None,
         decompile_signature_catalog=None, decompile_fallback_rebuild=None,
-        memory_model=MSCMemoryModel.SMALL, toolchain=None,
+        memory_model=MSCMemoryModel.SMALL, toolchain=None, decompile_declared_input=None,
     )
     profile: dict[str, object] = {}
 
@@ -2004,6 +2007,7 @@ def test_rebuild_includes_owned_integer_and_boolean_headers_without_changing_bod
         assert profile['recompiled_source_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
         return False, '', '', '', ''
 
+    monkeypatch.setattr(example_builder, '_lookup_sidecar_code_labels', lambda *args, **kwargs: {})
     monkeypatch.setattr(example_builder, '_compile_and_link', compile_source)
     result = example_builder._rebuild_and_run(options, source, profile, main_address=0x1000)
     assert result[0] is False

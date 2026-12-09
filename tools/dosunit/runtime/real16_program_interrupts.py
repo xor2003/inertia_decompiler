@@ -19,6 +19,13 @@ INTERRUPT_ENTRY_MODEL: str = "real16_int21_stack_v1"
 VIDEO_INTERRUPT_ENTRY_MODEL: str = "real16_int21_int10_stack_v2"
 
 
+def interrupt_entry_model(*, video: bool, clock: bool) -> str:
+    """Name the entry model shared by replay identity and its public report."""
+    if clock:
+        return "real16_int21_int10_int1a_stack_v3" if video else "real16_int21_int1a_stack_v3"
+    return VIDEO_INTERRUPT_ENTRY_MODEL if video else INTERRUPT_ENTRY_MODEL
+
+
 class InterruptFrameRefusal(StrEnum):
     """Unsupported instruction shape or insufficient evidence for stack writes."""
 
@@ -50,13 +57,16 @@ def program_interrupt_frame(
     bytes must be explicitly declared and disjoint from executable code.
     Validation happens before any guest state or external service is mutated.
     """
-    if type(vector) is not int or vector not in (0x10, 0x21) or instruction != bytes((0xCD, vector)):
+    if type(vector) is not int or vector not in (0x10, 0x1A, 0x21) or instruction != bytes((0xCD, vector)):
         return InterruptFrameRefusal.ENCODING
     if instruction_pointer.offset + 2 > 0xFFFF:
         return InterruptFrameRefusal.FALLTHROUGH_WRAP
-    if stack.offset < 6:
+    # SP=0 is the exclusive top of the segment: all three pushed words
+    # occupy FFFAh through FFFFh. Offsets 1..5 would split the frame.
+    stack_top = stack.offset or 0x10000
+    if stack_top < 6:
         return InterruptFrameRefusal.WRAP
-    address = stack.linear() - 6
+    address = (stack.segment << 4) + stack_top - 6
     if not memory.contains(address, 6):
         return InterruptFrameRefusal.UNDECLARED
     if any(region.overlaps(address, 6) for region in code_ranges):

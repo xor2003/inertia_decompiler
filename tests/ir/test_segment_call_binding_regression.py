@@ -13,9 +13,20 @@ from types import SimpleNamespace
 
 import angr
 import pytest
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.semantics.callsite_summary import caller_return_use_program_scope_8616
 from inertia.frontend.x86_16.control_coordinates import ControlAddressDomain
+from inertia.frontend.x86_16.frontend_caller_return_use_program import (
+    current_caller_return_use_program_evidence_8616,
+)
+from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    DecodedDirectCallsite8616,
+    DecodedDirectCallsiteIndex8616,
+    DecodedDirectCallsiteIndexStats8616,
+)
+from inertia.frontend.x86_16.frontend_function_boundary import (
+    exact_function_range_boundary_8616,
+)
 from inertia.ir import (
     IRBlock,
     IRInstr,
@@ -37,21 +48,11 @@ from inertia.ir.segment_call_preservation import (
     SegmentCallPreservationFailure8616,
     SegmentCallPreservationResult8616,
     prove_segment_call_preservation_8616,
+    segment_call_dependency_traversal_scope_8616,
 )
 from inertia.ir.segment_effect_closure import prove_segment_effect_closure_8616
 from inertia.ir.vex_import import build_x86_16_ir_function_artifact
-
-from inertia.frontend.x86_16.frontend_caller_return_use_program import (
-    current_caller_return_use_program_evidence_8616,
-)
-from inertia.frontend.x86_16.frontend_direct_callsite_index import (
-    DecodedDirectCallsite8616,
-    DecodedDirectCallsiteIndex8616,
-    DecodedDirectCallsiteIndexStats8616,
-)
-from inertia.frontend.x86_16.frontend_function_boundary import (
-    exact_function_range_boundary_8616,
-)
+from inertia.semantics.callsite_summary import caller_return_use_program_scope_8616
 from inertia.semantics.direct_near_call_target_binding import (
     DirectNearCallCoordinates8616,
     DirectNearCallTargetBindingFailure8616,
@@ -181,6 +182,17 @@ def test_symbolic_near_call_preserves_unchanged_segments() -> None:
         project, block=block, instruction=call, decoded=entry,
     )
     assert binding.complete and binding.target_addr == _CALLEE_RET
+
+
+def test_call_preservation_cannot_renew_an_exhausted_request() -> None:
+    """A proof constructed under an existing request inherits its remaining budget."""
+    proof = _prove(_project(_CODE_LEAF_RET), (0x1000, 0x1004), (_CALLEE_RET, 0x1007), 0x1000)
+    assert proof.complete
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.remaining_proofs = 0
+        refused = prove_segment_call_preservation_8616(proof.caller, proof.callee, proof.index, proof.callsite_addr)
+        assert refused.failure is SegmentCallPreservationFailure8616.DEPENDENCY_BUDGET_EXHAUSTED
+        assert traversal.remaining_proofs == 0
 
 
 def test_changed_callee_segment_drops_only_written_register() -> None:

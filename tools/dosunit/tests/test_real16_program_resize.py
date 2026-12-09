@@ -177,13 +177,17 @@ def test_native_captured_transition_has_exact_response() -> None:
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_public_resize_cli_and_schema_agree(tmp_path: Path, changed: bool) -> None:
+@pytest.mark.parametrize("split", [False, True])
+def test_public_resize_cli_and_schema_agree(tmp_path: Path, changed: bool, split: bool) -> None:
     """The public manifest/report path must preserve allocator effects and verdicts."""
     env = environment()
+    profile = resize_policy_document(POLICY)
+    if split:
+        profile = {"profile": "kvikdos_psp_split_tail", "segment": 256, "mcb_hex": "5a0001009f0000b24b56314b50523047"}
     manifest = {"schema": "dosunit.real16_program_environment.v1", "environment": {
         "psp_segment": env.psp_segment, "allocation_hex": env.allocation.hex(),
         "registers": dict(env.registers), "fs": env.fs, "gs": env.gs,
-        "dos_resize": resize_policy_document(POLICY),
+        "dos_resize": profile,
     }}
     schemas = Path(__file__).resolve().parents[3] / "tools/dosunit/schemas"
     jsonschema.validate(manifest, json.loads((schemas / "dosunit.real16_program_environment.v1.schema.json").read_text()))
@@ -203,4 +207,57 @@ def test_public_resize_cli_and_schema_agree(tmp_path: Path, changed: bool) -> No
     jsonschema.validate(result, json.loads((schemas / "dosunit.real16_program_replay.v1.schema.json").read_text()))
     assert result["agreement"] == ("mismatched" if changed else "agreed")
     assert result["proof_status"] == "not_established_by_execution"
-    assert result["contract"]["services"]["dos_resize"] == resize_policy_document(POLICY)
+    assert result["contract"]["services"]["dos_resize"] == profile
+
+
+def _split_resize_boot(paragraphs: int):
+    """Round-trip the public profile and bind it to a real MZ image."""
+    from dataclasses import replace
+
+    doc = {"profile": "kvikdos_psp_split_tail", "segment": 0x100, "mcb_hex": "5a0001009f0000b24b56314b50523047"}
+    policy = parse_resize_policy(doc)
+    assert resize_policy_document(policy) == doc
+    image = bytearray(mz(bytes.fromhex(resize_code(paragraphs))))
+    image[12:14] = b"\xff\xff"
+    return program_from_mz_bytes(bytes(image), replace(environment(), resize_policy=policy))
+
+
+def test_psp_owned_split_resize_replays_both_headers() -> None:
+    """The MZ replay publishes both native MCB effects at their observed addresses."""
+    boot = _split_resize_boot(0x107b)
+    result = replay_program(boot, instruction_limit=100)
+    assert result.status is ProgramStatus.TERMINATED
+    assert compare_programs(result, result) is ProgramAgreement.AGREED
+    writes = dict(result.writes)
+    assert writes[0xff0] == b"M"
+    assert writes[0xff3] == bytes.fromhex("7b10")
+    assert writes[0x117b0] == bytes.fromhex("5a0000848e7b10b24b56314b50523047")
+    assert result.events[0].kind is ProgramEventKind.DOS_RESIZE
+    receipt = result.events[0].data
+    assert resize_receipt_complete(receipt)
+    for index in range(26, len(receipt)):
+        altered = bytearray(receipt)
+        altered[index] ^= 1
+        assert not resize_receipt_complete(bytes(altered))
+
+
+@pytest.mark.parametrize("paragraphs, kind", [
+    (0x10, ProgramEventKind.CODE_WRITE),
+    (0x9eff, ProgramEventKind.HOST_TERMINATION),
+])
+def test_split_resize_refusals_have_no_guest_return(paragraphs, kind) -> None:
+    result = replay_program(_split_resize_boot(paragraphs), instruction_limit=100)
+    assert result.status is ProgramStatus.UNSUPPORTED
+    assert result.exit_code is None
+    assert result.events[-1].kind is kind
+    assert all(address >= 0x1000 for address, _ in result.writes)
+    assert compare_programs(result, result) is ProgramAgreement.INCOMPLETE
+
+
+@pytest.mark.parametrize("paragraphs, carry", [(0x9f00, 0), (0x9f01, 1)])
+def test_split_resize_no_header_change(paragraphs: int, carry: int) -> None:
+    result = replay_program(_split_resize_boot(paragraphs), instruction_limit=100)
+    assert result.status is ProgramStatus.TERMINATED
+    assert compare_programs(result, result) is ProgramAgreement.AGREED
+    assert dict(result.registers)["eflags"] & 1 == carry
+    assert len(result.writes) == 1  # architectural interrupt frame

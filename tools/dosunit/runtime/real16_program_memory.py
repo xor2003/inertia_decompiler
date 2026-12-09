@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from inertia.frontend.real16_dosbox_resize import DOSBOX_MCB_BYTES, DosboxMcbEntry, DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
 from tools.dosunit.runtime.real16_program_resize import DOSBOX_CHAIN_ENTRY_LIMIT, TailResizePolicy
 from tools.dosunit.runtime.real16_replay_model import PAGE_SIZE, LinearRange, SegOffset
 
@@ -118,7 +119,7 @@ def _dosbox_header_supplied(chunks: list[tuple[int, bytes]], entry: DosboxMcbEnt
 
 def program_memory_layout(
     psp_segment: int, allocation: bytes, extra: tuple[InitialMemoryRegion, ...],
-    resize: TailResizePolicy | DosboxResizePolicy | None,
+    resize: TailResizePolicy | KvikdosSplitTailPolicy | DosboxResizePolicy | None,
 ) -> ProgramMemoryLayout:
     """Unify allocation, optional allocator metadata and explicit extra RAM."""
     if not isinstance(extra, tuple) or len(extra) > MAX_EXTRA_REGIONS:
@@ -128,7 +129,7 @@ def program_memory_layout(
     chunks = [(psp_segment * 16, allocation)]
     chunks.extend((region.start.linear(), region.data) for region in extra)
     header_allowance = 0
-    if isinstance(resize, TailResizePolicy):
+    if isinstance(resize, (TailResizePolicy, KvikdosSplitTailPolicy)):
         chunks.append((resize.metadata_address, resize.initial_mcb))
     elif isinstance(resize, DosboxResizePolicy):
         if len(resize.chain) > DOSBOX_CHAIN_ENTRY_LIMIT:

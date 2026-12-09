@@ -18,6 +18,7 @@ import operator
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,7 @@ from tools.compiler_toolchain.conditional_case_composition import (  # noqa: E40
 )
 from tools.compiler_toolchain.conditional_case_inventory import load_final_function_attempts  # noqa: E402
 from tools.compiler_toolchain.conditional_case_request import (  # noqa: E402
+    ConditionalCaseRequest,
     ConditionalCaseRequestStatus,
     PreparedConditionalCaseRequest,
     prepare_conditional_case_request,
@@ -84,7 +86,11 @@ from tools.compiler_toolchain.msc6_function_targets import (  # noqa: E402
     bind_function_targets,
 )
 from tools.compiler_toolchain.msc6_memory_model import MSCMemoryModel  # noqa: E402
-from tools.compiler_toolchain.msc6_original_evidence import record_original_execution  # noqa: E402
+from tools.compiler_toolchain.msc6_original_evidence import (  # noqa: E402
+    KvikdosLaunch,
+    bound_kvikdos_stdin,
+    record_original_execution,
+)
 from tools.compiler_toolchain.msc6_pointer_memory_harness import POINTER_MEMORY_HARNESS_MAIN  # noqa: E402
 from tools.compiler_toolchain.msc6_runtime_gate_artifacts import retain_focused_output  # noqa: E402
 from tools.compiler_toolchain.msc6_runtime_support import (  # noqa: E402
@@ -1335,19 +1341,25 @@ def _resolve_toolchain_spec(
         return msc6_ax_toolchain(root=msc6_root, memory_model=memory_model)
     if toolchain.toolchain_root != msc6_root or toolchain.memory_model is not memory_model:
         raise ValueError("Toolchain root and memory model must match the selected compiler toolchain")
-    if toolchain.kvikdos_executable is not None:
-        if kvikdos is None or kvikdos.resolve() != toolchain.kvikdos_executable.resolve():
-            raise ValueError(
-                f"Profile {toolchain.profile_id!r} pins kvikdos "
-                f"{toolchain.kvikdos_executable}; invoked {kvikdos}"
-            )
-        if toolchain.kvikdos_sha256 is not None and (
-            hashlib.sha256(kvikdos.read_bytes()).hexdigest() != toolchain.kvikdos_sha256
-        ):
-            raise ValueError(
-                f"Profile {toolchain.profile_id!r} pins a different verified kvikdos binary"
-            )
+    _verify_kvikdos_runner(toolchain, kvikdos)
     return toolchain
+
+
+def _verify_kvikdos_runner(toolchain: CompilerToolchain, kvikdos: Path | None) -> str | None:
+    """Check the selected executable against the profile and return its measured digest."""
+    if toolchain.kvikdos_executable is None:
+        return None
+    if kvikdos is None or kvikdos.resolve() != toolchain.kvikdos_executable.resolve():
+        raise ValueError(
+            f"Profile {toolchain.profile_id!r} pins kvikdos "
+            f"{toolchain.kvikdos_executable}; invoked {kvikdos}"
+        )
+    if toolchain.kvikdos_sha256 is None:
+        return None
+    digest = hashlib.sha256(kvikdos.read_bytes()).hexdigest()
+    if digest != toolchain.kvikdos_sha256:
+        raise ValueError(f"Profile {toolchain.profile_id!r} pins a different verified kvikdos binary")
+    return digest
 
 
 def _compile_extra_sources(
@@ -1873,6 +1885,7 @@ def _run_example(
     timeout: int = 30,
     toolchain: CompilerToolchain | None = None,
     run_tag: str = "RUN",
+    launches: list[KvikdosLaunch] | None = None,
 ) -> tuple[bool, int | None, str, str]:
     """Run one DOS image using the selected runner and explicit host DPMI policy."""
     if toolchain is not None and toolchain.run_backend is CompileBackend.DOSBOX:
@@ -1889,12 +1902,28 @@ def _run_example(
         "--prog=" + f"c:\\{exe_path.name}",
         f"c:\\{exe_path.name}",
     ]
+    digest = _verify_kvikdos_runner(toolchain, kvikdos) if toolchain is not None else None
+    launch = None
+    if digest is not None:
+        # Execute the exact path checked above even when PATH contains a namesake.
+        cmd[0] = str(kvikdos.resolve())
     try:
-        proc = _run(cmd, timeout=timeout)
+        if digest is not None and launches is not None:
+            mounted_image = out_dir / exe_path.name
+            image_digest = hashlib.sha256(mounted_image.read_bytes()).hexdigest()
+            with bound_kvikdos_stdin() as (stdin_fd, stdin_type):
+                launch = KvikdosLaunch(
+                    digest, image_digest, tuple(cmd), (stdin_type, stat.S_IFIFO, stat.S_IFIFO)
+                )
+                proc = _run(cmd, timeout=timeout, stdin_fd=stdin_fd)
+        else:
+            proc = _run(cmd, timeout=timeout)
     except subprocess.TimeoutExpired as ex:
         stdout_data = ex.stdout.decode("utf-8", errors="replace") if isinstance(ex.stdout, bytes) else (ex.stdout or "")
         stderr_data = ex.stderr.decode("utf-8", errors="replace") if isinstance(ex.stderr, bytes) else (ex.stderr or "")
         return False, None, stdout_data, stderr_data + "\nruntime timeout\n"
+    if launches is not None and launch is not None:
+        launches.append(launch)
     return proc.returncode == 0, proc.returncode, proc.stdout, proc.stderr
 
 
@@ -4036,7 +4065,21 @@ def _decompile_and_validate(
     if first is not None:
         return first
 
-    prepared = _prepare_declared_sweep(options, decompile_declared_input)
+    preflight_started = time.monotonic()
+    request = _prepare_declared_sweep(options, decompile_declared_input)
+    if request is not None and request.status not in {
+        ConditionalCaseRequestStatus.READY, ConditionalCaseRequestStatus.NO_FUNCTION_ENTRY,
+    }:
+        dec_out = out_dir / f"{exe_path.stem}.declared-preflight.c"
+        dec_err = out_dir / f"{exe_path.stem}.declared-preflight.err"
+        dec_out.write_text("", encoding="utf-8")
+        dec_err.write_text(f"{request.status.value}: {request.detail}\n", encoding="utf-8")
+        profile_json = json.dumps({
+            "declared_preflight_status": request.status.value,
+            "declared_preflight_detail": request.detail,
+        })
+        return _failed_decompile_result(dec_out, dec_err, time.monotonic() - preflight_started, 0, profile_json)
+    prepared = request.prepared if request is not None else None
     decompile_ok, dec_out, dec_err, decompile_elapsed, decompile_profile = _decompile(
         exe_path,
         out_dir,
@@ -4127,7 +4170,7 @@ def _decompile_and_validate(
 
 def _prepare_declared_sweep(
     options: _DecompileValidateOptions, declaration: Path | None,
-) -> PreparedConditionalCaseRequest | None:
+) -> ConditionalCaseRequest | None:
     """Freeze declared selection and expected observations before worker execution."""
     if declaration is None:
         return None
@@ -4136,13 +4179,10 @@ def _prepare_declared_sweep(
         "expected_exit_code": options.expected_exit_code,
         "expected_stdout_contains": options.expected_stdout_contains,
     }, sort_keys=True).encode()
-    request = prepare_conditional_case_request(
+    return prepare_conditional_case_request(
         binary_path=options.exe_path, declaration_path=declaration,
         compiler_context=context, observations=observations,
     )
-    if request.status not in {ConditionalCaseRequestStatus.READY, ConditionalCaseRequestStatus.NO_FUNCTION_ENTRY}:
-        raise ValueError(f"Declared sweep refused ({request.status.value}): {request.detail}")
-    return request.prepared
 
 
 def _compose_retained_sweep(
@@ -4549,6 +4589,13 @@ def _decompile_failure_result(
             selected_functions,
             profile_json,
         )
+    return _failed_decompile_result(dec_out, dec_err, decompile_elapsed, selected_functions, profile_json)
+
+
+def _failed_decompile_result(
+    dec_out: Path, dec_err: Path, decompile_elapsed: float, selected_functions: int, profile_json: str,
+) -> _DecompileValidateResult:
+    """Retain failure diagnostics in a case with no rebuilt program."""
     return (
         False,
         dec_out,
@@ -4802,35 +4849,22 @@ def _cod_block_matches(
 def _decompile_space_base(options: _DecompileValidateOptions) -> int | None:
     """Return the flat base the decompile used for function addressing.
 
-    Declared-input runs load at the authenticated ``load_segment`` recorded
-    per function entry; un-declared runs use the harness label space at
-    0x10000. ``None`` means the base cannot be established and every
-    decompiler-space address mapping is a typed non-result.
+    The authenticated program boot owns the image load segment, including
+    declarations without any function-entry captures. Its reader verifies
+    each supplied entry against the same boot and rejects inconsistent input.
     """
     if options.decompile_declared_input is None:
-        return 0x10000
-    try:
-        document = json.loads(options.decompile_declared_input.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    image_sha = document.get("source_sha256")
-    try:
-        exe_sha = hashlib.sha256(options.exe_path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-    if not isinstance(image_sha, str) or image_sha != exe_sha:
-        return None
-    entries = document.get("function_entries")
-    if not isinstance(entries, list) or not entries:
-        return None
-    segments = {
-        entry.get("load_segment") for entry in entries if isinstance(entry, dict)
-    }
-    if len(segments) != 1 or any(not isinstance(entry, dict) for entry in entries):
-        return None
-    segment = segments.pop()
-    return segment << 4 if type(segment) is int else None
+        return _LABEL_SPACE_BASE
 
+    from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+
+    try:
+        declaration = read_declared_real16_input_8616(
+            options.decompile_declared_input, options.exe_path.read_bytes()
+        )
+    except (OSError, ValueError):
+        return None
+    return declaration.boot.image.load_segment << 4
 
 
 _LABEL_SPACE_BASE = 0x10000
@@ -5462,6 +5496,7 @@ def _build_example(
     run_exit_code: int | None = None
     run_stdout = ""
     run_stderr = ""
+    launches: list[KvikdosLaunch] = []
     if build_ok and exe_path.exists():
         _, run_exit_code, run_stdout, run_stderr = _run_example(
             exe_path,
@@ -5469,7 +5504,7 @@ def _build_example(
             kvikdos=args.kvikdos,
             timeout=args.stage_timeout if args.stage_timeout is not None else 30,
             toolchain=toolchain,
-            run_tag="ORIG",
+            run_tag="ORIG", launches=launches,
         )
         run_ok = run_exit_code == args.harvest_success_code and (
             args.harvest_stdout_contains is None
@@ -5482,6 +5517,7 @@ def _build_example(
         stdout=run_stdout, stderr=run_stderr,
         compile_output=(c_out, c_err), link_output=(l_out, l_err),
         expected_stdout_contains=args.harvest_stdout_contains,
+        launch=launches[0] if launches else None,
         build_artifacts={
             "exe": exe_path, "obj": obj_path, "map": map_path, "cod": cod_path,
         },

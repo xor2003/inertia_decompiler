@@ -619,3 +619,187 @@ def test_shared_resize_contract_imports_lightweight(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
     )
+
+
+def _split_tail_environment() -> ProgramEnvironment:
+    """Construct the fresh signed allocator state of the pinned launcher."""
+    from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
+
+    head = bytes.fromhex("5a0001009f0000b24b56314b50523047")
+    return replace(_environment(), resize_policy=KvikdosSplitTailPolicy(0x100, head))
+
+
+def test_split_tail_crosses_resize_and_retains_both_headers() -> None:
+    """The prefix can use the native response only with its matching split-tail boot."""
+    env = _split_tail_environment()
+    boot = _boot(env=env)
+    project, _, coverage = _world(boot, len(CALLER_RESIZE))
+    relation = _resize_relation(env, RESIZE_INT_ADDR)
+    premise = _resize_premise(project, coverage, RESIZE_CALL_ADDR, boot, (relation,))
+    assert premise.complete
+    receipt, = premise.service_consumptions
+    assert receipt.split_request == (PSP_SEGMENT, 0x40)
+    assert receipt.metadata_after[:5] == bytes.fromhex("4d00014000")
+    assert receipt.split_writes == (
+        (0x1400, bytes.fromhex("5a0000bf9e4000b24b56314b50523047")),
+        (0xff0, b"M"), (0xff3, bytes.fromhex("4000")),
+    )
+
+@pytest.mark.parametrize(
+    ("request_size", "failure"),
+    [
+        (0x9EFF, Real16InvocationFailure8616.DECLARED_SERVICE_HOST_TERMINATION),
+        (0x10, Real16InvocationFailure8616.CODE_WRITE_VIOLATION),
+    ],
+)
+def test_split_tail_refuses_without_committing_resize(
+    request_size: int, failure: Real16InvocationFailure8616,
+) -> None:
+    """A host abort or free header inside live code cannot supply a guest return."""
+    caller = CALLER_RESIZE[:9] + request_size.to_bytes(2, "little") + CALLER_RESIZE[11:]
+    env = _split_tail_environment()
+    boot = _boot(caller, env)
+    project, _, coverage = _world(boot, len(caller))
+    relation = _resize_relation(env, RESIZE_INT_ADDR)
+    premise = _resize_premise(project, coverage, RESIZE_CALL_ADDR, boot, (relation,))
+    assert premise.failure is failure
+    assert not premise.service_consumptions
+
+
+@pytest.mark.parametrize(("paragraphs", "jump", "carry"), [("4000", "72", False), ("ffff", "73", True)], ids=["success", "failure"])
+def test_resize_carry_and_direction_survive_partial_flags(paragraphs, jump, carry) -> None:
+    """The modeled resize answer excludes the opposite branch and preserves STD."""
+    before = bytes.fromhex("b80001 8ec0 b8004a bb" + paragraphs + " fd 09db")
+    # Unproved INT on the opposite branch would preclude the later CALL.
+    after = bytes.fromhex(jump + "02 eb02 cd20 e80100 c3")
+    code = before + bytes.fromhex("cd21") + after
+    env = _environment()
+    boot = _boot(code, env=env)
+    project, _, coverage = _world(boot, len(code))
+    service_ip = MODULE_BASE + len(before)
+    branch_ip = service_ip + 2
+    result = _resize_premise(project, coverage, MODULE_BASE + len(code) - 4, boot,
+                             (_resize_relation(env, service_ip),))
+    assert result.complete, result.failure
+    assert (branch_ip, branch_ip + 4) in result.infeasible_edges
+    assert result.service_consumptions[0].carry is carry
+    assert result.callsite_direction is True
+
+
+def test_immediate_rotate_in_resize_arithmetic_reaches_next_call():
+    """An immediate RCR in paragraph rounding has no unresolved count operation."""
+    code = bytes.fromhex("b8f8ff 050f00 50 d1d8 e80100 c3")
+    boot = _boot(code)
+    project, _, coverage = _world(boot, len(code))
+    domain = _resize_premise(project, coverage, MODULE_BASE + 9, boot)
+    assert domain.complete, domain.failure
+    assert dict(domain.callsite_call_state)["sp"] == 0xfc
+
+
+@pytest.mark.parametrize(("set_direction", "expected_di"), [(0xfc, 0x101), (0xfd, 0xff)])
+def test_scasb_uses_the_proven_direction_with_partial_flags(set_direction, expected_di):
+    """A known DF determines the index step even when the complete FLAGS word is unknown."""
+    code = bytes([set_direction]) + bytes.fromhex("bf0001 ae e80100 c3")
+    boot = _boot(code)
+    project, _, coverage = _world(boot, len(code))
+    domain = _resize_premise(project, coverage, MODULE_BASE + 5, boot)
+    assert domain.complete, domain.failure
+    assert dict(domain.callsite_call_state)["di"] == expected_di
+
+
+def test_proven_branch_around_call_reports_unreachable() -> None:
+    """A bypassed stack write cannot supply a refusal for a dead callsite."""
+    code = bytes.fromhex("b80100 3d0100 7405 50 e80100 c3 c3")
+    boot = _boot(code)
+    project, _, coverage = _world(boot, len(code))
+    domain = _resize_premise(project, coverage, MODULE_BASE + 9, boot)
+    assert domain.failure is Real16InvocationFailure8616.CALLSITE_UNREACHABLE
+
+
+def _counted_copy_point(count: int, destination: int = 0x300, *, preheader_opcode: int = 0xe3):
+    """Build a DOS program copying NUL-terminated strings and recording their offsets."""
+    setup = bytes.fromhex("fc bd0002 bf") + destination.to_bytes(2, "little") + bytes.fromhex("be9000 c7044100 c744020000 b9") + count.to_bytes(2, "little")
+    body = bytes([preheader_opcode]) + bytes.fromhex("13 813c3b43 7405 897e00 45 45 ac aa 0ac0 75fa e2ed 894e00")
+    caller = setup + body + bytes.fromhex("e80100 c3")
+    image = caller + CALLEE_CODE
+    source = bytearray(_mz(image + bytes(2)))
+    source[0x1c:0x1e] = len(image).to_bytes(2, "little")
+    ranges = (LinearRange(MODULE_BASE, len(caller)), LinearRange(MODULE_BASE + len(caller), 1))
+    boot = program_from_mz_bytes(bytes(source), _environment(), code_ranges=ranges)
+    project, _, coverage = _world(boot, len(caller))
+    return _resize_premise(project, coverage, MODULE_BASE + len(setup) + len(body), boot)
+
+
+@pytest.mark.parametrize(("count", "expected_bp", "expected_di"), [(0, 0x200, 0x300), (1, 0x202, 0x302), (2, 0x204, 0x303)])
+def test_counted_string_copy_transports_each_proven_store(count: int, expected_bp: int, expected_di: int) -> None:
+    """Known string terminators and LOOP counts determine the final pointer-table address."""
+    point = _counted_copy_point(count)
+    assert point.complete, point.failure
+    state = dict(point.callsite_call_state)
+    assert (state["bp"], state["di"], state["cx"]) == (expected_bp, expected_di, 0)
+    memory = dict(point.callsite_memory.known)
+    assert memory[state["ss"] * 16 + expected_bp] == 0
+    if count:
+        assert memory[state["es"] * 16 + 0x300] == ord("A")
+        assert memory[state["es"] * 16 + 0x301] == 0
+
+
+def test_counted_copy_into_fetched_code_refuses() -> None:
+    """An exact itinerary still requires the native write guard on each store."""
+    point = _counted_copy_point(1, destination=0x100)
+    assert point.failure is Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+
+
+def test_counted_copy_beyond_visit_limit_keeps_ordinary_refusal() -> None:
+    """A partial itinerary cannot publish its stores or assume that the loop exited."""
+    point = _counted_copy_point(128)
+    assert point.failure is Real16InvocationFailure8616.STORE_ADDRESS_UNPROVEN
+
+
+def test_counted_copy_preserves_the_proven_preheader_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scalar prefix can prove JCXZ after the preliminary pass leaves both paths open."""
+    from inertia.ir import real16_invocation_domain as domain
+
+    original = domain.invocation_feasible_scope_8616
+
+    def keep_both_edges(**kwargs):
+        feasible = original(**kwargs)
+        return replace(feasible, live_blocks=frozenset(kwargs["dangerous"]), infeasible_edges=(), proven_edges=0)
+
+    monkeypatch.setattr(domain, "invocation_feasible_scope_8616", keep_both_edges)
+    point = _counted_copy_point(1)
+    assert point.complete, point.failure
+    assert dict(point.callsite_call_state)["bp"] == 0x202
+
+
+def test_counted_copy_keeps_unknown_bypass() -> None:
+    """A preheader JZ on unknown flags keeps the bypass and its distinct BP at the join."""
+    point = _counted_copy_point(1, preheader_opcode=0x74)
+    assert point.failure is Real16InvocationFailure8616.STORE_ADDRESS_UNPROVEN
+
+
+@pytest.mark.parametrize("successors", [[], [2]])
+def test_counted_preflight_reports_budget_on_last_branch(monkeypatch: pytest.MonkeyPatch, successors: list[int]) -> None:
+    """Both an uncertain branch and a proved exit must account the final transfer."""
+    import time
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_comparison_loop8616 as loops
+    from inertia.ir import real16_invocation_domain as domain
+    from inertia.ir.real16_path_memory8616 import PathMemory8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    ctx = SimpleNamespace(work_units=0, accounted_work_units=0, work_limit=10, deadline=time.monotonic() + 30)
+    loop = loops.ComparisonLoop8616(frozenset({1}), 0, 1, frozenset({(1, 2)}), counted=True)
+    seed = domain._PathState8616({}, PathMemory8616(), None)
+
+    def last_branch(context, artifact, block, bits, effect):
+        context.work_units += 11
+        return bits, successors
+
+    monkeypatch.setattr(domain, "_bind_path_block_before_transfer_8616", lambda *args: None)
+    monkeypatch.setattr(loops, "_branch_successors", last_branch)
+    with segment_call_dependency_traversal_scope_8616(census_work_limit=100) as ledger:
+        result = loops._counted_visits_8616(ctx, None, {1: None}, loop, seed, ())
+        assert result is domain.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+        assert ledger.census_work_units == 11

@@ -17,7 +17,6 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import cython
 
 from inertia.ir.core import IRBlock, IRInstr
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
@@ -26,6 +25,7 @@ from inertia.ir.scoped_call_stack_coordinates import (
     IRScopedCallStackCoordinates8616,
     prove_scoped_ir_call_stack_coordinates_8616,
 )
+from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
 
 from .call_return_segment import ReturnSegmentFrame8616
 from .call_stack_coordinates import prove_call_stack_coordinates_8616
@@ -52,6 +52,7 @@ def prove_scoped_call_stack_coordinates_8616(
     caller_scope: Real16InvocationDomain8616 | None,
     callee_scope: Real16InvocationDomain8616 | None,
     coverage: IRBoundaryCoverageResult8616 | None,
+    call_preservations: tuple[SegmentCallPreservationResult8616, ...] = (),
 ) -> IRScopedCallStackCoordinates8616:
     """Produce the dual-scope coordinate carrier or a typed refusal.
 
@@ -72,5 +73,6 @@ def prove_scoped_call_stack_coordinates_8616(
         summary.target_addr, frame_kind,
         caller_scope=caller_scope, callee_scope=callee_scope,
         coverage=coverage,
+        call_preservations=call_preservations,
     )
     return prove_scoped_ir_call_stack_coordinates_8616(coordinates, effect)

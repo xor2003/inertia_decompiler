@@ -35,17 +35,16 @@ typed refusals, never DOS errors and never silent success.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
 
+import cython
+
 from inertia.frontend.real16_resize_response8616 import INT21_RESIZE_FUNCTION_8616
-import dataclasses
-import operator
 
 __all__ = [
     "DOSBOX_ERR_INSUFFICIENT_MEMORY",
@@ -81,10 +80,11 @@ _WORD_MAXIMUM: cython.longlong = 0xFFFF
 
 
 @cython.ccall
-def _require_word(value: cython.longlong, field: object) -> None:
+def _require_word(value: object, field: str) -> cython.longlong:
     """Reject truncated or Boolean machine-word declarations."""
     if type(value) is not int or not 0 <= value <= _WORD_MAXIMUM:
         raise ValueError(f"{field} must be a 16-bit integer")
+    return value
 
 
 @cython.ccall
@@ -121,17 +121,6 @@ def _require_owned_final(chain: object, psp_segment: cython.longlong) -> None:
         raise ValueError("resize final block must not wrap the paragraph space")
     if operator.ne(final.owner, psp_segment):
         raise ValueError("resize final block must be owned by the declared PSP")
-
-
-@cython.ccall
-def _require_proven_inputs(segment: cython.longlong, paragraphs: cython.longlong, ax: cython.longlong) -> None:
-    """Require exact proven ES/BX words and the AH=4Ah service identity."""
-    field: object
-    value: object
-    for field, value in (("ES", segment), ("BX", paragraphs), ("AX", ax)):
-        _require_word(value, field)
-    if operator.ne(ax >> 8, DOSBOX_RESIZE_FUNCTION):
-        raise ValueError("resize requires INT21/AH4A")
 
 
 def _current_chain_refusal(
@@ -333,9 +322,9 @@ class DosboxResizeResponse:
 def dosbox_resize_response(
     policy: DosboxResizePolicy,
     *,
-    segment: cython.longlong,
-    paragraphs: cython.longlong,
-    ax: cython.longlong,
+    segment: object,
+    paragraphs: object,
+    ax: object,
     current_chain: Sequence[bytes] | None,
     new_header_before: object = None,
 ) -> DosboxResizeResponse | DosboxResizeRefusal:
@@ -354,7 +343,11 @@ def dosbox_resize_response(
     refusal: object
     if not isinstance(policy, DosboxResizePolicy):
         raise ValueError("resize requires a declared DOSBox policy")
-    _require_proven_inputs(segment, paragraphs, ax)
+    segment = _require_word(segment, "ES")
+    paragraphs = _require_word(paragraphs, "BX")
+    ax = _require_word(ax, "AX")
+    if ax >> 8 != DOSBOX_RESIZE_FUNCTION:
+        raise ValueError("resize requires INT21/AH4A")
     refusal = _current_chain_refusal(policy, current_chain)
     if refusal is not None:
         return refusal

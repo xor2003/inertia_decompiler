@@ -10,18 +10,20 @@ postprocess, or CLI/reporting work here. Never infer stack identity here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import hashlib
+import operator
+import typing
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
 
+import cython
+
 from .core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace, SegmentOrigin
-import dataclasses
-import operator
+
 DeclaredCallAdmission8616 = typing.TypeVar("DeclaredCallAdmission8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 SegmentCallPreservationResult8616 = typing.TypeVar("SegmentCallPreservationResult8616")
@@ -510,7 +512,7 @@ def transfer_block_with_instruction_states(
     enumerated segment registers across that one CALL boundary; it never
     substitutes for a real callee proof and grants nothing else.
     ``probe_call_retentions`` carries instruction-address-keyed segment sets
-    already certified by the byte-proven stack-probe template owner; a
+    from the native stack-probe certificate or the scoped return census; a
     retained callsite keeps its enumerated registers across that one CALL
     boundary and grants nothing else.
     """
@@ -554,7 +556,7 @@ def transfer_block_with_instruction_states(
                     and instr.addr in probe_call_retentions):
                 # The byte-proven stack-probe template writes no segment
                 # register on its only returning path; its certificate
-                # retains exactly these registers across this one boundary.
+                # and the scoped return census supply site-specific preserved registers.
                 preserved |= frozenset(probe_call_retentions[instr.addr])
             # This operation-local map is prepared by the authenticated solver.
             # Apply the conditional step only under the inductive CS identity.

@@ -190,7 +190,9 @@ def test_entry_chain_backedge_requires_the_original_must_meet():
     changing = IRBlock(20, (
         IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2), (_value(1),), addr=20),
     ), successor_addrs=(0, 40))
-    loop = replace(artifact, blocks=(head, artifact.blocks[1], changing, artifact.blocks[3]))
+    # The second guard must allow the changing block on the first lap.
+    maybe = IRBlock(10, (_branch(10, "bx", 0, 40),), successor_addrs=(20, 40))
+    loop = replace(artifact, blocks=(head, maybe, changing, artifact.blocks[3]))
     baseline = _run(loop)
     actual = _run(loop, pure=True)
     assert _observations(actual) == _observations(baseline)
@@ -221,3 +223,45 @@ def test_replaced_collector_keeps_native_callee_on_fresh_replay(tmp_path, monkey
     actual = domain._simulate_callee_8616(ctx, proof, seed)
     assert isinstance(actual, dict), actual
     assert actual[proof.callee.return_block_addrs[0]].registers["ax"] == 1
+
+
+def test_interior_loop_header_skips_unreachable_expensive_body():
+    """A back edge below the entry must earn reachability before entering its meet."""
+    expensive = tuple(IRInstr("NOP", None, (), addr=20) for _ in range(200))
+    artifact = IRFunctionArtifact(0, (
+        IRBlock(0, (IRInstr("JMP", None, (_value(10),), addr=0),), successor_addrs=(10,)),
+        IRBlock(10, (_branch(10, "ax", 0, 40),), successor_addrs=(20, 40)),
+        IRBlock(20, (*expensive, IRInstr("JMP", None, (_value(10),), addr=20)), successor_addrs=(10,)),
+        IRBlock(40, (IRInstr("RET", None, (), addr=40),)),
+    ))
+    result = _run(artifact, pure=True, work=100)
+    assert result.converged
+    assert result.live_blocks == frozenset({0, 10, 40})
+    assert (10, 20) in result.infeasible_edges
+
+
+def test_retained_terminal_branch_with_inert_repeat_matches_fresh_replay() -> None:
+    """A callback-free branch can reuse its last converged integer edge observation."""
+    artifact = _long_branch()
+    hooks = dict(apply_repeat=lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
+                 repeat_consult_noop=lambda _: True)
+    full = _run(artifact, **hooks)
+    reused = _run(artifact, retain_pure_terminal=True, **hooks)
+    assert full.converged and reused.converged
+    assert _observations(reused) == _observations(full)
+    assert reused.evaluated_cjmps == full.evaluated_cjmps
+    assert reused.work_units < full.work_units
+
+
+def test_declined_repeat_replays_terminal_branch() -> None:
+    """The presence of an observable repeat hook preserves its original visit schedule."""
+    artifact = _long_branch()
+    def observed(retain):
+        visits = []
+        def hook(block, *_):
+            visits.append(block.addr)
+            return owner.RepeatedStoreStatus8616.NOT_APPLICABLE
+        result = _run(artifact, retain_pure_terminal=retain, apply_repeat=hook, repeat_consult_noop=lambda _: False)
+        assert result.converged
+        return visits, _observations(result)
+    assert observed(True) == observed(False)

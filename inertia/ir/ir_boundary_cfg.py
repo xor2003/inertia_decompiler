@@ -62,6 +62,7 @@ EntryJumpConsumingScope8616 = typing.TypeVar("EntryJumpConsumingScope8616")
 Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 ScopedFunctionCFGProjection8616 = typing.TypeVar("ScopedFunctionCFGProjection8616")
 ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
+ScopedNativeReturnView8616: typing.TypeVar = typing.TypeVar("ScopedNativeReturnView8616")
 ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
 ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
 
@@ -80,12 +81,13 @@ if TYPE_CHECKING:
         ScopedFunctionIRView8616,
     )
     from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
 
 
 @cython.ccall
 def _typed_scoped_view_8616(
     scoped_view: object,
-) -> ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None:
+) -> ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None:
     """Return the offered object when it is a typed owned scoped view.
 
     The scoped coverage route admits only owned retained-application,
@@ -100,10 +102,12 @@ def _typed_scoped_view_8616(
     )
     from .scoped_function_ir_view import ScopedFunctionIRView8616
     from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+    from .scoped_return_reachability import ScopedNativeReturnView8616
 
     if (
         type(scoped_view) is ScopedFunctionIRView8616
         or type(scoped_view) is _NearView8616
+        or type(scoped_view) is ScopedNativeReturnView8616
         or type(scoped_view) is ScopedIndirectTargetView8616
     ):
         return scoped_view
@@ -243,7 +247,7 @@ class IRBoundaryCoverageResult8616:
     materialized_count: cython.longlong
     failure_count: cython.longlong
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ) = field(default=None, compare=False, repr=False)
 
     @property
@@ -406,6 +410,7 @@ def _scoped_projection_census_failure_8616(
     boundary: ExactFunctionRangeBoundary8616,
     artifact: IRFunctionArtifact,
     projection: ScopedFunctionCFGProjection8616,
+    infeasible_edges: frozenset[tuple[int, int]] = frozenset(),
 ) -> IRBoundaryCoverageFailure8616 | None:
     """Require the authenticated effective CFG to equal the boundary census.
 
@@ -434,13 +439,14 @@ def _scoped_projection_census_failure_8616(
         return IRBoundaryCoverageFailure8616.SCOPED_CFG_MISMATCH
     if operator.ne(len(boundary.successor_edges), len(frozenset(boundary.successor_edges))):
         return IRBoundaryCoverageFailure8616.SCOPED_CFG_MISMATCH
-    closed = (
-        _closed_reachable_projection_8616(boundary, block_addrs, frozenset(edge_list), projection)
-        if projection.unreachable_block_addrs
-        else _closed_boundary_census_8616(
-            artifact.function_addr, boundary, block_addrs, frozenset(edge_list)
-        )
-    )
+    live_edges = frozenset(edge_list)
+    if projection.unreachable_block_addrs or infeasible_edges:
+        closed = _closed_reachable_projection_8616(boundary, block_addrs, live_edges, projection)
+        # With every block reachable, only the authenticated dead edges may be absent.
+        closed = closed and (bool(projection.unreachable_block_addrs)
+                             or frozenset(boundary.successor_edges) - live_edges == infeasible_edges)
+    else:
+        closed = _closed_boundary_census_8616(artifact.function_addr, boundary, block_addrs, live_edges)
     if not closed:
         return IRBoundaryCoverageFailure8616.SCOPED_CFG_MISMATCH
     if operator.ne(Counter(
@@ -727,7 +733,7 @@ def _scoped_native_failure_8616(
 @cython.ccall
 def _scoped_evidence_failure_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616, artifact: IRFunctionArtifact,
-    scoped_view: ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None,
+    scoped_view: ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None,
     consuming_scope: EntryJumpConsumingScope8616 | None,
 ) -> IRBoundaryCoverageFailure8616 | None:
     """Recheck scoped evidence while discarding its ephemeral CFG projection."""
@@ -742,7 +748,7 @@ def _scoped_evidence_projection_8616(
     boundary: ExactFunctionRangeBoundary8616,
     artifact: IRFunctionArtifact,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ),
     consuming_scope: object,
     *, projection_mode: EntryProjectionMode8616 = EntryProjectionMode8616.CONTROL_ONLY,
@@ -810,8 +816,12 @@ def _scoped_evidence_projection_8616(
     if any(refusals for addr, refusals in builtins.iter(projection.pending.items())
            if addr not in projection.unreachable_block_addrs):
         return IRBoundaryCoverageFailure8616.SCOPED_REFUSAL, None
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    dead_edges = (frozenset(scoped_view.invocation_scope.infeasible_edges)
+                  if type(scoped_view) is ScopedNativeReturnView8616 else frozenset())
     census_failure = _scoped_projection_census_failure_8616(
-        boundary, artifact, projection
+        boundary, artifact, projection, dead_edges
     )
     if census_failure is not None:
         return census_failure, None
@@ -891,7 +901,7 @@ def prove_scoped_ir_boundary_coverage_8616(
     boundary: ExactFunctionRangeBoundary8616,
     artifact: IRFunctionArtifact,
     scoped_view: (
-        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None
+        ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None
     ),
 ) -> IRBoundaryCoverageResult8616:
     """Produce a scoped coverage proof bound to one consuming entry.
@@ -951,7 +961,7 @@ class ScopedIRBoundaryConsumption8616:
 @cython.ccall
 def consume_scoped_ir_boundary_projection_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616, artifact: IRFunctionArtifact,
-    scoped_view: ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | None,
+    scoped_view: ScopedFunctionIRView8616 | ScopedNearReturnContinuationView8616 | ScopedIndirectTargetView8616 | ScopedNativeReturnView8616 | None,
     consuming_scope: EntryJumpConsumingScope8616 | None,
     *, projection_mode: EntryProjectionMode8616 = EntryProjectionMode8616.CONTROL_ONLY,
 ) -> ScopedIRBoundaryConsumption8616:

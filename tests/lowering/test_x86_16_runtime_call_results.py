@@ -13,7 +13,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeShort
-from angr.sim_variable import SimStackVariable, SimTemporaryVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.call_argument_semantic_gap import has_literal_push_stack_carrier_8616
@@ -175,6 +175,46 @@ def _captured_publication(codegen, producer):
     )
     assert publication is not None
     return capture, publication
+
+
+@pytest.mark.parametrize(
+    ("register", "width", "barrier", "verdict"),
+    [
+        ("ax", 2, False, RuntimeCallResultVerdict8616.PROVEN),
+        ("bx", 2, False, RuntimeCallResultVerdict8616.UNKNOWN_REFUSE),
+        ("ax", 1, False, RuntimeCallResultVerdict8616.UNKNOWN_REFUSE),
+        ("ax", 2, True, RuntimeCallResultVerdict8616.UNKNOWN_REFUSE),
+    ],
+)
+def test_call_result_read_keeps_exact_register_capture(register, width, barrier, verdict):
+    project, codegen, producer, _assignment = _runtime_producer()
+    target = CVariable(
+        SimRegisterVariable(project.arch.registers[register][0], width),
+        variable_type=SimTypeShort(False).with_arch(project.arch),
+        codegen=codegen,
+    )
+    stack_slot = CVariable(
+        SimStackVariable(-4, 2, base="bp"),
+        variable_type=target.type,
+        codegen=codegen,
+    )
+    prefix = [
+        CAssignment(target, producer, codegen=codegen),
+        CAssignment(stack_slot, target, codegen=codegen),
+    ]
+    if barrier:
+        prefix.append(CExpressionStatement(
+            CFunctionCall("other", None, [], codegen=codegen), codegen=codegen,
+        ))
+    root = CStatements(prefix, codegen=codegen)
+
+    result = materialize_runtime_call_result_read_8616(
+        root, prefix, _PRODUCER_CALLSITE, "ax", codegen=codegen, function_addr=0x4010,
+    )
+
+    assert result.verdict is verdict
+    assert result.expression is (target if verdict is RuntimeCallResultVerdict8616.PROVEN else None)
+    assert root.statements[0].rhs is producer
 
 
 @pytest.mark.parametrize("barrier", ["none", "ax", "call", "branch", "stale"])

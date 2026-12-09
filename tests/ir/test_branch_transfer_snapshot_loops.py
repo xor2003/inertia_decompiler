@@ -51,10 +51,11 @@ def test_pure_transfer_loop_agreeing_backedge_keeps_pruning():
 def test_pure_transfer_head_seed_revoked_by_backedge():
     """The head's own seed cannot outlive a disagreeing backedge write."""
     artifact = IRFunctionArtifact(0, (
-        IRBlock(0, (_branch(0, "cx", 0, 40),), successor_addrs=(10, 40)),
+        IRBlock(0, (_branch(0, "cx", 0, 30),), successor_addrs=(10, 30)),
         IRBlock(10, (IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2),
                              (_value(1),), size=2, addr=10),),
                 successor_addrs=(0,)),
+        IRBlock(30, (_branch(30, "bx", 0, 40),), successor_addrs=(10, 40)),
         IRBlock(40, (IRInstr("RET", None, (), addr=40),)),
     ))
     baseline = _run(artifact)
@@ -87,3 +88,25 @@ def test_observable_load_reader_keeps_fresh_snapshot_replay():
     actual = _run(artifact, pure=True, read_load=read_load)
     assert len(reads) == expected and expected >= 3
     assert actual == baseline
+
+
+def test_loop_pruning_requires_final_load_observation() -> None:
+    """A changing LOAD callback cannot certify a provisionally skipped backedge."""
+    captured = IRValue(MemSpace.TMP, source_tmp=1, size=2)
+    load = IRInstr("LOAD", captured, (_value(0x200),), size=2, addr=0)
+    copy = IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2), (captured,), size=2, addr=0)
+    artifact = IRFunctionArtifact(0, (
+        IRBlock(0, (load, copy, _branch(1, "cx", 0, 40)), successor_addrs=(10, 40)),
+        IRBlock(10, (), successor_addrs=(0,)),
+        IRBlock(40, (IRInstr("RET", None, (), addr=40),)),
+    ))
+    reads = []
+
+    def read_load(*_args):
+        reads.append(None)
+        return int(len(reads) > 1)
+
+    result = _run(artifact, read_load=read_load)
+    assert len(reads) >= 2
+    assert not result.infeasible_edges
+    assert result.live_blocks == frozenset((0, 10, 40))

@@ -35,3 +35,19 @@ def test_argument_names_use_machine_coordinates_not_raw_offsets(delta, offset, e
 )
 def test_machine_bp_names_preserve_signed_offset_boundaries(offset, expected):
     assert machine_bp_stack_object_name_8616(offset) == expected
+
+
+@pytest.mark.parametrize("first,second,suffix", [(-1, 1, "plus"), (1, -1, "minus")])
+def test_distinct_frame_words_keep_distinct_c_names(first: int, second: int, suffix: str) -> None:
+    """A registered BP location can retain its name when its mirror is materialized."""
+    variable = SimStackVariable(first - 2, 1, base="bp", name="local_1", region=0x1000)
+    cvar = SimpleNamespace(variable=variable)
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(),
+        cfunc=SimpleNamespace(addr=0x1000, arg_list=[], variables_in_use={variable: cvar}),
+    )
+    record_stack_variable_coordinate_projection_8616(
+        codegen, variable=variable, cvar=cvar, bp_offset=first, entry_sp_offset=first-2, size=1,
+    )
+    assert machine_bp_stack_object_name_8616(first, codegen=codegen) == "local_1"
+    assert machine_bp_stack_object_name_8616(second, codegen=codegen) == f"local_bp_{suffix}_1"

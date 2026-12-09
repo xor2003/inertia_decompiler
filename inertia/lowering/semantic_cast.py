@@ -21,7 +21,16 @@ from typing import Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeShort
+from angr.sim_type import (
+    SimType,
+    SimTypeChar,
+    SimTypeFunction,
+    SimTypeInt,
+    SimTypeLong,
+    SimTypeLongLong,
+    SimTypePointer,
+    SimTypeShort,
+)
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 
@@ -41,9 +50,17 @@ class CSemanticCast8616(
         if self.collapsed:
             yield "...", self
             return
+        destination = self.dst_type
+        # A postfix call binds more tightly than the cast of its callee.
+        callable_group = (
+            structured_c.CClosingObject("(")
+            if isinstance(destination, SimTypePointer) and isinstance(destination.pts_to, SimTypeFunction)
+            else None
+        )
+        if callable_group is not None:
+            yield "(", callable_group
         parenthesis = structured_c.CClosingObject("(")
         yield "(", parenthesis
-        destination = self.dst_type
         if isinstance(destination, SimTypeChar) and isinstance(destination.signed, bool):
             type_name = "signed char" if destination.signed else "unsigned char"
         else:
@@ -56,6 +73,8 @@ class CSemanticCast8616(
         yield from structured_c.CExpression._try_c_repr_chunks(self.expr)
         if wrap_expression:
             yield ")", parenthesis
+        if callable_group is not None:
+            yield ")", callable_group
 
 
 #: The C name of a byte proven unsigned. angr renders every ``SimTypeChar`` as

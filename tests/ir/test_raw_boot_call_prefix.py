@@ -48,7 +48,6 @@ from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
 from tools.dosunit.runtime.real16_replay_model import LinearRange
 
 HEAD = 0x1000
-HEAD_END = 0x1025
 CALLSITE = 0x1010
 PREFIX_CALL = 0x1020
 PREFIX_CALLEE = 0x1040
@@ -70,7 +69,7 @@ def _recompute(boot: object) -> object:
     return program_from_mz_bytes(boot.source, boot.environment, code_ranges=boot.image.code_ranges)
 
 
-def _prefix_world() -> tuple:
+def _prefix_world(*, second_call: bool = False, returns: bool = True) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
     ``eb 1e`` at the head jumps to the prior CALL at ``0x1020``; that
@@ -83,8 +82,10 @@ def _prefix_world() -> tuple:
     image = bytearray(b"\x90" * 0x81)
     image[:2] = bytes.fromhex("eb1e")
     image[0x10:0x14] = bytes.fromhex("e86d00c3")
-    image[0x20:0x25] = bytes.fromhex("e81d00ebeb")
-    image[0x40] = 0xC3
+    prefix = bytes.fromhex("e81d00 e81a00 ebe8" if second_call else "e81d00 ebeb")
+    image[0x20:0x20 + len(prefix)] = prefix
+    head_end = PREFIX_CALL + len(prefix)
+    image[0x40] = 0xC3 if returns else 0xF4
     image[0x80] = 0xC3
     environment = ProgramEnvironment(
         psp_segment=0xF0, allocation=bytes(0x300),
@@ -98,7 +99,7 @@ def _prefix_world() -> tuple:
         _mz(bytes(image)),
         environment,
         code_ranges=(
-            LinearRange(0x1000, 0x25),
+            LinearRange(HEAD, head_end - HEAD),
             LinearRange(0x1040, 1),
             LinearRange(0x1080, 1),
         ),
@@ -115,7 +116,7 @@ def _prefix_world() -> tuple:
         },
         auto_load_libs=False,
     )
-    boundary = exact_function_range_boundary_8616(project, HEAD, HEAD_END)
+    boundary = exact_function_range_boundary_8616(project, HEAD, head_end)
     assert boundary is not None
     raw = real16_native_census_import_8616(project, boundary)
     assert raw is not None
@@ -350,3 +351,29 @@ def test_registered_retry_collects_only_its_cfg_prefix(
         source, resolution, retry_boot=retry_boot,
     ) is None
     assert selected == [frozenset({early.addr})]
+
+@pytest.mark.parametrize("resolve", (False, True))
+def test_raw_boot_demands_each_prior_call_only_after_reaching_it(
+    monkeypatch: pytest.MonkeyPatch, resolve: bool,
+) -> None:
+    """A missing first callee cannot spend the proof budget on the second call."""
+    project, boundary, _, boot = _prefix_world(second_call=True, returns=resolve)
+    source = _install(monkeypatch, project, boundary, boot)
+    selected = []
+    collect = owner.collect_entry_domain_call_preservations_8616
+
+    def observe(project_arg, artifact, boundary_arg, **kwargs):
+        if artifact.function_addr == HEAD:
+            selected.append(kwargs["selected_callsites"])
+        return collect(project_arg, artifact, boundary_arg, **kwargs)
+
+    monkeypatch.setattr(owner, "collect_entry_domain_call_preservations_8616", observe)
+    premise = owner._raw_boot_invocation_premise_8616(
+        project, HEAD, CALLSITE, source, owner._PremiseResolution8616(),
+    )
+    assert premise is not None
+    assert premise.complete == resolve
+    expected = [frozenset((PREFIX_CALL,))]
+    if resolve:
+        expected.append(frozenset((PREFIX_CALL + 3,)))
+    assert selected == expected

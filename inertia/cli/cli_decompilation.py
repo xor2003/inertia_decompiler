@@ -6117,6 +6117,9 @@ class _DecompileRun8616:
                             self.dec.codegen,
                             context=f"{hex(self.function.addr)} {self.function.name} failed-core-partial",
                         )
+                self.partial_text = _materialize_codegen_global_externs_text_8616(
+                    self.partial_text, self.dec.codegen
+                )
                 self._remember_tail_validation_snapshot(self.dec.codegen)
                 _emit_c_stage_trace(
                     self.project,

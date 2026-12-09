@@ -111,15 +111,15 @@ def test_native_selection_advice_preserves_full_ordinary_census(monkeypatch, hig
         _assert_derived_equal(result, baseline)
 
 
-@pytest.mark.parametrize('saved,visited_headers', [(608, 6), (1539, 18)])
-def test_losing_capture_charges_headers_without_projecting_producers(monkeypatch, saved, visited_headers):
+@pytest.mark.parametrize('saved,visited_headers,service_receipts', [(608, 6, ()), (1539, 18, ()), (608, 0, (object(),))])
+def test_losing_capture_charges_headers_without_projecting_producers(monkeypatch, saved, visited_headers, service_receipts):
     """Header advice declines optional data while preserving the completed ledger."""
     blocks = tuple(IRBlock(i, tuple(IRInstr('NOP', None, (), addr=i*100+j) for j in range(80)))
                    for i in range(23))
     artifact = IRFunctionArtifact(0, blocks)
     boundary = ExactFunctionRangeBoundary8616(object(), 0, 3000, frozenset(range(23)), frozenset(), ())
     ctx = SimpleNamespace(prefix_consumed=False, prefix_capture_requested=True, prefix_terminal_call=object(),
-                          prefix_simulation_work=saved, work_units=0, accounted_work_units=0,
+                          service_consumptions=service_receipts, prefix_simulation_work=saved, work_units=0, accounted_work_units=0,
                           work_limit=10000, deadline=monotonic()+10,
                           raw_facts={(0, 0)}, normalized_facts={(0, 0)}, classified_facts={(0, 0)},
                           materialized_facts={(0, 0)}, failures=0)
@@ -139,7 +139,7 @@ def test_optional_capture_preflight_never_exceeds_completed_request_budget():
     artifact = IRFunctionArtifact(1, blocks)
     boundary = ExactFunctionRangeBoundary8616(object(), 1, 2, frozenset((1,)), frozenset(), ())
     ctx = SimpleNamespace(prefix_consumed=False, prefix_capture_requested=True, prefix_terminal_call=object(),
-                          prefix_simulation_work=100000, work_units=0, accounted_work_units=0,
+                          service_consumptions=(), prefix_simulation_work=100000, work_units=0, accounted_work_units=0,
                           work_limit=0, deadline=monotonic()+10)
     with segment_call_dependency_traversal_scope_8616() as traversal:
         assert owner._retain_prefix_census_8616(ctx, None, artifact, boundary, None) is None

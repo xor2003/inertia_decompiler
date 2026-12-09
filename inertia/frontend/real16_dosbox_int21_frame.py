@@ -2,21 +2,20 @@
 """Layer: Frontend / explicit DOS runtime contracts.
 
 Responsibility: describe the guest-visible DOSBox INT21 entry writes for
-declared version and resize services. This pure owner models the architectural
-interrupt frame, PSP saved-stack pointer and nine register-save words. Service
+declared vector, version, device-info and resize services. This pure owner
+models the architectural interrupt frame, PSP saved-stack pointer and nine register-save words. Service
 responses, allocator changes, image authentication and write-overlap checks
 remain consumer obligations. This is an explicit backend premise, never an
 inferred universal DOS behavior or proof that the handler was executed.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
-from enum import StrEnum
-import dataclasses
 import builtins
+import dataclasses
+from enum import StrEnum
+
+import cython
 
 _INTERRUPT_FRAME_BYTES: cython.longlong = 6
 _SAVE_BYTES: cython.longlong = 18
@@ -96,7 +95,9 @@ def _input_failure(
         return DosBoxInt21FrameFailure8616.COORDINATES_UNPROVED
     if any(value is not None and not _word(value) for value in builtins.iter(registers.saved_words())):
         return DosBoxInt21FrameFailure8616.REGISTER_UNPROVED
-    if registers.ax is None or registers.ax >> 8 not in (0x30, 0x4A):
+    # The pinned handler executes the common entry writes before dispatch.
+    # Admit only functions that have a corresponding declared service owner.
+    if registers.ax is None or registers.ax >> 8 not in (0x25, 0x30, 0x35, 0x44, 0x4A):
         return DosBoxInt21FrameFailure8616.SERVICE_UNPROVED
     if sp < _INTERRUPT_FRAME_BYTES + _SAVE_BYTES:
         return DosBoxInt21FrameFailure8616.STACK_WRAP

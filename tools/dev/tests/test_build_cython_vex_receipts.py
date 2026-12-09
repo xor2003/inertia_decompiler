@@ -100,6 +100,9 @@ def test_legacy_cohort_without_receipt_rebuilds(tmp_path):
     artifact = build(source=source, module="mod_legacy", cache=cache)
     receipt_path = _receipts(cache)[0]
     receipt_path.unlink()
+    # Interrupted Cython output can have a newer timestamp than its source.
+    generated = next((receipt_path.parent / "cgen").rglob("mod_legacy.c"))
+    generated.write_text("#if 1\n")
     again = build(source=source, module="mod_legacy", cache=cache)
     assert again == artifact
     assert receipt_path.is_file()

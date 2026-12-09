@@ -57,3 +57,22 @@ def test_assignment_accepts_replaced_plain_known_mapping() -> None:
     assert target.unknown == {5}
     source.known[3] = 6
     assert target.known == {3: 4}
+
+
+def test_external_handle_binding_requires_unanimous_live_paths() -> None:
+    from inertia.ir.real16_path_memory8616 import (
+        meet_path_memory_8616,
+        restore_path_memory_8616,
+        snapshot_path_memory_8616,
+    )
+
+    launch = PathMemory8616(initial_device_environment_sha256="a" * 64)
+    resumed = restore_path_memory_8616(snapshot_path_memory_8616(launch))
+    resumed.apply_write(12, 1, (7,))
+    assert meet_path_memory_8616([launch, resumed]).initial_device_environment_sha256 == "a" * 64
+    for other in (PathMemory8616(), PathMemory8616(initial_device_environment_sha256="b" * 64)):
+        for paths in ([launch, other, resumed], [other, resumed, launch]):
+            assert meet_path_memory_8616(paths).initial_device_environment_sha256 is None
+    resumed.taint()
+    launch.assign(resumed)
+    assert launch.initial_device_environment_sha256 is None

@@ -27,7 +27,8 @@ def test_query_update_query_uses_current_slot() -> None:
 
 @pytest.mark.parametrize("field,value", [
     ("function", True), ("function", 0x30), ("number", True), ("number", -1),
-    ("number", 256), ("slot_before", b"123"), ("slot_before", bytearray(4)),
+    ("function", 53.5), ("number", 1.5), ("number", 2**100),
+    ("dx", 4.5), ("ds", 2**80), ("number", 256), ("slot_before", b"123"), ("slot_before", bytearray(4)),
     ("ds", None), ("ds", True), ("ds", 65536), ("dx", -1), ("dx", True), ("dx", 65536),
 ])
 def test_malformed_response_inputs_refuse(field: str, value: object) -> None:

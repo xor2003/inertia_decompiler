@@ -176,6 +176,7 @@ def _record_binding_8616(
         return_frame=ReturnSegmentFrame8616(callsite_addr=record.callsite_addr),
         caller_scope=parent, callee_scope=callee_scope,
         coverage=closure.coverage,
+        call_preservations=closure.state.call_preservations,
     )
     if (carrier.failure is not None or carrier.coordinates is None
             or carrier.effect is None):

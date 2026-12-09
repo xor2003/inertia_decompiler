@@ -1,6 +1,7 @@
 """Conditional near-call effects keep native raw terminal identity."""
 import hashlib
 import io
+import time
 from dataclasses import replace
 
 import angr
@@ -26,7 +27,7 @@ pytestmark = pytest.mark.decompiler
 
 
 @pytest.fixture
-def nested_world() -> tuple:
+def nested_world(request) -> tuple:
     """Three native call levels share the authentic declared root and index."""
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
@@ -63,7 +64,7 @@ def nested_world() -> tuple:
     index = build_decoded_direct_callsite_index_8616(tuple(
         DecodedCallerCensus8616(item.addr, item.decode_start, item.decode_end,
             tuple(insn for block in item.blocks for insn in block.capstone.insns))
-        for item in (boundary, middle_boundary)
+        for item in ((boundary,) if getattr(request, "param", None) == "root_only" else (boundary, middle_boundary))
     ), direct_target_resolver=resolver, instruction_address_resolver=lambda instruction: instruction.address)
     owner.install_real16_invocation_source_8616(project,owner.Real16InvocationSource8616(
         boot,_recompute,index,function_entries=(admission,),
@@ -91,8 +92,19 @@ def _prepared_nested(nested_world):
     return project, scope, coverage, nested
 
 
-def test_native_nested_construction_eliminates_second_parent_replay(nested_world, monkeypatch, record_property):
-    """Three genuine native levels transport one fresh caller census directly."""
+def test_native_nested_construction_shares_the_accepted_parent_replay(nested_world, monkeypatch, record_property):
+    """Neither nested route replays the caller after the scope's own replay.
+
+    Inside one traversal a chain seed recalls the parent replay an earlier
+    seed of the identical caller domain already accepted. Both routes — the
+    ordinary chained prefix and the constructed nested scope — therefore
+    derive the caller zero times once the scope itself replaid, and both
+    transport the identical census into the third level. The ordinary route
+    still derives the middle for its own second-level seed; the
+    constructed scope transports the prefix instead and does less work.
+    Frame events reach this observer only with the module served from
+    source; the work comparison holds in both modes.
+    """
     import sys
 
     project, scope, coverage, nested = _prepared_nested(nested_world)
@@ -139,8 +151,8 @@ def test_native_nested_construction_eliminates_second_parent_replay(nested_world
                     actual.assumptions, actual.source_sha256, actual.service_consumptions) == (
                 ordinary.entry_segment, ordinary.entry_offset, ordinary.stack_segment, ordinary.stack_offset,
                 ordinary.assumptions, ordinary.source_sha256, ordinary.service_consumptions)
+            assert 0x1043 not in ordinary_calls and actual_calls == []
             assert actual_work < ordinary_work
-            assert actual_calls.count(0x1043) < ordinary_calls.count(0x1043)
             record_property("ordinary_work", ordinary_work)
             record_property("actual_work", actual_work)
             record_property("ordinary_parent_calls", ordinary_calls)
@@ -149,6 +161,75 @@ def test_native_nested_construction_eliminates_second_parent_replay(nested_world
         sys.monitoring.free_tool_id(5)
     with native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
         assert actual.complete
+
+
+def test_chain_seed_recalls_the_accepted_parent_replay_within_one_traversal(nested_world):
+    """A nested chain seed of the same caller derives no second caller prefix."""
+    project, scope, coverage, nested = _prepared_nested(nested_world)
+    chain = scope.chain
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        # Cold: nothing replayed the caller in this traversal yet, so the
+        # seed derives it once.
+        before = traversal.census_work_units
+        cold_prefix = owner._chained_nested_prefix_8616(
+            project, coverage, chain.callee_boundary, nested.callsite_addr, scope, (),
+        )
+        cold = traversal.census_work_units - before
+        assert cold_prefix is not None
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        assert scope.complete
+        assert any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
+        before = traversal.census_work_units
+        prefix = owner._chained_nested_prefix_8616(
+            project, coverage, chain.callee_boundary, nested.callsite_addr, scope, (),
+        )
+        warm = traversal.census_work_units - before
+        assert prefix is not None
+        assert prefix.callsite_call_state == cold_prefix.callsite_call_state
+        assert prefix.callsite_memory == cold_prefix.callsite_memory
+    assert 0 < warm < cold
+
+
+def test_chain_parent_replay_recall_drops_on_a_mutated_caller_byte(nested_world):
+    """A changed caller byte withdraws the recalled replay; the seed refuses."""
+    project, scope, coverage, nested = _prepared_nested(nested_world)
+    chain = scope.chain
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        assert scope.complete
+        assert any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
+        project.loader.memory.store(0x1041, b"\x00")
+        prefix = owner._chained_nested_prefix_8616(
+            project, coverage, chain.callee_boundary, nested.callsite_addr, scope, (),
+        )
+        assert prefix is None
+        assert not any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
+
+
+def test_chain_parent_replay_recall_stays_gated_after_the_deadline(nested_world):
+    """A recall performs no work, yet the seed that asked for it stays refusal-bound."""
+    project, scope, coverage, nested = _prepared_nested(nested_world)
+    chain = scope.chain
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        assert scope.complete
+        assert traversal.chain_parent_replays
+        traversal.census_deadline = time.monotonic() - 1.0
+        prefix = owner._chained_nested_prefix_8616(
+            project, coverage, chain.callee_boundary, nested.callsite_addr, scope, (),
+        )
+        assert prefix is None
+
+
+def test_chain_parent_replay_recall_ends_with_its_traversal(nested_world):
+    """No accepted parent replay survives the traversal that admitted it."""
+    project, scope, coverage, nested = _prepared_nested(nested_world)
+    chain = scope.chain
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        assert scope.complete
+        assert any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
+        assert not traversal.chain_parent_replays
+        assert scope.complete
+        assert any(entry[0] is chain.parent for entry in traversal.chain_parent_replays.values())
 
 
 @pytest.mark.parametrize("mutation", ["native", "parent", "foreign_parent", "call_state", "callee_boundary", "required_scalar", "services"])
@@ -205,7 +286,12 @@ def test_nested_construction_preserves_shared_guards(nested_world, guard):
 
 
 def test_nested_callsite_owner_uses_single_construction(nested_world, monkeypatch):
-    """Production callsite routing must not reconnect the old double replay."""
+    """Production callsite routing must not reconnect the old double replay.
+
+    The caller is derived at most once for the nested proof: zero when the
+    traversal recalls the replay the scope's own completion accepted, never
+    the second replay the old wiring performed.
+    """
     import sys
 
     project, scope, coverage, nested = _prepared_nested(nested_world)
@@ -237,7 +323,7 @@ def test_nested_callsite_owner_uses_single_construction(nested_world, monkeypatc
     assert len(scopes) == 1 and scopes[0] is not None
     assert scopes[0].callsite_addr == 0x1010
     assert scopes[0].chain.parent.callsite_addr == 0x1030
-    assert observed == [0x1043]
+    assert observed.count(0x1043) <= 1
 
 
 @pytest.mark.parametrize("root_kind", ["boot", "enclosed"])
@@ -257,3 +343,34 @@ def test_nested_snapshot_accepts_existing_ancestor_kinds(nested_world, root_kind
         root = replace(chain.parent, chain=enclosed)
     captured = domain_owner._nested_chain_inputs_8616(replace(chain, parent=root))
     assert captured is not None and captured[-1] is None
+
+@pytest.mark.parametrize("nested_world", ["root_only"], indirect=True)
+def test_nested_caller_range_can_supply_missing_project_row(nested_world):
+    """Derive the nested entry using the authenticated middle function's bytes."""
+    from inertia.ir.ir_boundary_cfg import prove_ir_boundary_coverage_8616
+
+    project, _, artifact, boundary, resolver, _ = nested_world
+    source = owner._invocation_premise_source_8616(project)
+    assert not source.callsite_index.for_target(0x1010)
+    root_call = source.callsite_index.for_target(0x1030)[0]
+    block, row = next((b, i) for b in artifact.blocks for i in b.instrs if i.op == "CALL")
+    with native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
+        _, _, middle = owner._deferred_declared_raw_callee_scope_8616(
+            project, artifact, boundary, block, row, root_call, 0x1030, (),
+        )
+        chain = middle.chain
+        coverage = prove_ir_boundary_coverage_8616(project, chain.callee_boundary, chain.callee_artifact)
+        local = owner.decoded_callsite_index_for_boundary_8616(
+            project, chain.callee_boundary, direct_target_resolver=resolver,
+        ).index
+        nested, = local.for_target(0x1010)
+        route, binding, scope = owner._construct_chained_nested_scope_8616(
+            project, coverage, chain.callee_boundary, nested, middle, (),
+        )
+        assert route is owner._RawCalleeRoute8616.SCOPED_BODY
+        assert binding.complete and scope.complete
+        foreign = replace(nested, caller_start=boundary.addr)
+        refused, _, rejected_scope = owner._construct_chained_nested_scope_8616(
+            project, coverage, chain.callee_boundary, foreign, middle, (),
+        )
+        assert refused is owner._RawCalleeRoute8616.REFUSED and rejected_scope is None

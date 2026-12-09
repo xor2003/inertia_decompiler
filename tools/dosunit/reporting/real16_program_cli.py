@@ -12,12 +12,13 @@ import hashlib
 import json
 from pathlib import Path
 
+from inertia.frontend.real16_bios_clock8616 import bios_clock_policy_document
 from tools.dosunit.contracts.model import DosUnitError, write_json
 from tools.dosunit.reporting.real16_program_input_manifest import input_policy_document
 from tools.dosunit.reporting.real16_program_manifest import parse_program_manifest
 from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
 from tools.dosunit.runtime.real16_program_device_info import device_info_policy_document
-from tools.dosunit.runtime.real16_program_interrupts import INTERRUPT_ENTRY_MODEL, VIDEO_INTERRUPT_ENTRY_MODEL
+from tools.dosunit.runtime.real16_program_interrupts import interrupt_entry_model
 from tools.dosunit.runtime.real16_program_model import ProgramAgreement, ProgramResult, compare_programs
 from tools.dosunit.runtime.real16_program_replay import replay_program
 from tools.dosunit.runtime.real16_program_resize import resize_policy_document
@@ -95,14 +96,16 @@ def cmd_replay_program16(args: argparse.Namespace) -> int:
     all_inputs = ((paths[0], snapshots[0]), (paths[1], snapshots[1]), (environment_path, environment_bytes))
     if any(hashlib.sha256(_read(path)).digest() != hashlib.sha256(data).digest() for path, data in all_inputs):
         raise DosUnitError("program input changed during execution")
+    environment = manifest.environment
+    video_enabled = environment.video_policy is not None or environment.video_state_policy is not None
+    clock_policy = environment.bios_clock_policy
+    entry_model = interrupt_entry_model(video=video_enabled, clock=clock_policy is not None)
     document = {
         "schema": "dosunit.real16_program_replay.v1", "agreement": agreement.value,
         "proof_status": "not_established_by_execution",
         "contract": {
             "entry_and_stack": "MZ header; no synthetic caller frame",
-            "interrupt_entry": (VIDEO_INTERRUPT_ENTRY_MODEL if (manifest.environment.video_policy is not None
-                                    or manifest.environment.video_state_policy is not None)
-                                else INTERRUPT_ENTRY_MODEL),
+            "interrupt_entry": entry_model,
             "initial_memory": "complete caller-declared pre-load allocation, optional allocator metadata and disjoint extra RAM",
             "read_only_rom": rom_document(manifest.environment.rom),
             "services": {
@@ -113,6 +116,7 @@ def cmd_replay_program16(args: argparse.Namespace) -> int:
                 "dos_device_info": device_info_policy_document(manifest.environment.device_info_policy),
                 "bios_video": video_policy_document(manifest.environment.video_policy),
                 "bios_video_state": video_state_document(manifest.environment.video_state_policy),
+                **({"bios_clock": bios_clock_policy_document(clock_policy)} if clock_policy is not None else {}),
                 "input_files": input_policy_document(manifest.environment.input_policy),
                 "output_streams": None if manifest.environment.output_policy is None else {
                     "handles": sorted(manifest.environment.output_policy.handles),

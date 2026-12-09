@@ -20,6 +20,7 @@ frontend never imports this adapter.
 from __future__ import annotations
 
 from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
 from inertia.frontend.real16_vector_response8616 import (
     INT21_GET_VECTOR_8616,
     INT21_SET_VECTOR_8616,
@@ -35,10 +36,13 @@ from inertia.ir.real16_declared_interrupt8616 import (
     DeclaredInterruptService8616,
     DeclaredResizeSurface8616,
     DeclaredVectorSurface8616,
+    declared_clock_expectation_8616,
+    declared_device_info_expectation_8616,
     declared_environment_digest_8616,
     declared_ivt_slot_bytes_8616,
     declared_memory_span_8616,
     declared_service_arena_8616,
+    split_resize_surface_8616,
 )
 from tools.dosunit.runtime.real16_program_boot import ProgramEnvironment
 from tools.dosunit.runtime.real16_program_memory import ProgramMemoryLayout
@@ -60,6 +64,7 @@ from tools.dosunit.runtime.real16_program_version import (
 )
 
 __all__ = [
+    "declared_int21_device_info_service_8616",
     "declared_int21_resize_service_8616",
     "declared_int21_vector_service_8616",
     "declared_int21_version_service_8616",
@@ -184,7 +189,7 @@ def declared_int21_version_service_8616(
 
 
 def _resize_surface_8616(
-    policy: TailResizePolicy | DosboxResizePolicy,
+    policy: TailResizePolicy | DosboxResizePolicy | KvikdosSplitTailPolicy,
 ) -> DeclaredResizeSurface8616:
     """Project the declared resize policy into its canonical surface.
 
@@ -193,6 +198,8 @@ def _resize_surface_8616(
     the entire declared chain through ``dosbox``; the KvikDOS tail policy
     keeps its four legacy fields authoritative.
     """
+    if isinstance(policy, KvikdosSplitTailPolicy):
+        return split_resize_surface_8616(policy)
     if isinstance(policy, DosboxResizePolicy):
         final = policy.final_entry
         return DeclaredResizeSurface8616(
@@ -252,7 +259,7 @@ def declared_int21_resize_service_8616(
     if not isinstance(vector_policy, VectorPolicy):
         return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
     resize_policy = environment.resize_policy
-    if not isinstance(resize_policy, (TailResizePolicy, DosboxResizePolicy)):
+    if not isinstance(resize_policy, (TailResizePolicy, DosboxResizePolicy, KvikdosSplitTailPolicy)):
         return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
     if (
         isinstance(resize_policy, DosboxResizePolicy)
@@ -364,4 +371,56 @@ def declared_int21_vector_service_8616(
         environment_sha256=digest,
         dosbox_int21_entry_policy=environment.dosbox_int21_entry_policy,
         vectors=DeclaredVectorSurface8616(ivt=ivt),
+    )
+
+
+def declared_int1a_clock_service_8616(
+    environment: ProgramEnvironment, *, caller_addr: int, callsite_addr: int,
+) -> DeclaredInterruptService8616 | DeclaredInterruptRefusal8616:
+    """Mint an AH-only clock query bound to the environment and original site."""
+    if not isinstance(environment, ProgramEnvironment):
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    if any(type(addr) is not int or not 0 <= addr <= 0xfffff for addr in (caller_addr, callsite_addr)):
+        return DeclaredInterruptRefusal8616.RELATION_MALFORMED
+    fields = declared_clock_expectation_8616(environment)
+    if isinstance(fields, DeclaredInterruptRefusal8616):
+        return fields
+    digest = declared_environment_digest_8616(environment)
+    if digest is None:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    return DeclaredInterruptService8616(
+        caller_addr=caller_addr, callsite_addr=callsite_addr,
+        vector=fields.vector, function=fields.function, selector=None,
+        answer_ax=None, answer_bx=None, answer_cx=None,
+        frame_bytes=fields.frame_bytes, preserved=fields.preserved,
+        ivt_entry_segment=fields.ivt_entry_segment, ivt_entry_offset=fields.ivt_entry_offset,
+        ivt_slot_bytes=fields.ivt_slot_bytes, environment_sha256=digest,
+    )
+
+
+def declared_int21_device_info_service_8616(
+    environment: ProgramEnvironment, *, caller_addr: int, callsite_addr: int,
+) -> DeclaredInterruptService8616 | DeclaredInterruptRefusal8616:
+    """Mint an environment-bound device query. The live BX and DX are bound at consumption."""
+    if not isinstance(environment, ProgramEnvironment):
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    if any(type(addr) is not int or not 0 <= addr <= 0xfffff for addr in (caller_addr, callsite_addr)):
+        return DeclaredInterruptRefusal8616.RELATION_MALFORMED
+    fields = declared_device_info_expectation_8616(environment)
+    if isinstance(fields, DeclaredInterruptRefusal8616):
+        return fields
+    slot = _declared_ivt_evidence_8616(environment)
+    if isinstance(slot, DeclaredInterruptRefusal8616):
+        return slot
+    digest = declared_environment_digest_8616(environment)
+    if digest is None:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    return DeclaredInterruptService8616(
+        caller_addr=caller_addr, callsite_addr=callsite_addr,
+        vector=fields.vector, function=fields.function, selector=fields.selector,
+        answer_ax=None, answer_bx=None, answer_cx=None,
+        frame_bytes=fields.frame_bytes, preserved=fields.preserved,
+        ivt_entry_segment=fields.ivt_entry_segment, ivt_entry_offset=fields.ivt_entry_offset,
+        ivt_slot_bytes=slot, environment_sha256=digest,
+        dosbox_int21_entry_policy=environment.dosbox_int21_entry_policy,
     )

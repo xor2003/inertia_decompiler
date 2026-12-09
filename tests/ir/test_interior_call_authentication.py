@@ -196,8 +196,10 @@ def test_revoked_proof_after_real_simulation_refuses_original_cross_call(
         instruction: IRInstr,
         registers: dict[str, int],
         memory: domain.PathMemory8616,
+        direction: bool | None = None,
+        returned_state: domain._PathState8616 | None = None,
     ) -> domain.Real16InvocationFailure8616 | None:
-        result = original_cross(ctx, current, block, instruction, registers, memory)
+        result = original_cross(ctx, current, block, instruction, registers, memory, direction, returned_state)
         if simulations and instruction.addr == 0x1043:
             crosses.append(result)
         return result
@@ -226,7 +228,7 @@ def test_invalid_entry_projection_keeps_service_fallback(
     crossing = domain._cross_call_8616
 
     def capture(*args: object, **kwargs: object) -> domain.Real16InvocationFailure8616 | None:
-        ctx, artifact, _block, instruction, _registers, _memory = args
+        ctx, artifact, _block, instruction, _registers, _memory, _direction, _returned_state = args
         if ctx.callsite_addr == 0x1046 and artifact.function_addr == 0x1040 and instruction.addr == 0x1043:
             captured.append(args)
         return crossing(*args, **kwargs)
@@ -235,7 +237,7 @@ def test_invalid_entry_projection_keeps_service_fallback(
     records = _collect(calls_with_pending_helper)
     assert len(records) == 2 and all(record.failure is None for record in records)
     assert captured
-    ctx, artifact, block, instruction, registers, memory = captured[0]
+    ctx, artifact, block, instruction, registers, memory, direction, returned_state = captured[0]
     assert ctx.entry_call_preservations
     revoked = replace(records[0], failure=intake.EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE)
     ctx.entry_call_preservations = (revoked,)
@@ -252,7 +254,7 @@ def test_invalid_entry_projection_keeps_service_fallback(
     monkeypatch.setattr(domain, "_declared_service_crossing_8616", service)
     monkeypatch.setattr(domain, "_simulate_callee_8616", no_simulation)
     assert (
-        crossing(ctx, artifact, block, instruction, registers, memory)
+        crossing(ctx, artifact, block, instruction, registers, memory, direction, returned_state)
         is domain.Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     )
     assert fallback == [True]

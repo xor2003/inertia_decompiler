@@ -54,10 +54,10 @@ from __future__ import annotations
 import hashlib
 import io
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import angr
 import capstone
@@ -65,6 +65,35 @@ import pyvex
 import z3
 from capstone import x86_const as decoded_ids
 
+from inertia.frontend.real16_device_info_response8616 import DEVICE_INFO_FUNCTION
+from inertia.frontend.real16_dosbox_arena_release import (
+    DosboxArenaReleaseRefusal,
+    release_dosbox_process_arena,
+)
+from inertia.frontend.real16_dosbox_int21_frame import (
+    DosBoxInt21Registers8616,
+    DosBoxInt21Write8616,
+    dosbox_int21_frame_effects_8616,
+)
+from inertia.frontend.real16_dosbox_parent_return import (
+    DosboxParentReturn,
+    DosboxParentReturnRefusal,
+    restore_dosbox_parent,
+)
+from inertia.frontend.real16_dosbox_resize import (
+    DOSBOX_MCB_FINAL_MARKER,
+    DOSBOX_MCB_MIDDLE_MARKER,
+    DosboxMcbEntry,
+    DosboxResizePolicy,
+    DosboxResizeRefusal,
+    dosbox_resize_response,
+)
+from inertia.frontend.real16_vector_response8616 import (
+    INT21_GET_VECTOR_8616,
+    INT21_SET_VECTOR_8616,
+    VectorResponseRefusal8616,
+    vector_response_8616,
+)
 from tools.dosunit.architectures.flat32 import _FLAT32_REG_NAMES, flat32_register_architecture
 from tools.dosunit.architectures.terminal_native_decode import (
     DEFAULT_NATIVE_LIMITS,
@@ -84,6 +113,10 @@ from tools.dosunit.compare.symbolic_terminal_real16_services import (
     check_dos_vector,
     check_video_vector,
     declared_frame_aliases,
+    live_ivt_bytes,
+    real16_guarded_targets,
+    real16_near_call_target,
+    real16_near_return,
     verify_returning_receipts,
     version_answer,
     version_event,
@@ -102,6 +135,9 @@ from tools.dosunit.compare.terminal_memory_effects import (
     MemoryReadAuditor as MemoryReadAuditor,
 )
 from tools.dosunit.compare.terminal_memory_effects import (
+    MemoryWriteSite as MemoryWriteSite,
+)
+from tools.dosunit.compare.terminal_memory_effects import (
     TerminalRefusal as TerminalRefusal,
 )
 from tools.dosunit.compare.terminal_memory_effects import (
@@ -114,6 +150,11 @@ from tools.dosunit.compare.terminal_memory_effects import (
     const_eval as _const_eval,
 )
 from tools.dosunit.compare.terminal_memory_effects import overlay_bytes
+from tools.dosunit.compare.terminal_near_returns import (
+    LoadedContinuation,
+    NearReturnFrame,
+    real16_indirect_jump_register,
+)
 from tools.dosunit.contracts.binary_environment import (
     instruction_port_effect,
     instruction_requires_machine_state,
@@ -121,6 +162,7 @@ from tools.dosunit.contracts.binary_environment import (
 )
 from tools.dosunit.contracts.model import DosUnitError
 from tools.dosunit.contracts.proof_contracts import Architecture, FactCounters, ProofStatus
+from tools.dosunit.contracts.repeat_string_contracts import RepeatStringSpec, StringFamily, decode_repeat_summary
 from tools.dosunit.recursive_proofs.real16_loader_arch import real16_loader_arch
 from tools.dosunit.reporting.proof_public_domain import (
     EnvironmentModel,
@@ -147,10 +189,17 @@ from tools.dosunit.runtime.pe32_program_boot import (
 from tools.dosunit.runtime.pe32_program_boot import (
     _load_project as _pe_load_project,
 )
+from tools.dosunit.runtime.real16_dosbox_resize_receipt import DosboxResizeReceiptError, dosbox_resize_event_data
 from tools.dosunit.runtime.real16_program_boot import (
     ProgramBoot,
     ProgramEnvironment,
     program_from_mz_bytes,
+)
+from tools.dosunit.runtime.real16_program_device_info import (
+    DeviceInfoPolicy,
+    DeviceInfoRefusal,
+    device_info_event_data,
+    program_device_query,
 )
 from tools.dosunit.runtime.real16_program_interrupts import (
     INTERRUPT_ENTRY_MODEL,
@@ -158,17 +207,21 @@ from tools.dosunit.runtime.real16_program_interrupts import (
 )
 from tools.dosunit.runtime.real16_program_memory import ProgramMemoryLayout
 from tools.dosunit.runtime.real16_program_model import ProgramEventKind
+from tools.dosunit.runtime.real16_program_output import OutputRefused, program_output_call
 from tools.dosunit.runtime.real16_program_replay import _identities as _real16_identities
+from tools.dosunit.runtime.real16_program_resize import MCB_BYTES, RESIZE_FUNCTION
 from tools.dosunit.runtime.real16_program_rom import readable_memory_contains
-from tools.dosunit.runtime.real16_program_vectors import DOS_VECTOR, DOS_VECTOR_RANGE
+from tools.dosunit.runtime.real16_program_vectors import DOS_VECTOR, DOS_VECTOR_RANGE, VECTOR_BYTES, vector_event_data
 from tools.dosunit.runtime.real16_program_version import VERSION_FUNCTION
 from tools.dosunit.runtime.real16_program_video import VIDEO_FUNCTION, VIDEO_VECTOR
 from tools.dosunit.runtime.real16_replay_model import LinearRange
 from tools.dosunit.ssa.ssa_output_lemmas import prove_output_equalities
+from tools.dosunit.ssa.z3_repeat_memory import MAX_EXACT_REPEAT_COUNT
 
 TERMINAL_MAX_ASSIGNMENTS: int = 8192
 
 DOS_TERMINATE_FUNCTION: int = 0x4C
+DOS_OUTPUT_FUNCTION: int = 0x40
 """The admitted nonreturning DOS service selector (AH at the terminal site)."""
 
 INTERRUPT_CORE_BASE: int = 0xFF000
@@ -192,6 +245,7 @@ class TerminalBlockReceipt:
     jumpkind: str
     instructions: int
     next_target: int | None
+    guarded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,6 +273,14 @@ class ImportedServiceEvent:
     slot: int
     site: int
     sequence: int
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalIvtSlot:
+    """Final prefix bytes for a modified real-mode interrupt vector."""
+
+    number: int
+    data: bytes | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,8 +331,17 @@ class SymbolicTerminalTrace:
     premises: tuple[Mapping[str, Any], ...]
     counters: FactCounters
     service_events: tuple[TerminalServiceEvent | ImportedServiceEvent, ...] = ()
+    dosbox_released_arena: tuple[DosboxMcbEntry, ...] | DosboxArenaReleaseRefusal | None = None
+    """Conventional headers projected after release, when backed by a DOSBox arena policy."""
+    dosbox_parent_return: DosboxParentReturn | DosboxParentReturnRefusal | None = None
+    """Restored parent context when the boot declares a DOS-owned parent stack."""
+    real16_write_sites: tuple[MemoryWriteSite, ...] = ()
+    """Audited real-mode prefix write destinations, including interrupt-frame writes."""
+    real16_ivt_after_prefix: tuple[TerminalIvtSlot, ...] = ()
+    """Final values of all IVT slots touched by the audited DOS prefix."""
     decode_limits: NativeDecodeLimits = field(default_factory=NativeDecodeLimits)
     """The exact finite native budget used at intake and evidence verification."""
+    assignment_limit: int = TERMINAL_MAX_ASSIGNMENTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,6 +467,31 @@ def _check_instruction_scope(instruction: capstone.CsInsn) -> None:
         )
 
 
+def _check_real16_instruction(instruction: capstone.CsInsn) -> None:
+    """Admit segment and IF writes in the synchronous real-mode program model.
+
+    Lifted architectural writes remain visible to the verifier. This model
+    dispatches explicit software interrupts and has no asynchronous interrupt
+    or trap delivery that could observe the MOV SS or STI interrupt shadow.
+    """
+    encoding = bytes(instruction.bytes)
+    if ((instruction.id == decoded_ids.X86_INS_CLI and encoding == b"\xfa")
+            or (instruction.id == decoded_ids.X86_INS_STI and encoding == b"\xfb")):
+        return
+    if instruction.id == decoded_ids.X86_INS_POP and encoding in (b"\x07", b"\x1f"):
+        return
+    if instruction.id == decoded_ids.X86_INS_MOV and len(instruction.operands) == 2:
+        destination, source = instruction.operands
+        if (
+            destination.type == decoded_ids.X86_OP_REG
+            and destination.reg in (decoded_ids.X86_REG_DS, decoded_ids.X86_REG_ES, decoded_ids.X86_REG_SS)
+            and source.type in (decoded_ids.X86_OP_REG, decoded_ids.X86_OP_MEM)
+            and destination.size == source.size == 2
+        ):
+            return
+    _check_instruction_scope(instruction)
+
+
 def _check_flat32_instruction(instruction: capstone.CsInsn) -> None:
     """Mirror the PE replay per-instruction admission without executing it."""
     _check_instruction_scope(instruction)
@@ -474,13 +570,14 @@ def _lowered_next(state: S._IrsbLowerState, irsb: pyvex.IRSB) -> S.SsaExpr:
 
 
 def _proved_next(
-    state: S._IrsbLowerState, irsb: pyvex.IRSB, *, auditor: MemoryReadAuditor | None = None
+    state: S._IrsbLowerState, irsb: pyvex.IRSB, *, auditor: MemoryReadAuditor | None = None,
+    resolve_loads: bool = False,
 ) -> int:
     """Return the proved constant successor of a lowered block."""
     target_expr = _lowered_next(state, irsb)
     if auditor is not None:
         auditor.audit_term(target_expr)
-    target = _const_eval(target_expr)
+    target = auditor.constant(target_expr) if auditor is not None and resolve_loads else _const_eval(target_expr)
     if target is None:
         raise TerminalRefusal(
             TerminalRefusalKind.INDIRECT_CONTROL, "non-constant block successor"
@@ -502,6 +599,42 @@ def _fault_gate(
     )
 
 
+@dataclass(slots=True)
+class _Real16Branch:
+    """One native conditional instruction and its proved side exit, if any."""
+
+    site: int
+    targets: tuple[int, int]
+    successor: int | None = None
+
+    def take_exit(
+        self, statement: pyvex.stmt.Exit, state: S._IrsbLowerState, tyenv: pyvex.IRTypeEnv,
+        imark: int | None, auditor: MemoryReadAuditor,
+    ) -> bool:
+        """Prove a native branch guard against the pre-exit SSA state."""
+        target = statement.dst.value
+        if imark != self.site or target not in self.targets:
+            raise TerminalRefusal(
+                TerminalRefusalKind.CONDITIONAL_CONTROL,
+                f"conditional exit at {imark!r} has no matching native target",
+            )
+        guard = S._lower_expr(
+            statement.guard, temp_defs=state.temp_defs, temp_failures=state.temp_failures,
+            reg_versions=state.reg_versions, tyenv=tyenv, memory=state.mem_version,
+        )
+        if isinstance(guard, S.LowerFailure):
+            raise TerminalRefusal(TerminalRefusalKind.UNSUPPORTED_IR, f"branch guard: {guard.reason}")
+        auditor.audit_term(guard)
+        verdict = auditor.constant(guard)
+        if verdict is None:
+            raise TerminalRefusal(
+                TerminalRefusalKind.CONDITIONAL_CONTROL, f"unproved real16 branch guard at {self.site:#x}",
+            )
+        if verdict:
+            self.successor = target
+        return bool(verdict)
+
+
 def _lower_into(
     state: S._IrsbLowerState,
     irsb: pyvex.IRSB,
@@ -509,6 +642,7 @@ def _lower_into(
     *,
     auditor: MemoryReadAuditor | None = None,
     fault_gate: FaultGate | None = None,
+    real16_branch: _Real16Branch | None = None,
 ) -> FaultOutcome | None:
     """Lower one block into the running SSA state; stop at a proved fault.
 
@@ -534,9 +668,13 @@ def _lower_into(
             if fault_gate is not None:
                 outcome = fault_gate.pre_check(imark)
                 if outcome is not None:
-                    if auditor is not None:
-                        auditor.audit_state(state)
-                    return outcome
+                    return _audit_fault_outcome(outcome, state, auditor)
+            continue
+        if statement.tag == "Ist_Exit" and real16_branch is not None and statement.jk == "Ijk_Boring":
+            assert auditor is not None
+            if real16_branch.take_exit(statement, state, irsb.tyenv, imark, auditor):
+                _finish_lowered_block(state, fault_gate=fault_gate, auditor=auditor)
+                return None
             continue
         if statement.tag == "Ist_Exit" and fault_gate is not None:
             outcome = fault_gate.admit_exit(
@@ -547,9 +685,7 @@ def _lower_into(
                 auditor=auditor,
             )
             if outcome is not None:
-                if auditor is not None:
-                    auditor.audit_state(state)
-                return outcome
+                return _audit_fault_outcome(outcome, state, auditor)
             continue
         failure = S._lower_irsb_statement(
             statement, state, tyenv=irsb.tyenv, output_regs=state_regs
@@ -560,6 +696,15 @@ def _lower_into(
             )
     _finish_lowered_block(state, fault_gate=fault_gate, auditor=auditor)
     return None
+
+
+def _audit_fault_outcome(
+    outcome: FaultOutcome, state: S._IrsbLowerState, auditor: MemoryReadAuditor | None,
+) -> FaultOutcome:
+    """Admit prefix reads before returning a proved fault."""
+    if auditor is not None:
+        auditor.audit_state(state)
+    return outcome
 
 
 def _finish_lowered_block(
@@ -856,6 +1001,58 @@ def _storele16(memory: S.SsaExpr, address: int, value: S.SsaExpr) -> S.SsaExpr:
     )
 
 
+def _resize_metadata_ranges(environment: ProgramEnvironment) -> tuple[LinearRange, ...]:
+    """Return the allocated header ranges the service entry must preserve."""
+    resize = environment.resize_policy
+    if isinstance(resize, DosboxResizePolicy):
+        return tuple(LinearRange(entry.address, len(entry.image)) for entry in resize.chain)
+    if resize is not None:
+        return (LinearRange(resize.metadata_address, MCB_BYTES),)
+    return ()
+
+
+def _apply_dosbox_service_entry(
+    state: S._IrsbLowerState,
+    environment: ProgramEnvironment,
+    layout: ProgramMemoryLayout,
+    code_ranges: tuple[LinearRange, ...],
+) -> tuple[LinearRange, ...]:
+    """Apply the declared DOSBox PSP and saved-register writes after the interrupt frame."""
+    policy = environment.dosbox_int21_entry_policy
+    if policy is None:
+        return ()
+    ss = _const_eval(state.reg_versions["ss"])
+    sp = _const_eval(state.reg_versions["sp"])
+    if ss is None or sp is None:
+        raise TerminalRefusal(TerminalRefusalKind.INTERRUPT_FRAME, "dosbox_entry_stack_unproved")
+
+    saved = tuple(state.reg_versions[name] for name in ("ax", "bx", "cx", "dx", "si", "di", "bp", "ds", "es"))
+    effects = dosbox_int21_frame_effects_8616(
+        psp_segment=policy.psp_segment, ss=ss, sp=sp,
+        registers=DosBoxInt21Registers8616(*(_const_eval(value) for value in saved)),
+    )
+    if effects.failure is not None:
+        raise TerminalRefusal(TerminalRefusalKind.INTERRUPT_FRAME, effects.failure.value)
+    frame, pointer, *words = cast(tuple[DosBoxInt21Write8616, ...], effects.writes)
+    protected = (
+        LinearRange(0, 0x400), LinearRange(frame.linear, frame.size),
+        *code_ranges, *_resize_metadata_ranges(environment),
+    )
+    for write in (pointer, *words):
+        if not layout.contains(write.linear, write.size):
+            raise TerminalRefusal(TerminalRefusalKind.INTERRUPT_FRAME, "dosbox_entry_write_undeclared")
+        if any(region.overlaps(write.linear, write.size) for region in protected):
+            raise TerminalRefusal(TerminalRefusalKind.INTERRUPT_FRAME, "dosbox_entry_write_alias")
+
+    data = cast(bytes, pointer.data)
+    for offset in range(0, pointer.size, 2):
+        value = int.from_bytes(data[offset:offset + 2], "little")
+        state.mem_version = _storele16(state.mem_version, pointer.linear + offset, S.SsaExpr("const", 16, value=value))
+    for write, value in zip(words, saved, strict=True):
+        state.mem_version = _storele16(state.mem_version, write.linear, value)
+    return tuple(LinearRange(write.linear, write.size) for write in (frame, pointer, *words))
+
+
 def _apply_interrupt_frame(
     state: S._IrsbLowerState,
     *,
@@ -907,7 +1104,7 @@ def _apply_interrupt_frame(
     return return_ip
 
 
-def _service_selector(state: S._IrsbLowerState) -> int:
+def _service_selector(state: S._IrsbLowerState, auditor: MemoryReadAuditor | None = None) -> int:
     """Prove the service selector ``AH`` under the declared register seed.
 
     The register state is bound to the declared concrete boot seed, so the
@@ -916,7 +1113,8 @@ def _service_selector(state: S._IrsbLowerState) -> int:
     never a guessed dispatch.
     """
     ax = state.reg_versions["ax"]
-    selector = _const_eval(S.SsaExpr("lshr", 16, (ax, S.SsaExpr("const", 16, value=8))))
+    term = S.SsaExpr("lshr", 16, (ax, S.SsaExpr("const", 16, value=8)))
+    selector = auditor.constant(term) if auditor is not None else _const_eval(term)
     if selector is None:
         raise TerminalRefusal(
             TerminalRefusalKind.SERVICE_GUARD_UNPROVED,
@@ -925,13 +1123,15 @@ def _service_selector(state: S._IrsbLowerState) -> int:
     return selector
 
 
-def _prove_service_selector(state: S._IrsbLowerState, *, expected: int) -> None:
+def _prove_service_selector(
+    state: S._IrsbLowerState, *, expected: int, auditor: MemoryReadAuditor,
+) -> None:
     """Require the proved service selector ``AH`` to equal ``expected``.
 
     A proved different selector is an ``undeclared_service`` refusal —
     the same gate ``_service_selector`` decides for dispatch.
     """
-    selector = _service_selector(state)
+    selector = _service_selector(state, auditor)
     if selector != expected:
         raise TerminalRefusal(
             TerminalRefusalKind.UNDECLARED_SERVICE,
@@ -954,6 +1154,7 @@ def _real16_interrupt_site(
     state_regs: tuple[str, ...],
     auditor: MemoryReadAuditor,
     initial_bytes: Callable[[int, int], bytes | None],
+    output_bytes: int,
 ) -> TerminalSite | FaultOutcome | ReturningService:
     """Admit a lifted ``Ijk_Call`` as a decoded ``CD imm8`` service boundary.
 
@@ -964,9 +1165,9 @@ def _real16_interrupt_site(
     ``ip``) are never part of guest state. A proved fault inside that
     prefix preempts the boundary: the interrupt never executes on
     hardware, so the outcome is the fault. A proved selector then
-    dispatches: ``INT 21h/AH=4Ch`` is the nonreturning terminal site, the
-    declared ``AH=30h AL=00`` version query and ``INT 10h/AH=0Fh`` video
-    query are returning services whose ordered event and exact
+    dispatches: ``INT 21h/AH=4Ch`` is the nonreturning terminal site.
+    Declared version, vector, stream output and video services return
+    with an ordered event and exact
     register/frame effects are applied before the walk continues at the
     fallthrough, and every other vector or selector is an
     ``undeclared_service`` refusal.
@@ -993,7 +1194,7 @@ def _real16_interrupt_site(
             f"interrupt vector 0x{vector:02x} is not a declared service",
         )
     for instruction in instructions[:-1]:
-        _check_instruction_scope(instruction)
+        _check_real16_instruction(instruction)
     if len(instructions) > 1:
         prefix = _lift_block(project, address, window, num_inst=len(instructions) - 1)
         outcome = _lower_into(
@@ -1019,6 +1220,8 @@ def _real16_interrupt_site(
             layout=layout,
             code_ranges=code_ranges,
             initial_bytes=initial_bytes,
+            auditor=auditor,
+            output_bytes=output_bytes,
         )
     return _real16_video_dispatch(
         state,
@@ -1046,6 +1249,7 @@ def _real16_call_block(
     state_regs: tuple[str, ...],
     auditor: MemoryReadAuditor,
     initial_bytes: Callable[[int, int], bytes | None],
+    output_bytes: int,
 ) -> tuple[TerminalBlockReceipt, TerminalSite | FaultOutcome | ReturningService, int | None]:
     """Dispatch one ``Ijk_Call`` block; return its receipt, outcome, continuation.
 
@@ -1068,6 +1272,7 @@ def _real16_call_block(
         state_regs=state_regs,
         auditor=auditor,
         initial_bytes=initial_bytes,
+        output_bytes=output_bytes,
     )
     next_target: int | None = None
     if isinstance(boundary, ReturningService):
@@ -1101,51 +1306,337 @@ def _real16_dos_dispatch(
     layout: ProgramMemoryLayout,
     code_ranges: tuple[LinearRange, ...],
     initial_bytes: Callable[[int, int], bytes | None],
+    auditor: MemoryReadAuditor,
+    output_bytes: int,
 ) -> TerminalSite | ReturningService:
     """Dispatch a proved ``INT 21h`` boundary on its concrete ``AH`` selector.
 
     Mirrors the concrete service order — selector admission, live DOS
     vector authentication, then the declared entry frame — before either
     returning the terminal site (``AH=4Ch``) or applying the declared
-    version response, recording its ordered event and publishing the exact
-    fallthrough IP (``AH=30h AL=00``). Any other proved selector and a
-    missing declared policy are ``undeclared_service`` refusals.
+    returning response, recording its ordered event and exact fallthrough.
+    Services outside the declared policies refuse.
     """
-    selector = _service_selector(state)
+    selector = _service_selector(state, auditor)
     if selector == DOS_TERMINATE_FUNCTION:
         check_dos_vector(
             environment=environment,
             layout=layout,
             mem_version=state.mem_version,
             initial_bytes=initial_bytes,
+            evaluate=auditor.constant,
         )
         return TerminalSite(TerminalService.DOS_TERMINATE, site_address, terminal_bytes, target)
-    if selector != VERSION_FUNCTION or environment.version_policy is None:
+    policy_service = _real16_declared_policy_service(
+        state, site_address, selector, environment, layout, code_ranges, initial_bytes, auditor,
+    )
+    if policy_service is not None:
+        return policy_service
+    vectors = selector in (INT21_GET_VECTOR_8616, INT21_SET_VECTOR_8616)
+    output = selector == DOS_OUTPUT_FUNCTION and environment.output_policy is not None
+    if vectors:
+        if environment.vector_policy is None:
+            raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_SERVICE, "DOS vector policy is absent")
+        ax = auditor.constant(state.reg_versions["ax"])
+        if ax is None:
+            raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, "DOS vector number AL is unproved")
+        number = ax & 0xff
+        aliased = (*declared_frame_aliases(environment),
+                   (LinearRange(number * 4, 4), "interrupt_frame_overlaps_target_vector"))
+    elif not output and (selector != VERSION_FUNCTION or environment.version_policy is None):
         raise TerminalRefusal(
             TerminalRefusalKind.UNDECLARED_SERVICE,
             f"INT 21h selector AH=0x{selector:02x} is not a declared service",
         )
+    else:
+        number = None
+        aliased = declared_frame_aliases(environment)
     check_dos_vector(
         environment=environment,
         layout=layout,
         mem_version=state.mem_version,
         initial_bytes=initial_bytes,
+        evaluate=auditor.constant,
     )
     return_ip = _apply_interrupt_frame(
         state,
         site_address=site_address,
         layout=layout,
         code_ranges=code_ranges,
-        aliased=declared_frame_aliases(environment),
+        aliased=aliased,
     )
-    answered = version_answer(policy=environment.version_policy, state=state)
-    apply_version_effect(state, answered)
-    state.reg_versions["ip"] = S.SsaExpr("const", 16, value=(return_ip + 2) & 0xFFFF)
-    return ReturningService(
-        event=version_event(site_address, environment.version_policy),
-        fallthrough=site_address + 2,
-        fallthrough_ip=(return_ip + 2) & 0xFFFF,
+    if number is not None:
+        event = _real16_apply_vector(
+            state, site_address, selector, number, initial_bytes, code_ranges, auditor,
+        )
+    elif output:
+        event = _real16_apply_output(state, site_address, environment, layout, auditor, output_bytes)
+    else:
+        assert environment.version_policy is not None
+        _apply_dosbox_service_entry(state, environment, layout, code_ranges)
+        answered = version_answer(policy=environment.version_policy, state=state)
+        apply_version_effect(state, answered)
+        event = version_event(site_address, environment.version_policy)
+    fallthrough_ip = return_ip + 2
+    state.reg_versions["ip"] = S.SsaExpr("const", 16, value=fallthrough_ip)
+    return ReturningService(event, site_address + 2, fallthrough_ip)
+
+
+def _real16_declared_policy_service(
+    state: S._IrsbLowerState, site: int, selector: int, environment: ProgramEnvironment,
+    layout: ProgramMemoryLayout, code_ranges: tuple[LinearRange, ...],
+    initial_bytes: Callable[[int, int], bytes | None], auditor: MemoryReadAuditor,
+) -> ReturningService | None:
+    """Select a DOS service with an explicitly declared allocator or handle policy."""
+    resize = environment.resize_policy
+    if selector == RESIZE_FUNCTION and isinstance(resize, DosboxResizePolicy):
+        return _real16_dosbox_resize(state, site, environment, resize, layout, code_ranges, initial_bytes, auditor)
+    device = environment.device_info_policy
+    if selector == DEVICE_INFO_FUNCTION and device is not None:
+        return _real16_device_info(state, site, environment, device, layout, code_ranges, initial_bytes, auditor)
+    return None
+
+
+def _real16_device_info(
+    state: S._IrsbLowerState, site: int, environment: ProgramEnvironment,
+    policy: DeviceInfoPolicy, layout: ProgramMemoryLayout, code_ranges: tuple[LinearRange, ...],
+    initial_bytes: Callable[[int, int], bytes | None], auditor: MemoryReadAuditor,
+) -> ReturningService:
+    """Apply a declared successful real-mode device-information response."""
+    ax = auditor.constant(state.reg_versions["ax"])
+    bx = auditor.constant(state.reg_versions["bx"])
+    if ax is None or bx is None:
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, "DOS device query requires proved AX and BX")
+    check_dos_vector(
+        environment=environment, layout=layout, mem_version=state.mem_version,
+        initial_bytes=initial_bytes, evaluate=auditor.constant,
     )
+    answer = program_device_query(policy, selector=ax & 0xFF, handle=bx)
+    if isinstance(answer, DeviceInfoRefusal):
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, answer.value)
+    return_ip = _apply_interrupt_frame(
+        state, site_address=site, layout=layout, code_ranges=code_ranges, aliased=declared_frame_aliases(environment),
+    )
+    state.reg_versions["dx"] = S.SsaExpr("const", 16, value=answer.information)
+    response_ax = policy.answer_ax(answer)
+    if response_ax is not None:
+        state.reg_versions["ax"] = S.SsaExpr("const", 16, value=response_ax)
+    state.reg_versions["flags"] = S.SsaExpr(
+        "and", 16, (state.reg_versions["flags"], S.SsaExpr("const", 16, value=0xFFFE)),
+    )
+    fallthrough_ip = return_ip + 2
+    state.reg_versions["ip"] = S.SsaExpr("const", 16, value=fallthrough_ip)
+    event = TerminalServiceEvent(
+        ProgramEventKind.DOS_DEVICE_INFO, site, DOS_VECTOR, DEVICE_INFO_FUNCTION, device_info_event_data(answer),
+    )
+    return ReturningService(event, site + 2, fallthrough_ip)
+
+
+def _real16_dosbox_resize(
+    state: S._IrsbLowerState, site: int, environment: ProgramEnvironment,
+    policy: DosboxResizePolicy, layout: ProgramMemoryLayout, code_ranges: tuple[LinearRange, ...],
+    initial_bytes: Callable[[int, int], bytes | None], auditor: MemoryReadAuditor,
+) -> ReturningService:
+    """Apply one canonical DOSBox allocator response under audited live-memory premises."""
+    arguments = {name: auditor.constant(state.reg_versions[name]) for name in ("ax", "es", "bx")}
+    ax, segment, paragraphs = arguments["ax"], arguments["es"], arguments["bx"]
+    if ax is None or segment is None or paragraphs is None:
+        missing = ", ".join(name.upper() for name, value in arguments.items() if value is None)
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, f"DOSBox resize requires proved {missing}")
+    check_dos_vector(
+        environment=environment, layout=layout, mem_version=state.mem_version,
+        initial_bytes=initial_bytes, evaluate=auditor.constant,
+    )
+    current = tuple(_real16_service_bytes(state, auditor, entry.address, len(entry.image)) for entry in policy.chain)
+    header = (_real16_service_bytes(state, auditor, (segment + paragraphs) << 4, MCB_BYTES)
+              if paragraphs < policy.final_entry.size else None)
+    response = dosbox_resize_response(
+        policy, segment=segment, paragraphs=paragraphs, ax=ax, current_chain=current, new_header_before=header,
+    )
+    if isinstance(response, DosboxResizeRefusal):
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, response.value)
+    try:
+        receipt = dosbox_resize_event_data(
+            policy, segment=segment, paragraphs=paragraphs, ax=ax,
+            current_chain=current, result=response, new_header_before=header,
+        )
+    except DosboxResizeReceiptError as error:
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, str(error)) from error
+    return_ip = _apply_interrupt_frame(
+        state, site_address=site, layout=layout, code_ranges=code_ranges, aliased=declared_frame_aliases(environment),
+    )
+    entry_writes = _apply_dosbox_service_entry(state, environment, layout, code_ranges)
+    protected = (LinearRange(0, 0x400), *code_ranges, *entry_writes)
+    for write in response.writes:
+        size = len(write.data)
+        if not layout.contains(write.address, size) or any(region.overlaps(write.address, size) for region in protected):
+            raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, "DOSBox resize write is outside its domain")
+        state.mem_version = S.SsaExpr("storele", 0, (
+            state.mem_version, S.SsaExpr("const", 32, value=write.address),
+            S.SsaExpr("const", size * 8, value=int.from_bytes(write.data, "little")),
+        ))
+    state.reg_versions["ax"] = S.SsaExpr("const", 16, value=response.ax)
+    state.reg_versions["bx"] = S.SsaExpr("const", 16, value=response.bx)
+    state.reg_versions["flags"] = S.SsaExpr(
+        "or", 16, (S.SsaExpr("and", 16, (state.reg_versions["flags"], S.SsaExpr("const", 16, value=0xFFFE))),
+                   S.SsaExpr("const", 16, value=int(response.carry))),
+    )
+    fallthrough_ip = return_ip + 2
+    state.reg_versions["ip"] = S.SsaExpr("const", 16, value=fallthrough_ip)
+    event = TerminalServiceEvent(ProgramEventKind.DOS_RESIZE, site, DOS_VECTOR, RESIZE_FUNCTION, receipt)
+    return ReturningService(event, site + 2, fallthrough_ip)
+
+
+def _real16_apply_output(
+    state: S._IrsbLowerState, site: int, environment: ProgramEnvironment,
+    layout: ProgramMemoryLayout, auditor: MemoryReadAuditor, output_bytes: int,
+) -> TerminalServiceEvent:
+    """Apply the shared bounded DOS stream policy to the live buffer."""
+    policy = environment.output_policy
+    assert policy is not None
+    bx, ds, dx, cx = (auditor.constant(state.reg_versions[name]) for name in ("bx", "ds", "dx", "cx"))
+    if bx is None or ds is None or dx is None or cx is None:
+        raise TerminalRefusal(TerminalRefusalKind.SERVICE_GUARD_UNPROVED, "DOS output inputs are unproved")
+    result = program_output_call(
+        policy, handle=bx, segment=ds, offset=dx, count=cx, allocation=layout,
+        aggregate_remaining=policy.aggregate_bytes - output_bytes, rom=environment.rom,
+        read=lambda start, size: _real16_service_bytes(state, auditor, start, size),
+    )
+    if isinstance(result, OutputRefused):
+        raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_SERVICE, result.refusal.value)
+    state.reg_versions["ax"] = S.SsaExpr("const", 16, value=result.ax)
+    state.reg_versions["flags"] = S.SsaExpr(
+        "and", 16, (state.reg_versions["flags"], S.SsaExpr("const", 16, value=0xFFFE)),
+    )
+    return TerminalServiceEvent(ProgramEventKind.OUTPUT_WRITE, site, DOS_VECTOR, DOS_OUTPUT_FUNCTION,
+                                bytes((result.handle,)) + result.payload)
+
+
+def _real16_service_bytes(
+    state: S._IrsbLowerState, auditor: MemoryReadAuditor, start: int, size: int,
+) -> bytes:
+    """Read service input bytes in bounded, audited little-endian chunks."""
+    payload = bytearray()
+    for offset in range(0, size, 8):
+        count = min(8, size - offset)
+        load = S.SsaExpr(
+            "loadle", count * 8, (state.mem_version, S.SsaExpr("const", 32, value=start + offset)),
+        )
+        auditor.audit_term(load)
+        value = auditor.constant(load)
+        if value is None:
+            raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_READ, "DOS service input bytes are unproved")
+        payload.extend(value.to_bytes(count, "little"))
+    return bytes(payload)
+
+
+def _real16_dosbox_parent_return(
+    site: TerminalSite | None,
+    environment: ProgramEnvironment,
+    state: S._IrsbLowerState,
+    auditor: MemoryReadAuditor,
+) -> DosboxParentReturn | DosboxParentReturnRefusal | None:
+    """Read live child exit fields and verify they target the bound parent snapshot."""
+    snapshot = environment.dosbox_parent_stack
+    if site is None or snapshot is None:
+        return None
+    try:
+        child_fields = _real16_service_bytes(state, auditor, (environment.psp_segment << 4) + 0x0A, 14)
+    except TerminalRefusal as refusal:
+        if refusal.kind is not TerminalRefusalKind.UNDECLARED_READ:
+            raise
+        return DosboxParentReturnRefusal.UNPROVED_CHILD_STATE
+    if int.from_bytes(child_fields[12:], "little") != snapshot.parent_psp:
+        return DosboxParentReturnRefusal.PARENT_SNAPSHOT_MISMATCH
+    payload = auditor.constant(S.SsaExpr("trunc", 8, (state.reg_versions["ax"],)))
+    if payload is None:
+        return DosboxParentReturnRefusal.UNPROVED_CHILD_STATE
+    return restore_dosbox_parent(
+        environment.psp_segment, child_fields, snapshot.saved_stack, snapshot.saved_registers, payload,
+    )
+
+
+def _real16_ivt_after_prefix(
+    state: S._IrsbLowerState,
+    sites: tuple[MemoryWriteSite, ...],
+    initial_bytes: Callable[[int, int], bytes | None],
+    auditor: MemoryReadAuditor,
+) -> tuple[TerminalIvtSlot, ...]:
+    """Recover each touched IVT slot from the final audited SSA memory tree."""
+    slots = {
+        slot
+        for site in sites
+        for slot in range(site.address // VECTOR_BYTES, min(256, (site.address + site.size - 1) // VECTOR_BYTES + 1))
+    }
+    return tuple(
+        TerminalIvtSlot(slot, live_ivt_bytes(state.mem_version, slot * VECTOR_BYTES, initial_bytes, evaluate=auditor.constant))
+        for slot in sorted(slots)
+    )
+
+
+def _real16_dosbox_exit_arena(
+    site: TerminalSite | None,
+    environment: ProgramEnvironment,
+    state: S._IrsbLowerState,
+    auditor: MemoryReadAuditor,
+) -> tuple[DosboxMcbEntry, ...] | DosboxArenaReleaseRefusal | None:
+    """Walk live MCB headers within the declared arena and project their release."""
+    policy = environment.resize_policy
+    if site is None or not isinstance(policy, DosboxResizePolicy):
+        return None
+    declared = cast("tuple[DosboxMcbEntry, ...]", policy.chain)
+    segment = declared[0].segment
+    end = policy.final_entry.data_segment + policy.final_entry.size
+    current: list[DosboxMcbEntry] = []
+    while segment < end:
+        try:
+            header = _real16_service_bytes(state, auditor, segment << 4, MCB_BYTES)
+        except TerminalRefusal as refusal:
+            if refusal.kind is not TerminalRefusalKind.UNDECLARED_READ:
+                raise
+            return DosboxArenaReleaseRefusal.UNDECLARED_HEADER
+        if header[0] not in (DOSBOX_MCB_MIDDLE_MARKER, DOSBOX_MCB_FINAL_MARKER):
+            return DosboxArenaReleaseRefusal.INVALID_CHAIN
+        entry = DosboxMcbEntry(segment, header)
+        current.append(entry)
+        segment = entry.data_segment + entry.size
+        if entry.marker == DOSBOX_MCB_FINAL_MARKER and segment == end:
+            return release_dosbox_process_arena(tuple(current), policy.psp_segment)
+        if entry.marker == DOSBOX_MCB_FINAL_MARKER:
+            break
+    return DosboxArenaReleaseRefusal.INVALID_CHAIN
+
+
+def _real16_apply_vector(
+    state: S._IrsbLowerState, site: int, function: int, number: int,
+    initial_bytes: Callable[[int, int], bytes | None], code_ranges: tuple[LinearRange, ...],
+    auditor: MemoryReadAuditor,
+) -> TerminalServiceEvent:
+    """Apply the shared DOS vector relation to the live IVT in SSA memory."""
+    address = number * 4
+    before = live_ivt_bytes(state.mem_version, address, initial_bytes, evaluate=auditor.constant)
+    if before is None:
+        raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_READ, "live target IVT slot is unproved")
+    response = vector_response_8616(
+        function=function, number=number, slot_before=before,
+        ds=auditor.constant(state.reg_versions["ds"]), dx=auditor.constant(state.reg_versions["dx"]),
+    )
+    if isinstance(response, VectorResponseRefusal8616):
+        raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_SERVICE, response.value)
+    if response.slot_after is None:
+        state.reg_versions["es"] = S.SsaExpr("const", 16, value=response.es)
+        state.reg_versions["bx"] = S.SsaExpr("const", 16, value=response.bx)
+        after = before
+    else:
+        if any(region.overlaps(address, 4) for region in code_ranges):
+            raise TerminalRefusal(TerminalRefusalKind.CODE_WRITE, "DOS vector overlaps executable bytes")
+        assert isinstance(response.slot_after, bytes)
+        after = response.slot_after
+        for offset in (0, 2):
+            word = int.from_bytes(after[offset:offset + 2], "little")
+            state.mem_version = _storele16(state.mem_version, address + offset, S.SsaExpr("const", 16, value=word))
+    return TerminalServiceEvent(ProgramEventKind.DOS_VECTOR, site, DOS_VECTOR, function,
+                                vector_event_data(function, number, before, after))
 
 
 def _real16_video_dispatch(
@@ -1197,6 +1688,83 @@ def _real16_video_dispatch(
     )
 
 
+def _real16_repeat_store_spec(instructions: tuple[capstone.CsInsn, ...]) -> RepeatStringSpec | None:
+    """Select one byte-derived STOS instruction using the native repeat contract."""
+    spec = decode_repeat_summary([
+        {"size": instruction.size, "bytes": bytes(instruction.bytes).hex()} for instruction in instructions
+    ])
+    return spec if spec is not None and spec.family is StringFamily.STORE else None
+
+
+def _real16_constant_fill(memory: S.SsaExpr, address: int, count: int, width: int, value: int) -> S.SsaExpr:
+    """Encode disjoint constant stores as exact little-endian chunks of up to eight bytes."""
+    size = count * width
+    if size > 8 * MAX_EXACT_REPEAT_COUNT:
+        raise TerminalRefusal(TerminalRefusalKind.BLOCK_LIMIT, "REP STOS exceeds the exact store budget")
+    payload = value.to_bytes(width, "little") * count
+    for offset in range(0, size, 8):
+        chunk = payload[offset:offset + 8]
+        memory = S.SsaExpr("storele", 0, (
+            memory, S.SsaExpr("const", 32, value=address + offset),
+            S.SsaExpr("const", len(chunk) * 8, value=int.from_bytes(chunk, "little")),
+        ))
+    return memory
+
+
+def _real16_repeat_store_memory(
+    state: S._IrsbLowerState, auditor: MemoryReadAuditor, count: int, width: int, es: int, di: int, step: int,
+) -> S.SsaExpr:
+    """Retain exact memory effects, coalescing only proved contiguous fills."""
+    value = S._coerce_width(state.reg_versions["ax"], width * 8)
+    constant = auditor.constant(value)
+    low = min(di, di + (count - 1) * step)
+    if constant is not None and low >= 0 and low + count * width <= 0x10000:
+        return _real16_constant_fill(state.mem_version, (es << 4) + low, count, width, constant)
+    if count > MAX_EXACT_REPEAT_COUNT:
+        raise TerminalRefusal(TerminalRefusalKind.BLOCK_LIMIT, "REP STOS exceeds the exact store budget")
+    memory = state.mem_version
+    for iteration in range(count):
+        offset = (di + iteration * step) & 0xFFFF
+        if offset + width > 0x10000:
+            raise TerminalRefusal(TerminalRefusalKind.UNDECLARED_WRITE, "REP STOS element crosses its segment")
+        address = (es << 4) + offset
+        memory = S.SsaExpr("storele", 0, (memory, S.SsaExpr("const", 32, value=address), value))
+    return memory
+
+
+def _real16_repeat_store_effects(
+    state: S._IrsbLowerState, auditor: MemoryReadAuditor, count: int, width: int,
+) -> None:
+    """Expand a proved nonempty STOS repeat in architectural write order."""
+    es, di, flags = (auditor.constant(state.reg_versions[name]) for name in ("es", "di", "flags"))
+    if es is None or di is None or flags is None:
+        raise TerminalRefusal(TerminalRefusalKind.UNPROVED_POINTER, "REP STOS requires proved ES, DI and DF")
+    step = -width if flags & 0x0400 else width
+    state.mem_version = _real16_repeat_store_memory(state, auditor, count, width, es, di, step)
+    state.reg_versions["di"] = S.SsaExpr("const", 16, value=(di + count * step) & 0xFFFF)
+    state.reg_versions["cx"] = S.SsaExpr("const", 16, value=0)
+
+
+def _real16_repeat_store(
+    state: S._IrsbLowerState, auditor: MemoryReadAuditor, instruction: capstone.CsInsn,
+    spec: RepeatStringSpec, code_ranges: tuple[LinearRange, ...],
+) -> int:
+    """Prove bounded STOS completion and retain the precise native fallthrough."""
+    count = auditor.constant(state.reg_versions["cx"])
+    if count is None:
+        raise TerminalRefusal(TerminalRefusalKind.CONDITIONAL_CONTROL, "REP STOS count is unproved")
+    cs = auditor.constant(state.reg_versions["cs"])
+    successor = instruction.address + instruction.size
+    if cs is None or not 0 <= successor - (cs << 4) <= 0xFFFF:
+        raise TerminalRefusal(TerminalRefusalKind.CONTROL_ESCAPE, "REP STOS fallthrough is outside its code segment")
+    if not any(region.contains(successor) for region in code_ranges):
+        raise TerminalRefusal(TerminalRefusalKind.CONTROL_ESCAPE, "REP STOS fallthrough is outside declared code")
+    if count:
+        _real16_repeat_store_effects(state, auditor, count, spec.width)
+    state.reg_versions["ip"] = S.SsaExpr("const", 16, value=successor - (cs << 4))
+    return successor
+
+
 def _real16_advance(
     state: S._IrsbLowerState,
     lifted: pyvex.IRSB,
@@ -1207,17 +1775,23 @@ def _real16_advance(
     state_regs: tuple[str, ...],
     auditor: MemoryReadAuditor,
     initial_bytes: Callable[[int, int], bytes | None],
+    near_returns: list[NearReturnFrame],
+    branch: _Real16Branch | None,
+    repeat: RepeatStringSpec | None,
 ) -> int | FaultOutcome:
     """Lower one nonterminal block; return its successor or a proved fault."""
+    if repeat is not None:
+        return _real16_repeat_store(state, auditor, instructions[-1], repeat, boot.image.code_ranges)
     for instruction in instructions:
-        _check_instruction_scope(instruction)
+        _check_real16_instruction(instruction)
     jumpkind = str(lifted.jumpkind)
-    if jumpkind == "Ijk_Ret":
+    last = instructions[-1]
+    if jumpkind == "Ijk_Ret" and (not near_returns or not real16_near_return(last)):
         raise TerminalRefusal(
             TerminalRefusalKind.RETURN_NOT_TERMINAL,
             f"return instruction at {hex(address)} ends the region without the declared service",
         )
-    if jumpkind != "Ijk_Boring" and not (
+    if jumpkind not in ("Ijk_Boring", "Ijk_Call", "Ijk_Ret") and not (
         jumpkind.startswith("Ijk_Sig") and signal_fault_kind(jumpkind) is not None
     ):
         if jumpkind.startswith("Ijk_Sig"):
@@ -1228,6 +1802,8 @@ def _real16_advance(
             TerminalRefusalKind.CONTROL_ESCAPE,
             f"unsupported jumpkind {jumpkind} at {hex(address)}",
         )
+    frame = next(reversed(near_returns), None)
+    pop_register = frame.pop_register(instructions, state, auditor, boot.entry.segment) if frame is not None else None
     outcome = _lower_into(
         state,
         lifted,
@@ -1238,6 +1814,7 @@ def _real16_advance(
             dividend=_real16_dividend,
             initial_bytes=initial_bytes,
         ),
+        real16_branch=branch,
     )
     if outcome is not None:
         return outcome
@@ -1246,13 +1823,94 @@ def _real16_advance(
             TerminalRefusalKind.FAULT_BOUNDARY,
             f"block at {hex(address)} ends on {jumpkind} without decided fault evidence",
         )
-    successor = _proved_next(state, lifted, auditor=auditor)
+    successor = _real16_proved_successor(
+        state, lifted, auditor, branch, boot.entry.segment, address,
+        preserved=frame.loaded if frame is not None else None,
+    )
+    if frame is not None and pop_register is not None:
+        frame.finish_pop(pop_register, state, auditor, boot.entry.segment)
+    _real16_check_near_successor(state, last, jumpkind, successor, boot.entry.segment, near_returns, auditor)
     if not any(region.contains(successor) for region in boot.image.code_ranges):
         raise TerminalRefusal(
             TerminalRefusalKind.CONTROL_ESCAPE,
             f"successor {hex(successor)} leaves declared code scope",
         )
     return successor
+
+
+def _real16_proved_successor(
+    state: S._IrsbLowerState, lifted: pyvex.IRSB, auditor: MemoryReadAuditor,
+    branch: _Real16Branch | None, code_segment: int, address: int, *, preserved: LoadedContinuation | None,
+) -> int:
+    """Resolve one lowered edge, honoring a proved earlier VEX side exit."""
+    successor = (
+        branch.successor if branch is not None and branch.successor is not None
+        else _proved_next(state, lifted, auditor=auditor, resolve_loads=True)
+    )
+    if branch is not None:
+        _real16_check_branch_successor(state, auditor, branch, successor, code_segment, preserved)
+    elif successor == address:
+        raise TerminalRefusal(TerminalRefusalKind.LOOP_BOUNDARY, f"unconditional self-loop at {address:#x}")
+    return successor
+
+
+def _real16_check_branch_successor(
+    state: S._IrsbLowerState, auditor: MemoryReadAuditor, branch: _Real16Branch,
+    successor: int, code_segment: int, preserved: LoadedContinuation | None,
+) -> None:
+    """Bind the next instruction to the proved native branch and code segment."""
+    offset = successor - (code_segment << 4)
+    if successor not in branch.targets or not 0 <= offset <= 0xFFFF or (
+        auditor.constant(state.reg_versions["cs"]) != code_segment
+    ):
+        raise TerminalRefusal(
+            TerminalRefusalKind.CONDITIONAL_CONTROL, f"conditional transfer at {branch.site:#x} changed native scope",
+        )
+    # Reads feeding these values were audited before committing the edge.
+    # Retain their exact constants so a bounded loop does not grow an
+    # arbitrarily deep expression for the same incremented register.
+    for name, expression in state.reg_versions.items():
+        if preserved is not None and name == preserved.register and expression is preserved.value:
+            continue
+        value = auditor.constant(expression)
+        if value is not None:
+            state.reg_versions[name] = S.SsaExpr("const", expression.width, value=value)
+    ip = S.SsaExpr("const", 16, value=offset)
+    state.reg_versions["ip"] = ip
+    state.ip_expr = ip
+
+
+def _real16_check_near_successor(
+    state: S._IrsbLowerState, instruction: capstone.CsInsn, jumpkind: str,
+    successor: int, code_segment: int, returns: list[NearReturnFrame], auditor: MemoryReadAuditor,
+) -> None:
+    """Bind the lowered destination to the native near call or saved return."""
+    if jumpkind == "Ijk_Boring":
+        if returns and returns[-1].admits_indirect_jump(real16_indirect_jump_register(instruction), state, successor):
+            if auditor.constant(state.reg_versions["cs"]) != code_segment:
+                raise TerminalRefusal(TerminalRefusalKind.CONTROL_ESCAPE, "indirect near return changes its code segment")
+            returns.pop()
+        return
+    if _const_eval(state.reg_versions["cs"]) != code_segment:
+        raise TerminalRefusal(TerminalRefusalKind.CONTROL_ESCAPE, "near transfer changes the boot code segment")
+    if jumpkind == "Ijk_Ret":
+        if successor != returns.pop().target:
+            raise TerminalRefusal(
+                TerminalRefusalKind.RETURN_NOT_TERMINAL,
+                f"return at {hex(instruction.address)} changed the caller continuation",
+            )
+        return
+    continuation = instruction.address + instruction.size
+    code_base = code_segment << 4
+    if real16_near_call_target(instruction) != successor or not (
+        code_base <= successor < code_base + 0x10000 and code_base <= continuation < code_base + 0x10000
+    ):
+        raise TerminalRefusal(
+            TerminalRefusalKind.CALL_BOUNDARY,
+            f"near call at {hex(instruction.address)} has an unproved segmented edge",
+        )
+    ss, sp = (auditor.constant(state.reg_versions[name]) for name in ("ss", "sp"))
+    returns.append(NearReturnFrame(continuation, ss, sp))
 
 
 def trace_real16_terminal(
@@ -1301,23 +1959,19 @@ def trace_real16_terminal(
     )
     blocks: list[TerminalBlockReceipt] = []
     events: list[TerminalServiceEvent] = []
-    visited: set[int] = set()
+    output_bytes = 0
+    near_returns: list[NearReturnFrame] = []
     site: TerminalSite | None = None
     fault: FaultOutcome | None = None
     address = boot.entry.linear()
     while site is None and fault is None:
-        if address in visited:
-            raise TerminalRefusal(
-                TerminalRefusalKind.LOOP_BOUNDARY, f"control revisited {hex(address)}"
-            )
-        visited.add(address)
         if len(blocks) >= limits.max_blocks:
             raise TerminalRefusal(TerminalRefusalKind.BLOCK_LIMIT, "bounded region limit reached")
         lifted, code, window, instructions = _lift_window(
             project, boot.image.chunks, address, limits, mode=capstone.CS_MODE_16
         )
         jumpkind = str(lifted.jumpkind)
-        if jumpkind == "Ijk_Call":
+        if jumpkind == "Ijk_Call" and real16_near_call_target(instructions[-1]) is None:
             receipt, boundary, continuation = _real16_call_block(
                 state,
                 project,
@@ -1333,17 +1987,25 @@ def trace_real16_terminal(
                 state_regs=state_regs,
                 auditor=read_auditor,
                 initial_bytes=initial_bytes,
+                output_bytes=output_bytes,
             )
             blocks.append(receipt)
             if isinstance(boundary, FaultOutcome):
                 fault = boundary
             elif isinstance(boundary, ReturningService):
                 events.append(boundary.event)
+                if boundary.event.kind is ProgramEventKind.OUTPUT_WRITE:
+                    output_bytes += len(boundary.event.data) - 1
                 assert continuation is not None
                 address = continuation
             else:
                 site = boundary
             continue
+        last = instructions[-1]
+        repeat = _real16_repeat_store_spec(instructions)
+        targets = real16_guarded_targets(last)
+        branch = _Real16Branch(last.address, targets) if targets is not None else None
+        guarded = any((branch, repeat, real16_indirect_jump_register(last)))
         advanced = _real16_advance(
             state,
             lifted,
@@ -1353,20 +2015,23 @@ def trace_real16_terminal(
             state_regs=state_regs,
             auditor=read_auditor,
             initial_bytes=initial_bytes,
+            near_returns=near_returns,
+            branch=branch,
+            repeat=repeat,
         )
         if isinstance(advanced, FaultOutcome):
             fault = advanced
             blocks.append(
                 TerminalBlockReceipt(
                     address, lifted.size, hashlib.sha256(code).hexdigest(),
-                    jumpkind, lifted.instructions, None,
+                    jumpkind, lifted.instructions, None, guarded=guarded,
                 )
             )
             continue
         blocks.append(
             TerminalBlockReceipt(
                 address, lifted.size, hashlib.sha256(code).hexdigest(),
-                jumpkind, lifted.instructions, advanced,
+                jumpkind, lifted.instructions, advanced, guarded=guarded,
             )
         )
         address = advanced
@@ -1382,6 +2047,9 @@ def trace_real16_terminal(
         "sha256": environment_identity,
         "boot_sha256": boot_identity,
     }
+    fetched = tuple(
+        LinearRange(address, size) for address, size in sorted({(block.address, block.size) for block in blocks})
+    )
     boundary_doc = _real16_outcome_document(
         state,
         fault=fault,
@@ -1391,8 +2059,11 @@ def trace_real16_terminal(
         environment=environment,
         layout=layout,
         code_ranges=boot.image.code_ranges,
-        admit_write=_real16_admit_write(layout, boot.image.code_ranges),
+        admit_write=_real16_admit_write(layout, fetched),
+        auditor=read_auditor,
     )
+    released_arena = _real16_dosbox_exit_arena(site, environment, state, read_auditor)
+    parent_return = _real16_dosbox_parent_return(site, environment, state, read_auditor)
     service_premise: Mapping[str, Any] = {
         "kind": "returning_service_contract",
         "services": ["int21_ah30_al00", "int10_ah0f"],
@@ -1439,7 +2110,12 @@ def trace_real16_terminal(
         premises=premises,
         counters=counters,
         service_events=tuple(events),
+        dosbox_released_arena=released_arena,
+        dosbox_parent_return=parent_return,
+        real16_write_sites=boundary_doc.write_sites,
+        real16_ivt_after_prefix=_real16_ivt_after_prefix(state, boundary_doc.write_sites, initial_bytes, read_auditor),
         decode_limits=limits.native_decode(),
+        assignment_limit=limits.max_assignments,
     )
 
 
@@ -1460,16 +2136,18 @@ class _BoundaryDocument:
     payload_bits: int
     premise: Mapping[str, Any]
     scope_detail: str
+    write_sites: tuple[MemoryWriteSite, ...]
 
 
 def _real16_admit_write(
     layout: ProgramMemoryLayout, code_ranges: tuple[LinearRange, ...]
 ) -> Callable[[int, int], None]:
-    """Build the real16 store admittance: declared non-code memory only.
+    """Prove the whole trace's stores disjoint from its fetched code.
 
-    Proved store destinations must land inside the declared arena and never
-    overwrite the image's declared code bytes — the same gates the concrete
-    replay applies to the terminal transition's writes.
+    The initial image is an upper bound on where the walk may fetch. A
+    successful terminal walk is sound only if no store changed any of
+    its admitted instruction bytes, including later fetches. Loaded data
+    outside those blocks remains writable.
     """
 
     def admit(address: int, size: int) -> None:
@@ -1481,7 +2159,7 @@ def _real16_admit_write(
         if any(region.overlaps(address, size) for region in code_ranges):
             raise TerminalRefusal(
                 TerminalRefusalKind.CODE_WRITE,
-                f"store at {hex(address)} overwrites declared code bytes",
+                f"store at {hex(address)} overlaps fetched code bytes",
             )
 
     return admit
@@ -1498,6 +2176,7 @@ def _real16_outcome_document(
     layout: ProgramMemoryLayout,
     code_ranges: tuple[LinearRange, ...],
     admit_write: Callable[[int, int], None],
+    auditor: MemoryReadAuditor,
 ) -> _BoundaryDocument:
     """Materialize the real16 boundary transition for either outcome class.
 
@@ -1510,7 +2189,7 @@ def _real16_outcome_document(
     boundary executes them.
     """
     if fault is not None:
-        _check_memory_writes(state.mem_version, admit_write)
+        write_sites = _check_memory_writes(state.mem_version, admit_write, evaluate=auditor.constant)
         payload = S.SsaExpr("const", 32, value=fault.vector)
         document = _materialize_document(
             state,
@@ -1527,9 +2206,10 @@ def _real16_outcome_document(
             32,
             premise,
             scope_detail,
+            write_sites,
         )
     assert site is not None
-    _prove_service_selector(state, expected=DOS_TERMINATE_FUNCTION)
+    _prove_service_selector(state, expected=DOS_TERMINATE_FUNCTION, auditor=auditor)
     _apply_interrupt_frame(
         state,
         site_address=site.address,
@@ -1537,7 +2217,7 @@ def _real16_outcome_document(
         code_ranges=code_ranges,
         aliased=declared_frame_aliases(environment),
     )
-    _check_memory_writes(state.mem_version, admit_write)
+    write_sites = _check_memory_writes(state.mem_version, admit_write, evaluate=auditor.constant)
     payload = S.SsaExpr("trunc", 8, (state.reg_versions["ax"],))
     document = _materialize_document(
         state, payload=payload, compared=compared, max_assignments=limits.max_assignments
@@ -1562,6 +2242,7 @@ def _real16_outcome_document(
             "environment premises; input, output, resize, vector-update, "
             "device-info and other video-state services stay outside this contract"
         ),
+        write_sites,
     )
 
 
@@ -1672,7 +2353,7 @@ def _flat32_slot_routes(bindings: tuple[PeImportBinding, ...]) -> dict[int, PeIm
     return routes
 
 
-def _flat32_mem_term(
+def _concrete_address_mem_term(
     memory: S.SsaExpr,
     address: int,
     size: int,
@@ -1738,7 +2419,7 @@ def _flat32_iat_target(
     slot = _const_eval(target_term.args[1])
     if slot is None or slot not in routes:
         return None
-    value = _flat32_mem_term(target_term.args[0], slot, 4, initial_bytes)
+    value = _concrete_address_mem_term(target_term.args[0], slot, 4, initial_bytes)
     target = None if value is None else _const_eval(value)
     if target is None:
         raise TerminalRefusal(
@@ -1844,7 +2525,7 @@ def _apply_flat32_service(
         )
     return_term = S.SsaExpr("loadle", 32, (state.mem_version, esp_term))
     auditor.audit_term(return_term)
-    return_value = _flat32_mem_term(state.mem_version, esp, 4, initial_bytes)
+    return_value = _concrete_address_mem_term(state.mem_version, esp, 4, initial_bytes)
     continuation = None if return_value is None else _const_eval(return_value)
     if continuation is None:
         raise TerminalRefusal(
@@ -2783,6 +3464,25 @@ def _chunk_read(
     return read
 
 
+def _verify_rederived_real16_trace(trace: SymbolicTerminalTrace) -> TerminalRefusal | None:
+    """Re-derive the real16 path, fetched-code protection and service effects."""
+    native = trace.decode_limits
+    limits = TerminalLimits(
+        max_blocks=native.max_blocks,
+        max_block_bytes=native.max_block_bytes,
+        max_instructions=native.max_instructions,
+        max_assignments=trace.assignment_limit,
+    )
+    assert isinstance(trace.environment, ProgramEnvironment)
+    try:
+        rederived = trace_real16_terminal(trace.source, trace.environment, limits=limits)
+    except TerminalRefusal as error:
+        return _stale_census(f"real16 state-dependent receipt could not be rederived: {error}")
+    if rederived != trace:
+        return _stale_census("real16 trace differs from its rederived state-dependent effects")
+    return None
+
+
 def _verify_service_events(
     trace: SymbolicTerminalTrace, chunks: tuple[tuple[int, bytes], ...]
 ) -> TerminalRefusal | None:
@@ -2800,6 +3500,11 @@ def _verify_service_events(
     boundary either.
     """
     assert isinstance(trace.environment, ProgramEnvironment)
+    if (trace.environment.vector_policy is not None or trace.environment.output_policy is not None
+            or trace.environment.dosbox_int21_entry_policy is not None
+            or trace.environment.device_info_policy is not None
+            or any(block.guarded for block in trace.blocks)):
+        return _verify_rederived_real16_trace(trace)
     events: list[TerminalServiceEvent] = []
     for event in trace.service_events:
         if not isinstance(event, TerminalServiceEvent):
@@ -2851,7 +3556,7 @@ def _verify_service_events(
             TerminalRefusalKind.STALE_EVIDENCE,
             "trace document lacks its materialized outputs",
         )
-    return verify_returning_receipts(
+    structural_refusal = verify_returning_receipts(
         tuple(events),
         endings,
         _chunk_read(chunks),
@@ -2864,6 +3569,7 @@ def _verify_service_events(
         outputs=len(outputs),
         counters=trace.counters,
     )
+    return structural_refusal or _verify_rederived_real16_trace(trace)
 
 
 def _verify_block_receipts(
@@ -2944,7 +3650,6 @@ def compare_symbolic_terminals(
     lane refusal is never promoted to agreement.
     """
     limits = limits or TerminalLimits()
-    started = time.monotonic()
     oracle = _trace_lane(oracle_data, oracle_environment, limits=limits)
     candidate = _trace_lane(candidate_data, candidate_environment, limits=limits)
     counters = FactCounters(
@@ -3046,7 +3751,6 @@ def compare_symbolic_terminals(
         counters,
         assumptions,
         limits,
-        started,
     )
 
 
@@ -3103,18 +3807,79 @@ def _premise_verdict(
         )
     initial_mismatch = _check_initial_data_relation(left, right)
     if initial_mismatch is not None:
-        return TerminalComparison(
-            TerminalComparisonStatus.PREMISE_MISMATCH,
-            left.architecture,
-            left.service,
-            left.environment_identity,
-            initial_mismatch,
-            oracle,
-            candidate,
-            counters,
-            assumptions=premises,
-        )
+        payloads = _real16_image_exit_payloads(left, right)
+        if payloads is not None:
+            premises = (*premises, {
+                "kind": "lane_initialized_dos_exit_payloads",
+                "oracle_terminal_payload": payloads[0],
+                "candidate_terminal_payload": payloads[1],
+            })
+        if payloads is not None and payloads[0] != payloads[1]:
+            return TerminalComparison(
+                TerminalComparisonStatus.COUNTEREXAMPLE,
+                left.architecture,
+                left.service,
+                left.environment_identity,
+                "DOS exit payload differs under the common environment and each EXE's initial bytes",
+                oracle,
+                candidate,
+                counters,
+                assumptions=premises,
+                diverged=("terminal_payload",),
+                model={"oracle_terminal_payload": payloads[0], "candidate_terminal_payload": payloads[1]},
+            )
+        return _real16_ivt_or_premise_mismatch(left, right, oracle, candidate, counters, premises, initial_mismatch)
     return None
+
+
+def _real16_ivt_or_premise_mismatch(
+    left: SymbolicTerminalTrace,
+    right: SymbolicTerminalTrace,
+    oracle: TerminalLaneResult,
+    candidate: TerminalLaneResult,
+    counters: FactCounters,
+    premises: tuple[Mapping[str, Any], ...],
+    initial_mismatch: str,
+) -> TerminalComparison:
+    """Use a grounded IVT counterexample when the shared-memory proof is unavailable."""
+    for number, lhs, rhs in _real16_compared_ivt_slots(left, right):
+        if lhs is not None and rhs is not None and lhs != rhs:
+            return TerminalComparison(
+                TerminalComparisonStatus.COUNTEREXAMPLE,
+                left.architecture,
+                left.service,
+                left.environment_identity,
+                f"IVT slot {number:#04x} differs at the DOS terminal boundary",
+                oracle, candidate, counters,
+                assumptions=premises,
+                diverged=(f"ivt:{number:#04x}",),
+                model={"oracle_vector": int.from_bytes(lhs, "little"), "candidate_vector": int.from_bytes(rhs, "little")},
+            )
+    return TerminalComparison(
+        TerminalComparisonStatus.PREMISE_MISMATCH, left.architecture, left.service,
+        left.environment_identity, initial_mismatch, oracle, candidate, counters, assumptions=premises,
+    )
+
+
+def _real16_compared_ivt_slots(
+    left: SymbolicTerminalTrace,
+    right: SymbolicTerminalTrace,
+) -> Iterator[tuple[int, bytes | None, bytes | None]]:
+    """Pair audited IVT outputs, falling back to initial bytes at untouched slots."""
+    if left.site is None or right.site is None:
+        return
+    lhs = {slot.number: slot.data for slot in left.real16_ivt_after_prefix}
+    rhs = {slot.number: slot.data for slot in right.real16_ivt_after_prefix}
+    if not lhs and not rhs:
+        return
+    left_bytes, right_bytes = _lane_initial_bytes(left), _lane_initial_bytes(right)
+    for number in sorted(lhs.keys() | rhs.keys()):
+        start = number * VECTOR_BYTES
+        yield (
+            number,
+            lhs[number] if number in lhs else left_bytes(start, VECTOR_BYTES),
+            rhs[number] if number in rhs else right_bytes(start, VECTOR_BYTES),
+        )
 
 
 
@@ -3304,6 +4069,94 @@ def _check_initial_data_relation(
     return None
 
 
+def _real16_image_exit_payloads(
+    left: SymbolicTerminalTrace,
+    right: SymbolicTerminalTrace,
+) -> tuple[int, int] | None:
+    """Ground each exit payload after both lanes verified in one DOS environment."""
+    if left.architecture is not Architecture.REAL16 or "terminal_payload" not in left.document["outputs"]:
+        return None
+    if "terminal_payload" not in right.document["outputs"]:
+        return None
+    inputs = S._z3_inputs(left.document, right.document, z3)
+    left_value = _real16_grounded_exit_payload(left, inputs)
+    right_value = _real16_grounded_exit_payload(right, inputs)
+    if left_value is None or right_value is None:
+        return None
+    return left_value, right_value
+
+
+def _real16_grounded_exit_payload(
+    trace: SymbolicTerminalTrace,
+    inputs: dict[str, tuple[Any, int]],
+) -> int | None:
+    """Resolve the payload using verified bytes from this lane on shared inputs."""
+    if "mem" not in inputs:
+        return None
+    memory, width = inputs["mem"]
+    known: dict[int, int] = {}
+    for site in trace.initial_read_sites:
+        if site.initialized is None:
+            return None
+        known.update((site.address + offset, value) for offset, value in enumerate(site.initialized))
+    for address, value in sorted(known.items()):
+        memory = z3.Store(memory, address, value)
+
+    outputs = trace.document["outputs"]
+    pairs, skipped = S._z3_output_pairs(
+        ["terminal_payload"],
+        oracle=trace.document,
+        candidate=trace.document,
+        oracle_outputs=outputs,
+        candidate_outputs=outputs,
+        inputs={**inputs, "mem": (memory, width)},
+        z3=z3,
+        simplify_terms=False,
+    )
+    if skipped or len(pairs) != 1:
+        return None
+    value = z3.simplify(pairs[0][1])
+    return value.as_long() if z3.is_bv_value(value) else None
+
+
+def _captured_payload_counterexample(
+    left: SymbolicTerminalTrace,
+    right: SymbolicTerminalTrace,
+    inputs: dict[str, tuple[Any, int]],
+    deadline: float,
+) -> tuple[int, int] | None:
+    """Find an exact payload difference under one assignment to the shared initial memory."""
+    if "terminal_payload" not in left.document["outputs"] or "mem" not in inputs:
+        return None
+    captured = tuple(site for site in (*left.initial_read_sites, *right.initial_read_sites)
+                     if site.initialized is not None)
+    if not captured:
+        return None
+    pairs, skipped = S._z3_output_pairs(
+        ["terminal_payload"], oracle=left.document, candidate=right.document,
+        oracle_outputs=left.document["outputs"], candidate_outputs=right.document["outputs"],
+        inputs=inputs, z3=z3, simplify_terms=True,
+    )
+    budget_ms = min(4000, int((deadline - time.monotonic()) * 250))
+    if len(pairs) != 1 or skipped or budget_ms <= 0:
+        return None
+    _, oracle_payload, candidate_payload = pairs[0]
+    if oracle_payload.eq(candidate_payload):
+        return None
+    solver = z3.Solver()
+    solver.set("timeout", budget_ms)
+    memory, _ = inputs["mem"]
+    for site in captured:
+        assert site.initialized is not None
+        solver.add(*(z3.Select(memory, site.address + offset) == value for offset, value in enumerate(site.initialized)))
+    solver.add(oracle_payload != candidate_payload)
+    if solver.check() != z3.sat:
+        return None
+    witness = solver.model()
+    return (witness.eval(oracle_payload, model_completion=True).as_long(),
+            witness.eval(candidate_payload, model_completion=True).as_long())
+
+
 def _solved_terminal_verdict(
     left: SymbolicTerminalTrace,
     right: SymbolicTerminalTrace,
@@ -3312,13 +4165,13 @@ def _solved_terminal_verdict(
     counters: FactCounters,
     assumptions: tuple[Mapping[str, Any], ...],
     limits: TerminalLimits,
-    started: float,
 ) -> TerminalComparison:
     """Prove or disprove output equality over the shared input space.
 
     Every non-proof maps to a typed non-EQUIVALENT status; the lane evidence
     and assumptions stay attached so callers see exactly what is claimed.
     """
+    started = time.monotonic()
     deadline = started + limits.solver_timeout_ms / 1000
     try:
         if set(left.document["outputs"]) != set(right.document["outputs"]):
@@ -3335,6 +4188,16 @@ def _solved_terminal_verdict(
             )
         names = sorted(left.document["outputs"])
         inputs = S._z3_inputs(left.document, right.document, z3)
+        payload = _captured_payload_counterexample(left, right, inputs, deadline)
+        if payload is not None:
+            return TerminalComparison(
+                TerminalComparisonStatus.COUNTEREXAMPLE,
+                left.architecture, left.service, left.environment_identity,
+                "terminal payload differs under the captured initial bytes",
+                oracle, candidate, counters, assumptions=assumptions, diverged=("terminal_payload",),
+                model={"oracle_terminal_payload": payload[0], "candidate_terminal_payload": payload[1]},
+                solver_time_ms=int((time.monotonic() - started) * 1000),
+            )
         solver = z3.Solver()
         solver.set("timeout", limits.solver_timeout_ms)
         pairs, skipped = S._z3_output_pairs(

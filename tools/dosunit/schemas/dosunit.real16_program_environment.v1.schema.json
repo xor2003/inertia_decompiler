@@ -413,7 +413,7 @@
               ],
               "properties": {
                 "profile": {
-                  "const": "kvikdos_single_tail"
+                  "enum": ["kvikdos_single_tail", "kvikdos_psp_split_tail"]
                 },
                 "segment": {
                   "const": 256
@@ -505,6 +505,9 @@
                 "handles"
               ],
               "properties": {
+                "ax_effect": {
+                  "enum": ["preserve", "copy_information"]
+                },
                 "handles": {
                   "type": "array",
                   "minItems": 1,
@@ -530,6 +533,20 @@
                     }
                   }
                 }
+              }
+            }
+          ]
+        },
+        "bios_clock": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["segment", "offset"],
+              "additionalProperties": false,
+              "properties": {
+                "segment": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 65535}
               }
             }
           ]

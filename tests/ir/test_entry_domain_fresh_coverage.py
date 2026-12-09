@@ -8,8 +8,13 @@ verdict across requests.
 
 from dataclasses import replace
 
+import pytest
+
 import inertia.ir.ir_boundary_cfg as _boundary_mod
+from inertia.ir import vex_import
+from inertia.ir.core import IRRefusal
 from inertia.ir.entry_domain_call_preservation import _caller_premise_surface_8616
+from inertia.ir.function_artifact import IRFunctionArtifact
 from tests.ir.test_segment_call_binding_regression import _project
 
 
@@ -90,3 +95,15 @@ def test_retained_result_still_reauthenticates_at_consumption() -> None:
         assert fresh is not None and fresh[0] is not surface[0]
     finally:
         _restore()
+
+
+def test_refused_native_import_returns_no_caller_surface(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A native import refusal must survive diagnostic collection without raising."""
+    project = _project(bytes.fromhex("e8 00 00 c3"))
+    monkeypatch.setenv("INERTIA_DEBUG_TIMING", "1")
+    artifact = IRFunctionArtifact(0x1000, refusals=(IRRefusal("unsupported", "fixture"),))
+    monkeypatch.setattr(vex_import, "build_x86_16_ir_function_artifact", lambda *_: artifact)
+    assert _caller_premise_surface_8616(project, 0x1000) is None
+    assert "import-refusals" in capsys.readouterr().err

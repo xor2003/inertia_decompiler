@@ -84,3 +84,35 @@ def test_build_artifacts_are_hashed_at_record_time(tmp_path):
     assert artifacts["exe"]["sha256"] == hashlib.sha256(exe.read_bytes()).hexdigest()
     assert artifacts["cod"]["sha256"] == hashlib.sha256(cod.read_bytes()).hexdigest()
     assert "obj" not in artifacts
+
+
+@pytest.mark.parametrize("stdin_type", [None, "pipe", "character"])
+def test_pinned_launch_publishes_only_known_initial_device_answers(tmp_path, stdin_type):
+    import stat
+
+    from tools.compiler_toolchain.msc6_original_evidence import KvikdosLaunch
+
+    source = tmp_path / "example.c"
+    source.write_text("int main(void) { return 0; }")
+    exe = tmp_path / "example.exe"
+    exe.write_bytes(b"MZ")
+    modes = {None: None, "pipe": stat.S_IFIFO, "character": stat.S_IFCHR}
+    streams = (modes[stdin_type], stat.S_IFIFO, stat.S_IFCHR)
+    pinned = "a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942"
+    for runner in (pinned, "0" * 64):
+        launch = KvikdosLaunch(runner, hashlib.sha256(exe.read_bytes()).hexdigest(), ("kvikdos",), streams)
+        report = record_original_execution(
+            source, memory_model=MSCMemoryModel.SMALL, build_ok=True, expected_exit_code=0,
+            returncode=0, stdout="", stderr="", compile_output=("", ""), link_output=("", ""),
+            build_artifacts={"exe": exe}, launch=launch,
+        )
+        record = json.loads(report.read_text())["kvikdos_launch"]
+        if runner != pinned:
+            assert "initial_dos_device_info" not in record
+            continue
+        expected = {1: 0x8002, 2: 0x80A0, 3: 0x80A0, 4: 0x8002}
+        if stdin_type is not None:
+            expected[0] = 0x80A0 if stdin_type == "character" else 0x8002
+        assert record["initial_dos_device_info"] == {
+            "handles": [{"handle": h, "information": expected[h]} for h in sorted(expected)]
+        }

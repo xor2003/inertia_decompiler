@@ -83,21 +83,17 @@ class _CodegenSurface8616(Protocol):
 
 
 def _carried_locations_8616(root: object) -> dict:
-    """Map each node identity to the instruction its nearest tagged ancestor names.
+    """Keep instruction provenance common to every occurrence of a read.
 
-    A structured read node rarely owns tags; the statement that consumes it
-    does. The nearest tagged ancestor-or-self is the machine instruction the
-    read belongs to.
+    The CALL instruction selects its destination. Argument expressions
+    inherit only provenance from their own evaluation, such as a PUSH.
     """
     locations: dict = {}
-    active: set = set()
+    visited: set = set()
     stack: list = [(root, (None, None))]
     while stack:
         node, carried = stack.pop()
         node_id = id(node)
-        if node_id in active:
-            continue
-        active.add(node_id)
         instruction_addr = carried[0]
         block_addr = carried[1]
         tags = getattr(node, "tags", None)
@@ -108,16 +104,21 @@ def _carried_locations_8616(root: object) -> dict:
             value = tags.get("vex_block_addr")
             if isinstance(value, int) and not isinstance(value, bool):
                 block_addr = value
-        locations[node_id] = (instruction_addr, block_addr)
+        location = (instruction_addr, block_addr)
+        if (node_id, location) in visited:
+            continue
+        visited.add((node_id, location))
+        if locations.setdefault(node_id, location) != location:
+            locations[node_id] = (None, None)
         for attr in builtins.iter(_structured_slot_names_8616(node)):
             try:
                 # Dynamic third-party angr boundary: child slots vary by node class.
                 value = getattr(node, attr)
             except AttributeError:
                 continue
+            child_location = (None, None) if isinstance(node, structured_c.CFunctionCall) and attr == "args" else location
             for child in builtins.iter(_iter_c_node_children_8616(value)):
-                if id(child) not in active:
-                    stack.append((child, (instruction_addr, block_addr)))
+                stack.append((child, child_location))
     return locations
 
 
@@ -175,18 +176,20 @@ def _lhs_node_ids_8616(root: object) -> set:
 def _redirect_target_8616(
     node: structured_c.CVariable, loaded: tuple, codegen: object, parameters: dict,
 ) -> object:
-    """Return the parameter one conflated read renders as, or ``None`` to keep it."""
+    """Redirect only when all loaded bytes identify one distinct parameter."""
     own_offset = machine_bp_offset_for_stack_variable_8616(codegen, node.variable)
     if not isinstance(own_offset, int):
         return None
     own_width = int(getattr(node.variable, "size", 0) or 0)
+    target: object = None
     for offset in builtins.iter(loaded):
         if own_offset <= offset < own_offset + own_width:
-            continue
+            return None
         parameter = parameters.get(offset)
-        if parameter is not None:
-            return parameter
-    return None
+        if parameter is None or (target is not None and target is not parameter):
+            return None
+        target = parameter
+    return target
 
 
 def _collect_replacements_8616(

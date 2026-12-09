@@ -328,19 +328,19 @@ def test_opaque_destination_effects_refuse() -> None:
 
 
 def test_authentic_unsupported_effect_refuses_path_effect_unproven() -> None:
-    """A genuine ``mul`` row the classifier cannot close refuses cleanly.
+    """A genuine division with an unsupported scalar effect refuses cleanly.
 
-    The authentic ``mul bx`` lift emits ``Iop_Mul16`` TMP writes the
-    authoritative scalar classifier marks ``unknown/unsupported_op``;
+    The authentic ``div bx`` lift emits division effects the authoritative
+    scalar classifier marks ``unknown/unsupported_op``;
     binding passes (the artifact is byte-exact) so the refusal comes from
     the classifier itself — the opaque-effect control at its real layer.
     """
-    mul_code = bytes.fromhex("16 1f f6e3 e8c9ff c3")
-    image = _build_image()[:0x30] + mul_code
+    div_code = bytes.fromhex("16 1f f7f3 e8c9ff c3")
+    image = _build_image()[:0x30] + div_code
     boot = program_from_mz_bytes(
         _build_mz(image, entry_cs=0, entry_ip=0x30,
                   stack_ss=0x10, stack_sp=0x100),
-        _environment(), code_ranges=(LinearRange(0x1030, len(mul_code)),),
+        _environment(), code_ranges=(LinearRange(0x1030, len(div_code)),),
     )
     project = angr.Project(
         io.BytesIO(boot.image.chunks[0][1]),

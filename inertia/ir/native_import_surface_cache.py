@@ -267,6 +267,7 @@ def _request_native_census_blocks_8616(
     producers: object,
     terminal: object = None,
     allow_conditional_source: cython.bint = False,
+    retain_cold_projection: cython.bint = True,
 ) -> NativeCensusBlockSelection8616 | None:
     """Select detached raw rows from the existing bounded native-fact session.
 
@@ -329,18 +330,24 @@ def _request_native_census_blocks_8616(
         blocks = {row.addr: row for row in iter(rows)}
         if operator.ne(len(blocks), len(rows)):
             return None
-        selected, prefix_rows = _select_census_rows_8616(blocks, selected_blocks, terminal)
-        private_rows, stored_prefixes, growth_work = _grow_census_projection_8616(
-            projection, after[0], blocks, selected, prefix_rows)
-        if direct_evidence_deadline_expired_8616(project):
-            return None
-        key, pinned = _retained_projection_source_8616(projection, after)
-        projection = _CensusProjection(
-            key, pinned, private_rows, operator.eq(len(private_rows), len(blocks)), stored_prefixes,
-        )
-        _retain_8616(session, slot, replace(record, census=projection))
-        # Index every raw block header, but copy only the rows not already private.
-        work_units = len(rows) + growth_work
+        if projection is None and not retain_cold_projection:
+            # A terminal chained proof already owns its returned blocks locally.
+            # Keep the raw dictionary only for the common detached publication below.
+            projection = _CensusProjection(after[0], after[1], blocks, True, ())
+            work_units = len(rows)
+        else:
+            selected, prefix_rows = _select_census_rows_8616(blocks, selected_blocks, terminal)
+            private_rows, stored_prefixes, growth_work = _grow_census_projection_8616(
+                projection, after[0], blocks, selected, prefix_rows)
+            if direct_evidence_deadline_expired_8616(project):
+                return None
+            key, pinned = _retained_projection_source_8616(projection, after)
+            projection = _CensusProjection(
+                key, pinned, private_rows, operator.eq(len(private_rows), len(blocks)), stored_prefixes,
+            )
+            _retain_8616(session, slot, replace(record, census=projection))
+            # Index every raw block header, but copy only the rows not already private.
+            work_units = len(rows) + growth_work
     selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)

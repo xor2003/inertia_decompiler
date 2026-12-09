@@ -48,6 +48,18 @@ def test_device_query_preserves_upper_registers_and_only_clears_carry():
     assert compare_programs(result, result) is ProgramAgreement.AGREED
 
 
+def test_device_query_can_publish_information_in_ax_and_dx():
+    document = {"handles": [{"handle": 4, "information": 0x80D3}], "ax_effect": "copy_information"}
+    declared = parse_device_info_policy(document)
+    assert device_info_policy_document(declared) == document
+    result = execute("66b80044adde66bb0400edfe66ba3412efbef9cd2189c6b8004ccd21", policy=declared)
+    assert result.status is ProgramStatus.TERMINATED
+    registers = dict(result.registers)
+    assert (registers["si"], registers["edx"], registers["eax"], registers["eflags"]) == (
+        0x80D3, 0xBEEF80D3, 0xDEAD4C00, 2,
+    )
+
+
 @pytest.mark.parametrize(("selector", "handle", "reason"), [
     (0, 7, b"undeclared_device_information_handle"),
     (1, 4, b"unsupported_device_information_subfunction"),

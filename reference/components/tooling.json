@@ -21,6 +21,7 @@
     "tools/dev/tests/test_agent_test_focus.py",
     "tools/dev/tests/test_architecture_import_attestation.py",
     "tools/dev/tests/test_build_cython_vex_receipts.py",
+    "tools/dev/tests/test_cython_sync.py",
     "tools/dev/tests/test_check_changed_non_test_types.py",
     "tools/dev/tests/test_compact_paths.py",
     "tools/dev/tests/test_compact_trace_script.py",

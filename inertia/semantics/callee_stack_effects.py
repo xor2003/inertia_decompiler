@@ -13,11 +13,14 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+import typing
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from inertia.alias.callee_stack_pointer import (
     CalleeStackPointerResult8616,
@@ -41,8 +44,6 @@ from .compiler_helpers import (
     identify_x86_16_compiler_helper_at_8616,
 )
 from .direct_ret_call_effect import direct_call_target_is_bound_8616
-import dataclasses
-import operator
 
 
 class CalleeStackCallFailure8616(StrEnum):
@@ -240,6 +241,19 @@ def _body_stack_proof_8616(
     if body is not None and body.failure is None:
         memo[target] = body
     return body, None if body.complete else CalleeStackCallFailure8616.BODY_REFUSED
+
+
+def callee_stack_word_replacement_proven_8616(project: object, target: int) -> bool:
+    """Prove a read-only word prefix without replacing an in-flight IR source."""
+    from inertia.alias.callee_stack_input_prefix import prove_callee_stack_input_prefix_8616
+    from inertia.ir.function_lifecycle import existing_function_lifecycle_state_8616
+
+    if existing_function_lifecycle_state_8616(project, target) is not None:
+        resolution = registered_function_ir_artifact_8616(project, target)
+        if resolution.artifact is None:
+            return False
+    body, _failure = _body_stack_proof_8616(project, target)
+    return body is not None and prove_callee_stack_input_prefix_8616(body, 2).complete
 
 
 def stack_probe_trampoline_proof_8616(

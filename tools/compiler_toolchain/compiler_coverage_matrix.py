@@ -23,7 +23,7 @@ from typing import cast
 
 from tools.compiler_toolchain.compiler_coverage_result import (
     CoverageOutcome,
-    classify_roundtrip_report,
+    classify_roundtrip_verdict,
 )
 from tools.compiler_toolchain.compiler_profile import CompilerToolchain, resolve_case_toolchain
 
@@ -144,7 +144,7 @@ def _source_contract(source: dict[str, object], root: Path, profiles: set[str]) 
 
 def _receipt(
     evidence: dict[str, object], source: dict[str, object], root: Path,
-    outcome: CoverageOutcome, toolchain: CompilerToolchain,
+    outcome: CoverageOutcome, toolchain: CompilerToolchain, *, require_full_program: bool,
 ) -> None:
     """Recheck an existing runner receipt rather than trusting a matrix verdict."""
     if source["kind"] == "compile_probe":
@@ -165,10 +165,10 @@ def _receipt(
     if source_identity["sha256"] != expected:
         raise ValueError("receipt source hash differs")
     if outcome is CoverageOutcome.PASSED:
-        _passing_report(receipt, root)
+        _passing_report(receipt, root, require_full_program=require_full_program)
 
 
-def _passing_report(receipt: dict[str, object], root: Path) -> None:
+def _passing_report(receipt: dict[str, object], root: Path, *, require_full_program: bool) -> None:
     """Reclassify actual stage and observation evidence for a passing receipt."""
     if receipt["implementation_unchanged"] is not True or receipt["environment_unchanged"] is not True:
         raise ValueError("passing receipt has unstable inputs")
@@ -181,8 +181,13 @@ def _passing_report(receipt: dict[str, object], root: Path) -> None:
     returncode = receipt["returncode"]
     if type(returncode) is not int:
         raise ValueError("receipt lacks integer returncode")
-    if classify_roundtrip_report(report, _text(receipt["case"]), returncode) is not CoverageOutcome.PASSED:
+    verdict = classify_roundtrip_verdict(report, _text(receipt["case"]), returncode)
+    if verdict.outcome is not CoverageOutcome.PASSED:
         raise ValueError("referenced round-trip report does not pass")
+    if require_full_program and not verdict.full_program_accepted:
+        raise ValueError(
+            f"matrix cell requires full-program acceptance; scope={verdict.scope.value}, proof={verdict.proof.value}"
+        )
 
 
 def _earned_evidence(
@@ -207,7 +212,7 @@ def _earned_evidence(
     for evidence in evidence_rows:
         profile = profiles[_text(evidence["profile"])]
         toolchain = _configuration(profile, root)
-        _receipt(evidence, source, root, outcome, toolchain)
+        _receipt(evidence, source, root, outcome, toolchain, require_full_program=cell)
         if emitted == "verified":
             _mechanism(evidence, root)
 

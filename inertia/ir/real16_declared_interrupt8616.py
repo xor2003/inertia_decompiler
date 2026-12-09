@@ -8,8 +8,9 @@ Responsibility: carry one explicitly declared, source-bound conditional
 interrupt-service relation between an authenticated adapter (dosunit) and the
 invocation census. The relation declares the exact callsite, vector, proven
 selectors, canonical service answer, architectural INT frame span, preserved
-lanes, and live-IVT evidence bound to one declared environment digest. Version, resize and live-vector
-declared kinds exist: the INT21/AH=30/AL=00 version relation carries fixed
+lanes, and live-IVT evidence bound to one declared environment digest. The
+device-information relation binds the initial handle inventory and DOS entry.
+The INT21/AH=30/AL=00 version relation carries fixed
 response words, and the INT21/AH=4A resize relation carries a declared
 allocator ``resize`` surface instead — its AX/BX/CF response and MCB writes
 are computed at consumption from proven inputs through the shared canonical
@@ -23,18 +24,40 @@ conditional evidence, never a universal DOS model.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import hashlib
+import operator
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
+
+from inertia.frontend.real16_bios_clock8616 import (
+    BIOS_CLOCK_BDA_ADDRESS,
+    BIOS_CLOCK_BDA_BYTES,
+    BIOS_CLOCK_FUNCTION,
+    BIOS_CLOCK_VECTOR,
+    BiosClockPolicy,
+)
+from inertia.frontend.real16_device_info_response8616 import (
+    DEVICE_INFO_FUNCTION,
+    DEVICE_INFO_SELECTOR,
+    DeviceInfoAxEffect,
+    DeviceInfoPolicy,
+    DeviceInformation,
+    bind_device_info_environment_digest,
+    program_device_query,
+)
 from inertia.frontend.real16_dosbox_entry_policy import DosBoxInt21EntryPolicy8616, dosbox_entry_policy_matches
-from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy, DosboxResizeWrite
-from inertia.frontend.real16_resize_response8616 import INT21_RESIZE_FUNCTION_8616, RESIZE_MCB_BYTES_8616
+from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
+from inertia.frontend.real16_resize_response8616 import (
+    INT21_RESIZE_FUNCTION_8616,
+    RESIZE_CONVENTIONAL_END_8616,
+    RESIZE_MCB_BYTES_8616,
+)
 from inertia.frontend.real16_vector_response8616 import (
     INT21_GET_VECTOR_8616,
     INT21_SET_VECTOR_8616,
@@ -48,8 +71,6 @@ from inertia.frontend.real16_version_response8616 import (
 from inertia.frontend.x86_16.interrupt_contract import interrupt_vector_from_core_addr_8616
 
 from .core import IRInstr, IRValue, MemSpace
-import dataclasses
-import operator
 
 __all__ = [
     "DECLARED_DOS_VECTOR_8616",
@@ -71,6 +92,7 @@ __all__ = [
     "DeclaredServiceExpectation8616",
     "DeclaredVectorConsumption8616",
     "DeclaredVectorSurface8616",
+    "declared_device_info_expectation_8616",
     "declared_environment_digest_8616",
     "declared_ivt_slot_bytes_8616",
     "declared_memory_span_8616",
@@ -83,6 +105,7 @@ __all__ = [
     "declared_vector_expectation_8616",
     "interrupt_call_vector_8616",
     "service_relation_for_8616",
+    "split_resize_surface_8616",
     "validated_declared_service_8616",
     "version_response_fields_8616",
 ]
@@ -137,6 +160,13 @@ VECTOR_SET_PRESERVED_LANES_8616: tuple[str, ...] = (
 VERSION_PRESERVED_LANES_8616: tuple[str, ...] = (
     "bp", "cs", "ds", "dx", "es", "flags",
     "fs", "gs", "di", "si", "sp", "ss",
+)
+DEVICE_INFO_PRESERVED_LANES_8616: tuple[str, ...] = (
+    "ax", "bx", "cx", "bp", "cs", "ds", "es", "fs", "gs", "di", "si", "sp", "ss",
+)
+DEVICE_INFO_AX_WRITTEN_PRESERVED_LANES_8616: tuple[str, ...] = DEVICE_INFO_PRESERVED_LANES_8616[1:]
+BIOS_CLOCK_PRESERVED_LANES_8616: tuple[str, ...] = (
+    "bp", "bx", "cs", "ds", "es", "flags", "fs", "gs", "di", "si", "sp", "ss",
 )
 
 # Every 16-bit lane the canonical resize contract leaves unchanged: the
@@ -208,6 +238,7 @@ class DeclaredResizeSurface8616:
     metadata: object
     maximum: cython.longlong
     dosbox: DosboxResizePolicy | None = None
+    split_policy: KvikdosSplitTailPolicy | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -243,7 +274,9 @@ class DeclaredInterruptService8616:
     the census accounts as a transient write below proven SP. ``preserved``
     lists the 16-bit lanes the declared service provably leaves unchanged.
 
-    Three declared shapes exist. A *version* relation (``resize`` and
+    A device-information relation binds AX=4400h and the initial handle table
+    through the environment digest. Its returned DX depends on the live handle.
+    A *version* relation (``resize`` and
     ``vectors`` both ``None``) carries the admitted AL selector and the
     declared ``answer_*`` response words the census installs directly. A
     *resize* relation (``resize`` is a typed surface) declares no selector
@@ -332,9 +365,47 @@ class DeclaredResizeConsumption8616:
     frame_linear: cython.longlong
     frame_bytes: cython.longlong
     relation_sha256: object
+    split_request: tuple[int, int] | None = None
+    split_writes: object = None
     dosbox_writes: object = None
     dosbox_current_chain: object = None
     dosbox_new_header_before: object = None
+
+
+@dataclasses.dataclass(frozen=True)
+class DeclaredDeviceInfoConsumption8616:
+    """Authenticated DOS device query and the frame used on this path."""
+
+    callsite_addr: int
+    vector: int
+    function: int
+    selector: int
+    handle: int
+    answer_dx: int
+    frame_linear: int
+    frame_bytes: int
+    relation_sha256: str
+    answer_ax: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class DeclaredClockConsumption8616:
+    """Exact live clock bytes consumed before the rollover reset."""
+
+    callsite_addr: int
+    frame_linear: int
+    frame_bytes: int
+    bda_before: bytes
+    relation_sha256: str
+
+
+def declared_clock_consumption_8616(
+    relation: DeclaredInterruptService8616, frame_linear: int, bda_before: bytes,
+) -> DeclaredClockConsumption8616:
+    """Bind the consumed BDA bytes to the authenticated service relation."""
+    return DeclaredClockConsumption8616(
+        relation.callsite_addr, frame_linear, relation.frame_bytes, bda_before, _relation_sha256_8616(relation),
+    )
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -397,6 +468,23 @@ def _relation_sha256_8616(relation: DeclaredInterruptService8616) -> object:
     ).hexdigest()
 
 
+def declared_device_info_consumption_8616(
+    environment: object, relation: DeclaredInterruptService8616, handle: int, frame_linear: int,
+) -> DeclaredDeviceInfoConsumption8616 | None:
+    """Resolve a proven BX using the environment authenticated by the caller."""
+    policy = cast(_ServiceEnvironmentSurface8616, environment).device_info_policy
+    if not isinstance(policy, DeviceInfoPolicy):
+        return None
+    answer = program_device_query(policy, selector=relation.selector, handle=handle)
+    if not isinstance(answer, DeviceInformation):
+        return None
+    return DeclaredDeviceInfoConsumption8616(
+        relation.callsite_addr, relation.vector, relation.function, relation.selector,
+        handle, answer.information, frame_linear, relation.frame_bytes, _relation_sha256_8616(relation),
+        answer_ax=policy.answer_ax(answer),
+    )
+
+
 @cython.ccall
 def declared_service_consumption_8616(
     relation: DeclaredInterruptService8616,
@@ -429,6 +517,8 @@ def declared_resize_consumption_8616(
     carry: cython.bint,
     metadata_before: object,
     metadata_after: object,
+    split_request: tuple[int, int] | None = None,
+    split_writes: tuple[tuple[int, bytes], ...] | None = None,
     dosbox_writes: object = None,
     dosbox_current_chain: object = None,
     dosbox_new_header_before: object = None,
@@ -457,6 +547,8 @@ def declared_resize_consumption_8616(
         frame_linear=frame_linear,
         frame_bytes=relation.frame_bytes,
         relation_sha256=_relation_sha256_8616(relation),
+        split_request=split_request,
+        split_writes=split_writes,
         dosbox_writes=dosbox_writes,
         dosbox_current_chain=dosbox_current_chain,
         dosbox_new_header_before=dosbox_new_header_before,
@@ -508,6 +600,8 @@ class _ServiceEnvironmentSurface8616(Protocol):
     fs: cython.longlong
     gs: cython.longlong
     version_policy: object
+    device_info_policy: DeviceInfoPolicy | None
+    bios_clock_policy: BiosClockPolicy | None
     resize_policy: object
     vector_policy: object
     dosbox_int21_entry_policy: DosBoxInt21EntryPolicy8616 | None
@@ -686,6 +780,65 @@ def declared_service_expectation_8616(
     )
 
 
+def declared_clock_expectation_8616(environment: object) -> DeclaredServiceExpectation8616 | DeclaredInterruptRefusal8616:
+    """Bind an external BIOS clock and initialized memory to a service site."""
+    env = cast(_ServiceEnvironmentSurface8616, environment)
+    try:
+        policy = env.bios_clock_policy
+    except AttributeError:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    if not isinstance(policy, BiosClockPolicy):
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    arena = declared_service_arena_8616(environment)
+    if arena is None or arena[0] <= (policy.segment << 4) + policy.offset < arena[1]:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    slot = declared_ivt_slot_bytes_8616(environment, BIOS_CLOCK_VECTOR)
+    if slot != policy.vector_bytes():
+        return DeclaredInterruptRefusal8616.IVT_MISMATCH
+    if declared_memory_span_8616(environment, BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES) is None:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    return DeclaredServiceExpectation8616(
+        vector=BIOS_CLOCK_VECTOR, function=BIOS_CLOCK_FUNCTION, selector=None,
+        answer_ax=None, answer_bx=None, answer_cx=None, frame_bytes=INT_FRAME_BYTES_8616,
+        preserved=BIOS_CLOCK_PRESERVED_LANES_8616, ivt_entry_segment=policy.segment,
+        ivt_entry_offset=policy.offset, ivt_slot_bytes=slot, resize=None,
+    )
+
+
+def declared_device_info_expectation_8616(environment: object) -> DeclaredServiceExpectation8616 | DeclaredInterruptRefusal8616:
+    """Bind the DOS entry and immutable handle inventory for an AX=4400h site."""
+    env = cast(_ServiceEnvironmentSurface8616, environment)
+    try:
+        policy = env.device_info_policy
+        entry_policy = env.dosbox_int21_entry_policy
+    except AttributeError:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    if not isinstance(policy, DeviceInfoPolicy):
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    ivt = _ivt_expectation_surface_8616(environment)
+    if type(ivt) is not tuple:
+        return cast(DeclaredInterruptRefusal8616, ivt)
+    segment, offset, slot = ivt
+    return DeclaredServiceExpectation8616(
+        vector=DECLARED_DOS_VECTOR_8616, function=DEVICE_INFO_FUNCTION, selector=DEVICE_INFO_SELECTOR,
+        answer_ax=None, answer_bx=None, answer_cx=None, frame_bytes=INT_FRAME_BYTES_8616,
+        preserved=(DEVICE_INFO_AX_WRITTEN_PRESERVED_LANES_8616
+                   if policy.ax_effect is DeviceInfoAxEffect.COPY_INFORMATION else DEVICE_INFO_PRESERVED_LANES_8616),
+        ivt_entry_segment=segment,
+        ivt_entry_offset=offset, ivt_slot_bytes=slot, resize=None,
+        dosbox_int21_entry_policy=entry_policy,
+    )
+
+
+def split_resize_surface_8616(policy: KvikdosSplitTailPolicy) -> DeclaredResizeSurface8616:
+    """Bind the PSP-owned final MCB and allocator identity for static replay."""
+    return DeclaredResizeSurface8616(
+        block_segment=policy.psp_segment, metadata_linear=policy.metadata_address,
+        metadata=policy.initial_mcb, maximum=RESIZE_CONVENTIONAL_END_8616 - policy.psp_segment,
+        split_policy=policy,
+    )
+
+
 @cython.ccall
 def _dosbox_resize_surface_8616(policy: DosboxResizePolicy) -> DeclaredResizeSurface8616:
     """Project the declared DOSBox chain's final block into the surface.
@@ -725,6 +878,8 @@ def _resize_policy_fields_8616(
         return None
     if policy is None:
         return None
+    if type(policy) is KvikdosSplitTailPolicy:
+        return split_resize_surface_8616(policy)
     if type(policy) is DosboxResizePolicy:
         return _dosbox_resize_surface_8616(policy)
     try:
@@ -776,6 +931,8 @@ def declared_resize_expectation_8616(
     if operator.ne(resize.metadata_linear, (resize.block_segment - 1) << 4):
         return DeclaredInterruptRefusal8616.RELATION_MALFORMED
     env = cast(_ServiceEnvironmentSurface8616, environment)
+    if resize.split_policy is not None and env.dosbox_int21_entry_policy is not None:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
     if resize.dosbox is not None and not dosbox_entry_policy_matches(
         env.dosbox_int21_entry_policy, resize.dosbox.psp_segment
     ):
@@ -813,7 +970,7 @@ def declared_resize_expectation_8616(
 
 @cython.ccall
 def declared_vector_expectation_8616(
-    environment: object, function: cython.longlong
+    environment: object, function: object
 ) -> DeclaredServiceExpectation8616 | DeclaredInterruptRefusal8616:
     """Derive the canonical declared-vector fields from the environment.
 
@@ -968,6 +1125,8 @@ def _resize_digest_part_8616(resize: object) -> object:
         + resize.metadata_linear.to_bytes(4, "little")
         + resize.metadata
     )
+    if resize.split_policy is not None:
+        return b"K" + common
     dosbox = resize.dosbox
     if dosbox is None:
         return b"R" + common
@@ -992,7 +1151,7 @@ def declared_environment_digest_8616(environment: object) -> object:
     declared version-policy response fields and the declared resize-policy
     allocator surface — for the DOSBox chain profile the declared PSP plus
     every chain entry's segment and exact image, not only the projected
-    final block — each bound as present fields or an explicit absence
+    final block — and the stable handle inventory for declared device queries, each bound as present fields or an explicit absence
     marker, and the full declared initial-memory contents reachable through
     ``memory_layout`` — which includes every declared IVT and MCB byte.
     ``None`` means the environment cannot present the complete declared
@@ -1008,6 +1167,7 @@ def declared_environment_digest_8616(environment: object) -> object:
         env = cast(_ServiceEnvironmentSurface8616, environment)
         psp_segment = env.psp_segment
         entry_policy = env.dosbox_int21_entry_policy
+        devices = env.device_info_policy
         registers = env.registers
         fs = env.fs
         gs = env.gs
@@ -1045,11 +1205,20 @@ def declared_environment_digest_8616(environment: object) -> object:
         else b"V" + b"".join(field.to_bytes(4, "little") for field in iter(version_fields))
     )
     parts.append(_resize_digest_part_8616(_resize_policy_fields_8616(environment)))
+    try:
+        clock = env.bios_clock_policy
+    except AttributeError:
+        # Legacy environment adapters have no clock declaration.
+        clock = None
+    if clock is not None:
+        if not isinstance(clock, BiosClockPolicy):
+            return None
+        parts.append(b"BIOS1A" + clock.vector_bytes())
     for start, data in sorted(chunks):
         if type(start) is not int or not isinstance(data, bytes | bytearray):
             return None
         parts.append(start.to_bytes(8, "little") + bytes(data))
-    return hashlib.sha256(b"|".join(parts)).hexdigest()
+    return bind_device_info_environment_digest(hashlib.sha256(b"|".join(parts)).digest(), devices)
 
 
 @cython.ccall
@@ -1094,6 +1263,8 @@ def _resize_surface_valid_8616(surface: object) -> cython.bint:
     )
     if not bounded:
         return False
+    if surface.split_policy is not None:
+        return type(surface.split_policy) is KvikdosSplitTailPolicy and surface == split_resize_surface_8616(surface.split_policy)
     dosbox = surface.dosbox
     if dosbox is None:
         return True
@@ -1122,7 +1293,7 @@ def _vector_surface_valid_8616(surface: object) -> cython.bint:
 def _service_shape_fields_valid_8616(
     relation: DeclaredInterruptService8616,
 ) -> cython.bint:
-    """Enforce the exclusive version/resize/vector effect-field shapes.
+    """Enforce the exclusive version, resize, vector and device-query shapes.
 
     A version relation (``resize`` and ``vectors`` both absent) must carry
     a bounded selector and three word answers; a resize relation must
@@ -1133,6 +1304,20 @@ def _service_shape_fields_valid_8616(
     """
     if relation.dosbox_int21_entry_policy is not None and type(relation.dosbox_int21_entry_policy) is not DosBoxInt21EntryPolicy8616:
         return False
+    if relation.vector == BIOS_CLOCK_VECTOR:
+        return (
+            relation.function == BIOS_CLOCK_FUNCTION and relation.selector is None
+            and relation.resize is None and relation.vectors is None and relation.dosbox_int21_entry_policy is None
+            and relation.answer_ax is None and relation.answer_bx is None and relation.answer_cx is None
+            and relation.preserved == BIOS_CLOCK_PRESERVED_LANES_8616
+        )
+    if relation.function == DEVICE_INFO_FUNCTION:
+        return (
+            relation.resize is None and relation.vectors is None
+            and type(relation.selector) is int and relation.selector == DEVICE_INFO_SELECTOR
+            and relation.answer_ax is None and relation.answer_bx is None and relation.answer_cx is None
+            and relation.preserved in (DEVICE_INFO_PRESERVED_LANES_8616, DEVICE_INFO_AX_WRITTEN_PRESERVED_LANES_8616)
+        )
     if relation.resize is None and relation.vectors is None:
         if (
             type(relation.selector) is not int
@@ -1278,7 +1463,7 @@ def _relation_matches_site_8616(
     callsite_addr: cython.longlong,
     vector: cython.longlong,
     function: cython.longlong,
-    selector: cython.longlong,
+    selector: int | None,
     environment_sha256: object,
     environment: object,
 ) -> DeclaredInterruptService8616 | DeclaredInterruptRefusal8616 | None:
@@ -1303,14 +1488,19 @@ def _relation_matches_site_8616(
         return DeclaredInterruptRefusal8616.ENVIRONMENT_MISMATCH
     if operator.ne(checked.function, function):
         return DeclaredInterruptRefusal8616.SELECTOR_MISMATCH
-    if checked.resize is not None:
+    if vector == BIOS_CLOCK_VECTOR:
+        expectation = declared_clock_expectation_8616(environment)
+    elif checked.resize is not None:
         expectation = declared_resize_expectation_8616(environment)
     elif checked.vectors is not None:
         expectation = declared_vector_expectation_8616(environment, function)
     else:
         if operator.ne(checked.selector, selector):
             return DeclaredInterruptRefusal8616.SELECTOR_MISMATCH
-        expectation = declared_service_expectation_8616(environment)
+        expectation = (
+            declared_device_info_expectation_8616(environment)
+            if function == DEVICE_INFO_FUNCTION else declared_service_expectation_8616(environment)
+        )
     if type(expectation) is not DeclaredServiceExpectation8616:
         return cast(DeclaredInterruptRefusal8616, expectation)
     if not _expectation_matches_8616(checked, expectation):
@@ -1326,7 +1516,7 @@ def service_relation_for_8616(
     callsite_addr: cython.longlong,
     vector: cython.longlong,
     function: cython.longlong,
-    selector: cython.longlong,
+    selector: int | None,
     environment_sha256: object,
     environment: object,
 ) -> DeclaredInterruptService8616 | DeclaredInterruptRefusal8616:

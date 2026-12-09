@@ -51,6 +51,8 @@ from inertia.ir.real16_declared_interrupt8616 import (
 )
 from tools.dosunit.reporting.real16_program_manifest import parse_program_manifest
 from tools.dosunit.runtime.real16_declared_invocation8616 import (
+    declared_int1a_clock_service_8616,
+    declared_int21_device_info_service_8616,
     declared_int21_resize_service_8616,
     declared_int21_vector_service_8616,
     declared_int21_version_service_8616,
@@ -97,12 +99,14 @@ def _is_sha256_hex_8616(value: object) -> bool:
 
 
 class DeclaredServiceKind8616(StrEnum):
-    """Explicit INT21 service kinds; vector numbers bind proven AL at consumption."""
+    """Explicit DOS and BIOS service kinds for authenticated callsites."""
 
     VERSION = "version"
     RESIZE = "resize"
     VECTOR_QUERY = "vector_query"
     VECTOR_UPDATE = "vector_update"
+    DEVICE_INFO = "device_info"
+    BIOS_CLOCK = "bios_clock"
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,11 +262,11 @@ def _service_declarations_8616(
         item = _object_8616(raw, _DECLARED_SERVICE_FIELDS_8616, "service")
         kind_text = item["kind"]
         if not isinstance(kind_text, str):
-            raise ValueError("service kind must be version, resize, vector_query or vector_update")
+            raise ValueError("service kind must be version, resize, vector_query, vector_update or device_info")
         try:
             kind = DeclaredServiceKind8616(kind_text)
         except ValueError as error:
-            raise ValueError("service kind must be version, resize, vector_query or vector_update") from error
+            raise ValueError("service kind must be version, resize, vector_query, vector_update or device_info, or bios_clock") from error
         declarations.append(
             _DeclaredServiceSite8616(
                 kind=kind,
@@ -304,11 +308,12 @@ def _mint_declared_service_8616(
             callsite_addr=site.callsite_addr, function=function,
         )
     else:
-        mint = (
-            declared_int21_version_service_8616
-            if site.kind is DeclaredServiceKind8616.VERSION
-            else declared_int21_resize_service_8616
-        )
+        mint = {
+            DeclaredServiceKind8616.VERSION: declared_int21_version_service_8616,
+            DeclaredServiceKind8616.RESIZE: declared_int21_resize_service_8616,
+            DeclaredServiceKind8616.DEVICE_INFO: declared_int21_device_info_service_8616,
+            DeclaredServiceKind8616.BIOS_CLOCK: declared_int1a_clock_service_8616,
+        }[site.kind]
         minted = mint(
             environment,
             caller_addr=site.caller_addr,

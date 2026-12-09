@@ -8,7 +8,9 @@ from capstone.x86_const import (
     X86_INS_PUSH,
     X86_INS_RET,
     X86_OP_REG,
+    X86_REG_AX,
     X86_REG_DI,
+    X86_REG_DX,
     X86_REG_SI,
 )
 
@@ -16,7 +18,7 @@ from inertia.lowering.callee_saved_frame import callee_saved_frame_pairs_8616
 
 
 def _instruction(address: int, instruction_id: int, register_id: int | None = None) -> SimpleNamespace:
-    names = {X86_REG_DI: "di", X86_REG_SI: "si"}
+    names = {X86_REG_AX: "ax", X86_REG_DI: "di", X86_REG_DX: "dx", X86_REG_SI: "si"}
     operands = () if register_id is None else (SimpleNamespace(type=X86_OP_REG, reg=register_id),)
     return SimpleNamespace(
         address=address,
@@ -44,7 +46,7 @@ def test_callee_saved_frame_pairs_normalize_duplicate_decode_facts() -> None:
     ]
 
 
-def test_callee_saved_frame_pairs_keep_later_argument_push_outside_frame() -> None:
+def test_callee_saved_frame_pairs_refuse_ambiguous_duplicate_pushes() -> None:
     pairs = callee_saved_frame_pairs_8616(
         (
             _instruction(0x1010, X86_INS_PUSH, X86_REG_DI),
@@ -55,7 +57,21 @@ def test_callee_saved_frame_pairs_keep_later_argument_push_outside_frame() -> No
         frozenset(("di",)),
     )
 
-    assert pairs[0].instruction_addresses == frozenset((0x1010, 0x1020))
+    assert pairs == ()
+
+
+def test_callee_saved_frame_pairs_retire_push_popped_into_another_register() -> None:
+    """A POP DX consumes the first AX word even though AX is the only eligible register."""
+    pairs = callee_saved_frame_pairs_8616(
+        (
+            _instruction(0x2272, X86_INS_PUSH, X86_REG_AX),
+            _instruction(0x2276, X86_INS_POP, X86_REG_DX),
+            _instruction(0x2279, X86_INS_PUSH, X86_REG_AX),
+            _instruction(0x2284, X86_INS_POP, X86_REG_AX),
+        ),
+        frozenset(("ax",)),
+    )
+    assert [(pair.push_addr, pair.pop_addr) for pair in pairs] == [(0x2279, 0x2284)]
 
 
 def test_callee_saved_frame_pairs_accept_explicit_caller_saved_register_pair() -> None:

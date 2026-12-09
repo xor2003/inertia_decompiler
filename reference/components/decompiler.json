@@ -901,6 +901,7 @@
     "tests/ir/test_x86_16_reload_provenance_boundaries.py",
     "tests/frontend/test_x86_16_render_compat.py",
     "tests/cli/test_x86_16_rep_store_codegen.py",
+    "tests/ir/test_x86_16_repeated_comparison.py",
     "tests/ir/test_x86_16_repeated_store_invocation.py",
     "tests/ir/test_x86_16_resize_path_memory.py",
     "tests/frontend/test_x86_16_retained_boundary_controls.py",

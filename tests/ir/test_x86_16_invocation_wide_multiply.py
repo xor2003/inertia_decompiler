@@ -9,6 +9,18 @@ import tests.ir.test_x86_16_declared_resize_boundary as native
 from inertia.ir.core import IRInstr, IRValue, MemSpace
 
 
+def test_native_imul_closes_fixed_width_flag_arithmetic() -> None:
+    """A native signed word product reaches the next call with both result words."""
+    caller = bytes.fromhex("b8feff bb0300 f7eb e80000 c3")
+    boot = native._boot(caller, native._environment())
+    project, raw, coverage = native._world(boot, len(caller))
+    assert any(row.op == "Iop_Mul32" for block in raw.blocks for row in block.instrs)
+    premise = native._resize_premise(project, coverage, native.MODULE_BASE + 8, boot)
+    assert premise.complete
+    registers = dict(premise.callsite_call_state)
+    assert (registers["dx"], registers["ax"]) == (0xFFFF, 0xFFFA)
+
+
 def test_native_neg_resize_argument() -> None:
     """Native NEG BX uses the widened product then narrows before AH4A."""
     caller = bytes.fromhex("b80001 8ec0 b8004a bbc0ff f7db 83fb40 7403 b8004b cd21 e80100 c3")

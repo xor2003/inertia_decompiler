@@ -16,6 +16,16 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from inertia.frontend.real16_bios_clock8616 import (
+    BIOS_CLOCK_BDA_ADDRESS,
+    BIOS_CLOCK_BDA_BYTES,
+    BIOS_CLOCK_FUNCTION,
+    BIOS_CLOCK_ROLLOVER_ADDRESS,
+    BIOS_CLOCK_VECTOR,
+    bios_clock_policy_document,
+    bios_clock_reading,
+)
+from inertia.frontend.real16_device_info_response8616 import DEVICE_INFO_FUNCTION
 from inertia.frontend.real16_dosbox_entry_policy import dosbox_entry_policy_document
 from inertia.frontend.real16_dosbox_int21_frame import (
     DosBoxInt21Registers8616,
@@ -23,6 +33,13 @@ from inertia.frontend.real16_dosbox_int21_frame import (
     dosbox_int21_frame_effects_8616,
 )
 from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy, DosboxResizeRefusal, dosbox_resize_response
+from inertia.frontend.real16_kvikdos_resize import (
+    KvikdosResizeRefusal,
+    KvikdosResizeReturn,
+    KvikdosResizeTermination,
+    KvikdosSplitTailPolicy,
+    kvikdos_initial_resize,
+)
 from inertia.frontend.real16_vector_response8616 import (
     INT21_SET_VECTOR_8616,
     VectorResponseEffect8616,
@@ -51,9 +68,8 @@ from tools.dosunit.runtime.real16_program_input import (
     program_input_seek,
 )
 from tools.dosunit.runtime.real16_program_interrupts import (
-    INTERRUPT_ENTRY_MODEL,
-    VIDEO_INTERRUPT_ENTRY_MODEL,
     InterruptFrameRefusal,
+    interrupt_entry_model,
     program_interrupt_frame,
 )
 from tools.dosunit.runtime.real16_program_memory import ProgramMemoryLayout, memory_regions_document
@@ -71,6 +87,7 @@ from tools.dosunit.runtime.real16_program_resize import (
     program_resize_call,
     resize_event_data,
     resize_policy_document,
+    split_resize_receipt,
 )
 from tools.dosunit.runtime.real16_program_rom import readable_memory_contains, rom_document
 from tools.dosunit.runtime.real16_program_vectors import (
@@ -206,7 +223,41 @@ def _interrupt_service(guest: Uc, state: _ProgramState, address: int, raw: bytes
     if vector == VIDEO_VECTOR and ax >> 8 == VIDEO_STATE_FUNCTION and state.boot.environment.video_state_policy is not None:
         _video_state(guest, state, address, raw)
         return True
+    if vector == BIOS_CLOCK_VECTOR and ax >> 8 == BIOS_CLOCK_FUNCTION and state.boot.environment.bios_clock_policy is not None:
+        _clock_query(guest, state, address, raw)
+        return True
     return False
+
+
+def _clock_query(guest: Uc, state: _ProgramState, address: int, raw: bytes) -> None:
+    """Read the live clock BDA and consume its rollover byte under the declared BIOS entry."""
+    environment = state.boot.environment
+    policy = environment.bios_clock_policy
+    assert policy is not None
+    arena_start = environment.psp_segment << 4
+    entry = (policy.segment << 4) + policy.offset
+    if arena_start <= entry < arena_start + len(environment.allocation):
+        _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, b"bios_clock_vector_points_to_program")
+        return
+    if bytes(guest.mem_read(BIOS_CLOCK_VECTOR * 4, 4)) != policy.vector_bytes():
+        _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, b"bios_clock_vector_redirected")
+        return
+    if not _service_frame(guest, state, address, raw, vector=BIOS_CLOCK_VECTOR):
+        return
+    if not _service_write(guest, state, BIOS_CLOCK_ROLLOVER_ADDRESS, 1):
+        return
+    data = bytes(guest.mem_read(BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES))
+    reading = bios_clock_reading(data)
+    for register, value, mask in (
+        (registers.UC_X86_REG_EAX, reading.al, 0xFFFFFF00),
+        (registers.UC_X86_REG_ECX, reading.cx, 0xFFFF0000),
+        (registers.UC_X86_REG_EDX, reading.dx, 0xFFFF0000),
+    ):
+        guest.reg_write(register, (int(guest.reg_read(register)) & mask) | value)
+    guest.mem_write(BIOS_CLOCK_ROLLOVER_ADDRESS, b"\x00")
+    state.writes.add(BIOS_CLOCK_ROLLOVER_ADDRESS)
+    state.events.append(ProgramEvent(ProgramEventKind.BIOS_CLOCK, address, data))
+    guest.reg_write(registers.UC_X86_REG_IP, int(guest.reg_read(registers.UC_X86_REG_IP)) + len(raw))
 
 
 def _video_query(guest: Uc, state: _ProgramState, address: int, raw: bytes) -> None:
@@ -276,7 +327,7 @@ def _service_enabled(state: _ProgramState, function: int) -> bool:
                0x40: env.output_policy is not None, 0x30: env.version_policy is not None,
                0x4A: env.resize_policy is not None, 0x4C: True,
                0x25: env.vector_policy is not None, 0x35: env.vector_policy is not None,
-               0x44: env.device_info_policy is not None}
+               DEVICE_INFO_FUNCTION: env.device_info_policy is not None}
     return enabled.get(function, False)
 
 
@@ -293,7 +344,7 @@ def _dispatch_service(guest: Uc, state: _ProgramState, address: int, size: int, 
         _resize(guest, state, address, size, ax)
     elif function in (0x25, 0x35):
         _vector(guest, state, address, size, ax)
-    elif function == 0x44:
+    elif function == DEVICE_INFO_FUNCTION:
         _device_info(guest, state, address, size, ax)
     else:
         assert function == 0x4C
@@ -398,6 +449,9 @@ def _service_frame(guest: Uc, state: _ProgramState, address: int, raw: bytes, *,
         _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address,
               VideoDispatchRefusal.FRAME_ALIAS.value.encode())
         return False
+    if vector == BIOS_CLOCK_VECTOR and _clock_frame_alias(frame.address, len(frame.data)):
+        _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, b"interrupt_frame_overlaps_bios_clock")
+        return False
     entry_writes = _dosbox_entry_writes(guest, state, address, LinearRange(frame.address, len(frame.data))) if vector == 0x21 else ()
     if entry_writes is None:
         return False
@@ -409,6 +463,12 @@ def _service_frame(guest: Uc, state: _ProgramState, address: int, raw: bytes, *,
         state.writes.update(range(write.linear, write.linear + write.size))
     state.interrupt_frame = LinearRange(frame.address, len(frame.data))
     return True
+
+
+def _clock_frame_alias(address: int, size: int) -> bool:
+    """Reject a stack frame that would change the clock input or its IVT entry."""
+    return (LinearRange(BIOS_CLOCK_VECTOR * 4, 4).overlaps(address, size)
+            or LinearRange(BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES).overlaps(address, size))
 
 
 def _service_write(guest: Uc, state: _ProgramState, address: int, size: int) -> bool:
@@ -507,7 +567,7 @@ def _input(guest: Uc, state: _ProgramState, address: int, size: int, ax: int) ->
 
 
 def _device_info(guest: Uc, state: _ProgramState, address: int, size: int, ax: int) -> None:
-    """Apply one declared DX/CF response after checked INT entry and fallthrough."""
+    """Apply the declared device register and carry effects after checked INT entry."""
     policy = state.boot.environment.device_info_policy
     assert policy is not None
     ip = int(guest.reg_read(registers.UC_X86_REG_IP))
@@ -522,6 +582,9 @@ def _device_info(guest: Uc, state: _ProgramState, address: int, size: int, ax: i
     edx = int(guest.reg_read(registers.UC_X86_REG_EDX))
     flags = int(guest.reg_read(registers.UC_X86_REG_EFLAGS))
     guest.reg_write(registers.UC_X86_REG_EDX, (edx & 0xFFFF0000) | answer.information)
+    if (answer_ax := policy.answer_ax(answer)) is not None:
+        eax = int(guest.reg_read(registers.UC_X86_REG_EAX))
+        guest.reg_write(registers.UC_X86_REG_EAX, (eax & 0xFFFF0000) | answer_ax)
     guest.reg_write(registers.UC_X86_REG_EFLAGS, flags & ~1)
     guest.reg_write(registers.UC_X86_REG_IP, ip + size)
 
@@ -621,6 +684,32 @@ def _dosbox_resize(
     guest.reg_write(registers.UC_X86_REG_IP, ip + size)
 
 
+def _apply_kvikdos_split_resize(
+    guest: Uc, state: _ProgramState, address: int, es: int, ax: int, paragraphs: int, before: bytes,
+) -> KvikdosResizeReturn | None:
+    """Preflight every allocator write before committing the split-tail response."""
+    result = kvikdos_initial_resize(es=es, ax=ax, bx=paragraphs, header=before)
+    if isinstance(result, KvikdosResizeTermination):
+        _stop(guest, state, ProgramEventKind.HOST_TERMINATION, address, result.value.encode())
+        return None
+    if isinstance(result, KvikdosResizeRefusal):
+        _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, result.value.encode())
+        return None
+    writes = result.memory_writes()
+    for location, data in writes:
+        if not state.memory.contains(location, len(data)):
+            _stop(guest, state, ProgramEventKind.UNDECLARED_ACCESS, location, b"split_resize_write")
+            return None
+        if not _service_write(guest, state, location, len(data)):
+            return None
+    for location, data in writes:
+        guest.mem_write(location, data)
+        state.writes.update(range(location, location + len(data)))
+    state.events.append(ProgramEvent(ProgramEventKind.DOS_RESIZE, address,
+                                     split_resize_receipt(es, ax, paragraphs, before, result)))
+    return result
+
+
 def _resize(guest: Uc, state: _ProgramState, address: int, size: int, ax: int) -> None:
     """Commit a checked native tail resize with its complete metadata receipt."""
     policy = state.boot.environment.resize_policy
@@ -634,18 +723,25 @@ def _resize(guest: Uc, state: _ProgramState, address: int, size: int, ax: int) -
         return
     paragraphs = int(guest.reg_read(registers.UC_X86_REG_BX))
     before = bytes(guest.mem_read(policy.metadata_address, MCB_BYTES))
-    result = program_resize_call(policy, segment=int(guest.reg_read(registers.UC_X86_REG_ES)),
-                                 paragraphs=paragraphs, ax=ax, metadata=before)
-    if isinstance(result, ResizeRefused):
-        _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, result.reason.value.encode())
-        return
-    if result.metadata != before:
-        if not _service_write(guest, state, policy.metadata_address + 3, 2):
+    es = int(guest.reg_read(registers.UC_X86_REG_ES))
+    if isinstance(policy, KvikdosSplitTailPolicy):
+        split = _apply_kvikdos_split_resize(guest, state, address, es, ax, paragraphs, before)
+        if split is None:
             return
-        guest.mem_write(policy.metadata_address + 3, result.metadata[3:5])
-        state.writes.update(range(policy.metadata_address + 3, policy.metadata_address + 5))
-    state.events.append(ProgramEvent(ProgramEventKind.DOS_RESIZE, address,
-                                     resize_event_data(policy, paragraphs, ax, before, result)))
+        result = split
+    else:
+        result = program_resize_call(policy, segment=es,
+                                     paragraphs=paragraphs, ax=ax, metadata=before)
+        if isinstance(result, ResizeRefused):
+            _stop(guest, state, ProgramEventKind.UNSUPPORTED_INSTRUCTION, address, result.reason.value.encode())
+            return
+        if result.metadata != before:
+            if not _service_write(guest, state, policy.metadata_address + 3, 2):
+                return
+            guest.mem_write(policy.metadata_address + 3, result.metadata[3:5])
+            state.writes.update(range(policy.metadata_address + 3, policy.metadata_address + 5))
+        state.events.append(ProgramEvent(ProgramEventKind.DOS_RESIZE, address,
+                                         resize_event_data(policy, paragraphs, ax, before, result)))
     eax, ebx = (int(guest.reg_read(identity)) for identity in (registers.UC_X86_REG_EAX, registers.UC_X86_REG_EBX))
     guest.reg_write(registers.UC_X86_REG_EAX, (eax & 0xFFFF0000) | result.ax)
     guest.reg_write(registers.UC_X86_REG_EBX, (ebx & 0xFFFF0000) | result.bx)
@@ -756,6 +852,7 @@ def _initialize(boot: ProgramBoot) -> Uc:
 def _identities(boot: ProgramBoot) -> tuple[str, str]:
     """Bind results to declared initial state and binary-derived boot coordinates."""
     environment = boot.environment
+    clock = environment.bios_clock_policy
     environment_identity = hashlib.sha256(canonical_json_bytes({
         "psp": environment.psp_segment, "allocation": environment.allocation.hex(),
         "extra_memory": memory_regions_document(environment.extra_memory),
@@ -765,17 +862,22 @@ def _identities(boot: ProgramBoot) -> tuple[str, str]:
                      "version": version_policy_document(environment.version_policy),
                      "resize": resize_policy_document(environment.resize_policy),
                      "dosbox_int21_entry": dosbox_entry_policy_document(environment.dosbox_int21_entry_policy),
+                     **({"dosbox_parent_stack": environment.dosbox_parent_stack.identity_document()}
+                        if environment.dosbox_parent_stack is not None else {}),
                      "vectors": vector_policy_document(environment.vector_policy),
                      "device_info": device_info_policy_document(environment.device_info_policy),
                      "video": video_policy_document(environment.video_policy),
                      "video_state": video_state_document(environment.video_state_policy),
+                     **({"bios_clock": bios_clock_policy_document(clock)} if clock is not None else {}),
                      "output": None if environment.output_policy is None else {
             "handles": sorted(environment.output_policy.handles),
             "per_call_bytes": environment.output_policy.per_call_bytes,
             "aggregate_bytes": environment.output_policy.aggregate_bytes,
         }}, "architecture": "unicorn_real16",
-        "interrupt_entry": (VIDEO_INTERRUPT_ENTRY_MODEL if environment.video_policy is not None
-                            or environment.video_state_policy is not None else INTERRUPT_ENTRY_MODEL),
+        "interrupt_entry": interrupt_entry_model(
+            video=environment.video_policy is not None or environment.video_state_policy is not None,
+            clock=clock is not None,
+        ),
     })).hexdigest()
     return boot.boot_sha256, environment_identity
 

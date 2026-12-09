@@ -748,6 +748,8 @@ class TestProgramScopeProvider:
         src.write_text(text, encoding="utf-8")
         image = bytearray(1024)
         image[0:2] = b"MZ"
+        image[4:6] = (2).to_bytes(2, "little")  # two complete pages
+        image[16:18] = (512).to_bytes(2, "little")  # stack top at arena end
         image[8:10] = (32).to_bytes(2, "little")  # 512-byte header
         image[512 + 0x10 : 512 + 0x13] = b"\x55\x8b\xec"  # helper body
         image[512 + 0xFA : 512 + 0xFD] = b"\x55\x8b\xec"  # main body
@@ -820,11 +822,12 @@ class TestProgramScopeProvider:
 
     def _declared_input(self, tmp_path: Path, exe: Path, segment: int = 0x1F5):
         """Write a declared-input document bound to the staged image."""
-        document = {
-            "schema": "inertia.real16_declared_input.v1",
-            "source_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
-            "function_entries": [{"load_segment": segment, "entry_segment": segment}],
-        }
+        from tools.dosunit.tests.test_real16_declared_input import _document, _environment_fields
+
+        document = _document(
+            exe.read_bytes(),
+            _environment_fields(psp_segment=segment - 16, allocation=bytes(768)),
+        )
         path = tmp_path / "declared.json"
         path.write_text(json.dumps(document), encoding="utf-8")
         return path
@@ -853,6 +856,21 @@ class TestProgramScopeProvider:
         assert record["decompile_space_base"] == 0x1F50
         assert record["main_address"] == 0x204A
         assert record["required_function_addresses"] == [0x1F60, 0x204A]
+
+    def test_entry_address_conflicting_with_boot_refuses_base(self, tmp_path: Path) -> None:
+        options = self._stage(tmp_path)
+        from tools.dosunit.tests.test_real16_declared_input import _document_with_function_entry
+
+        source, document, spec = _document_with_function_entry()
+        options.exe_path.write_bytes(source)
+        declared = tmp_path / "entry.json"
+        declared.write_text(json.dumps(document))
+        options = replace(options, decompile_declared_input=declared)
+        assert build_msc6_examples._decompile_space_base(options) == spec.load_segment << 4
+
+        document["function_entries"][0]["load_segment"] += 1
+        declared.write_text(json.dumps(document))
+        assert build_msc6_examples._decompile_space_base(options) is None
 
     def test_foreign_declared_input_rejects_base(self, tmp_path: Path) -> None:
         options = self._stage(tmp_path)
@@ -1008,3 +1026,23 @@ class TestProgramScopeProvider:
         )
         assert record["required_function_addresses"] is None
         assert record["required_inventory_provenance"] == "inconsistent: staged obj bytes differ from the recorded build"
+
+
+@pytest.mark.parametrize("last_conditional", [True, False])
+def test_fallback_discharge_uses_selected_final_function_attempt(last_conditional: bool) -> None:
+    profile = _fallback_profile(
+        functions=["sub_1000"],
+        binding={"status": "bound", "kind": "result_propagating", "symbol": "sub_1000"},
+        program_scope=_scope_record(main=0x1000, required=[0x1000], emitted=[0x1000]),
+    )
+    attempts = profile["fallback_rebuild"]["function_debug"]
+    clean = attempts[0]
+    conditional = [*clean[:3], {
+        **clean[3], "returncode": 5, "tail_validation_status": "conditional", "conditional_premises": True,
+    }]
+    attempts[:] = [clean, conditional] if last_conditional else [conditional, clean]
+    verdict = classify_roundtrip_verdict(_report_row(profile), "pointer_memory", 0)
+    assert verdict.outcome is CoverageOutcome.PASSED
+    assert verdict.scope is CoverageScope.FULL_PROGRAM
+    assert verdict.proof is (ProofDischarge.CONDITIONAL if last_conditional else ProofDischarge.UNCONDITIONAL)
+    assert verdict.full_program_accepted is (not last_conditional)

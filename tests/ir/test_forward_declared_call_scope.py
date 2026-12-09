@@ -17,6 +17,7 @@ from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_scope_8
 from inertia.ir.function_ir_registry import FunctionIRArtifactVerdict8616, registered_function_ir_artifact_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.real16_invocation_domain import Real16CallChainLink8616, real16_native_census_import_8616
+from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 from tests.ir.test_declared_function_entry_domain import _recompute, _world
 from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
@@ -25,7 +26,7 @@ from tools.dosunit.runtime.real16_replay_model import LinearRange
 pytestmark = pytest.mark.decompiler
 
 
-def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument=True, helper_bytes=None, caller_bytes=None):
+def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument=True, helper_bytes=None, caller_bytes=None, leaf_bytes=b"\xc3"):
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
     argument_setup = b'\xb8' + argument.to_bytes(2,'little') if known_argument else bytes.fromhex('a10080')
@@ -36,8 +37,9 @@ def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument
     source = bytearray(original.source)
     source[0x60:0x60+len(caller)] = caller
     source[0x70:0x70+len(helper)] = helper
+    source[0x90:0x90+len(leaf_bytes)] = leaf_bytes
     boot = program_from_mz_bytes(bytes(source),original.environment,code_ranges=(
-        LinearRange(0x1000,2),LinearRange(0x1040,len(caller)),LinearRange(0x1050,len(helper)),LinearRange(0x1070,1),
+        LinearRange(0x1000,2),LinearRange(0x1040,len(caller)),LinearRange(0x1050,len(helper)),LinearRange(0x1070,len(leaf_bytes)),
     ))
     module = boot.image.chunks[0][1]
     project = angr.Project(io.BytesIO(module),main_opts={
@@ -136,31 +138,36 @@ def test_scoped_callee_native_copy_excludes_dead_blocks_but_censuses_their_bytes
     selections = []
     censused = set()
     active = False
-    native = domain._native_effect_blocks_8616
+    selected_native = domain._callee_selected_native_blocks_8616
     census = domain._census_block_bytes_8616
     callee_census = domain._census_callee_bytes_8616
+    copied = []
 
     def census_callee(ctx, proof):
         nonlocal active
         active = True
         try:
-            return callee_census(ctx, proof)
+            result = callee_census(ctx, proof)
+            if result is None and 0x1050 in ctx.native_blocks:
+                copied.append(frozenset(ctx.native_blocks[0x1050]))
+            return result
         finally:
             active = False
 
-    def select(ctx, boundary, **kwargs):
-        if active and boundary.addr == 0x1050:
-            selections.append(kwargs.get('selected_blocks'))
-            if omit_live and kwargs.get('selected_blocks') is not None:
-                kwargs['selected_blocks'] = frozenset()
-        return native(ctx, boundary, **kwargs)
+    def select(callee, artifact):
+        chosen = selected_native(callee, artifact)
+        if active and artifact.function_addr == 0x1050:
+            selections.append(chosen)
+            if omit_live and isinstance(chosen, frozenset):
+                return frozenset()
+        return chosen
 
     def census_bytes(ctx, block, **kwargs):
         if active:
             censused.add(block.addr)
         return census(ctx, block, **kwargs)
 
-    monkeypatch.setattr(domain, '_native_effect_blocks_8616', select)
+    monkeypatch.setattr(domain, '_callee_selected_native_blocks_8616', select)
     monkeypatch.setattr(domain, '_census_block_bytes_8616', census_bytes)
     monkeypatch.setattr(domain, '_census_callee_bytes_8616', census_callee)
     records = _collect(_forward_world(0x1234, guarded=True))
@@ -173,7 +180,7 @@ def test_scoped_callee_native_copy_excludes_dead_blocks_but_censuses_their_bytes
     projection = callee.coverage.scoped_view.cfg_projection_for(callee.state.invocation_scope)
     assert projection is not None and projection.unreachable_block_addrs
     live = frozenset(block.addr for block in callee.coverage.artifact.blocks) - projection.unreachable_block_addrs
-    assert live in selections
+    assert live in selections and live in copied
     assert projection.unreachable_block_addrs <= censused
 
 
@@ -225,3 +232,260 @@ def test_resolution_scope_holds_session_across_collections() -> None:
 
     assert _active_resolution_8616(project) is None
     assert project._inertia_entry_domain_resolution_hold_8616 == 0
+
+
+@pytest.mark.parametrize("offset", (0x50, 0x70))
+def test_indirect_call_reads_target_before_writing_its_return_word(offset):
+    """A stack-relative CALL can overwrite the very word that supplied its target."""
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+
+    caller = bytes.fromhex("8bec c746fe") + offset.to_bytes(2, "little") + bytes.fromhex("ff56fe c3")
+    project, boot, artifact, boundary, _, admission = _forward_world(caller_bytes=caller)
+    with native_import_request_8616():
+        domain = prove_real16_declared_function_entry_domain_8616(
+            project, DeclaredFunctionEntryLink8616(admission, artifact, boundary), 0x1047,
+            boot=boot, boot_recompute=_recompute,
+        )
+        assert domain.complete, (domain.failure, domain.refusal_site)
+        registers = dict(domain.callsite_call_state)
+        assert registers["ip"] == offset
+        assert registers["sp"] == (registers["bp"] - 2) & 0xffff
+        address = registers["ss"] * 16 + registers["sp"]
+        memory = dict(domain.callsite_memory.known)
+        assert memory[address] | (memory[address + 1] << 8) == 0x4a
+        registers["ip"] = 0x4a
+        assert not replace(domain, callsite_call_state=tuple(sorted(registers.items()))).complete
+
+
+def test_unknown_callback_destination_does_not_inherit_previous_call_ip():
+    """A known direct target followed by an unknown indirect load cannot seed the next IP."""
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+
+    caller = bytes.fromhex("b83412 e80a00 8b1e0080 ff17 c3")
+    project, boot, artifact, boundary, resolver, admission = _forward_world(caller_bytes=caller)
+    with native_import_request_8616():
+        records = owner.collect_entry_domain_call_preservations_8616(
+            project, artifact, boundary, direct_target_resolver=resolver, selected_callsites={0x1043},
+        )
+        assert len(records) == 1 and records[0].failure is None
+        domain = prove_real16_declared_function_entry_domain_8616(
+            project, DeclaredFunctionEntryLink8616(admission, artifact, boundary), 0x104a,
+            boot=boot, boot_recompute=_recompute, entry_call_preservations=records,
+        )
+        assert domain.complete, (domain.failure, domain.refusal_site)
+        assert "ip" not in dict(domain.callsite_call_state)
+
+
+# mov di, 0070h; call di; call di; ret — both callbacks reach the leaf at
+# 0x1070 through the CS-relative near pointer in DI.
+_REGISTER_HELPER = bytes.fromhex("bf7000 ffd7 ffd7 c3")
+
+
+def test_nested_register_calls_close_through_the_verified_return() -> None:
+    """A callee that calls through a register is bound by its replay through RET.
+
+    The entry-scope closure keeps both ``call di`` rows as conditional
+    sites, so a caller census cannot cross the call. The ordinary collector,
+    with no supplied return witness, must bind the record to the replay
+    through the callee's own RET.
+    """
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        Real16InvocationFailure8616,
+        Real16InvocationRefusalSite8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+    from inertia.ir.scoped_return_reachability import ScopedNativeReturnView8616
+
+    project, boot, artifact, boundary, resolver, admission = _forward_world(helper_bytes=_REGISTER_HELPER)
+    link = DeclaredFunctionEntryLink8616(admission, artifact, boundary)
+    with native_import_request_8616():
+        record, = owner.collect_entry_domain_call_preservations_8616(
+            project, artifact, boundary, direct_target_resolver=resolver, selected_callsites={0x1043},
+        )
+        assert record.failure is None
+        callee = record.callee
+        assert callee is not None
+        assert type(callee.coverage.scoped_view) is ScopedNativeReturnView8616
+        terminal = callee.state.invocation_scope
+        assert terminal is not None and terminal.callsite_addr == 0x1057
+        assert record.complete_for(record.required_scope)
+        following = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x1046, boot=boot, boot_recompute=_recompute, entry_call_preservations=(record,),
+        )
+        assert following.complete, (following.failure, following.refusal_site)
+        bare = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x1046, boot=boot, boot_recompute=_recompute,
+        )
+        assert bare.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        assert bare.refusal_site == Real16InvocationRefusalSite8616(0x1040, 0x1040, 0x1043)
+
+
+@pytest.mark.parametrize("caller, stop", [
+    (bytes.fromhex("b83412 e80a00 e80700 c3"), 0x1046),
+    (bytes.fromhex("b83412 e80a00 e80700 e80400 c3"), 0x1049),
+])
+def test_declared_caller_premise_retries_call_boundary_with_prefix_records(caller, stop) -> None:
+    """A declared caller's later stop consumes the verified returns of its earlier calls."""
+    from inertia.ir.real16_invocation_domain import Real16InvocationKind8616
+
+    project, _boot, _artifact, _boundary, _resolver, _admission = _forward_world(
+        helper_bytes=_REGISTER_HELPER, caller_bytes=caller,
+    )
+    source = owner._invocation_premise_source_8616(project)
+    assert source is not None
+    # One declared-entry request: the record-free refusal of the first
+    # attempt stays enrolled beside the retried proof.
+    with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
+        premise = owner._registered_invocation_premise_8616(
+            project, 0x1040, stop, source, owner._PremiseResolution8616(),
+        )
+    assert premise is not None and premise.complete, (
+        None if premise is None else (premise.failure, premise.refusal_site),
+    )
+    assert premise.kind is Real16InvocationKind8616.DECLARED_FUNCTION_ENTRY
+    assert dict(premise.callsite_call_state)["di"] == 0x70
+
+
+def test_declared_caller_premise_keeps_refusal_when_a_prefix_return_is_unproven() -> None:
+    """An unknown register target leaves the earlier call row refused; nothing is assumed."""
+    # mov di, [0080h]; call di; ret — the word at CS:0080h is unknown in this world.
+    project, _boot, _artifact, _boundary, _resolver, _admission = _forward_world(
+        helper_bytes=bytes.fromhex("8b3e0080 ffd7 c3"),
+    )
+    source = owner._invocation_premise_source_8616(project)
+    assert source is not None
+    with native_import_request_8616():
+        premise = owner._registered_invocation_premise_8616(
+            project, 0x1040, 0x1046, source, owner._PremiseResolution8616(),
+        )
+    assert premise is None
+
+
+# test ax,ax; je +3; pop cx; jmp cx; ret — a nonzero AX returns through the
+# popped near frame, zero returns directly.
+_TWO_OUTCOME_HELPER = bytes.fromhex("85c0 7403 59ffe1 c3")
+
+
+def test_same_conditional_callee_under_two_outcomes_binds_in_one_census() -> None:
+    """A caller census crossing one conditional callee twice keeps both live scopes.
+
+    The byte census of a callee runs once per function, but the detached
+    native rows a census context keeps are those of the first call's scoped
+    selection. The second call, under the other branch outcome, must still
+    bind the rows that outcome executes instead of meeting an unbound block.
+    """
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        Real16InvocationFailure8616,
+        Real16InvocationRefusalSite8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+
+    # mov ax,1; call helper; xor ax,ax; call helper; ret
+    caller = bytes.fromhex("b80100 e80a00 33c0 e80500 c3")
+    project, boot, artifact, boundary, _resolver, admission = _forward_world(
+        helper_bytes=_TWO_OUTCOME_HELPER, caller_bytes=caller,
+    )
+    records = _collect((project, boot, artifact, boundary, _resolver, admission))
+    assert len(records) == 2, [record.failure for record in records]
+    assert all(record.failure is None for record in records), [record.failure for record in records]
+    link = DeclaredFunctionEntryLink8616(admission, artifact, boundary)
+    with native_import_request_8616():
+        following = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x104b, boot=boot, boot_recompute=_recompute,
+            entry_call_preservations=tuple(records),
+        )
+        assert following.complete, (following.failure, following.refusal_site)
+        bare = prove_real16_declared_function_entry_domain_8616(
+            project, link, 0x104b, boot=boot, boot_recompute=_recompute,
+        )
+    assert bare.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    assert bare.refusal_site == Real16InvocationRefusalSite8616(0x1040, 0x1040, 0x1043)
+    source = owner._invocation_premise_source_8616(project)
+    assert source is not None
+    with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
+        premise = owner._registered_invocation_premise_8616(
+            project, 0x1040, 0x104b, source, owner._PremiseResolution8616(),
+        )
+    assert premise is not None and premise.complete, (premise.failure, premise.refusal_site)
+
+
+def test_refused_caller_stop_reads_the_enrolled_row_without_deriving() -> None:
+    """A refused caller stop is reported from its enrolled row, not by a second census.
+
+    The lookup is charged one ledger unit per block of the caller and
+    names the CALL row the refused replay refused at.
+    """
+    from inertia.ir import real16_invocation_domain as domain
+    from inertia.ir.real16_invocation_domain import (
+        Real16InvocationFailure8616,
+        Real16InvocationRefusalSite8616,
+        prove_fresh_real16_declared_function_entry_domain_8616,
+    )
+
+    project, boot, artifact, boundary, _resolver, admission = _forward_world(helper_bytes=_REGISTER_HELPER)
+    link = domain.DeclaredFunctionEntryLink8616(admission, artifact, boundary)
+    with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616() as traversal:
+        refused = prove_fresh_real16_declared_function_entry_domain_8616(
+            project, link, 0x1046, boot=boot, boot_recompute=_recompute,
+        )
+        assert refused is None
+        before = traversal.census_work_units
+        failure, site = owner._refused_caller_stop_8616(
+            project, link, 0x1046, (), owner._invocation_premise_source_8616(project),
+        )
+        assert failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        assert site == Real16InvocationRefusalSite8616(0x1040, 0x1040, 0x1043)
+        assert traversal.census_work_units - before <= len(artifact.blocks)
+
+
+@pytest.mark.parametrize("caller, stop, records", [
+    (bytes.fromhex("b83412 e80a00 e80700 c3"), 0x1046, 1),
+    (bytes.fromhex("b83412 e80a00 e80700 e80400 c3"), 0x1049, 2),
+])
+def test_declared_caller_retry_replays_once_per_record(caller, stop, records) -> None:
+    """The retry route replays the caller once per collected record, never to relearn a refusal.
+
+    A fresh replay that refused at one of its own CALL rows enrolled that
+    row for the same root and record pool; the route reads the enrolled
+    refusal. Frame events reach the derivation counter only with the domain
+    module served from source.
+    """
+    import sys
+
+    from inertia.ir import real16_invocation_domain as domain
+
+    project, _boot, _artifact, _boundary, _resolver, _admission = _forward_world(
+        helper_bytes=_REGISTER_HELPER, caller_bytes=caller,
+    )
+    source = owner._invocation_premise_source_8616(project)
+    assert source is not None
+    replays: list[int] = []
+
+    def observe(code: object, offset: int) -> None:
+        frame = sys._getframe(1)
+        if frame.f_locals.get("callsite_addr") == stop:
+            replays.append(offset)
+
+    sys.monitoring.use_tool_id(5, "caller-retry")
+    sys.monitoring.register_callback(5, sys.monitoring.events.PY_START, observe)
+    sys.monitoring.set_local_events(
+        5, domain._derive_invocation_domain_8616.__code__, sys.monitoring.events.PY_START,
+    )
+    try:
+        with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
+            premise = owner._registered_invocation_premise_8616(
+                project, 0x1040, stop, source, owner._PremiseResolution8616(),
+            )
+            assert premise is not None and premise.complete, (premise.failure, premise.refusal_site)
+    finally:
+        sys.monitoring.free_tool_id(5)
+    # One record-free attempt and one replay per record derive the stop.
+    assert len(replays) <= 1 + records

@@ -190,12 +190,17 @@ def build(
     # Python tracebacks and annotation HTML retain source diagnostics. Emitting
     # DWARF for this large generated C file adds build work and artifact size.
     extension = Extension(module, [str(source)], extra_compile_args=compile_args)
-    modules = cythonize([extension], build_dir=str(cohort / "cgen"), compiler_directives=DIRECTIVES, force=force)
+    # Cython also refuses to overwrite a partial file missing its generated header.
+    for generated in (cohort / "cgen").rglob(source.with_suffix(".c").name):
+        if _recorded_inside_cohort_8616(cohort, generated):
+            generated.unlink()
+    # Only a verified receipt can authorize reuse after an interrupted build.
+    modules = cythonize([extension], build_dir=str(cohort / "cgen"), compiler_directives=DIRECTIVES, force=True)
     distribution = Distribution({"ext_modules": modules})
     command: Any = distribution.get_command_obj("build_ext")  # setuptools' dynamic command API
     command.build_lib = str(cohort / "lib")
     command.build_temp = str(cohort / "temp")
-    command.force = force
+    command.force = True
     command.ensure_finalized()
     command.run()
     artifact = Path(command.get_outputs()[0])

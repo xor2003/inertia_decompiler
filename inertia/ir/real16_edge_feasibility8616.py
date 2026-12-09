@@ -45,16 +45,18 @@ so no reachable byte obligation is silently dropped.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import heapq
+import operator
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from enum import Enum
 from typing import Protocol
+
+import cython
 
 from inertia.semantics.register_value_preservation import (
     register_value_family_8616,
@@ -96,9 +98,6 @@ from .scalar_instruction_effects import (
 from .scalar_instruction_effects import (
     scalar_select_result_bits_8616 as scalar_select_result_bits_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "EdgeFeasibilityProducerBindings8616",
@@ -108,6 +107,7 @@ __all__ = [
     "invocation_feasible_scope_8616",
 ]
 
+from .real16_repeated_compare8616 import COMPARISON_FLAGS_8616, RepeatedComparisonEffect8616
 from .real16_repeated_store8616 import RepeatedStoreStatus8616
 
 # A known-bits lattice element: ``(known_mask, known_value)``. A bit of
@@ -159,6 +159,7 @@ class Real16CallCutState8616:
     memory_known: object
     memory_unknown: object
     direction: bool | None
+    initial_device_environment_sha256: str | None = None
 
 
 def _call_cut_owned_8616(
@@ -221,7 +222,7 @@ def _capture_call_cut_8616(
         request.artifact, request.block, request.index, request.instruction,
         tuple(sorted(tuple(_kb_known_registers_8616(registers).items()))),
         tuple(sorted(tuple(memory.known.items()))), tuple(sorted(memory.unknown)),
-        direction_fact_8616(registers),
+        direction_fact_8616(registers), memory.initial_device_environment_sha256,
     )
 
 
@@ -258,7 +259,8 @@ class Real16EdgeFeasibility8616:
     traversal is *proven impossible* under the converged must-state of this
     exact invocation; it stays empty unless the fixpoint converged.
     ``live_blocks`` is the dangerous cone recomputed under the surviving
-    edges — identical to the input scope whenever no edge was proven dead.
+    edges. A disconnected target retains the prior scope for other consumers
+    and sets ``target_unreachable`` after the complete reachability walk.
     ``evaluated_cjmps``/``proven_edges`` count the verdicts so receipts can
     distinguish "no conditional edge examined" from "examined, unproven".
     ``converged`` records whether the retained dataflow round completed,
@@ -279,6 +281,7 @@ class Real16EdgeFeasibility8616:
     converged: cython.bint
     work_units: cython.longlong
     call_cut: Real16CallCutState8616 | None = None
+    target_unreachable: bool = False
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -878,9 +881,14 @@ def _kb_eval_value_8616(
         )
         if operand is None:
             return None
-        return _kb_unary_evidence_8616(
+        evaluated = _kb_unary_evidence_8616(
             value.active_unary.op, operand, value.active_unary.result_bits
         )
+        # IRValue.size counts bytes. A VEX I1 result represents 0 or 1 in
+        # that byte, so the seven padding bits are known even for an unknown bit.
+        if evaluated is not None and value.active_unary.result_bits == 1 and value.size == 1:
+            return (evaluated[0] | 0xFE, evaluated[1])
+        return evaluated
     return _kb_eval_plain_8616(value, regs)
 
 
@@ -936,8 +944,16 @@ def _kb_fit_width_8616(size: object, kb: object) -> _Kb8616 | None:
     return (kb[0] & mask, kb[1] & mask)
 
 
+class DeclaredServiceFlags8616(Enum):
+    """Positive bit-level evidence returned by an authenticated service crossing."""
+
+    PRESERVES_DIRECTION = "preserves_direction"
+    CLEARS_CARRY_ONLY = "clears_carry_only"
+    SETS_CARRY_ONLY = "sets_carry_only"
+
+
 @cython.ccall
-def _kb_seed_state_8616(seed: Mapping[str, cython.longlong]) -> _KbRegs8616:
+def _kb_seed_state_8616(seed: Mapping[str, cython.longlong], direction: bool | None = None) -> _KbRegs8616:
     """Convert the census's integer register seed into fully-known lanes."""
     projection: object
     name: object
@@ -949,6 +965,10 @@ def _kb_seed_state_8616(seed: Mapping[str, cython.longlong]) -> _KbRegs8616:
             continue
         width = projection[1]
         state[name] = ((1 << width) - 1, value & ((1 << width) - 1))
+    if direction is not None:
+        for lane in ("flags", "eflags"):
+            mask, value = state.get(lane, (0, 0))
+            state[lane] = (mask | 0x400, (value & ~0x400) | (int(direction) << 10))
     return state
 
 
@@ -1636,7 +1656,7 @@ def _kb_call_row_8616(
     instruction: IRInstr,
     registers: _KbRegs8616,
     memory: PathMemory8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
 ) -> _KbRegs8616:
     """Known-bits transfer for one CALL row.
@@ -1659,7 +1679,16 @@ def _kb_call_row_8616(
     )
     known = _kb_known_registers_8616(registers)
     if declared:
-        if apply_service(instruction, known, memory):
+        answer = apply_service(instruction, known, memory)
+        if answer is DeclaredServiceFlags8616.CLEARS_CARRY_ONLY or answer is DeclaredServiceFlags8616.SETS_CARRY_ONLY:
+            state = _kb_seed_state_8616(known)
+            mask, prior = _kb_read_register_8616("eflags", registers) or (0, 0)
+            carry = int(answer is DeclaredServiceFlags8616.SETS_CARRY_ONLY)
+            _kb_write_register_8616("eflags", 4, (mask | 1, (prior & ~1) | carry), state)
+            return state
+        if answer is DeclaredServiceFlags8616.PRESERVES_DIRECTION:
+            return _kb_seed_state_8616(known, direction_fact_8616(registers))
+        if answer:
             return _kb_seed_state_8616(known)
     elif (apply_call is not None and _ordinary_call_target_8616(instruction)
           and apply_call(instruction, known, memory) is True):
@@ -1676,7 +1705,7 @@ def _kb_transfer_effect_8616(
     tmps: _KbTmps8616,
     dirty: object,
     instruction_entry: _KbRegs8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
 ) -> _KbRegs8616:
@@ -1728,6 +1757,18 @@ def _kb_repeat_exit_8616(
     budget[0] -= len(block.instrs) + 1
     if status is RepeatedStoreStatus8616.REFUSED or budget[0] < 0:
         return _KbPathState8616({}, path_memory_tainted_8616())
+    if isinstance(status, RepeatedComparisonEffect8616):
+        if status.iterations:
+            _kb_write_register_8616("cx", 2, (0xffff, status.count), registers)
+            assert status.destination is not None and status.flags is not None
+            _kb_write_register_8616("di", 2, (0xffff, status.destination), registers)
+            if status.source is not None:
+                _kb_write_register_8616("si", 2, (0xffff, status.source), registers)
+            mask, prior = _kb_read_register_8616("eflags", registers) or (0, 0)
+            _kb_write_register_8616("eflags", 4, (
+                mask | COMPARISON_FLAGS_8616, (prior & ~COMPARISON_FLAGS_8616) | status.flags,
+            ), registers)
+        return _KbPathState8616(registers, memory)
     for name in ("cx", "di"):
         value = known.get(name)
         _kb_write_register_8616(name, 2, None if value is None else (0xFFFF, value), registers)
@@ -1775,13 +1816,13 @@ def _observe_snapshot_cut_8616(
 def _kb_block_exit_8616(
     block: IRBlock,
     entry: _KbPathState8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     *,
     stop_after: object,
     sink: Callable[[IRInstr, _KbRegs8616, _KbTmps8616], None] | None,
     budget: object,
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
-    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616] | None = None,
+    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
     call_cut: Real16CallCutRequest8616 | None = None,
     cut_states: object = None,
@@ -1988,7 +2029,7 @@ def _kb_entry_chain_edges_8616(
     blocks: Mapping[cython.longlong, IRBlock], scope: object,
     predecessors: Mapping[cython.longlong, Iterable[cython.longlong]], head: cython.longlong, terminal: cython.longlong,
     stop: cython.longlong, seed: _KbPathState8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None,
     deadline: cython.double, budget: object,
 ) -> object:
@@ -2038,7 +2079,7 @@ def _kb_entry_chain_scope_8616(
     blocks: Mapping[cython.longlong, IRBlock], scope: object,
     predecessors: Mapping[cython.longlong, Iterable[cython.longlong]], head: cython.longlong, terminal: cython.longlong,
     stop: cython.longlong, seed: _KbPathState8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None,
     deadline: cython.double, budget: object, dead: object,
     *, enabled: cython.bint,
@@ -2064,7 +2105,7 @@ def _kb_entry_chain_scope_8616(
     surviving = _kb_surviving_cone_8616(
         blocks, scope, predecessors, head, terminal, entry_dead, deadline, budget,
     )
-    return None if surviving is None else (surviving, entry_dead)
+    return None if surviving is None else (surviving or scope, entry_dead)
 
 
 @cython.ccall
@@ -2094,6 +2135,7 @@ class _KbFixpointResult8616:
     entries: object
     live_blocks: object
     infeasible_edges: object
+    withheld_edges: frozenset[tuple[int, int]] = frozenset()
 
 
 def _kb_fixpoint_8616(
@@ -2104,16 +2146,18 @@ def _kb_fixpoint_8616(
     call_block_addr: cython.longlong,
     callsite_addr: cython.longlong,
     seed_state: _KbPathState8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     iteration_limit: cython.longlong,
     deadline: cython.double,
     budget: object,
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
-    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616] | None = None,
+    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     infeasible_edges: object = frozenset(),
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
     transfer_order: object = None,
     branch_snapshots: object = None,
+    retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
+    repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
 ) -> _KbFixpointResult8616 | None:
     """Iterate the must-meet transfer to convergence, or ``None``.
 
@@ -2145,6 +2189,15 @@ def _kb_fixpoint_8616(
         order = tuple(addr for addr in iter(order) if addr in dangerous)
     entries: dict[cython.longlong, _KbPathState8616] = {}
     exits: dict[cython.longlong, _KbPathState8616] = {}
+    # For pure transfers, withhold every edge until its predecessor can take it.
+    # An interior loop can then skip a dead body before charging its transfers.
+    # Observable callbacks keep their schedule except for the seeded entry cycle.
+    track_executable_edges = branch_snapshots is not None or any(
+        pred in dangerous and (pred, head_addr) not in infeasible_edges
+        for pred in predecessor_map.get(head_addr, ())
+    )
+    executable: set[tuple[int, int]] = set()
+    transfers = {} if track_executable_edges and branch_snapshots is None else branch_snapshots
     for _ in range(iteration_limit):
         if time.monotonic() > deadline or budget[0] <= 0:
             return None
@@ -2154,6 +2207,10 @@ def _kb_fixpoint_8616(
                 pred for pred in builtins.iter(predecessor_map.get(addr, ()))
                 if pred in dangerous and (pred, addr) not in infeasible_edges
             ]
+            if track_executable_edges:
+                predecessors = [pred for pred in predecessors if (pred, addr) in executable]
+                if not predecessors and addr != head_addr:
+                    continue
             entry = _kb_ready_entry_8616(
                 predecessors, exits, seed_state if addr == head_addr else None,
             )
@@ -2162,30 +2219,51 @@ def _kb_fixpoint_8616(
             if operator.eq(entries.get(addr), entry) and addr in exits:
                 continue
             entries[addr] = entry
+            sink = _branch_transfer_collector_8616(transfers, blocks_by_addr[addr], budget)
+            if retained_terminal is not None and sink is None:
+                block = blocks_by_addr[addr]
+                retained_terminal.pop(addr, None)
+                if (block.instrs and block.instrs[-1].op == "CJMP" and repeat_consult_noop is not None
+                        and repeat_consult_noop(block) and not _kb_snapshot_observed_8616(
+                            block, has_load_hook=True, retained_branch=block.instrs[-1]
+                        )):
+                    sink = _branch_transfer_collector_8616(retained_terminal, block, budget)
             exits[addr] = _kb_block_exit_8616(
                 blocks_by_addr[addr],
                 entry,
                 apply_service,
                 stop_after=callsite_addr if addr == call_block_addr else None,
-                sink=_branch_transfer_collector_8616(branch_snapshots, blocks_by_addr[addr], budget),
+                sink=sink,
                 budget=budget,
                 read_load=read_load,
                 apply_repeat=apply_repeat,
                 apply_call=apply_call,
             )
+            if track_executable_edges:
+                blocked = transfers[addr].infeasible_edges
+                executable.update((addr, succ) for succ in blocks_by_addr[addr].successor_addrs
+                                  if succ in dangerous and (addr, succ) not in blocked)
             changed = True
         if not changed:
-            return _KbFixpointResult8616(entries, dangerous, infeasible_edges)
+            # Every omitted transition from a reached block must be certified
+            # again by the final snapshot before this round can publish facts.
+            withheld = frozenset(
+                (addr, successor) for addr in exits for successor in blocks_by_addr[addr].successor_addrs
+                if successor in dangerous and (addr, successor) not in executable
+                and (addr, successor) not in infeasible_edges
+            ) if track_executable_edges else frozenset()
+            return _KbFixpointResult8616(entries, dangerous, infeasible_edges, withheld)
     return None
 
 
 @cython.ccall
 def _kb_snapshot_observed_8616(
     block: IRBlock, *, has_load_hook: cython.bint,
+    retained_branch: IRInstr | None = None,
     exempt_call: IRInstr | None = None,
     call_replay_unobserved: Callable[[IRInstr], bool] | None = None,
 ) -> cython.bint:
-    """Keep branch/hook replay; pure owned transfers have no snapshot observer.
+    """Keep branch and hook replay unless the terminal verdict is already retained.
 
     This classification is fresh at consumption, never retained across hooks.
     A scalar/store transfer only changes the copied block-local exit state,
@@ -2207,6 +2285,8 @@ def _kb_snapshot_observed_8616(
     for instruction in block.instrs:
         if type(instruction) is not IRInstr or type(instruction.op) is not str:
             return True
+        if instruction is retained_branch and instruction.op == "CJMP":
+            continue
         if instruction.op in ("CJMP", "CALL") or (
             instruction.op == "LOAD" and has_load_hook
         ):
@@ -2248,11 +2328,11 @@ def _kb_cjmp_snapshots_8616(
     entries: Mapping[cython.longlong, _KbPathState8616],
     call_block_addr: cython.longlong,
     callsite_addr: cython.longlong,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     deadline: cython.double,
     budget: object,
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
-    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616] | None = None,
+    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
     load_snapshot_replay: LoadSnapshotReplay8616 = LoadSnapshotReplay8616.OBSERVABLE,
     repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
@@ -2261,6 +2341,8 @@ def _kb_cjmp_snapshots_8616(
     call_replay_unobserved: Callable[[IRInstr], bool] | None = None,
     call_cut: Real16CallCutRequest8616 | None = None,
     captured_terminal_call_unobserved: Callable[[IRInstr], bool] | None = None,
+    reused_terminal: list[_BranchTransferObservation8616] | None = None,
+    retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
     cut_states: object = None,
 ) -> object:
     """Freshly replay branch/hook blocks, discarding unobserved pure exits.
@@ -2288,7 +2370,9 @@ def _kb_cjmp_snapshots_8616(
     It is withheld entirely on a block carrying a requested cut, whose
     detached pre-CALL capture remains an obligatory replay product. A
     ``False`` verdict or a missing predicate retains the unconditional
-    replay, including the repeat and call consultations.
+    replay, including the repeat and call consultations. A retained terminal verdict
+    replaces only a callback-free branch that passed transfer-time and consumption-time
+    repeat checks. A requested call cut retains its own replay.
     """
     addr: object
     snapshots: list[tuple[cython.longlong, IRInstr, _KbRegs8616, _KbTmps8616]] = []
@@ -2311,6 +2395,12 @@ def _kb_cjmp_snapshots_8616(
                 continue
         elif repeat_consult_noop is not None and repeat_consult_noop(block):
             budget[0] -= 1
+            saved = None if retained_terminal is None else retained_terminal.get(addr)
+            if saved is not None and saved.evaluated_cjmps == 1 and reused_terminal is not None and not cut_block and not _kb_snapshot_observed_8616(
+                block, has_load_hook=True, retained_branch=block.instrs[-1]
+            ):
+                reused_terminal.append(saved)
+                continue
             exempt_call = _snapshot_terminal_exemption_8616(
                 block, call_block_addr, callsite_addr, terminal_call_noop, call_cut,
             )
@@ -2433,11 +2523,6 @@ def _kb_surviving_cone_8616(
                 live_blocks.add(predecessor)
                 pending.append(predecessor)
     live_blocks.intersection_update(reachable)
-    if head_addr not in live_blocks:
-        # The proven-dead edges imply the callsite itself is unreachable on
-        # this invocation — a different semantic claim than an interior dead
-        # branch. Publish the verdicts but keep the scope intact.
-        return frozenset(dangerous)
     return frozenset(live_blocks)
 
 
@@ -2483,15 +2568,17 @@ def invocation_feasible_scope_8616(
     callsite_addr: cython.longlong,
     seed: Mapping[str, cython.longlong],
     seed_memory: PathMemory8616,
-    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], cython.bint],
+    apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     iteration_limit: cython.longlong,
     deadline: cython.double,
     work_limit: cython.longlong,
+    seed_direction: bool | None = None,
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
-    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616] | None = None,
+    apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
     transfer_order: object = None,
     load_snapshot_replay: LoadSnapshotReplay8616 = LoadSnapshotReplay8616.OBSERVABLE,
+    retain_pure_terminal: bool = False,
     repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
     load_reader_readonly: Callable[[], bool] | None = None,
     terminal_call_noop: Callable[[IRInstr], bool] | None = None,
@@ -2562,7 +2649,7 @@ def invocation_feasible_scope_8616(
     evaluated = 0
     call_cut = _admit_call_cut_8616(call_cut, artifact, dangerous, head_addr, budget, deadline)
 
-    def finish(converged: cython.bint, cut: Real16CallCutState8616 | None = None) -> Real16EdgeFeasibility8616:
+    def finish(converged: cython.bint, cut: Real16CallCutState8616 | None = None, *, target_unreachable: bool = False) -> Real16EdgeFeasibility8616:
         """Publish only fully committed rounds, including their consumed work."""
         if cut is not None and call_cut is not None and not _call_cut_owned_8616(
             call_cut, artifact, live, head_addr, budget, deadline, dead,
@@ -2578,6 +2665,7 @@ def invocation_feasible_scope_8616(
             converged=converged,
             work_units=work_limit - budget[0],
             call_cut=cut,
+            target_unreachable=target_unreachable,
         )
 
     requested_order = invocation_transfer_order_8616(dangerous, transfer_order)
@@ -2590,6 +2678,8 @@ def invocation_feasible_scope_8616(
             and (read_load is None or load_snapshot_replay is LoadSnapshotReplay8616.READ_ONLY_OWNED)
             else None
         )
+        retained_terminal = {} if retain_pure_terminal and branch_snapshots is None else None
+        reused_terminal: list[_BranchTransferObservation8616] = []
         completed = _kb_fixpoint_8616(
             blocks_by_addr,
             live,
@@ -2597,7 +2687,7 @@ def invocation_feasible_scope_8616(
             head_addr,
             call_block_addr,
             callsite_addr,
-            _KbPathState8616(_kb_seed_state_8616(seed), seed_memory.copy()),
+            _KbPathState8616(_kb_seed_state_8616(seed, seed_direction), seed_memory.copy()),
             apply_service,
             iteration_limit,
             deadline,
@@ -2607,7 +2697,8 @@ def invocation_feasible_scope_8616(
             infeasible_edges=dead,
             apply_call=apply_call,
             transfer_order=tuple(addr for addr in iter(requested_order) if addr in live),
-            branch_snapshots=branch_snapshots,
+            branch_snapshots=branch_snapshots, retained_terminal=retained_terminal,
+            repeat_consult_noop=repeat_consult_noop,
         )
         if completed is None:
             return finish(bool(dead))
@@ -2627,6 +2718,7 @@ def invocation_feasible_scope_8616(
                 apply_repeat,
                 apply_call,
                 load_snapshot_replay=load_snapshot_replay,
+                retained_terminal=retained_terminal, reused_terminal=reused_terminal,
                 repeat_consult_noop=repeat_consult_noop,
                 load_reader_readonly=load_reader_readonly,
                 terminal_call_noop=terminal_call_noop,
@@ -2641,9 +2733,13 @@ def invocation_feasible_scope_8616(
             frozenset(edge for observation in builtins.iter(branch_snapshots.values()) for edge in iter(observation.infeasible_edges))
             if branch_snapshots is not None else frozenset(_kb_infeasible_edges_8616(snapshots, blocks_by_addr))
         )
+        if reused_terminal:
+            observed_dead |= frozenset(e for observation in reused_terminal for e in observation.infeasible_edges)
+        if not completed.withheld_edges <= observed_dead:
+            return finish(bool(dead))
         candidate = dead | observed_dead
         observations = (sum(row.evaluated_cjmps for row in builtins.iter(branch_snapshots.values()))
-                        if branch_snapshots is not None else len(snapshots))
+                        if branch_snapshots is not None else len(snapshots) + len(reused_terminal))
         if candidate == dead:
             evaluated += observations
             return finish(True, cut_states[0] if len(cut_states) == 1 else None)
@@ -2659,6 +2755,10 @@ def invocation_feasible_scope_8616(
         )
         if surviving is None:
             return finish(bool(dead))
+        if not surviving:
+            dead = candidate
+            evaluated += observations
+            return finish(True, target_unreachable=True)
         # Neither a provisional fixpoint nor a partial cone may publish
         # evidence. Commit the entire round, then restart from the same seed
         # under only the dead edges proved by these completed rounds.
@@ -2700,18 +2800,15 @@ class DirectionTracker8616:
 
     def __init__(self, registers: Mapping[str, cython.longlong], direction: object) -> None:
         """Seed exact register lanes and, separately, the single known DF bit."""
-        self.registers = _kb_seed_state_8616(registers)
-        if direction is not None:
-            self.registers["flags"] = (0x400, int(direction) << 10)
-            self.registers["eflags"] = (0x400, int(direction) << 10)
+        self.registers = _kb_seed_state_8616(registers, direction)
         self.tmps: _KbTmps8616 = {}
         self.entry: _KbRegs8616 = dict(self.registers)
         self.dirty: set[str] = set()
         self.address: int | None = None
 
     @cython.ccall
-    def step(self, instruction: IRInstr, registers: Mapping[str, cython.longlong], tmps: Mapping[cython.longlong, cython.longlong]) -> None:
-        """Consume one already-authenticated row after its exact scalar transfer."""
+    def step(self, instruction: IRInstr, registers: Mapping[str, cython.longlong], tmps: MutableMapping[cython.longlong, cython.longlong]) -> None:
+        """Consume a bound row and publish a temporary only when every result bit is known."""
         mask: object
         if operator.ne(instruction.addr, self.address):
             self.address = instruction.addr
@@ -2725,11 +2822,26 @@ class DirectionTracker8616:
             return
         _kb_data_row_8616(instruction, self.registers, self.tmps, self.dirty, self.entry)
         dst = instruction.dst
-        if instruction.op == "LOAD" and isinstance(dst, IRValue) and dst.source_tmp in tmps:
-            assert dst.source_tmp is not None
-            mask = _kb_width_mask_8616(dst.size)
-            if mask is not None:
+        if not isinstance(dst, IRValue) or dst.space is not MemSpace.TMP or dst.source_tmp is None:
+            return
+        mask = _kb_width_mask_8616(dst.size)
+        if mask is None:
+            return
+        if instruction.op == "LOAD":
+            if dst.source_tmp in tmps:
                 self.tmps[dst.source_tmp] = (mask, tmps[dst.source_tmp] & mask)
+        elif dst.source_tmp not in tmps:
+            bits = self.tmps.get(dst.source_tmp)
+            if bits is not None and bits[0] == mask:
+                tmps[dst.source_tmp] = bits[1] & mask
+
+    @cython.ccall
+    def after_call(self, registers: Mapping[str, int], direction: bool | None) -> None:
+        """Seed returned lanes and the independently proved DF after a call or service."""
+        self.registers = _kb_seed_state_8616(registers, direction)
+        self.tmps.clear()
+        self.dirty.clear()
+        self.address = None
 
     @cython.ccall
     def direction(self) -> bool | None:

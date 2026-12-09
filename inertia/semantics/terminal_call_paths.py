@@ -10,19 +10,18 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
+
 from .branch_target_return import TerminalAxReturnEffectKind8616, terminal_ax_return_effect_8616
 from .terminal_boundary_paths import boundary_terminal_callbacks_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = (
     "TerminalCallPathCallbacks8616",
@@ -62,6 +61,21 @@ class TerminalCallPathResult8616:
     path_block_addrs: tuple[cython.longlong, ...] = ()
     call_target_addr: int | None = None
     return_instruction_addr: int | None = None
+
+
+def terminal_call_path_has_no_bypass_8616(
+    result: TerminalCallPathResult8616, callbacks: TerminalCallPathCallbacks8616,
+) -> bool:
+    """Require that no graph edge can enter the return path after its CALL."""
+    if result.status is not TerminalCallPathStatus8616.PROVEN or not result.path_block_addrs:
+        return False
+    path = result.path_block_addrs
+    predecessor = dict(zip(path[1:], path[:-1], strict=True))
+    return all(
+        destination not in predecessor or predecessor[destination] == head
+        for head, _size in callbacks.function_block_ranges()
+        for destination in callbacks.successor_addrs(head)
+    )
 
 
 class _AngrProjectSurface8616(Protocol):
@@ -150,6 +164,29 @@ def _frame_teardown_8616(insn: object) -> cython.bint:
         and all(_dynamic_attr_8616(operand, "type", -1) == 1 for operand in iter(operands))
         and _register_name_8616(insn, operands[0]) == "sp"
         and _register_name_8616(insn, operands[1]) == "bp"
+    )
+
+
+def _word_register_copy_8616(insn: object) -> tuple[str, str] | None:
+    """Read a decoded word register-to-register MOV and its operand order."""
+    if str(_dynamic_attr_8616(insn, "mnemonic", "")).lower() != "mov":
+        return None
+    operands = _instruction_operands_8616(insn)
+    if len(operands) != 2 or any(_dynamic_attr_8616(operand, "type", -1) != 1 for operand in operands):
+        return None
+    dst = _register_name_8616(insn, operands[0])
+    src = _register_name_8616(insn, operands[1])
+    return (dst, src) if isinstance(dst, str) and isinstance(src, str) else None
+
+
+def _ax_word_roundtrip_8616(first: object, second: object) -> bool:
+    """Prove that adjacent MOVs restore the same AX word without changing DX or the frame."""
+    outward = _word_register_copy_8616(first)
+    if outward is None:
+        return False
+    carrier, source = outward
+    return source == "ax" and carrier in {"bx", "cx", "si", "di"} and (
+        _word_register_copy_8616(second) == ("ax", carrier)
     )
 
 
@@ -276,12 +313,16 @@ class _PostCallInsnScan8616:
     ) -> TerminalCallPathStatus8616 | None:
         """Scan instructions after the call; return a failure status or None."""
         status: object
-        index: object
-        insn: object
-        for index, insn in enumerate(insns[scan_start:], start=scan_start):
-            status = self._process(insn, index, len(insns))
+        index: cython.longlong = scan_start
+        count: cython.longlong = len(insns)
+        while index < count:
+            if index + 1 < count and _ax_word_roundtrip_8616(insns[index], insns[index + 1]):
+                index += 2
+                continue
+            status = self._process(insns[index], index, count)
             if status is not None:
                 return status
+            index += 1
         return None
 
     @cython.ccall

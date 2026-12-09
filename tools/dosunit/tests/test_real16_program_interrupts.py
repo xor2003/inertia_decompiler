@@ -43,6 +43,15 @@ def test_exit_retains_interrupt_frame_memory_for_declared_observations():
     assert result.observations == (("frame", bytes.fromhex("050010100200")),)
 
 
+def test_zero_sp_pushes_one_contiguous_interrupt_frame_at_segment_top():
+    frame = program_interrupt_frame(
+        instruction=b"\xcd\x1a", vector=0x1A,
+        instruction_pointer=SegOffset(0x1010, 0x0122), stack=SegOffset(0x1000, 0),
+        flags=0x0202, memory=ProgramMemoryLayout(((0x1FFFA, b"\0" * 6),)), code_ranges=(),
+    )
+    assert frame == InterruptFrame(0x1FFFA, bytes.fromhex("240110100202"))
+
+
 @pytest.mark.parametrize("stack_sp", [4, 8])
 def test_interrupt_stack_wrap_or_code_overlap_refuses(stack_sp):
     boot = program_from_mz_bytes(mz(bytes.fromhex("b8004ccd21"), stack_sp=stack_sp), environment())

@@ -768,6 +768,22 @@ Run the legacy curated check (full validation package):
 make decompiler-check PYTHON=./.venv/bin/python
 ```
 
+Enable synchronized in-place Inertia extensions once per development virtualenv:
+
+```sh
+make cython-auto PYTHON=.venv/bin/python
+```
+
+Each fresh Python process checks an imported workspace extension against its
+sibling source. The first import rebuilds a legacy binary if there is no
+matching build receipt. Subsequent imports in fresh processes reuse matching
+binaries. A failed build stops the import. Restart running Python processes
+after edits. Modules without an extension run from source. To compile one for
+the first time, run `.venv/bin/python -m tools.dev.build_cython_module MODULE`.
+Set `INERTIA_CYTHON_MODULE_CACHE` to a filesystem with space for generated C,
+objects and cached binaries. The virtualenv hook is `inertia_cython_sync.pth`
+in site-packages and can be removed to disable automatic builds.
+
 For routine development work, use the hard gate:
 
 ```bash

@@ -27,6 +27,7 @@ import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
     CConstant,
+    CFunctionCall,
     CTypeCast,
     CUnaryOp,
     CVariable,
@@ -36,8 +37,10 @@ from angr.sim_variable import SimStackVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.stack_function_coordinates import final_c_function_machine_bp_offset_8616
+from inertia.semantics.callsite_argument_value_sources import call_argument_stack_value_source_8616
 from inertia.semantics.callsite_summary import CallsitePushSourceKind8616, CallsiteSummary8616
 
+from .call_argument_copy_dependencies import call_argument_copy_dependencies_8616
 from .validation_stack_projection import validated_stack_projection_fact_8616
 
 _LOG_8616 = logging.getLogger(__name__)
@@ -277,10 +280,40 @@ def call_argument_source_stack_dependencies_8616(
     )
 
 
+def _argument_dependencies_8616(
+    codegen: object, call: CFunctionCall | None, summary: CallsiteSummary8616,
+    index: int, expected: tuple[int, ...], expression: object, root: object,
+) -> tuple[int, ...]:
+    """Revalidate direct identities, then consider an exact pushed word copy."""
+    actual = _stack_offsets_from_c_argument_8616(codegen, expression)
+    if actual == expected or call is None or root is None:
+        return actual
+    sources = tuple(summary.push_arg_sources or ())
+    sites = tuple(summary.push_arg_instruction_addrs or ())
+    if len(sources) != len(sites) or not 0 <= index < len(sources):
+        return actual
+    source = call_argument_stack_value_source_8616(sources[-1 - index])
+    site = sites[-1 - index]
+    if source is None or source.width != 2 or type(site) is not int:
+        return actual
+
+    def stack_offset(node: CVariable) -> int | None:
+        """Use the final function's canonical BP mapping for byte-source leaves."""
+        variable = node.variable
+        if not isinstance(variable, SimStackVariable) or variable.base != "bp":
+            return None
+        return final_c_function_machine_bp_offset_8616(codegen, variable)
+
+    copied = call_argument_copy_dependencies_8616(root, call, expression, site, stack_offset)
+    return copied if copied == expected else actual
+
+
 def call_argument_source_dependency_facts_8616(
     codegen: object,
     summary: CallsiteSummary8616,
     arguments: object,
+    call: CFunctionCall | None = None,
+    root: object = None,
 ) -> tuple[CallArgumentSourceDependencyFact8616, ...]:
     """Compare every classified source dependency with final C arguments."""
     dependencies: object
@@ -291,7 +324,7 @@ def call_argument_source_dependency_facts_8616(
         CallArgumentSourceDependencyFact8616(
             argument_index=index,
             expected_stack_offsets=expected,
-            actual_stack_offsets=_stack_offsets_from_c_argument_8616(codegen, arguments[index]),
+            actual_stack_offsets=_argument_dependencies_8616(codegen, call, summary, index, expected, arguments[index], root),
         )
         for index, expected in builtins.iter(enumerate(dependencies))
         if expected

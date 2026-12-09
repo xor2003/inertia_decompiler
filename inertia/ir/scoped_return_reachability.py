@@ -9,15 +9,24 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+from collections.abc import Mapping
 from types import MappingProxyType
+
+import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
 from .core import IRBlock, IRFunctionArtifact
 from .direct_evidence_deadline import direct_evidence_deadline_expired_8616
+from .entry_jump_domain import (
+    AdmittedTerminalJump8616,
+    _materialize_terminal_jumps_8616,
+    collect_pending_terminal_jumps_8616,
+)
 from .near_return_continuation_view import ScopedNearReturnContinuationView8616, _scope_binds_premise_8616
 from .real16_invocation_domain import (
     Real16CallChainLink8616,
@@ -27,8 +36,7 @@ from .real16_invocation_domain import (
 from .scoped_control_obligations import _continuation_effective_blocks_8616, _obligation_surface_failure_8616
 from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
-import operator
-import builtins
+from .vex_terminal_jump import TerminalJumpEvidence8616
 
 _MAX_BLOCKS = 4096
 
@@ -147,9 +155,6 @@ def scoped_reachable_return_projection_8616(
     blocks: object
     domain: object
     successors: object
-    source: object
-    target: object
-    targets: object
     if (consuming_scope is None or type(consuming_scope) is not Real16InvocationDomain8616
             or direct_evidence_deadline_expired_8616(consuming_scope.project)
             or not _domain_bound(view, consuming_scope)):
@@ -162,13 +167,22 @@ def scoped_reachable_return_projection_8616(
     blocks = _live_effective_blocks(view, successors)
     if blocks is None:
         return None
+    return _partition_projection_8616(view.source_artifact, consuming_scope, blocks, successors)
+
+
+def _partition_projection_8616(
+    artifact: IRFunctionArtifact, scope: Real16InvocationDomain8616,
+    blocks: tuple[IRBlock, ...], successors: dict[int, tuple[int, ...]],
+    applied: tuple[AdmittedTerminalJump8616, ...] = (),
+) -> ScopedFunctionCFGProjection8616:
+    """Retain every raw block and expose successors only for the authenticated partition."""
     predecessors: dict[cython.longlong, list[cython.longlong]] = {block.addr: [] for block in iter(blocks)}
     for source, targets in successors.items():
         for target in targets:
             predecessors[target].append(source)
     return ScopedFunctionCFGProjection8616(
-        function_addr=view.source_artifact.function_addr,
-        source_artifact=view.source_artifact, scope=consuming_scope, applied=(), blocks=blocks,
+        function_addr=artifact.function_addr,
+        source_artifact=artifact, scope=scope, applied=applied, blocks=blocks,
         successors=MappingProxyType(successors),
         predecessors=MappingProxyType({addr: tuple(sorted(rows)) for addr, rows in builtins.iter(predecessors.items())}),
         pending=MappingProxyType({block.addr: block.refusals for block in iter(blocks)}),
@@ -212,3 +226,212 @@ def prove_scoped_reachable_return_view_8616(
         premise=premise, invocation_scope=scope, reachability_domain=domain,
     )
     return view if scoped_reachable_return_projection_8616(view, scope) is not None else None
+
+def _partition_has_only_selector_obligations_8616(
+    artifact: IRFunctionArtifact, successors: dict[int, tuple[int, ...]],
+) -> bool:
+    """Require every residual refusal to identify a selector obligation on a native block."""
+    from .vex_terminal_jump import TerminalJumpRefusalReason8616
+
+    marker = TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED
+    pending = {block.addr for block in artifact.blocks if block.refusals}
+    # A complete native graph needs no selector discharge when every block is clean.
+    if len(successors) == len(artifact.blocks):
+        return not pending and not artifact.refusals
+    if any(item.kind != marker or item.block_addr != block.addr
+           for block in artifact.blocks for item in block.refusals):
+        return False
+    return all(item.kind == marker and item.block_addr in pending for item in artifact.refusals)
+
+
+def _same_return_channels_8616(
+    site: Real16InvocationDomain8616 | None, scope: Real16InvocationDomain8616,
+) -> bool:
+    """Require the same chain, boot and exact per-call and service evidence."""
+    if site is None or site.chain is not scope.chain or site.boot is not scope.boot:
+        return False
+    if site.boot_recompute is not scope.boot_recompute:
+        return False
+    return all(len(left) == len(right) and all(a is b for a, b in zip(left, right, strict=True))
+               for left, right in ((site.call_preservations, scope.call_preservations),
+                                   (site.entry_call_preservations, scope.entry_call_preservations),
+                                   (site.declared_services, scope.declared_services)))
+
+
+def _live_selector_admissions_8616(
+    artifact: IRFunctionArtifact, scope: Real16InvocationDomain8616,
+    successors: dict[int, tuple[int, ...]], evidence: Mapping[int, TerminalJumpEvidence8616],
+    sites: tuple[Real16InvocationDomain8616, ...],
+) -> tuple[AdmittedTerminalJump8616, ...] | None:
+    """Prove each live pending jump at its own machine coordinate in the identical chain."""
+    from .entry_jump_domain import _word_jump_form_8616
+    from .real16_invocation_domain import real16_invocation_discharges_8616
+
+    pending = collect_pending_terminal_jumps_8616(evidence)
+    by_head = {site.callsite_addr: site for site in sites if type(site) is Real16InvocationDomain8616}
+    if len(by_head) != len(sites):
+        return None
+    admitted = []
+    for block in artifact.blocks:
+        if block.addr not in successors or not block.refusals:
+            continue
+        candidate = pending.get(block.addr)
+        if candidate is None or not block.instrs:
+            return None
+        edge = candidate.decoded
+        target = edge.next_head + edge.displacement
+        terminal = block.instrs[-1]
+        if (not _word_jump_form_8616(edge) or terminal.op != "JMP" or terminal.addr != edge.head
+                or block.successor_addrs != (target,) or successors[block.addr] != (target,)):
+            return None
+        site = by_head.pop(edge.head, None)
+        if not _same_return_channels_8616(site, scope):
+            return None
+        if not real16_invocation_discharges_8616(
+            site, project=scope.project, block=block, callsite_addr=edge.head, target_addr=target,
+        ):
+            return None
+        admitted.append(AdmittedTerminalJump8616(block.addr, edge.head, target, invocation=site, invocation_scope=scope))
+    return None if by_head else tuple(admitted)
+
+
+@dataclasses.dataclass(frozen=True)
+class ScopedNativeReturnView8616:
+    """Bind a conditional native CFG to its authenticated return and retain all raw blocks."""
+
+    source_artifact: IRFunctionArtifact
+    boundary: ExactFunctionRangeBoundary8616
+    invocation_scope: Real16InvocationDomain8616
+
+    jump_sites: tuple[Real16InvocationDomain8616, ...] = ()
+
+    @classmethod
+    def from_return_domain(
+        cls, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+        scope: Real16InvocationDomain8616,
+    ) -> ScopedNativeReturnView8616:
+        """Retain site-specific derivations for repeated independent projection checks."""
+        from .vex_import import raw_x86_16_import_bundle_for_artifact_8616
+
+        empty = cls(artifact, boundary, scope)
+        if not any(block.refusals for block in artifact.blocks):
+            return empty
+        chain = scope.chain
+        if (type(chain) is not Real16CallChainLink8616 or chain.callee_artifact is not artifact
+                or chain.callee_boundary is not boundary or not scope.complete):
+            return empty
+        successors = _reachable_successors(artifact, scope)
+        if successors is None or not any(b.refusals and b.addr in successors for b in artifact.blocks):
+            return empty
+        bundle = raw_x86_16_import_bundle_for_artifact_8616(scope.project, boundary, artifact)
+        if bundle is None or bundle.artifact is not artifact:
+            return empty
+        sites = []
+        for addr, jump in collect_pending_terminal_jumps_8616(bundle.terminal_evidence).items():
+            if addr not in successors:
+                continue
+            site = prove_fresh_real16_chained_invocation_domain_8616(
+                scope.project, None, jump.decoded.head, boot=scope.boot, boot_recompute=scope.boot_recompute,
+                chain=chain, call_preservations=scope.call_preservations,
+                entry_call_preservations=scope.entry_call_preservations, declared_services=scope.declared_services,
+            )
+            if site is None:
+                return empty
+            sites.append(site)
+        return cls(artifact, boundary, scope, tuple(sites))
+
+    @property
+    def failure(self) -> None:
+        """Construction offers a candidate; the consuming projection checks its proof."""
+        return None
+
+    def to_dict(self) -> dict[str, object]:
+        """Report the terminal and pending blocks authenticated under the retained entry."""
+        projection = self.cfg_projection_for(self.invocation_scope)
+        return {
+            "function_addr": self.source_artifact.function_addr,
+            "return_addr": self.invocation_scope.callsite_addr,
+            "authenticated": projection is not None,
+            "unreachable_block_addrs": [] if projection is None else sorted(projection.unreachable_block_addrs),
+        }
+
+    def cfg_projection_for(self, consuming_scope: Real16InvocationDomain8616) -> ScopedFunctionCFGProjection8616 | None:
+        """Require an identical current chain, a closed graph and exactly one live RET."""
+        from .vex_import import raw_x86_16_import_bundle_for_artifact_8616
+
+
+        artifact = self.source_artifact
+        scope = self.invocation_scope
+        if type(scope) is not Real16InvocationDomain8616 or scope is not consuming_scope:
+            return None
+        chain = scope.chain
+        if (type(chain) is not Real16CallChainLink8616 or chain.callee_artifact is not artifact
+                or chain.callee_boundary is not self.boundary or self.boundary.project is not scope.project):
+            return None
+        bundle = raw_x86_16_import_bundle_for_artifact_8616(scope.project, self.boundary, artifact)
+        if bundle is None or bundle.artifact is not artifact or not scope.complete:
+            return None
+        successors = _reachable_successors(artifact, scope)
+        if successors is None or not _partition_has_only_selector_obligations_8616(artifact, successors):
+            return None
+        exits = [block for block in artifact.blocks if block.addr in successors and not successors[block.addr]]
+        if len(exits) != 1 or not exits[0].instrs:
+            return None
+        terminal = exits[0].instrs[-1]
+        if terminal.op != "RET" or terminal.addr != scope.callsite_addr:
+            return None
+        admitted = _live_selector_admissions_8616(artifact, scope, successors, bundle.terminal_evidence, self.jump_sites)
+        if admitted is None:
+            return None
+        blocks = _materialize_terminal_jumps_8616(artifact, admitted) if admitted else artifact.blocks
+        return _partition_projection_8616(artifact, scope, blocks, successors, admitted)
+
+def _intersect_return_services_8616(
+    scope: Real16InvocationDomain8616, function_addr: int, sites: frozenset[int],
+    effects: dict[int, frozenset[str]],
+) -> None:
+    """Intersect all visits and discard a site if a receipt belongs to another caller."""
+    from .real16_declared_interrupt8616 import _relation_sha256_8616
+    from .segment_state_transfer import SEGMENT_REGISTERS
+
+    relations = {_relation_sha256_8616(r): r for r in scope.declared_services if r.caller_addr == function_addr}
+    ambiguous = set()
+    for receipt in scope.service_consumptions:
+        if receipt.callsite_addr not in sites:
+            continue
+        relation = relations.get(receipt.relation_sha256)
+        if relation is None or relation.callsite_addr != receipt.callsite_addr:
+            ambiguous.add(receipt.callsite_addr)
+            continue
+        lanes = frozenset(SEGMENT_REGISTERS).intersection(relation.preserved)
+        effects[receipt.callsite_addr] = effects.get(receipt.callsite_addr, lanes).intersection(lanes)
+    for addr in ambiguous:
+        effects.pop(addr, None)
+
+
+def authenticated_return_call_segments_8616(
+    artifact: IRFunctionArtifact, scope: Real16InvocationDomain8616 | None, view: object,
+) -> dict[int, frozenset[str]]:
+    """Recover per-site segment preservation from a complete native return census."""
+    from .entry_domain_call_preservation import EntryDomainCallPreservation8616
+
+    if type(view) is not ScopedNativeReturnView8616 or scope is None or scope is not view.invocation_scope:
+        return {}
+    if view.source_artifact is not artifact or type(scope.chain) is not Real16CallChainLink8616:
+        return {}
+    if scope.chain.callee_artifact is not artifact or not scope.complete:
+        return {}
+    calls = {i.addr: (b, i) for b in artifact.blocks if b.addr in scope.path_block_addrs
+             for i in b.instrs if i.op == "CALL"}
+    effects: dict[int, frozenset[str]] = {}
+    for record in scope.entry_call_preservations:
+        if type(record) is not EntryDomainCallPreservation8616 or record.artifact is not artifact:
+            continue
+        pair = calls.get(record.callsite_addr)
+        if pair is None or record.block is not pair[0] or record.instruction is not pair[1]:
+            continue
+        lanes = frozenset(record.preserved_registers_for(scope))
+        if lanes:
+            effects[record.callsite_addr] = effects.get(record.callsite_addr, lanes).intersection(lanes)
+    _intersect_return_services_8616(scope, artifact.function_addr, frozenset(calls), effects)
+    return effects

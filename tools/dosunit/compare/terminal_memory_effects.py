@@ -20,7 +20,7 @@ instead of assuming it.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from tools.dosunit.compare import straightline_ssa as S
@@ -159,6 +159,34 @@ def _const_unary(expr: S.SsaExpr, width_mask: int) -> int | None:
     return inner & width_mask
 
 
+def _const_wide_product(expr: S.SsaExpr, mask: int) -> int | None:
+    """Evaluate a widening product with the operand widths used by the SSA solver."""
+    lhs, rhs = expr.args
+    left, right = const_eval(lhs), const_eval(rhs)
+    if left is None or right is None:
+        return None
+    if expr.op == "smull":
+        left = _const_sign_extend(left, lhs.width)
+        right = _const_sign_extend(right, rhs.width)
+    return (left * right) & mask
+
+
+def _const_binary(expr: S.SsaExpr, mask: int) -> int | None:
+    """Fold the supported binary SSA operations on proved constants."""
+    if expr.op in _CONST_BINOPS:
+        left, right = (const_eval(arg) for arg in expr.args[:2])
+        if left is None or right is None:
+            return None
+        return _CONST_BINOPS[expr.op](left, right, int(expr.width))
+    if expr.op in {"udiv", "urem", "sdiv", "srem"}:
+        return _const_division(expr, mask)
+    if expr.op in {"umull", "smull"}:
+        return _const_wide_product(expr, mask)
+    if expr.op in _COMPARISON_OPS:
+        return _const_comparison(expr)
+    return None
+
+
 def const_eval(expr: S.SsaExpr) -> int | None:
     """Evaluate a term built only of constants; symbolic stays unproved.
 
@@ -173,21 +201,18 @@ def const_eval(expr: S.SsaExpr) -> int | None:
     width_mask = (1 << int(expr.width)) - 1
     if expr.op == "const":
         return int(expr.value or 0) & width_mask
+    if expr.op == "ite":
+        guard = const_eval(expr.args[0])
+        if guard is None:
+            return None
+        value = const_eval(expr.args[1] if guard else expr.args[2])
+        return None if value is None else value & width_mask
     if expr.op in {"zext", "trunc", "sext", "not"}:
         return _const_unary(expr, width_mask)
     if expr.op == "concat":
         left, right = (const_eval(arg) for arg in expr.args[:2])
         return None if left is None or right is None else (left << expr.args[1].width) | right
-    if expr.op in _CONST_BINOPS:
-        left, right = (const_eval(arg) for arg in expr.args[:2])
-        if left is None or right is None:
-            return None
-        return _CONST_BINOPS[expr.op](left, right, int(expr.width))
-    if expr.op in {"udiv", "urem", "sdiv", "srem"}:
-        return _const_division(expr, width_mask)
-    if expr.op in _COMPARISON_OPS:
-        return _const_comparison(expr)
-    return None
+    return _const_binary(expr, width_mask)
 
 
 def overlay_bytes(
@@ -217,19 +242,29 @@ def overlay_bytes(
     return bytes(out) if all(covered) else None
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryWriteSite:
+    """One proved native store destination and its width in bytes."""
+
+    address: int
+    size: int
+
+
 def check_memory_writes(
-    mem_version: S.SsaExpr, admit: Callable[[int, int], None]
-) -> None:
+    mem_version: S.SsaExpr, admit: Callable[[int, int], None], *,
+    evaluate: Callable[[S.SsaExpr], int | None] = const_eval,
+) -> tuple[MemoryWriteSite, ...]:
     """Audit every symbolic store on the final memory version.
 
     Each ``storele``/``storebe`` node's address must be proved concrete under
     the declared seed and admitted by ``admit`` — symbolic destinations,
     undeclared memory and code-range writes are typed refusals, matching the
-    concrete replays' write gates.
+    concrete replays' write gates. Return unique spans in address order.
     """
+    spans: set[tuple[int, int]] = set()
     expr = mem_version
     while expr.op in {"storele", "storebe"}:
-        address = const_eval(expr.args[1])
+        address = evaluate(expr.args[1])
         size = expr.args[2].width // 8
         if address is None:
             raise TerminalRefusal(
@@ -237,11 +272,13 @@ def check_memory_writes(
                 "memory store destination is not proved concrete",
             )
         admit(address, size)
+        spans.add((address, size))
         expr = expr.args[0]
     if expr.op != "mem_input":
         raise TerminalRefusal(
             TerminalRefusalKind.UNSUPPORTED_IR, "memory chain does not end at the shared input"
         )
+    return tuple(MemoryWriteSite(address, size) for address, size in sorted(spans))
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +294,151 @@ class InitialReadSite:
     address: int
     size: int
     initialized: bytes | None
+
+
+_STORE_ADDRESS_MODULUS = 1 << 32
+"""Modulus of the SSA store-address domain.
+
+``_z3_store`` resizes every store address to 32 bits and indexes bytes
+with 32-bit ``BitVecVal`` offsets, so a store's byte positions are
+``(base + index) mod _STORE_ADDRESS_MODULUS`` — not unbounded integer
+arithmetic.
+"""
+
+
+def concrete_memory_bytes(
+    mem_version: S.SsaExpr,
+    address: int,
+    size: int,
+    initial_bytes: Callable[[int, int], bytes | None],
+    *,
+    evaluate: Callable[[S.SsaExpr], int | None] = const_eval,
+) -> bytes | None:
+    """Read a bounded, exact byte sequence from the current SSA memory.
+
+    Newer stores take precedence byte by byte. A symbolic store that could
+    touch an unresolved byte with unknown coverage or data leaves it
+    unproved. Unwritten bytes must come from declared initial memory.
+    """
+    if not 0 < size <= 8 or not 0 <= address <= _STORE_ADDRESS_MODULUS - size:
+        return None
+    data = bytearray(size)
+    covered = [False] * size
+    expr = mem_version
+    while expr.op in {"storele", "storebe"}:
+        width_bytes = _store_data_bytes(expr)
+        if width_bytes is None:
+            return None
+        if not all(covered):
+            span = _concrete_span(expr, width_bytes, evaluate)
+            if span is None:
+                return None
+            base, end = span
+            if _store_reaches_unresolved(base, end, address, covered):
+                value = evaluate(expr.args[2])
+                if value is None:
+                    return None
+                _apply_store_bytes(expr, base, value, address, data, covered)
+        expr = expr.args[0]
+    if expr.op != "mem_input":
+        return None
+    return _resolve_uncovered(data, covered, address, initial_bytes)
+
+
+def _store_data_bytes(expr: S.SsaExpr) -> int | None:
+    """Return the store's byte width, or ``None`` when the term is malformed.
+
+    ``_z3_store`` rejects non-byte-addressable data widths with
+    ``DosUnitError``; a ``width % 8 != 0`` or zero-width store term
+    cannot be produced by the admitted semantics, so the chain is
+    malformed and the live bytes are unproved.
+    """
+    width = int(expr.args[2].width)
+    if width <= 0 or width % 8 != 0:
+        return None
+    return width // 8
+
+
+def _concrete_span(
+    expr: S.SsaExpr, width_bytes: int, evaluate: Callable[[S.SsaExpr], int | None],
+) -> tuple[int, int] | None:
+    """Return ``(base, end)`` for a store's proved range, or ``None`` to refuse.
+
+    The SSA store semantics truncate the address term to 32 bits
+    (``_resize_z3`` unsigned), and every stored byte is addressed modulo
+    ``_STORE_ADDRESS_MODULUS``; this helper applies the same truncation,
+    then refuses — rather than splits — a range that would cross the
+    modulus boundary, since the wrapped tail may hit queried bytes the
+    plain half-open interval would miss. ``None`` also marks a symbolic
+    (unproved) base.
+    """
+    base = evaluate(expr.args[1])
+    if base is None:
+        return None
+    base %= _STORE_ADDRESS_MODULUS
+    end = base + width_bytes
+    if end > _STORE_ADDRESS_MODULUS:
+        return None
+    return base, end
+
+
+def _store_reaches_unresolved(
+    base: int, end: int, address: int, covered: list[bool]
+) -> bool:
+    """Return whether one non-wrapping store still touches an unresolved byte.
+
+    The caller guarantees ``[base, end)`` does not wrap the 32-bit
+    modulus boundary, so a plain half-open interval is exact. ``True``
+    means at least one byte inside ``[address, address + len(covered))``
+    is written by this store and not already covered by a newer store,
+    so the store's data term must be proved concrete.
+    """
+    lo = max(base, address)
+    hi = min(end, address + len(covered))
+    return any(not covered[at - address] for at in range(lo, hi))
+
+
+def _apply_store_bytes(
+    expr: S.SsaExpr,
+    base: int,
+    value: int,
+    address: int,
+    data: bytearray,
+    covered: list[bool],
+) -> None:
+    """Copy one proved store's still-unresolved bytes into ``data``.
+
+    Newest stores win: only bytes inside the queried range that no newer
+    store covered are written, in the store's declared endness.
+    """
+    width_bytes = expr.args[2].width // 8
+    for index in range(width_bytes):
+        offset = index if expr.op == "storele" else width_bytes - 1 - index
+        at = base + offset
+        if address <= at < address + len(covered) and not covered[at - address]:
+            data[at - address] = (value >> (index * 8)) & 0xFF
+            covered[at - address] = True
+
+
+def _resolve_uncovered(
+    data: bytearray,
+    covered: list[bool],
+    address: int,
+    initial_bytes: Callable[[int, int], bytes | None],
+) -> bytes | None:
+    """Fill still-uncovered bytes from the declared initial state.
+
+    ``None`` means at least one uncovered byte has no declared initializer,
+    so the live vector bytes are unproved.
+    """
+    for index in range(len(covered)):
+        if covered[index]:
+            continue
+        initial = initial_bytes(address + index, 1)
+        if initial is None:
+            return None
+        data[index] = initial[0]
+    return bytes(data)
 
 
 class MemoryReadAuditor:
@@ -286,6 +468,9 @@ class MemoryReadAuditor:
         # block discards its temporary expressions, hiding a later read.
         self._seen: dict[int, S.SsaExpr] = {}
         self._sites: dict[tuple[int, int], bytes | None] = {}
+        self._loads: dict[int, tuple[int, int]] = {}
+        self._load_values: dict[int, int | None] = {}
+        self._constants: dict[int, int] = {}
 
     def audit_state(self, state: S._IrsbLowerState, *extra: S.SsaExpr | None) -> None:
         """Audit every term the just-lowered block introduced into the state."""
@@ -312,7 +497,7 @@ class MemoryReadAuditor:
 
     def _admit_load(self, expr: S.SsaExpr) -> None:
         """Require a proved concrete address inside the declared read domain."""
-        address = const_eval(expr.args[1])
+        address = self.constant(expr.args[1])
         if address is None:
             raise TerminalRefusal(
                 TerminalRefusalKind.UNPROVED_POINTER,
@@ -322,10 +507,67 @@ class MemoryReadAuditor:
         self._admit(address, size)
         for start, length in self._initial_ranges(expr.args[0], address, size):
             self._sites.setdefault((start, length), self._initial_bytes(start, length))
+        self._loads[id(expr)] = (address, size)
 
-    @staticmethod
+    def constant(self, expr: S.SsaExpr) -> int | None:
+        """Evaluate an expression using only exact, previously audited loads."""
+        if expr.op == "const":
+            return const_eval(expr)
+        values: dict[int, int | None] = {}
+        pending = [(expr, False)]
+        while pending:
+            node, children_ready = pending.pop()
+            key = id(node)
+            if key in values:
+                continue
+            cached = self._constants.get(key)
+            if cached is not None:
+                values[key] = cached
+                continue
+            if children_ready or node.op in {"loadle", "loadbe", "storele", "storebe"} or not node.args:
+                values[key] = self._remember_constant(node, values)
+                continue
+            pending.append((node, True))
+            pending.extend((arg, False) for arg in reversed(node.args) if id(arg) not in values)
+        return values[id(expr)]
+
+    def _remember_constant(self, expr: S.SsaExpr, values: dict[int, int | None]) -> int | None:
+        """Retain proofs for audited nodes kept alive for the entire trace."""
+        value = self._fold_audited_node(expr, values)
+        if value is not None and id(expr) in self._seen:
+            self._constants[id(expr)] = value
+        return value
+
+    def _fold_audited_node(self, expr: S.SsaExpr, values: dict[int, int | None]) -> int | None:
+        """Fold one SSA node while keeping evidence terms and memory versions intact."""
+        if expr.op in {"loadle", "loadbe"}:
+            location = self._loads.get(id(expr))
+            return self._load_value(expr, location) if location is not None else None
+        if expr.op in {"storele", "storebe"}:
+            return None
+        if not expr.args:
+            return const_eval(expr)
+        return const_eval(replace(expr, args=tuple(
+            S.SsaExpr("input", arg.width, name="unproved") if (value := values[id(arg)]) is None
+            else S.SsaExpr("const", arg.width, value=value)
+            for arg in expr.args
+        )))
+
+    def _load_value(self, expr: S.SsaExpr, location: tuple[int, int]) -> int | None:
+        """Derive one audited load from its immutable SSA memory version."""
+        key = id(expr)
+        if key not in self._load_values:
+            self._load_values[key] = None
+            address, size = location
+            data = concrete_memory_bytes(
+                expr.args[0], address, size, self._initial_bytes, evaluate=self.constant,
+            )
+            if data is not None:
+                self._load_values[key] = int.from_bytes(data, "little" if expr.op == "loadle" else "big")
+        return self._load_values[key]
+
     def _initial_ranges(
-        mem_version: S.SsaExpr, address: int, size: int
+        self, mem_version: S.SsaExpr, address: int, size: int
     ) -> tuple[tuple[int, int], ...]:
         """Retain precisely the read lanes not overwritten by earlier stores.
 
@@ -336,7 +578,7 @@ class MemoryReadAuditor:
         uncovered = [(address, address + size)]
         expr = mem_version
         while expr.op in {"storele", "storebe"}:
-            store_address = const_eval(expr.args[1])
+            store_address = self.constant(expr.args[1])
             if store_address is None:
                 raise TerminalRefusal(
                     TerminalRefusalKind.UNPROVED_POINTER,

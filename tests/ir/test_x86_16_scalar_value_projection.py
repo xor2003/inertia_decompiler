@@ -164,7 +164,7 @@ def test_binary_operation_decoding(kind: ScalarBinaryKind8616, bits: int) -> Non
     assert result.kind is kind and result.bits == bits
 
 
-@pytest.mark.parametrize("operation", ("Iop_CmpNE16", "Iop_Add24", "Iop_Mul16", "MOV"))
+@pytest.mark.parametrize("operation", ("Iop_CmpNE16", "Iop_Add24", "Iop_DivU16", "MOV"))
 def test_unsupported_binary_operation_refuses(operation: str) -> None:
     """Unowned operations never acquire a supported pure-operation kind."""
     assert scalar_binary_operation_8616(operation) is None

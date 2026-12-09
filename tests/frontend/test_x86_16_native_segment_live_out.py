@@ -10,6 +10,8 @@ from angr.analyses.s_reaching_definitions.s_reaching_definitions import SReachin
 
 from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
 from inertia.ir.native_segment_live_out import (
+    NATIVE_STACK_GP_OUTPUT_TAG_8616,
+    NativeStackGpOutput8616,
     _StackLoadAnchorViewer8616,
     preserve_native_segment_live_outs_8616,
 )
@@ -251,7 +253,7 @@ def test_native_ssa_keeps_callee_saved_restores_after_stack_conversion() -> None
     cfg = project.analyses.CFGFast(normalize=True)
     decompiled = project.analyses.Decompiler(cfg.functions[0x1000], cfg=cfg)
     writes = {
-        (statement.tags.get("ins_addr"), statement.dst.oident)
+        (statement.tags.get("ins_addr"), statement.dst.oident): statement
         for block in decompiled.clinic.graph
         for statement in block.statements
         if isinstance(statement, Assignment)
@@ -259,7 +261,11 @@ def test_native_ssa_keeps_callee_saved_restores_after_stack_conversion() -> None
         and statement.dst.category == VirtualVariableCategory.REGISTER
     }
     for instruction, register in ((0x1014, "si"), (0x1015, "di")):
-        assert (instruction, project.arch.registers[register][0]) in writes
+        offset, size = project.arch.registers[register]
+        statement = writes[instruction, offset]
+        assert statement.tags[NATIVE_STACK_GP_OUTPUT_TAG_8616] == NativeStackGpOutput8616(
+            statement.dst.varid, offset, size,
+        )
 
     class Anchors(AILBlockViewer):
         def _handle_UnaryOp(self, expr_idx, expr, stmt_idx, stmt, block):

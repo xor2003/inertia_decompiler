@@ -14,14 +14,15 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
 from angr.sim_type import (
     SimType,
@@ -47,7 +48,6 @@ from inertia.lowering.return_type_evidence import (
     proven_function_return_class_8616,
 )
 from inertia.lowering.stack_function_coordinates import (
-    FunctionStackArgumentCoordinate8616,
     c_function_stack_coordinate_projection_8616,
 )
 from inertia.lowering.stack_prototype_layout import stack_prototype_argument_layout_8616
@@ -81,9 +81,6 @@ from .validation_call_stack_inputs import (
     CallStackInputValidation8616,
     validate_call_stack_inputs_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "CallArgumentClassIssue8616",
@@ -1354,7 +1351,7 @@ def validate_call_argument_classes_8616(
     normalized_class_fact_count = sum(len(match.summary.logical_arg_classes) for match in iter(proven_matches))
     classified = _classified_argument_entries_8616(proven_matches)
     source_facts, raw_source_fact_count, normalized_source_fact_count = _collect_source_facts_8616(
-        codegen, matches
+        codegen, root, matches
     )
     issues, materialized_count = _call_argument_class_issues_8616(classified)
     source_issues, source_materialized = _call_argument_source_issues_8616(source_facts)
@@ -1535,7 +1532,7 @@ def _classified_argument_entries_8616(
 
 
 def _collect_source_facts_8616(
-    codegen: object, matches: object
+    codegen: object, root: object, matches: object
 ) -> tuple[list[tuple[RequiredCallMatch8616, CallArgumentSourceDependencyFact8616]], cython.longlong, cython.longlong]:
     arguments: object
     dependencies: object
@@ -1553,7 +1550,7 @@ def _collect_source_facts_8616(
         arguments = _materialized_arguments_8616(match.call)
         if arguments is None or operator.ne(len(arguments), len(dependencies)):
             continue
-        facts = call_argument_source_dependency_facts_8616(codegen, match.summary, arguments)
+        facts = call_argument_source_dependency_facts_8616(codegen, match.summary, arguments, match.call, root)
         normalized_source_fact_count += len(facts)
         source_facts.extend((match, fact) for fact in iter(facts))
     return source_facts, raw_source_fact_count, normalized_source_fact_count

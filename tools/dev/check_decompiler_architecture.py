@@ -241,6 +241,9 @@ _POSTPROCESS_LEGACY_IMPORT_ALLOWLIST: dict[str, frozenset[str]] = {
             # Orchestration-only edge: Lowering owns exact BP/entry-SP storage
             # identity; final rendering may replay only its proven display name.
             "inertia.lowering.stack_variable_display_names",
+            # Rollback rebinds existing Lowering-owned storage identities to
+            # exact copies of their AST variables.
+            "inertia.lowering.stack_coordinate_rebinding",
             # Compatibility-only edge: terminal-return materialization consumes
             # exact Lowering-owned BP/entry-SP identity and must not infer it.
             "inertia.lowering.stack_variable_coordinates",
@@ -1907,6 +1910,8 @@ _PROMOTED_TYPED_FILES = (
     "inertia/structuring/structuring_region.py",
     "inertia/structuring/structuring_codegen.py",
     "inertia/structuring/decompiler_structuring_stage.py",
+    "inertia/structuring/structuring_stack_lowering.py",
+    "inertia/structuring/structuring_validation_deltas.py",
     "inertia/structuring/structuring_grouped_pass.py",
     "inertia/structuring/structuring_grouped_units.py",
     "inertia/cli/structured_function_helpers.py",
@@ -2979,6 +2984,8 @@ _PROMOTED_TYPED_FILES = (
     "inertia/postprocess/decompiler_postprocess_utils.py",
     "inertia/frontend/x86_16/decompiler_return_compat.py",
     "inertia/structuring/decompiler_structuring_stage.py",
+    "inertia/structuring/structuring_stack_lowering.py",
+    "inertia/structuring/structuring_validation_deltas.py",
     "inertia/frontend/x86_16/dev_io.py",
     "inertia/frontend/x86_16/eflags.py",
     "inertia/frontend/x86_16/emu.py",
@@ -12117,6 +12124,8 @@ def check_decompiler_architecture(
     )
     violations.extend(_check_structuring_alias_failure_dot_access(_structuring_stage_module_path(root)))
     violations.extend(_check_structuring_stage_narrowed_fields_use_dot(_structuring_stage_module_path(root)))
+    for part in ("structuring_stack_lowering.py", "structuring_validation_deltas.py"):
+        violations.extend(_check_structuring_stage_narrowed_fields_use_dot(_structuring_package_root(root) / part))
     violations.extend(
         _check_loop_body_repair_narrowed_fields_use_dot(
             _structuring_package_root(root) / "loop_body_repair.py"

@@ -9,13 +9,13 @@ frontend execution use the same width and segment rules.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import typing
 from collections.abc import Callable
 from enum import IntEnum, StrEnum
 from typing import Protocol, cast
 
+import cython
 from pyvex.lifting.util.vex_helper import Type
 
 
@@ -115,6 +115,16 @@ def architectural_offset(
 
 
 @cython.ccall
+def concrete_loader_control_address(
+    cs: int, offset: int, offset_width: ControlWidth,
+    control_width: ControlWidth = ControlWidth.DWORD,
+) -> int:
+    """Project a concrete architectural CS:IP into the loader address domain."""
+    value = ((cs & 0xFFFF) << 4) + (offset & ((1 << offset_width.value) - 1))
+    return value & ((1 << control_width.value) - 1)
+
+
+@cython.ccall
 def linear_continuation(
     cs: CoordinateValue, offset: CoordinateValue, offset_width: ControlWidth,
     constant: CoordinateConstant, *, control_width: ControlWidth = ControlWidth.DWORD,
@@ -134,8 +144,7 @@ def linear_continuation(
             return offset & ((1 << offset_width.value) - 1) & ((1 << control_width.value) - 1)
         return offset.cast_to(offset_ty).cast_to(control_ty)
     if isinstance(cs, int) and isinstance(offset, int):
-        value = ((cs & 0xFFFF) << 4) + (offset & ((1 << offset_width.value) - 1))
-        return value & ((1 << control_width.value) - 1)
+        return concrete_loader_control_address(cs, offset, offset_width, control_width)
     segment = _expression(cs, Type.int_16, constant).cast_to(Type.int_32)
     ip = _expression(offset, offset_ty, constant).cast_to(Type.int_32)
     return ((segment << constant(4, Type.int_8)) + ip).cast_to(control_ty)

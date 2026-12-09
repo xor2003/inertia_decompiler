@@ -100,7 +100,10 @@ def test_empty_expired_and_exhausted_skip_preparation() -> None:
         assert ctx.work_units==0
 
 
-def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("gap", (False, True))
+def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(
+    monkeypatch: pytest.MonkeyPatch, gap: bool,
+) -> None:
     """Copies cannot inject foreign rows; current code spans remain per crossing.
 
     The ``_feasibility_call_scratch_8616`` observation seam runs on the
@@ -112,17 +115,29 @@ def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(monkeypatch
     assert type(lane.__loader__) is importlib.machinery.SourceFileLoader
     ctx=_context(lane=lane)
     artifact,call,rows=_artifact()
+    boundary = _boundary(ctx, artifact)
+    expected_spans = {(100, 11)}
+    if gap:
+        tail = IRBlock(120, instrs=(IRInstr("RET", None, (), addr=120, size=1),))
+        artifact = IRFunctionArtifact(100, (*artifact.blocks, tail))
+        boundary = lane.ExactFunctionRangeBoundary8616(
+            ctx.project, 100, 21, frozenset({100, 120}),
+            frozenset({*boundary.reachable_instruction_addrs, 120}), (),
+            (*boundary.blocks, SimpleNamespace(addr=120, size=1)),
+        )
+        expected_spans.add((120, 1))
     seen=[]
     def reject(_ctx: object,_artifact: IRFunctionArtifact,_block: IRBlock,
         _row: IRInstr,_regs: dict[str,int],_memory: owner.PathMemory8616,
         spans: tuple[tuple[int,int],...] | frozenset[tuple[int,int]], *,
         caller_range: owner.ScratchCallerRange8616 | None = None) -> bool:
-        assert caller_range is not None
+        assert (caller_range is None) is gap
+        assert expected_spans <= set(spans)
         seen.append(set(spans))
         return False
     monkeypatch.setattr(lane,'_feasibility_call_scratch_8616',reject)
     with segment_call_dependency_traversal_scope_8616():
-        apply=lane._feasibility_call_handler_8616(ctx,artifact,_boundary(ctx,artifact),rows)
+        apply=lane._feasibility_call_handler_8616(ctx,artifact,boundary,rows)
         assert apply is not None
         for address in (200,300):
             ctx.manifest.add((address,2))
@@ -134,4 +149,4 @@ def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(monkeypatch
         assert not apply(call,{},owner.PathMemory8616())
     assert len(seen)==2 and (200,2) in seen[0] and (300,2) not in seen[0]
     assert {(200,2),(300,2)}<=seen[1]
-    assert ctx.work_units==4
+    assert ctx.work_units == (6 if gap else 4)
