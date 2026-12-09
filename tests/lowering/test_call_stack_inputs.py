@@ -616,3 +616,52 @@ def test_a_wrapper_argument_may_address_a_field_of_a_frame_object():
     assert report.materialized_count == 1
     assert report.issues == ()
     assert report.root is not codegen.cfunc.statements
+
+
+def test_a_renumbered_entry_capture_rebinds_the_original_arguments():
+    """A regenerated tree re-materializes each stale context with the arguments it evaluated.
+
+    A regeneration that renumbers the entry capture leaves this owner's own
+    wrappers stale: they are unwrapped to their retained calls and materialized
+    again over the current capture. The stale wrapper's argument temporaries go
+    with their assignments, so each call must go back to the arguments the
+    wrapper evaluated — the projection the replay uses — never to the dropped
+    temporaries, which would leave the callee reading unassigned storage.
+    """
+    from angr.sim_variable import SimTemporaryVariable
+
+    from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616
+
+    codegen, _call, _summary = _pointer_argument_fixture()
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+
+    def wrapper_of(root):
+        """The one call context of this function."""
+        return next(node for node in _iter_c_nodes_deep_8616(root)
+                    if isinstance(node, c.CMultiStatementExpression))
+
+    layout = call_stack_context_layout_8616(wrapper_of(codegen.cfunc.statements))
+    assert layout is not None
+    original = layout.original_arguments[0]
+    capture = observe_entry_stack_pointer_capture_8616(codegen, codegen._inertia_vex_ir_artifact)
+    assert capture is not None
+    # A regeneration publishes the entry capture again under a new temporary and
+    # re-points every read; the wrappers keep the markers they were published with.
+    entry = capture.value
+    fresh = SimTemporaryVariable(entry.variable.tmp_id + 50, 2)
+    replacement = c.CVariable(fresh, variable_type=entry.type, codegen=codegen)
+    codegen.cfunc.variables_in_use[fresh] = replacement
+    codegen.cfunc.variable_manager.set_variable_type(fresh, replacement.type)
+    assert _replace_c_children_8616(codegen.cfunc.statements, lambda node: replacement if node is entry else node)
+
+    result = lower_call_stack_inputs_8616(codegen)
+
+    assert result is not None and result.status is CallStackInputStatus8616.MATERIALIZED
+    rebound = call_stack_context_layout_8616(wrapper_of(codegen.cfunc.statements))
+    assert rebound is not None
+    assert rebound.marker.entry_tmp_id == fresh.tmp_id
+    assert rebound.original_arguments[0].c_repr() == original.c_repr()
+    assert rebound.original_arguments[0].c_repr().startswith('&')
+    report = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+    assert report.materialized_count == 1
+    assert report.issues == ()

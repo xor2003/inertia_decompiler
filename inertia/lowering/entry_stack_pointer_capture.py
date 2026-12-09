@@ -266,7 +266,11 @@ def _capture_is_immutable(root: object, assignment: c.CAssignment) -> cython.bin
     if writes != [assignment]:
         return False
     for node in _iter_c_nodes_deep_8616(root):
-        if isinstance(node, c.CUnaryOp) and any(
+        # Only the address-of operator takes the local's address. A negation above
+        # a call context that branches on a call result merely reads the capture;
+        # refusing it there republishes the capture under a new temporary and
+        # turns every published context stale.
+        if isinstance(node, c.CUnaryOp) and node.op == "Reference" and any(
             _same_local(child, value) for child in builtins.iter(_iter_c_nodes_deep_8616(node))
         ):
             return False

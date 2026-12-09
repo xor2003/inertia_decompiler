@@ -243,6 +243,60 @@ def _csi_contexts_are_authentic_8616(codegen: object, wrappers: object) -> cytho
     return True
 
 
+def _unwrap_stale_publications_8616(
+    function: StackPointerCaptureFunction8616, wrappers: typing.Sequence[c.CMultiStatementExpression],
+    value_uses: object, plans: typing.Sequence[_CallPlan8616],
+) -> tuple[_CallPlan8616, ...] | None:
+    """Unwrap this owner's stale publications to the calls and arguments they retained.
+
+    Every wrapper is a recorded publication whose entry identity drifted when a
+    regeneration renumbered temporaries. Each is replaced by the call node it
+    retained, and that call goes back to the arguments the wrapper evaluated —
+    the projection the replay uses. The wrapper's argument temporaries are this
+    publication's own carriers: their assignments leave with the wrapper, so as
+    arguments of the fresh context they would leave the callee reading
+    unassigned storage. Returns the plans whose calls are still in the tree,
+    each with its retained arguments; ``None`` when a wrapper is not a
+    parseable publication, in which case nothing is unwrapped and the caller
+    refuses instead.
+
+    Dynamic boundary: a retained call is a third-party angr codegen node, so
+    the pass-time trace reads its optional address accessor through getattr.
+    """
+    unwrap: dict = {}
+    # Call node identity -> the arguments its wrapper evaluated.
+    originals: dict[int, tuple[c.CExpression, ...]] = {}
+    uses = typing.cast(typing.Mapping[int, CallStackValueUse8616], value_uses)
+    for wrapper in iter(wrappers):
+        layout = call_stack_context_layout_8616(
+            wrapper, value_use=uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
+        if layout is None:
+            return None
+        unwrap[id(wrapper)] = layout.call
+        originals[id(layout.call)] = layout.original_arguments
+    import os as _uw_os
+
+    if _uw_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(_uw_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _uw_f:
+            for _uw_id, _uw_call in builtins.iter(unwrap.items()):
+                _uw_args = tuple(_uw_call.args or ())
+                _uw_f.write(
+                    "[pass] UW call=0x%x nargs=%d shapes=%s\n"
+                    % (getattr(_uw_call, "addr", lambda: 0)() if callable(getattr(_uw_call, "addr", None)) else 0,
+                       len(_uw_args),
+                       tuple(type(a).__name__ for a in _uw_args[:4])))
+    for retained in builtins.iter(unwrap.values()):
+        retained.args = list(originals[id(retained)])
+    _replace_c_children_8616(
+        function.statements,
+        lambda node: unwrap.get(id(node), node))
+    function.refresh()
+    nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
+    return tuple(dataclasses.replace(plan, arguments=originals[id(plan.call)])
+                 for plan in iter(plans)
+                 if any(node is plan.call for node in iter(nodes)))
+
+
 def _csi_probe_allocation_before_8616(block_instrs: object, index: cython.longlong,
                                       call_addr: object) -> object:
     """Measure the probe allocation from the machine instruction before CALL.
@@ -918,42 +972,15 @@ def _lower_call_stack_inputs_under_request_8616(
             and _csi_contexts_are_authentic_8616(codegen, wrappers)
         ):
             # Every wrapper is this owner's recorded publication whose entry
-            # identity drifted when a regeneration renumbered temporaries;
-            # these are the owner's own stale publications, so each is
-            # unwrapped to its retained call node (the projection the replay
-            # uses) and fresh contexts are materialized over the current
-            # capture below, re-proving every plan. A marker that matches no
-            # recorded publication is refused above instead.
-            unwrap: dict = {}
-            for wrapper in iter(wrappers):
-                layout = call_stack_context_layout_8616(
-                    wrapper,
-                    value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
-                if layout is None:
-                    unwrap = {}
-                    break
-                unwrap[id(wrapper)] = layout.call
-            if unwrap:
-                import os as _uw_os
-
-                if _uw_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-                    with open(_uw_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _uw_f:
-                        for _uw_id, _uw_call in builtins.iter(unwrap.items()):
-                            _uw_args = tuple(_uw_call.args or ())
-                            _uw_f.write(
-                                "[pass] UW call=0x%x nargs=%d shapes=%s\n"
-                                % (getattr(_uw_call, "addr", lambda: 0)() if callable(getattr(_uw_call, "addr", None)) else 0,
-                                   len(_uw_args),
-                                   tuple(type(a).__name__ for a in _uw_args[:4])))
-                _replace_c_children_8616(
-                    function.statements,
-                    lambda node: unwrap.get(id(node), node))
-                function.refresh()
+            # identity drifted when a regeneration renumbered temporaries; the
+            # stale publications are unwrapped and fresh contexts are
+            # materialized over the current capture below, re-proving every
+            # plan. A marker that matches no recorded publication is refused
+            # above instead.
+            unwrapped = _unwrap_stale_publications_8616(function, wrappers, value_uses, plans)
+            if unwrapped is not None:
+                plans = unwrapped
                 wrappers = []
-                nodes = tuple(_iter_c_nodes_deep_8616(function.statements))
-                value_uses = call_stack_value_uses_8616(function.statements)
-                plans = [plan for plan in iter(plans)
-                         if any(node is plan.call for node in iter(nodes))]
         if wrappers:
             return _outcome(len(sites), len(plans) + probe_consumed,
                             CallStackInputFailure8616.INVALID_BINDING,

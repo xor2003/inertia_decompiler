@@ -131,3 +131,33 @@ def test_capture_marker_cannot_claim_a_different_function():
     result = prepare_entry_stack_pointer_capture_8616(codegen, source, ())
     assert result is not None and result.value is None
     assert result.failure is EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
+
+
+@pytest.mark.parametrize("op, reused", [("Not", True), ("Reference", False)])
+def test_only_address_taking_breaks_capture_immutability(op, reused):
+    """A logical negation above a capture use is a read, not a second definition.
+
+    A call context that branches on a call result sits under ``!``; the capture
+    must stay immutable there, or every such context goes stale and is
+    rematerialized each time the lowering runs. Taking the local's address
+    still refuses the capture and publishes a fresh one.
+    """
+    _, codegen, returned, _ = _fixture()
+    source = codegen._inertia_vex_ir_artifact
+    call = _call_use(source)
+    lower_numeric_stack_pointer_returns_8616(codegen)
+    result = prepare_entry_stack_pointer_capture_8616(codegen, source, (call,))
+    assert result is not None and result.value is not None
+    assert returned.retval.lhs.lhs is result.value
+    returned.retval = c.CUnaryOp(op, returned.retval, codegen=codegen)
+
+    observed = prepare_entry_stack_pointer_capture_8616(codegen, source, (call,))
+
+    assert observed is not None and observed.failure is None
+    if reused:
+        assert observed.value is result.value
+        assert observed.changed_count == 0
+        assert len(codegen.cfunc.variables_in_use) == 1
+    else:
+        assert observed.value is not result.value
+        assert len(codegen.cfunc.variables_in_use) == 2
