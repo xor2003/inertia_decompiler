@@ -12,14 +12,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import typing
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -49,25 +51,24 @@ from inertia.lowering.c_ast_utils import (
     _same_c_expression_8616,
 )
 from inertia.lowering.type_storage_object_bridge import load_storage_object_bridge
-import dataclasses
-import operator
-import builtins
 
 logger: logging.Logger = logging.getLogger(__name__)
 MAX_TYPED_ARRAY_CANDIDATES: cython.longlong = 64
+MappingKey = typing.TypeVar("MappingKey")
+MappingValue = typing.TypeVar("MappingValue")
 
 
 @cython.ccall
 def _limit_sorted_mapping_8616(
-    mapping: object, limit: cython.longlong
-) -> object:
+    mapping: dict[MappingKey, MappingValue], limit: cython.longlong
+) -> dict[MappingKey, MappingValue]:
     """Limit an already ordered mapping without changing its key/value types."""
     if limit <= 0 or len(mapping) <= limit:
         return mapping
     return dict(list(mapping.items())[:limit])
 
 
-def _typed_ir_array_candidates(codegen: object) -> object:
+def _typed_ir_array_candidates(codegen: object) -> dict[tuple[str, tuple[str, ...], int], dict[str, object]]:
     """Collect typed IR address candidates that look like indexed array accesses."""
 
     def _impl() -> dict[tuple[str, tuple[str, ...], cython.longlong], dict[str, object]]:
@@ -110,7 +111,7 @@ def _typed_ir_array_candidates(codegen: object) -> object:
     return _impl()
 
 
-def _typed_string_array_candidates(codegen: object) -> object:
+def _typed_string_array_candidates(codegen: object) -> dict[tuple[str, tuple[str, ...], int], dict[str, object]]:
     """Collect stable string-effect addresses that look like array bases."""
 
     def _impl() -> dict[tuple[str, tuple[str, ...], cython.longlong], dict[str, object]]:
@@ -151,7 +152,7 @@ def _typed_string_array_candidates(codegen: object) -> object:
 @cython.ccall
 def _cached_access_trait_profiles_8616(
     project: object, func_addr: cython.longlong
-) -> object:
+) -> dict[tuple[object, ...], AccessTraitEvidenceProfile] | None:
     """Build cached access-trait profiles across the dynamic compatibility project boundary."""
     profile_cache: object
     profiles: object
@@ -186,7 +187,7 @@ def _cached_access_trait_profiles_8616(
 class InductionVariable:
     """Represents a loop-carried induction variable with stride."""
 
-    var_name: object
+    var_name: str
     stride: cython.longlong  # Bytes per iteration
     base_value: cython.longlong  # Initial value
     loop_bound: int | None  # Upper bound if known
@@ -213,11 +214,11 @@ def _access_trait_induction_var_8616(candidate: AccessTraitInductionVar, variabl
 class ArrayAccessPattern:
     """Detected array access pattern."""
 
-    base_expr: object  # Base pointer
-    index_var: object  # Index variable
+    base_expr: str  # Base pointer
+    index_var: str  # Index variable
     stride: cython.longlong  # Bytes per element
     offset: cython.longlong  # Constant offset
-    element_type: object  # "int", "char", "ptr", etc.
+    element_type: str  # "int", "char", "ptr", etc.
     element_width: cython.longlong  # Bit width
 
     def __repr__(self) -> str:
@@ -228,12 +229,12 @@ class ArrayAccessPattern:
 class ArrayRecoveryInfo:
     """Information about recovered array structure."""
 
-    array_name: object
-    base_ptr: object
-    element_type: object
+    array_name: str
+    base_ptr: str
+    element_type: str
     element_width: cython.longlong
     element_stride: cython.longlong
-    access_patterns: object  # Collected access patterns
+    access_patterns: set[str]  # Collected access patterns
     confidence: cython.double  # 0.0-1.0 based on pattern consistency
 
     def __repr__(self) -> str:
@@ -257,7 +258,7 @@ class InductionVariableCollector:
         self.stride_patterns: dict[str, cython.longlong] = {}
 
     @cython.ccall
-    def collect(self, expressions: object) -> object:
+    def collect(self, expressions: list[str]) -> dict[str, InductionVariable]:
         """Collect induction variables from expression list.
 
         Args:
@@ -277,7 +278,7 @@ class InductionVariableCollector:
         return self.induction_vars
 
     @cython.ccall
-    def _analyze_update_expr(self, expr: object) -> None:
+    def _analyze_update_expr(self, expr: str) -> None:
         """Analyze variable update expression for stride patterns."""
         # Example: "si += 2" or "di -= 4"
         if "+=" in expr:
@@ -314,8 +315,8 @@ class ArrayExpressionMatcher:
 
     @cython.ccall
     def match_patterns(
-        self, expressions: object, induction_vars: object
-    ) -> object:
+        self, expressions: list[str], induction_vars: dict[str, InductionVariable]
+    ) -> list[ArrayAccessPattern]:
         """Match array access patterns in expressions.
 
         Args:
@@ -337,14 +338,14 @@ class ArrayExpressionMatcher:
 
         return patterns
 
-    def _looks_like_array_access(self, expr: object) -> cython.bint:
+    def _looks_like_array_access(self, expr: str) -> cython.bint:
         """Heuristic check if expression might be array access."""
         # Check for patterns like "[", "*", "+", "-"
         return any(marker in expr for marker in iter(["[", "mem[", "*"]))
 
     @cython.ccall
     def _extract_array_pattern(
-        self, expr: object, induction_vars: object
+        self, expr: str, induction_vars: dict[str, InductionVariable]
     ) -> ArrayAccessPattern | None:
         """Extract array pattern from expression if possible."""
         ind_var: object
@@ -367,7 +368,7 @@ class ArrayExpressionMatcher:
         return None
 
     @cython.ccall
-    def synthesize_arrays(self, patterns: object) -> object:
+    def synthesize_arrays(self, patterns: list[ArrayAccessPattern]) -> dict[str, ArrayRecoveryInfo]:
         """Synthesize array recovery info from matched patterns.
 
         Groups patterns by base expression to recover array structure.
@@ -404,7 +405,7 @@ class ArrayExpressionMatcher:
 
 
 @cython.ccall
-def _invert_cmp_op_8616(op: object) -> object:
+def _invert_cmp_op_8616(op: str) -> str | None:
     return {
         "CmpGT": "CmpLE",
         "CmpGE": "CmpLT",
@@ -446,8 +447,8 @@ def _extract_break_guard_8616(stmt: object) -> object | None:
     return _impl()
 
 
-def _extract_monotonic_update_8616(stmt: object) -> object:
-    def _impl() -> object:
+def _extract_monotonic_update_8616(stmt: object) -> tuple[CVariable, int] | None:
+    def _impl() -> tuple[CVariable, int] | None:
         if not isinstance(stmt, CAssignment) or not isinstance(stmt.lhs, CVariable):
             return None
         rhs = stmt.rhs
@@ -491,7 +492,7 @@ def _cond_uses_var_8616(node: object, target: object) -> cython.bint:
 
 
 @cython.ccall
-def _loop_index_key_8616(loop_var: object) -> object:
+def _loop_index_key_8616(loop_var: object) -> tuple[object, ...] | None:
     addr: object
     base: object
     offset: object
@@ -515,8 +516,8 @@ def _loop_index_key_8616(loop_var: object) -> object:
     return None
 
 
-def _expr_index_key_8616(expr: object) -> object:
-    def _impl() -> object:
+def _expr_index_key_8616(expr: object) -> tuple[object, ...] | None:
+    def _impl() -> tuple[object, ...] | None:
         base: object
         if isinstance(expr, CVariable):
             return _loop_index_key_8616(expr)
@@ -562,7 +563,7 @@ def _unwrap_double_negation_8616(node: object) -> object | None:
 
 
 @cython.ccall
-def _condition_index_key_8616(node: object) -> object:
+def _condition_index_key_8616(node: object) -> tuple[object, ...] | None:
     lhs_key: object
     rhs_key: object
     if isinstance(node, CBinaryOp):
@@ -582,7 +583,7 @@ def _typed_induction_summaries_8616(codegen: object) -> tuple[InductionSummary, 
     return tuple(summary for summary in iter(summaries) if isinstance(summary, InductionSummary))
 
 
-def _has_induction_evidence_for_key_8616(codegen: object, index_key: object) -> cython.bint:
+def _has_induction_evidence_for_key_8616(codegen: object, index_key: tuple[object, ...]) -> cython.bint:
     def _impl() -> cython.bint:
         """Check induction evidence through the dynamic third-party angr codegen/project boundary."""
         candidate: object
@@ -618,11 +619,11 @@ def _has_induction_evidence_for_key_8616(codegen: object, index_key: object) -> 
 
 @cython.ccall
 def _best_typed_induction_summary_8616(
-    summaries: object,
-    index_key: object,
+    summaries: tuple[InductionSummary, ...],
+    index_key: tuple[object, ...],
 ) -> InductionSummary | None:
     """Return the highest-scoring typed summary for one index key."""
-    best_summary_score: object
+    best_summary_score: tuple[int, int, int] | None
     summary: object
     best_summary: InductionSummary | None = None
     best_summary_score = None
@@ -642,12 +643,12 @@ def _best_typed_induction_summary_8616(
 
 @cython.ccall
 def _best_profile_induction_match_8616(
-    profiles: object,
-    index_key: object,
+    profiles: dict[tuple[object, ...], AccessTraitEvidenceProfile],
+    index_key: tuple[object, ...],
     variable: object,
 ) -> InductionVariable | None:
     """Return the best access-trait induction match for one index key."""
-    best_score: object
+    best_score: tuple[int, int, int, int] | None
     candidate: object
     direct_match: object
     direct_profile: object
@@ -725,7 +726,7 @@ class _InductionLoopRewrite8616:
     changed: cython.bint = False
 
     @staticmethod
-    def _last_monotonic_update(statements: object) -> object:
+    def _last_monotonic_update(statements: list[object]) -> tuple[CVariable, int] | None:
         """Return the last monotonic update statement, or None."""
         update: object
         stmt: object
@@ -746,7 +747,7 @@ class _InductionLoopRewrite8616:
         body = node.body
         if not isinstance(body, CStatements):
             return node
-        statements = list(body.statements or ())
+        statements: list[object] = list(body.statements or ())
         if len(statements) < 2:
             return node
         guard = _extract_break_guard_8616(statements[0])
@@ -841,7 +842,8 @@ def _run_array_expression_matching_8616(
         if getattr(codegen, "cfunc", None) is None:
             return False
 
-        import os as _am_os, time as _am_time
+        import os as _am_os
+        import time as _am_time
         _am_marks = []
         _am_t0 = _am_time.perf_counter()
         try:

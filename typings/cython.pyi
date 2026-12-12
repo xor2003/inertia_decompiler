@@ -6,11 +6,16 @@ guest-value Python types. Decorators preserve the wrapped contract exactly;
 ``declare`` stays opaque because the annotated binding site carries the type.
 """
 
+import builtins
+import dataclasses as dataclasses
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-int: object
+int = builtins.int
+longlong = builtins.int
+double = builtins.float
 bint = bool
+compiled: bool
 
 _T = TypeVar("_T")
 _F = TypeVar("_F", bound=Callable[..., Any])

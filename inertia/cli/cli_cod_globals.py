@@ -6,13 +6,14 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
+import typing
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 
 from inertia.lowering.object_lowering import AccessTraitObjectHint, BaseKey
@@ -22,8 +23,6 @@ from inertia.lowering.storage_objects import (
     build_storage_object_artifact,
     storage_object_record_for_key,
 )
-import dataclasses
-import operator
 
 StableHints = typing.TypeAliasType("StableHints", dict[BaseKey, AccessTraitObjectHint])
 ReplaceCChildren = typing.TypeAliasType("ReplaceCChildren", Callable[[object, Callable[[object], object]], bool])
@@ -55,7 +54,7 @@ class _CodGlobalLoadFold8616:
     synthetic_word_global_variable: Callable[
         [_CodegenLike, object, int, dict[int, structured_c.CVariable]], structured_c.CVariable | None
     ]
-    created: object = field(default_factory=dict)
+    created: dict[int, structured_c.CVariable] = field(default_factory=dict)
 
     @cython.ccall
     def transform(self, node: object) -> object:

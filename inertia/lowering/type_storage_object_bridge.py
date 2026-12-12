@@ -13,12 +13,13 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import cast
+
+import cython
 
 from inertia.lowering.access_profiles import build_access_trait_evidence_profiles
 from inertia.lowering.object_lowering import BaseKey, _build_stable_access_object_hints
@@ -30,8 +31,6 @@ from inertia.lowering.storage_objects import (
     StorageObjectRefusal,
     build_storage_object_artifact,
 )
-import dataclasses
-import builtins
 
 __all__ = (
     "SegmentedStorageFact",
@@ -45,14 +44,14 @@ __all__ = (
 class SegmentedStorageFact:
     """Segmented-memory permission fact for one storage-object base."""
 
-    segment_register: object
-    classification: object
-    associated_space: object
+    segment_register: str | None
+    classification: str
+    associated_space: str | None
     allow_linear_lowering: cython.bint
     allow_object_lowering: cython.bint
-    reason: object
+    reason: str
 
-    def refusal_reason(self) -> object:
+    def refusal_reason(self) -> str | None:
         """Return the refusal reason when object lowering is not allowed."""
         if self.allow_object_lowering:
             return None
@@ -64,8 +63,8 @@ class StorageObjectBridgeFact:
     """Storage-object fact enriched with segmented-memory lowering permission."""
 
     base_key: BaseKey
-    object_kind: object
-    candidate_offsets: object
+    object_kind: str
+    candidate_offsets: tuple[int, ...]
     primary_member_offset: int | None
     segmented_memory: SegmentedStorageFact
 
@@ -75,10 +74,10 @@ class StorageObjectBridge:
     """Bridge artifact exposing object-lowering facts grouped by base key."""
 
     artifact: StorageObjectArtifact
-    facts_by_base: object
-    member_facts: object
-    array_facts: object
-    refusal_facts: object
+    facts_by_base: dict[BaseKey, StorageObjectBridgeFact]
+    member_facts: dict[BaseKey, StorageObjectBridgeFact]
+    array_facts: dict[BaseKey, StorageObjectBridgeFact]
+    refusal_facts: dict[BaseKey, StorageObjectRefusal]
 
     def stats(self) -> dict[str, cython.longlong]:
         """Return deterministic bridge counters for diagnostics and tests."""
@@ -95,7 +94,7 @@ class StorageObjectBridge:
         fact = self.facts_by_base.get(base_key)
         return bool(fact is not None and fact.segmented_memory.allow_object_lowering)
 
-    def lowering_refusal_reason(self, base_key: BaseKey) -> object:
+    def lowering_refusal_reason(self, base_key: BaseKey) -> str | None:
         """Return the segmented or storage-object refusal reason for a base."""
         fact: object
         refusal: object
@@ -107,7 +106,7 @@ class StorageObjectBridge:
 
 
 @cython.ccall
-def _segment_register_for_base_key(base_key: BaseKey) -> object:
+def _segment_register_for_base_key(base_key: BaseKey) -> str | None:
     if not base_key:
         return None
     head = base_key[0]
@@ -123,7 +122,7 @@ def _segment_register_for_base_key(base_key: BaseKey) -> object:
 @cython.ccall
 def _segmented_fact_for_base_key(
     base_key: BaseKey,
-    lowering_by_segment: object,
+    lowering_by_segment: dict[str, dict[str, object]] | None,
 ) -> SegmentedStorageFact:
     associated_space: object
     classification: object
@@ -158,7 +157,7 @@ def _segmented_fact_for_base_key(
 @cython.ccall
 def _fact_from_record(
     record: StorageObjectRecord,
-    lowering_by_segment: object,
+    lowering_by_segment: dict[str, dict[str, object]] | None,
 ) -> StorageObjectBridgeFact:
     return StorageObjectBridgeFact(
         base_key=record.base_key,
@@ -172,7 +171,7 @@ def _fact_from_record(
 @cython.ccall
 def _artifact_to_bridge(
     artifact: StorageObjectArtifact,
-    lowering_by_segment: object,
+    lowering_by_segment: dict[str, dict[str, object]] | None,
 ) -> StorageObjectBridge | None:
     facts_by_base = {
         base_key: _fact_from_record(record, lowering_by_segment) for base_key, record in builtins.iter(artifact.records.items())
@@ -193,7 +192,7 @@ def _artifact_to_bridge(
 
 @cython.ccall
 def _build_storage_object_hints(
-    traits: object,
+    traits: dict[str, dict[BaseKey, object]],
 ) -> StableHints:
     return cast(
         StableHints,
@@ -207,7 +206,7 @@ def _build_storage_object_hints(
 @cython.ccall
 def load_storage_object_bridge(
     project: object,
-    function_addr: object,
+    function_addr: int | None,
     *,
     codegen: object | None = None,
     build_access_trait_evidence_profiles: Callable[

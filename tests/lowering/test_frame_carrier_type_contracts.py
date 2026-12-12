@@ -44,12 +44,11 @@ def test_frame_carriers_require_exact_bp_sp_views(name: str | None, size: int, a
     assert assignment.rhs is source
 
 
-def test_frame_carrier_owner_types_check_together(tmp_path: Path) -> None:
+def test_frame_carrier_owner_types_check_together() -> None:
     root = Path(__file__).resolve().parents[2]
     owner = "inertia/lowering/"
     result = subprocess.run(
-        [sys.executable, "-m", "mypy", "--config-file", "pyproject.toml",
-         "--no-pretty", "--no-error-summary", "--cache-dir", str(tmp_path / "mypy"),
+        [sys.executable, "-m", "ty", "check", "--error-on-warning",
          owner + "frame_register_carriers.py", owner + "physical_registers.py"],
         cwd=root, capture_output=True, text=True, check=False, timeout=60,
     )

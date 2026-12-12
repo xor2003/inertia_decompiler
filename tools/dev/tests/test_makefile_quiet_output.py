@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def test_scoped_cache_linters_select_the_promoted_owner(owner: str, test: str) -> None:
     """Late inventory additions must not silently disappear from scoped checks."""
     result = subprocess.run(
-        ["make", "-n", "ruff-files", "mypy-files", "pyright-files",
+        ["make", "-n", "ruff-files", "ty-files", "pyright-files",
          f"PYTHON={sys.executable}", f"FILES={owner} {test}"],
         cwd=REPO_ROOT, capture_output=True, text=True, check=True,
     )
@@ -33,7 +33,7 @@ def test_scoped_cache_linters_select_the_promoted_owner(owner: str, test: str) -
         lexer.whitespace_split = True
         return list(lexer)
 
-    for tool in ("ruff", "mypy", "pyright"):
+    for tool in ("ruff", "ty", "pyright"):
         recipes = [line for line in lines if f"-m {tool} " in line]
         assert recipes and any(owner in arguments(line) for line in recipes), result.stdout
     ruff = next(line for line in lines if "-m ruff " in line)
@@ -178,33 +178,33 @@ def test_comparator_pool_override_does_not_reduce_following_test_pool(
     assert workers == ["2", selected, "6"]
 
 
-def test_mypy_dev_keeps_promoted_dependency_context_once() -> None:
+def test_ty_dev_keeps_promoted_dependency_context_once() -> None:
     """Skipped imports must retain the canonical promoted dependency contracts."""
     dependency = "inertia/alias/alias_model.py"
     command = [
         "make",
         "-n",
-        "mypy-dev",
+        "ty-dev",
         f"PYTHON={sys.executable}",
         f"QA_TYPED_FILES={dependency} {dependency}",
     ]
     result = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
-    recipes = [line for line in result.stdout.splitlines() if " -m mypy " in line]
+    recipes = [line for line in result.stdout.splitlines() if " -m ty " in line]
     assert len(recipes) == 1
     files = [argument for argument in shlex.split(recipes[0]) if argument.endswith(".py")]
     assert files.count(dependency) == 1
 
 
 @pytest.mark.parametrize("override", (False, True))
-def test_mypy_dev_checks_each_inventory_file_once_without_dropping_scope(override):
-    """Repeated promotions or explicit overrides must not make MyPy reject its inputs."""
+def test_ty_dev_checks_each_inventory_file_once_without_dropping_scope(override):
+    """Repeated promotions or explicit overrides must not make ty reject its inputs."""
     first = "inertia/cli/discovery_candidate_ranges.py"
     second = "inertia/lowering/c_runtime_header.py"
-    command = ["make", "-n", "mypy-dev", f"PYTHON={sys.executable}"]
+    command = ["make", "-n", "ty-dev", f"PYTHON={sys.executable}"]
     if override:
-        command.append(f"LINTERS_DEV_MYPY_FILES={first} {second} {first}")
+        command.append(f"LINTERS_DEV_TY_FILES={first} {second} {first}")
     result = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
-    recipes = [line for line in result.stdout.splitlines() if " -m mypy " in line]
+    recipes = [line for line in result.stdout.splitlines() if " -m ty " in line]
     assert len(recipes) == 1
     files = [argument for argument in shlex.split(recipes[0]) if argument.endswith(".py")]
     assert first in files
@@ -239,13 +239,13 @@ def test_makefile_quiets_inventory_expanded_tool_recipes() -> None:
     assert "Q ?= @" in makefile
     assert "MAKEFLAGS += --no-print-directory" in makefile
     assert "RUFF_OUTPUT_FLAGS ?= --quiet --output-format concise" in makefile
-    assert "MYPY_OUTPUT_FLAGS ?= --no-pretty --no-color-output --no-error-summary" in makefile
+    assert "TY_OUTPUT_FLAGS ?= --output-format concise --error-on-warning" in makefile
     assert "PYRIGHT_OUTPUT_FLAGS ?= --level warning" in makefile
     assert "PYTEST_OUTPUT_FLAGS ?= --tb=short --no-header" in makefile
     assert "LIZARD_OUTPUT_FLAGS ?= --warnings_only" in makefile
-    assert "\nruff:\n\t$(Q)$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS)" in makefile
-    assert "\nmypy:\n\t$(Q)$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS)" in makefile
-    assert "\nmypy-dev:\n\t$(Q)$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS)" in makefile
+    assert "\nruff:\n\t$(Q)$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS)" in makefile
+    assert "\nty:\n\t$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)" in makefile
+    assert "\nty-dev:\n\t$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)" in makefile
     assert "PYRIGHT_CMD_BASE := $(PYTHON) -m pyright $(PYRIGHT_OUTPUT_FLAGS)" in makefile
     assert "\npyright:\n\t$(Q)$(PYRIGHT_CMD_BASE)" in makefile
     assert "\npyright-all:\n\t$(Q)$(PYRIGHT_CMD_BASE)" in makefile
@@ -263,3 +263,33 @@ def test_agents_document_bounded_gate_output() -> None:
     assert "### Token-Efficient Command Output" in execution
     assert "report only the exit status, pass/fail/skip counts" in execution
     assert "Output reduction must never suppress diagnostics" in execution
+
+
+@pytest.mark.parametrize("target", ["linters", "linters-dev", "linters-hard", "linters-dev-locked", "linters-files", "linters-all"])
+def test_parallel_lint_gates(tmp_path: Path, target: str) -> None:
+    """Prove overlap with a barrier and preserve failures from independent checks."""
+    suffix = target.removeprefix("linters") if target in {"linters-files", "linters-all"} else ""
+    ruff = f"ruff{suffix}"
+    checker = f"ty{suffix}" if suffix or target == "linters" else "ty-dev"
+    other = {"-files": "type-ratchet-files", "-all": "type-ratchet-changed"}.get(suffix, "unused-python-files")
+    probe = tmp_path / "probe.mk"
+    probe.write_text(
+        f"{ruff} {checker}:\n"
+        f"\t@touch {tmp_path}/$@\n"
+        f"\t@timeout 3 sh -c 'until test -f {tmp_path}/{ruff} && test -f {tmp_path}/{checker}; "
+        "do sleep 0.02; done'\n"
+        f"\t@touch {tmp_path}/$@.overlap\n"
+        f"\t@test $@ != {ruff}\n"
+        f"{other}:\n\t@touch {tmp_path}/continued\n"
+        f"vulture: ; @touch {tmp_path}/vulture\n"
+        "mypyc lizard lizard-dev pyright-all: ; @true\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["make", target, "LINT_JOBS=2", "RUFF_FIX=", f"MAKE=make -f {probe}"],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 2
+    assert not (tmp_path / "vulture").exists()
+    for marker in (f"{ruff}.overlap", f"{checker}.overlap", "continued"):
+        assert (tmp_path / marker).exists(), result.stdout + result.stderr

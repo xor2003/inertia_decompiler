@@ -7,12 +7,13 @@ process-isolated decompiler work without changing decompiler semantics.
 """
 
 from __future__ import annotations
-import cython
 
 import contextlib
 import ctypes
+import dataclasses
 import enum
 import faulthandler
+import operator
 import os
 import pickle
 import select
@@ -24,14 +25,14 @@ import time
 import traceback
 import typing
 from collections.abc import Callable
-from dataclasses import dataclass
-import dataclasses
-import operator
+
+import cython
+
 ResultT = typing.TypeVar("ResultT")
 
 _ROOT_PROCESS_GROUP: int | None = None
 _EXPECTED_OWNER_PID: int | None = None
-_CHILD_ADMIT_FDS: object = None
+_CHILD_ADMIT_FDS: tuple[int, int, int, int] | None = None
 _PR_SET_PDEATHSIG = 1
 _ADMISSION_BOUND_SECONDS = 15.0
 _GUARDIAN_ADMIT_TOKEN = b"G"
@@ -69,7 +70,7 @@ class ForkChildExitError(RuntimeError):
 
     returncode: cython.longlong
 
-    def __init__(self, message: object, child_status: cython.longlong) -> None:
+    def __init__(self, message: str, child_status: cython.longlong) -> None:
         """Keep the full diagnostic and an OS-decoded exit code or negative signal."""
         super().__init__(message)
         self.returncode = os.waitstatus_to_exitcode(child_status)
@@ -88,8 +89,8 @@ class _ForkResult:
 
     kind: _ForkResultKind
     value: object | None = None
-    error_type: object = None
-    error_detail: object = None
+    error_type: str | None = None
+    error_detail: str | None = None
 
 
 @cython.ccall
@@ -108,7 +109,7 @@ def _faulthandler_output_file() -> typing.TextIO | None:
 
 
 @cython.ccall
-def _write_all(fd: cython.longlong, data: object) -> None:
+def _write_all(fd: cython.longlong, data: bytes) -> None:
     """Write a complete framed payload to a blocking pipe."""
     offset = 0
     while offset < len(data):
@@ -336,7 +337,7 @@ def _read_result_frame_8616(
 
 @cython.ccall
 def _decode_fork_result_8616(
-    framed_data: object,
+    framed_data: bytes,
     child_status: cython.longlong,
     timeout: cython.longlong,
 ) -> object:
@@ -416,7 +417,7 @@ def _guardian_child_8616(
 
 @cython.ccall
 def _spawn_guardian_8616(
-    worker_pid: cython.longlong, ready_fd: cython.longlong, stray_fds: object, deadline: cython.double
+    worker_pid: cython.longlong, ready_fd: cython.longlong, stray_fds: tuple[int, ...], deadline: cython.double
 ) -> cython.longlong:
     """Fork the sibling supervisor for the root worker's disposable group.
 
@@ -465,8 +466,8 @@ def _establish_supervision_8616(
     worker_pid: cython.longlong,
     write_fd: cython.longlong,
     read_fd: cython.longlong,
-    admit_fds: object,
-    ready_fds: object,
+    admit_fds: tuple[int, int],
+    ready_fds: tuple[int, int],
     deadline: cython.double,
 ) -> int | None:
     """Spawn the guardian, await its watch token, then admit the parked worker.
@@ -475,7 +476,7 @@ def _establish_supervision_8616(
     worker is terminated and reaped, the guardian (if forked) is reaped, and a
     loud ``RuntimeError`` is raised — the callable never runs unsupervised.
     """
-    guardian_pid: object
+    guardian_pid: int | None
     admit_read_fd, admit_write_fd = admit_fds
     ready_read_fd, ready_write_fd = ready_fds
     guardian_pid = None
@@ -539,10 +540,10 @@ def run_with_timeout_in_fork(
     timeout: cython.longlong,
 ) -> ResultT:
     """Run a callable in a bounded POSIX process tree and reap all descendants."""
-    admit_fds: object
-    child_status: object
-    guardian_pid: object
-    ready_fds: object
+    admit_fds: tuple[int, int] | None
+    child_status: int | None
+    guardian_pid: int | None
+    ready_fds: tuple[int, int] | None
     if os.name != "posix" or not hasattr(os, "fork"):
         raise RuntimeError("fork unavailable")
     if threading.current_thread() is not threading.main_thread():

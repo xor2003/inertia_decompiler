@@ -4715,6 +4715,8 @@ def test_architecture_check_requires_promoted_typed_future_annotations(tmp_path)
     ("source", "declaration"),
     [
         ("import typing\nT = typing.TypeVar('T')\n", True),
+        ("import typing\nP = typing.ParamSpec('P')\n", True),
+        ("import fake as typing\nP = typing.ParamSpec('P')\n", False),
         ("import typing as t\nT = t.TypeVar('T')\n", True),
         ("from typing import TypeVar as TV\nT = TV('T')\n", True),
         ("import typing\nAlias = typing.TypeAliasType('Alias', int)\n", True),
@@ -5612,7 +5614,7 @@ def test_architecture_check_requires_check_all_project_guards(tmp_path):
 
     assert any(
         item.rule == "makefile-gate-marker"
-        and "check-all: ruff-all pyright-all type-ratchet-changed architecture-check agent-context-check test-ownership-check pytest-all"
+        and "check-all: linters-all architecture-check agent-context-check test-ownership-check pytest-all"
         in item.detail
         for item in violations
     )

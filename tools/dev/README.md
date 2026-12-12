@@ -6,9 +6,23 @@ FILE`. Make uses this command; the historical script still forwards to it.
 Repository navigation, ownership and test-runner support lives here. It must
 not introduce decompiler or proof semantics.
 
-`mypy-dev` retains the full promoted `QA_TYPED_FILES` dependency context by
-default, so skipped imports do not erase known contracts. Explicit command-line
-`LINTERS_DEV_MYPY_FILES` selections remain authoritative for scoped checks.
+## Local lint checks
+
+Run `make linters-files PYTHON=.venv/bin/python FILES="path.py"` for a focused
+check. Independent tools run concurrently. Override `LINT_JOBS` to limit jobs.
+With `RUFF_FIX=--fix`, Ruff finishes before the remaining tools read sources.
+A failed check leaves the aggregate target red while independent jobs finish.
+Run `make vulture` separately for dead code. CI runs each tool in its own job.
+
+Use `make ty` for the promoted inventory or `make ty-all` for the configured
+source roots. Both treat warnings as failures. The compiler gate still uses
+mypyc. Cython pure mode needs module-level TypeVar and ParamSpec declarations
+because the native compiler cannot parse inline generic parameter lists.
+The shared stub in `typings/cython.pyi` describes Python-facing scalar types.
+
+`ty-dev` retains the full promoted `QA_TYPED_FILES` dependency context by
+default, including diagnostics in provider modules. Explicit command-line
+`LINTERS_DEV_TY_FILES` selections remain authoritative for scoped checks.
 This type-checking context does not expand the practical mypyc build cohort.
 
 The entrypoint architecture check distinguishes native lazy import declarations

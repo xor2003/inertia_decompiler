@@ -6,18 +6,18 @@ Responsibility: owns startup enforcement of architecture guard checks.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import hashlib
+import operator
 import os
 from collections.abc import Iterable
 from pathlib import Path
 
+import cython
+
 from inertia.cli import architecture_import_attestation
 from tools.dev import check_decompiler_architecture as architecture_check
 from tools.dev.check_decompiler_architecture import ArchitectureViolation
-import operator
 
 __all__ = [
     "ARCHITECTURE_GUARD_VERIFIED_PARENT_PID_ENV",
@@ -80,7 +80,7 @@ _RUNTIME_IMPORT_VIOLATIONS_IMPL = _runtime_import_violations
 def _architecture_guard_source_fingerprint(
     root: Path,
     cli_path: Path,
-) -> object:
+) -> str:
     """Hash every source that can change runtime import-guard conclusions."""
     path: object
     paths = {
@@ -104,7 +104,7 @@ def _architecture_guard_source_fingerprint(
 
 
 @cython.ccall
-def _architecture_guard_cache_is_clean(fingerprint: object) -> cython.bint:
+def _architecture_guard_cache_is_clean(fingerprint: str) -> cython.bint:
     """Return whether the persistent attestation matches current source bytes."""
     is_clean: cython.bint = architecture_import_attestation.architecture_guard_cache_is_clean(
         _ARCHITECTURE_GUARD_CACHE_PATH,
@@ -114,16 +114,16 @@ def _architecture_guard_cache_is_clean(fingerprint: object) -> cython.bint:
 
 
 @cython.ccall
-def _architecture_guard_checker_fingerprint() -> object:
+def _architecture_guard_checker_fingerprint() -> str:
     """Hash rule and cache implementations that determine stored verdicts."""
-    fingerprint: object = architecture_import_attestation.architecture_guard_checker_fingerprint(
+    fingerprint: str = architecture_import_attestation.architecture_guard_checker_fingerprint(
         Path(__file__),
     )
     return fingerprint
 
 
 @cython.ccall
-def cached_decompiler_architecture_import_violations() -> object:
+def cached_decompiler_architecture_import_violations() -> tuple[ArchitectureViolation, ...]:
     """Return default-tree import violations using the persistent attestation."""
     global _ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID
     root_path = architecture_check.X86_16_ROOT
@@ -157,14 +157,14 @@ def cached_decompiler_architecture_import_violations() -> object:
     )
     if not evaluation.violations:
         _ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID = process_pid
-    violations: object = evaluation.violations
+    violations: tuple[ArchitectureViolation, ...] = evaluation.violations
     return violations
 
 
 @cython.ccall
-def cached_decompiler_startup_architecture_violations() -> object:
+def cached_decompiler_startup_architecture_violations() -> tuple[ArchitectureViolation, ...]:
     """Return the exact cached default-tree startup verdict or evaluate it."""
-    cached: object
+    cached: tuple[ArchitectureViolation, ...] | None
     fingerprint = architecture_import_attestation.architecture_startup_source_fingerprint(
         architecture_check.X86_16_ROOT,
         architecture_check.REPO_ROOT,
@@ -178,7 +178,7 @@ def cached_decompiler_startup_architecture_violations() -> object:
     if cached is not None:
         return cached
     import_violations = cached_decompiler_architecture_import_violations()
-    violations: object = architecture_check.check_decompiler_startup_architecture(
+    violations: tuple[ArchitectureViolation, ...] = architecture_check.check_decompiler_startup_architecture(
         architecture_check.X86_16_ROOT,
         architecture_check.CLI_DECOMPILATION,
         architecture_check.REPO_ROOT,

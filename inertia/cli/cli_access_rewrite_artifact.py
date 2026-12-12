@@ -6,11 +6,13 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
+import dataclasses
 import typing
 from collections.abc import Callable
-from dataclasses import dataclass
+
+import cython
 
 from inertia.lowering.object_lowering import AccessTraitObjectHint, BaseKey
 from inertia.lowering.storage_objects import (
@@ -19,8 +21,6 @@ from inertia.lowering.storage_objects import (
     StorageObjectArtifact,
     build_storage_object_artifact,
 )
-import dataclasses
-import builtins
 
 __all__ = [
     "AccessRewriteArtifact",
@@ -34,7 +34,7 @@ class AccessRewriteArtifact:
     """Stable object-hint rewrite data derived from typed access evidence."""
 
     object_hints: StableHints
-    refusal_reasons: object
+    refusal_reasons: dict[BaseKey, str]
 
 
 def _stable_object_hints_from_artifact(storage_object_artifact: StorageObjectArtifact) -> StableHints:
@@ -51,7 +51,7 @@ def _stable_object_hints_from_artifact(storage_object_artifact: StorageObjectArt
 @cython.ccall
 def load_access_rewrite_artifact(
     project: object,
-    function_addr: object,
+    function_addr: int | None,
     *,
     build_access_trait_evidence_profiles: Callable[[dict[str, dict[BaseKey, object]]], EvidenceProfiles],
     build_stable_access_object_hints: Callable[[dict[str, dict[BaseKey, object]]], StableHints],

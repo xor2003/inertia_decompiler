@@ -9,33 +9,32 @@ OpenTelemetry compatibility objects.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import atexit
+import builtins
 import contextlib
 import contextvars
 import functools
 import importlib
 import inspect
 import json
+import operator
 import os
 import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+import typing
+from collections.abc import Callable, Generator
+from dataclasses import field
 from enum import Enum
 from pathlib import Path
 from typing import Protocol, cast, overload
-import dataclasses
-import operator
-import builtins
-P = typing.TypeVar("P")
+
+import cython
+
+P = typing.ParamSpec("P")
 R = typing.TypeVar("R")
-args = typing.TypeVar("args")
-kwargs = typing.TypeVar("kwargs")
 
 TRACE_ENABLE_ENV: str = "INERTIA_OTEL_SPANS"
 TRACE_FILE_ENV: str = "INERTIA_OTEL_SPAN_FILE"
@@ -66,7 +65,7 @@ class TraceOutputFormat(Enum):
 class _OtelSpan(Protocol):
     """Minimal optional OpenTelemetry span surface used by this module."""
 
-    def set_attribute(self, key: object, value: object) -> None:
+    def set_attribute(self, key: str, value: object) -> None:
         """Attach one attribute to the active OpenTelemetry span."""
         ...
 
@@ -74,7 +73,7 @@ class _OtelSpan(Protocol):
 class _OtelTracer(Protocol):
     """Minimal optional OpenTelemetry tracer surface used by this module."""
 
-    def start_as_current_span(self, name: object) -> contextlib.AbstractContextManager[_OtelSpan]:
+    def start_as_current_span(self, name: str) -> contextlib.AbstractContextManager[_OtelSpan]:
         """Return an OpenTelemetry span context manager."""
         ...
 
@@ -82,7 +81,7 @@ class _OtelTracer(Protocol):
 class _OtelTraceModule(Protocol):
     """Minimal optional OpenTelemetry trace module surface used here."""
 
-    def get_tracer(self, name: object) -> _OtelTracer:
+    def get_tracer(self, name: str) -> _OtelTracer:
         """Return a tracer by instrumentation name."""
         ...
 
@@ -110,7 +109,7 @@ class _OtelProvider(Protocol):
 class _ResourceFactory(Protocol):
     """Factory protocol for optional OpenTelemetry resources."""
 
-    def create(self, _attributes: object) -> object:
+    def create(self, _attributes: dict[str, str]) -> object:
         """Create an OpenTelemetry resource object."""
         ...
 
@@ -140,7 +139,7 @@ class _ExporterFactory(Protocol):
 
 
 @cython.ccall
-def _env_bool(name: object, default: cython.bint = False) -> cython.bint:
+def _env_bool(name: str, default: cython.bint = False) -> cython.bint:
     value: object
     value = os.environ.get(name)
     if value is None:
@@ -154,7 +153,7 @@ def _env_bool(name: object, default: cython.bint = False) -> cython.bint:
 
 
 @cython.ccall
-def _env_int(name: object, default: cython.longlong) -> cython.longlong:
+def _env_int(name: str, default: cython.longlong) -> cython.longlong:
     value: object
     value = os.environ.get(name)
     if value is None:
@@ -166,7 +165,7 @@ def _env_int(name: object, default: cython.longlong) -> cython.longlong:
 
 
 @cython.ccall
-def _env_float(name: object, default: cython.double) -> cython.double:
+def _env_float(name: str, default: cython.double) -> cython.double:
     value: object
     value = os.environ.get(name)
     if value is None:
@@ -189,7 +188,7 @@ def _compact_attr(value: object) -> object:
 
 
 @cython.ccall
-def _compact_attrs(attrs: object) -> dict[str, object]:
+def _compact_attrs(attrs: dict[str, object]) -> dict[str, object]:
     return {str(key): _compact_attr(value) for key, value in builtins.iter(attrs.items()) if value is not None}
 
 
@@ -197,9 +196,9 @@ def _compact_attrs(attrs: object) -> dict[str, object]:
 class _SpanRecord:
     span_id: cython.longlong
     parent_id: int | None
-    name: object
+    name: str
     start_ns: cython.longlong
-    attrs: object = field(default_factory=dict)
+    attrs: dict[str, object] = field(default_factory=dict)
     end_ns: int | None = None
     status: str = "ok"
 
@@ -222,12 +221,12 @@ class _TelemetryState:
     full_jsonl: cython.bint = False
     output_format: TraceOutputFormat = TraceOutputFormat.TEXT
     text_max_spans: cython.longlong = 200
-    records: object = field(default_factory=list)
+    records: list[_SpanRecord] = field(default_factory=list)
     next_id: cython.longlong = 1
     lock: threading.Lock = field(default_factory=threading.Lock)
     otel_tracer: _OtelTracer | None = None
     otel_provider: _OtelProvider | None = None
-    otel_export_status: object = None
+    otel_export_status: str | None = None
     otel_shutdown: cython.bint = False
     signal_handlers_installed: cython.bint = False
 
@@ -264,17 +263,17 @@ _AUTO_ATTR_NAMES = {
 def configure_telemetry_from_env(
     *,
     enabled: bool | None = None,
-    file_path: object = None,
+    file_path: Path | str | None = None,
     top_n: int | None = None,
     min_ms: float | None = None,
     full_jsonl: bool | None = None,
     stderr_summary: bool | None = None,
-    output_format: object = None,
+    output_format: str | TraceOutputFormat | None = None,
     text_max_spans: int | None = None,
     otlp_export: bool | None = None,
-    service_name: object = None,
+    service_name: str | None = None,
     force_flush_ms: int | None = None,
-    otlp_endpoint: object = None,
+    otlp_endpoint: str | None = None,
 ) -> cython.bint:
     """Configure optional trace collection from explicit arguments and environment variables."""
     requested = _env_bool(TRACE_ENABLE_ENV) if enabled is None else bool(enabled)
@@ -319,10 +318,10 @@ def configure_telemetry_from_env(
 @cython.ccall
 def _publish_env_overrides(
     *,
-    otlp_export: object,
-    otlp_endpoint: object,
-    service_name: object,
-    force_flush_ms: object,
+    otlp_export: bool | None,
+    otlp_endpoint: str | None,
+    service_name: str | None,
+    force_flush_ms: int | None,
 ) -> None:
     """Publish explicit configuration arguments into OTLP env variables."""
     if otlp_export is not None:
@@ -368,13 +367,15 @@ def telemetry_enabled() -> cython.bint:
 
 
 @cython.ccall
-def caller_span_name(stacklevel: cython.longlong = 1) -> object:
+def caller_span_name(stacklevel: cython.longlong = 1) -> str:
     """Return a stable module-qualified span name for the caller frame."""
     frame: object
     module_name: object
     try:
         frame = inspect.currentframe()
-        for _ in range(max(1, int(stacklevel))):
+        # Cython calls do not contribute a Python frame for this helper.
+        depth = max(1, int(stacklevel)) - int(cython.compiled)
+        for _ in range(depth):
             if frame is None:
                 break
             frame = frame.f_back
@@ -424,7 +425,7 @@ def _resolve_output_format(
     file_path: Path | None,
     full_jsonl: cython.bint,
     *,
-    explicit_format: object = None,
+    explicit_format: str | TraceOutputFormat | None = None,
 ) -> TraceOutputFormat:
     explicit: object
     if isinstance(explicit_format, TraceOutputFormat):
@@ -445,7 +446,7 @@ def _resolve_output_format(
     return TraceOutputFormat.TEXT
 
 
-@cython.ccall
+# Keep this optional integration replaceable in compiled and Python builds.
 def _configure_otlp_exporter() -> tuple[_OtelProvider | None, str]:
     """Configure optional OTLP export through a dynamic third-party boundary."""
     try:
@@ -483,7 +484,7 @@ def _configure_otlp_exporter() -> tuple[_OtelProvider | None, str]:
 
 
 @cython.ccall
-def _auto_span_attrs(target: Callable[..., object], args: object, kwargs: object) -> object:
+def _auto_span_attrs(target: Callable[..., object], args: tuple[object, ...], kwargs: dict[str, object]) -> dict[str, object]:
     name: object
     value: object
     attrs: dict[str, object] = {}
@@ -503,7 +504,7 @@ def _auto_span_attrs(target: Callable[..., object], args: object, kwargs: object
 
 
 @cython.ccall
-def _collect_auto_attr(attrs: object, name: object, value: object) -> None:
+def _collect_auto_attr(attrs: dict[str, object], name: str, value: object) -> None:
     if value is None:
         return
     if name in _AUTO_ATTR_NAMES:
@@ -524,7 +525,7 @@ def _collect_auto_attr(attrs: object, name: object, value: object) -> None:
 
 
 @cython.ccall
-def _collect_path_attr(attrs: object, value: object) -> None:
+def _collect_path_attr(attrs: dict[str, object], value: object) -> None:
     """Record a path/file_path payload as binary name plus path."""
     if isinstance(value, Path):
         attrs.setdefault("binary", value.name)
@@ -535,7 +536,7 @@ def _collect_path_attr(attrs: object, value: object) -> None:
 
 
 @cython.ccall
-def _collect_item_attrs(attrs: object, value: object) -> None:
+def _collect_item_attrs(attrs: dict[str, object], value: object) -> None:
     """Record function/index attributes from a queued work item."""
     item_function: object
     item_index: object
@@ -550,7 +551,7 @@ def _collect_item_attrs(attrs: object, value: object) -> None:
 
 
 @cython.ccall
-def _collect_function_attrs(attrs: object, function: object) -> None:
+def _collect_function_attrs(attrs: dict[str, object], function: object) -> None:
     addr: object
     block_addrs: object
     name: object
@@ -570,7 +571,7 @@ def _collect_function_attrs(attrs: object, function: object) -> None:
 
 
 @cython.ccall
-def _collect_project_attrs(attrs: object, project: object) -> None:
+def _collect_project_attrs(attrs: dict[str, object], project: object) -> None:
     arch: object
     arch_name: object
     entry: object
@@ -592,7 +593,7 @@ def _collect_project_attrs(attrs: object, project: object) -> None:
 
 
 @cython.ccall
-def _format_auto_value(name: object, value: object) -> object:
+def _format_auto_value(name: str, value: object) -> object:
     if isinstance(value, Path):
         return value.name
     if isinstance(value, int) and ("addr" in name or name in {"entry_point", "image_end"}):
@@ -603,7 +604,7 @@ def _format_auto_value(name: object, value: object) -> object:
 
 
 @contextlib.contextmanager
-def span(span_name: object, **attrs: object) -> Iterator[None]:
+def span(span_name: str, **attrs: object) -> Generator[None]:
     """Collect a timing span around a decompiler operation when telemetry is enabled."""
     parent_id: object
     if not _STATE.enabled:
@@ -664,7 +665,8 @@ def span_here(**attrs: object) -> contextlib.AbstractContextManager[None]:
     """Collect a span named after the immediate caller when telemetry is enabled."""
     if not _STATE.enabled:
         return contextlib.nullcontext()
-    return span(caller_span_name(stacklevel=2), **attrs)
+    # Only the pure Python implementation contributes a span_here frame.
+    return span(caller_span_name(stacklevel=1 if cython.compiled else 2), **attrs)
 
 
 @overload
@@ -703,14 +705,13 @@ def trace_function(
 def trace_function(
     func: Callable[P, R] | None = None,
     *,
-    name: object = None,
-    attrs: object = None,
+    name: str | None = None,
+    attrs: dict[str, object] | None = None,
     attr_factory: Callable[P, dict[str, object] | None] | None = None,
 ) -> Callable[P, R] | Callable[[Callable[P, R]], Callable[P, R]]:
     """Decorate a function so calls are wrapped in optional telemetry spans."""
 
     def _decorate(target: Callable[P, R]) -> Callable[P, R]:
-        span_name = name or f"{target.__module__}.{target.__name__}"
 
         @functools.wraps(target)
         def _wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -728,6 +729,7 @@ def trace_function(
             with span(span_name, **span_attrs):
                 return target(*args, **kwargs)
 
+        span_name = name or f"{_wrapped.__module__}.{_wrapped.__name__}"
         return _wrapped
 
     if func is None:
@@ -736,7 +738,7 @@ def trace_function(
 
 
 @contextlib.contextmanager
-def _otel_span_context(span_name: object, attrs: object) -> Iterator[None]:
+def _otel_span_context(span_name: str, attrs: dict[str, object]) -> Generator[None]:
     tracer: object
     key: object
     value: object
@@ -758,7 +760,7 @@ def _otel_span_context(span_name: object, attrs: object) -> Iterator[None]:
         yield
 
 
-def build_compact_summary() -> object:
+def build_compact_summary() -> dict[str, object]:
     """Build a parser-friendly aggregate summary for collected telemetry spans."""
     record: object
     with _STATE.lock:
@@ -820,7 +822,7 @@ def build_compact_summary() -> object:
     return summary
 
 
-def build_agent_trace_text() -> object:
+def build_agent_trace_text() -> str:
     """Render collected spans as compact text suitable for agent handoff and stderr."""
     errors_value: object
     otel_status: object
@@ -856,7 +858,7 @@ def build_agent_trace_text() -> object:
     return "\n".join(lines) + "\n"
 
 
-def build_agent_slow_trace_text() -> object:
+def build_agent_slow_trace_text() -> str:
     """Render the slowest visible spans as compact text for profiling decompiler runs."""
     errors_value: object
     otel_status: object
@@ -885,7 +887,7 @@ def build_agent_slow_trace_text() -> object:
     return "\n".join(lines) + "\n"
 
 
-def _agent_trace_name_dictionary(records: object) -> object:
+def _agent_trace_name_dictionary(records: list[_SpanRecord]) -> dict[str, int] | None:
     record: object
     if len(records) < 16:
         return None
@@ -904,7 +906,7 @@ def _agent_trace_name_dictionary(records: object) -> object:
 
 
 @cython.ccall
-def _format_agent_trace_record(record: _SpanRecord, *, name_ids: object = None) -> str:
+def _format_agent_trace_record(record: _SpanRecord, *, name_ids: dict[str, int] | None = None) -> str:
     parent = "-" if record.parent_id is None else str(record.parent_id)
     attrs_dict = dict(record.attrs)
     if record.end_ns is None:
@@ -916,7 +918,7 @@ def _format_agent_trace_record(record: _SpanRecord, *, name_ids: object = None) 
     return f"{record.span_id}|{parent}|{round(record.duration_ms, 3)}|{name}|{attrs}"
 
 
-def _format_agent_attrs(attrs: object) -> str:
+def _format_agent_attrs(attrs: dict[str, object]) -> str:
     key: object
     if not attrs:
         return ""
@@ -963,7 +965,7 @@ def _format_agent_attrs(attrs: object) -> str:
     return " ".join(parts)
 
 
-def _format_agent_attr_value(value: object) -> object:
+def _format_agent_attr_value(value: object) -> str:
     if isinstance(value, bool):
         return "1" if value else "0"
     if value is None:
@@ -977,7 +979,7 @@ def _format_agent_attr_value(value: object) -> object:
 
 
 @cython.ccall
-def _summary_attrs(attrs: object) -> object:
+def _summary_attrs(attrs: dict[str, object]) -> dict[str, object]:
     """Select bounded diagnostic attributes for compact span reports."""
     value: object
     key: object
@@ -1060,7 +1062,7 @@ def _emit_stderr_summary() -> None:
 
 
 @cython.ccall
-def _write_compact_summary_file(encoded: object) -> None:
+def _write_compact_summary_file(encoded: str) -> None:
     """Write the summary to the configured file in its output format."""
     if _STATE.file_path is None:
         return

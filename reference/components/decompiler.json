@@ -790,7 +790,7 @@
     "tests/cli/test_x86_16_msetpos_behavior.py",
     "tests/frontend/test_x86_16_msvc_x87_interrupts.py",
     "tests/structuring/test_x86_16_multi_arm_return_chains.py",
-    "tests/lowering/test_x86_16_mypy_monkeytype_targets.py",
+    "tests/lowering/test_x86_16_ty_monkeytype_targets.py",
     "tests/cli/test_x86_16_mz_static_intake_guards.py",
     "tests/frontend/test_x86_16_mz_static_invocation.py",
     "tests/frontend/test_x86_16_mz_static_pending_callee.py",

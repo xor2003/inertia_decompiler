@@ -11,13 +11,15 @@ variable names, rendered C, assembly text, or sample-specific addresses.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Protocol
 
+import cython
 from angr.ailment.expression import VirtualVariable, VirtualVariableCategory
 from angr.analyses.decompiler.structured_codegen.c import CAssignment, CDirtyExpression, CTypeCast
 
@@ -25,9 +27,6 @@ from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.structured_tags import copy_structured_tags_8616
 
 from .physical_registers import PhysicalRegisterView8616, physical_register_view_8616
-import dataclasses
-import operator
-import builtins
 
 
 class _FrameRegisterArchitecture8616(Protocol):
@@ -62,7 +61,7 @@ class FrameRegisterCarrierFact8616:
 class FrameRegisterCarrierResolution8616:
     """Closed evidence census and exact frame-register snapshot facts."""
 
-    facts: object
+    facts: tuple[FrameRegisterCarrierFact8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong

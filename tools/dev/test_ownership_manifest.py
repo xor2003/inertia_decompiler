@@ -671,9 +671,9 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         ),
     ),
     TestOwnershipRule(
-        owner="mypy-import-contracts",
+        owner="ty-import-contracts",
         paths=("pyproject.toml",),
-        tests=("tools/dev/tests/test_mypy_import_contracts.py",),
+        tests=("tools/dev/tests/test_ty_import_contracts.py",),
     ),
     TestOwnershipRule(
         owner="makefile-inventory",

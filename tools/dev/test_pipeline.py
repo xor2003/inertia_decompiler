@@ -716,7 +716,7 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/lowering/test_frame_carrier_type_contracts.py",
     "tools/dev/tests/test_makefile_inventory.py",
     "tools/dev/tests/test_makefile_variable_expansion.py",
-    "tools/dev/tests/test_mypy_import_contracts.py",
+    "tools/dev/tests/test_ty_import_contracts.py",
     "tests/cli/test_x86_16_layer_boundaries.py::"
     "test_quality_and_diagnostics_modules_are_wired_into_production_paths",
     "tests/cli/test_x86_16_layer_boundaries.py::"

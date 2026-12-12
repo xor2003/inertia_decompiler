@@ -9,14 +9,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
-import dataclasses
 import builtins
+import dataclasses
+import typing
+from collections.abc import Callable
+from typing import Any
+
+import cython
 
 BaseKey = typing.TypeAliasType("BaseKey", tuple[object, ...])
 AccessTraitObjectHint = typing.TypeAliasType("AccessTraitObjectHint", Any)
@@ -40,8 +40,8 @@ class StorageObjectRecord:
     """Stable storage-object classification derived from access evidence."""
 
     base_key: BaseKey
-    object_kind: object
-    candidate_offsets: object
+    object_kind: str
+    candidate_offsets: tuple[int, ...]
 
     def is_member_like(self) -> cython.bint:
         """Return whether this record represents a field/member access."""
@@ -75,15 +75,15 @@ class StorageObjectRefusal:
     """Reason storage-object evidence was refused for one base key."""
 
     base_key: BaseKey
-    reason: object
+    reason: str
 
 
 @dataclasses.dataclass(frozen=True)
 class StorageObjectArtifact:
     """Storage-object records plus explicit refusal reasons."""
 
-    records: object
-    refusals: object
+    records: dict[BaseKey, StorageObjectRecord]
+    refusals: dict[BaseKey, StorageObjectRefusal]
 
 
 @cython.ccall
@@ -113,7 +113,7 @@ def build_storage_object_records_from_hints(hints: StableHints) -> dict[BaseKey,
 
 @cython.ccall
 def build_storage_object_artifact(
-    traits: object,
+    traits: dict[str, dict[BaseKey, object]],
     *,
     build_access_trait_evidence_profiles: Callable[[dict[str, dict[BaseKey, object]]], EvidenceProfiles],
     build_stable_access_object_hints: Callable[[dict[str, dict[BaseKey, object]]], StableHints],
@@ -139,8 +139,8 @@ def build_storage_object_artifact(
 
 @cython.ccall
 def storage_object_record_for_key(
-    records: object,
-    base_key: object,
+    records: dict[BaseKey, StorageObjectRecord] | StorageObjectArtifact,
+    base_key: BaseKey | None,
 ) -> StorageObjectRecord | None:
     """Return a storage-object record for a full or stack-shortened base key."""
     record: object

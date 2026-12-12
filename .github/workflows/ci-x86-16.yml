@@ -4,6 +4,10 @@ on: [push, pull_request]
 
 jobs:
   x86_16_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ruff, ty, pyright, lizard, vulture, pytest]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -21,27 +25,5 @@ jobs:
           pip install -r requirements.txt
           pip install ".[dev]"
 
-      - name: Run Ruff
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          make ruff
-
-      - name: Run Pyright
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          make pyright
-
-      - name: Run Vulture
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          make vulture
-
-      - name: Run Lizard
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          make lizard
-
-      - name: Run Pytest
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          make pytest
+      - name: Run ${{ matrix.target }}
+        run: make ${{ matrix.target }} PYRIGHT_WATCH=0

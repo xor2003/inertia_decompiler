@@ -21,3 +21,7 @@ imply a license grant. Consult the repository's third-party notices.
 Historical Make/pytest/tool configuration is preserved as `UPSTREAM_Makefile`,
 `UPSTREAM_pyproject.toml` and `UPSTREAM_pytest.ini`; repository configuration governs
 checks. Private tests now live in `tests/`.
+
+Run `make lizard-ada PYTHON=.venv/bin/python` from the repository root to check
+the integrated package at the project complexity threshold of 10. The upstream
+configuration files remain historical snapshots.

@@ -45,7 +45,8 @@ dev = [
     "keystone-engine==0.9.2",
     "unicorn==2.1.4",
     "monkeytype",
-    "mypy",
+    "ty>=1.4,<2",
+    "mypy",  # Compiler dependency for the mypyc build gate.
     "opentelemetry-api>=1.28,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.28,<2",
     "opentelemetry-sdk>=1.28,<2",
@@ -192,50 +193,13 @@ max-bool-expr = 5
 "tests/validation/*.py" = ["ANN", "D", "E402"] # Preserve moved validation test policy.
 "tests/semantics/*.py" = ["ANN", "D", "E402"] # Preserve semantic tests' policy during moves.
 
-[tool.mypy]
-python_version = "3.15"
-mypy_path = ["typings"]
-files = [
-    "inertia",
-    "tools",
-    "decompile.py",
-    "monkeytype_config.py",
-    "tools/signatures/omf_pat.py",
-]
-strict = true
-follow_imports = "skip"
-no_site_packages = true
-incremental = true
-cache_dir = ".mypy_cache"
-ignore_missing_imports = true
-check_untyped_defs = true
-pretty = true
-show_error_codes = true
-warn_unused_ignores = true
-exclude = [
-    "build/",
-    "dist/",
-    "angr_platforms/angr_platforms.egg-info/",
-]
+[tool.ty.environment]
+python-version = "3.15"
+extra-paths = ["typings"]
 
-[[tool.mypy.overrides]]
-module = [
-    "inertia.cli.cache_io",
-    "inertia.ir.native_stack_anchor",
-    "inertia.semantics.callsite_summary",
-    "inertia.lowering.linear_global_decomposition_cache",
-    "inertia.pipeline.result_contracts",
-    "inertia.postprocess.pass_validation_policy",
-    "inertia.postprocess.rollback_snapshot_cache",
-    "inertia.postprocess.validation_contracts",
-    "inertia.validation.control_flow_ast_index",
-    "inertia.pipeline.structured_ast_query_index",
-    "inertia.lowering.analysis_helpers",
-    "inertia.semantics.call_target_identity",
-    "inertia.lowering.call_target_ssa_binder",
-    "inertia.lowering.call_target_ssa_contracts",
-]
-follow_imports = "normal"
+[tool.ty.src]
+include = ["inertia", "tools", "decompile.py", "monkeytype_config.py"]
+exclude = ["build", "dist", "angr_platforms/angr_platforms.egg-info"]
 
 [tool.pytest.ini_options]
 testpaths = [

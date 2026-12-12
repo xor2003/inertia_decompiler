@@ -39,7 +39,7 @@
     "tools/dev/tests/test_makefile_inventory.py",
     "tools/dev/tests/test_makefile_quiet_output.py",
     "tools/dev/tests/test_makefile_variable_expansion.py",
-    "tools/dev/tests/test_mypy_import_contracts.py",
+    "tools/dev/tests/test_ty_import_contracts.py",
     "tools/dev/tests/test_navigation_tasks.py",
     "tools/dev/tests/test_parallel_job_defaults.py",
     "tools/dev/tests/test_prefork_job_pool.py",

@@ -6,22 +6,21 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import cython
 
+import operator
 import re
 import typing
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
 from inertia.lowering.object_lowering import AccessTraitObjectHint, BaseKey
 
 from .cli_access_rewrite_artifact import AccessRewriteArtifact
-import dataclasses
-import operator
 
 StableHints = typing.TypeAliasType("StableHints", dict[BaseKey, AccessTraitObjectHint])
 ReplaceCChildren = typing.TypeAliasType("ReplaceCChildren", Callable[[object, Callable[[object], object]], bool])
@@ -193,11 +192,11 @@ class _PointerMemberRename8616:
     access_trait_variable_key: Callable[[object], BaseKey | None]
     access_trait_field_name: Callable[[int, int], str]
     changed: cython.bint = False
-    assigned_names: object = field(default_factory=dict)
-    name_cursors: object = field(default_factory=dict)
+    assigned_names: dict[int, str] = field(default_factory=dict)
+    name_cursors: dict[BaseKey, int] = field(default_factory=dict)
 
     @cython.ccall
-    def candidate_field_names(self, base_key: BaseKey) -> object:
+    def candidate_field_names(self, base_key: BaseKey) -> tuple[str, ...]:
         """Return candidate field names for one non-refused base key."""
         hint: object
         if base_key in self.artifact.refusal_reasons or (
@@ -212,7 +211,7 @@ class _PointerMemberRename8616:
         return hint.candidate_field_names(access_trait_field_name=self.access_trait_field_name)
 
     @cython.ccall
-    def assign_member_name(self, base_key: BaseKey) -> object:
+    def assign_member_name(self, base_key: BaseKey) -> str | None:
         """Return the next unused candidate name for one base key."""
         index: object
         names = self.candidate_field_names(base_key)
@@ -290,7 +289,7 @@ class _PointerMemberRename8616:
         return renamed_cvar
 
     @cython.ccall
-    def _apply_member_name(self, variable: SimRegisterVariable | SimStackVariable | SimMemoryVariable, cvar: structured_c.CVariable, field_name: object) -> None:
+    def _apply_member_name(self, variable: SimRegisterVariable | SimStackVariable | SimMemoryVariable, cvar: structured_c.CVariable, field_name: str) -> None:
         """Write the member name onto the variable and rendered CVariable."""
         if operator.ne(variable.name, field_name):
             variable.name = field_name

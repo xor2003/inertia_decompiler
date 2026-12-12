@@ -12,7 +12,6 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import cython
 
 from collections.abc import Iterable
 from typing import Protocol, cast
@@ -25,7 +24,7 @@ class _StructuredTagItems8616(Protocol):
         """Return tag key/value entries."""
 
 
-def copy_structured_tags_8616(tags: object) -> object:
+def copy_structured_tags_8616(tags: object) -> dict[str, object] | None:
     """Return a lossless owned copy of one supported third-party tag map."""
     try:
         items = tuple(cast(_StructuredTagItems8616, tags).items())

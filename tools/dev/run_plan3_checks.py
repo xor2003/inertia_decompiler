@@ -38,7 +38,7 @@ FAST_CHECKS: tuple[str, ...] = (
     "tests/integration/test_x86_16_access_trait_arrays.py",
     "tests/integration/test_x86_16_access_trait_policy.py",
     "tests/integration/test_x86_16_access_trait_strides.py",
-    "tests/lowering/test_x86_16_mypy_monkeytype_targets.py",
+    "tests/lowering/test_x86_16_ty_monkeytype_targets.py",
     "tests/cli/test_x86_16_monkeytype_tooling.py",
     "angr_platforms/tests/test_x86_16_type_equivalence_classes.py",
     "tests/lowering/test_x86_16_stack_prototype_promotion.py",

@@ -8,18 +8,17 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable, MutableMapping
-from dataclasses import dataclass
-from typing import Any
-
-from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_variable import SimRegisterVariable
+import builtins
 import dataclasses
 import operator
-import builtins
+import typing
+from collections.abc import Callable, MutableMapping
+from typing import Any
+
+import cython
+from angr.analyses.decompiler.structured_codegen import c as structured_c
+from angr.sim_variable import SimRegisterVariable
 
 ClassifySegmentedDereference = typing.TypeAliasType("ClassifySegmentedDereference", Callable[[object, object], object | None])
 FlattenCAddTerms = typing.TypeAliasType("FlattenCAddTerms", Callable[[object], list[object]])
@@ -30,7 +29,7 @@ ProjectRewriteCache = typing.TypeAliasType("ProjectRewriteCache", Callable[[obje
 
 
 @cython.ccall
-def _dynamic_attr_8616(obj: object, name: object, default: object = None) -> Any:  # noqa: ANN401
+def _dynamic_attr_8616(obj: object, name: str, default: object = None) -> Any:  # noqa: ANN401
     """Dynamic angr/codegen boundary: read optional third-party C-AST metadata."""
     return getattr(obj, name, default)
 
@@ -70,10 +69,10 @@ def _match_segment_register_based_dereference(
     unwrap_c_casts: UnwrapCCasts,
     c_constant_value: CConstantValue,
     segment_reg_name: SegmentRegName,
-) -> object:
+) -> tuple[object, object] | None:
     """Match a DS/ES dereference that can be lowered to an object base."""
 
-    def _impl() -> object:
+    def _impl() -> tuple[object, object] | None:
         base_term: object
         classified: object
         classified = classify_segmented_dereference(node, project)
@@ -217,8 +216,8 @@ class AccessTraitObjectHint:
     """Stable object-shape naming hint derived from typed access traits."""
 
     base_key: BaseKey
-    kind: object
-    candidates: object
+    kind: str
+    candidates: tuple[NamingCandidate, ...]
 
     def should_rename_stack(self) -> cython.bint:
         """Return whether this hint is strong enough to rename stack objects."""
@@ -240,10 +239,10 @@ class AccessTraitObjectHint:
         return tuple(names)
 
 
-def _stable_hint_kind(profile: object, base_key: BaseKey) -> object:
+def _stable_hint_kind(profile: object, base_key: BaseKey) -> str | None:
     """Return the single stable object-hint kind proven by an access profile."""
 
-    def _impl() -> object:
+    def _impl() -> str | None:
         structured_kinds = _structured_hint_kinds_8616(profile)
         if structured_kinds:
             return next(iter(structured_kinds)) if len(structured_kinds) == 1 else None
@@ -261,7 +260,7 @@ def _stable_hint_kind(profile: object, base_key: BaseKey) -> object:
 
 
 @cython.ccall
-def _structured_hint_kinds_8616(profile: object) -> object:
+def _structured_hint_kinds_8616(profile: object) -> set[str]:
     """Map structured induction/stride evidence to object-hint kinds."""
     evidence: object
     structured_kinds: set[str] = set()
@@ -279,7 +278,7 @@ def _structured_hint_kinds_8616(profile: object) -> object:
 
 
 @cython.ccall
-def _simple_hint_kind_8616(profile: object, base_key: BaseKey) -> object:
+def _simple_hint_kind_8616(profile: object, base_key: BaseKey) -> str | None:
     """Resolve the single simple hint kind, or the stack fallback."""
     simple_kinds: set[str] = set()
     if _dynamic_attr_8616(profile, "member_like", ()):
@@ -302,7 +301,7 @@ def _build_stable_access_object_hints(
     traits: TraitCache,
     *,
     build_access_trait_evidence_profiles: BuildAccessTraitEvidenceProfiles,
-) -> object:
+) -> dict[BaseKey, AccessTraitObjectHint]:
     kind: object
     base_key: object
     profile: object
@@ -325,8 +324,8 @@ def _build_stable_access_object_hints(
 
 @cython.ccall
 def _stable_access_object_hint_for_key(
-    hints: object,
-    base_key: object,
+    hints: dict[BaseKey, AccessTraitObjectHint],
+    base_key: BaseKey | None,
 ) -> AccessTraitObjectHint | None:
     hint: object
     if base_key is None:

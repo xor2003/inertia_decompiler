@@ -4,6 +4,18 @@
 
 Correctness first. Evidence-driven C. No guessing. Readable only when proven.
 
+Inertia supports preservation and decompilation of legacy DOS games. The
+[compiler coverage plan](reference/compiler-coverage-plan.md) uses small DOS
+programs with known source to test how accurately Inertia recovers compiler
+output. Recompile the generated C and compare the rebuilt program with the
+original under DOS. Use deliberate mismatches to verify that the comparator
+detects changes in behavior.
+
+Assess each requested operation against applicable OpenAI policies on its own
+merits. The project scope covers program understanding, compatibility and
+correctness testing. Exploit development and autonomous offensive workflows
+fall outside that scope.
+
 ## Priority order
 
 1. All functions must decompile to generated C (no crashes, no silent disappear)

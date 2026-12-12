@@ -107,7 +107,7 @@ iteration is a coherent edit plus its focused regression, not each keystroke.
 | When | Checks |
 | --- | --- |
 | Python edit iteration | `make lint-iteration FILES="path.py test_path.py"`: Ruff autofix, then the type/doc/owned-access ratchet. Includes new and unpromoted files. Run the relevant focused regression. |
-| Completed implementation or changed interfaces | Scoped MyPy (`mypy-files`); inspect skipped-file notices and check new owners directly with shared configuration. Add scoped Pyright for inference, third-party boundaries, or its existing diagnostics; disable watch mode. |
+| Completed implementation or changed interfaces | Scoped ty (`ty-files`); inspect skipped-file notices and check new owners directly with shared configuration. Add scoped Pyright for inference, third-party boundaries, or its existing diagnostics; disable watch mode. |
 | CLI or layer-boundary import changes | Run `architecture-check-fast` before native or xdist tests; scoped lint/type checks do not validate the architecture import policy. |
 | Compiled Python/Cython changes | Applicable mypyc/Cython build and smoke tests after source stabilizes, before proof tests. No rebuild for unrelated Python or documentation edits. |
 | Module removal, moves, import/entry-point changes | Basta unused-file scan; Vulture for dead-code changes. These need repository context, not a per-edit loop. |
@@ -121,7 +121,7 @@ Example (Python processes inherit nice 10 and the configured JIT setting):
 rtk proxy nice -n 10 make lint-iteration PYTHON=./.venv/bin/python FILES="tools/dosunit/owner.py tools/dosunit/tests/test_owner.py"
 ```
 
-Do not run broad MyPy, Pyright, mypyc, Vulture, Basta, or Lizard after every
+Do not run broad ty, Pyright, mypyc, Vulture, Basta, or Lizard after every
 small edit. Do not rerun an unchanged successful check merely to report it;
 rerun when its inputs or dependencies change, a failure remains, or an
 integration gate requires it. Finish Ruff autofixes before parallel read-only
@@ -310,8 +310,8 @@ Required four-question review:
 - View saved logs with `rtk proxy nice -n 10 env PYTHON_JIT=1 .venv/bin/python tools/dev/compact_paths.py --legend < run.log`. One pass abbreviates all supported paths: `X16/`, `TEST/`, `DU/`, `REF/`, `SCRIPTS/`, and repository-root `./`. These are display aliases, not filesystem paths. Keep full raw logs and use canonical paths in commands, links and proof receipts; never feed compact output into machine validation.
 
 - Keep Make's quiet recipe mode enabled; use `make Q=` only when the expanded command itself is needed for diagnosis.
-- Keep `RUFF_OUTPUT_FLAGS`, `MYPY_OUTPUT_FLAGS`, `PYRIGHT_OUTPUT_FLAGS`, `PYTEST_OUTPUT_FLAGS`, and `LIZARD_OUTPUT_FLAGS` compact by default; override one explicitly only when deeper diagnostics are needed.
-- Prefer tool-native compact modes that preserve findings: Ruff quiet/concise, MyPy plain/no-color/no-summary, Pyright warning-level, pytest short-traceback/no-header, and Lizard warnings-only. Never use Ruff silent, pytest no-summary/warning suppression, Vulture confidence filtering, or similar flags that hide actionable diagnostics.
+- Keep `RUFF_OUTPUT_FLAGS`, `TY_OUTPUT_FLAGS`, `PYRIGHT_OUTPUT_FLAGS`, `PYTEST_OUTPUT_FLAGS`, and `LIZARD_OUTPUT_FLAGS` compact by default; override one explicitly only when deeper diagnostics are needed.
+- Prefer tool-native compact modes that preserve findings: Ruff quiet/concise, ty concise with warnings treated as errors, Pyright warning-level, pytest short-traceback/no-header, and Lizard warnings-only. Never use Ruff silent, pytest no-summary/warning suppression, Vulture confidence filtering, or similar flags that hide actionable diagnostics.
 - For broad gates, retain complete stdout/stderr in a temporary log and report only the exit status, pass/fail/skip counts, failure tracebacks, and slowest tests.
 - Capture both streams with `set -o pipefail; tool 2>&1 | tee file.log | tail -n 40`, or redirect both to the log and inspect it afterward. Preserve the producer's exit status. Do not pipe a required long-running command into `head`: its early exit can terminate the producer through SIGPIPE. Use `head` only on an already saved log. Inspect existing logs instead of rerunning a command merely to recover omitted output.
 - On success, do not load the full log. On failure, search or tail only the relevant failure section before widening the read. Parse JSON/JSONL reports for the required fields rather than dumping large profile records.

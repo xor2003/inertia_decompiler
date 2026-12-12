@@ -6,21 +6,20 @@ Responsibility: cache exact per-file import-ownership verdicts for startup guard
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
 import json
+import operator
 import os
-from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+import cython
+
 from tools.dev import check_decompiler_architecture as architecture_check
 from tools.dev.check_decompiler_architecture import ArchitectureViolation
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "RuntimeImportGuardEvaluation",
@@ -49,20 +48,20 @@ class _RuntimeImportGuardRule(Enum):
 class _RuntimeImportFileAttestation:
     """Content-addressed runtime import-guard verdict for one source file."""
 
-    digest: object
-    violations: object
+    digest: str
+    violations: tuple[ArchitectureViolation, ...]
 
 
 @dataclasses.dataclass(frozen=True, )
 class RuntimeImportGuardEvaluation:
     """Closed per-file runtime import-guard evaluation for one source snapshot."""
 
-    files: object
-    violations: object
+    files: tuple[tuple[str, _RuntimeImportFileAttestation], ...]
+    violations: tuple[ArchitectureViolation, ...]
 
 
 @cython.ccall
-def architecture_guard_cache_is_clean(cache_path: Path, fingerprint: object) -> cython.bint:
+def architecture_guard_cache_is_clean(cache_path: Path, fingerprint: str) -> cython.bint:
     """Return whether the persistent attestation matches current source bytes."""
     try:
         payload: object = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -95,7 +94,7 @@ def _runtime_import_rule_paths(
 
 
 @cython.ccall
-def _runtime_import_source_digest(path: Path) -> object:
+def _runtime_import_source_digest(path: Path) -> str:
     """Return a stable digest for one guarded source path."""
     try:
         data = path.read_bytes()
@@ -105,7 +104,7 @@ def _runtime_import_source_digest(path: Path) -> object:
 
 
 @cython.ccall
-def architecture_guard_checker_fingerprint(runtime_guard_path: Path) -> object:
+def architecture_guard_checker_fingerprint(runtime_guard_path: Path) -> str:
     """Hash rule and cache implementations that determine stored verdicts."""
     path: object
     digest = hashlib.sha256()
@@ -124,7 +123,7 @@ def architecture_guard_checker_fingerprint(runtime_guard_path: Path) -> object:
 
 
 @cython.ccall
-def architecture_startup_source_fingerprint(root: Path, repo_root: Path) -> object:
+def architecture_startup_source_fingerprint(root: Path, repo_root: Path) -> str:
     """Hash every source that can change default startup-check conclusions."""
     path: object
     paths = {
@@ -164,8 +163,8 @@ def _decode_cached_violation(value: object) -> ArchitectureViolation | None:
 
 def load_startup_architecture_verdict(
     cache_path: Path,
-    fingerprint: object,
-) -> object:
+    fingerprint: str,
+) -> tuple[ArchitectureViolation, ...] | None:
     """Load one exact startup verdict, returning ``None`` on stale evidence."""
     try:
         payload: object = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -184,8 +183,8 @@ def load_startup_architecture_verdict(
 @cython.ccall
 def store_startup_architecture_verdict(
     cache_path: Path,
-    fingerprint: object,
-    violations: object,
+    fingerprint: str,
+    violations: tuple[ArchitectureViolation, ...],
 ) -> None:
     """Atomically persist one complete content-addressed startup verdict."""
     temporary = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
@@ -215,8 +214,8 @@ def _load_runtime_import_attestations(
     cache_path: Path,
     root: Path,
     cli_path: Path,
-    checker_fingerprint: object,
-) -> object:
+    checker_fingerprint: str,
+) -> dict[str, _RuntimeImportFileAttestation]:
     """Load compatible per-file verdicts from the persistent guard cache."""
     attestation: object
     files: object
@@ -245,10 +244,10 @@ def _load_runtime_import_attestations(
 
 @cython.ccall
 def _compatible_guard_payload(
-    payload: object,
+    payload: dict[str, object],
     root: Path,
     cli_path: Path,
-    checker_fingerprint: object,
+    checker_fingerprint: str,
 ) -> cython.bint:
     """Return True when the persisted guard cache matches this environment."""
     return (
@@ -260,7 +259,7 @@ def _compatible_guard_payload(
 
 
 @cython.ccall
-def _decode_cached_file_attestation(encoded: object) -> _RuntimeImportFileAttestation | None:
+def _decode_cached_file_attestation(encoded: dict[object, object]) -> _RuntimeImportFileAttestation | None:
     """Decode one cached per-file attestation, or None when malformed."""
     digest: object
     encoded_violations: object
@@ -286,7 +285,7 @@ def _decode_cached_file_attestation(encoded: object) -> _RuntimeImportFileAttest
 def _evaluate_runtime_import_path(
     root: Path,
     path: Path,
-    rules: object,
+    rules: tuple[_RuntimeImportGuardRule, ...],
 ) -> tuple[ArchitectureViolation, ...]:
     """Evaluate all authoritative import rules assigned to one source file."""
     rule: object
@@ -311,7 +310,7 @@ def evaluate_runtime_import_snapshot(
     cache_path: Path,
     root: Path,
     cli_path: Path,
-    checker_fingerprint: object,
+    checker_fingerprint: str,
 ) -> RuntimeImportGuardEvaluation:
     """Reuse exact file verdicts and evaluate only changed guarded sources."""
     attestation: object
@@ -345,8 +344,8 @@ def evaluate_runtime_import_snapshot(
 @cython.ccall
 def store_architecture_guard_cache(
     cache_path: Path,
-    fingerprint: object,
-    checker_fingerprint: object,
+    fingerprint: str,
+    checker_fingerprint: str,
     root: Path,
     cli_path: Path,
     evaluation: RuntimeImportGuardEvaluation,

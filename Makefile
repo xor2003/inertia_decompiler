@@ -16,7 +16,7 @@ RUFF_OUTPUT_FLAGS ?= --quiet --output-format concise
 # Quality gates run Ruff read-only; source edits require an explicit
 # `make <target> RUFF_FIX=--fix` or the `*-fix` targets / `lint-iteration`.
 RUFF_FIX ?=
-MYPY_OUTPUT_FLAGS ?= --no-pretty --no-color-output --no-error-summary
+TY_OUTPUT_FLAGS ?= --output-format concise --error-on-warning
 PYRIGHT_OUTPUT_FLAGS ?= --level warning
 PYTEST_OUTPUT_FLAGS ?= --tb=short --no-header
 LIZARD_OUTPUT_FLAGS ?= --warnings_only
@@ -58,7 +58,7 @@ TEST_PIPELINE_LOCK ?= $(CURDIR)/.cache/locks/test-pipeline.lock
 PIPELINE_WORKERS ?= $(PARALLEL_JOBS)
 INERTIA_ALLOW_PARALLEL_MSC6_WORKERS ?= 1
 export INERTIA_ALLOW_PARALLEL_MSC6_WORKERS
-LINTERS_DEV_MYPY_FILES ?= \
+LINTERS_DEV_TY_FILES ?= \
 	inertia/lowering/callsite_inventory.py \
 	inertia/lowering/codegen_return_origin.py \
 	inertia/alias/stack_restore_state.py \
@@ -359,7 +359,7 @@ LINTERS_DEV_MYPY_FILES ?= \
 	inertia/widening/terminal_pointer_output_contracts.py \
 	inertia/widening/terminal_pointer_output_views.py
 
-LINTERS_DEV_MYPY_FILES += \
+LINTERS_DEV_TY_FILES += \
 	inertia/cli/accepted_payload_integrity.py \
 	inertia/cli/angr_codegen_tags.py \
 	inertia/frontend/x86_16/borrow_verification.py \
@@ -386,7 +386,7 @@ LINTERS_DEV_MYPY_FILES += \
 LINTERS_DEV_LIZARD_PATHS ?= inertia/cli/decompile_file_summary.py
 BASTA ?= npx --yes basta@0.3.0
 
-.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix pyright pyright-files pyright-all mypy mypy-dev mypy-files mypy-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
+.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix pyright pyright-files pyright-all ty ty-dev ty-files ty-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev lizard-ada test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
 
 quality: linters type-ratchet-changed decompiler-check decomp-opt-regression-suite
 
@@ -403,21 +403,18 @@ decompiler-check-fast: architecture-check-fast agent-context-check test-ownershi
 
 decompiler-check-expanded: architecture-check agent-context-check test-ownership-check pytest test-pipeline-expanded
 
+# Finish optional source edits before launching readers. Keep running
+# independent checks after a failure.
+define run-linters
+$(if $(strip $(RUFF_FIX)),$(MAKE) $(1) PYTHON="$(PYTHON)")
+$(MAKE) -k -j$(LINT_JOBS) $(if $(strip $(RUFF_FIX)),,$(1)) $(2) PYTHON="$(PYTHON)"
+endef
+
 linters:
-	# Keep one bounded job per independent linter.
-	$(MAKE) -j$(LINT_JOBS) ruff mypy mypyc vulture unused-python-files lizard PYTHON="$(PYTHON)"
+	+$(call run-linters,ruff,ty mypyc unused-python-files lizard)
 
-linters-dev:
-	# Full typed dependency context, with practical per-file mypyc compilation.
-	$(MAKE) -j$(LINT_JOBS) ruff mypy-dev mypyc vulture unused-python-files lizard-dev PYTHON="$(PYTHON)"
-
-linters-dev-locked:
-	# Serial for deterministic CI-noise-free smoke checks.
-	$(MAKE) ruff mypy-dev mypyc vulture unused-python-files lizard-dev PYTHON="$(PYTHON)"
-
-linters-hard:
-	# Mandatory development hard gate.
-	$(MAKE) linters-dev-locked
+linters-dev linters-dev-locked linters-hard:
+	+$(call run-linters,ruff,ty-dev mypyc unused-python-files lizard-dev)
 
 .PHONY: lint-iteration
 lint-iteration:
@@ -430,17 +427,15 @@ lint-iteration:
 	fi
 
 linters-files:
-	$(MAKE) ruff-files PYTHON="$(PYTHON)" FILES="$(FILES)"
-	$(MAKE) -j$(LINT_JOBS) mypy-files type-ratchet-files PYTHON="$(PYTHON)" FILES="$(FILES)"
+	+$(call run-linters,ruff-files,ty-files type-ratchet-files)
+
+.PHONY: linters-all
+linters-all:
+	+$(call run-linters,ruff-all,ty-all pyright-all mypyc type-ratchet-changed PYRIGHT_WATCH=0)
 
 check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files
 
-check-all: ruff-all pyright-all type-ratchet-changed architecture-check agent-context-check test-ownership-check pytest-all
-	$(MAKE) ruff-all
-	$(MAKE) pyright-all
-	$(MAKE) mypy-all
-	$(MAKE) mypyc
-	$(MAKE) type-ratchet-changed architecture-check agent-context-check test-ownership-check pytest-all
+check-all: linters-all architecture-check agent-context-check test-ownership-check pytest-all
 
 QA_TYPED_FILES := \
 	tools/signatures/pickle_cache.py \
@@ -2452,7 +2447,7 @@ QA_RUFF_TARGETS := \
 	tests/cli/test_access_trait_runtime_factory.py \
 	tests/lowering/test_frame_carrier_type_contracts.py \
 	tools/dev/tests/test_makefile_inventory.py \
-	tools/dev/tests/test_mypy_import_contracts.py \
+	tools/dev/tests/test_ty_import_contracts.py \
 	tests/cli/test_x86_16_layer_boundaries.py \
 	tests/lowering/test_x86_16_pointer_store_fold_safety.py \
 	tests/lowering/test_x86_16_near_pointer_argument_evidence.py \
@@ -2940,7 +2935,7 @@ QA_PYTEST_TARGETS := \
 	tests/cli/test_access_trait_runtime_factory.py \
 	tests/lowering/test_frame_carrier_type_contracts.py \
 	tools/dev/tests/test_makefile_inventory.py \
-	tools/dev/tests/test_mypy_import_contracts.py \
+	tools/dev/tests/test_ty_import_contracts.py \
 	tests/lowering/test_x86_16_pointer_store_fold_safety.py \
 	tests/lowering/test_x86_16_near_pointer_argument_evidence.py \
 	tests/lowering/test_x86_16_near_pointer_index_binding.py \
@@ -3323,15 +3318,15 @@ QA_PYTEST_TARGETS := \
 # Focused owner tests are appended while the legacy QA lists remain curated.
 # real_mode_linear split: the test helper that patches names across the parts
 QA_RUFF_TARGETS += tests/lowering/x86_16_real_mode_linear_modules.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/return_witness_source.py
+LINTERS_DEV_TY_FILES += inertia/lowering/return_witness_source.py
 QA_TYPED_FILES += inertia/lowering/return_witness_source.py
 QA_RUFF_TARGETS += inertia/lowering/return_witness_source.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/argument_frame_base.py
+LINTERS_DEV_TY_FILES += inertia/lowering/argument_frame_base.py
 QA_TYPED_FILES += inertia/lowering/argument_frame_base.py
 QA_RUFF_TARGETS += inertia/lowering/argument_frame_base.py tests/lowering/test_x86_16_argument_frame_base.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_argument_frame_base.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_codegen_function_ownership.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_pointer_type.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_pointer_type.py
 QA_TYPED_FILES += inertia/lowering/far_pointer_type.py
 QA_RUFF_TARGETS += inertia/lowering/far_pointer_type.py
 # A register-zeroing self-XOR reads no value: fold it and free the call capture it kept alive.
@@ -3343,68 +3338,68 @@ QA_RUFF_TARGETS += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ad
 
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
-LINTERS_DEV_MYPY_FILES += tools/compiler_toolchain/compiler_coverage_cross_unit.py
+LINTERS_DEV_TY_FILES += tools/compiler_toolchain/compiler_coverage_cross_unit.py
 QA_RUFF_TARGETS += tools/compiler_toolchain/tests/test_compiler_coverage_cross_unit.py
 QA_PYTEST_TARGETS += tools/compiler_toolchain/tests/test_compiler_coverage_cross_unit.py
-LINTERS_DEV_MYPY_FILES += tools/compiler_toolchain/compiler_coverage_provenance.py tools/compiler_toolchain/compiler_coverage_runner.py
+LINTERS_DEV_TY_FILES += tools/compiler_toolchain/compiler_coverage_provenance.py tools/compiler_toolchain/compiler_coverage_runner.py
 QA_RUFF_TARGETS += tools/compiler_toolchain/tests/test_compiler_coverage_provenance.py
 QA_PYTEST_TARGETS += tools/compiler_toolchain/tests/test_compiler_coverage_provenance.py tools/compiler_toolchain/tests/test_compiler_coverage_runner.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/logical_word_read_reaching_value.py
+LINTERS_DEV_TY_FILES += inertia/ir/logical_word_read_reaching_value.py
 QA_TYPED_FILES += inertia/ir/logical_word_read_reaching_value.py
 QA_RUFF_TARGETS += inertia/ir/logical_word_read_reaching_value.py tests/ir/test_x86_16_logical_word_read_reaching_value.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_logical_word_read_reaching_value.py
 QA_RUFF_TARGETS += tests/integration/test_x86_16_high_byte_remnant_walk.py
 QA_PYTEST_TARGETS += tests/integration/test_x86_16_high_byte_remnant_walk.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/binary_callback_targets.py
+LINTERS_DEV_TY_FILES += inertia/lowering/binary_callback_targets.py
 QA_TYPED_FILES += inertia/lowering/binary_callback_targets.py
 QA_RUFF_TARGETS += inertia/lowering/binary_callback_targets.py tests/integration/test_x86_16_binary_callback_targets.py
 QA_PYTEST_TARGETS += tests/integration/test_x86_16_binary_callback_targets.py
 QA_RUFF_TARGETS += tests/lowering/test_x86_16_far_callback_call_shape.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_callback_call_shape.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_callback_call_shape.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_callback_call_shape.py
 QA_TYPED_FILES += inertia/lowering/far_callback_call_shape.py
 QA_RUFF_TARGETS += inertia/lowering/far_callback_call_shape.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_callback_call_value.py inertia/lowering/binary_far_callback_targets.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_callback_call_value.py inertia/lowering/binary_far_callback_targets.py
 QA_TYPED_FILES += inertia/lowering/far_callback_call_value.py inertia/lowering/binary_far_callback_targets.py
 QA_RUFF_TARGETS += inertia/lowering/far_callback_call_value.py inertia/lowering/binary_far_callback_targets.py tests/lowering/test_x86_16_far_callback_call_value.py tests/lowering/test_x86_16_binary_far_callback_targets.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_callback_call_value.py tests/lowering/test_x86_16_binary_far_callback_targets.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_callback_call_materialization.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_callback_call_materialization.py
 QA_TYPED_FILES += inertia/lowering/far_callback_call_materialization.py
 QA_RUFF_TARGETS += inertia/lowering/far_callback_call_materialization.py tests/lowering/test_x86_16_far_callback_call_materialization.py tests/integration/test_x86_16_typed_call_argument_path_conditions.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_callback_call_materialization.py tests/integration/test_x86_16_typed_call_argument_path_conditions.py
-LINTERS_DEV_MYPY_FILES += inertia/semantics/terminal_boundary_paths.py
+LINTERS_DEV_TY_FILES += inertia/semantics/terminal_boundary_paths.py
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
-LINTERS_DEV_MYPY_FILES += inertia/frontend/x86_16/frontend_boundary_transport.py
+LINTERS_DEV_TY_FILES += inertia/frontend/x86_16/frontend_boundary_transport.py
 QA_TYPED_FILES += inertia/frontend/x86_16/frontend_boundary_transport.py
 QA_RUFF_TARGETS += inertia/frontend/x86_16/frontend_boundary_transport.py tests/frontend/test_x86_16_frontend_boundary_transport.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_frontend_boundary_transport.py
-LINTERS_DEV_MYPY_FILES += inertia/frontend/x86_16/near_call_selector_window.py inertia/frontend/x86_16/near_call_entry_context.py
+LINTERS_DEV_TY_FILES += inertia/frontend/x86_16/near_call_selector_window.py inertia/frontend/x86_16/near_call_entry_context.py
 QA_TYPED_FILES += inertia/frontend/x86_16/near_call_selector_window.py inertia/frontend/x86_16/near_call_entry_context.py
 QA_RUFF_TARGETS += inertia/frontend/x86_16/near_call_selector_window.py inertia/frontend/x86_16/near_call_entry_context.py tests/frontend/test_near_call_selector_window.py tests/frontend/test_near_call_entry_context.py tests/frontend/test_near_call_selector_symbolic.py
 QA_PYTEST_TARGETS += tests/frontend/test_near_call_selector_window.py tests/frontend/test_near_call_entry_context.py tests/frontend/test_near_call_selector_symbolic.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/interprocedural_storage_return_discard.py
+LINTERS_DEV_TY_FILES += inertia/lowering/interprocedural_storage_return_discard.py
 QA_TYPED_FILES += inertia/lowering/interprocedural_storage_return_discard.py
 QA_RUFF_TARGETS += inertia/lowering/interprocedural_storage_return_discard.py tests/lowering/test_x86_16_interprocedural_discarded_return.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_interprocedural_discarded_return.py
-LINTERS_DEV_MYPY_FILES += inertia/frontend/x86_16/frontend_caller_entry_identity.py
+LINTERS_DEV_TY_FILES += inertia/frontend/x86_16/frontend_caller_entry_identity.py
 QA_TYPED_FILES += inertia/frontend/x86_16/frontend_caller_entry_identity.py
 QA_RUFF_TARGETS += inertia/frontend/x86_16/frontend_caller_entry_identity.py tests/frontend/test_x86_16_frontend_caller_entry_identity.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_frontend_caller_entry_identity.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/gp_register_versions.py
+LINTERS_DEV_TY_FILES += inertia/lowering/gp_register_versions.py
 QA_TYPED_FILES += inertia/lowering/gp_register_versions.py
 QA_RUFF_TARGETS += inertia/lowering/gp_register_versions.py tests/lowering/test_x86_16_gp_register_versions.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_gp_register_versions.py
-LINTERS_DEV_MYPY_FILES += inertia/validation/validation_indexed_bytes.py
+LINTERS_DEV_TY_FILES += inertia/validation/validation_indexed_bytes.py
 QA_TYPED_FILES += inertia/validation/validation_indexed_bytes.py
 QA_RUFF_TARGETS += inertia/validation/validation_indexed_bytes.py tests/validation/test_x86_16_validation_indexed_bytes.py
 QA_PYTEST_TARGETS += tests/validation/test_x86_16_validation_indexed_bytes.py
 QA_RUFF_TARGETS += tests/alias/test_x86_16_stack_restore_value_identity.py
 QA_PYTEST_TARGETS += tests/alias/test_x86_16_stack_restore_value_identity.py
-LINTERS_DEV_MYPY_FILES += inertia/postprocess/bitwise_terms.py
+LINTERS_DEV_TY_FILES += inertia/postprocess/bitwise_terms.py
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
-LINTERS_DEV_MYPY_FILES += inertia/alias/condition_register_storage.py
+LINTERS_DEV_TY_FILES += inertia/alias/condition_register_storage.py
 QA_TYPED_FILES +=
 QA_TYPED_FILES +=
 QA_TYPED_FILES +=
@@ -3574,10 +3569,10 @@ QA_TYPED_FILES += inertia/cli/external_unpacker_cache.py
 QA_RUFF_TARGETS += inertia/cli/external_unpacker_cache.py
 QA_PYTEST_TARGETS += tests/cli/test_x86_16_pklite.py tests/cli/test_cli_catalog_budget.py tools/compiler_toolchain/tests/test_missing_dos_toolchain.py
 
-LINTERS_DEV_MYPY_FILES += inertia/structuring/string_io_loop_carriers.py inertia/validation/validation_condition_chains.py
+LINTERS_DEV_TY_FILES += inertia/structuring/string_io_loop_carriers.py inertia/validation/validation_condition_chains.py
 QA_TYPED_FILES +=  inertia/validation/validation_condition_chains.py
 QA_RUFF_TARGETS +=  inertia/validation/validation_condition_chains.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/stack_argument_modular_use.py inertia/ir/stack_argument_modular_use_contracts.py inertia/ir/stack_argument_modular_use_flow.py
+LINTERS_DEV_TY_FILES += inertia/ir/stack_argument_modular_use.py inertia/ir/stack_argument_modular_use_contracts.py inertia/ir/stack_argument_modular_use_flow.py
 QA_TYPED_FILES += inertia/ir/stack_argument_modular_use.py inertia/ir/stack_argument_modular_use_contracts.py inertia/ir/stack_argument_modular_use_flow.py
 QA_RUFF_TARGETS += inertia/ir/stack_argument_modular_use.py inertia/ir/stack_argument_modular_use_contracts.py inertia/ir/stack_argument_modular_use_flow.py tests/ir/test_x86_16_stack_argument_modular_use.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_stack_argument_modular_use.py
@@ -3595,12 +3590,12 @@ QA_RUFF_TARGETS += tests/semantics/test_x86_16_carry_unary_controls.py tests/sem
 QA_PYTEST_TARGETS += tests/semantics/test_x86_16_carry_unary_controls.py tests/semantics/test_x86_16_carry_conversion_soundness.py
 QA_RUFF_TARGETS += tests/alias/test_x86_16_carry_destination_controls.py tests/frontend/test_x86_16_retained_boundary_controls.py
 QA_PYTEST_TARGETS += tests/alias/test_x86_16_carry_destination_controls.py tests/frontend/test_x86_16_retained_boundary_controls.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/stack_argument_scaled_return.py
+LINTERS_DEV_TY_FILES += inertia/ir/stack_argument_scaled_return.py
 QA_TYPED_FILES += inertia/ir/stack_argument_scaled_return.py
 QA_RUFF_TARGETS += inertia/ir/stack_argument_scaled_return.py tests/ir/test_x86_16_stack_argument_scaled_return.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_stack_argument_scaled_return.py
-LINTERS_DEV_MYPY_FILES += inertia/semantics/direct_ret_call_effect.py
-LINTERS_DEV_MYPY_FILES += inertia/semantics/bp_call_preservation.py
+LINTERS_DEV_TY_FILES += inertia/semantics/direct_ret_call_effect.py
+LINTERS_DEV_TY_FILES += inertia/semantics/bp_call_preservation.py
 QA_TYPED_FILES +=
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
@@ -3608,66 +3603,66 @@ QA_RUFF_TARGETS +=  tests/semantics/test_x86_16_bp_call_preservation.py
 QA_PYTEST_TARGETS += tests/semantics/test_x86_16_bp_call_preservation.py
 QA_RUFF_TARGETS += tests/lowering/test_x86_16_far_stack_probe_aggregate.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_stack_probe_aggregate.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_return_pointer_census.py inertia/lowering/far_return_pointer_use.py inertia/lowering/far_return_pointer_use_contracts.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_return_pointer_census.py inertia/lowering/far_return_pointer_use.py inertia/lowering/far_return_pointer_use_contracts.py
 QA_TYPED_FILES += inertia/lowering/far_return_pointer_census.py inertia/lowering/far_return_pointer_use.py inertia/lowering/far_return_pointer_use_contracts.py
 QA_RUFF_TARGETS += inertia/lowering/far_return_pointer_census.py inertia/lowering/far_return_pointer_use.py inertia/lowering/far_return_pointer_use_contracts.py tests/lowering/test_x86_16_far_return_pointer_use.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_return_pointer_use.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/far_return_expression_binding.py
+LINTERS_DEV_TY_FILES += inertia/lowering/far_return_expression_binding.py
 QA_TYPED_FILES += inertia/lowering/far_return_expression_binding.py
 QA_RUFF_TARGETS += inertia/lowering/far_return_expression_binding.py tests/lowering/test_x86_16_far_return_expression_binding.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_far_return_expression_binding.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_scaled_return_candidate.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_scaled_return_candidate.py
 QA_TYPED_FILES += inertia/lowering/near_scaled_return_candidate.py
 QA_RUFF_TARGETS += inertia/lowering/near_scaled_return_candidate.py tests/lowering/test_x86_16_near_scaled_return_candidate.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_scaled_return_candidate.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_return_c_ast_congruence.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_return_c_ast_congruence.py
 QA_TYPED_FILES += inertia/lowering/near_return_c_ast_congruence.py
 QA_RUFF_TARGETS += inertia/lowering/near_return_c_ast_congruence.py tests/lowering/test_x86_16_near_return_c_ast_congruence.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_return_c_ast_congruence.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_return_segment_use.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_return_segment_use.py
 QA_TYPED_FILES += inertia/lowering/near_return_segment_use.py
 QA_RUFF_TARGETS += inertia/lowering/near_return_segment_use.py tests/lowering/test_x86_16_near_return_segment_use.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_return_segment_use.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_pointer_stack_input_segment.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_pointer_stack_input_segment.py
 QA_TYPED_FILES += inertia/lowering/near_pointer_stack_input_segment.py
 QA_RUFF_TARGETS += inertia/lowering/near_pointer_stack_input_segment.py tests/lowering/test_x86_16_near_pointer_stack_input_segment.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_pointer_stack_input_segment.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_return_expression.py inertia/lowering/near_return_selector.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_return_expression.py inertia/lowering/near_return_selector.py
 QA_TYPED_FILES += inertia/lowering/near_return_expression.py inertia/lowering/near_return_selector.py
 QA_RUFF_TARGETS += inertia/lowering/near_return_expression.py inertia/lowering/near_return_selector.py tests/lowering/test_x86_16_near_return_expression.py tests/frontend/test_x86_16_near_return_expression_replay.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_return_expression.py tests/frontend/test_x86_16_near_return_expression_replay.py
 
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_return_entry_selector.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_return_entry_selector.py
 QA_TYPED_FILES += inertia/lowering/near_return_entry_selector.py
 QA_RUFF_TARGETS += inertia/lowering/near_return_entry_selector.py tests/lowering/test_x86_16_near_return_entry_selector.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_return_entry_selector.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_return_body_preflight.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_return_body_preflight.py
 QA_TYPED_FILES += inertia/lowering/near_return_body_preflight.py
 QA_RUFF_TARGETS += inertia/lowering/near_return_body_preflight.py tests/lowering/test_x86_16_near_return_body_preflight.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_near_return_body_preflight.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/storage_word_input_binding.py
+LINTERS_DEV_TY_FILES += inertia/lowering/storage_word_input_binding.py
 QA_TYPED_FILES += inertia/lowering/storage_word_input_binding.py
 QA_RUFF_TARGETS += inertia/lowering/storage_word_input_binding.py tests/lowering/test_x86_16_storage_word_input_binding.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_storage_word_input_binding.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/near_pointer_value_runtime.py inertia/lowering/near_pointer_argument_values.py
+LINTERS_DEV_TY_FILES += inertia/lowering/near_pointer_value_runtime.py inertia/lowering/near_pointer_argument_values.py
 QA_TYPED_FILES += inertia/lowering/near_pointer_value_runtime.py
 QA_RUFF_TARGETS += inertia/lowering/near_pointer_value_runtime.py
 
-LINTERS_DEV_MYPY_FILES += inertia/ir/direct_call_segment_entry.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/ir_boundary_cfg.py
+LINTERS_DEV_TY_FILES += inertia/ir/direct_call_segment_entry.py
+LINTERS_DEV_TY_FILES += inertia/ir/ir_boundary_cfg.py
 QA_TYPED_FILES += inertia/ir/ir_boundary_cfg.py
 QA_RUFF_TARGETS += inertia/ir/ir_boundary_cfg.py tests/ir/test_x86_16_ir_boundary_cfg.py tests/ir/test_scoped_native_snapshot_rebind.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_ir_boundary_cfg.py tests/ir/test_scoped_native_snapshot_rebind.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/no_effect_instructions.py
+LINTERS_DEV_TY_FILES += inertia/ir/no_effect_instructions.py
 QA_TYPED_FILES += inertia/ir/no_effect_instructions.py
 QA_RUFF_TARGETS += inertia/ir/no_effect_instructions.py tests/ir/test_nop_census_8616.py tests/frontend/test_nop_native_binding.py tests/ir/test_nop_cache_cost.py
 QA_PYTEST_TARGETS += tests/ir/test_nop_census_8616.py tests/frontend/test_nop_native_binding.py tests/ir/test_nop_cache_cost.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/segment_effect_closure.py
+LINTERS_DEV_TY_FILES += inertia/ir/segment_effect_closure.py
 QA_TYPED_FILES += inertia/ir/segment_effect_closure.py
 QA_RUFF_TARGETS += inertia/ir/segment_effect_closure.py tests/ir/test_x86_16_segment_effect_closure.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_segment_effect_closure.py
@@ -3726,16 +3721,16 @@ SCOPED_IR_NATIVE_TESTS := \
 	tests/frontend/test_x86_16_scoped_ir_native_import.py \
 	tests/frontend/test_x86_16_scoped_ir_native_closure.py \
 	tests/frontend/test_x86_16_scoped_ir_native_resolution.py
-LINTERS_DEV_MYPY_FILES += $(SCOPED_IR_OWNERS)
-LINTERS_DEV_MYPY_FILES += inertia/ir/real16_invocation_domain.py
+LINTERS_DEV_TY_FILES += $(SCOPED_IR_OWNERS)
+LINTERS_DEV_TY_FILES += inertia/ir/real16_invocation_domain.py
 # Follow-imports=skip needs the owned records visible for exact-type narrowing.
-LINTERS_DEV_MYPY_FILES += inertia/ir/core.py inertia/frontend/x86_16/frontend_function_boundary.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/function_artifact.py inertia/ir/segment_state_transfer.py inertia/frontend/x86_16/frontend_function_boundary_index.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/function_lifecycle.py inertia/ir/function_readiness_contracts.py inertia/pipeline/function_readiness.py inertia/pipeline/structured_ast_output.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/vex_import.py
+LINTERS_DEV_TY_FILES += inertia/ir/core.py inertia/frontend/x86_16/frontend_function_boundary.py
+LINTERS_DEV_TY_FILES += inertia/ir/function_artifact.py inertia/ir/segment_state_transfer.py inertia/frontend/x86_16/frontend_function_boundary_index.py
+LINTERS_DEV_TY_FILES += inertia/ir/function_lifecycle.py inertia/ir/function_readiness_contracts.py inertia/pipeline/function_readiness.py inertia/pipeline/structured_ast_output.py
+LINTERS_DEV_TY_FILES += inertia/ir/vex_import.py
 # Keep the declared boot/image contracts visible under follow_imports=skip;
 # otherwise the adapter's runtime-authenticated ProgramBoot becomes Any.
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_boot.py tools/dosunit/runtime/real16_replay_model.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_boot.py tools/dosunit/runtime/real16_replay_model.py
 QA_TYPED_FILES += $(SCOPED_IR_OWNERS)
 QA_RUFF_TARGETS += $(SCOPED_IR_OWNERS) $(SCOPED_IR_CONTRACT_TESTS) $(SCOPED_IR_NATIVE_TESTS) tools/dosunit/tests/test_x86_16_scoped_native_inputs.py
 QA_PYTEST_TARGETS += $(SCOPED_IR_CONTRACT_TESTS)
@@ -3746,8 +3741,8 @@ test-scoped-ir-native:
 	$(PYTHON) -m pytest $(PYTEST_OUTPUT_FLAGS) --durations=10 $(SCOPED_IR_NATIVE_TESTS)
 test-pipeline-expanded: test-scoped-ir-native
 
-LINTERS_DEV_MYPY_FILES += inertia/ir/segment_call_preservation.py
-LINTERS_DEV_MYPY_FILES += inertia/semantics/segment_call_preservation_stage.py
+LINTERS_DEV_TY_FILES += inertia/ir/segment_call_preservation.py
+LINTERS_DEV_TY_FILES += inertia/semantics/segment_call_preservation_stage.py
 QA_TYPED_FILES += inertia/semantics/segment_call_preservation_stage.py
 QA_RUFF_TARGETS += inertia/semantics/segment_call_preservation_stage.py
 QA_TYPED_FILES += inertia/ir/segment_call_preservation.py
@@ -3755,7 +3750,7 @@ QA_RUFF_TARGETS += inertia/ir/segment_call_preservation.py tests/ir/test_x86_16_
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_segment_call_preservation.py
 QA_RUFF_TARGETS += tests/fixtures/segment_nonleaf_test_helpers.py tests/ir/test_segment_nonleaf_contracts.py tests/integration/test_segment_nonleaf_budgets.py tests/ir/test_segment_nonleaf_native.py
 QA_PYTEST_TARGETS += tests/ir/test_segment_nonleaf_contracts.py tests/integration/test_segment_nonleaf_budgets.py
-LINTERS_DEV_MYPY_FILES += inertia/lowering/input_offset_value.py
+LINTERS_DEV_TY_FILES += inertia/lowering/input_offset_value.py
 QA_TYPED_FILES += inertia/lowering/input_offset_value.py
 QA_RUFF_TARGETS += inertia/lowering/input_offset_value.py tests/lowering/test_x86_16_input_offset_value.py tests/lowering/x86_16_native_call_fixtures.py
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_input_offset_value.py
@@ -3763,23 +3758,23 @@ QA_TYPED_FILES += inertia/ir/direct_call_segment_entry.py
 QA_RUFF_TARGETS += inertia/ir/direct_call_segment_entry.py tests/ir/test_x86_16_direct_call_segment_entry.py tests/ir/test_x86_16_direct_call_segment_entry_integrity.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_direct_call_segment_entry.py tests/ir/test_x86_16_direct_call_segment_entry_integrity.py
 
-LINTERS_DEV_MYPY_FILES += inertia/ir/direct_call_segment_entry_binding.py
+LINTERS_DEV_TY_FILES += inertia/ir/direct_call_segment_entry_binding.py
 QA_TYPED_FILES += inertia/ir/direct_call_segment_entry_binding.py
 QA_RUFF_TARGETS += inertia/ir/direct_call_segment_entry_binding.py tests/ir/test_x86_16_direct_call_segment_entry_provenance.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_direct_call_segment_entry_provenance.py
-LINTERS_DEV_MYPY_FILES += inertia/ir/direct_call_segment_context.py
+LINTERS_DEV_TY_FILES += inertia/ir/direct_call_segment_context.py
 QA_TYPED_FILES += inertia/ir/direct_call_segment_context.py
 QA_RUFF_TARGETS += inertia/ir/direct_call_segment_context.py tests/ir/test_x86_16_direct_call_segment_context.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_direct_call_segment_context.py
-LINTERS_DEV_MYPY_FILES += inertia/alias/saved_stack_store_window.py
+LINTERS_DEV_TY_FILES += inertia/alias/saved_stack_store_window.py
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
-LINTERS_DEV_MYPY_FILES += inertia/ir/memory_offset_word_value.py
+LINTERS_DEV_TY_FILES += inertia/ir/memory_offset_word_value.py
 QA_TYPED_FILES += inertia/ir/memory_offset_word_value.py
 QA_RUFF_TARGETS += inertia/ir/memory_offset_word_value.py tests/ir/test_x86_16_memory_offset_word_value.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_memory_offset_word_value.py
 
-LINTERS_DEV_MYPY_FILES += inertia/frontend/x86_16/frontend_block_partition.py
+LINTERS_DEV_TY_FILES += inertia/frontend/x86_16/frontend_block_partition.py
 QA_TYPED_FILES += inertia/frontend/x86_16/frontend_block_partition.py
 QA_RUFF_TARGETS += inertia/frontend/x86_16/frontend_block_partition.py tests/frontend/test_x86_16_frontend_block_partition.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_frontend_block_partition.py
@@ -3900,7 +3895,7 @@ QA_PYTEST_TARGETS += tools/dev/tests/test_workspace_sandbox.py
 REPEATED_STORE_FILES := inertia/frontend/x86_16/frontend_repeated_store8616.py \
 	inertia/ir/real16_repeated_store8616.py
 QA_TYPED_FILES += $(REPEATED_STORE_FILES)
-LINTERS_DEV_MYPY_FILES += $(REPEATED_STORE_FILES)
+LINTERS_DEV_TY_FILES += $(REPEATED_STORE_FILES)
 QA_RUFF_TARGETS += $(REPEATED_STORE_FILES)
 DECLARED_INTERRUPT_FILES := inertia/frontend/real16_device_info_response8616.py inertia/frontend/real16_version_response8616.py \
 	inertia/frontend/real16_resize_response8616.py \
@@ -3912,54 +3907,54 @@ DECLARED_INTERRUPT_FILES := inertia/frontend/real16_device_info_response8616.py 
 DECLARED_INTERRUPT_TESTS := tests/ir/test_x86_16_declared_interrupt_boundary.py \
 	tests/ir/test_x86_16_declared_interrupt_collision.py
 QA_TYPED_FILES += $(DECLARED_INTERRUPT_FILES)
-LINTERS_DEV_MYPY_FILES += $(DECLARED_INTERRUPT_FILES)
+LINTERS_DEV_TY_FILES += $(DECLARED_INTERRUPT_FILES)
 QA_RUFF_TARGETS += $(DECLARED_INTERRUPT_FILES) $(DECLARED_INTERRUPT_TESTS)
 QA_PYTEST_TARGETS += $(DECLARED_INTERRUPT_TESTS)
 # Declared-call transport and projected-call block authentication owners.
 QA_TYPED_FILES += inertia/cli/declared_call_transport.py inertia/frontend/x86_16/declared_external_call_evidence.py
-LINTERS_DEV_MYPY_FILES += inertia/cli/declared_call_transport.py inertia/frontend/x86_16/declared_external_call_evidence.py inertia/semantics/call_projection_blocks.py
+LINTERS_DEV_TY_FILES += inertia/cli/declared_call_transport.py inertia/frontend/x86_16/declared_external_call_evidence.py inertia/semantics/call_projection_blocks.py
 QA_RUFF_TARGETS += inertia/cli/declared_call_transport.py inertia/frontend/x86_16/declared_external_call_evidence.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_binary_callee_relative_call_coordinates.py
 QA_PYTEST_TARGETS += tests/cli/test_x86_16_mapped_backward_boundary.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_local_call_evidence.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_local_evidence_epoch.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_version.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_version.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_version.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_version.py tools/dosunit/tests/test_real16_program_version.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_version.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_resize.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_resize.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_resize.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_resize.py tools/dosunit/tests/test_real16_program_resize.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_resize.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_memory.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_memory.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_memory.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_memory.py tools/dosunit/tests/test_real16_program_memory.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_memory.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_interrupts.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_interrupts.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_interrupts.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_interrupts.py tools/dosunit/tests/test_real16_program_interrupts.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_interrupts.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_vectors.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_vectors.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_vectors.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_vectors.py tools/dosunit/tests/test_real16_program_vectors.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_vectors.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_device_info.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_device_info.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_device_info.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_device_info.py tools/dosunit/tests/test_real16_program_device_info.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_device_info.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_video.py tools/dosunit/runtime/real16_program_video_boundary.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_video.py tools/dosunit/runtime/real16_program_video_boundary.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_video.py tools/dosunit/runtime/real16_program_video_boundary.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_video.py tools/dosunit/runtime/real16_program_video_boundary.py tools/dosunit/tests/test_real16_program_video.py tools/dosunit/tests/test_real16_program_video_policy.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_video.py tools/dosunit/tests/test_real16_program_video_policy.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_video_state.py tools/dosunit/runtime/real16_video_state_boundary.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_video_state.py tools/dosunit/runtime/real16_video_state_boundary.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_video_state.py tools/dosunit/runtime/real16_video_state_boundary.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_video_state.py tools/dosunit/runtime/real16_video_state_boundary.py tools/dosunit/tests/test_real16_video_state_policy.py tools/dosunit/tests/test_real16_video_state_boundary.py tools/dosunit/tests/test_real16_program_video_state.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_video_state_policy.py tools/dosunit/tests/test_real16_video_state_boundary.py tools/dosunit/tests/test_real16_program_video_state.py
 QA_TYPED_FILES += tools/dosunit/runtime/real16_program_rom.py
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_program_rom.py
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_program_rom.py
 # SegOffset/LinearRange own the typed coordinates consumed by these contracts;
-# MyPy's skipped imports otherwise turn their fields into Any in this lane.
-LINTERS_DEV_MYPY_FILES += tools/dosunit/runtime/real16_replay_model.py
+# check both the provider and its consumers in this lane.
+LINTERS_DEV_TY_FILES += tools/dosunit/runtime/real16_replay_model.py
 QA_RUFF_TARGETS += tools/dosunit/runtime/real16_program_rom.py tools/dosunit/tests/test_real16_program_rom.py tools/dosunit/tests/test_real16_program_rom_integration.py
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_program_rom.py tools/dosunit/tests/test_real16_program_rom_integration.py
 
@@ -4415,7 +4410,7 @@ QA_PYTEST_TARGETS += \
 
 # Callee-bound modular input typing must retain foreign-callee, unknown SSA,
 # pointer/condition-conflict and five-stage evidence refusal controls.
-LINTERS_DEV_MYPY_FILES += inertia/lowering/modular_argument_type_facts.py
+LINTERS_DEV_TY_FILES += inertia/lowering/modular_argument_type_facts.py
 QA_TYPED_FILES += inertia/lowering/modular_argument_type_facts.py
 QA_RUFF_TARGETS += \
 	inertia/lowering/modular_argument_type_facts.py \
@@ -4425,7 +4420,7 @@ QA_PYTEST_TARGETS += \
 
 # Optional signatures must not truncate independently closed binary callers;
 # unknown bodies and genuine neighboring library boundaries remain refused.
-LINTERS_DEV_MYPY_FILES += inertia/cli/discovery_candidate_ranges.py
+LINTERS_DEV_TY_FILES += inertia/cli/discovery_candidate_ranges.py
 QA_RUFF_TARGETS += \
 	tests/cli/test_cli_caller_range_binary_bounds.py
 QA_PYTEST_TARGETS += \
@@ -4435,12 +4430,12 @@ QA_PYTEST_TARGETS += \
 QA_RUFF_TARGETS += tests/frontend/test_x86_16_near_pointer_native_runtime.py
 
 # Logical PUSH transport is a typed input contract, not pointer or segment proof.
-LINTERS_DEV_MYPY_FILES += inertia/lowering/interprocedural_storage_logical_input_contracts.py
+LINTERS_DEV_TY_FILES += inertia/lowering/interprocedural_storage_logical_input_contracts.py
 QA_TYPED_FILES += inertia/lowering/interprocedural_storage_logical_input_contracts.py
 QA_RUFF_TARGETS += inertia/lowering/interprocedural_storage_logical_input_contracts.py
 
 # Disposable focused-job concurrency keeps serial IPC and per-job budgets.
-LINTERS_DEV_MYPY_FILES += tools/dev/batch_decompile_scheduler.py
+LINTERS_DEV_TY_FILES += tools/dev/batch_decompile_scheduler.py
 QA_TYPED_FILES += tools/dev/batch_decompile_scheduler.py
 QA_RUFF_TARGETS += \
 	tools/dev/batch_decompile_scheduler.py \
@@ -4455,7 +4450,7 @@ QA_PYTEST_TARGETS += \
 	tests/integration/test_msc6_batch_worker_budget.py
 
 # Binary-bound recursive component contracts; unresolved model scope stays conditional.
-LINTERS_DEV_MYPY_FILES += tools/dosunit/recursive_proofs/real16_normal_outcome_scope.py
+LINTERS_DEV_TY_FILES += tools/dosunit/recursive_proofs/real16_normal_outcome_scope.py
 QA_TYPED_FILES += tools/dosunit/recursive_proofs/real16_normal_outcome_scope.py
 QA_RUFF_TARGETS += tools/dosunit/recursive_proofs/real16_normal_outcome_scope.py tools/dosunit/tests/test_real16_normal_outcome_scope.py
 QA_TYPED_FILES += \
@@ -4696,7 +4691,7 @@ QA_RUFF_TARGETS += tools/dosunit/ssa/ssa_selection.py tools/dosunit/tests/test_r
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_selected_lowering.py
 
 # Shared direct-evidence deadline ownership.
-LINTERS_DEV_MYPY_FILES += inertia/ir/direct_evidence_deadline.py
+LINTERS_DEV_TY_FILES += inertia/ir/direct_evidence_deadline.py
 QA_TYPED_FILES += inertia/ir/direct_evidence_deadline.py
 
 # Saved-comparator diagnostics and complete accounting controls.
@@ -4715,35 +4710,35 @@ include reference/components.mk
 
 PYRIGHT_SELECTED_FILES := $(filter $(QA_TYPED_FILES),$(PY_FILES))
 PYRIGHT_SKIPPED_FILES := $(filter-out $(QA_TYPED_FILES),$(PY_FILES))
-MYPY_SELECTED_FILES := $(filter $(QA_TYPED_FILES),$(PY_FILES))
+TY_SELECTED_FILES := $(filter $(QA_TYPED_FILES),$(PY_FILES))
 # Keep the worker facade's owned error and integer-parsing contracts visible.
 ifneq ($(filter tools/dosunit/runtime/kvikdos_backend.py tools/dosunit/runtime/kvikdos_vm_worker.py,$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) tools/dosunit/contracts/model.py \
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) tools/dosunit/contracts/model.py \
 	tools/dosunit/runtime/kvikdos_vm_worker.py tools/dosunit/runtime/kvikdos_backend.py)
 endif
 # With follow_imports=skip, the entry-byte subclass needs its shared base and
 # owned IR contracts selected explicitly; checking an Any base is not proof.
-ENTRY_STACK_BYTE_MYPY_COHORT := \
+ENTRY_STACK_BYTE_TY_COHORT := \
 	inertia/alias/entry_stack_byte_contracts.py \
 	inertia/alias/entry_stack_bytes.py \
 	inertia/alias/entry_stack_pointer_snapshots.py \
 	inertia/ir/vex_operation_membership.py \
 	inertia/alias/stack_pointer_snapshots.py \
 	inertia/ir/core.py
-ifneq ($(filter $(ENTRY_STACK_BYTE_MYPY_COHORT) tests/fixtures/entry_stack_byte_test_support.py,$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) $(ENTRY_STACK_BYTE_MYPY_COHORT))
+ifneq ($(filter $(ENTRY_STACK_BYTE_TY_COHORT) tests/fixtures/entry_stack_byte_test_support.py,$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) $(ENTRY_STACK_BYTE_TY_COHORT))
 endif
 # Select owned contracts with their consumers, not skipped-import Any values.
-IR_SCALAR_VALUE_MYPY_COHORT := \
+IR_SCALAR_VALUE_TY_COHORT := \
 	inertia/ir/constant_flow.py \
 	inertia/ir/scalar_value_projection.py \
 	inertia/ir/core.py
-ifneq ($(filter $(IR_SCALAR_VALUE_MYPY_COHORT),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) $(IR_SCALAR_VALUE_MYPY_COHORT))
+ifneq ($(filter $(IR_SCALAR_VALUE_TY_COHORT),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) $(IR_SCALAR_VALUE_TY_COHORT))
 endif
-MYPY_SKIPPED_FILES := $(filter-out $(QA_TYPED_FILES),$(PY_FILES))
+TY_SKIPPED_FILES := $(filter-out $(QA_TYPED_FILES),$(PY_FILES))
 # Range consumers need their owned SSA/condition providers, not skipped Any.
-INDEXED_LOOP_RANGE_MYPY_COHORT := \
+INDEXED_LOOP_RANGE_TY_COHORT := \
 	inertia/ir/indexed_address_range_candidates.py \
 	inertia/ir/indexed_address_range_contracts.py \
 	inertia/ir/indexed_address_range_evidence.py \
@@ -4755,13 +4750,13 @@ INDEXED_LOOP_RANGE_MYPY_COHORT := \
 	inertia/ir/ssa_function.py \
 	inertia/ir/ssa.py
 # The development gate needs the same owned-provider closure as scoped checks.
-LINTERS_DEV_MYPY_FILES += $(INDEXED_LOOP_RANGE_MYPY_COHORT)
-ifneq ($(filter $(INDEXED_LOOP_RANGE_MYPY_COHORT),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) $(INDEXED_LOOP_RANGE_MYPY_COHORT))
+LINTERS_DEV_TY_FILES += $(INDEXED_LOOP_RANGE_TY_COHORT)
+ifneq ($(filter $(INDEXED_LOOP_RANGE_TY_COHORT),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) $(INDEXED_LOOP_RANGE_TY_COHORT))
 endif
 # Widening consumes owned contracts, never skipped-import Any values.
-ENTRY_STACK_WORD_MYPY_COHORT := \
-	$(ENTRY_STACK_BYTE_MYPY_COHORT) \
+ENTRY_STACK_WORD_TY_COHORT := \
+	$(ENTRY_STACK_BYTE_TY_COHORT) \
 	inertia/widening/entry_stack_word_bits.py \
 	inertia/widening/entry_stack_word_value_contracts.py \
 	inertia/widening/entry_stack_word_values.py \
@@ -4769,22 +4764,22 @@ ENTRY_STACK_WORD_MYPY_COHORT := \
 	inertia/ir/scalar_value_projection.py \
 	inertia/ir/ssa.py \
 	inertia/semantics/register_value_preservation.py
-ifneq ($(filter $(ENTRY_STACK_WORD_MYPY_COHORT),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) $(ENTRY_STACK_WORD_MYPY_COHORT))
+ifneq ($(filter $(ENTRY_STACK_WORD_TY_COHORT),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) $(ENTRY_STACK_WORD_TY_COHORT))
 endif
-ENTRY_WORD_TRANSPORT_MYPY_COHORT := \
-	$(ENTRY_STACK_WORD_MYPY_COHORT) \
+ENTRY_WORD_TRANSPORT_TY_COHORT := \
+	$(ENTRY_STACK_WORD_TY_COHORT) \
 	$(ENTRY_WORD_TRANSPORT_TYPED_FILES) \
 	inertia/ir/ssa_function.py
-ifneq ($(filter $(ENTRY_WORD_TRANSPORT_MYPY_COHORT),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) $(ENTRY_WORD_TRANSPORT_MYPY_COHORT))
+ifneq ($(filter $(ENTRY_WORD_TRANSPORT_TY_COHORT),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) $(ENTRY_WORD_TRANSPORT_TY_COHORT))
 endif
 RUFF_SELECTED_FILES := $(filter $(QA_RUFF_TARGETS),$(PY_FILES))
 RUFF_SKIPPED_FILES := $(filter-out $(QA_RUFF_TARGETS),$(PY_FILES))
 
 QA_CHANGED_TYPED_FILES := $(filter $(QA_TYPED_FILES),$(PY_CHANGED_FILES))
 # FunctionCtx and ComposeSession remain typed when selecting one call consumer.
-REAL16_CALL_MYPY_CONSUMERS := \
+REAL16_CALL_TY_CONSUMERS := \
 	tools/dosunit/compare/real16_call_indirect.py \
 	tools/dosunit/compare/real16_region_control.py \
 	tools/dosunit/compare/real16_call_execution.py \
@@ -4796,18 +4791,18 @@ REAL16_CALL_MYPY_CONSUMERS := \
 	tools/dosunit/compare/real16_loop_invariants.py \
 	tools/dosunit/compare/real16_region_transitions.py \
 	tools/dosunit/compare/real16_region_proof.py
-ifneq ($(filter $(REAL16_CALL_MYPY_CONSUMERS),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) tools/dosunit/compare/real16_call_contracts.py)
+ifneq ($(filter $(REAL16_CALL_TY_CONSUMERS),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) tools/dosunit/compare/real16_call_contracts.py)
 endif
 # Proof adapters need the owned status/state and serialization contracts typed together.
-REGISTER_PROOF_MYPY_CONSUMERS := \
+REGISTER_PROOF_TY_CONSUMERS := \
 	tools/dosunit/ssa/ssa_output_lemmas.py \
 	tools/dosunit/contracts/register_state_relations.py \
 	tools/dosunit/contracts/proof_scope.py \
 	tools/dosunit/compare/real16_region_proof.py \
 	tools/dosunit/compare/flat32_cfg_regions.py
-ifneq ($(filter $(REGISTER_PROOF_MYPY_CONSUMERS),$(PY_FILES)),)
-MYPY_SELECTED_FILES := $(sort $(MYPY_SELECTED_FILES) \
+ifneq ($(filter $(REGISTER_PROOF_TY_CONSUMERS),$(PY_FILES)),)
+TY_SELECTED_FILES := $(sort $(TY_SELECTED_FILES) \
 	tools/dosunit/contracts/proof_contracts.py tools/dosunit/contracts/proof_obligations.py \
 	tools/dosunit/reporting/proof_serialization.py tools/dosunit/contracts/register_state_relations.py \
 	tools/dosunit/contracts/register_affine_relations.py)
@@ -5068,28 +5063,28 @@ type-ratchet-changed:
 pyright-all:
 	$(Q)$(PYRIGHT_CMD_BASE)
 
-mypy:
-	$(Q)$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS) --cache-dir .mypy_cache --config-file pyproject.toml $(sort $(QA_TYPED_FILES))
+ty:
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(sort $(QA_TYPED_FILES))
 
-# Import skipping must not erase contracts from the promoted type inventory.
+# Check the complete promoted type inventory by default.
 # Explicit command-line file selections still override this default context.
-mypy-dev: LINTERS_DEV_MYPY_FILES += $(QA_TYPED_FILES)
-mypy-dev:
-	$(Q)$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS) --cache-dir .mypy_cache --config-file pyproject.toml $(sort $(LINTERS_DEV_MYPY_FILES))
+ty-dev: LINTERS_DEV_TY_FILES += $(QA_TYPED_FILES)
+ty-dev:
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(sort $(LINTERS_DEV_TY_FILES))
 
-mypy-files:
-	@test -n "$(strip $(PY_FILES))" || (echo 'mypy-files: no Python files selected'; exit 0)
-	@if [ -n "$(strip $(MYPY_SELECTED_FILES))" ]; then \
-		$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS) --cache-dir .mypy_cache --config-file pyproject.toml $(MYPY_SELECTED_FILES); \
+ty-files:
+	@test -n "$(strip $(PY_FILES))" || (echo 'ty-files: no Python files selected'; exit 0)
+	@if [ -n "$(strip $(TY_SELECTED_FILES))" ]; then \
+		$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(TY_SELECTED_FILES); \
 	else \
-		echo "mypy-files: no promoted typed files selected"; \
+		echo "ty-files: no promoted typed files selected"; \
 	fi
-	@if [ -n "$(strip $(MYPY_SKIPPED_FILES))" ]; then \
-		echo "mypy-files: skipped legacy files not in QA_TYPED_FILES: $(MYPY_SKIPPED_FILES)"; \
+	@if [ -n "$(strip $(TY_SKIPPED_FILES))" ]; then \
+		echo "ty-files: skipped legacy files not in QA_TYPED_FILES: $(TY_SKIPPED_FILES)"; \
 	fi
 
-mypy-all:
-	$(Q)$(PYTHON) -m mypy $(MYPY_OUTPUT_FLAGS) --cache-dir .mypy_cache --config-file pyproject.toml
+ty-all:
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)
 
 mypyc:
 	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
@@ -5123,6 +5118,9 @@ unused-python-files:
 
 lizard:
 	$(Q)$(PYTHON) -m lizard $(LIZARD_OUTPUT_FLAGS) -l python -C 10 -i -1 tools inertia/cli
+
+lizard-ada:
+	$(Q)$(PYTHON) -m lizard $(LIZARD_OUTPUT_FLAGS) -l python -C 10 tools/ada_script
 
 lizard-dev:
 	$(Q)$(PYTHON) -m lizard $(LIZARD_OUTPUT_FLAGS) -l python -C 10 -i -1 $(LINTERS_DEV_LIZARD_PATHS)
@@ -5237,14 +5235,14 @@ monkeytype-apply:
 types: monkeytype-trace monkeytype-apply
 
 # Source-bound native terminal targets at the Clinic conversion boundary.
-LINTERS_DEV_MYPY_FILES += inertia/frontend/x86_16/clinic_terminal_control.py
+LINTERS_DEV_TY_FILES += inertia/frontend/x86_16/clinic_terminal_control.py
 QA_TYPED_FILES += inertia/frontend/x86_16/clinic_terminal_control.py
 QA_RUFF_TARGETS += inertia/frontend/x86_16/clinic_terminal_control.py tests/frontend/test_x86_16_clinic_terminal_control.py
 QA_RUFF_TARGETS += tests/cli/test_x86_16_clinic_binary_terminal_control.py
 QA_PYTEST_TARGETS += tests/frontend/test_x86_16_clinic_terminal_control.py
 
 # Function-entry proof transport authenticates the complete Clinic context.
-LINTERS_DEV_MYPY_FILES += inertia/ir/entry_jump_transport.py inertia/frontend/x86_16/clinic_entry_jump_transport.py inertia/frontend/x86_16/clinic_conversion_source.py
+LINTERS_DEV_TY_FILES += inertia/ir/entry_jump_transport.py inertia/frontend/x86_16/clinic_entry_jump_transport.py inertia/frontend/x86_16/clinic_conversion_source.py
 QA_TYPED_FILES += inertia/ir/entry_jump_transport.py inertia/frontend/x86_16/clinic_entry_jump_transport.py inertia/frontend/x86_16/clinic_conversion_source.py
 QA_RUFF_TARGETS += inertia/ir/entry_jump_transport.py inertia/frontend/x86_16/clinic_entry_jump_transport.py inertia/frontend/x86_16/clinic_conversion_source.py
 QA_RUFF_TARGETS += tests/frontend/test_x86_16_clinic_context_mutations.py
@@ -5319,7 +5317,7 @@ QA_RUFF_TARGETS += inertia/ir/real16_census_fact_ownership.py tests/ir/test_real
 QA_PYTEST_TARGETS += tests/ir/test_real16_census_fact_ownership.py
 
 # Reviewed evidence owners in the development typing cohort.
-LINTERS_DEV_MYPY_FILES += inertia/alias/stack_pointer_alias_map.py inertia/postprocess/optimization/rule_runtime.py tools/dosunit/recursive_proofs/recursive_joint_identity.py
+LINTERS_DEV_TY_FILES += inertia/alias/stack_pointer_alias_map.py inertia/postprocess/optimization/rule_runtime.py tools/dosunit/recursive_proofs/recursive_joint_identity.py
 
 # Machine-uninitialized frame reads: IR evidence the def-use walk consumes.
 QA_TYPED_FILES += inertia/ir/machine_uninitialized_stack_reads.py

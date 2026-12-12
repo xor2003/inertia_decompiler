@@ -1477,12 +1477,13 @@ _DECOMPILER_MAP_FORBIDDEN_MARKERS = (
 
 _MAKEFILE_MARKERS = (
     "check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files",
-    "check-all: ruff-all pyright-all type-ratchet-changed architecture-check agent-context-check test-ownership-check pytest-all",
+    "$(call run-linters,ruff-all,ty-all pyright-all mypyc type-ratchet-changed PYRIGHT_WATCH=0)",
+    "check-all: linters-all architecture-check agent-context-check test-ownership-check pytest-all",
     "$(PYTHON) tools/dev/check_changed_non_test_types.py $(TYPE_RATCHET_SELECTED_FILES)",
     "QA_CHANGED_TYPED_FILES := $(filter $(QA_TYPED_FILES),$(PY_CHANGED_FILES))",
     "RUFF_SELECTED_FILES := $(filter $(QA_RUFF_TARGETS),$(PY_FILES))",
     "RUFF_SKIPPED_FILES := $(filter-out $(QA_RUFF_TARGETS),$(PY_FILES))",
-    "$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS) $(RUFF_SELECTED_FILES)",
+    "$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS) $(RUFF_SELECTED_FILES)",
     "ruff-files: skipped legacy files not in QA_RUFF_TARGETS:",
     "TYPE_RATCHET_SELECTED_FILES := $(PY_FILES)",
     "quality: linters type-ratchet-changed decompiler-check",
@@ -7752,7 +7753,7 @@ def _check_promoted_typed_future_annotations(repo_root: Path = REPO_ROOT) -> tup
     return tuple(violations)
 
 
-_TYPING_DECLARATION_FACTORIES: frozenset[str] = frozenset({"typing.TypeVar", "typing.TypeAliasType"})
+_TYPING_DECLARATION_FACTORIES: frozenset[str] = frozenset({"typing.TypeVar", "typing.ParamSpec", "typing.TypeAliasType"})
 
 
 def _typing_node_writes(node: ast.AST) -> set[str] | None:

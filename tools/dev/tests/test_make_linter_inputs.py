@@ -4,7 +4,6 @@ import json
 import shlex
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SEGMENT_OWNER = "inertia/ir/native_segment_live_out.py"
 
 
-@pytest.mark.parametrize("target", ["ruff", "mypy"])
+@pytest.mark.parametrize("target", ["ruff", "ty"])
 def test_make_linter_receives_paths_and_segment_owner(target: str) -> None:
     command = subprocess.run(
         ["make", "--no-print-directory", "-n", target, "Q=", f"PYTHON={sys.executable}"],
@@ -34,16 +33,6 @@ def test_unused_file_scan_includes_canonical_namespace() -> None:
     assert command.returncode == 0, command.stderr
     arguments = shlex.split(command.stdout.replace("\\\n", " "))
     assert {"inertia", "tools"} <= set(arguments)
-
-
-def test_native_stack_anchor_contract_is_typed_in_reduced_mypy_scopes() -> None:
-    """Do not erase the coordinate type when its consumer is checked alone."""
-    with (REPO_ROOT / "pyproject.toml").open("rb") as source:
-        config = tomllib.load(source)
-    owner = "inertia.ir.native_stack_anchor"
-    matching = [rule for rule in config["tool"]["mypy"]["overrides"] if owner in rule.get("module", [])]
-    assert matching
-    assert all(rule.get("follow_imports") == "normal" for rule in matching)
 
 
 def _ruff_codes(source: str) -> set[str]:

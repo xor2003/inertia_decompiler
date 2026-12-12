@@ -50,7 +50,7 @@ REVIEWED_TEST_MODULE_LAYERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxy
         "tests/integration/test_x86_16_reinitbars_execution.py": ("tooling/gates",),
         "tests/integration/test_x86_16_setgear_behavior.py": ("tooling/gates",),
         "tests/integration/test_x86_16_tidshowrange_behavior.py": ("tooling/gates",),
-        "tests/lowering/test_x86_16_mypy_monkeytype_targets.py": ("tooling/gates",),
+        "tests/lowering/test_x86_16_ty_monkeytype_targets.py": ("tooling/gates",),
         "tests/cli/test_x86_16_msc6_regressions.py": ("inertia/cli",),
         "tests/integration/test_x86_16_msc6_sort_patterns_regression.py": ("inertia/cli",),
         "tests/integration/test_x86_16_segment_association.py": ("inertia/lowering", "inertia/cli"),

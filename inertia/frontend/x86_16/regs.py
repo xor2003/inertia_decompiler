@@ -6,11 +6,13 @@ Forbidden: semantic recovery, alias ownership, lowering, structuring, or rewrite
 """
 
 from __future__ import annotations
+
 import typing
+from enum import Enum, IntEnum
+
 import cython
 
-from enum import Enum, IntEnum
-E = typing.TypeVar("E")
+E = typing.TypeVar("E", bound=IntEnum)
 
 
 class reg32_t(IntEnum):
@@ -120,7 +122,7 @@ def coerce_sgreg_t(value: object) -> sgreg_t:
 
 
 @cython.ccall
-def register_name_8616(value: object) -> object:
+def register_name_8616(value: object) -> str:
     """Return the lowercase canonical name for a known 86:16 register."""
     if isinstance(value, Enum):
         return value.name.lower()
