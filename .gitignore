@@ -53,6 +53,8 @@ SORTD.failed-*.dec
 
 # Generated large catalog artifacts
 signature_catalogs/all_compilers.pat
+signature_catalogs/extra_compilers.pat
+signature_catalogs/watcom16.pat
 signature_catalogs/catalog_specs.pickle
 
 # Local comparison exports and agent harness (not repository inputs)
