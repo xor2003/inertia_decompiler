@@ -8,18 +8,18 @@ does not classify IR, Alias, Widening, call arguments, or rendered C.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import contextlib
+import dataclasses
 import logging
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import cast
 
 import angr
+import cython
 
+from inertia.cli.function_graph_extent_repair import FunctionGraphOutsideRegionError
 from inertia.ir.function_readiness_contracts import bind_function_source_owner_8616
 from inertia.lowering.project_callee_callsite_collection import (
     collect_complete_project_callee_callsites_8616,
@@ -37,7 +37,6 @@ from .program_callsite_cache import (
     program_callsite_evidence_from_project_8616,
     store_program_callsite_cache_8616,
 )
-import dataclasses
 
 log: logging.Logger = logging.getLogger(__name__)
 
@@ -64,15 +63,21 @@ def recover_direct_indexed_alias_catalog_8616(
     evidence_project = isolated_discovery_evidence_project_8616(
         cast(angr.Project, source_project)
     )
-    with contextlib.redirect_stdout(sys.stderr):
-        recovered = _recover_fast_exe_catalog(
-            evidence_project,
-            timeout=max(1, timeout),
-            window=max(1, window),
-            low_memory=False,
-            limit=None,
-            seed_calling_conventions_enabled=False,
-        )
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            recovered = _recover_fast_exe_catalog(
+                evidence_project,
+                timeout=max(1, timeout),
+                window=max(1, window),
+                low_memory=False,
+                limit=None,
+                seed_calling_conventions_enabled=False,
+            )
+    except FunctionGraphOutsideRegionError as exc:
+        # No partial census may authorize alias widening. Direct function
+        # recovery still has its own independent graph and validation gates.
+        log.warning("indexed Alias program context refused: %s", exc)
+        return None
     catalog = _source_region_catalog_evidence_8616(evidence_project)
     if catalog is None or not catalog.complete:
         log.warning(

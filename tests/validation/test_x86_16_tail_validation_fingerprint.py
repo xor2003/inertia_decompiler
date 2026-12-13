@@ -1058,6 +1058,9 @@ def test_expr_fingerprint_elides_zero_mul_inside_or_guard():
 
 
 def test_expr_fingerprint_does_not_cache_temporary_simplified_rebuilds(monkeypatch):
+    from tests.ir.source_module import load_source_module
+
+    tail_validation_fingerprint_module = load_source_module("inertia.validation.tail_validation_fingerprint")
     codegen = _DummyCodegen()
     project = codegen.project
     project._inertia_tail_validation_snapshot_expr_cache_enabled_8616 = True
@@ -1078,7 +1081,7 @@ def test_expr_fingerprint_does_not_cache_temporary_simplified_rebuilds(monkeypat
         codegen=codegen,
     )
 
-    assert _expr_fingerprint(expr, project) == "Add(stack_slot:SS:BP+0x4:size2,const:1)"
+    assert tail_validation_fingerprint_module._expr_fingerprint(expr, project) == "Add(stack_slot:SS:BP+0x4:size2,const:1)"
     cache = getattr(project, "_inertia_tail_validation_expr_fingerprint_cache_8616", {})
 
     assert rebuilt_ids

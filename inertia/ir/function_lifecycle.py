@@ -11,22 +11,22 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import hashlib
+import operator
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
 from typing import Protocol, cast
+
+import cython
 
 from .function_readiness_contracts import (
     FUNCTION_LIFECYCLE_STAGES_8616,
     FunctionLifecycleStage8616,
     FunctionSourceRevision8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "FunctionLifecycle8616",
@@ -184,6 +184,14 @@ class FunctionLifecycleState8616:
     source_revision: FunctionSourceRevision8616 | None = None
     ir_body_digest: object = None
 
+    def __reduce__(self) -> tuple[type[FunctionLifecycleState8616], tuple[object, ...]]:
+        """Use the owned constructor across Python and native cache writers.
+
+        The cache codec resets lifecycle evidence on both write and read.
+        Direct round trips retain the fields without a Cython unpickling helper.
+        """
+        return type(self), (self.publications, self.evaluations, self.source_revision, self.ir_body_digest)
+
     @cython.ccall
     def bind_source(self, revision: FunctionSourceRevision8616 | None, body_digest: object) -> None:
         """Bind one state to one immutable accepted raw-IR generation."""
@@ -266,6 +274,14 @@ class FunctionLifecycle8616:
 
     state: FunctionLifecycleState8616 = field(default_factory=FunctionLifecycleState8616)
     function_addr: int | None = None
+
+    def __reduce__(self) -> tuple[type[FunctionLifecycle8616], tuple[object, ...]]:
+        """Use the owned constructor across Python and native cache writers.
+
+        The cache codec resets lifecycle evidence on both write and read.
+        Direct round trips retain the fields without a Cython unpickling helper.
+        """
+        return type(self), (self.state, self.function_addr)
 
     @cython.ccall
     def require_owner(self, function_addr: cython.longlong) -> None:

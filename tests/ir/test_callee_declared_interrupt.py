@@ -2,14 +2,16 @@
 
 import pytest
 
-from inertia.ir import real16_invocation_domain as owner
 from tests.ir import test_x86_16_declared_interrupt_boundary as native
+from tests.ir.source_module import load_source_module
 from tools.dosunit.runtime.real16_declared_invocation8616 import declared_int21_version_service_8616
 
 
 @pytest.mark.parametrize(("declared", "ordinary"), [(True, False), (False, False), (True, True)])
 def test_native_declared_interrupt_in_callee_walk(monkeypatch: pytest.MonkeyPatch, declared: bool, ordinary: bool) -> None:
     """Authenticated native interrupt effects survive a callee-scope walk."""
+    owner = load_source_module("inertia.ir.real16_invocation_domain")
+    monkeypatch.setattr(native, "prove_real16_invocation_domain_8616", owner.prove_real16_invocation_domain_8616)
     boot = native._boot()
     project, _boundary, _artifact, coverage = native._world(boot)
     service = declared_int21_version_service_8616(boot.environment, caller_addr=native.MODULE_BASE, callsite_addr=native.INT_ADDR)

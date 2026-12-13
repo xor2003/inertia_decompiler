@@ -28,9 +28,20 @@ from .entry_jump_domain import (
     collect_pending_terminal_jumps_8616,
 )
 from .near_return_continuation_view import ScopedNearReturnContinuationView8616, _scope_binds_premise_8616
+from .real16_declared_interrupt8616 import (
+    DeclaredDeviceInfoConsumption8616,
+    DeclaredInterruptService8616,
+    DeclaredResizeConsumption8616,
+    DeclaredServiceConsumption8616,
+    DeclaredVectorConsumption8616,
+    _relation_sha256_8616,
+    service_relation_for_8616,
+)
 from .real16_invocation_domain import (
     Real16CallChainLink8616,
     Real16InvocationDomain8616,
+    _BootEvidence8616,
+    _invocation_boot_evidence_8616,
     prove_fresh_real16_chained_invocation_domain_8616,
 )
 from .scoped_control_obligations import _continuation_effective_blocks_8616, _obligation_surface_failure_8616
@@ -386,20 +397,47 @@ class ScopedNativeReturnView8616:
         blocks = _materialize_terminal_jumps_8616(artifact, admitted) if admitted else artifact.blocks
         return _partition_projection_8616(artifact, scope, blocks, successors, admitted)
 
+
+def _startup_return_relation_8616(
+    boot: _BootEvidence8616, caller: int, receipt: object,
+) -> DeclaredInterruptService8616 | None:
+    """Reconstruct a launch service using only selectors recorded by the census."""
+    if isinstance(receipt, DeclaredVectorConsumption8616):
+        selector = receipt.number
+    elif isinstance(receipt, DeclaredResizeConsumption8616):
+        selector = receipt.request_ax & 0xff
+    elif isinstance(receipt, (DeclaredServiceConsumption8616, DeclaredDeviceInfoConsumption8616)):
+        selector = receipt.selector
+    else:
+        return None
+    relation = service_relation_for_8616(
+        (), caller_addr=caller, callsite_addr=receipt.callsite_addr,
+        vector=receipt.vector, function=receipt.function, selector=selector,
+        environment_sha256=boot.environment_digest, environment=boot.environment,
+    )
+    if isinstance(relation, DeclaredInterruptService8616) and _relation_sha256_8616(relation) == receipt.relation_sha256:
+        return relation
+    return None
+
+
 def _intersect_return_services_8616(
     scope: Real16InvocationDomain8616, function_addr: int, sites: frozenset[int],
     effects: dict[int, frozenset[str]],
 ) -> None:
     """Intersect all visits and discard a site if a receipt belongs to another caller."""
-    from .real16_declared_interrupt8616 import _relation_sha256_8616
     from .segment_state_transfer import SEGMENT_REGISTERS
 
     relations = {_relation_sha256_8616(r): r for r in scope.declared_services if r.caller_addr == function_addr}
+    boot = None
+    if not scope.declared_services and scope.service_consumptions:
+        boot = _invocation_boot_evidence_8616(scope.boot)
     ambiguous = set()
     for receipt in scope.service_consumptions:
         if receipt.callsite_addr not in sites:
             continue
         relation = relations.get(receipt.relation_sha256)
+        if relation is None and isinstance(boot, _BootEvidence8616):
+            relation = _startup_return_relation_8616(boot, function_addr, receipt)
         if relation is None or relation.callsite_addr != receipt.callsite_addr:
             ambiguous.add(receipt.callsite_addr)
             continue

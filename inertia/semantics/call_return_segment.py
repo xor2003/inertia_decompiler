@@ -15,20 +15,23 @@ operand width and explicit cleanup must agree on every terminal path.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
 from typing import Protocol, cast
 
+import cython
 from angr import Project
 from angr.knowledge_plugins.functions.function import Function
 from capstone import CsInsn
 from capstone.x86_const import X86_INS_CALL, X86_INS_PUSH, X86_INS_RET, X86_INS_RETF, X86_OP_IMM, X86_OP_REG, X86_REG_CS
 from pyvex.stmt import IMark, Put, Store
+
+from inertia.frontend.x86_16.function_knowledge_base import function_knowledge_base_8616
 
 from .call_return_frame_effects import CallReturnFrameEffectRole8616
 from .terminal_stack_cleanup import (
@@ -36,9 +39,6 @@ from .terminal_stack_cleanup import (
     TerminalStackCleanupEvidence8616,
     terminal_stack_cleanup_at_address_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 
 class ReturnSegmentRefusal8616(StrEnum):
@@ -160,14 +160,15 @@ def callee_return_evidence_8616(project: Project, target: cython.longlong) -> Te
     return terminal_stack_cleanup_at_address_8616(project, target)
 
 
-def _callee_refusal_8616(project: Project, target: cython.longlong) -> ReturnSegmentRefusal8616 | None:
-    """Require all known callee endpoints to be compatible plain far returns."""
+def _callee_refusal_8616(project: Project, function: Function, target: cython.longlong) -> ReturnSegmentRefusal8616 | None:
+    """Require an owned callee and prove the return from its graph or mapped body."""
     callee: object
     frames: object
-    callee = project.kb.functions.get(target)
-    if not isinstance(callee, Function):
+    callee = function_knowledge_base_8616(project, function).functions.get(target)
+    if not isinstance(callee, Function) or not _real_function_8616(callee):
         return ReturnSegmentRefusal8616.UNKNOWN_CALLEE
-    if not callee.is_simprocedure and not callee.is_plt and not callee.block_addrs_set:
+    frames = collect_function_return_frames_8616(project, callee)
+    if frames is None:
         evidence = callee_return_evidence_8616(project, target)
         if not evidence.complete:
             return ReturnSegmentRefusal8616.UNKNOWN_CALLEE
@@ -176,9 +177,6 @@ def _callee_refusal_8616(project: Project, target: cython.longlong) -> ReturnSeg
         if evidence.consistent_return_operand_bits != 16 or evidence.consistent_cleanup != 0:
             return ReturnSegmentRefusal8616.UNSUPPORTED_WIDTH_OR_CLEANUP
         return None
-    frames = collect_function_return_frames_8616(project, callee)
-    if frames is None:
-        return ReturnSegmentRefusal8616.UNKNOWN_CALLEE
     if any(not frame.far for frame in iter(frames)):
         return ReturnSegmentRefusal8616.RETURN_MISMATCH
     if any(frame.operand_bits != 16 or frame.cleanup_bytes != 0 for frame in iter(frames)):
@@ -226,16 +224,20 @@ def _push_effects_8616(
 def _push_call_candidates_8616(
     function: Function,
     return_addrs: Mapping[cython.longlong, cython.longlong],
-    block_addr: object,
-) -> object:
+    block_addr: int | None,
+) -> dict[int, list[tuple[int, int, CsInsn, CsInsn]]]:
     """Census every push+immediate-call pair feeding a known return address."""
     block: object
     call: object
     push: object
     candidates: dict[cython.longlong, list[tuple[cython.longlong, cython.longlong, CsInsn, CsInsn]]] = {}
-    blocks = function.blocks if block_addr is None else (
-        tuple((function.get_block(block_addr),)) if block_addr in function.block_addrs_set else tuple(())
-    )
+    blocks: object
+    if block_addr is None:
+        blocks = function.blocks
+    elif block_addr in function.block_addrs_set:
+        blocks = (function.get_block(block_addr),)
+    else:
+        blocks = ()
     for block in blocks:
         if not isinstance(block.size, int) or block.size <= 0:
             continue
@@ -249,6 +251,7 @@ def _push_call_candidates_8616(
 @cython.ccall
 def _call_frame_outcome_8616(
     project: Project,
+    function: Function,
     address: cython.longlong,
     return_addr: cython.longlong,
     matches: object,
@@ -268,7 +271,7 @@ def _call_frame_outcome_8616(
         return ReturnSegmentRefusal8616.UNKNOWN_CALLEE, ()
     if 0x66 in push.prefix or 0x66 in call.prefix:
         return ReturnSegmentRefusal8616.UNSUPPORTED_WIDTH_OR_CLEANUP, ()
-    refusal = _callee_refusal_8616(project, call.operands[0].imm)
+    refusal = _callee_refusal_8616(project, function, call.operands[0].imm)
     if refusal is not None:
         return refusal, ()
     effects = _push_effects_8616(project, block_addr, block_size, push.address)
@@ -289,9 +292,9 @@ def collect_return_segment_frames_8616(
                      for addr in builtins.iter(sorted(return_addrs)))
     candidates = _push_call_candidates_8616(function, return_addrs, block_addr)
     result: list[ReturnSegmentFrame8616] = []
-    for address, return_addr in sorted(tuple(return_addrs.items())):
+    for address, return_addr in sorted(return_addrs.items()):
         refusal, effects = _call_frame_outcome_8616(
-            project, address, return_addr, candidates.get(address, [])
+            project, function, address, return_addr, candidates.get(address, [])
         )
         result.append(ReturnSegmentFrame8616(address, effects, refusal))
     return tuple(result)

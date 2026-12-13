@@ -108,6 +108,7 @@ from inertia.validation.tail_validation import (
 from inertia.validation.tail_validation_condition_context import build_x86_16_contextual_condition_fingerprints
 from inertia.validation.tail_validation_fingerprint import build_x86_16_contextual_call_fingerprints
 from inertia.validation.tail_validation_stack_policy import include_x86_16_tail_validation_stack_write
+from tests.ir.source_module import load_source_module
 
 
 class _DummyCodegen:
@@ -1194,6 +1195,7 @@ def test_tail_validation_summary_reuses_matching_boundary_context_once(monkeypat
 
 
 def test_tail_validation_summary_refuses_mismatched_boundary_context(monkeypatch):
+    tail_validation_module = load_source_module("inertia.validation.tail_validation")
     project = _project()
     codegen = _DummyCodegen()
     codegen.cfunc = SimpleNamespace(addr=0x4010, body=CStatements([], codegen=codegen))
@@ -1223,14 +1225,14 @@ def test_tail_validation_summary_refuses_mismatched_boundary_context(monkeypatch
     monkeypatch.setattr(tail_validation_module, "_build_contextual_call_summary_map", rebuild_empty)
     monkeypatch.setattr(tail_validation_module, "build_x86_16_contextual_condition_fingerprints", rebuild_empty)
 
-    summary = collect_x86_16_tail_validation_summary(
+    summary = tail_validation_module.collect_x86_16_tail_validation_summary(
         project,
         codegen,
         mode="live_out",
         boundary_fingerprint="current",
     )
 
-    assert isinstance(summary, X86_16TailValidationSummary)
+    assert isinstance(summary, tail_validation_module.X86_16TailValidationSummary)
     assert rebuilds["count"] == 3
     assert not hasattr(codegen, "_inertia_tail_validation_boundary_context_reused_8616")
     assert not hasattr(codegen, "_inertia_tail_validation_boundary_context_8616")
@@ -2461,6 +2463,7 @@ def test_tail_validation_counts_call_nested_in_direct_call_argument():
 
 
 def test_contextual_call_completion_normalizes_observed_names_before_counting(monkeypatch):
+    tail_validation_module = load_source_module("inertia.validation.tail_validation")
     project = _project()
     helper_calls = ["name:aNldiv"]
     monkeypatch.setattr(
@@ -6600,6 +6603,7 @@ def test_tail_validation_verdict_includes_collection_timing_suffix_when_enabled(
 
 
 def test_postprocess_codegen_restores_last_clean_state_on_live_out_delta(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_postprocess_per_pass_validation_enabled=True,
@@ -6654,6 +6658,7 @@ def test_postprocess_codegen_restores_last_clean_state_on_live_out_delta(monkeyp
 
 
 def test_postprocess_codegen_keeps_accepted_changes_when_live_out_stays_stable(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_postprocess_per_pass_validation_enabled=True,
@@ -6707,6 +6712,7 @@ def test_postprocess_codegen_keeps_accepted_changes_when_live_out_stays_stable(m
 
 
 def test_postprocess_codegen_rejects_non_stable_per_pass_validation_status(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_postprocess_per_pass_validation_enabled=True,
@@ -6760,6 +6766,7 @@ def test_postprocess_codegen_rejects_non_stable_per_pass_validation_status(monke
 
 
 def test_postprocess_codegen_validates_small_function_typed_conditions(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -6817,6 +6824,7 @@ def test_postprocess_codegen_validates_small_function_typed_conditions(monkeypat
 
 
 def test_postprocess_codegen_validates_small_function_global_byte_index_loop(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -6871,6 +6879,7 @@ def test_postprocess_codegen_validates_small_function_global_byte_index_loop(mon
 
 
 def test_postprocess_codegen_validates_small_function_global_byte_loop(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -6929,6 +6938,7 @@ def test_postprocess_codegen_validates_small_function_global_byte_loop(monkeypat
 
 
 def test_postprocess_codegen_continues_after_global_byte_accumulator_validation_delta(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -7042,6 +7052,7 @@ def test_postprocess_mandatory_validation_covers_late_semantic_rewriters():
 
 
 def test_postprocess_codegen_validates_small_function_after_ss_callsite_args(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -7109,6 +7120,7 @@ def test_postprocess_codegen_validates_small_function_after_ss_callsite_args(mon
 
 
 def test_postprocess_codegen_skips_heapsort_debug_regeneration_without_env(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_postprocess_per_pass_validation_enabled=False,
@@ -7161,6 +7173,7 @@ def test_postprocess_codegen_skips_heapsort_debug_regeneration_without_env(monke
 
 
 def test_postprocess_codegen_does_not_regenerate_when_no_pass_changed(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=False,
@@ -7310,6 +7323,7 @@ def test_postprocess_codegen_refuses_large_function_final_simplifier_without_loc
 
 
 def test_postprocess_codegen_refuses_large_function_annotations_without_local_validation(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     function_record = SimpleNamespace(
         block_addrs_set=tuple(range(40)),
         info={"before": True},
@@ -7402,6 +7416,7 @@ def test_postprocess_codegen_refuses_large_function_annotations_without_local_va
 
 
 def test_postprocess_force_validates_nonmandatory_large_function_pass(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     class _Functions:
         def function(self, _addr=None, **_kwargs):
             return SimpleNamespace(block_addrs_set=tuple(range(80)), info={})
@@ -7505,6 +7520,7 @@ def test_postprocess_force_validates_nonmandatory_large_function_pass(monkeypatc
 
 
 def test_postprocess_optimization_reuses_witness_without_hiding_mutation(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -7580,6 +7596,7 @@ def test_postprocess_optimization_reuses_witness_without_hiding_mutation(monkeyp
 
 
 def test_postprocess_codegen_validates_small_function_annotations(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     function_record = SimpleNamespace(
         block_addrs_set=(0x1234,),
         info={"before": True},
@@ -7717,6 +7734,7 @@ def test_postprocess_refuses_structuring_tail_validation_baseline_without_summar
 
 
 def test_postprocess_codegen_refuses_byte_heavy_function_semantic_pass_without_local_validation(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -7787,6 +7805,7 @@ def test_postprocess_codegen_refuses_byte_heavy_function_semantic_pass_without_l
 
 
 def test_postprocess_codegen_refuses_semantic_pass_after_expensive_validation_baseline(monkeypatch):
+    postprocess_stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     project = SimpleNamespace(
         arch=SimpleNamespace(name="86_16"),
         _inertia_tail_validation_enabled=True,
@@ -9554,3 +9573,33 @@ def test_stack_value_read_through_adjacent_temporary_keeps_its_fingerprint():
     assert before.exposed_stack_values
     assert after.exposed_stack_values == before.exposed_stack_values
     assert after.stack_writes == before.stack_writes
+
+
+def test_boundary_cache_requires_repeat_for_source_bound_segment_state():
+    """Cold boundaries validate fully and warm lookups recheck mutable evidence."""
+    from inertia.ir import IRFunctionArtifact
+    from inertia.ir.segment_state import SegmentStateArtifact
+
+    class SegmentCodegen(_DummyCodegen):
+        """Expose the evidence and fast cache used in this mutation test."""
+
+        _inertia_segment_state_artifact: SegmentStateArtifact
+        _inertia_tail_validation_summary_cache: dict[str, dict]
+
+    project = _project()
+    codegen = SegmentCodegen()
+    _codegen([], codegen)
+    entries = {}
+    codegen._inertia_segment_state_artifact = SegmentStateArtifact(
+        entries, {}, {}, source_artifact=IRFunctionArtifact(0x1000, ()),
+    )
+    first = collect_x86_16_tail_validation_summary(project, codegen)
+    fast_cache = codegen._inertia_tail_validation_summary_cache["boundary_entries"]
+    assert not fast_cache
+    assert collect_x86_16_tail_validation_summary(project, codegen) is first
+    assert len(fast_cache) == 1
+    assert collect_x86_16_tail_validation_summary(project, codegen) is first
+    assert len(fast_cache) == 1
+    entries[0x1000] = {}
+    collect_x86_16_tail_validation_summary(project, codegen)
+    assert len(fast_cache) == 2

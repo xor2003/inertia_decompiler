@@ -55,15 +55,51 @@ Other round trips remain `not_attempted`, and emitted mechanisms remain
 examples/compiler_coverage/*.c, `csmith_seed2`=pinned generator output.
 Each × `msc51-small` + `bc31-small`.
 
+
+## Small-model original executables, 2026-12-13
+
+The [original results](../examples/compiler_coverage/original-small-20261213.json)
+cover every runtime source outside the first batch with a null `batch`
+in the pinned matrix. Every private source matched the selected SHA-256.
+The harness used the verified registry, kvikdos, the small memory model
+and a 120-second stage limit. Each row had an expected DOS exit of 255.
+
+| Profile | Originals built | Exit 255 | Remaining failures |
+| --- | ---: | ---: | --- |
+| msc51-small | 23/24 | 22/24 | Five C2073 errors in array_init. Three C4014 warnings and exit 2 in bitfield_signed. |
+| bc31-small | 24/24 | 24/24 | None |
+
+Both `dense_switch` images have a 512-byte MZ header. Offsets below
+are hexadecimal relative to the loaded image. Each unsigned range
+check sends values above 11 to the default arm. The in-range path
+doubles the selector and jumps through a CS-relative 16-bit word.
+
+| Profile | Guard | Indexed jump | Table | First and last case targets |
+| --- | --- | --- | --- | --- |
+| msc51-small | 0072 | 007D | 0082 | 0021, 0063 |
+| bc31-small | 02C8 | 02CF | 0317 | 02D4, 030B |
+
+To reproduce each control, verify the executable digest, then start
+with a fresh copy. For each index i from 0 through 11, write the original
+word at index (i + 1) modulo 12 into the two bytes at file offset
+`512 + table + 2*i`, little endian. Keep the same DOS executable name
+and runner options. The unchanged copies exited 255. Each of the 24
+mutations exited i + 1. The JSON retains guard and jump bytes, ordered
+targets, per-copy hashes and exits. The program also checks 12 and -3.
+
+These observations establish original dispatch and oracle sensitivity.
+The matrix still requires runner receipts, generated C, rebuilt execution
+and full-program equivalence. No round-trip or matrix status changed.
+
 ## What remains
 
 - Repair the first batch's semantic/decompilation blockers, then accept all
   sixteen round trips and corruption controls under the verified profiles.
-- Target compilation and emitted-mechanism inspection for the ten newly
-  implemented sources, including `library_call_boundary`; runtime signature
-  resolution remains required for that case and Csmith.
-- `emitted.switch_jump_table` requires observed table emission — a switch in
-  source never counts.
+- Resolve the two original MS C failures and inspect the other emitted
+  mechanisms. Runtime signature resolution remains required for
+  `library_call_boundary` and Csmith.
+- Reproduce `emitted.switch_jump_table` in round-trip receipts and
+  validate the recovered dispatch and rebuilt outputs.
 - Optimization probes (`msc51-small-opt`, `bc31-small-opt`), the compile
   probes for char signedness/bitfield/aggregate layout, and the full Watcom
   11.0b same-corpus phase.

@@ -33,6 +33,7 @@ from inertia.frontend.real16_dosbox_entry_policy import (
 from inertia.frontend.real16_dosbox_parent_return import DosboxParentStackSnapshot
 from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy
 from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
+from inertia.frontend.real16_kvikdos_startup import KvikdosStartupPolicy
 from inertia.frontend.x86_16.mz_invocation_source import mz_boot_coordinates_8616
 from tools.dosunit.contracts.model import canonical_json_bytes
 from tools.dosunit.reporting.real16_program_input_manifest import input_policy_document
@@ -173,9 +174,12 @@ class ProgramEnvironment:
     dosbox_int21_entry_policy: DosBoxInt21EntryPolicy8616 | None = None
     bios_clock_policy: BiosClockPolicy | None = None
     dosbox_parent_stack: DosboxParentStackSnapshot | None = None
+    kvikdos_startup: KvikdosStartupPolicy | None = None
 
     def __post_init__(self) -> None:
         """Validate the arena shape, ceiling and complete register file."""
+        if self.kvikdos_startup is not None and type(self.kvikdos_startup) is not KvikdosStartupPolicy:
+            raise ValueError("invalid kvikdos startup policy")
         if self.output_policy is not None and not isinstance(self.output_policy, OutputPolicy):
             raise ValueError("output_policy requires a typed OutputPolicy")
         if self.input_policy is not None and not isinstance(self.input_policy, InputPolicy):
@@ -436,6 +440,8 @@ def _boot_identity(image: Real16Image, exe: MzExe, environment: ProgramEnvironme
         "dosbox_int21_entry": dosbox_entry_policy_document(environment.dosbox_int21_entry_policy),
         **({"dosbox_parent_stack": environment.dosbox_parent_stack.identity_document()}
            if environment.dosbox_parent_stack is not None else {}),
+        **({"kvikdos_startup": environment.kvikdos_startup.digest()}
+           if environment.kvikdos_startup is not None else {}),
         **({"bios_clock": bios_clock_policy_document(environment.bios_clock_policy)}
            if environment.bios_clock_policy is not None else {}),
     })
@@ -477,6 +483,9 @@ def program_from_mz_bytes(
     """
     if not isinstance(environment, ProgramEnvironment):
         raise ValueError("program boot requires a declared ProgramEnvironment")
+    startup = environment.kvikdos_startup
+    if startup is not None and startup.image_sha256 != hashlib.sha256(data).hexdigest():
+        raise ValueError("kvikdos launch image mismatch")
     exe = parse_mz(data)
     load_segment = environment.psp_segment + PSP_PARAGRAPHS
     if load_segment > 0xFFFF:

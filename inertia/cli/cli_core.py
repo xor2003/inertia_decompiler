@@ -286,6 +286,7 @@ from inertia.cli.rizin_discovery import (
 from inertia.cli.rizin_evidence import RizinEvidence as RizinEvidence
 from inertia.cli.rizin_evidence import RizinEvidenceStatus as RizinEvidenceStatus
 from inertia.cli.rizin_evidence import collect_rizin_evidence as collect_rizin_evidence
+from inertia.cli.rizin_mz_coordinates import project_mz_coordinates
 
 if _cli_compat_typing.TYPE_CHECKING:
     from inertia.cli.runtime_support import (
@@ -1334,10 +1335,12 @@ def _discover_ranked_binary_offsets(
     rizin_timeout = max(1, args.rizin_timeout)
     wants_rizin = _wants_rizin_8616(project, args, binary_path, backend)
     rz_evidence = collect_rizin_evidence(binary_path, timeout_sec=rizin_timeout) if wants_rizin else None
+    rz = discover_rizin_function_entries(args.binary, timeout_sec=rizin_timeout) if wants_rizin else None
+    if wants_rizin:
+        rz_evidence, rz = project_mz_coordinates(project.loader.main_object, rz_evidence, rz)
     if rz_evidence is not None:
         typing.cast(typing.Any, project)._inertia_rizin_evidence = rz_evidence
         typing.cast(typing.Any, project)._inertia_rizin_function_names = rz_evidence.function_name_by_addr
-    rz = discover_rizin_function_entries(args.binary, timeout_sec=rizin_timeout) if wants_rizin else None
     rizin_library_offsets = _collect_rizin_library_offsets_8616(rz_evidence)
     rizin_offsets, elapsed_ms, status_value = _rizin_offsets_status_8616(rz_evidence, rz)
     if rizin_offsets:
@@ -2950,6 +2953,8 @@ def _write_serial_clean_worker_result_8616(
         "validated_payload_hash": result.validated_payload_hash,
         "gcc_checked_payload_hash": result.gcc_checked_payload_hash,
         "failure_diagnostics": _worker_result_diagnostics_8616(result),
+        "result_diagnostic_ids": [entry["record_id"] for entry in result.diagnostics_records
+                                  if isinstance(entry, dict) and entry.get("record_id") is not None],
         "segment_program_function_evidence": (
             None
             if result.segment_program_function_evidence is None
@@ -3089,15 +3094,18 @@ def _worker_result_diagnostics_8616(result: FunctionWorkResult) -> list:
 
 
 @cython.ccall
-def _attach_worker_diagnostics_records_8616(result: FunctionWorkResult, record: object) -> FunctionWorkResult:
+def _attach_worker_diagnostics_records_8616(result: FunctionWorkResult, record: dict) -> FunctionWorkResult:
     """Carry the worker's exported diagnostics on the rebuilt result."""
     diagnostics_records: list = []
+    attached_ids = record.get("result_diagnostic_ids") or ()
     for entry in record.get("failure_diagnostics") or ():
         if isinstance(entry, dict):
+            if entry.get("record_id") in attached_ids:
+                entry = dict(entry, index=result.index, execution_origin=FunctionWorkExecutionOrigin8616.CLEAN_PROCESS.value)
             diagnostics_records.append(entry)
     if diagnostics_records:
         result = replace(result, diagnostics_records=tuple(diagnostics_records))
-    import_diagnostics_records_8616(record.get("failure_diagnostics"))
+    import_diagnostics_records_8616(diagnostics_records)
     return result
 
 
@@ -3319,6 +3327,55 @@ def _dispatch_serial_clean_worker_8616(
     return worker_timed_out, worker_returncode, worker_debug_text, timeout_debug_output
 
 
+class CleanWorkerDeadlineSource8616(Enum):
+    """Identify which boundary reported a clean-worker timeout."""
+
+    PARENT_WATCHDOG = "parent_watchdog"
+    WORKER_TERMINAL = "worker_terminal"
+    WORKER_RESULT = "worker_result"
+
+
+def _attach_clean_worker_deadline_8616(
+    result: FunctionWorkResult,
+    address: int,
+    timeout: int,
+    outer_timeout: int,
+    source: CleanWorkerDeadlineSource8616,
+) -> FunctionWorkResult:
+    """Retain parent limits once when the worker returned no detailed report."""
+    if result.status != WorkItemStatus.TIMEOUT.value or result.diagnostics_records:
+        return result
+    # The angr function object may lack a name during binary-only discovery.
+    name = getattr(result.function, "name", None)
+    failure = TerminalDecompileFailure8616(
+        message="Clean worker deadline expired",
+        layer="cli",
+        function_addr=address,
+        details={
+            "deadline": {
+                "source": source.value,
+                "requested_seconds": timeout,
+                "outer_limit_seconds": outer_timeout,
+            },
+        },
+    )
+    encoded = record_function_diagnostic_8616(
+        index=result.index,
+        function_addr=address,
+        function_name=name,
+        status=result.status,
+        failure_stage=result.failure_stage,
+        elapsed=result.elapsed,
+        from_cache=result.from_cache,
+        skip_heavy_fallbacks=result.skip_heavy_fallbacks,
+        same_family_retry_stops=result.same_family_retry_stops,
+        fallback_family_labels=result.fallback_family_labels,
+        execution_origin=result.execution_origin,
+        terminal_failure=failure,
+    )
+    return result if encoded is None else replace(result, diagnostics_records=(encoded,))
+
+
 @typing.overload
 def _run_serial_clean_process_work_item_8616(
     context: _BatchCliContext8616,
@@ -3417,7 +3474,7 @@ def _run_serial_clean_process_work_item_8616(
             job_id=f"fn-{item.index}",
         )
         if worker_timed_out:
-            return FunctionWorkResult(
+            result = FunctionWorkResult(
                 index=item.index,
                 status=WorkItemStatus.TIMEOUT.value,
                 payload=f"Clean serial worker timed out after {outer_timeout}s.",
@@ -3429,6 +3486,9 @@ def _run_serial_clean_process_work_item_8616(
                 failure_stage="clean_process_decompilation",
                 execution_origin=FunctionWorkExecutionOrigin8616.CLEAN_PROCESS,
             )
+            return _attach_clean_worker_deadline_8616(
+                result, requested_addr, timeout, outer_timeout, CleanWorkerDeadlineSource8616.PARENT_WATCHDOG,
+            )
         debug_output = _serial_clean_worker_debug_output_8616(worker_debug_text)
         if worker_returncode != 0 or not result_path.exists():
             status, failure_stage, payload = _serial_clean_worker_failure_8616(
@@ -3437,7 +3497,7 @@ def _run_serial_clean_process_work_item_8616(
                 returncode=worker_returncode,
                 result_present=result_path.exists(),
             )
-            return FunctionWorkResult(
+            result = FunctionWorkResult(
                 index=item.index,
                 status=status.value,
                 payload=payload,
@@ -3448,6 +3508,9 @@ def _run_serial_clean_process_work_item_8616(
                 skip_heavy_fallbacks=status is WorkItemStatus.TIMEOUT,
                 failure_stage=failure_stage,
                 execution_origin=FunctionWorkExecutionOrigin8616.CLEAN_PROCESS,
+            )
+            return _attach_clean_worker_deadline_8616(
+                result, requested_addr, timeout, outer_timeout, CleanWorkerDeadlineSource8616.WORKER_TERMINAL,
             )
         try:
             result = _read_serial_clean_worker_result_8616(
@@ -3462,9 +3525,12 @@ def _run_serial_clean_process_work_item_8616(
                     record,
                     result_schema=_SERIAL_CLEAN_WORKER_RESULT_SCHEMA_8616,
                 )
-            return replace(
+            result = replace(
                 result,
                 execution_origin=FunctionWorkExecutionOrigin8616.CLEAN_PROCESS,
+            )
+            return _attach_clean_worker_deadline_8616(
+                result, requested_addr, timeout, outer_timeout, CleanWorkerDeadlineSource8616.WORKER_RESULT,
             )
         except ValueError as ex:
             return FunctionWorkResult(
@@ -5301,6 +5367,21 @@ def _write_final_function_result_8616(
         )
 
 
+def _accept_with_diagnostics_8616(
+    item: FunctionWorkItem,
+    result: FunctionWorkResult,
+    project: angr.Project,
+) -> FunctionWorkResult:
+    """Record the attempt and any replacement produced by final acceptance."""
+    name = item.function.name if item.function is not None else None
+    address = function_original_addr(item.function)
+    merge_result_diagnostics_8616(result, function_addr=address, function_name=name)
+    accepted = _accept_function_work_result_for_emission_8616(result, project=project)
+    if accepted is not result:
+        merge_result_diagnostics_8616(accepted, function_addr=address, function_name=name)
+    return accepted
+
+
 def _emit_function_result(
     item: FunctionWorkItem,
     result: FunctionWorkResult,
@@ -5323,18 +5404,7 @@ def _emit_function_result(
 
     def _impl() -> object:
         nonlocal result
-        diagnostics_function_name = item.function.name if item.function is not None else None
-        merge_result_diagnostics_8616(
-            result,
-            function_addr=function_original_addr(item.function),
-            function_name=diagnostics_function_name,
-        )
-        result = _accept_function_work_result_for_emission_8616(result, project=project)
-        merge_result_diagnostics_8616(
-            result,
-            function_addr=function_original_addr(item.function),
-            function_name=diagnostics_function_name,
-        )
+        result = _accept_with_diagnostics_8616(item, result, project)
         _retain_emission_result_8616(result_state_by_index, item.index, result)
         result_tail_validation = _tail_validation_snapshot_from_result_8616(result.tail_validation)
         if operator.eq(result.status, WorkItemStatus.CONDITIONAL.value):
@@ -8003,7 +8073,7 @@ class _DirectAddrCliRun8616:
 
     @cython.ccall
     def _phase_direct_serial_gate_8616(self) -> int | None:
-        """Run an extracted `_run_direct_addr_cli_8616` phase; return an exit code to abort."""
+        """Report the direct worker deadline and its failure stage before ending the run."""
         if self.direct_result.status == "timeout":
             _emit_tail_validation_snapshot_or_uncollected(
                 self.cfg,
@@ -8012,7 +8082,19 @@ class _DirectAddrCliRun8616:
                 binary_path=self.args.binary,
             )
             print(f"[dbg] direct decompilation timeout detail: {self.direct_result.payload}", file=sys.stderr)
-            print(f"\n/* Decompilation timeout: Timed out while recovering a function after {self.args.timeout}s during x86-16 function recovery. */")
+            stage = self.direct_result.failure_stage
+            timeout_record = {
+                "schema": 1,
+                "function_addr": self.direct_display_addr,
+                "stage": stage,
+                "requested_seconds": self.args.timeout,
+                "worker_limit_seconds": self.direct_decompile_timeout,
+            }
+            print("[inertia-direct-timeout] " + json.dumps(timeout_record, sort_keys=True), file=sys.stderr)
+            print(
+                f"\n/* Decompilation timeout: stage={stage or 'unknown'}, "
+                f"worker limit={self.direct_decompile_timeout}s. */"
+            )
             print("/* Direct decompilation timeout is terminal for this function; skipping fallback lanes. */\n/* Tip: try a larger --timeout for larger binaries. */")
             emit_terminal_status(CliTerminalStatus.TIMEOUT)
             return 3
@@ -8361,7 +8443,8 @@ class _DirectAddrCliRun8616:
     def run_8616_part5_8616_b0(self) -> int | None:
         """Run an extracted zone sub-phase; return an exit code to abort."""
         _rc: object
-        import os as _b0_os, time as _b0_time
+        import os as _b0_os
+        import time as _b0_time
         _b0_dbg = _b0_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
         _b0_t0 = _b0_time.perf_counter() if _b0_dbg else 0.0
         self.direct_item = FunctionWorkItem(index=1, function_cfg=self.cfg, function=self.func)
@@ -8426,12 +8509,27 @@ class _DirectAddrCliRun8616:
             validated_payload_hash=(self.direct_acceptance.validated_payload_hash if self.direct_blocker is None else None),
             gcc_checked_payload_hash=(self.direct_acceptance.gcc_checked_payload_hash if self.direct_blocker is None else None),
         )
+        if self.direct_terminal_failure is not None and self.direct_status == WorkItemStatus.VALIDATION_FAILED.value:
+            encoded = record_function_diagnostic_8616(
+                index=self.direct_result.index,
+                function_addr=function_original_addr(self.func),
+                function_name=self.func.name,
+                status=self.direct_result.status,
+                failure_stage=self.direct_result.failure_stage,
+                elapsed=self.direct_result.elapsed,
+                from_cache=self.direct_result.from_cache,
+                skip_heavy_fallbacks=self.direct_result.skip_heavy_fallbacks,
+                execution_origin=self.direct_result.execution_origin,
+                tail_validation_modes=_tail_validation_modes_8616(self.direct_result.tail_validation),
+                terminal_failure=self.direct_terminal_failure,
+            )
+            if isinstance(encoded, dict):
+                self.direct_result = replace(self.direct_result, diagnostics_records=(encoded,))
         if self.direct_status == "validation_failed" and isinstance(self.direct_result.tail_validation, dict):
-            typing.cast(typing.Any, self.direct_project)._inertia_forced_tail_validation_snapshot = dict(self.direct_result.tail_validation)
+            self.direct_project._inertia_forced_tail_validation_snapshot = dict(self.direct_result.tail_validation)
         if _b0_dbg:
             with open(_b0_dbg, "a") as _b0_f:
-                _b0_f.write("[pass] PHASE b0-total elapsed=%.2f status=%s\n" % (
-                    _b0_time.perf_counter() - _b0_t0, self.direct_status))
+                _b0_f.write(f"[pass] PHASE b0-total elapsed={_b0_time.perf_counter() - _b0_t0:.2f} status={self.direct_status}\n")
         return None
     @cython.ccall
     def run_8616_part5_8616_b1(self) -> int | None:
@@ -9450,7 +9548,7 @@ class _DirectAddrCliRun8616:
         return None
     @cython.ccall
     def _phase_direct_emit_batch_8616_part0_8616_b11(self) -> int | None:
-        """Run an extracted zone sub-phase; return an exit code to abort."""
+        """Report failed recovery and read fallback bytes in original image coordinates."""
         __diag_line_lp8616: object
         if self.string_c is not None:
             _emit_tail_validation_for_function_run_or_uncollected(
@@ -9492,7 +9590,7 @@ class _DirectAddrCliRun8616:
         self.asm_fallback = (
             _format_asm_range(self.project, self.sidecar_region[0], self.sidecar_region[1])
             if self.sidecar_region is not None
-            else _format_asm_range(self.project, *_infer_linear_disassembly_window(self.project, self.func.addr))
+            else _format_asm_range(self.project, *_infer_linear_disassembly_window(self.project, self.direct_display_addr))
         )
         print(f"\n/* Decompilation {self.direct_result.status}: {self.direct_result.payload} */")
         print("/* Falling back to non-optimized disassembly. */")
@@ -9501,7 +9599,7 @@ class _DirectAddrCliRun8616:
             print(f"/* non-optimized fallback failed: {self.nonopt_failure_detail} */")
         for __diag_line_lp8616 in _format_tail_validation_diagnostic(
             self.direct_result.tail_validation,
-            function_addr=self.func.addr,
+            function_addr=self.direct_display_addr,
             function_name=self.func.name,
             block_count=self.direct_result.block_count,
             byte_count=self.direct_result.byte_count,
@@ -9511,7 +9609,7 @@ class _DirectAddrCliRun8616:
             self._diag_line = __diag_line_lp8616
             print(__diag_line_lp8616)
         print("\n/* == lift break probe == */")
-        print(_probe_lift_break(self.project, self.func.addr))
+        print(_probe_lift_break(self.project, self.direct_display_addr))
         return None
     @cython.ccall
     def _phase_direct_emit_batch_8616_part0_8616_b12(self) -> int | None:

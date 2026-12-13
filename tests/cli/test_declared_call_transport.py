@@ -164,14 +164,17 @@ def test_declared_receipt_gate_preserves_prior_failure(
     monkeypatch: pytest.MonkeyPatch, status: WorkItemStatus,
 ) -> None:
     """A missing receipt can reject success, but cannot replace an earlier cause."""
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     observed = []
 
     def capture_acceptance(**kwargs: object) -> None:
         observed.append(kwargs["status"])
         raise AcceptanceReached
 
-    monkeypatch.setattr(cli_core, "_validated_generated_c_acceptance_8616", capture_acceptance)
-    monkeypatch.setattr(cli_core, "_tail_validation_runtime_enabled", lambda project: True)
+    monkeypatch.setattr(source_core, "_validated_generated_c_acceptance_8616", capture_acceptance)
+    monkeypatch.setattr(source_core, "_tail_validation_runtime_enabled", lambda project: True)
     function = SimpleNamespace(addr=0x1000)
     run = SimpleNamespace(
         cfg=None, func=function, status=status.value, payload="", direct_debug_output="",
@@ -181,7 +184,7 @@ def test_declared_receipt_gate_preserves_prior_failure(
         direct_project=SimpleNamespace(), args=SimpleNamespace(declared_call_effects=("contract.json",)),
     )
     with pytest.raises(AcceptanceReached):
-        cli_core._DirectAddrCliRun8616.run_8616_part5_8616_b0(run)
+        source_core._DirectAddrCliRun8616.run_8616_part5_8616_b0(run)
     expected = WorkItemStatus.VALIDATION_FAILED if status is WorkItemStatus.OK else status
     assert observed == [expected.value]
     assert run.direct_result.failure_stage == (

@@ -42,6 +42,10 @@ DEFAULT_ULTRA_QUICKC_ROOT: Path = REPO_ROOT / "borrow" / "UltraDecompiler" / "Qu
 PYTEST_WORKER_COUNT: int = 3
 BUDGETED_BINARY_WORKERS: int = 2
 BUDGETED_BINARY_PYTEST_TARGETS: tuple[str, ...] = (
+    # Bounded comparator searches share a two-second composition deadline.
+    "tools/comparator/tests/test_return_register_counterexample.py",
+    "tools/comparator/tests/test_table_checks.py",
+    "tools/comparator/tests/test_table_context_checks.py",
     "tools/dosunit/tests/test_dosunit_transitive_callees.py",
     "tests/ir/test_scoped_segment_state_native.py",
     "tests/ir/test_scoped_callee_surface.py",
@@ -213,6 +217,7 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/frontend/test_declared_control_target_transport.py",
     "tests/frontend/test_clinic_universal_partition.py",
     "tests/ir/test_universal_entry_before_scope.py",
+    "tests/ir/test_call_stack_coordinate_transport.py",
     "tests/frontend/test_x86_16_clinic_context_mutations.py",
     "tools/dosunit/tests/test_flat32_tail_transfer.py",
     "tools/dosunit/tests/test_flat32_compose_total_budget.py",
@@ -254,7 +259,10 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tools/dosunit/tests/test_flat32_observation_contract.py",
     "tests/frontend/test_x86_16_calling_convention_compat.py",
     "tools/dev/tests/test_fork_timeout.py",
+    "tests/pipeline/test_readiness_observation_scope.py",
+    "tests/pipeline/test_function_readiness.py::test_rewrite_completion_waits_for_final_producer_names",
     "tests/validation/test_x86_16_tail_validation_generation_atoms.py",
+    "tests/validation/test_generation_enum_order.py",
     "tests/validation/test_x86_16_tail_validation_generation_equality.py",
     "tests/validation/test_x86_16_validation_goto_target_identity.py",
     "tests/cli/test_batch_decompile_procs_runtime.py",
@@ -378,6 +386,8 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tools/dev/tests/test_test_pipeline.py",
     "tools/compiler_toolchain/tests/test_msc6_runtime_gate_artifacts.py",
     "tools/compiler_toolchain/tests/test_msc6_original_evidence.py",
+    "tools/compiler_toolchain/tests/test_static_launch_services.py",
+    "tools/compiler_toolchain/tests/test_full_sweep_proof.py",
     "tests/cli/test_discovery_pre_entry_order.py",
     "tests/frontend/test_x86_16_image_extent_projection.py",
     "tests/cli/test_cli_loader_memory_boundary.py",

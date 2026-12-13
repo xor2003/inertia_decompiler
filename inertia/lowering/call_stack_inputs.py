@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import logging
 import operator
 import os
 import typing
@@ -25,7 +26,8 @@ from angr.sim_variable import SimTemporaryVariable
 from inertia.alias.call_stack_positions import CallStackPosition8616, prove_call_stack_position_8616
 from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
 from inertia.alias.scoped_call_stack_positions import prove_scoped_call_stack_position_8616
-from inertia.ir.core import IRBlock, IRFunctionArtifact
+from inertia.ir.call_stack_coordinates import IRCallStackCoordinates8616
+from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
 from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputFailure8616,
@@ -34,6 +36,7 @@ from inertia.pipeline.call_stack_input_outcome import (
     CallStackInputStatus8616,
 )
 from inertia.pipeline.errors import PipelineHardError
+from inertia.semantics.callee_stack_effects import CalleeStackCallResult8616
 from inertia.semantics.callsite_summary import callsite_summary_inventory_8616, structured_callsite_addr_8616
 from inertia.semantics.compiler_helpers import is_x86_16_registered_stack_probe_target_8616
 
@@ -116,6 +119,25 @@ def _csi_log_8616(label: object, sites: cython.longlong, plans: cython.longlong)
         with open(_csi_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _csi_f:
             _csi_f.write("[pass] CSI %s sites=%d plans=%d wall=%.2f\n"
                          % (label, sites, plans, _csi_time.perf_counter()))
+
+
+def _report_refused_callee_ir_8616(call: IRInstr) -> None:
+    """Expose the first retained IR cause after call-position rescue failed."""
+    effect = call.call_stack_effect
+    if effect is None or effect.stack_coordinates is None:
+        return
+    coordinates = cast("IRCallStackCoordinates8616", effect.stack_coordinates)
+    proof = cast("CalleeStackCallResult8616 | None", coordinates.callee_sp_proof)
+    if proof is None or not proof.ir_refusals or proof.callsite_addr != call.addr:
+        return
+    reason = proof.ir_refusals[0]
+    logging.getLogger(__name__).warning(
+        "Call stack position unproved: call=%s target=%s block=%s cause=%s detail=%s refusals=%d",
+        hex(call.addr) if call.addr is not None else "unknown",
+        hex(proof.target_addr) if proof.target_addr is not None else "unknown",
+        hex(reason.block_addr) if reason.block_addr is not None else "unknown",
+        reason.kind, reason.detail, len(proof.ir_refusals),
+    )
 
 
 def _csi_refusal_detail_8616(
@@ -343,6 +365,21 @@ def _outcome(raw: cython.longlong, normalized: cython.longlong, failure: CallSta
         max(1, raw) if failure is not None and not known else 0,
         probe_consumed,
     ), failure)
+
+
+def _failed_collection_outcome_8616(
+    sites: list[tuple[IRBlock, int, IRInstr]],
+    planned: int,
+    probe_consumed: int,
+    failure: CallStackInputFailure8616,
+) -> CallStackInputResult8616:
+    """Report the first failed site after both position proofs have run."""
+    # Every earlier site produced a plan or consumed a proven stack probe.
+    processed = planned + probe_consumed
+    if failure is CallStackInputFailure8616.POSITION_UNPROVEN:
+        _report_refused_callee_ir_8616(sites[processed][2])
+    _csi_log_8616(f"collect-failure:{failure}", len(sites), planned)
+    return _outcome(len(sites), processed, failure)
 
 
 @cython.ccall
@@ -791,8 +828,8 @@ def _collect_plans_8616(
 
 def _rescue_unproven_positions_8616(
     codegen: object, source: IRFunctionArtifact, nodes: object, sites: object,
-    value_uses: object, plans: object, failure: object, probe_consumed: cython.longlong,
-) -> tuple[ScopedCallStackContext8616 | None, Real16InvocationDomain8616 | None, object, object, cython.longlong]:
+    value_uses: object, plans: tuple[_CallPlan8616, ...], failure: CallStackInputFailure8616, probe_consumed: cython.longlong,
+) -> tuple[ScopedCallStackContext8616 | None, Real16InvocationDomain8616 | None, tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None, cython.longlong]:
     """Collect the plans again under the rescue overlay a declared-lane codegen can build.
 
     The result is ``(context, caller scope, plans, failure, consumed)``. The
@@ -885,7 +922,7 @@ def _lower_call_stack_inputs_under_request_8616(
     source = current_call_stack_source_8616(codegen)
     if function is None or source is None:
         return None
-    sites = [(block, index, instruction) for block in iter(source.blocks) for index, instruction in builtins.iter(enumerate(block.instrs))
+    sites = [(block, index, instruction) for block in iter(cast("tuple[IRBlock, ...]", source.blocks)) for index, instruction in builtins.iter(enumerate(block.instrs))
              if instruction.op == "CALL"]
     if not sites:
         return None
@@ -943,8 +980,7 @@ def _lower_call_stack_inputs_under_request_8616(
             codegen, source, nodes, sites, value_uses, plans, failure, probe_consumed)
         _ph_collect = _ph_time.perf_counter() - _ph_t0
     if failure is not None:
-        _csi_log_8616("collect-failure:%s" % failure, len(sites), len(plans))
-        return _outcome(len(sites), len(plans) + probe_consumed, failure)
+        return _failed_collection_outcome_8616(sites, len(plans), probe_consumed, failure)
     if not plans and probe_consumed == len(sites):
         # Every source CALL site was consumed by the fixed stack-probe owner
         # under its closed typed census: nothing remains to wrap and no entry

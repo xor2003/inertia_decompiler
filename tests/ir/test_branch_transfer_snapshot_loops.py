@@ -28,10 +28,17 @@ def _inner_branch_loop(back_value: int) -> IRFunctionArtifact:
 
 def test_pure_transfer_loop_never_publishes_provisional_pruning():
     """Backedge must-meet revokes the first-iteration branch observation."""
-    artifact = _inner_branch_loop(1)
+    from dataclasses import replace
+
+    original = _inner_branch_loop(1)
+    assert _run(original, pure=True).infeasible_edges == ((20, 30),)
+    # An unknown second guard makes the changing backedge executable.
+    branch = IRBlock(20, (_branch(20, "cx", 0, 25),), successor_addrs=(25, 30))
+    guard = IRBlock(25, (_branch(25, "bx", 0, 40),), successor_addrs=(30, 40))
+    artifact = replace(original, blocks=(*original.blocks[:2], branch, guard, *original.blocks[3:]))
     baseline = _run(artifact)
     assert baseline.converged
-    assert baseline.evaluated_cjmps == 1
+    assert baseline.evaluated_cjmps == 2
     assert not baseline.infeasible_edges
     actual = _run(artifact, pure=True)
     assert _observations(actual) == _observations(baseline)

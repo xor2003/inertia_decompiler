@@ -43,7 +43,8 @@ def test_callee_input_word_requires_exact_reads_and_no_caller_writes(operation, 
     # Establish BP and jump to a separate epilogue block.
     code = bytes.fromhex("55 8b ec " + operation + " eb 00 5d c3")
     project = _blob_project(code)
-    body, body_failure = _body_stack_proof_8616(project, 0x1000)
+    body, body_failure, ir_refusals = _body_stack_proof_8616(project, 0x1000)
+    assert not ir_refusals
     assert body is not None, body_failure
 
     evidence = prove_callee_stack_input_prefix_8616(body, 2)

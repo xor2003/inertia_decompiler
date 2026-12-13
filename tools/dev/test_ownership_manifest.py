@@ -3662,6 +3662,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         ),
         tests=(
             "tests/semantics/test_call_stack_coordinates.py",
+            "tests/semantics/test_rebased_stack_probe.py",
             "tests/semantics/test_callee_stack_effects.py",
             "tests/semantics/test_scoped_callee_stack_effects.py",
             "tests/semantics/test_scoped_call_stack_coordinates.py",

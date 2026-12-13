@@ -201,22 +201,35 @@ def project_near_call_selector_window_8616(
         )
     next_addr, target_addr = coordinates
     callsite_addr = bound.callsite_addr
+    bounds = near_call_invariant_bounds_8616(callsite_addr, next_addr, target_addr)
+    if isinstance(bounds, NearCallSelectorWindowFailure8616):
+        return _refusal_8616(bounds, bound)
+    selector_low, selector_high = bounds
+    return NearCallSelectorWindow8616(
+        premise=bound,
+        selector_low=selector_low,
+        selector_high=selector_high,
+        callsite_addr=callsite_addr,
+        next_addr=next_addr,
+        target_addr=target_addr,
+        callee_addr=bound.callee_addr,
+    )
+
+
+def near_call_invariant_bounds_8616(
+    callsite_addr: object, next_addr: int, target_addr: object,
+) -> tuple[int, int] | NearCallSelectorWindowFailure8616:
+    """Check every legal CS for an already authenticated E8 rel16 encoding."""
     if (
         type(callsite_addr) is not int
         or callsite_addr < 0
         or next_addr <= callsite_addr
     ):
-        return _refusal_8616(
-            NearCallSelectorWindowFailure8616.FETCH_EXTENT_INVALID, bound
-        )
+        return NearCallSelectorWindowFailure8616.FETCH_EXTENT_INVALID
     if next_addr > _PHYSICAL_LIMIT_8616:
-        return _refusal_8616(
-            NearCallSelectorWindowFailure8616.FETCH_A20_AMBIGUOUS, bound
-        )
+        return NearCallSelectorWindowFailure8616.FETCH_A20_AMBIGUOUS
     if type(target_addr) is not int or not 0 <= target_addr < _PHYSICAL_LIMIT_8616:
-        return _refusal_8616(
-            NearCallSelectorWindowFailure8616.TARGET_A20_AMBIGUOUS, bound
-        )
+        return NearCallSelectorWindowFailure8616.TARGET_A20_AMBIGUOUS
     # A selector s legally fetches all bytes iff
     # (s << 4) <= callsite_addr and next_addr <= (s << 4) + 0x10000, with
     # the A20 limit already excluded above. The decoded destination is
@@ -227,23 +240,10 @@ def project_near_call_selector_window_8616(
         min(callsite_addr, _SELECTOR_BASE_MAX_8616) >> _SELECTOR_SHIFT_8616
     )
     if selector_low > selector_high:
-        return _refusal_8616(
-            NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY, bound
-        )
+        return NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY
     if not (
         (selector_high << _SELECTOR_SHIFT_8616) <= target_addr
         <= (selector_low << _SELECTOR_SHIFT_8616) + _WORD_SPAN_8616 - 1
     ):
-        return _refusal_8616(
-            NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT,
-            bound,
-        )
-    return NearCallSelectorWindow8616(
-        premise=bound,
-        selector_low=selector_low,
-        selector_high=selector_high,
-        callsite_addr=callsite_addr,
-        next_addr=next_addr,
-        target_addr=target_addr,
-        callee_addr=bound.callee_addr,
-    )
+        return NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT
+    return selector_low, selector_high

@@ -310,3 +310,38 @@ def test_codegen_classifier_does_not_require_hashable_foreign_classes():
         __module__ = "angr.analyses.decompiler.structured_codegen.synthetic"
 
     assert c_ast_utils._structured_codegen_node_8616(Boundary())
+
+
+def test_deep_walk_reports_broken_child_with_original_cause():
+    """A failed dynamic read cannot silently erase a subtree."""
+    failure = RuntimeError("broken child")
+
+    class CBinaryOp:
+        __module__ = "angr.analyses.decompiler.structured_codegen.synthetic"
+        lhs = None
+
+        @property
+        def rhs(self):
+            raise failure
+
+    with pytest.raises(c_ast_utils.CTraversalContractError8616) as caught:
+        tuple(_iter_c_nodes_deep_8616(CBinaryOp()))
+    assert caught.value.reason is c_ast_utils.CTraversalFailure8616.CHILD_READ
+    assert caught.value.node_type == "CBinaryOp"
+    assert caught.value.child_path == "rhs"
+    assert caught.value.__cause__ is failure
+
+
+def test_deep_walk_revisits_live_fields_and_preserves_shared_container_order():
+    """Nested cyclic containers retain their node order on each fresh walk."""
+    codegen = _DummyCodegen()
+    first = CConstant(1, SimTypeShort(False), codegen=codegen)
+    second = CConstant(2, SimTypeShort(False), codegen=codegen)
+    values = [first, second]
+    values.append(values)
+    root = CBinaryOp("Or", first, second, codegen=codegen)
+    root.lhs = values
+    root.rhs = values
+    assert tuple(_iter_c_nodes_deep_8616(root)) == (root, first, second)
+    values.pop(0)
+    assert tuple(_iter_c_nodes_deep_8616(root)) == (root, second)

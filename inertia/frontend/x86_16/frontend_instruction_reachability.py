@@ -7,16 +7,19 @@ binary reachability census without assigning higher-level semantics.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections import deque
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Container, Sequence
 from dataclasses import field as dataclass_field
 from typing import Protocol, cast
 
+import cython
 from angr.errors import AngrError, SimEngineError
+from capstone import CsInsn
+from capstone.x86_const import X86_INS_JMP
 from pyvex.errors import PyVEXError
 
 from .frontend_block_inventory import (
@@ -28,12 +31,10 @@ from .frontend_block_inventory import (
 from .frontend_block_partition import (
     FrontendBlockPartitionArtifact8616,
     partition_decoded_blocks_8616,
+    reconvergent_terminal_paths_8616,
 )
 from .frontend_capstone_decode import DirectCapstoneBlock8616
 from .frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "DecodedBlockRequest8616",
@@ -102,20 +103,21 @@ class ConditionalIndirectEdge8616:
 class InstructionReachabilityEvidence8616:
     """Closed census of bounded binary basic-block reachability."""
 
-    reachable_block_addrs: object
-    reachable_instruction_addrs: object
-    unresolved_block_addrs: object
-    successor_edges: object
+    reachable_block_addrs: tuple[int, ...]
+    reachable_instruction_addrs: tuple[int, ...]
+    unresolved_block_addrs: tuple[int, ...]
+    successor_edges: tuple[tuple[int, int], ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    blocks: object = dataclass_field(default=(), compare=False, repr=False)
+    blocks: tuple[object, ...] = dataclass_field(default=(), compare=False, repr=False)
     block_partition: FrontendBlockPartitionArtifact8616 | None = dataclass_field(
         default=None, compare=False, repr=False,
     )
     conditional_edges: tuple[ConditionalIndirectEdge8616, ...] = ()
+    terminal_path_addrs: tuple[int, ...] = ()
 
     @property
     def complete(self) -> cython.bint:
@@ -194,7 +196,7 @@ def x86_16_block_successors_from_capstone_8616(
     """
     boundary = cast(_BlockBoundary8616, block)
     if isinstance(block, DirectCapstoneBlock8616):
-        instructions = block.instructions
+        instructions = cast(Sequence[object], block.instructions)
     else:
         try:
             instructions = tuple(boundary.capstone.insns)
@@ -204,9 +206,12 @@ def x86_16_block_successors_from_capstone_8616(
         return set(), True
 
     last = cast(_InstructionBoundary8616, instructions[-1])
+    # A segment override can change the decoder label without changing JMP.
+    decoded = last.insn
+    is_near_jump = isinstance(decoded, CsInsn) and decoded.id == X86_INS_JMP
     return _terminal_successors_8616(
         boundary,
-        last.mnemonic.lower(),
+        "jmp" if is_near_jump else cast(str, last.mnemonic).lower(),
         last,
         boundary.addr + boundary.size,
         region_start,
@@ -216,9 +221,25 @@ def x86_16_block_successors_from_capstone_8616(
     )
 
 
+def _jump_targets_8616(
+    boundary: _BlockBoundary8616, last: object, mnemonic: object, conditional_edges: object,
+) -> tuple[int | None, ...]:
+    """Keep direct jumps authoritative and each conditional near destination explicit."""
+    target = _direct_target_8616(last)
+    if target is not None or mnemonic != "jmp":
+        return (target,)
+    terminal = cast(_InstructionBoundary8616, last)
+    assumptions = cast(tuple[ConditionalIndirectEdge8616, ...], conditional_edges)
+    matches = tuple(
+        edge.target_addr for edge in assumptions
+        if edge.block_addr == boundary.addr and edge.instruction_addr == terminal.address
+    )
+    return matches or (None,)
+
+
 def _terminal_successors_8616(
     boundary: _BlockBoundary8616,
-    mnemonic: object,
+    mnemonic: str,
     last: object,
     block_end: cython.longlong,
     region_start: cython.longlong,
@@ -227,7 +248,6 @@ def _terminal_successors_8616(
     conditional_edges: object = (),
 ) -> tuple[set[cython.longlong], cython.bint]:
     """Classify the decoded terminal into bounded edges or refusals."""
-    target: object
     successors: set[cython.longlong] = set()
     unresolved = False
 
@@ -236,7 +256,7 @@ def _terminal_successors_8616(
         nonlocal unresolved
         if isinstance(target, int) and region_start <= target < region_end:
             successors.add(target)
-        elif target is None and boundary.addr in proven_return_block_addrs:
+        elif target is None and boundary.addr in cast(Container[int], proven_return_block_addrs):
             # A proven near-return continuation contributes no in-region
             # edge, exactly like a decoded ``ret``; the proven set only
             # ever names indirect ``jmp`` terminals, so conditional and
@@ -251,15 +271,8 @@ def _terminal_successors_8616(
         add_target(block_end)
         return successors, unresolved
     if mnemonic in {"jmp", "ljmp"}:
-        target = _direct_target_8616(last)
-        if target is None and mnemonic == "jmp":
-            terminal = cast(_InstructionBoundary8616, last)
-            matches = tuple(edge for edge in iter(conditional_edges)
-                            if operator.eq(edge.block_addr, boundary.addr)
-                            and operator.eq(edge.instruction_addr, terminal.address))
-            if len(matches) == 1:
-                target = matches[0].target_addr
-        add_target(target)
+        for candidate in _jump_targets_8616(boundary, last, mnemonic, conditional_edges):
+            add_target(candidate)
         return successors, unresolved
     if mnemonic.startswith("j") or mnemonic in {"loop", "loope", "loopne", "loopnz", "loopz"}:
         target = _direct_target_8616(last)
@@ -383,6 +396,10 @@ def collect_instruction_reachability_8616(
         region_start=region_start,
         region_end=region_end,
     )
+    terminal_paths = ()
+    if (not unresolved and not conditional_edges and not proven_return_block_addrs
+            and partition.failure_count):
+        terminal_paths = reconvergent_terminal_paths_8616(reachable_blocks, successor_edges, partition)
     unresolved.update(fact.block_addr for fact in iter(partition.facts) if fact.failure is not None)
     if any((edge.block_addr, edge.target_addr) not in successor_edges for edge in iter(conditional_edges)):
         # An unused assumption cannot silently disappear from its inventory.
@@ -402,6 +419,7 @@ def collect_instruction_reachability_8616(
         blocks=partition.blocks,
         block_partition=partition,
         conditional_edges=conditional_edges,
+        terminal_path_addrs=terminal_paths,
     )
     cache[cache_key] = evidence
     return evidence

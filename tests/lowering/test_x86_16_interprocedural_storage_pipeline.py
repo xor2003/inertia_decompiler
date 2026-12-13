@@ -339,18 +339,18 @@ def test_pointer_outputs_publish_before_input_collection_refusal(monkeypatch) ->
 
 def test_lifecycle_applies_storage_prototype_before_legacy_consumers(monkeypatch) -> None:
     events: list[str] = []
-    monkeypatch.setattr(
-        storage_pipeline,
-        "collect_and_publish_function_storage_contract_8616",
-        lambda _project, _codegen: events.append("publish"),
-    )
+
+    def apply_after_publication(_project, codegen):
+        """Observe the real publication before the first prototype consumer."""
+        publication = codegen._inertia_interprocedural_storage_publication_8616
+        assert publication.verdict is FunctionStoragePublicationVerdict8616.FUNCTION_UNAVAILABLE
+        events.append("apply")
+        return SimpleNamespace(changed=True, blocks_legacy_reconciliation=False)
+
     monkeypatch.setattr(
         prototype_application,
         "apply_accepted_function_storage_prototype_8616",
-        lambda _project, _codegen: (
-            events.append("apply")
-            or SimpleNamespace(changed=True, blocks_legacy_reconciliation=False)
-        ),
+        apply_after_publication,
     )
     monkeypatch.setattr(
         stack_prototype_lowering,
@@ -368,18 +368,13 @@ def test_lifecycle_applies_storage_prototype_before_legacy_consumers(monkeypatch
         lambda _project, _codegen: events.append("declarations") or False,
     )
 
-    changed = publish_and_reconcile_callsite_interfaces_8616(object(), object())
+    changed = publish_and_reconcile_callsite_interfaces_8616(object(), SimpleNamespace())
 
     assert changed is True
-    assert events == ["publish", "apply", "legacy", "helpers", "declarations"]
+    assert events == ["apply", "legacy", "helpers", "declarations"]
 
 
 def test_lifecycle_blocks_width_fallback_after_typed_application_refusal(monkeypatch) -> None:
-    monkeypatch.setattr(
-        storage_pipeline,
-        "collect_and_publish_function_storage_contract_8616",
-        lambda _project, _codegen: None,
-    )
     monkeypatch.setattr(
         prototype_application,
         "apply_accepted_function_storage_prototype_8616",

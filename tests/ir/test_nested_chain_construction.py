@@ -2,6 +2,7 @@
 import hashlib
 import io
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 
 import angr
@@ -92,6 +93,7 @@ def _prepared_nested(nested_world):
     return project, scope, coverage, nested
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_native_nested_construction_shares_the_accepted_parent_replay(nested_world, monkeypatch, record_property):
     """Neither nested route replays the caller after the scope's own replay.
 
@@ -221,7 +223,7 @@ def test_chain_parent_replay_recall_stays_gated_after_the_deadline(nested_world)
 
 def test_chain_parent_replay_recall_ends_with_its_traversal(nested_world):
     """No accepted parent replay survives the traversal that admitted it."""
-    project, scope, coverage, nested = _prepared_nested(nested_world)
+    _, scope, _, _ = _prepared_nested(nested_world)
     chain = scope.chain
     with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as traversal:
         assert scope.complete
@@ -233,6 +235,7 @@ def test_chain_parent_replay_recall_ends_with_its_traversal(nested_world):
 
 
 @pytest.mark.parametrize("mutation", ["native", "parent", "foreign_parent", "call_state", "callee_boundary", "required_scalar", "services"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_nested_construction_refuses_late_chain_mutation(nested_world, monkeypatch, mutation):
     """Changes after original-scope admission cannot rewrite captured ancestry."""
     project, scope, coverage, nested = _prepared_nested(nested_world)
@@ -285,6 +288,7 @@ def test_nested_construction_preserves_shared_guards(nested_world, guard):
         assert route is owner._RawCalleeRoute8616.REFUSED and actual is None
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_nested_callsite_owner_uses_single_construction(nested_world, monkeypatch):
     """Production callsite routing must not reconnect the old double replay.
 
@@ -374,3 +378,14 @@ def test_nested_caller_range_can_supply_missing_project_row(nested_world):
             project, coverage, chain.callee_boundary, foreign, middle, (),
         )
         assert refused is owner._RawCalleeRoute8616.REFUSED and rejected_scope is None
+
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import test_declared_function_entry_domain
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_declared_function_entry_domain)
+        yield

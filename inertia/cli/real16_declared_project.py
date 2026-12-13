@@ -6,20 +6,19 @@ Environment and service semantics remain with the canonical dosunit owners.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import io
+import operator
 from pathlib import Path
 from typing import Protocol, cast
 
 import angr
+import cython
 
 from inertia.cli.mz_static_intake import MzStaticIntakeRequest8616
 from inertia.frontend.x86_16.load_dos_mz import DOSMZ
-from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+from tools.dosunit.catalog.real16_kvikdos_input import read_project_input
 from tools.dosunit.catalog.real16_scoped_invocation import recompute_declared_program_boot_8616
-import operator
 
 
 class _DeclaredProjectMarker8616(Protocol):
@@ -66,7 +65,7 @@ def build_declared_project_8616(
     source = binary.read_bytes()
     if not DOSMZ.is_compatible(io.BytesIO(source)):
         raise ValueError("declared real16 input requires a plain DOS MZ image")
-    declaration = read_declared_real16_input_8616(declaration_path, source)
+    declaration = read_project_input(declaration_path, binary, source)
     boot = declaration.boot
     load_base = boot.image.load_segment << 4
     # CLI policy supplies a paragraph; isolated CLE rebuilds supply a linear

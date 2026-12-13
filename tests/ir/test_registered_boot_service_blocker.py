@@ -97,3 +97,31 @@ def test_registered_blocker_rejects_changed_provenance(mutate):
     project, _, source, premise = _registered_world()
     changed = mutate(premise)
     assert retain_raw_boot_blocked_prefix_8616(project, source, 0x10000, 0x10010, changed) is None
+
+
+def test_caller_requests_recheck_boot_blocker_without_sharing_proof_budgets():
+    """Share only the impossible boot edge during one outer native import."""
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+
+    project, _, source, premise = _registered_world()
+    rows = source.callsite_index.for_target(0x10023)
+    assert len(rows) == 1
+    with native_import_request_8616():
+        first = owner._PremiseResolution8616()
+        assert owner._retain_blocked_boot_premise_8616(project, 0x10000, 0x10010, source, first, premise)
+        second = owner._PremiseResolution8616()
+        assert owner._all_parent_prefixes_blocked_8616(project, source, second, rows)
+        assert second.remaining == first.remaining - 1
+        assert not second.blocked_prefixes
+        exhausted = owner._PremiseResolution8616(remaining=0)
+        assert not owner._all_parent_prefixes_blocked_8616(project, source, exhausted, rows)
+        alternate = replace(rows[0], caller_start=0x10004)
+        assert not owner._all_parent_prefixes_blocked_8616(project, source, second, (*rows, alternate))
+        assert second.remaining == first.remaining - 1
+        assert not owner._all_parent_prefixes_blocked_8616(project, replace(source), second, rows)
+        project.loader.memory.store(0x10002, b"\x90\x90")
+        assert not owner._all_parent_prefixes_blocked_8616(project, source, second, rows)
+        assert second.blocked_prefix_reuse_count == 1
+        project.loader.memory.store(0x10002, b"\xcd\x21")
+    with native_import_request_8616():
+        assert not owner._all_parent_prefixes_blocked_8616(project, source, owner._PremiseResolution8616(), rows)

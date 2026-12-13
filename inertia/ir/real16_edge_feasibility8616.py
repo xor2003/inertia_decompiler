@@ -312,6 +312,9 @@ class LoadSnapshotReplay8616(Enum):
 class BranchSnapshotReplay8616(Enum):
     """Whether branch observations need a second externally observable transfer.
 
+    EXECUTABLE_EDGES admits callbacks only along executable edges and
+    retains snapshot replay on reached blocks. The final snapshots must
+    independently confirm every withheld transition.
     PURE_TRANSFER requires a side-effect-free service rejection and an owned
     read-only LOAD reader. CALL/repeat handlers and requested CALL-cut states
     retain ordinary replay. Observations never survive this dataflow request.
@@ -319,6 +322,7 @@ class BranchSnapshotReplay8616(Enum):
 
     OBSERVABLE = "observable"
     PURE_TRANSFER = "pure_transfer"
+    EXECUTABLE_EDGES = "executable_edges"
 
 
 @cython.ccall
@@ -2138,6 +2142,19 @@ class _KbFixpointResult8616:
     withheld_edges: frozenset[tuple[int, int]] = frozenset()
 
 
+def _completed_transfer_inputs_8616(
+    entries: dict[int, _KbPathState8616], dangerous: object, infeasible_edges: frozenset[tuple[int, int]],
+    withheld: frozenset[tuple[int, int]], schedule_executable: bool, budget: list[int], deadline: float,
+) -> _KbFixpointResult8616 | None:
+    """Record the actual meet inputs, subject to independent confirmation of withheld edges."""
+    if schedule_executable and withheld:
+        budget[0] -= len(entries) + len(withheld) + len(infeasible_edges)
+        if budget[0] < 0 or time.monotonic() > deadline:
+            return None
+        return _KbFixpointResult8616(entries, frozenset(entries), infeasible_edges | withheld, withheld)
+    return _KbFixpointResult8616(entries, dangerous, infeasible_edges, withheld)
+
+
 def _kb_fixpoint_8616(
     blocks_by_addr: Mapping[cython.longlong, IRBlock],
     dangerous: object,
@@ -2149,13 +2166,14 @@ def _kb_fixpoint_8616(
     apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     iteration_limit: cython.longlong,
     deadline: cython.double,
-    budget: object,
+    budget: list[int],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
     apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
-    infeasible_edges: object = frozenset(),
+    infeasible_edges: frozenset[tuple[int, int]] = frozenset(),
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
     transfer_order: object = None,
     branch_snapshots: object = None,
+    schedule_executable: bool = False,
     retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
     repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
 ) -> _KbFixpointResult8616 | None:
@@ -2192,7 +2210,7 @@ def _kb_fixpoint_8616(
     # For pure transfers, withhold every edge until its predecessor can take it.
     # An interior loop can then skip a dead body before charging its transfers.
     # Observable callbacks keep their schedule except for the seeded entry cycle.
-    track_executable_edges = branch_snapshots is not None or any(
+    track_executable_edges = schedule_executable or branch_snapshots is not None or any(
         pred in dangerous and (pred, head_addr) not in infeasible_edges
         for pred in predecessor_map.get(head_addr, ())
     )
@@ -2252,7 +2270,9 @@ def _kb_fixpoint_8616(
                 if successor in dangerous and (addr, successor) not in executable
                 and (addr, successor) not in infeasible_edges
             ) if track_executable_edges else frozenset()
-            return _KbFixpointResult8616(entries, dangerous, infeasible_edges, withheld)
+            return _completed_transfer_inputs_8616(
+                entries, dangerous, infeasible_edges, withheld, schedule_executable, budget, deadline,
+            )
     return None
 
 
@@ -2698,6 +2718,7 @@ def invocation_feasible_scope_8616(
             apply_call=apply_call,
             transfer_order=tuple(addr for addr in iter(requested_order) if addr in live),
             branch_snapshots=branch_snapshots, retained_terminal=retained_terminal,
+            schedule_executable=branch_snapshot_replay is BranchSnapshotReplay8616.EXECUTABLE_EDGES,
             repeat_consult_noop=repeat_consult_noop,
         )
         if completed is None:

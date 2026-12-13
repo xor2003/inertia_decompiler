@@ -11,14 +11,14 @@ Forbidden: source/COD/name evidence, rendered-text recovery, or prototype repair
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Collection
-from dataclasses import dataclass, field
+import dataclasses
 import operator
+from collections.abc import Collection
+from dataclasses import field
 from typing import Any, Protocol, cast
 
+import cython
 from angr.errors import SimEngineError, SimTranslationError
 
 from inertia.frontend.x86_16.frontend_instruction_reachability import (
@@ -33,7 +33,6 @@ from inertia.semantics.terminal_return_contract import (
     TerminalStackCleanupEvidence8616,
     decoded_return_operand_bits_8616,
 )
-import dataclasses
 
 __all__ = [
     "TerminalReturnFrameKind8616",
@@ -523,11 +522,14 @@ def _reachable_body_cleanup_evidence_8616(
         region_start=loaded.min_addr,
         region_end=loaded.max_addr + 1,
     )
-    if not reachability.complete:
+    # Separate instruction streams may agree on exits without being one CFG partition.
+    addresses = (reachability.reachable_block_addrs if reachability.complete
+                 else reachability.terminal_path_addrs)
+    if not addresses:
         return None
     reachable = _ReachableFunctionSurface8616(
         address,
-        frozenset(reachability.reachable_block_addrs),
+        frozenset(addresses),
     )
     evidence = collect_terminal_stack_cleanup_evidence_8616(project, reachable)
     return evidence if evidence.complete else None

@@ -1,6 +1,6 @@
 """One invocation owns caller projection while every crossing stays fresh."""
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -12,6 +12,7 @@ from tests.ir.test_raw_callee_scoped_call_chain import calls_with_pending_helper
 pytestmark = pytest.mark.decompiler
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_one_caller_preparation(calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
     """Count operation-local preparations without changing any native proof."""
     world=_branch_world(calls_with_pending_helper)
@@ -40,6 +41,7 @@ def test_one_caller_preparation(calls_with_pending_helper: tuple, monkeypatch: p
 
 
 @pytest.mark.parametrize('mutation',['row-address','row-size','native-byte'])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_after_prepare_caller_mutation_refuses(calls_with_pending_helper: tuple,monkeypatch: pytest.MonkeyPatch,mutation: str) -> None:
     """Fresh native/caller authentication must reject mutation after capture."""
     world=_branch_world(calls_with_pending_helper)
@@ -67,3 +69,17 @@ def test_after_prepare_caller_mutation_refuses(calls_with_pending_helper: tuple,
     monkeypatch.setattr(owner,'_feasibility_call_effect_8616',changed)
     _collect(world)
     assert seen and not any(seen)
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import (
+        test_declared_function_entry_domain,
+        test_native_call_feasibility,
+        test_raw_callee_scoped_call_chain,
+    )
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_declared_function_entry_domain, test_native_call_feasibility, test_raw_callee_scoped_call_chain)
+        yield

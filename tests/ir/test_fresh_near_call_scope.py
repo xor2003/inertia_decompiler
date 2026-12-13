@@ -10,6 +10,7 @@ only after every application callback and solver. The count drops to two
 without weakening either surviving authentication, and a mutation landing
 inside the application admission callback still refuses.
 """
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -199,3 +200,21 @@ def test_empty_application_is_sealed_even_without_a_view(monkeypatch, damage):
     expected = (jumps.EntryJumpDomainApplicationStatus8616.STALE_INPUT if damage
                 else jumps.EntryJumpDomainApplicationStatus8616.EMPTY)
     assert result.application.status is expected
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _spy_jumps() -> Iterator[None]:
+    """Exercise jump-domain admissions with observable source-level callbacks."""
+    from inertia.ir import vex_import
+    from tests.ir.source_module import install_source_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        source = install_source_module(patch, "inertia.ir.entry_jump_domain")
+        # The staged view captures its proof callbacks when first imported.
+        install_source_module(patch, "inertia.ir.scoped_function_ir_view")
+        patch.setitem(globals(), "jumps", source)
+        patch.setattr(vex_import, "EntryJumpDomainApplicationStatus8616", source.EntryJumpDomainApplicationStatus8616)
+        patch.setattr(vex_import, "apply_entry_jump_domain_8616", source.apply_entry_jump_domain_8616)
+        patch.setattr(vex_import, "prove_entry_jump_domains_8616", source.prove_entry_jump_domains_8616)
+        patch.setattr(vex_import, "collect_pending_terminal_jumps_8616", source.collect_pending_terminal_jumps_8616)
+        yield

@@ -2,6 +2,7 @@
 import hashlib
 import io
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 
 import angr
@@ -156,6 +157,7 @@ def test_expired_request_cannot_publish_scoped_call_proof(calls_with_pending_hel
     assert registered_function_ir_artifact_8616(project,0x1010).verdict is FunctionIRArtifactVerdict8616.UNKNOWN_REFUSE
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_entry_binding_rejects_stale_fields_and_retains_pending_edge(calls_with_pending_helper, monkeypatch):
     record = _collect(calls_with_pending_helper)[0]
     assert record.callee is not None
@@ -220,6 +222,7 @@ def _factory(world, *, fresh=True):
     return factory(project, None, 0x102b, boot=boot, boot_recompute=_recompute, chain=chain)
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_exact_chained_derivation_count_two_to_one_then_public_replay(native_chain, monkeypatch):
     _project, _boot, chain = native_chain
     original = domain_owner._derive_invocation_domain_8616
@@ -272,6 +275,7 @@ def test_fresh_chained_factory_cannot_mislabel_boot_derivation(native_chain, bad
 
 
 @pytest.mark.parametrize("guard", ["budget", "depth", "deadline"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_fresh_chained_traversal_guards_remain(native_chain, monkeypatch, guard):
     with segment_call_dependency_traversal_scope_8616() as traversal:
         if guard == "budget":
@@ -283,6 +287,7 @@ def test_fresh_chained_traversal_guards_remain(native_chain, monkeypatch, guard)
         assert _factory(native_chain) is None
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_transport_parent_replay_once(calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
     """One transport consumes exactly one source-authenticated parent census."""
     record = _collect(calls_with_pending_helper)[0]
@@ -319,6 +324,7 @@ def test_forged_parent_capture_refuses(calls_with_pending_helper: tuple, mutatio
 
 
 @pytest.mark.parametrize("mutation", ["native", "environment", "source", "ir", "declaration"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_final_binding_replay_rejects_changed_parent(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch, mutation: str,
 ) -> None:
@@ -349,6 +355,7 @@ def test_final_binding_replay_rejects_changed_parent(
 
 
 @pytest.mark.parametrize("field", ["stats", "shape"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_final_reconcile_rejects_foreign_records_without_callbacks(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch, field: str,
 ) -> None:
@@ -373,6 +380,7 @@ def test_final_reconcile_rejects_foreign_records_without_callbacks(
 
 
 @pytest.mark.parametrize("guard", ["budget", "active", "cached_false", "depth"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_exhausted_parent_budget_avoids_forced_replay(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch, guard: str,
 ) -> None:
@@ -394,6 +402,7 @@ def test_exhausted_parent_budget_avoids_forced_replay(
         assert not scope.complete
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_parent_remains_active_during_forced_derivation(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -414,6 +423,7 @@ def test_parent_remains_active_during_forced_derivation(
 
 
 @pytest.mark.parametrize("mode", ["fresh", "changed_native", "depth"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_cached_positive_forces_bounded_current_capture(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch, mode: str,
 ) -> None:
@@ -444,3 +454,36 @@ def test_cached_positive_forces_bounded_current_capture(
         complete = scope.complete
         assert complete is (mode == "fresh")
     assert len(visits) == (0 if mode == "depth" else 1)
+
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import test_declared_function_entry_domain
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_declared_function_entry_domain)
+        yield
+
+
+def test_unknown_index_keeps_all_table_edges_pending() -> None:
+    """An unresolved word index can close inventory but never raw control evidence."""
+    from inertia.ir.vex_import import IRImportRefusalReason8616, raw_x86_16_function_bundle_8616
+
+    helper = bytes.fromhex("83fb01 7709 d1e3 2effa71f00 c3 c3 c3 1c00 1d00")
+    project, boot, body, boundary, resolver, admission = _calls_with_helper_8616(helper)
+    index = build_boundary_direct_callsite_index_8616(boundary, direct_target_resolver=resolver)
+    row = next(item for item in index.for_target(0x1010) if item.callsite_addr == 0x1043)
+    prefix = prove_real16_declared_function_entry_domain_8616(
+        project, DeclaredFunctionEntryLink8616(admission, body, boundary),
+        0x1043, boot=boot, boot_recompute=_recompute,
+    )
+    assert prefix.complete
+    candidate = owner._scoped_callee_boundary_8616(project, 0x1010, row, caller_scope=prefix)
+    assert candidate is not None
+    assert tuple(edge.target_addr for edge in candidate.conditional_edges) == (0x101C, 0x101D)
+    raw = raw_x86_16_function_bundle_8616(project, candidate).artifact
+    dispatch = next(block for block in raw.blocks if block.addr == 0x1015)
+    assert any(item.kind is IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING for item in dispatch.refusals)
+    assert registered_function_ir_artifact_8616(project, 0x1010).verdict is FunctionIRArtifactVerdict8616.UNKNOWN_REFUSE

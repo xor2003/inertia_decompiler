@@ -1,5 +1,1345 @@
 # Known issues and acceptance blockers
 
+### Two-lane scoreboards on a frozen worktree snapshot; the msc51 mains regress in the uncommitted call-stack semantics (2026-12-13, evening)
+
+**Why.** Step 4 of the plan needs the verdict of every starter case on the
+tree that exists now. The worktree carried other sessions' uncommitted work
+in 145 tracked files, no sweep after `sweep-1209d` (12-09) had covered either
+lane, and the one recorded first-batch pass
+(`branches_loops@msc51-small`, `.cache/agent-tool-output/sort-boot.X56x/branch-{proof,identity,typed}/case-000`,
+03:50–03:52) predates the 09:31 change of the launch boot projection: its
+receipt `3f0d489c…` no longer reproduces (`kvikdos launch does not reproduce
+the projected boot`). Nothing in this section is an accepted case.
+
+**Snapshot.** `.cache/g13/tree` is a copy of the worktree taken at 17:55: HEAD
+`ef70acf6d` plus the uncommitted work. The copy was made with hardlinks, and
+the tools of other sessions edit sources in place, so every text file was
+unlinked at 18:31 (copy, then rename over the link); no file of the main tree
+changed in that window, checked against a 17:53 reference. The binaries did
+not need it, because `build_cython_module.py` installs by `staged.replace`
+and the `.pth` sync finder rebuilds nothing outside the main checkout. Before the copy 1297 binaries carried the digest of
+their source (`user.inertia.source_sha256`), none was stale, 20 were
+unstamped. The suite reported one implementation identity, `13785c45d28e…`,
+and `implementation_unchanged=True` in every case. The host was shared (load
+2–9; a three-million-addition probe read 0.69–1.68 s), so the stage timeouts
+below are the frozen 120 s limit under load, not quiet-host measurements.
+
+**Undeclared lane (launch receipts), 18:08–18:37, one suite case per cell.**
+`tools/compiler_toolchain/compiler_coverage_suite.py --manifest examples/compiler_coverage/first16.json --out-dir … --timeout 600 --case …`.
+Zero of sixteen pass: ten end at the 120 s decompile stage, six refuse.
+"Done" counts workers that ended before the deadline; the suite records
+`timed_out_functions=0` for every stage timeout, so the function in flight is
+read from the worker log, not from a typed field.
+
+| Case | Verdict | Case s | Done | First typed refusal |
+| --- | --- | ---: | --- | --- |
+| `word_comparisons@msc51` | `timed_out` | 125 | 7 passed, 1 failed | main `0x12cd` (70 blocks, 18 call sites) `validation_failed` at 80 s (structuring `changed`: `helper_calls: +addr:0x12b3`; postprocess failed); a later attempt in flight |
+| `word_comparisons@bc31` | `timed_out` | 126 | 7 passed | the first wave of seven workers is done at 62 s; `0x169b`, `0x14a3` and main `0x119f` are queued behind it |
+| `array_pointer_writes@msc51` | `timed_out` | 125 | 6 passed, 1 failed | main `0x120d` (71 blocks) in flight |
+| `array_pointer_writes@bc31` | `timed_out` | 125 | 2 passed, 5 failed | main `0x119f` Types `validation_failed`; `0x1628` in flight |
+| `branches_loops@msc51` | `decompile_failed` | 47 | 3 passed, 1 failed, 1 error | main `0x11fa`: call-input site `0x1200` `caller_cleanup_unproven, callee_terminal_evidence_incomplete, callee_stack_effect_unproven, argument_zero_arity_unproven` |
+| `branches_loops@bc31` | `timed_out` | 126 | 3 passed, 4 failed | `0x119f` semantics `terminal_jump_selector_window_unproved`; `0x1441` ir `near_call_preservation_callee_unresolved`; `0x14d9` in flight |
+| `call_composition@msc51` | `decompile_failed` | 109 | 4 passed, 4 failed | `0x1206`; `call stack input positions unproven` |
+| `call_composition@bc31` | `decompile_failed` | 95 | 5 passed, 5 failed | `0x145f` ir `near_call_preservation_dependency_unproven`; main `0x119f` Types `CALL_BOUNDARY_UNPROVEN`; `call-interface:argument-count-mismatch:callsite=0x140d:target=0x13d8:expected-argc=2:actual-argc=0` |
+| `struct_value_abi@msc51` | `decompile_failed` | 75 | 2 passed, 3 failed | `0x118f` final_emission `forbidden final C token leaked: 'ss << 4'`; `0x11bc` `leaked unresolved stack locals into final C` |
+| `struct_value_abi@bc31` | `timed_out` | 125 | 0 passed, 6 failed | `0x1431` ir; main `0x119f` Types; `0x155a` in flight |
+| `bitfield_neighbors@msc51` | `decompile_failed` | 91 | 3 passed, 2 failed | `0x1144` stack_lowering `GP stack-restore facts were classified but none materialized` (below); main `0x11a2` `call stack input positions unproven` |
+| `bitfield_neighbors@bc31` | `timed_out` | 125 | 3 passed, 1 failed | `0x1559` fell back (`Postprocess validation failed due to final invariant`) |
+| `multidim_alias@msc51` | `decompile_failed` | 57 | 3 passed, 1 failed | `0x1188` ir `entry_unproved: native_near_call_entry_selector_window_unproved` |
+| `multidim_alias@bc31` | `timed_out` | 125 | 2 passed, 3 failed | main `0x119f` Types; `0x1631` in flight |
+| `csmith_seed2@msc51` | `timed_out` | 125 | 0 passed, 5 failed, 3 empty | `0x3327`, `0x3378` ir `status_flag_lift_context`; `0x3451` stack_lowering; `0x349b` in flight |
+| `csmith_seed2@bc31` | `timed_out` | 125 | 2 passed, 4 failed | `0x1473`; `0x1646` in flight |
+
+Evidence: `.cache/g13/suite-1355/<case>/case-000/` (`coverage-result.json`,
+`report.json`, `*.dec.err.txt`), the row per case in
+`.cache/agent-tool-output/g13/suite-1355.txt`, and the extraction scripts
+`scoreboard.py` and `cell_summary.py` beside it.
+
+**The queue behind the first wave.** `word_comparisons@bc31-small` is the
+cell whose shown application functions all pass. Its worker command, rerun
+alone with `--timeout 400` (`.cache/g13/runs/K-wcbc31.log`, spans
+`spans-wcbc31.txt`), ends exit 2 after 425 s: seven functions pass, `0x169b`
+falls back after 137 s (`call stack input positions unproven`), and `0x14a3`
+and main `0x119f` had not ended at 407 s. `sub_169b` has six blocks and forty
+bytes; `function.decompile` holds 248.8 s for it, of which
+`cli.phase phase_decompiler_run_8616` holds 62.1 s; the rest carries no span.
+
+**The historical pass does not reproduce.** The same cell was run twice more
+outside the chain: the suite (51 s) and the suite's own whole-program worker
+command with a freshly issued receipt (67 s, exit 2). Both end with `sub_11fa`
+at the postprocess: `postprocess whole-tail validation [live_out] changed: …
+call_interfaces: call stack input positions unproven`. With
+`INERTIA_DEBUG_PASS_TIMES` the first refused site is `0x1200`, the first CALL
+of the main, with the four refusals above and `probe-state consumed=missing`;
+on the regenerated trees it is `0x1209` with `callee_stack_effect_unproven`.
+This agrees with the other sessions' own "First-batch guard check" in the
+plan: the live build holds no verified first-batch pass.
+
+**Declared lane (conditional), 18:37 onward, the suite's `--real16-declared-input` per cell.**
+On `484368b12` (12-09, `sweep-1209c`, `sweep-1209d`) four cells held
+a whole-file conditional pass; on the snapshot one does. "Earlier" is the
+last verdict recorded for the cell (12-07 to 12-09), not a rerun.
+
+| Case | Earlier | Snapshot | Case s | First refusal on the snapshot |
+| --- | --- | --- | ---: | --- |
+| `array_pointer_writes@bc31` | passed, conditional, 252 s (12-09) | **passed, conditional** | 169 | — (rebuilt and compared) |
+| `bitfield_neighbors@msc51` | passed, conditional, 125 s (12-09) | `decompile_failed` | 194 | helper `0x1f94` `GP stack-restore facts were classified but none materialized`; main `0x1ff2` `call stack input positions unproven` |
+| `multidim_alias@msc51` | passed, conditional, 183 s (12-09) | `decompile_failed` | 296 | main `0x1ab8` `call stack input positions unproven` |
+| `branches_loops@msc51` | passed, conditional, 201 s (12-09) | `decompile_failed` | 118 | main `0x204a` `call stack input positions unproven` |
+| `array_pointer_writes@msc51` | `behavior_failed`, 251 s (12-09) | `decompile_failed` | 417 | main `call stack input positions unproven` |
+| `word_comparisons@msc51` | `decompile_failed`: main at the budget (12-08) | `decompile_failed` | 396 | one function at its budget (113 s) |
+| `branches_loops@bc31` | `decompile_failed`: main `0x2291` (12-08) | `decompile_failed` | 276 | main `0x2291` at its budget |
+| `multidim_alias@bc31` | `decompile_failed` (12-07) | `decompile_failed` | 165 | main `0x226d` ir `declared entry scoped CFG is unproved: APPLICATION_REFUSED` |
+| `struct_value_abi@bc31` | `decompile_failed` (12-07) | `decompile_failed` | 345 | main `0x2281` ir `declared entry scoped CFG is unproved: APPLICATION_EMPTY`; `call stack input positions unproven`; `def_use=7` |
+| `struct_value_abi@msc51` | `decompile_failed` (12-09) | `timed_out` at the case limit | 538 | inconclusive: host load 20–26 |
+| `word_comparisons@bc31` | `decompile_failed` (12-07) | `timed_out` at the case limit | 622 | inconclusive: host load 20–26 |
+| `call_composition@msc51` | `decompile_failed` (12-07) | `timed_out` at the case limit | 602 | inconclusive: host load 20–26 |
+| `call_composition@bc31` | `decompile_failed` (12-07) | `decompile_failed` | 205 | main `0x22af` ir `declared entry scoped CFG is unproved: APPLICATION_EMPTY`; `call-interface:argument-count-mismatch:callsite=0x225d:target=0x2228` |
+| `bitfield_neighbors@bc31` | `decompile_failed` (12-07) | `decompile_failed` | 187 | main `0x2273` at its budget (its validation state was `conditional` when it stopped) |
+
+Fourteen cells: one passes conditionally, ten refuse, three end at the 600 s
+case limit on the loaded host. Evidence: `.cache/g13/decl-1355/<case>/case-000/`
+and the row per case in `.cache/agent-tool-output/g13/decl-1355.txt` (its
+`ALLDONE` line is printed before the last fourteen rows: a scratch script
+defect, count the rows).
+
+**Regression: every msc51 main refuses its fixed stack probe call.** On the
+snapshot the mains of `bitfield_neighbors` (`0x1ff2`), `multidim_alias`
+(`0x1ab8`) and `branches_loops` (`0x204a`) — conditional on 12-09
+(`sweep-1209c`, `sweep-1209d` on `484368b12`) — end `validation_failed` at
+the call-input lowering, and so does `word_comparisons@msc51` main `0x211d`
+(89 s, where earlier runs met only the budget). Direct declared-lane runs with
+`INERTIA_DEBUG_PASS_TIMES` give the same shape for all four: the first refused
+site is the CALL six bytes into the function (`0x1ff8`, `0x1abe`, `0x2050`,
+`0x2123`), which is the `mov ax, N; call __aCHKSTK` of the MSC 5.1 prologue,
+with `caller_cleanup_unproven, callee_terminal_evidence_incomplete,
+callee_stack_effect_unproven, argument_zero_arity_unproven` and
+`authority=None`; on the regenerated trees the next CALL refuses with
+`callee_stack_effect_unproven`. `PSP inventory` still names the probe helper
+and the consumed site, so the probe owner is intact; what is gone is the
+callee effect proof of the probe helper, which `_collect_plans_8616`
+(`inertia/lowering/call_stack_inputs.py`) needs before it counts the site as
+a consumed probe.
+
+**The cause is in the uncommitted semantics, by module swap.** With the four
+call-stack modules of `inertia/semantics/` served from their committed
+sources (`git show HEAD:…`, through a `sitecustomize` finder, the suite's
+whole-program command unchanged) the same cell passes again
+(`.cache/g13/decl-bisect1-sem-head`). Only swaps that keep a consistent set
+are evidence; a committed module beside the current siblings fails elsewhere
+(`Types evidence is unknown_refuse`, `layer=lowering`) or at the budget and
+says nothing.
+
+| Committed sources served (the rest as in the worktree) | `branches_loops@msc51-small` |
+| --- | --- |
+| nothing (the snapshot as it is) | `decompile_failed`: main `0x204a` at the probe CALL |
+| `call_stack_coordinates`, `call_stack_effect_pipeline`, `call_stack_effects`, `callee_stack_effects` | `passed`/`full_program`/`conditional`, 135 s |
+| `call_stack_coordinates`, `call_stack_effect_pipeline`, `call_stack_effects` | `passed`/`full_program`/`conditional`, 253 s |
+| `call_stack_effect_pipeline`, `call_stack_effects` | `decompile_failed`: main `0x204a` at the probe CALL |
+| `call_stack_coordinates`, `call_stack_effects` | `decompile_failed`: the main no longer refuses at the probe; `0x1f60` and `0x1fee` end `GP stack-restore facts were classified but none materialized` (`si` from BP-6..-5, `di` from BP-4..-3) |
+| one module at a time; `call_stack_effect_pipeline` + `call_stack_coordinates` | not evidence (see above) |
+
+**Two defects in that uncommitted work, each sufficient to lose the cells.**
+
+1. *The new failure-path proof rejects the MS C 5.1 probe.*
+   `_stack_probe_contract_coordinates_8616`
+   (`inertia/semantics/call_stack_coordinates.py`) and the new
+   `_allocation_effect_8616` (`inertia/semantics/call_stack_effects.py`) now
+   require `_probe_body_site_8616`, which requires
+   `_closed_probe_failure_8616`: starting at the byte past the seventeen
+   matched bytes, only a chain of `EB`/`E9` jumps that closes into a cycle is
+   accepted. The registered near probe does not have that shape. On the
+   suite's `BITNBR.EXE` (`.cache/agent-tool-output/g13/probe_failure_check.py`,
+   a stub project over the file's bytes): the helper is identified at `0x152a`
+   with `matched_bytes=17`; `0x153b` is `33 c0` (`xor ax, ax`) then
+   `e9 45 fe` (`jmp 0x1385`); `_closed_probe_failure_8616` answers `False`.
+   So every probe CALL falls to "the generic (refusing) chain" and every
+   caller that has one refuses at that CALL — on both lanes. The fourth row
+   keeps this refusal while the coordinates module is as in the worktree; the
+   fifth row loses it once that module is committed.
+2. *The helpers' saved-register pairing fails while the pipeline is as in the
+   worktree.* In the fifth row the probe CALL passes and two helpers fail
+   instead; in the third row, which adds the committed pipeline, the cell
+   passes. The diff of `call_stack_effect_pipeline.py` replaces digest
+   equality by object identity in `_scoped_reuse_context_current_8616` and
+   `_admit_retained_projection_8616` and moves the re-attachment of the
+   semantic artifacts in `_reusable_projection_8616`; which of its hunks
+   breaks the pairing is not isolated.
+
+The module swap is a diagnostic, not a fix: the committed sources run
+interpreted, and a `timed_out` under it is inconclusive (the host carried
+another project's builds, load 20–26, from 19:15). Both defects are open and
+belong to the session that holds these uncommitted edits; whether the new
+failure-path requirement or the committed byte-pattern contract is the right
+evidence for the probe is that session's design decision. A control on the
+12-09 mirror (`.cache/fsp-pre/tree`) could not run: the suite there answers
+`harness_failed: Expected exactly one case report`.
+
+**The zero-request probe helper.**
+`bitfield_neighbors@msc51` helper `0x1f94` (`0x1144` at the launch-lane load)
+is 24 bytes: `push bp; mov bp, sp; mov ax, 0; call __aCHKSTK; push di; push
+si; mov bx, [bp+4]; and word ptr [bx], 0xfeff; pop si; pop di; mov sp, bp;
+pop bp; ret`. It ends `Pipeline contract violation: GP stack-restore facts
+were classified but none materialized (layer=stack_lowering)`: the two pops
+are classified restores (`si` from BP-4..-3 at `0x1fa6`, `di` from BP-2..-1 at
+`0x1fa7`), and the pairing finds no live saved-register assignment
+(`live_assignments=0`, `replacement_count=0` for both). In the launch lane the
+same function refuses identically, and its IR shows the probe call
+(`0x114a` → `0x152a`) with `complete=False`, `callee_purged_bytes=None`,
+`caller_cleanup_bytes=None`. Two readings were tested and are wrong: the
+tracker projection of the fixed stack probe does not change this refusal (the
+same function on a tree with the projection merged over the current tracker
+refuses identically, although the tracker there proves the release —
+`candidate … allocation_size=0, allocation=0`), and it is not a 12-13 change
+of the single-function path (the direct single-function command refuses the
+same helper on the 12-09 mirrors too); what the suite lane did on 12-09 is
+known only from its pass. Which of the two defects above produces this
+refusal on the snapshot as it is was not separated.
+
+**Not changed by this round.** No source, binary or limit was touched in the
+main tree. Cyclic GC is not a cost of this lane: a direct run of `sub_11fa`
+spent 2.4 s of 76 s in collections (`.cache/agent-tool-output/gchook`). A
+launch receipt is content-addressed over the projected boot, so every change
+of `program_boot` invalidates earlier receipts; a current one is issued with
+`launch.program_boot(exe)` and `write_launch_receipt`
+(`.cache/agent-tool-output/g13/fresh_receipt.py`). The tracker projection
+stays out of the tree on the open gcc-gate decision below.
+
+**The probe failure path, read to its end (2026-12-13, 20:00–20:45).** The
+new failure-path guard cannot be met by a local byte rule for this runtime.
+The suite's `BITNBR.EXE` (launch-lane base 1100h) says why; the evidence is
+reproduced by `.cache/agent-tool-output/g13/probe_exit_chain.py <exe> 1100
+152a 700` (output `probe-exit-chain.txt`). Probe 152Ah. Failure head 153Bh:
+`xor ax, ax; jmp 1385h`. Handler 1385h: `push ax; call 1504h; call 1789h;
+mov ax, 0ffh; push ax; call word ptr [46h]`; the next byte, 1394h, belongs
+to another routine. DGROUP (load + 70h) word 0046h holds 036Fh, so the call
+reaches 146Fh, the exit routine. Word 00EAh (a hook pointer, guarded at
+1513h) is zero in the image, word 00ECh (the probe's stack limit) is 02E0h,
+and the runtime-error table at 0106h is empty. The exit routine walks two
+tables with SI = DI = 0FEh (both return at once), calls 1540h, closes handles
+5..19, calls 14B4h (restores the INT 23h/24h vectors, and makes an `lcall
+[0F2h]` into a DOS-internal address obtained at startup when word 00F4h is
+nonzero), then executes `mov ax, [bp+4]; mov ah, 4Ch; int 21h`, the DOS
+terminate call, with no `ret` of its own before it. SS is load + 8Eh here
+and DS is load + 70h, so the store `mov word ptr ss:[46h], 358h` at 137Eh
+(after `main` returns) does not touch the exit pointer; a linear decode of
+the image shows no direct-displacement store to DS:[46h] or to [0EAh]. The
+image's only transfers through CX are the probe's own `jmp cx` (1539h) and
+the exit routine's `call cx` (14EBh, after `mov cx, [di]`). Direct entries
+into the handler: `jmp 1385h` at 1527h, 153Dh and 17F1h.
+
+**What a non-return proof has to cover.** After `pop cx` the return address
+lives in CX and in the stale slot at SP-2. The handler's first instruction
+overwrites that slot, so a return to the caller needs a transfer through
+CX; by data flow CX is dead on every path once `call 1789h` has returned
+(the loop at 175Eh or 179Ch reloads it). Three facts keep this from being a
+byte-level proof. (a) The guarded `call [0EAh]` at 1515h can execute while
+CX still holds the return address, and its target is run-time data. (b)
+When the call site is re-entered, value-identical stale copies of the same
+return address exist below and above SP, so a plain taint walk is not
+sound: a static proof needs stack-slot and SP tracking (every `ret`
+balanced, no read of a slot the analyzed code did not write). That is a
+small new Semantics subsystem, not another case in
+`_closed_probe_failure_8616`. (c) The exit routine's termination depends on
+data: the hook word, the DOS-internal far call, the exit tables. The guard
+is therefore not a defect: the counterexample recorded above (a failure
+tail of `mov bp, 0beefh; jmp cx`) shows the committed byte-pattern contract
+was unsound, and the two 12-09 conditional passes rested on it. Two sound
+routes need none of this and both live in the uncommitted modules above, so
+neither was implemented: (i) guard infeasibility on the measured call state
+— the failure branch is unreachable when `entry_sp >= request` and
+`entry_sp - request >= limit_word` unsigned, the limit being the operand of
+the pattern's `cmp bx, [m16]` read at the call with the measured DS; the
+launch lane already measures call states (its records give SP = 09DCh at a
+call), which makes the probe effect a typed conditional contract with two
+integer premises; (ii) native replay of the helper from the measured state,
+the route the launch lane is taking. `g13/probe_failure_check.py <exe> 1100
+<tree> 152a` prints the present refusal (`closed probe failure: False`).
+No source was edited: the two owner modules carry another session's
+uncommitted hunks.
+
+**Watcom 11.0b toolchain usability (2026-12-13; a preparation probe, not a
+coverage claim and not the final phase).** The plan's statement that no
+live compile/link/run probe has established usability no longer holds for
+this installation. `binnt/wcc.exe` with `wccd.dll`, driven by `wcl.exe`, is
+Win32-hosted and compiles 16-bit objects under wine 11.0 (`Watcom C16
+Optimizing Compiler Version 11.0`, 0 errors). `binnt/wlink.exe` cannot
+target DOS: it answers `undefined system name: dos` and writes a 16-bit
+Windows NE image. `binw/wlink.exe` is DOS/4GW-hosted and links a real MZ
+image under kvikdos with `--dpmi=auto` and `--root=<stage>/`; `binw/wcc.exe`
+needs `W32RUN.EXE` under DOS, so compile and link use two host runners.
+`wcl.exe -ms` plus `wlink system dos ... library clibs.lib` built a
+three-line program (printf and one function) as a 15,924-byte MZ image that
+printed `watcom 42` under kvikdos. Hashes and versions are in
+`.cache/agent-tool-output/g13/watcom-probe/report.txt`. The code the lane
+will have to recover differs from both present compilers: arguments travel
+in registers (`add`: `push ax; mov ax, 2; call __CHK; pop ax; add ax, dx;
+ret`), `printf` takes a stack argument, and every frame calls Watcom's own
+probe (`cmp ax, sp; jae ...; sub ax, sp`) — a register-argument ABI and a
+second registered probe pattern are new obligations of the final phase.
+
+**Quiet-host evidence.** A second undeclared sweep started at 20:15 and was
+stopped when a foreign ReactOS build raised the load to 12. In its first
+case only this sweep's own eight workers ran: `word_comparisons@msc51-small`
+timed out at 125 s, which is a stage-budget result and not load. The second
+case overlapped the build and is inconclusive. A gated rerun is queued
+(`g13/quiet_sweep.sh`, results in `g13/suite-quiet.txt`): it waits up to
+four hours for a host without clang, qemu or ninja, samples every five
+seconds, and drops a case as INCONCLUSIVE when a foreign build overlaps it.
+
+**Environment change by this session.** A scratch command of this session
+deleted `~/.dosbox/dosbox-0.74-3.conf`, a file outside the repository. The
+Staging configuration `~/.config/dosbox/dosbox-staging.conf` is untouched
+and nothing in this repository reads the deleted file; it was most likely
+the default of DOSBox 0.74-3, which is not verified. It cannot be restored
+from this machine (ext4, no snapshot, no copy found).
+
+### POINT main remains over budget after loop recovery (2026-12-13)
+
+The compiled MS C 5.1 small-model sweep now validates six of seven
+functions. The three loop helpers had refused incomplete jump domains.
+The case timed out before reporting main, so no rebuilt DOS comparison
+was reached. On the same binary the direct 120Dh run exited 3 after
+148.865 seconds including process setup. The inner decompilation timer
+expired at 108 seconds. The console describes a recovery timeout, but
+the worker had entered angr analysis and the last sample reached
+structured C generation. The incomplete stack does not establish a
+hotspot. Isolate the main code-generation and proof stages before another
+sweep. The 120-second case stage limit is unchanged.
+
+Both source and compiled graph and policy tests passed 28 checks.
+See `.cache/agent-tool-output/sortfix.{2zhTXo,DUpqN8,tFnMv3,r3H041}`.
+
+The direct CLI timeout report above was corrected on 2026-12-13.
+The console now uses the worker stage and effective limit. The versioned
+`[inertia-direct-timeout]` JSON record preserves the original address,
+requested timeout and worker limit separately, with a null stage when
+unavailable. The existing terminal status and exit code are unchanged.
+Seven focused tests passed in both source and compiled modes. This fixes
+reporting only. The POINT deadline and SORTDEMO refusals remain open.
+See `.cache/agent-tool-output/sortfix.{rD456J,KYmzjT,V7aY9c,yS2gCM}`.
+
+### Startup caller replay and code changes (2026-12-13)
+
+Inside one traversal a raw caller remained complete after a preceding
+callee changed from RET to HLT. The native boundary check now follows
+prior returns and their caller links. A changed callee revokes the parent
+and the later callee. A fresh raw caller can reuse its captured state
+when all earlier calls have recheckable native returns. Probe templates
+and independent segment summaries still need full replay.
+
+The focused transport previously charged 1,184 extra units after the
+585-unit caller. It now adds zero and independently reproduces registers,
+memory and direction in another traversal. Source and compiled trials
+passed 41 tests each. The installed seven-file suite passed 97 in
+186.70 s. Startup architecture passed. Legacy diagnostics remain in
+the invocation module (19 Ruff and 721 ty) and test file (31 ty).
+See .cache/agent-tool-output/sortfix.{9rOV56,N2XEjT,yU1vne,mJcEbh,bLIl0T}.
+The installed ReInitBars check still refused the first CALL at 1067Eh
+and both jumps. The focused run spent 163.26 s reaching project creation
+and 186.60 s overall under load. See .cache/agent-tool-output/sortfix.WUdbbj.
+
+### SORTDEMO whole-image call failures (2026-12-13)
+
+The rebuilt default CLI exited 2 after 753.208 seconds. Of 20 functions
+only Swaps validated. The 21 attempts included six timeouts, 13 validation
+failures and two successes for Swaps. Twelve distinct functions recorded
+80 blocked jumps and 103 failed call records, all selector-dependent.
+In each of those functions the first missing binding is the near call
+at entry plus six to 11222h. The stack probe's bytes alone cannot prove
+that every feasible CS selects that target. Prove the original caller
+domain before consuming any helper effect. The counts are incomplete
+because of timeouts. There is no demonstrated coverage gain.
+
+Evidence is in .cache/inertia-diagnostics/run-3498443.json and
+.cache/agent-tool-output/sortfix.{wTFtp1,TMZLuc,yzZng8}.
+
+### Rebased direct CLI fallback (2026-12-13)
+
+The direct CLI previously queried the original image at the relocated
+slice's 1000h. ReInitBars now reports 10678h, prints assembly beginning
+there and runs the lift probe successfully. The assembly window stops
+at the first jump. The failed validation remains visible with exit 4
+after 43.146 s. The two JSON records retain 1000h as the IR scope.
+The installed CLI passed 15 tests in 15.18 s. The regression failed
+only on the relocated case before the change. Scoped CLI lint and ty
+still report unrelated findings. See .cache/agent-tool-output/
+sortfix.{90bsFj,MDkHsQ,8Ez1PO,g3A1fi} and
+.cache/inertia-diagnostics/run-3497754.json.
+
+### SORTDEMO call evidence in Semantics failures (2026-12-13)
+
+The installed IR and Semantics modules preserve jump path refusals and
+failed call records in separate diagnostic fields. The 82 focused import
+and near-call tests passed in 51.07 s. The full-image ReInitBars probe
+retained both terminal refusals. The first missing binding is the call
+at 1067Eh. It and calls at 10683h and 106B9h lack selector evidence.
+The first call is on both paths. Census membership alone says nothing
+about whether the other calls block either jump.
+
+The direct CLI at 10678h exited 4. Both failed attempts ran the slice
+at 1000h, where all three call targets were unresolved. Neither was
+an original-image retry. See .cache/inertia-diagnostics/run-3480556.json
+and .cache/agent-tool-output/sortfix.{9FMFFg,GyHCjN,FXNIRN,tVgDf7}.
+Scoped Ruff and ty still report debt in the touched modules. No proof
+was admitted by forwarding these diagnostic records.
+
+### SORTDEMO default command after conditional inventory (2026-12-13)
+
+The installed `./decompile.py SORTDEMO.EXE` exited 2 in 693.040 seconds.
+Only Swaps validated among 20 shown functions. Main, SwapBars and
+DrawBar fell back after failed validation. Sixteen had no collected
+validation. The 24 attempt rows include two successes for Swaps and
+22 failures. Six terminal causes are missing in the JSON, including
+the retries for main. The console still records failed stack position
+validation after stable structuring.
+
+Fifteen distinct functions account for 105 retained IR refusals, all
+`terminal_jump_selector_window_unproved`. Start with the two at 106A1h
+and 106BCh in ReInitBars, entry 10678h. PercolateUp separately lacks a
+near-call selector proof at 10995h for target 109E8h. Conditional switch
+decoding supplies no proof of CS. Keep the selector obligations in IR.
+
+Evidence is in `.cache/agent-tool-output/sortfix.iNnemO` and
+`.cache/inertia-diagnostics/run-3469597.json`.
+
+### Conditional CS switch inventories (2026-12-13)
+
+The compiled frontend enumerates the two unsigned word dispatch forms
+observed in DENSW.EXE. Under the explicit CS hypothesis 0110h it recovered
+all 12 ordered entries for each pinned original, with 19 MS C blocks
+and 17 Borland blocks. Each raw IR artifact still carries one pending
+indirect terminal. Re-querying without assumptions returns no boundary.
+
+On the Borland SIMPLE.EXE at CS=01F5h, switch_fold at 225Ah now has
+eight blocks under the table assumption. The ordered targets are 226Eh,
+2273h, 2273h and 227Ah. Raw IR retains the pending indirect at block
+2267h and a selector-window obligation at 2280h. Unconditional recovery
+still needs to authenticate the selector, table reads and feasible arms.
+A declared single-target proof remains a separate result.
+
+The first integration admitted an unknown argument to a scoped body.
+Both eager and deferred consumers now refuse multiple assumptions.
+The compiled suite passed 120 tests, including the late table mutation
+using the original admission object, in 84.25 s. Another 138 tests
+passed in 36.06 s on the prior build of the caller module with identical
+frontend bytes. A prefixed indirect jump can no longer masquerade as
+fallthrough. Startup architecture passed. The existing caller module
+retains 15 Ruff findings. Scoped ty decreased from 256 to 251 findings.
+
+Under .cache/agent-tool-output/ see sortfix.{qmZisy,Awuui8,TqgWZQ,k1n5dH}
+for red controls and sortfix.{S6V129,54hHcu,51SITe,6IsQcI,YDeSbj,mVWzk4}
+for compiled checks, binary evidence and static diagnostics.
+
+### Native CALL revalidation on parent replay (2026-12-13)
+
+A second entry link could change its target and reuse the first link's
+accepted caller state. The regression accepted that corrupted target on
+the previous native build. Each entry now rechecks the native binding
+before consuming the shared state. A fresh raw caller with no prior
+callee records can supply the first replay within that traversal. A
+changed caller byte invalidates it. All 205 compiled tests across the
+six caller and return suites passed in 177.99 s. Scoped Ruff and ty
+still report the same 19 and 721 findings on the invocation module.
+
+The MS C 5.1 branches and loops case reached 130Dh using 68,276 work
+units and completed replay in 81,742 (previously 85,511). The measured
+57.286 s includes project setup. At 1310h the proof hit its deadline
+at 116,853 units in 53.332 s without a refusal site. These counters
+do not establish a complete launch or a speedup.
+
+SORTDEMO's explicit launch still refuses inventory. Its published entry
+reaches 2131h in 16,913 units. The bound call at 27E1h reaches 306Ah
+with CX=9 and CS=0110h, but 306Ah has no exact boundary. A separate
+raw-only probe could not construct that chain. The default CLI has no
+launch declaration. See .cache/agent-tool-output/sortfix.{82SFCO,XC0CKG,
+wnPA2K,h2n2Ze,XTqBez,EOGjuV,1NdvIG,4C7QaF,B3Culz,4wTYoG}.
+
+### SORTDEMO main reaches postprocess validation (2026-12-13)
+
+The rejected AST field was a direct global store from a call return.
+The output snapshot now includes its seven fields and rejects unsupported
+nested values. The mutation test failed before the change. All 49 output
+tests passed in both source and compiled runs. Scoped lint and startup
+architecture passed. The 32 scoped ty diagnostics match HEAD.
+
+The installed direct run at 10010h exited 4 in 131.670 s. Structuring
+was stable in the slice. The rejected payload preserves the seven calls
+in SORTDEMO.C order, including cRow from settextrows(43), but the stack
+input positions are unproved. The original-coordinate retry reports
+10021h to 12A29h with selector-dependent control in block 12A6Ah, then
+times out during structuring. Assembly fallback is not validation.
+No new whole-program result. Evidence under .cache/agent-tool-output/
+is sortfix.{FxngNj,6KcYzU,MdqeTf,wPcII1,UyU7FU,yhDBbx}. The rejected
+C is .cache/frontend/validation_failed_payloads/payload_1797160260_b27941c97485.c.
+
+### SORTDEMO main after edge scheduling (2026-12-13)
+
+`./decompile.py SORTDEMO.EXE --addr 0x10010` still exits 4 in 38.217 s.
+The direct slice at 1000h refused with `evidence_not_representable`
+in the Structuring handoff. Both diagnostic attempts failed validation.
+See `.cache/agent-tool-output/sortfix.EOhjQ6` and
+`.cache/inertia-diagnostics/run-3435055.json`. This focused check
+does not rerun the default 20-function sweep.
+
+### Fresh startup CALL binding (2026-12-13)
+
+The binder now constructs its raw caller after reading the native CALL.
+A later independent replay still authenticates the retained evidence.
+The scoped and raw return suite passed 46 tests in 104.79 s, including
+changed prefix bytes and a mismatched surface. MS C 5.1 reaches 130Dh in
+72,045 units and completes replay at 85,511 of 128,000 in 41.82 s.
+
+A diagnostic source overlay on the scheduler observed an accepted
+17A0h return at 104,944 units, then a deadline refusal deriving 170Fh.
+The installed native request for 1310h still reports
+`census_work_exceeded` at 1308h after 128,001 units and 51.01 s.
+The diagnostic cannot establish a native return or full-program acceptance.
+
+The modeled SORTDEMO probe again selects 27E1h and 27E7h. Its prefix
+to 2131h uses 16,913 units, previously 28,545. Inventory still refuses.
+See `.cache/agent-tool-output/sortfix.{S03y3R,PWAeD6,b15Tkp,d2cJV0,zfnNe1}`.
+
+### Executable edges in startup proofs (2026-12-13)
+
+On the same MS C 5.1 branches and loops launch evidence, the installed
+build replays 130Dh in 89,280 work units (previously 119,768). It requires
+each withheld successor to be independently certified by the final branch
+observations. An unconfirmed edge refuses the round. The invocation probe
+also reaches 16DCh in 105,778 units with AX=14 and DI=9. A full request
+through 1310h still exhausted work in the isolated native build.
+
+Both the old and new feasibility builds had ten failures with the
+original test hooks. Cython method replacement and profiling now use
+matching source owners, with native controls for class rebinding. The
+loop test separately checks a provably dead backedge and a changing
+backedge reachable through a second unknown condition. The combined
+native and source checks passed 403 tests in 125.89 s with pytest
+importlib mode. The default collector in the trial directory found
+a compiled test shadowing test_call_snapshot_omission.py. The source
+test was also run separately in that directory.
+
+See `.cache/agent-tool-output/sortfix.{ChbHUR,pN0p1l,PtQVvE,0CHd4c,h9YBGe,tHIfAp,p2vqNM}`.
+
+### MS C startup return scheduling and proof limits (2026-12-13)
+
+The join scheduler initially offered four DOS interrupts to the direct
+call binder and regressed the MS C 5.1 branches and loops fixture at
+1308h. The service census now handles these rows. The installed build
+reaches 130Dh in 103,202 work units and replays it in 119,768 total.
+A separate check of SORTDEMO with launch declarations still schedules
+27E1h and 27E7h. Its inventory remains refused.
+
+The 16A2h body calls 1764h at 16DCh. That helper has two raw returns,
+17A0h and 1409h. The scheduler now considers both. The native return
+projection must prove one live exit before the caller consumes a result.
+A branch regression checks each exit and the resulting memory byte in
+the caller. An unknown input refuses. The real helper remains unproved.
+
+The 1310h request reached 128,108 of 128,000 units with 14.06 seconds
+remaining. It now reports `census_work_exceeded` at 130Dh in 39.713 s.
+An earlier retry reported only `call_boundary_unproven`. Preserve this
+distinction when reducing repeated census work. Neither outcome proves
+that the 130Dh call is impossible.
+
+See `.cache/agent-tool-output/sortfix.{kS0TIA,ChbHUR,qoxO4w,pSGILf,7PihsU,IzAv7K,0X8WP7}`.
+
+The combined boot, return and caller-scope suite passed 208 tests.
+The native prefix check validates the retained record at 1020h. A
+separate source spy checks all attempted proof sites because a compiled
+internal call bypasses the module attribute hook. See
+`.cache/agent-tool-output/sortfix.{zWWPkD,yKE4cz}`.
+
+### SORTDEMO startup calls before a branch join (2026-12-13)
+
+With explicit kvikdos launch evidence, the IR return scheduler now finds
+27E1h and 27E7h before the join leading to 2826h. It previously found
+neither. The native regression suite for scoped returns passed 27 tests,
+including a redirected non-returning leaf. The launch probe still reports
+`inventory_refused`. The first target at 306Ah lacks an exact boundary.
+Instruction reachability reports one unresolved block at 2181h in ten
+blocks, after the indirect call at 217Dh. Any removal of that continuation
+requires independent control-flow evidence. The default CLI has no such
+launch declaration. No default validation gain is established.
+See `.cache/agent-tool-output/sortfix.{3AV4Yd,N8axox,ZtmW5Y,pGg3eJ,skI5yB}`.
+
+### SORTDEMO default sweep after nested boot changes (2026-12-13)
+
+`./decompile.py SORTDEMO.EXE` exited 2 in 708.670 s. Of 20 functions
+only Swaps passed. SwapBars, BubbleSort and DrawBar timed out. The
+remaining 16 had one failed and 15 uncollected validations. The prior
+DrawBar pass makes the current timeout inconclusive. The launch-bound
+boot change below requires an explicit service environment. A default
+MZ header alone supplies none.
+
+The diagnostic file counts 22 attempts, including two for main.
+The clean worker lost its terminal reason. The retry at slice address
+1000h reported `evidence_not_representable` at Structuring. A focused
+SwapBars run refused unproved call stack positions before its 110 s
+external diagnostic cutoff. See
+`.cache/inertia-diagnostics/run-3391228.json` and
+`.cache/agent-tool-output/sortfix.{SaiAgE,D7ivfc}`.
+
+### MS C 5.1 nested startup return (2026-12-13)
+
+The compiled retry now reaches 130Dh with an authenticated return
+from 1346h. Its public replay passed at 119,768 of 128,000 units.
+On the installed build the request for 1310h still stops at 130Dh,
+the call to 16A2h. It returned `call_boundary_unproven` after 58.207 s
+at 110,280 units. A prior diagnostic with other launch assumptions
+cannot discharge that dependency. The focused suite passed 144 tests
+after restoring the module owners across the source spy fixture.
+See `.cache/agent-tool-output/sortfix.{oX1GFG,31HUw5,q9N47X}`.
+
+#### Earlier isolation
+
+The branches and loops boot call at 1308h originally failed. A
+direct request for the return at 1409h stops at 13FDh with
+`call_boundary_unproven` after 23,982 census units. The scoped
+prefix proves SI=DI=00FEh. The first nested callee reaches 14B4h
+without taking the indirect far call. Supplying that return witness
+to the collector lets the parent reach 1406h at 69,324 units.
+Public replay passed in the same process. This proves one nested
+edge only. The isolated retry candidate alone still failed at 1308h.
+Evidence in `.cache/agent-tool-output/` includes
+`sort-boot.X56x/{envret,envnested}.py` and
+`sortfix.{xNE4lW,ZJwjp7,QMXBpK}`.
+
+### Guarded stack adjustments in sliced callers (2026-12-13)
+
+The first candidate removed the 1006h refusal by reattaching a
+17-byte helper. A control then replaced its failure tail with
+`mov bp,0xbeef` and `jmp cx`. The position remained proven even
+though this path bypasses allocation and changes BP. The Unicorn
+control in `test_guarded_stack_allocation_authority.py` observes
+that changed BP and the original SP. The byte prefix alone cannot
+authorize an unconditional stack adjustment.
+
+The installed coordinate check binds the immediate AX assignment
+and E8 in both caller images. For this helper it also requires both
+failure branches to enter a closed cycle of unconditional relative
+jumps under all fetch selectors. Other shapes remain unproved.
+Both a single-instruction loop and a two-jump cycle pass. A returning
+tail invalidates a retained position. Two old positive expectations
+for an unknown or returning failure handler were corrected. The
+sliced-loader fixture now supplies the missing image lookup.
+
+The installed main probe exited 4 in 37.093 s. Two refusals each
+remain at 1006h and 1011h. The 91-test candidate below is superseded.
+The expanded compiled check passed 195 tests after 13 integration
+failures on the earlier build. Scoped lint passed. Direct ty still
+reports 94 diagnostics across both production modules. The catalog,
+ownership, new regression and observed-frame check passed 81 tests.
+Under `.cache/agent-tool-output/` see `sort-boot.X56x/main-guarded-final`
+and `sortfix.{3hyDeK,jS7ESj,rGUZf2,vz7Yyy,GgMmwD,MgLEhd,BT7puo}`.
+
+### Superseded SORTDEMO sliced stack probe (2026-12-13)
+
+At the first CALL in main the slice recognized the 17-byte stack probe
+at 11222h but could not construct its boundary locally. The original
+image supplied an exact boundary, an IR artifact with no refusals and
+a successful trampoline proof. The new external helper path rechecks
+the caller's immediate AX assignment and E8 bytes in both images, the
+original destination and the live helper evidence. The call stays in
+slice coordinates and the body retains the original project's coverage.
+
+The focused regression failed first on a missing proof, then on a
+mismatch between original and local call coordinates. The native run
+passed 91 tests including corrupted calls, allocations and helper
+bytes. Scoped lint passed. The module's direct ty count fell from 82
+to 67. The installed focused main run took 33.418 s and exited 4.
+All four recorded stack-position refusals are now at 1011h. The
+remaining CALL uses a separately pushed CS. The earlier 20-function
+sweep below predates this change. No new whole-program pass is claimed.
+
+Under `.cache/agent-tool-output/` see `sort-boot.X56x/stack-origin.tsv`,
+`sort-boot.X56x/main-sp-installed` and
+`sortfix.{nUtQ7x,MUHtow,80NLsD,JLWZoe,Mnn3iJ,EsSg7m,p7cdY6}`.
+
+### SORTDEMO native sweep and main call coordinates (2026-12-13)
+
+The full command exited 2 in 568.227 s. Swaps and DrawBar passed tail
+validation. Of 20 selected functions, 18 fell back, including HeapSort
+with a seven-second timeout. The 24 diagnostic records include retries.
+See `.cache/inertia-diagnostics/run-3239740.json` and
+`.cache/agent-tool-output/sort-boot.X56x/default-final.{log,status}`.
+An earlier interrupted attempt in `sortfix.N6Rs08` has no exit status.
+
+The focused command `./decompile.py SORTDEMO.EXE --addr 0x10010`
+exited 4 in 35.392 s. Call-stack lowering refused positions. The
+first two decoded calls in the slice at 1000h target 2212h and 3A19h.
+The summaries use 11222h and 12A29h in the original image. Adding
+the slice displacement F010h accounts for both. It does not account
+for all eight calls. For example, the call at 1038h lands at 12BCh,
+which maps to 102CCh before the NOPs leading to 102E0h.
+
+In an instrumented diagnostic only, checking the identical E8 bytes
+and relative destinations in both projects eliminated the first two
+target conflicts. Querying the original project for the callee effects
+then returned `boundary_missing` at 11222h and `ir_unavailable` at
+12A29h with `terminal_jump_selector_window_unproved`. These experiments
+cannot authorize a stack adjustment or a validated function.
+
+See `.cache/agent-tool-output/sortfix.{YoK1Qn,Q2tHQE,oxJMnz,KGZUuZ,1GxDiY,FQUo4K}`
+and the `main-*` scripts, timings and TSV files in `sort-boot.X56x/`.
+
+### Universal entry collection and BC 3.1 repeat (2026-12-13)
+
+Universal entry transport now retains the first census and skips a
+caller-specific second pass whose results it cannot consume. The
+ordinary collector still requests conditional evidence. A source
+regression reproduced the redundant request. Ten entry tests passed
+afterward. The compiled run passed 159 of 164 tests. The five deadline
+failures also reproduced on the baseline because native calls bypassed
+the patched Cython method. Patching the lift callback instead preserved
+the deadline assertions. All 48 tests in the two affected suites passed
+on rerun. Scoped lint on the deadline test passed. Production lint still
+reported 29 findings and ty reported 398 before and after.
+
+Only 13E4h returned a result before the frozen BITNBR timeout. Its
+validation passed. The missing 1423h result leaves the impact unknown.
+Under `.cache/agent-tool-output/` see `sort-boot.X56x/bit-bc-univ/` and
+`sortfix.{VaOhdz,VQ0iyW,7ICNuz,odvcc8,uHZsvq,su6Zi3,s4bi8Y,2maC8D,BKseP8}`.
+
+### BC 3.1 BITNBR startup and traversal allowance (2026-12-13)
+
+The first failed closure at 13F2h had two decoded blocks and no raw
+refusals. Its coverage failure was `census_budget_exhausted`. The
+caller had used 24,723 of 20,000 work units before that snapshot
+charged another 27. The deadline was still 33 seconds away. Startup
+had attempted to prove 1258h from 1100h. It stopped at 1125h and
+retried with ten rejected records. That retry consumed 7,476 units
+without advancing past 1125h.
+
+The registered retry now requires some successful evidence. Raw startup
+also carries earlier records forward and stops on a refused batch.
+A separate regression proved that a failed snapshot charge could pass
+on its next attempt. Only admitted charges are now retained. The same
+boundary with a different size incurs a new charge. Reuse still checks
+the shared work and time limits. No limit was increased.
+
+The combined compiled run passed 105 tests after correcting two
+fixtures that also failed on the baseline. The real selector consumer
+now receives 25,001 distinct claims against a local limit of 25,000.
+The four-file typing audit went from 1,014 to 1,009 findings. Scoped
+lint still found 19 issues in the invocation module and 14 in the
+call-preservation module. The first installed repeat timed out after
+120.43 s. The 1423h worker still refused after 9.21 s. A diagnostic
+showed three independent requests for the same startup edge, reaching
+23,936 units before conditional entry preparation began.
+
+See `.cache/agent-tool-output/sort-boot.X56x/` for `bc-budget.tsv`,
+`bc-evidence.tsv`, `bc-retry.tsv`, `bc-route.tsv`, `bit-bc-prefix/case-000`
+and `ty-work-{before,final}`. Logs under `.cache/agent-tool-output/`
+include `sortfix.{0ztDwc,mPMw6C,cwy9FN,UI57hh,1PdTOj,69hTRz,gt4L26,yJRi46,6c7CH4,1X4J5h}`.
+
+### Native entry evidence for SORTDEMO and BC 3.1 (2026-12-13)
+
+The SORTDEMO entry probe built the default project and checked four
+boundaries in 21.75 s. The decoded index has one row each for 10808h,
+108D0h and 102E0h. Their E8 instructions land at 107E7h, 108C0h and
+102CCh respectively, before 33, 16 and 20 single-byte NOPs. Each
+lookup has zero exact incoming rows and refuses with `entry_missing`.
+Substituting the indexed alias for the encoded target would invalidate
+the proof. The fourth boundary, 10010h, has an exact call at 1104Ah
+but fails `near_call_selector_target_not_window_invariant`. See
+`.cache/agent-tool-output/sortfix.{IzAcQQ,LsYcSG,dICYfB}`.
+
+The four raw destinations also fail the independent selector check.
+At 1033Ah, 10353h and 10048h, selectors 0034h, 0036h and 0005h
+permit the entire instruction fetch but wrap the destination to
+007E7h, 008C0h and 002CCh respectively. At 1104Ah, selector 1104h
+lands at 20010h. These are counterexamples to an unrestricted proof.
+They make no claim about which selectors actually reach the calls.
+See `.cache/agent-tool-output/sortfix.7EFatD`.
+
+A failed native call census now retains the preservation cause and the
+function address through JSON. The baseline erased both expired-request
+and incomplete-callee reasons. Both regressions and the other 73 entry
+and census checks passed in the compiled staging tree. Scoped lint passed.
+Six existing ty findings remain unchanged. The BC 3.1 BITNBR repeat on
+the installed build timed out at 120.74 s. Its 1423h worker refused at
+21.28 s with `near_call_preservation_callee_incomplete`. The result
+does not identify which callee was incomplete.
+
+The isolated entry probe first refused the scoped view during heavy
+host contention. A subsequent native probe returned a conditional entry
+in 19.98 s. The separate source diagnostic materialized six out of six
+pending selectors. Neither result validates the full function. Under
+`.cache/agent-tool-output/` see `sort-boot.X56x/bit-bc-cause/case-000/`,
+`sort-boot.X56x/{bc-entry.py,bc-view.py,sort-entry.py}` and
+`sortfix.{loeXHF,SJsBMY,lYS46u,2mvxWF,kCfUcu,gD2Mfy,b6de7B,xHOFjh,pcHg8K}`.
+
+### SORTDEMO default sweep and request-local startup check (2026-12-13)
+
+The default run exited 2 after 793.049 s. DrawBar at 106C8h passed.
+Twelve functions timed out and seven had 61 retained
+`terminal_jump_selector_window_unproved` records. The 21 attempt records
+include two successes for the same function. The first seven workers
+received only 23–27 CPU seconds over 157 s on the loaded host. Treat
+timeouts as inconclusive. All 18 selected input digests matched at exit.
+See `.cache/inertia-diagnostics/run-3137369.json` and
+`.cache/agent-tool-output/sortfix.vARPwP`.
+
+DrawBar retains both fills, the byte terminator, color, position and text
+calls. Its unsigned row and 44-byte local differ from the signed int
+and 43-byte source array. A host GCC sanitizer harness exercised the
+emitted function over 28,380 combinations of width, row and length,
+including width 43. It verified output bytes, fill destinations and counts,
+display call order and arguments, and SI/DI preservation. Flipping the
+first output byte failed the first case. This checks the generated buffer
+with mocked display calls. The source writes beyond its declared array if
+the text width is 43. No rebuilt DOS comparison has passed.
+
+One native import request can now retain a candidate missing-service edge
+across caller checks. The project, source, architecture, registry, index
+and bytes must match again. The new lookup never returns a successful
+premise. The three-caller native probe retained 5, 4 and 13 refusals.
+The direct Swaps 120 s diagnostic still timed out. The native startup
+architecture check passed. The 143-test run exposed two tests patching
+a Cython-internal call. All 143 tests passed in the rerun after
+moving observation to the native import request. Scoped lint still reports
+17 pre-existing findings. The BITNBR sweep timed out with four passes.
+
+Under `.cache/agent-tool-output/` see `sortfix.{ov97Qc,7UlhkJ,SDBU6b,
+6PPrk3,Asryin,kIizLg,7HE89M}` and `sort-boot.X56x/{drawbar-check.c,
+drawbar-emitted.c,boot-sweep.sha256,bit-bootshare/summary.json}`.
+
+### SORTDEMO caller analysis and AST traversal (2026-12-13)
+
+The default direct-address Swaps probe at 107B8h exhausted its 60 s
+recovery budget. With local sidecars disabled, the same address passed
+validation in a 139.565 s end-to-end run. The emitted body matched the
+earlier binary-only payload byte for byte. The host GCC harness passed
+32,768 aliased and 32,768 distinct pointer cases. The unsigned return
+still differs from the void source. This leaves default recovery, source
+equivalence and rebuilt DOS acceptance open.
+
+Native sampling placed all 71 samples of an 18 s worker interval in
+caller SSA acquisition. A source diagnostic saw repeated IR refusals
+for caller 10CE0h at 10D2Fh, 10DC8h and 10DF7h. Adjacent trials now
+prepare each site's inputs independently, sharing only a rejected IR
+build within the identical project, function object and caller address.
+The 120 s diagnostic run still timed out after the first prefix phase.
+The interval between its second direct-stack branch pass and prefix end
+changed from 72.92 to 64.53 s. This does not establish a whole-run gain.
+The compiled storage cohort passed 42 tests.
+
+The AST walker now records child-read failures with their cause. Its
+compiled cohort passed 102 tests. The BITNBR sweep after that change
+still timed out with four validated functions. It preceded the storage
+change. Scoped lint passed for both changes. Prior typing debt remains.
+
+Evidence under `.cache/agent-tool-output/` includes
+`sortfix.{msozQw,zhWNhH,W8OBfa,Kf3K0G,Ps2ttz,eCRJgo,3l4VTP,BmrnhO}`
+and `sort-boot.X56x/{swap-native.raw,trial-swaps.log,batched-test.c}`.
+
+### Source-bound tail-validation cache cost (2026-12-13)
+
+The fresh BITNBR sweep still expired after 120 seconds. Four functions
+reported validation success (115Ch, 1144h, 1110h and 12E2h). Main at
+11A2h did not finish in the sweep. Its direct run passed validation and
+both recompilation checks. The frozen case still lacks a rebuilt execution
+comparison. The default SORTDEMO version-service prerequisite remains open.
+
+For a source-bound segment artifact, the fast summary cache now waits for
+the same boundary fingerprint to recur. On a cold boundary there is no fast
+lookup or insertion. All semantic validators run. On a repeat the current
+complete evidence generation is required, including nested mutations.
+The previous fingerprint only controls whether to pay for that snapshot.
+
+In two single-function native runs with pass timing enabled, the 13 boundary
+fingerprints took 13.25 s before and 1.82 s after, with one fast hit each.
+Elapsed time changed from 114.110 s to 100.555 s. These two observations
+do not establish a repeatable suite gain. The four validation test modules
+passed 373 tests. Scoped Ruff still reports 25 existing findings in the
+validation module. The two-file ty diagnostic count went from 938 to 936.
+
+Evidence under `.cache/agent-tool-output/` includes `sortfix.vQ152L`,
+`sortfix.xm1xXE`, `sortfix.gegLth`, `sortfix.9f62oT` and
+`sort-boot.X56x/bit-boundary/case-000/report.json`.
+
+### Native call transfer and remaining coverage gaps (2026-12-13)
+
+Stack tracking now shares the direct CALL binding or refusal within one
+transfer. The next transfer proves the binding again. The two focused
+modules passed 42 tests after explicit frontend registration. The default
+SORTDEMO startup probe still refused all three sites at 10F9Ch in 13.630 s.
+The bytes B4 30 CD 21 request the DOS version. The default MZ invocation
+has no authenticated response. The startup proof remains open.
+
+BITNBR at 11A2h passed direct validation and both recompilation checks in
+114.110 s overall. The full 120 s sweep expired with only 115Ch and 1144h
+reporting validation success. No suite speedup or DOS round trip is
+established. Under `.cache/agent-tool-output/` see
+`sortfix.AFU9kK` for startup, `sortfix.vQ152L` for the direct run and
+`sortfix.uVfukL` for the focused tests and failed sweep. The case report
+is in `sort-boot.X56x/bit-transfer/case-000/coverage-result.json`.
+
+### SORTDEMO startup and clean-worker evidence (2026-12-13)
+
+For the default MZ load, the boot prefix probe built the 20-block
+entry IR without refusals. Publication and boundary coverage succeeded.
+The invocation queries for 10FBCh, 10FC5h and the startup call to main
+at 1104Ah all stopped at 10F9Ch with `declared_service_unproven`.
+A verified kvikdos launch at a different base supplies no authority
+for this service. See `.cache/agent-tool-output/sortfix.yqxM2O`
+and `sort-boot.X56x/bootq.py`.
+
+The clean-worker diagnostic loss is fixed for terminal validation
+errors. The native ReInitBars worker at 10678h previously emitted no
+records. After the fix a compiled parent restored the semantics refusal
+at worker-local block 1044h with the original function address and
+parent index 6. Repeated import retained one record. The actual failure
+is still `terminal_jump_selector_window_unproved`. This worker-local
+address must not be interpreted as a default MZ image address. The
+startup check and 49 focused CLI tests passed. Evidence under
+`.cache/agent-tool-output/` includes `sortfix.{GpMTcF,4RHkeK,0kGWvA}`
+and `sort-boot.X56x/reinit-{before,live,parent}.json`.
+### SORTDEMO after register restore changes (2026-12-13)
+
+The new default sweep exited 2 after 569.309 s. Of 20 displayed
+functions only Swaps passed. The 23 attempt records include retries,
+with 20 validation failures, one DrawBar timeout and two successes.
+For main the CALL at 10021h to 12A29h still lacks a stack position.
+The branch in block 12A6Ah retains
+`terminal_jump_selector_window_unproved`. The decoded local census does
+not establish a CS for that branch. On the direct startup probe the
+near call at 1104Ah to 10010h also retained
+`entry_domain_call_selector_window_unproved`. A larger budget alone
+cannot prove either target. The full run needs valid target evidence,
+all 20 functions validated, source comparison and a rebuilt DOS run.
+
+See `.cache/agent-tool-output/sortfix.{p30xYs,BVRrcm}` and
+`.cache/inertia-diagnostics/run-3047281.json`. For the separate
+bitfield main reload fix and remaining timeouts, see the
+[compiler coverage results](compiler-coverage-plan.md#supplemental-ms-c-51-bitfield-checks-2026-12-13).
+
+### SORTDEMO default sweep and inventory (2026-12-13)
+
+The default sweep before the index-register identity change exited 2
+in 548.509 s. One of 20 displayed functions emitted C. The 23 diagnostic
+records include retries, with two successes, two timeouts (DrawBar and
+QuickSort) and 19 validation failures. The retained report is
+`.cache/inertia-diagnostics/run-3011327.json`. The worker log
+`.cache/agent-tool-output/sortfix.HB1i3m` retains selector refusals
+missing from the terminal fields in the JSON.
+
+On the current build the loader probe reported `budget_boundaries`
+at 1239Eh after 64 classified boundaries, 60 materialized and four
+pending (1151Ch, 11084h, 11222h and 12BC0h). The 2,521 instructions
+cover a partial census. Retained local evidence can support a particular
+caller but does not close the inventory. See `sortfix.Aftozt` and
+`sort-boot.X56x/inv.py` under `.cache/agent-tool-output/`.
+
+### SORTDEMO register preservation (2026-12-13)
+
+The earlier DI mismatch below is closed for the **binary-only 107B8h
+probe**. The stricter dead-read check requires both saved bytes and
+distinguishes assignment destinations from reads, including shared C
+nodes. The old comparison of a string base with a singleton tuple had
+classified live reloads as dead (28 failed, 245 passed in `sortfix.FtMlsy`).
+With the stricter check alone all three reloads refused materialization
+(`sortfix.6lWzjV`).
+
+The retained Alias pair for SI uses entry-SP −8 and −7. DI uses −6
+and −5. The old projections used −6 and −5, and −4 and −3 respectively.
+The temporary correctly used −4 and −3. Lowering now checks the
+authenticated call adjustment and the displaced byte stores and reload
+in a common straight-line section before binding the saved word.
+The startup architecture check and 292 native register tests passed
+(`sortfix.3NunJV`).
+
+The live binary-only diagnostic run completed in 41.486 s with both
+validation stages passing (`sortfix.g48Bml`). In `sort-boot.X56x`,
+`live-test.c` uses the final CLI body `live-swaps.c` under the emitted
+segment macros. GCC with `-fno-strict-aliasing` passed 65,536 cases each
+at `-O0` and `-O2`, checking the two words, counter variable and complete
+ESI/EDI lanes (`sortfix.MSJHYM`). The old payload failed case zero
+(`sortfix.cnZ2wM`). The earlier layer dump predates final pointer-cast
+handling and is not the delivered C.
+
+The AX reload remains an unmet lowering obligation (3 classified,
+2 materialized, 1 refused). The output still returns a word and the
+source declares void. Whole-function source parity remains open.
+
+**Generated C mismatch at 107B8h.** The clean worker returned a passed
+payload in 64.61 s. Its validation and GCC hashes both equal
+`22abceb83c7d4162579660269f11d68956237da9eefa56f30c007d85f59c1a8a`.
+This does not establish preservation of the saved DI register. The COD
+listing separates the temporary at BP−2 from the pushed DI word below it.
+The emitted C assigns the temporary to `local_2` and later reconstructs
+DI from that same local. A low-byte save also appears inside a line
+comment. Independently, the emitted return type differs from the original
+void declaration.
+
+The host reproducer in `.cache/agent-tool-output/sort-boot.X56x/` includes
+the unmodified `swaps.c` payload from `swaps-worker.json`. Run
+`gcc -O0 -Wall -fno-strict-aliasing swaps-check.c -o swaps-check && ./swaps-check`
+there. The two words exchanged correctly (1234h and ABCDh), the count
+increased from one to two and SI stayed at 4321h, but DI changed from
+5678h to 1234h. The probe exited 1 (`sortfix.rOe572`). It observes the
+emitted counter variable separately from guest memory. It does not
+establish whole-program or whole-function equivalence.
+
+### SORTDEMO worker deadlines and caller intake (2026-12-13)
+
+The default command exited 2 with 20 timeouts in 22m10.781s under
+concurrent host compilation (`.cache/agent-tool-output/sortfix.HtXtDc`).
+The report in `.cache/inertia-diagnostics/run-2941451.json` counted 40
+failures. The parent merged each unchanged attempt twice across final
+acceptance. Emission now merges a replacement separately and keeps
+independent attempts. For clean-worker timeouts lacking a worker report,
+the parent records the reporting boundary and both configured limits.
+These limits alone cannot identify which proof was expensive.
+
+Four native tests failed on both the baseline and candidate
+(`sortfix.gioVTq`, `sortfix.BTme3k`). The compiled code called internal
+helpers directly. Tests now supply actual padding, prologue and range
+inputs and count partial C in captured output. The staged native CLI
+selection passed 50 tests (`sortfix.vldo6M`).
+
+The direct Swaps probe at 107B8h timed out at
+`structuring:condition_materialization:provenance` (`sortfix.bGRIXW`).
+A timing trace recorded 112 registered attempts for 10010h at 10048h
+(`sortfix.6TPNiT`). Startup reached a missing service before the only
+indexed parent call. The regression in `sortfix.747cCt` showed the child
+was imported despite a current parent blocker. Reuse must recheck
+every parent, charge the request budget and reopen intake on byte changes.
+
+The subsequent full run exited 2 in 12m26.495s (`sortfix.oH75hL`).
+There were 19 failing functions and 20 failure records. The two for main
+represent separate clean-process and in-process attempts. Five worker
+results reported timeouts. The parent watchdog expired for ExchangeSort.
+The retained diagnostic is `.cache/inertia-diagnostics/run-2993237.json`.
+Twelve workers lacked validation, main failed its stack input position
+contract and Swaps passed internal validation with the DI defect above.
+Executable and selected native and source hashes matched before and after.
+
+In a direct diagnostic run the repeated universal checks of 10010h at
+10048h fell from 112 to 10. Both runs timed out (`sortfix.6TPNiT`,
+`sortfix.foOzkc`). The later unique-chain check revalidates the boot
+blocker only on a bounded path without alternative callers. A second
+caller or changed startup byte restores ordinary intake. The regression
+failed before the change (`sortfix.NMM1Tm`). The live check passed 104
+tests (`sortfix.PYtiCl`).
+
+The above full run predates the unique-chain and C cleanup changes.
+The captured `sw-layers` files in `sort-boot.X56x` isolate the commented
+save to final text cleanup. The numeric call formatter had consumed two
+newlines following a numbered temporary comment. The new formatter
+preserves comments, literals and line breaks. The 1,905-byte pre-cleanup
+snapshot survived replay unchanged (`sortfix.fgPwbn`). Seven tests passed
+(`sortfix.PYtiCl`). The stack storage collision predates this formatter.
+
+### Scoped native refresh (2026-12-12)
+
+The attachment tests exposed a retained segment-state solve that survived
+a byte change at 1021h in the same loader. The scope and view identities
+stayed unchanged. Attachment now goes through the solver's live proof
+checks on each request. This removes an identity-only memo and may cost
+additional solve time on repeated declared-entry runs. Separately, call
+effect reuse now requires the identical entry bundle artifact just as the
+normal scoped constructor does. A copied artifact with the same digest
+must enter the constructor again. The failing combined run is in
+`.cache/agent-tool-output/sortfix.1xHIrs`. The focused native byte mutation
+passed in `sortfix.RD17W2` and five instrumented construction and resource
+tests passed in `sortfix.70Ngbt`.
+
+### BITNBR startup and sweep budget (2026-12-12)
+
+The original launch at 1100h is bound through CLI worker reloads.
+The 120-second sweep still expires with four validated functions and
+main at 11a2h outstanding. The isolated direct-address diagnostic also
+timed out. Two native samples found validation snapshot construction
+during postprocess optimization. An instrumented worker spent 2.72s in
+three segment-state snapshots. This does not account for the entire
+runtime. Preserve mutation checks when optimizing. Re-run the frozen
+`bitfield_neighbors@msc51-small` case and compare the rebuilt DOS
+execution before closing this issue. Evidence is in
+`.cache/agent-tool-output/sortfix.{VXTFOj,jWYs3P,p5kNc8}` and
+`.cache/agent-tool-output/sort-boot.X56x/atom_probe.log`.
+
+After generation memoization was limited to one summary, the isolated
+main diagnostic with a 240-second limit passed in 122.16 seconds. Its
+four calls pass the local buffer by address and the update also receives
+a value. The 120-second whole sweep still timed out. See
+`.cache/agent-tool-output/sortfix.{KOCK8W,Ccewnw,6pVXpJ}`. The longer
+diagnostic does not qualify this case for acceptance.
+
+### Validation and stack-effect observations (2026-12-13)
+
+The diagnostic GNU gprofng run of SIMPLE main ended with SIGSEGV
+in the parent during Python subprocess creation. Child samples are
+diagnostic only. A separate unprofiled full CLI run exited 0. No cause
+for the profiler failure is established. See
+`.cache/agent-tool-output/sortfix.{cnhdaY,1lq7kj,HOR9Ib}`.
+
+On the mapping-order probe, handling exact tuples before checking enum
+representations and using one set insertion reduced median CPU time
+from 0.390 s to 0.230 s for 60 runs. For 12 snapshots of saved instruction
+entry states the median went from 0.187 s to 0.156 s. Logical memory
+was similar at 0.067 s and 0.064 s. Each median uses five samples.
+All 71 validation checks passed before and after. See
+`.cache/agent-tool-output/sortfix.{uNHvGQ,WRung8,ZL7BGB,E1gHFH}`.
+
+A stack effect could serialize a proven current SP delta with an
+unproved coordinate if the callee changed between observations.
+IR now projects both fields from one immediate observation. The next
+serialization still checks the changed body. The mutation test failed
+before the change and passed after it. The combined 77 tests include
+the coordinate and compiler harness checks. See
+`.cache/agent-tool-output/sortfix.{2EcBQH,yfIMir,jaVtye}`.
+
+### SORTDEMO whole-file recovery
+
+After native admission reuse, the default December 13 run exited 2 in
+22m10.781s. Startup took 7m32s before loading the image. All 20 attempts
+timed out with no validation, 14 in clean process decompilation and six
+in decompilation. None of the 40 diagnostic rows came from cache. The
+records lack a typed inner deadline cause. Executable, source and native
+readiness hashes match before and after. The host load reached 29.93 on
+eight CPUs. The result does not determine the change in performance or
+semantic correctness. See `.cache/agent-tool-output/sortfix.HtXtDc` and
+`.cache/inertia-diagnostics/run-2941451.json`.
+
+Native admission now retains the identities of checked stage publications
+for the intermediate lifecycle checks and reads their content afresh before
+granting authority. Missing or replaced producers still need independent
+evaluation. The Widening regression observed four coordinate reads before
+the change and two after. A separate callee edit after the first read
+still revoked admission. All 62 readiness tests passed in the isolated
+source and native cohorts and in the live checkout. This is a read count,
+not a whole-program timing result. Logs in `.cache/agent-tool-output/`
+are `sortfix.a4861X` (before), `sortfix.zL95mP` (source), `sortfix.X3BDuO`
+(compiled) and `sortfix.NPvB0w` (live, 342.95 s). Under concurrent host
+compilation the discovery import alone took 149.26 s wall time
+(`sortfix.2co5iv`).
+
+The default MZ census recognizes the NOP prefixes. The decoded near call
+at 10337h targets 10672h and executes six NOPs before 10678h. The call
+at 1033Ah targets 107E7h and executes 33 NOPs before 10808h. The retained
+caller inventory lists seven calls to 10678h and one to 10808h. It also
+retains the MZ startup call at 1104Ah to 10010h. The decoded index counts
+223 raw, normalized, classified and materialized calls with zero indexing
+failures. The installation still reports `inventory_refused`. These rows
+do not prove a closed invocation or an invariant CS. The separate local
+boundary index covers outgoing calls only. See
+`.cache/agent-tool-output/sort-boot.X56x/{idx,idx2}.py` and
+`.cache/agent-tool-output/sortfix.{2zJ0yY,7ifhh0}`.
+
+The December 13 default run before the readiness change exited 2 in
+13m53.844s. Swaps passed. Eleven functions timed out. PercolateUp
+refused the native entry CFG. ReInitBars, Beep, Sleep, ShellSort,
+ExchangeSort and InsertionSort retained selector-dependent jumps. Main
+failed postprocess validation on unproved call stack positions. See
+`.cache/agent-tool-output/sortfix.YizrE4` and
+`.cache/inertia-diagnostics/run-2861498.json`.
+
+The separate native rewrite publication regression exposed a Cython
+dataclass whose transaction fields were invisible to the evidence walk.
+The new regression failed in `sortfix.NCJ6Bz`. After reading the declared
+fields and limiting shared coordinate reads to one readiness decision,
+60 readiness tests passed in `sortfix.VUxUvh`. Same-module spies and
+Python frame monitoring use source twins. The transaction mutation and
+final producer-name checks run against compiled code.
+
+The default compiled run after the early entry check exited 2 after
+15m41.728s on December 12. Nineteen of 20 attempts timed out, including
+Swaps. InsertionSort reached Semantics with retained IR refusals for
+selector-dependent jumps, including the block at 10827h. No tail
+validation was collected in this run. The timeout results under concurrent
+load cannot establish a semantic regression. See
+`.cache/agent-tool-output/sortfix.PJUW5m`.
+
+The universal entry gate now checks the complete instruction fetch
+bounds before gathering call proofs. The gate requires every pending
+jump to qualify. Partial conversion still gathers proofs when even one
+jump can benefit. On the same executable the Beep gate refused in
+0.12 ms (previously 26.13 s), and Sleep refused in 0.05 ms (previously
+24.65 s). Beep transport took 0.60 s versus 16.33 s. It retained 19 raw,
+3 normalized, 3 classified, 0 materialized and 3 failed facts. These
+are individual samples under variable load. The eight focused checks
+passed. See `.cache/agent-tool-output/sortfix.{GSN6zk,aXHHbg,yOR01U,wFqcI7}`.
+
+On 2026-12-12, `./decompile.py SORTDEMO.EXE` (SHA-256
+`0e809cfff4f7774d62b73c2fdf96da067bf143127c22cd0402ad7c3beb54151b`)
+exited 2 in 9m51s. Of the 20 selected functions, only Swaps passed tail
+validation. Its emitted body increments the counter and exchanges two words
+without calls, but its unsigned short return differs from the void source
+in SORTDEMO.C. No rebuilt executable comparison has passed.
+
+The next compiled run (2026-12-12, `.cache/agent-tool-output/sortfix.OZkAX0`)
+exited 2 in 9m20.603s. Swaps alone passed. The fallback for main failed
+validation, 14 functions failed with uncollected validation, and SwapBars,
+QuickSort, PercolateDown and DrawBar timed out. DrawBar also reported
+failed validation. These counts refer to the 20 displayed functions.
+The 41 diagnostic records include retries. The run retained all 41 at
+`.cache/inertia-diagnostics/run-2692836.json`. Changes to authenticated
+kvikdos launch services do not supply evidence to the default MZ load.
+
+After universal jump transport and scoped refresh changes, the full default
+run exited 2 in 14m54.350s under host contention. Swaps passed. Main's
+fallback failed validation. Sleep, Beep, PercolateUp and ReInitBars
+failed with validation uncollected. Fourteen functions timed out. Keep
+these attempts inconclusive. The joint root and instruction fetch bounds
+alone permit at most 1/3 pending jumps in Sleep, 0/3 in Beep, 1/3 in
+PercolateUp and 1/2 in ReInitBars. These are geometric upper bounds only.
+The probe timed out before measuring the remaining targets. Logs are
+`.cache/agent-tool-output/sortfix.{J5S4eL,JKXkxF}` and
+`.cache/inertia-diagnostics/run-2720433.json`. The combined IR and
+frontend cohort passed 216 tests in 475.53s
+(`.cache/agent-tool-output/sortfix.JAZ57U`).
+
+The IR entry proof now checks that the root and the complete native
+jump fit the same selector. Its last required byte is the final displacement
+byte. An instruction ending at IP FFFFh still admits a wrapped next IP.
+The raw frontend head-only projection retains its existing contract.
+The two positive paragraph-crossing controls failed before the change.
+All 51 focused checks passed after rebuilding the entry-domain module.
+The independent selector enumeration at the default load address checked
+all 108 pending jumps in all 20 functions. The bound held for 38 instead
+of 35, including new targets at the jumps in HeapSort (1098fh), ExchangeSort
+(10b7eh) and Sleep (10f5fh). Every function with pending jumps still has
+at least one outside the joint bound. Geometry alone grants no control
+admission. See `.cache/agent-tool-output/sortfix.{bzE7dc,Mu3kWu,CKjJjf}`
+and `.cache/agent-tool-output/sort-boot.X56x/extent.py`.
+
+* The optional indexed Alias catalog encounters an out-of-region edge
+  from 0x101f9 to 0x10206. Keep the catalog unavailable and the requested
+  function's own graph checks strict.
+* Thirteen functions retain selector-dependent terminal jumps. For example,
+  Sleep has an encoded destination at 0x10f18 and a recovered body at
+  0x10f38. IR needs evidence for the segment window through the executed
+  prefix and the branch. A normalized lookup key alone cannot establish it.
+  PercolateUp separately refuses its conditional entry with `entry_unproved`.
+* Call-input lowering cannot prove argument stack positions in main.
+  SwapBars, ExchangeSort, PercolateDown and DrawBar timed out.
+* Close with the same binary and all 20 functions validated, source call
+  comparisons and original versus rebuilt DOS behavior. Retain the CLI
+  diagnostics per function because retries duplicate some records.
+
+A direct binary-only run of DrawBar (`--addr 0x106c8 --ignore-local-sidecar-hints
+--timeout 240`) used to reach GCC with a pointer-to-integer cast in the
+second memset. Lowering now retains the fixed-array address plus its integer
+index. The compiled run passed tail validation and both C target checks in
+196 seconds. Both memset destinations are pointers and the text call keeps
+the same local buffer as in SORTDEMO.C. The full run still timed out during
+rollback cleanup, so the direct result alone does not close DrawBar.
+
+The graphics call at 0x1003c reaches 0x12bc0. At 0x12bda one path enters
+the immediate of the instruction at 0x12be1. Both paths end in the same
+decoded terminal and share successors. A separate return-path census now
+proves a 16-bit far return with zero cleanup while the overlapping blocks
+still refuse unique partition ownership. Distinct exits and unresolved jumps
+remain negative controls in `tests/semantics/test_reconvergent_return_paths.py`.
+
+For main, the caller's analysis owns four graphics targets missing from the
+project-wide function table. The return-frame check now uses that originating
+table. When it has a real callee but lacks a closed return graph, complete
+terminal evidence from the mapped body can still establish the frame. With
+local hints disabled, the compiled trace records three effects per PUSH CS
+call at 0x10021, 0x10030, 0x1003c and 0x10051. A missing callee still refuses.
+The 233 focused tests pass, including controls for a different function
+table, mixed near/far returns, unsupported cleanup and unknown exits.
+
+The default run in `.cache/agent-tool-output/sortfix.MyLmXT` exited 2 in
+13m08s under concurrent host load. Swaps validated, six functions failed
+validation, main's fallback failed validation and 12 timed out. Timeouts
+leave the corresponding results inconclusive.
+
+At 0x10021, the direct callee 0x12a29 now has a proven return frame.
+Its stack effect remains unproved. In block 0x12a6a, the short jump at
+0x12a6d can be fetched at 1000:2a6d or 02a7:fffd. Adding nine to the
+next IP produces 1000:2a78 or 02a7:0008 respectively, different physical
+addresses. These are geometric candidates, not evidence of execution.
+IR requires a selector proof to exclude the wrapping case. The reduced
+reproducer in `tests/semantics/test_callee_stack_ir_refusal.py` retains
+the original block refusal without publishing an SP delta.
+The compiled CLI verification at `.cache/agent-tool-output/sortfix.a5O8n7`
+reports the call, target, block and `terminal_jump_selector_window_unproved`
+on both attempts. It exits 4 with failed validation after 3m24s.
+
+With the pinned launcher layout (`--base-addr 0x110 --addr 0x1110`),
+the binary-only main probe timed out at 240 seconds. At this layout,
+0x1121 calls 0x3b29. Its inner call at 0x3b47 reaches 0x3d64. One
+branch there fetches 0x3d85 in the immediate of CMP at 0x3d84. Both
+streams independently reach the existing head at 0x3d87. The frontend
+can now split at this separately reached join when both complete suffixes,
+overlapping bytes and terminal edges agree. It retains both prefix
+instructions. There is no fallthrough from CMP to its own immediate.
+The callee at 0x3d64 now proves a two-byte SP delta. An alternate PUSH
+in the regression still prevents a common delta. A mere shared terminal
+without a separately reached join remains insufficient for partitioning.
+
+The next inner CALL at 0x3b67 targets 0x3a44. Its IR publication refuses
+the backward jump at 0x3b27 (block 0x3b1f) to 0x3aad. The containing
+body also includes indirect calls. A valid return-frame witness cannot
+substitute for a proven whole-body SP transfer. See
+`.cache/agent-tool-output/sortfix.{usb9AB,COxePe}`.
+
+The compiled rerun after the independent-join and nested return-frame
+changes (`.cache/agent-tool-output/sortfix.OYro4v`, 9m03s, exit 2)
+validated Swaps. Fifteen functions failed validation, main failed after
+fallback, and SwapBars, QuickSort and DrawBar timed out. No default load
+address or budget changed. The nested stack-effect proof consumes the
+same CS-push evidence as the top-level pass when the caller has an
+originating function table. With a real CFG, replacing PUSH CS by PUSH AX
+still refuses the nested RETF. A mapped range without an owning function
+table still lacks that frame evidence. The combined focused run passed
+210 tests (`.cache/agent-tool-output/sortfix.4NRRGG`).
+
+In the focused Sleep import, the encoded calls at 0x10f43 and 0x10f52
+name 0x1137e, whose raw artifact imports without refusals. The callsite
+binding cannot establish that destination across the selector window.
+IR now retains `entry_domain_call_selector_window_unproved` for both
+sites. Expanding the experimental inventory from 64 to 256 boundaries
+still left 3 of 3 pending jumps unproved. Walking the callers back to
+the MZ entry reaches an undeclared DOS version service at 0x10f9c
+(INT 21h with AH=30h). No service outcome was inferred.
+
+The pinned-layout caller probe still refuses 0x649a to 0x2090 with
+`entry_domain_call_selector_window_unproved`. Skipping replay of an
+already refused startup prefix requires identical evidence for every
+incoming parent and charges each skipped proof. Requests for 0x209a
+fell from 22 to 3 while 0x1110 stayed at 24. The samples took 55.90s
+and 72.23s, so they establish no wall-time gain. See
+`.cache/agent-tool-output/sortfix.{qadw9O,kkc7j4,xbsMPd}`.
+
+Retained call-stack outputs now attach only after the raw source and
+identity checks succeed. A separate flags cleanup regression could
+raise NameError when simplifying a shift. Its low-bit test now preserves
+comparisons and distinguishes even nonzero values from odd ones.
+The combined focused tests passed (113 in
+`.cache/agent-tool-output/sortfix.gZB41f`). Neither result establishes
+that the complete SORTDEMO call chain is valid.
+
+The next default run (`.cache/agent-tool-output/sortfix.tLAVZ9`, 8m08s,
+exit 2) validated only Swaps. Sixteen functions failed validation,
+including QuickSort with a selector-dependent jump in block 0x10cf3.
+Main failed after fallback with unproved call stack input positions.
+SwapBars and DrawBar timed out. These counts use one final attempt
+per selected function. The diagnostics also include intermediate attempts.
+
+The 22 validation test failures recorded during the BITNBR snapshot
+investigation now have focused checks. Tests intercepting same-module
+Cython calls explicitly load the Python source for those spies. The
+goto-target serialization test checks the absent entry premise and
+round-trips the whole summary. Validation routing now reports existing
+repository paths for all families. The compiled flags fix covers the
+dirty-register case. The original 614 tests plus the new route check
+passed in 12.31s (`.cache/agent-tool-output/sortfix.H6h7XO`).
+
+For the automatic launch, the query at 0x2134 refuses the call at
+0x2131 to 0x27aa even with collected prefix records. The callee needs
+0x306a. Its entry census reaches the backward branch at 0x308a to
+0x2162 and follows an indirect call at 0x217d. The continuation 0x2181
+is unresolved. Ten raw blocks were normalized and classified, nine
+materialized and one failed. No return or exit is assumed for an
+unknown indirect call. The recorded inputs and results are in
+`.cache/agent-tool-output/sort-boot.X56x/{prefix_records,reach}.py`
+and `.cache/agent-tool-output/sortfix.{Q3grvv,SMaW5T}`.
+
 ### MS C 5.1 BITNBR rebuilt terminal proof
 
 The production verifier proves exit 255 for each executable under its own
@@ -3453,14 +4793,28 @@ Before the frame-object pass made this object, the postprocess was kept and its 
 
 ### Compiled tree: tests that call `_DecompileRun8616` methods with a mock state crash the interpreter (2026-12-07)
 
-**Open, older than this round.** `_DecompileRun8616` is a `@cython.cclass` (`791b4e1a0`, 11-14). The tests below call its methods unbound with a `SimpleNamespace` or a bare instance as `self`; from source that is an ordinary attribute error or a pass, on the compiled tree Cython dereferences the argument as the extension struct and the process dies with `Segmentation fault` (no test result at all). Present before and after `762353f9d` (pre-change binaries swapped in, `r881`; rebuilt tree, `r853`): `_DecompileRun8616._rewrite_round_apply_8616+189`, `mov (%rbx),%eax` with a garbage `rbx`.
+**Closed on the native build, 2026-12-13.** Passing an unrelated
+`SimpleNamespace` as the receiver of a compiled method crashed the
+call-inventory test at its first rewrite (exit 139). The call-inventory,
+semantic rollback and snapshot tests now use the real run type or a
+subclass with local observation hooks. The latter two tests no longer
+need a source-only module. The retry and near-pointer helper tests
+already used real instances.
 
-- `tests/cli/test_cli_semantic_rollback.py::test_rewrite_call_loss_snapshot_requires_calls_or_named_guard` (line 62)
-- `tests/cli/test_cli_rollback_snapshot.py::test_rollback_retains_manager_when_live_tree_is_replaced_or_missing` (lines 46–48)
-- `tests/cli/test_cli_call_inventory.py::test_one_walk_per_required_observation` (line 75)
-- `tests/cli/test_cli_retry_outcome.py` and `tests/lowering/test_near_pointer_helper_call_guard.py` call the same methods and are excluded with them.
+The five modules above plus the SORTDEMO status tests passed together
+(103 tests, one third-party deprecation warning). Scoped lint passed.
+The Make typing target skipped the three changed tests, so direct ty
+checked all three and passed. This removes the exclusion for this
+fixture issue. See `.cache/agent-tool-output/sortfix.{exHgFF,8obo3V,gYOKJT}`.
 
-A compiled union must leave these five files out; they are covered from source (the 28-file pair above includes them). The owner path is to give the tests a real instance (`__new__`) or to move the state behind a typed boundary; a production run always passes a real instance, so no decompiler result depends on it.
+### Borland bitfield entry proof (2026-12-13)
+
+The BC 3.1 small-model BITNBR original exited 255. The sweep timed out
+at 120.89 s. The main at 1423h retained an IR refusal
+`call_preservation_unproved` after 21.76 s, before the earlier downstream
+comparison issue could be assessed. Only the worker at 13E4h succeeded.
+See `.cache/agent-tool-output/sort-boot.X56x/bit-bc13/case-000/` and
+`.cache/agent-tool-output/sortfix.svjNib`.
 
 ### `array_pointer_writes@msc51-small`: after a fixed stack probe every PUSH is bound to a frame slot (2026-12-07)
 

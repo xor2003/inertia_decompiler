@@ -28,6 +28,7 @@ from inertia.alias.callee_stack_pointer import (
 )
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.frontend.x86_16.synthetic_call_stub_evidence import is_synthetic_call_stub_8616
+from inertia.ir.core import IRFunctionArtifact, IRRefusal
 from inertia.ir.function_ir_registry import (
     FunctionIRArtifactFailure8616,
     publish_function_ir_artifact_8616,
@@ -38,7 +39,8 @@ from inertia.ir.ir_boundary_cfg import prove_ir_boundary_coverage_8616
 from inertia.ir.vex_import import build_x86_16_ir_function_artifact
 
 from .bp_call_preservation import _exact_boundary_8616
-from .callsite_summary import CallsiteMachineFrameKind8616, build_callsite_summary_inventory_8616
+from .call_return_segment import collect_return_segment_frames_8616
+from .callsite_summary import CallsiteMachineFrameKind8616, CallsiteSummary8616, build_callsite_summary_inventory_8616
 from .compiler_helpers import (
     CompilerHelperEvidenceKind8616,
     identify_x86_16_compiler_helper_at_8616,
@@ -73,13 +75,14 @@ class CalleeStackCallResult8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
+    ir_refusals: tuple[IRRefusal, ...] = ()
 
     def _retained_call_is_accepted(self) -> cython.bint:
         """Require published call evidence rather than a retained refusal detail."""
         counts = (self.raw_fact_count, self.normalized_fact_count,
                   self.classified_fact_count, self.materialized_count, self.failure_count)
         return bool(
-            self.failure is None and counts == (1, 1, 1, 1, 0)
+            self.failure is None and not self.ir_refusals and counts == (1, 1, 1, 1, 0)
             and all(type(count) is int for count in iter(counts))
         )
 
@@ -159,7 +162,7 @@ def _body_proof_inflight_8616(project: object) -> set[cython.longlong]:
 
 
 @cython.ccall
-def _inner_call_evidence_8616(project: object, artifact: object, surface: object | None) -> object:
+def _inner_call_evidence_8616(project: object, artifact: IRFunctionArtifact, surface: object | None) -> object:
     """Derive detached per-callsite effects for every CALL in one body.
 
     The body's artifact itself is never rewritten or republished; the solver
@@ -178,8 +181,17 @@ def _inner_call_evidence_8616(project: object, artifact: object, surface: object
     # callee proofs; a module-level edge would close an import cycle.
     from .call_stack_effects import materialize_call_stack_effects_8616
 
-    summaries = build_callsite_summary_inventory_8616(surface, call_addrs)
-    facts = materialize_call_stack_effects_8616(artifact, summaries, project=project).facts
+    summaries = typing.cast(
+        "typing.Mapping[int, CallsiteSummary8616]", build_callsite_summary_inventory_8616(surface, call_addrs),
+    )
+    frames = collect_return_segment_frames_8616(
+        project, surface,
+        {addr: item.return_addr for addr, item in summaries.items() if item.return_addr is not None},
+    )
+    facts = materialize_call_stack_effects_8616(
+        artifact, summaries, project=project,
+        return_segment_frames={frame.callsite_addr: frame for frame in frames},
+    ).facts
     return {
         fact.callsite_addr: fact.effect for fact in iter(facts)
         if fact.effect is not None
@@ -189,7 +201,7 @@ def _inner_call_evidence_8616(project: object, artifact: object, surface: object
 @cython.ccall
 def _body_stack_proof_8616(
     project: object, target: cython.longlong,
-) -> tuple[CalleeStackPointerResult8616 | None, CalleeStackCallFailure8616 | None]:
+) -> tuple[CalleeStackPointerResult8616 | None, CalleeStackCallFailure8616 | None, tuple[IRRefusal, ...]]:
     """Consume or import one bounded body, composing proven inner calls.
 
     Per-callsite effects for the body's own CALLs are materialized against
@@ -204,23 +216,23 @@ def _body_stack_proof_8616(
     memo = _body_proof_memo_8616(project)
     retained = memo.get(target)
     if retained is not None:
-        return retained, None if retained.complete else CalleeStackCallFailure8616.BODY_REFUSED
+        return retained, None if retained.complete else CalleeStackCallFailure8616.BODY_REFUSED, ()
     inflight = _body_proof_inflight_8616(project)
     if target in inflight:
-        return None, CalleeStackCallFailure8616.BODY_CYCLE_UNPROVEN
+        return None, CalleeStackCallFailure8616.BODY_CYCLE_UNPROVEN, ()
     function = function_boundary_at_address_8616(project, target)
     boundary = _exact_boundary_8616(project, target)
     if boundary is None:
-        return None, CalleeStackCallFailure8616.BOUNDARY_MISSING
+        return None, CalleeStackCallFailure8616.BOUNDARY_MISSING, ()
     resolution = registered_function_ir_artifact_8616(project, target)
     artifact = resolution.artifact
     if artifact is None:
         if resolution.failure is not FunctionIRArtifactFailure8616.NOT_REGISTERED:
-            return None, CalleeStackCallFailure8616.IR_UNAVAILABLE
+            return None, CalleeStackCallFailure8616.IR_UNAVAILABLE, ()
         artifact = build_x86_16_ir_function_artifact(project, boundary)
         publication = publish_function_ir_artifact_8616(project, artifact)
         if publication.artifact is None:
-            return None, CalleeStackCallFailure8616.IR_UNAVAILABLE
+            return None, CalleeStackCallFailure8616.IR_UNAVAILABLE, typing.cast("tuple[IRRefusal, ...]", tuple(artifact.refusals))
     # The recovered function carries the richest callsite surface; the
     # exact boundary already proves the same addresses when no CFG
     # function exists or its blocks cannot cover closed reachability.
@@ -240,7 +252,7 @@ def _body_stack_proof_8616(
         inflight.discard(target)
     if body is not None and body.failure is None:
         memo[target] = body
-    return body, None if body.complete else CalleeStackCallFailure8616.BODY_REFUSED
+    return body, None if body.complete else CalleeStackCallFailure8616.BODY_REFUSED, ()
 
 
 def callee_stack_word_replacement_proven_8616(project: object, target: int) -> bool:
@@ -252,7 +264,7 @@ def callee_stack_word_replacement_proven_8616(project: object, target: int) -> b
         resolution = registered_function_ir_artifact_8616(project, target)
         if resolution.artifact is None:
             return False
-    body, _failure = _body_stack_proof_8616(project, target)
+    body, _failure, _refusals = _body_stack_proof_8616(project, target)
     return body is not None and prove_callee_stack_input_prefix_8616(body, 2).complete
 
 
@@ -349,11 +361,12 @@ def _stack_probe_pattern_boundary_8616(
 @cython.ccall
 def prove_direct_callee_stack_effect_8616(
     project: object, callsite_addr: int | None, return_addr: int | None,
-    target_addr: object, frame_kind: CallsiteMachineFrameKind8616 | None,
+    target_addr: int | None, frame_kind: CallsiteMachineFrameKind8616 | None,
 ) -> CalleeStackCallResult8616:
     """Publish a source-bound returning effect or a typed non-result."""
     failure: object
     body = None
+    ir_refusals: tuple[IRRefusal, ...] = ()
     failure = CalleeStackCallFailure8616.CALL_TARGET_UNPROVEN
     if target_addr is not None and is_synthetic_call_stub_8616(project, target_addr):
         failure = CalleeStackCallFailure8616.SYNTHETIC_BODY
@@ -361,9 +374,9 @@ def prove_direct_callee_stack_effect_8616(
         project, callsite_addr, return_addr, target_addr, frame_kind,
     ):
         assert target_addr is not None
-        body, failure = _body_stack_proof_8616(project, target_addr)
+        body, failure, ir_refusals = _body_stack_proof_8616(project, target_addr)
     accepted = int(failure is None)
     return CalleeStackCallResult8616(
         project, callsite_addr, return_addr, target_addr, frame_kind, body, failure,
-        1, 1, accepted, accepted, 1 - accepted,
+        1, 1, accepted, accepted, 1 - accepted, ir_refusals,
     )

@@ -432,6 +432,7 @@ def test_selects_tail_validation_focused_tests_for_implementation_file():
     assert selected == (
         "tests/validation/test_x86_16_escaped_stack_validation.py",
         "tests/validation/test_cite_observed_locations.py",
+        "tests/validation/test_x86_16_observed_frame_object_members.py",
         "tests/validation/test_x86_16_validation_dataflow.py::"
         "test_tail_validation_refuses_def_use_failure_even_when_baseline_already_lost_definition",
         "tests/validation/test_x86_16_validation_control_flow.py::"
@@ -1021,3 +1022,11 @@ def test_manifest_cli_check_passes_for_current_manifest(capsys):
     captured = capsys.readouterr()
     assert rc == 0
     assert captured.out == ""
+
+
+def test_stack_coordinates_select_rebased_helper_regression() -> None:
+    """Protect original-image probe checks in focused changes to stack coordinates."""
+    selected = test_ownership_manifest.select_tests_for_files(
+        ("inertia/semantics/call_stack_coordinates.py",)
+    )
+    assert "tests/semantics/test_rebased_stack_probe.py" in selected

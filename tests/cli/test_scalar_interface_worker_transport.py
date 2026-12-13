@@ -47,16 +47,19 @@ def test_functionless_result_cannot_export_address_zero(tmp_path):
 
 @pytest.mark.parametrize('stale',[False,True])
 def test_direct_tuple_retains_exact_producer_generation(tmp_path,monkeypatch,stale):
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     project,function,_ = _world(tmp_path)
-    result = cli_core._with_scalar_interface_8616(_accepted(function),project)
+    result = source_core._with_scalar_interface_8616(_accepted(function),project)
     assert result.scalar_interface is not None
     generation = '0'*64 if stale else _cache_source_digest(DECOMPILATION_CACHE_SOURCE_FILES)
     context = SimpleNamespace(func=function,direct_decompile_timeout=1,use_fork_for_direct=True,
                               _direct_blocks=1,_direct_bytes=1,
                               direct_decompile_job=lambda: ('ok','payload',None,1,1,0.0,
                                                            (result.scalar_interface,generation)))
-    monkeypatch.setattr(cli_core,'_run_with_timeout_in_fork',lambda fn,**kwargs:fn())
-    consume = cli_core._DirectAddrCliRun8616._phase_direct_probe_recovery_8616_part0_8616_b1
+    monkeypatch.setattr(source_core,'_run_with_timeout_in_fork',lambda fn,**kwargs:fn())
+    consume = source_core._DirectAddrCliRun8616._phase_direct_probe_recovery_8616_part0_8616_b1
     if stale:
         with pytest.raises(ValueError,match='generation'):
             consume(context)

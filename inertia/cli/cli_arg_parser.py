@@ -15,6 +15,7 @@ from pathlib import Path
 import cython
 
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+from tools.dosunit.catalog.real16_kvikdos_input import is_launch_receipt, read_project_input
 
 from .catalog_policy import DEFAULT_CATALOG_TIMEOUT, positive_catalog_timeout
 
@@ -32,6 +33,7 @@ class CliArguments(argparse.Namespace):
     _requested_base_addr: int | None
     _requested_entry_point: int | None
     real16_declared_input: Path | None = None
+    kvikdos_launch: Path | None = None
     show_asm: cython.bint
     alternate_source_c: cython.bint
     c_target: object
@@ -109,6 +111,10 @@ def _build_cli_argument_parser() -> argparse.ArgumentParser:
         type=_parse_int,
         default=None,
         help="Entry point for blob/.COM loading. Defaults to 0x1000.",
+    )
+    parser.add_argument(
+        "--kvikdos-launch", type=Path, default=None,
+        help="Recompute DOS startup from a pinned original-run receipt.",
     )
     parser.add_argument(
         "--real16-declared-input",
@@ -408,12 +414,21 @@ def _resolve_declared_load_coordinates_8616(
     """Resolve load coordinates, refusing explicit conflicts with declared boot facts."""
     args.base_addr = args._requested_base_addr if args._requested_base_addr is not None else 0x1000
     args.entry_point = args._requested_entry_point if args._requested_entry_point is not None else 0x1000
+    if args.kvikdos_launch is not None:
+        if args.real16_declared_input is not None:
+            parser.error("--kvikdos-launch cannot be combined with --real16-declared-input")
+        args.real16_declared_input = args.kvikdos_launch
     if args.real16_declared_input is None:
         return
     if args.blob or args.binary.suffix.lower() == ".com" or args.proc is not None:
         parser.error("--real16-declared-input requires the MZ binary lane; --blob, .COM, and --proc are unsupported")
     try:
-        declaration = read_declared_real16_input_8616(args.real16_declared_input, args.binary.read_bytes())
+        if args.kvikdos_launch is not None or is_launch_receipt(args.real16_declared_input):
+            declaration = read_project_input(
+                args.real16_declared_input, args.binary, args.binary.read_bytes(), require_launch=True,
+            )
+        else:
+            declaration = read_declared_real16_input_8616(args.real16_declared_input, args.binary.read_bytes())
     except (OSError, ValueError) as exc:
         parser.error(f"--real16-declared-input: {exc}")
     expected_base = declaration.boot.image.load_segment

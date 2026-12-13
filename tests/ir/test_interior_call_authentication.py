@@ -3,6 +3,7 @@
 import sys
 import time
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -19,6 +20,7 @@ from tests.ir.test_raw_callee_scoped_call_chain import calls_with_pending_helper
 pytestmark = pytest.mark.decompiler
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_one_authentication_per_immediate_call_consumption(
     calls_with_pending_helper: tuple[object, ...],
     monkeypatch: pytest.MonkeyPatch,
@@ -79,6 +81,7 @@ def test_one_authentication_per_immediate_call_consumption(
     assert counts["authentication_speculative"] == 0
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_changed_owned_scope_after_projection_refuses(
     calls_with_pending_helper: tuple[object, ...],
     monkeypatch: pytest.MonkeyPatch,
@@ -124,6 +127,7 @@ def test_changed_owned_scope_after_projection_refuses(
     assert observed[0] is domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_replaying_scope_reauthenticates_after_scope_callback(
     calls_with_pending_helper: tuple[object, ...],
     monkeypatch: pytest.MonkeyPatch,
@@ -165,6 +169,7 @@ def test_replaying_scope_reauthenticates_after_scope_callback(
     assert observed[0] is domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_revoked_proof_after_real_simulation_refuses_original_cross_call(
     calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -219,6 +224,7 @@ def test_revoked_proof_after_real_simulation_refuses_original_cross_call(
     assert crosses[0] is domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_invalid_entry_projection_keeps_service_fallback(
     calls_with_pending_helper: tuple[object, ...],
     monkeypatch: pytest.MonkeyPatch,
@@ -258,3 +264,14 @@ def test_invalid_entry_projection_keeps_service_fallback(
         is domain.Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     )
     assert fallback == [True]
+
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import test_declared_function_entry_domain, test_raw_callee_scoped_call_chain
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_raw_callee_scoped_call_chain, test_declared_function_entry_domain)
+        yield

@@ -259,3 +259,28 @@ def test_unmatched_restore_does_not_publish_snapshot_declarations() -> None:
     assert codegen.cfunc.statements.statements == [restore]
     assert restore.lhs is local
     assert restore.rhs.value == 0
+
+
+@pytest.mark.parametrize("base", ["bp", "sp"])
+@pytest.mark.parametrize("mutation", ["none", "read", "shared", "partial", "wrong_save"])
+def test_write_only_restore_requires_full_save_without_reads(base, mutation):
+    """A surviving read cannot count as an eliminated POP, even on a shared AST node."""
+    from inertia.lowering.gp_stack_restore import _restore_reload_is_dead_8616
+
+    codegen = _Codegen(project=SimpleNamespace(arch=Arch86_16()))
+    size = 1 if mutation == "partial" else 2
+    local = structured_c.CVariable(
+        SimStackVariable(-2, size, base=base, name="saved"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    save = _assignment(codegen, local, 0x1001 if mutation == "wrong_save" else 0x1000)
+    statements = [save]
+    if mutation == "shared":
+        save.rhs = local
+    if mutation == "read":
+        read = _assignment(codegen, local, 0x1008)
+        read.rhs = local
+        statements.append(read)
+    container = structured_c.CStatements(statements, codegen=codegen)
+    assert _restore_reload_is_dead_8616(codegen, (container,), _artifact().facts[0]) == (mutation == "none")

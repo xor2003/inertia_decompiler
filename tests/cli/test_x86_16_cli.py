@@ -9070,6 +9070,7 @@ def test_main_direct_timeout_is_terminal_even_with_partial_payload(monkeypatch, 
     func = SimpleNamespace(
         addr=0x10010,
         name="sub_10010",
+        prototype=None,
         project=project,
         info={
             "x86_16_tail_validation": {
@@ -11905,6 +11906,7 @@ def test_serial_clean_worker_uses_single_process_and_protocol_overhead(monkeypat
         blob=False,
         ignore_local_sidecar_hints=False,
         signature_catalog=None,
+        real16_declared_input=None, declared_call_effects=(),
         trace_c_stages=False,
         dump_layers=False,
         dump_layer_dir=tmp_path / "layers",
@@ -11931,9 +11933,14 @@ def test_serial_clean_worker_uses_single_process_and_protocol_overhead(monkeypat
             ),
         ),
     )
-    project = SimpleNamespace()
+    code = b"\x90" * 12 + bytes.fromhex("558bec5dc3") + b"\x90" * 59
+    project = SimpleNamespace(
+        arch=SimpleNamespace(name="86_16"), entry=0x1000,
+        loader=SimpleNamespace(memory=SimpleNamespace(load=lambda start, size: code[:size])),
+    )
     decompile.record_caller_return_use_evidence_8616(project, 0x10CE0, return_use_evidence)
-    context = SimpleNamespace(args=args, project=project, lst_metadata=SimpleNamespace())
+    metadata = SimpleNamespace(code_ranges={0x10CD4: (0x10CD4, 0x10D20)}, absolute_addrs=True, code_labels={0x10CE0: "QuickSort"})
+    context = SimpleNamespace(args=args, project=project, lst_metadata=metadata)
     item = decompile.FunctionWorkItem(
         index=1,
         function_cfg=SimpleNamespace(),
@@ -11970,12 +11977,6 @@ def test_serial_clean_worker_uses_single_process_and_protocol_overhead(monkeypat
 
     monkeypatch.setattr(decompile, "run_captured_subprocess_tree", fake_run)
     monkeypatch.setattr(decompile, "_ARCHITECTURE_GUARD_STATUS_8616", True)
-    monkeypatch.setattr(
-        decompile,
-        "_canonicalize_direct_addr_from_sidecar_padding_8616",
-        lambda *_args: decompile.DirectAddrCanonicalization8616(0x10CD4, 0x10CE0, (0x10CD4, 0x10E5D), None),
-    )
-    monkeypatch.setattr(decompile, "_lst_code_region", lambda *_args: (0x10CE0, 0x10D20))
 
     result = decompile._run_serial_clean_process_work_item_8616(context, item, timeout=2)
 
@@ -16302,7 +16303,9 @@ def test_decompile_cli_recovers_drawradaralt_branch_logic():
         pytest.skip(f"_DrawRadarAlt exceeds bounded live subprocess budget: {exc}")
 
     if result.returncode == 3:
-        assert "Timed out while recovering a function after 10s during x86-16 function recovery." in result.stdout
+        assert "Decompilation timeout: stage=" in result.stdout
+        assert "worker limit=" in result.stdout
+        assert "during x86-16 function recovery" not in result.stdout
         assert "Direct decompilation timeout is terminal for this function; skipping fallback lanes." in result.stdout
         assert "== asm fallback ==" not in result.stdout
         return

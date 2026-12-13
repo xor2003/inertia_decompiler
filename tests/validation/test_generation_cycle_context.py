@@ -116,3 +116,27 @@ def test_mutated_cycle_is_observed_between_same_builder_roots(dynamic: bool) -> 
     after = builder.dynamic_field_atom(owner, "children") if dynamic else builder.atom(root)
     assert before != after
     assert after == _reference_atom(owner.children if dynamic else root)
+
+
+def test_mutated_shared_leaf_is_observed_between_independent_roots() -> None:
+    """Acyclic memo entries must expire along with ancestry-sensitive ones."""
+    child = Node(4)
+    root = Node(children=[child, child])
+    builder = ValidationGenerationAtomBuilder8616()
+    before = builder.atom(root)
+    child.payload = 9
+    after = builder.atom(root)
+    assert after == _reference_atom(root)
+    assert after != before
+
+
+def test_one_snapshot_shares_fields_but_a_new_snapshot_reads_mutations() -> None:
+    """Keep identity sharing within one generation and invalidate it across generations."""
+    child = Node(4)
+    builder = ValidationGenerationAtomBuilder8616(share_snapshot_roots=True)
+    before = builder.atom(child)
+    assert builder.atom(child) is before
+    child.payload = 9
+    after = ValidationGenerationAtomBuilder8616(share_snapshot_roots=True).atom(child)
+    assert after == _reference_atom(child)
+    assert after != before

@@ -98,11 +98,13 @@ from .ir_boundary_cfg import (
     IRBoundaryCoverageResult8616,
     prove_ir_boundary_coverage_8616,
 )
+from .native_import_surface_cache import native_boot_blocker_8616, pin_native_boot_blocker_8616
 from .near_return_continuation_view import (
     NEAR_RETURN_CONTINUATION_PENDING_KIND_8616,
     prove_scoped_near_return_continuation_view_8616,
 )
 from .raw_boot_blocked_prefix import (
+    RawBootBlockedPrefix8616,
     raw_boot_blocked_prefix_matches_8616,
     retain_raw_boot_blocked_prefix_8616,
 )
@@ -131,7 +133,8 @@ DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding861
 Real16CallChainLink8616 = typing.TypeVar("Real16CallChainLink8616")
 Real16CallInvocation8616 = typing.TypeVar("Real16CallInvocation8616")
 Real16EnclosedEntryLink8616 = typing.TypeVar("Real16EnclosedEntryLink8616")
-Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
+if not TYPE_CHECKING:
+    Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
 ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
 ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
@@ -198,6 +201,7 @@ class EntryDomainCallPreservationFailure8616(StrEnum):
     CALLER_BINDING_MISMATCH = "entry_domain_call_caller_binding_mismatch"
     CALLSITE_UNPROVEN = "entry_domain_call_callsite_unproven"
     TARGET_MISMATCH = "entry_domain_call_target_mismatch"
+    SELECTOR_WINDOW_UNPROVED = "entry_domain_call_selector_window_unproved"
     CALLEE_UNRESOLVED = "entry_domain_call_callee_unresolved"
     CALLEE_INCOMPLETE = "entry_domain_call_callee_incomplete"
     DEPENDENCY_UNPROVEN = "entry_domain_call_dependency_unproven"
@@ -351,8 +355,11 @@ class _PremiseResolution8616:
     in_flight: frozenset[cython.longlong] = frozenset()
     remaining: cython.longlong = _ENTRY_PREMISE_MAX_RESOLUTIONS_8616
     deadline: float | None = None
-    blocked_prefixes: object = field(default_factory=dict)
+    blocked_prefixes: dict[tuple[int, int], RawBootBlockedPrefix8616] = field(default_factory=dict)
     blocked_prefix_reuse_count: cython.longlong = 0
+    # One inventory traversal per deferred request in this premise tree.
+    # No refusal or source authority is cached across root requests.
+    attempted_intake: object | None = None
     native_imports: RawBootNativeSurfaceCache8616 = field(default_factory=RawBootNativeSurfaceCache8616)
 
 
@@ -829,7 +836,12 @@ def _real16_invocation_source_8616(
         if pending is not None:
             # The project slot is dynamic; the retained request has an owned
             # protocol. Malformed requests fail loudly at this method call.
+            resolution = _active_premise_resolution_8616(project)
+            if resolution is not None and resolution.attempted_intake is pending:
+                return None
             cast(_PendingStaticIntake8616, pending).install(project)
+            if resolution is not None:
+                resolution.attempted_intake = pending
             try:
                 source = surface._inertia_real16_invocation_source_8616
             except AttributeError:
@@ -1221,6 +1233,40 @@ def _retry_registered_parent_edges_8616(
     return None
 
 
+def _all_parent_prefixes_blocked_8616(
+    project: object, source: Real16InvocationSource8616, resolution: _PremiseResolution8616,
+    rows: tuple[DecodedDirectCallsite8616, ...],
+) -> bool:
+    """Avoid collecting a child prefix when every parent must refuse.
+
+    Only a retained, still-current missing service at an unavoidable boot
+    interrupt is decisive. No child verdict survives this lookup. Alternate
+    admissions, a changed mapping or even one unknown parent require replay.
+    """
+    if not rows or source.function_entries:
+        return False
+    if resolution.remaining < len(rows) or len(resolution.in_flight) >= _ENTRY_PREMISE_MAX_DEPTH_8616:
+        return False
+    for row in rows:
+        if row.caller_start in resolution.in_flight or row.encoded_near_coordinates() is None:
+            return False
+        blocked = resolution.blocked_prefixes.get((row.caller_start, row.callsite_addr))
+        if blocked is None:
+            candidate = native_boot_blocker_8616()
+            if not isinstance(candidate, RawBootBlockedPrefix8616):
+                return False
+            blocked = candidate
+        if not raw_boot_blocked_prefix_matches_8616(
+            blocked, project, source, row.caller_start, row.callsite_addr,
+        ):
+            return False
+    # Preserve the term charge of each registered parent request even
+    # when its already authenticated refusal avoids the prefix work.
+    resolution.remaining -= len(rows)
+    resolution.blocked_prefix_reuse_count += len(rows)
+    return True
+
+
 @cython.ccall
 def _retry_registered_invocation_premise_8616(
     project: object,
@@ -1239,7 +1285,7 @@ def _retry_registered_invocation_premise_8616(
     if _resolution_deadline_expired_8616(project, resolution.deadline):
         return None
     rows = source.callsite_index.for_target(head_addr)
-    if not rows and not retry_boot:
+    if not retry_boot and (not rows or _all_parent_prefixes_blocked_8616(project, source, resolution, rows)):
         return None
     if _resolution_deadline_expired_8616(project, resolution.deadline):
         return None
@@ -1419,7 +1465,7 @@ def _prefix_records_8616(
     resolution: _PremiseResolution8616,
     selected_sites: frozenset[int] | None = None,
     records: object = (),
-) -> object:
+) -> tuple[EntryDomainCallPreservation8616, ...]:
     """Collect exact prefix call records within the existing premise session.
 
     ``records`` is the pool already proved for earlier rows of the same
@@ -1437,24 +1483,40 @@ def _prefix_records_8616(
     if previous is None:
         holder._inertia_entry_domain_premise_resolution_8616 = resolution
     try:
-        return collect_entry_domain_call_preservations_8616(
+        collected = collect_entry_domain_call_preservations_8616(
             project, artifact, boundary,
             direct_target_resolver=cast(DirectCallTargetResolver8616, _premise_target_resolver_8616(project)),
             selected_callsites=frozenset(sites), entry_call_preservations=records,
         )
+        return cast(tuple[EntryDomainCallPreservation8616, ...], collected)
     finally:
         if previous is None:
             holder._inertia_entry_domain_premise_resolution_8616 = None
+
+
+def _raw_boot_retry_exhaustion_8616(
+    premise: Real16InvocationDomain8616,
+) -> Real16InvocationDomain8616 | None:
+    """Keep the blocked caller site when its nested proof spends the shared allowance."""
+    from .real16_invocation_domain import Real16InvocationFailure8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        if traversal.census_work_units > traversal.census_work_limit:
+            return replace(premise, failure=Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED)
+        if deadline_reached_8616(traversal.effective_census_deadline_8616):
+            return replace(premise, failure=Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED)
+    return None
 
 
 @cython.ccall
 def _retry_raw_boot_call_prefix_8616(
     project: object, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
     callsite_addr: cython.longlong, source: Real16InvocationSource8616,
-    resolution: object, premise: Real16InvocationDomain8616,
+    resolution: _PremiseResolution8616 | None, premise: Real16InvocationDomain8616,
 ) -> Real16InvocationDomain8616:
     """Retry only a call-boundary refusal with independently proven prefix effects."""
     from .real16_boot_entry_link import RawBootEntrySurface8616
+    from .real16_boot_return import boot_return_record_8616
     from .real16_invocation_domain import Real16InvocationFailure8616, prove_real16_raw_boot_invocation_domain_8616
 
     if (
@@ -1474,12 +1536,23 @@ def _retry_raw_boot_call_prefix_8616(
         if address in attempted or address not in sites:
             break
         attempted.add(address)
-        batch = _prefix_records_8616(
-            project, artifact, boundary, callsite_addr, resolution, frozenset((address,)),
-        )
-        if not batch or _resolution_deadline_expired_8616(project, resolution.deadline):
+        with direct_evidence_deadline_scope_8616(project, resolution.deadline):
+            scoped = boot_return_record_8616(project, source, artifact, boundary, address, records)
+        exhausted = _raw_boot_retry_exhaustion_8616(premise)
+        if exhausted is not None:
+            return exhausted
+        if _resolution_deadline_expired_8616(project, resolution.deadline):
             break
-        records = (*records, *batch)
+        batch = (scoped,) if scoped is not None else _prefix_records_8616(
+            project, artifact, boundary, callsite_addr, resolution, frozenset((address,)), records,
+        )
+        exhausted = _raw_boot_retry_exhaustion_8616(premise)
+        if exhausted is not None:
+            return exhausted
+        if (len(batch) != 1 or batch[0].failure is not None
+                or _resolution_deadline_expired_8616(project, resolution.deadline)):
+            break
+        records = (*records, batch[0])
         premise = prove_real16_raw_boot_invocation_domain_8616(
             project, RawBootEntrySurface8616(artifact, boundary), callsite_addr,
             boot=source.boot, boot_recompute=source.boot_recompute,
@@ -1513,6 +1586,7 @@ def _retain_blocked_boot_premise_8616(
         resolution.blocked_prefixes.pop(key, None)
         return False
     resolution.blocked_prefixes[key] = retained
+    pin_native_boot_blocker_8616(retained)
     return True
 
 
@@ -1593,13 +1667,44 @@ def _raw_boot_premise_status_8616(
     return _RawBootPremiseStatus8616.RETRY
 
 
+def _unique_blocked_route_8616(
+    project: object, source: Real16InvocationSource8616, resolution: _PremiseResolution8616,
+    rows: tuple[DecodedDirectCallsite8616, ...], entry: cython.longlong,
+) -> bool:
+    """Walk unique indexed callers up to a live, blocked boot edge.
+
+    An intermediate head with another route, an in-flight demand or a
+    non-near call requires ordinary intake. Charge each skipped parent
+    only after the final boot edge rebinds its source, index and bytes.
+    """
+    if source.function_entries or (not resolution.blocked_prefixes and native_boot_blocker_8616() is None):
+        return False
+    visited = set(resolution.in_flight)
+    remaining = resolution.remaining
+    while len(rows) == 1 and remaining > 0 and len(visited) < _ENTRY_PREMISE_MAX_DEPTH_8616:
+        row = rows[0]
+        parent = row.caller_start
+        if parent in visited or row.encoded_near_coordinates() is None:
+            return False
+        if operator.eq(parent, entry):
+            if not _all_parent_prefixes_blocked_8616(project, source, resolution, rows):
+                return False
+            resolution.remaining = remaining - 1
+            return True
+        visited.add(parent)
+        remaining -= 1
+        rows = source.callsite_index.for_target(parent)
+    return False
+
+
 @cython.ccall
 def _current_entry_route_status_8616(
     project: object, source: Real16InvocationSource8616, head_addr: cython.longlong,
-    deadline: float | None, status: _RawBootPremiseStatus8616,
+    resolution: _PremiseResolution8616, status: _RawBootPremiseStatus8616,
 ) -> _RawBootPremiseStatus8616:
     """Stop retry intake only when both current entry routes cannot apply.
 
+    Recheck every retained parent blocker before skipping the child census.
     Unknown boot evidence retains intake. This is not global unreachability or
     index completeness: native intake retains separate records and cannot
     extend this source index. Extraction consumes the shared request budget.
@@ -1609,14 +1714,19 @@ def _current_entry_route_status_8616(
         _invocation_boot_evidence_8616,
     )
 
-    if status is not _RawBootPremiseStatus8616.RETRY or _resolution_deadline_expired_8616(project, deadline):
+    if status is not _RawBootPremiseStatus8616.RETRY or _resolution_deadline_expired_8616(project, resolution.deadline):
         return status
     evidence = _invocation_boot_evidence_8616(source.boot)
-    if _resolution_deadline_expired_8616(project, deadline) or (
-        not isinstance(evidence, Real16InvocationFailure8616)
-        and operator.ne(evidence.entry_linear, head_addr)
-        and not source.callsite_index.for_target(head_addr)
-    ):
+    if _resolution_deadline_expired_8616(project, resolution.deadline):
+        return _RawBootPremiseStatus8616.REFUSED
+    if isinstance(evidence, Real16InvocationFailure8616) or operator.eq(evidence.entry_linear, head_addr):
+        return status
+    rows = source.callsite_index.for_target(head_addr)
+    if len(rows) == 1:
+        blocked = _unique_blocked_route_8616(project, source, resolution, rows, evidence.entry_linear)
+    else:
+        blocked = _all_parent_prefixes_blocked_8616(project, source, resolution, rows)
+    if not rows or blocked:
         return _RawBootPremiseStatus8616.REFUSED
     return status
 
@@ -1853,7 +1963,7 @@ def _resolve_registered_surface_8616(
         project, boot_premise, source, head_addr, resolution.deadline,
     )
     boot_status = _current_entry_route_status_8616(
-        project, source, head_addr, resolution.deadline, boot_status,
+        project, source, head_addr, resolution, boot_status,
     )
     if _resolution_deadline_expired_8616(project, resolution.deadline):
         # Raw intake and completeness replay ran native work; an expired session
@@ -1989,7 +2099,7 @@ def _boot_retry_invocation_premise_8616(
     coverage: IRBoundaryCoverageResult8616,
     callsite_addr: cython.longlong,
     source: Real16InvocationSource8616,
-    records: object,
+    records: tuple[EntryDomainCallPreservation8616, ...],
 ) -> Real16InvocationDomain8616 | None:
     """Retry a boot-rooted proof with its surface's collected records.
 
@@ -2001,7 +2111,12 @@ def _boot_retry_invocation_premise_8616(
     no authority is derived from the failed attempt or from any
     in-flight proof of the same obligation.
     """
-    if not records:
+    # Replaying only refusals cannot provide a call effect. Keep a mixed
+    # pool intact so the census can authenticate each consumed record.
+    for record in records:
+        if record.failure is None:
+            break
+    else:
         return None
     from .real16_invocation_domain import (
         prove_real16_invocation_domain_8616,
@@ -2697,13 +2812,14 @@ def _helper_chain_failure_8616(
 ) -> EntryDomainCallPreservationFailure8616 | None:
     """Revalidate the retained probe identity and byte-bound call target.
 
-    A near ``E8 rel16`` call's linear target is selector-invariant: every CS
-    that fetches the callsite at its decoded linear address lands the call
-    on the same ``callsite + 3 + rel16`` coordinate. The retained decoded
-    entry therefore authenticates the call's callee at machine level without
-    the lifted-operand selector discharge, which remains the Semantics
-    binding owner's separate obligation for the IR operand itself.
+    Matching bytes identify a helper only if every legal fetch selector
+    reaches the same target after 16-bit IP wrap.
     """
+    from inertia.frontend.x86_16.near_call_selector_window import (
+        NearCallSelectorWindowFailure8616,
+        near_call_invariant_bounds_8616,
+    )
+
     coordinates: object
     entry: object
     fresh: object
@@ -2715,6 +2831,9 @@ def _helper_chain_failure_8616(
     coordinates = entry.bound_near_coordinates(result.boundary)
     if coordinates is None:
         return EntryDomainCallPreservationFailure8616.TARGET_MISMATCH
+    bounds = near_call_invariant_bounds_8616(entry.callsite_addr, coordinates[0], coordinates[1])
+    if isinstance(bounds, NearCallSelectorWindowFailure8616):
+        return EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
     return None
 
 
@@ -3291,7 +3410,7 @@ def _construct_chained_nested_scope_8616(
         return _RawCalleeRoute8616.REFUSED, None, None
     target = encoded[1]
     callee_boundary = _scoped_callee_boundary_8616(project, target, entry, caller_scope=scope)
-    if callee_boundary is None:
+    if callee_boundary is None or len(callee_boundary.conditional_edges) > 1:
         return _RawCalleeRoute8616.REFUSED, None, None
     raw = real16_native_census_import_8616(project, callee_boundary)
     if raw is None or direct_evidence_deadline_expired_8616(project):
@@ -4786,7 +4905,8 @@ def _scoped_callee_boundary_8616(
     boundary. Use the existing frame proof, just as the ordinary importer
     does, without publishing its conditional body or overriding owned bounds.
     An independently authenticated caller prefix may also supply one indirect
-    decoding assumption. The resulting pending IR still requires scoped proof.
+    decoding assumption. A bounded CS dispatch can instead list each case
+    under that selector. Both forms retain the pending transfer for IR proof.
     """
     boundary: object
     discovery: object
@@ -4811,7 +4931,17 @@ def _scoped_callee_boundary_8616(
 
     discovery = discover_invocation_indirect_target_8616(caller_scope, callsite)
     if discovery is None:
-        return None
+        from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
+
+        if (caller_scope.project is not project or caller_scope.callsite_addr != callsite.callsite_addr
+                or not caller_scope.complete):
+            return None
+        edges = mapped_switch_edges_8616(project, callee_addr, dict(caller_scope.callsite_call_state).get("cs"))
+        if not edges:
+            return None
+        return mapped_entry_function_boundary_8616(
+            project, callee_addr, premise=premise, conditional_edges=edges,
+        )
     edge = ConditionalIndirectEdge8616(
         discovery.block_addr, discovery.instruction_addr, discovery.target,
     )
@@ -4881,7 +5011,7 @@ def _raw_callee_call_scope_8616(
     boundary = _scoped_callee_boundary_8616(
         project, callee_addr, rows[0], caller_scope=caller_scope,
     )
-    if boundary is None or direct_evidence_deadline_expired_8616(project):
+    if boundary is None or len(boundary.conditional_edges) > 1 or direct_evidence_deadline_expired_8616(project):
         return _RawCalleeRoute8616.REFUSED, None
     artifact = real16_native_census_import_8616(project, boundary)
     if artifact is None or direct_evidence_deadline_expired_8616(project):
@@ -5349,6 +5479,10 @@ def _resolve_callsite_evidence_8616(
                 callee_refusal = None
                 break
             callee_refusal = refusal
+    elif window is not None and binding is not None and binding.failure is _selector_window_binding_failure_8616():
+        # The target proof refused before callee lookup. Preserve that distinction
+        # even when a later helper lookup also finds no independent evidence.
+        callee_refusal = EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
     if direct_evidence_deadline_expired_8616(project):
         return None
     return entry, callee, callee_addr, callee_refusal, binding
@@ -5596,8 +5730,13 @@ def collect_entry_domain_call_preservations_8616(
     selected_callsites: object = None,
     return_domain: Real16InvocationDomain8616 | None = None,
     entry_call_preservations: object = (),
+    universal_only: cython.bint = False,
 ) -> object:
     """Bind every reachable CALL in the in-flight artifact to callee evidence.
+
+    Universal consumers cannot use a caller-specific binding. They retain
+    the full first-pass census, including every unresolved call, without
+    requesting conditional evidence they would reject at consumption.
 
     Returns one typed record per CALL instruction in the artifact; callers
     that cannot produce a complete chain keep their default refusal. The
@@ -5678,6 +5817,8 @@ def collect_entry_domain_call_preservations_8616(
                 )
                 for block, instruction in iter(calls)
             )
+            if universal_only:
+                return records
             # Second pass: a selector-window refusal or an incomplete callee
             # may need a caller-domain premise, and its census needs
             # the caller's complete in-flight record pool — including records

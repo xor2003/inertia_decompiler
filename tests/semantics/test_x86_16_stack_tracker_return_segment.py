@@ -10,6 +10,8 @@ from angr.sim_type import SimTypeFunction, SimTypeInt
 
 import inertia.frontend.x86_16.stack_tracker_return_segment as adapter
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.compat import apply_x86_16_compatibility
+from inertia.frontend.x86_16.lift_86_16 import Lifter86_16  # noqa: F401  registers lifter
 from inertia.ir import IRFunctionArtifact, IRValue, MemSpace
 from inertia.ir.vex_import import _block_to_ir
 from inertia.semantics.call_return_segment import collect_return_segment_frames_8616
@@ -17,6 +19,12 @@ from inertia.semantics.call_stack_effects import materialize_call_stack_effects_
 from tests.frontend.test_x86_16_packed_mz import _mz
 from tests.semantics.test_x86_16_call_return_segment import _project
 from tests.semantics.test_x86_16_call_stack_effects import _summary
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _register_native_frontend():
+    """Install the lifter and MZ backend even when this module runs alone."""
+    apply_x86_16_compatibility()
 
 
 def _track_machine_frame(call):
@@ -260,3 +268,16 @@ def test_block_scoped_return_proof_matches_full_function_collection():
     assert scoped == full
     refused = collect_return_segment_frames_8616(project, function, {0x1001: 0x1004}, block_addr=0x1005)
     assert refused[0].additional_return_bytes is None
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_one_direct_binding_per_transfer(monkeypatch, refused):
+    """Reuse proven and refused bindings only within one stack transfer."""
+    project, _function = _project("c3")
+    vex = project.factory.block(0x1000).vex
+    seen = _patched_call_import(monkeypatch, _unbound_operand if refused else lambda block: block)
+    for count in (1, 2):
+        transfer = adapter.NativeCallTransfer8616(project, vex)
+        assert adapter._cleanup_target_8616(transfer) == (None if refused else 0x1005)
+        assert (transfer.binding is None) is refused
+        assert len(seen) == count

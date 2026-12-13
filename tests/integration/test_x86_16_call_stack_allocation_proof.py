@@ -40,7 +40,9 @@ def _run(monkeypatch, *, code=PROBE, between=(), request=18, delta=0, marked_pro
     )
     if delta:
         project = SimpleNamespace(
-            arch=project.arch, loader=SimpleNamespace(memory=SimpleNamespace(load=load)),
+            arch=project.arch, loader=SimpleNamespace(
+                memory=SimpleNamespace(load=load), find_object_containing=lambda _addr: None,
+            ),
             _inertia_original_project=project, _inertia_original_linear_delta=delta,
         )
     if project_override is not None:

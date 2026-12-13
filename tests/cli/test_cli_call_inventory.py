@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from types import MethodType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
@@ -22,39 +22,40 @@ class _Calls:
         codegen = SimpleNamespace(
             next_node_idx=lambda: next(indices), next_ident=lambda _kind: "call"
         )
-        self.calls = [
+        self.calls: list[_Calls | CFunctionCall] = [
             CFunctionCall(callee_target=name, callee_func=None, args=[], codegen=codegen)
             for name in names
         ]
 
 
-def _state(names=("a", "b"), *, guard=True, expected=("a", "b"), state_type=SimpleNamespace):
-    """Bind production guard methods; snapshots always use the live tree."""
-    state = state_type(
-        dec=SimpleNamespace(codegen=SimpleNamespace(cfunc=SimpleNamespace(statements=_Calls(names)))),
-        project=SimpleNamespace(arch=SimpleNamespace(name="86_16")),
-        function=SimpleNamespace(addr=0x1000), current_func_addr=0x1000,
-        pass_name="test", call_loss_guard_active=guard,
-        expected_call_guard_active=bool(expected), expected_non_prologue_calls=expected,
-        semantic_call_helper_names=frozenset({"helper_sem"}),
-        before_calls=0, after_calls=0, before_missing=(), after_missing=(),
-        iter_changed=False, _stack_lowering_already_attempted=False,
-        _run_stack_lowering_pass=object(), stack_lowering_dirty=False,
-    )
-    for name in (
-        "_is_semantic_codegen_call", "_codegen_call_inventory_8616",
-        "_missing_expected_call_names_8616", "_missing_expected_call_names_from_codegen_counts",
-        "_rewrite_round_apply_8616", "_rewrite_round_guarded_evidence_8616",
-        "_rewrite_round_prepare_8616", "_rewrite_round_8616",
-    ):
-        setattr(state, name, MethodType(getattr(cli._DecompileRun8616, name), state))
-    state._snapshot_codegen_cfunc = lambda: copy.deepcopy(state.dec.codegen.cfunc.statements)
+class _GuardRun(cli._DecompileRun8616):
+    """Keep the native run layout while allowing per-test snapshot hooks."""
 
-    def restore(snapshot):
-        state.dec.codegen.cfunc.statements = copy.deepcopy(snapshot)
+    def _snapshot_codegen_cfunc(self):
+        return copy.deepcopy(self.dec.codegen.cfunc.statements)
+
+    def _restore_codegen_cfunc(self, snapshot):
+        self.dec.codegen.cfunc.statements = copy.deepcopy(snapshot)
         return True
 
-    state._restore_codegen_cfunc = restore
+
+def _state(names=("a", "b"), *, guard=True, expected=("a", "b"), state_type=_GuardRun):
+    """Initialize the fields read by the production rewrite guards."""
+    state = state_type.__new__(state_type)
+    state.dec = SimpleNamespace(codegen=SimpleNamespace(cfunc=SimpleNamespace(statements=_Calls(names))))
+    state.project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
+    state.function = SimpleNamespace(addr=0x1000)
+    state.current_func_addr = 0x1000
+    state.pass_name = "test"
+    state.call_loss_guard_active = guard
+    state.expected_call_guard_active = bool(expected)
+    state.expected_non_prologue_calls = expected
+    state.semantic_call_helper_names = frozenset({"helper_sem"})
+    state.before_calls = state.after_calls = 0
+    state.before_missing = state.after_missing = ()
+    state.iter_changed = False
+    state._stack_lowering_already_attempted = False
+    state.stack_lowering_dirty = False
     return state
 
 
@@ -97,7 +98,7 @@ def test_walk_shared_node_keeps_last_container_occurrence():
 def test_walk_observes_shared_container_mutation_after_yield():
     """A later parent sees edits made while consuming an earlier child."""
     root, left, right, first, added = (_Calls(()) for _ in range(5))
-    shared = [first]
+    shared: list[_Calls | CFunctionCall] = [first]
     left.calls = right.calls = shared
     root.calls = [left, right]
     observed = []
@@ -181,8 +182,10 @@ def test_rewrite_exception_propagates():
         state._rewrite_round_apply_8616(broken, 0, 0)
 
 
-class _BoundPassState(SimpleNamespace):
+class _BoundPassState(_GuardRun):
     """Exercise real bound-method lookup rather than a stable fake callable."""
+
+    lowering_calls: int
 
     def _run_stack_lowering_pass(self) -> bool:
         """Count one stack pass with an unchanged tree."""
@@ -192,7 +195,6 @@ class _BoundPassState(SimpleNamespace):
 
 def _bound_state():
     state = _state(guard=False, expected=(), state_type=_BoundPassState)
-    del state._run_stack_lowering_pass
     state.lowering_calls = 0
     state.rewrite_pass_names = {}
     return state

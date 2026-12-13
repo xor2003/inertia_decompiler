@@ -3,9 +3,7 @@
 Layer: tests.
 Responsibility: observe aggregate collection budgets and reliable scope cleanup.
 """
-import importlib.util
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import cast
 
@@ -15,24 +13,9 @@ import inertia.ir.direct_evidence_deadline as deadline_owner
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
 from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616
 
+from .source_module import load_source_module
 
-def _load_source_module(name: str) -> object:
-    """Load the pure-Python twin of a compiled module for patch fidelity.
-
-    These tests monkeypatch same-module ``@cython.ccall`` internals. Compiled
-    modules dispatch those calls through direct C entries that never consult
-    the module namespace, so the doubles below must exercise the source
-    module, where attribute patching reaches every internal call site.
-    """
-    path = Path(__file__).resolve().parents[2].joinpath(*name.split(".")).with_suffix(".py")
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-owner = _load_source_module("inertia.ir.entry_domain_call_preservation")
+owner = load_source_module("inertia.ir.entry_domain_call_preservation")
 
 
 def _decoded_boundary(project: object, addr: int, *call_addrs: int) -> SimpleNamespace:
@@ -372,3 +355,98 @@ def test_raw_boot_proof_expiry_returns_no_late_premise(monkeypatch, ambient):
     project, source, resolution, calls, _ = _raw_budget_world(monkeypatch, "proof", ambient=ambient)
     assert owner._raw_boot_invocation_premise_8616(project, 0x10000, 0x10003, source, resolution) is None
     assert calls.count("proof") == 1
+
+
+def test_retry_skips_prefix_only_while_all_boot_parents_are_blocked(monkeypatch) -> None:
+    """Retain the parent's exact machine binding and keep an independent boot retry live."""
+    from tests.ir.test_registered_boot_service_blocker import _registered_world
+
+    project, boundary, source, premise = _registered_world()
+    session = owner._PremiseResolution8616()
+    assert owner._retain_blocked_boot_premise_8616(project, 0x10000, 0x10010, source, session, premise)
+    assert len(source.callsite_index.for_target(0x10023)) == 1
+    remaining = session.remaining
+    row, = source.callsite_index.for_target(0x10023)
+    other = replace(row, caller_start=0x10004)
+    assert not owner._all_parent_prefixes_blocked_8616(project, source, session, (row, other))
+    assert not owner._all_parent_prefixes_blocked_8616(project, source, session, (other, row))
+    visits = []
+    monkeypatch.setattr(owner, "_prefix_records_8616", lambda *args: visits.append("prefix") or ())
+    monkeypatch.setattr(owner, "_retry_registered_parent_edges_8616", lambda *args: visits.append("parent"))
+    monkeypatch.setattr(owner, "_boot_retry_invocation_premise_8616", lambda *args: visits.append("boot"))
+
+    def retry(boot: bool) -> None:
+        assert owner._retry_registered_invocation_premise_8616(
+            project, 0x10023, 0x10023, None, boundary, None, source, session, retry_boot=boot,
+        ) is None
+
+    retry(False)
+    assert visits == []
+    assert session.remaining == remaining - 1
+    assert session.blocked_prefix_reuse_count == 1
+    retry(True)
+    assert visits == ["prefix", "boot", "parent"]
+    visits.clear()
+    project.loader.memory.store(0x10002, b"\x90\x90")
+    retry(False)
+    assert visits == ["prefix", "parent"]
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_raw_boot_prefix_retries_only_new_proved_calls(monkeypatch, refused):
+    """Refusals cannot advance the census. Later calls inherit earlier evidence."""
+    from inertia.ir import real16_invocation_domain as domain
+
+    def stopped(site):
+        return SimpleNamespace(
+            failure=Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN,
+            refusal_site=SimpleNamespace(function_addr=1, instruction_addr=site),
+        )
+
+    initial = stopped(4)
+    finished = SimpleNamespace(failure=None)
+    first = SimpleNamespace(callsite_addr=4, failure=object() if refused else None)
+    second = SimpleNamespace(callsite_addr=7, failure=None)
+    seen = []
+
+    def collect(project, artifact, boundary, callsite, resolution, selected, records=()):
+        if selected == {4}:
+            assert not records
+            return (first,)
+        assert selected == {7}
+        assert records == (first,)
+        return (second,)
+
+    def prove(*args, entry_call_preservations, **kwargs):
+        seen.append(entry_call_preservations)
+        return stopped(7) if len(seen) == 1 else finished
+
+    monkeypatch.setattr(owner, "_prefix_call_sites_8616", lambda *_: {4, 7})
+    monkeypatch.setattr(owner, "_prefix_records_8616", collect)
+    monkeypatch.setattr(domain, "prove_real16_raw_boot_invocation_domain_8616", prove)
+    source = SimpleNamespace(boot=object(), boot_recompute=None, declared_services=())
+    result = owner._retry_raw_boot_call_prefix_8616(
+        object(), SimpleNamespace(function_addr=1), object(), 10, source,
+        owner._PremiseResolution8616(), initial,
+    )
+    assert result is (initial if refused else finished)
+    assert seen == ([] if refused else [(first,), (first, second)])
+
+
+@pytest.mark.parametrize("has_proof", [False, True])
+def test_registered_boot_does_not_replay_only_refusals(monkeypatch, has_proof):
+    """A rejected record cannot advance the original call boundary."""
+    from inertia.ir import real16_invocation_domain as domain
+
+    seen = []
+    failure = owner.EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN
+    records = (SimpleNamespace(failure=failure), SimpleNamespace(failure=None if has_proof else failure))
+    source = SimpleNamespace(boot=object(), boot_recompute=None, declared_services=())
+
+    def prove(*args, entry_call_preservations, **kwargs):
+        seen.append(entry_call_preservations)
+        return SimpleNamespace(failure=Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN)
+
+    monkeypatch.setattr(domain, "prove_real16_invocation_domain_8616", prove)
+    assert owner._boot_retry_invocation_premise_8616(object(), object(), 3, source, records) is None
+    assert seen == ([records] if has_proof else [])

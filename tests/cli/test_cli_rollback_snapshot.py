@@ -2,6 +2,7 @@
 
 from itertools import count
 from types import SimpleNamespace
+from typing import Never, SupportsIndex
 
 import angr
 import pytest
@@ -17,7 +18,7 @@ from inertia.cli.cli_rollback_snapshot_8616 import (
 )
 
 
-def _context() -> SimpleNamespace:
+def _context() -> _DecompileRun8616:
     """Build real angr nodes and a variable manager over a tiny loaded image."""
     project = angr.load_shellcode(b"\xc3", arch="x86")
     manager = VariableManagerInternal(VariableManager(project.kb))
@@ -28,14 +29,20 @@ def _context() -> SimpleNamespace:
     )
     word = SimTypeInt(False).with_arch(project.arch)
     value = CConstant(7, word, codegen=codegen)
+    prototype = SimTypeFunction([], word).with_arch(project.arch)
+    assert isinstance(prototype, SimTypeFunction)
     codegen.cfunc = CFunction(
-        0, "probe", SimTypeFunction([], word).with_arch(project.arch), [],
+        0, "probe", prototype, [],
         CStatements([value, value], codegen=codegen), {}, manager, codegen=codegen,
     )
-    return SimpleNamespace(
-        project=project, dec=SimpleNamespace(codegen=codegen),
-        large_x86_16_function=False, block_count=1, byte_count=1,
-    )
+    context = _DecompileRun8616.__new__(_DecompileRun8616)
+    context.project = project
+    context.dec = SimpleNamespace(codegen=codegen)
+    context.large_x86_16_function = False
+    context.block_count = 1
+    context.byte_count = 1
+    return context
+
 
 
 @pytest.mark.parametrize("replacement", [True, False])
@@ -43,9 +50,10 @@ def test_rollback_retains_manager_when_live_tree_is_replaced_or_missing(replacem
     """Restoration must use bindings from capture, not the failed pass's tree."""
     context = _context()
     manager = context.dec.codegen.cfunc.variable_manager.manager
-    snapshot = _DecompileRun8616._snapshot_codegen_cfunc(context)
+    snapshot = context._snapshot_codegen_cfunc()
     context.dec.codegen.cfunc = _context().dec.codegen.cfunc if replacement else None
-    assert _DecompileRun8616._restore_codegen_cfunc(context, snapshot)
+    assert context._restore_codegen_cfunc(snapshot)
+    assert isinstance(context.dec.codegen.cfunc, CFunction)
     restored = context.dec.codegen.cfunc.variable_manager
     assert restored.manager is manager
     assert restored.types._kb is context.project.kb
@@ -55,16 +63,16 @@ def test_rollback_restores_values_types_aliases_and_independent_graphs() -> None
     """Value/type changes cannot leak into a saved graph or later restores."""
     context = _context()
     original = context.dec.codegen.cfunc.statements.statements[0]
-    snapshot = _DecompileRun8616._snapshot_codegen_cfunc(context)
+    snapshot = context._snapshot_codegen_cfunc()
     original.value = 99
     original.set_type(SimTypeShort(False).with_arch(context.project.arch))
-    assert _DecompileRun8616._restore_codegen_cfunc(context, snapshot)
+    assert context._restore_codegen_cfunc(snapshot)
     first, second = context.dec.codegen.cfunc.statements.statements
     assert first is second and first is not original
     assert first.value == 7 and first.type.size == 32
     assert first.codegen is context.dec.codegen
     first.value = 123
-    assert _DecompileRun8616._restore_codegen_cfunc(context, snapshot)
+    assert context._restore_codegen_cfunc(snapshot)
     restored = context.dec.codegen.cfunc.statements.statements[0]
     assert restored is not first and restored.value == 7
 
@@ -75,10 +83,10 @@ def test_unpicklable_state_keeps_the_existing_deepcopy_fallback() -> None:
         """Remain intentionally local and therefore unpicklable."""
     context = _context()
     context.dec.codegen.cfunc = SimpleNamespace(statements=[7], callback=callback)
-    snapshot = _DecompileRun8616._snapshot_codegen_cfunc(context)
+    snapshot = context._snapshot_codegen_cfunc()
     assert snapshot is not None
     context.dec.codegen.cfunc.statements.append(9)
-    assert _DecompileRun8616._restore_codegen_cfunc(context, snapshot)
+    assert context._restore_codegen_cfunc(snapshot)
     assert context.dec.codegen.cfunc.statements == [7]
     assert context.dec.codegen.cfunc.callback is callback
 
@@ -91,14 +99,14 @@ def test_corrupt_serialized_snapshot_refuses_without_replacing_live_tree() -> No
         b"not a pickle", has_variable_manager=False,
         boundary_manager=None, boundary_type_store_kb=None,
     )
-    assert not _DecompileRun8616._restore_codegen_cfunc(context, damaged)
+    assert not context._restore_codegen_cfunc(damaged)
     assert context.dec.codegen.cfunc is original
 
 
 class _BrokenReducer:
     """Expose an unexpected third-party failure that must remain visible."""
 
-    def __reduce_ex__(self, protocol: int) -> object:
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise RuntimeError("unexpected reducer defect")
 
 
@@ -118,4 +126,5 @@ def test_snapshot_restores_binding_without_a_live_manager() -> None:
     assert snapshot is not None
     source.variable_manager.types._kb = object()
     restored = unpickle_trusted_cfunc_8616(snapshot, preserve_objects=())
+    assert isinstance(restored, SimpleNamespace)
     assert restored.variable_manager.types._kb is kb

@@ -502,48 +502,6 @@ def _scoped_semantic_source_8616(
     return projection.source_ir
 
 
-#: Pinned memo: the segment-state solve is pure in its typed inputs (the raw
-#: IR artifact, SSA, restore sources, call preservations, declared effects and
-#: the authenticated scope/view); identical inputs across stage re-runs reuse
-#: the retained artifact instead of re-solving the whole tree (CMP16 main:
-#: apply_pipeline_segment_state 5.4s -> one solve per distinct input set).
-_SEGMENT_STATE_MEMO_8616: dict[object, object] = {}
-
-
-def _segment_state_memo_hit_8616(
-    artifact: object, function_ssa: object, restore_sources: object,
-    call_preservations: object, declared_call_effects: object,
-    invocation_scope: object, near_call_scope: object, scoped_view: object,
-) -> object:
-    """Return the retained solve for identical pinned inputs, or None."""
-    inputs = (artifact, function_ssa, restore_sources, call_preservations,
-              declared_call_effects, invocation_scope, near_call_scope, scoped_view)
-    entry = _SEGMENT_STATE_MEMO_8616.get(tuple(id(obj) for obj in inputs))
-    if entry is None:
-        return None
-    pins, solved = entry
-    index: cython.longlong = 0
-    while index < len(inputs):
-        if pins[index] is not inputs[index]:
-            return None
-        index += 1
-    return solved
-
-
-def _segment_state_memo_store_8616(
-    artifact: object, function_ssa: object, restore_sources: object,
-    call_preservations: object, declared_call_effects: object,
-    invocation_scope: object, near_call_scope: object, scoped_view: object,
-    solved: object,
-) -> None:
-    """Pin every identity input so ids stay unique while the entry lives."""
-    inputs = (artifact, function_ssa, restore_sources, call_preservations,
-              declared_call_effects, invocation_scope, near_call_scope, scoped_view)
-    if len(_SEGMENT_STATE_MEMO_8616) > 8:
-        _SEGMENT_STATE_MEMO_8616.clear()
-    _SEGMENT_STATE_MEMO_8616[tuple(id(obj) for obj in inputs)] = (inputs, solved)
-
-
 @cython.ccall
 
 
@@ -576,7 +534,6 @@ def apply_x86_16_segment_state_artifact(
     artifact = _scoped_semantic_source_8616(
         boundary, project, artifact, near_call_scope or invocation_scope, scoped_view,
     )
-    explicit_scope = invocation_scope is not None or near_call_scope is not None or scoped_view is not None
     if invocation_scope is None and near_call_scope is None and scoped_view is None:
         invocation_scope, near_call_scope, scoped_view = _retained_refresh_context_8616(boundary, project, artifact)
     if not isinstance(artifact, IRFunctionArtifact):
@@ -612,33 +569,17 @@ def apply_x86_16_segment_state_artifact(
         if declared_registry is None or not declared_registry.closes_evidence
         else declared_registry.admissions_for_function_8616(artifact.function_addr)
     )
-    # The default retained refresh is contracted to re-attach a fresh
-    # artifact on every call (tests pin `after is not before`); memoize only
-    # explicitly scoped solves, which are pure in their pinned typed inputs.
-    segment_artifact = (
-        _segment_state_memo_hit_8616(
-            artifact, function_ssa, restore_sources, call_preservations,
-            declared_call_effects, invocation_scope, near_call_scope, scoped_view,
-        )
-        if explicit_scope
-        else None
+    # Live code bytes can change under identical scope and view objects.
+    # The solver authenticates each attachment before publishing the result.
+    segment_artifact = build_x86_16_segment_state_artifact(
+        artifact,
+        function_ssa=function_ssa,
+        restore_sources=restore_sources,
+        call_preservations=call_preservations,
+        declared_call_effects=declared_call_effects,
+        invocation_scope=invocation_scope,
+        scoped_view=scoped_view, near_call_scope=near_call_scope,
     )
-    if segment_artifact is None:
-        segment_artifact = build_x86_16_segment_state_artifact(
-            artifact,
-            function_ssa=function_ssa,
-            restore_sources=restore_sources,
-            call_preservations=call_preservations,
-            declared_call_effects=declared_call_effects,
-            invocation_scope=invocation_scope,
-            scoped_view=scoped_view, near_call_scope=near_call_scope,
-        )
-        if explicit_scope:
-            _segment_state_memo_store_8616(
-                artifact, function_ssa, restore_sources, call_preservations,
-                declared_call_effects, invocation_scope, near_call_scope, scoped_view,
-                segment_artifact,
-            )
     boundary._inertia_segment_state_artifact = segment_artifact
     _publish_declared_consumption_receipts_8616(
         project, boundary, artifact.function_addr, segment_artifact.declared_call_consumptions

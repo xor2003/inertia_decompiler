@@ -21,9 +21,10 @@ Consumes alias, widening, and typed facts.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 from __future__ import annotations
-import cython
 
+import builtins
 import copy
+import operator
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
@@ -31,6 +32,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CBinaryOp,
@@ -45,8 +47,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
-import operator
-import builtins
 
 __all__ = [
     "_c_ast_cycle_path_8616",
@@ -285,7 +285,8 @@ def _structured_slot_names_for_type_8616(
     return tuple(ordered)
 
 
-def _structured_slot_names_8616(value: object) -> object:
+@cython.ccall
+def _structured_slot_names_8616(value: object) -> tuple[str, ...]:
     """List child slots across the dynamic third-party angr C AST boundary."""
     child_attrs: object
     attr: object
@@ -301,21 +302,13 @@ def _structured_slot_names_8616(value: object) -> object:
         return child_attrs
 
     base_attrs = _structured_slot_names_for_type_8616(cast(typing.Hashable, type(value)))
-    if not hasattr(value, "__dict__"):
+    namespace = getattr(value, "__dict__", None)
+    if not namespace:
         return base_attrs
-
     attrs: list[str] = list(base_attrs)
-    try:
-        dynamic_keys = tuple(value.__dict__.keys())
-    except Exception:
-        dynamic_keys = ()
-    if not dynamic_keys:
-        return base_attrs
-    attrs.extend(
-        attr
-        for attr in iter(dynamic_keys)
-        if isinstance(attr, str) and not attr.startswith("_") and attr not in _STRUCTURED_NON_CHILD_ATTRS_8616
-    )
+    for attr in tuple(namespace.keys()):
+        if isinstance(attr, str) and not attr.startswith("_") and attr not in _STRUCTURED_NON_CHILD_ATTRS_8616:
+            attrs.append(attr)
     if not attrs:
         return ()
 
@@ -505,11 +498,30 @@ def _replace_c_children_8616(
     return changed
 
 
+@cython.ccall
+def _push_structured_children_8616(current: object, node_stack: list[object]) -> None:
+    """Read each live slot and allocate cycle tracking only for containers."""
+    seen_values: set[int] | None = None
+    for attr in _structured_slot_names_8616(current):
+        try:
+            value = getattr(current, attr, None)
+        except (RuntimeError, TypeError, ValueError, LookupError) as exc:
+            raise CTraversalContractError8616(
+                type(current).__name__, attr, CTraversalFailure8616.CHILD_READ,
+            ) from exc
+        if value is None or type(value) is int or type(value) is str or type(value) is bool:
+            continue
+        if _structured_codegen_node_8616(value):
+            node_stack.append(value)
+        elif isinstance(value, (dict, list, tuple, set)):
+            if seen_values is None:
+                seen_values = set()
+            node_stack.extend(_iter_c_node_children_8616(value, seen_values))
+
+
 def _iter_c_nodes_deep_8616(node: object, seen: object = None) -> Iterator[object]:
     """Iterate C AST nodes across the dynamic third-party angr boundary."""
     current: object
-    value: object
-    attr: object
     if seen is None:
         seen = set()
     if not _structured_codegen_node_8616(node):
@@ -524,16 +536,7 @@ def _iter_c_nodes_deep_8616(node: object, seen: object = None) -> Iterator[objec
         seen.add(node_id)
         yield current
 
-        seen_values: set[cython.longlong] = set()
-        for attr in _structured_slot_names_8616(current):
-            try:
-                value = getattr(current, attr)
-            except Exception:
-                continue
-            if _structured_codegen_node_8616(value):
-                node_stack.append(value)
-            elif isinstance(value, (dict, list, tuple, set)):
-                node_stack.extend(_iter_c_node_children_8616(value, seen_values))
+        _push_structured_children_8616(current, node_stack)
 
 
 def iter_c_direct_children_8616(node: CConstruct) -> Iterator[CConstruct]:

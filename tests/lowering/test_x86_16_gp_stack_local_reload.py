@@ -8,7 +8,7 @@ from angr.analyses.decompiler.structured_codegen import c as c
 from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
-import inertia.semantics.callsite_summary as callsite_summary
+import inertia.lowering.callsite_inventory as callsite_inventory
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.gp_register_state import runtime_gp_state_expr_8616
 from inertia.lowering.gp_stack_local_reload import has_materialized_gp_local_reload_8616
@@ -69,13 +69,13 @@ def test_call_store_initializes_missing_binary_summary_inventory(monkeypatch):
     codegen.project.kb = SimpleNamespace(functions=SimpleNamespace(function=lambda **kwargs: function))
     observed = []
 
-    def summarize(owner, address, **kwargs):
+    def build_inventory(owner, addresses):
         assert owner is function
-        observed.append(address)
-        return summary
+        assert addresses == (0xff0,)
+        observed.extend(addresses)
+        return {0xff0: summary}
 
-    monkeypatch.setattr(callsite_summary.CallsiteTargetInventory8616, "collect", lambda *args: None)
-    monkeypatch.setattr(callsite_summary, "summarize_x86_16_callsite", summarize)
+    monkeypatch.setattr(callsite_inventory, "build_callsite_summary_inventory_8616", build_inventory)
     call = c.CFunctionCall("callee", None, [], codegen=codegen, tags={"ins_addr": 0xff0})
     saved = c.CAssignment(local, call, codegen=codegen, tags={"ins_addr": 0x1000})
     container.statements = [saved, container.statements[-1]]

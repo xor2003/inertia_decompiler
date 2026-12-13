@@ -5,12 +5,13 @@ from types import SimpleNamespace
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypeFixedSizeArray, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.semantics.callsite_summary import CallsitePushExprOp8616
 from inertia.lowering.call_argument_expression import (
     call_argument_has_materialized_object_address_8616,
     materialize_call_argument_operations_8616,
 )
+from inertia.semantics.callsite_summary import CallsitePushExprOp8616
 
 
 def _materialize(
@@ -112,3 +113,21 @@ def test_decoded_string_address_is_not_a_segment_offset() -> None:
         variable_type=pointer_type, codegen=codegen,
     )
     assert not call_argument_has_materialized_object_address_8616(carrier)
+
+
+def test_array_arithmetic_preserves_address_but_not_pointer_differences() -> None:
+    """Only an array with an integral displacement still denotes an object address."""
+    expression = _materialize(())
+    assert expression is not None
+    codegen = expression.codegen
+    array = structured_c.CVariable(
+        SimStackVariable(-32, 1, base="bp", name="buffer"),
+        variable_type=SimTypeFixedSizeArray(SimTypeChar(), 28), codegen=codegen,
+    )
+    index = structured_c.CConstant(3, SimTypeShort(False), codegen=codegen)
+    for op, left, right in (("Add", array, index), ("Add", index, array), ("Sub", array, index)):
+        address = structured_c.CBinaryOp(op, left, right, codegen=codegen)
+        assert call_argument_has_materialized_object_address_8616(address)
+    for op, left, right in (("Add", index, index), ("Sub", array, array), ("Sub", index, array)):
+        scalar = structured_c.CBinaryOp(op, left, right, codegen=codegen)
+        assert not call_argument_has_materialized_object_address_8616(scalar)

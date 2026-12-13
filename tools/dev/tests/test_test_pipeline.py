@@ -343,6 +343,11 @@ def test_budgeted_binary_lane_caps_concurrency_without_losing_coverage(monkeypat
     result = test_pipeline._budgeted_binary_lane(workers)
     assert result.status is test_pipeline.LaneStatus.PASSED
     assert commands[0][commands[0].index("-n") + 1] == str(expected)
+    assert {
+        "tools/comparator/tests/test_return_register_counterexample.py",
+        "tools/comparator/tests/test_table_checks.py",
+        "tools/comparator/tests/test_table_context_checks.py",
+    } <= set(test_pipeline.BUDGETED_BINARY_PYTEST_TARGETS)
     for target in test_pipeline.BUDGETED_BINARY_PYTEST_TARGETS:
         assert commands[0].count(target) == 1
         assert target not in test_pipeline.FOCUSED_PYTEST_TARGETS

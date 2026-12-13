@@ -8,13 +8,15 @@ from PUSH CS alone or alter aliases, C storage, or rendered output.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Protocol, cast
 
+import cython
 import pyvex
 from angr import Project
 from angr.analyses.stack_pointer_tracker import (
@@ -41,8 +43,6 @@ from inertia.semantics.terminal_stack_cleanup import TerminalReturnFrameKind8616
 
 from .frontend_block_inventory import collect_decoded_block_evidence_8616
 from .frontend_direct_callsite_index import DecodedDirectCallsite8616
-import dataclasses
-import operator
 
 _WORD_BITS = 16
 
@@ -129,7 +129,7 @@ class _DecodedImmediateOperand8616(Protocol):
     imm: cython.longlong
 
 
-def _imported_terminal_call_8616(vex: pyvex.IRSB) -> object:
+def _imported_terminal_call_8616(vex: pyvex.IRSB) -> tuple[IRBlock, IRInstr] | None:
     """Import the tracker's own VEX block and expose its terminal CALL.
 
     The importer stamps block-``next`` origin provenance on the terminal
@@ -191,7 +191,7 @@ def _decoded_callsite_entry_8616(
 @cython.ccall
 def _bound_terminal_direct_call_8616(
     project: Project, vex: pyvex.IRSB,
-) -> object:
+) -> tuple[IRBlock, IRInstr, int] | None:
     """Import the terminal CALL and return its proven active-domain target.
 
     A symbolic CALL operand is admitted only when the direct-near binding
@@ -201,7 +201,6 @@ def _bound_terminal_direct_call_8616(
     untouched; a decoded address alone is never evidence.
     """
     decoded: object
-    imported: object
     imported = _imported_terminal_call_8616(vex)
     if imported is None:
         return None
@@ -229,7 +228,7 @@ def _original_image_bound_target_8616(
     decoded: DecodedDirectCallsite8616,
     block: IRBlock,
     instruction: IRInstr,
-) -> object:
+) -> tuple[IRBlock, IRInstr, int] | None:
     """Prove an exact-slice call through the authenticated original image.
 
     Reaching this stage means the slice-domain binding verified the
@@ -296,8 +295,21 @@ def _original_image_bound_target_8616(
     return block, instruction, decoded.target_addr
 
 
+@dataclass(frozen=True)
+class NativeCallTransfer8616:
+    """Share one direct-call proof across consumers of a single native transfer."""
+
+    project: Project
+    vex: pyvex.IRSB
+
+    @cached_property
+    def binding(self) -> tuple[IRBlock, IRInstr, int] | None:
+        """Retain the exact binding or refusal until this transfer ends."""
+        return _bound_terminal_direct_call_8616(self.project, self.vex)
+
+
 @cython.ccall
-def _cleanup_target_8616(project: Project, vex: pyvex.IRSB) -> int | None:
+def _cleanup_target_8616(transfer: NativeCallTransfer8616) -> int | None:
     """Return the proven direct-call target in the active coordinate domain.
 
     A symbolic operand is admitted only after the direct-near binding
@@ -306,7 +318,7 @@ def _cleanup_target_8616(project: Project, vex: pyvex.IRSB) -> int | None:
     additionally requires the authenticated original-image binding so the
     downstream evidence owner still rebases the target exactly once.
     """
-    bound: object
+    project, vex = transfer.project, transfer.vex
     try:
         original = cast(_ExactSliceBoundary8616, project)._inertia_original_project
     except AttributeError:
@@ -314,7 +326,7 @@ def _cleanup_target_8616(project: Project, vex: pyvex.IRSB) -> int | None:
     if isinstance(original, Project) and isinstance(vex.next, pyvex.expr.Const):
         # Exact-region targets are slice-relative; return evidence rebases once.
         return int(vex.next.con.value)
-    bound = _bound_terminal_direct_call_8616(project, vex)
+    bound = transfer.binding
     if bound is None:
         return None
     _block, _instruction, target = bound
@@ -345,19 +357,20 @@ def _native_cleanup_bytes(tracker: StackPointerTracker, node: object) -> cython.
 
 @cython.ccall
 def apply_native_argument_cleanup_8616(
-    tracker: StackPointerTracker, node: object, vex: pyvex.IRSB,
+    tracker: StackPointerTracker, node: object, transfer: NativeCallTransfer8616,
     state: StackPointerTrackerState,
 ) -> None:
     """Replace prototype-derived near cleanup with a complete binary proof."""
     cleanup: object
     current: object
     target: object
+    vex = transfer.vex
     if tracker.project.arch.name != "86_16" or vex.jumpkind != "Ijk_Call":
         return
     sp_offset = tracker.project.arch.sp_offset
     if sp_offset not in tracker.reg_offsets or vex.next is None:
         return
-    target = _cleanup_target_8616(tracker.project, vex)
+    target = _cleanup_target_8616(transfer)
     if target is None:
         return
     evidence = callee_return_evidence_8616(tracker.project, target)

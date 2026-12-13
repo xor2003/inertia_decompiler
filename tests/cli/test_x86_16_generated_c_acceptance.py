@@ -166,6 +166,9 @@ def test_conditional_c_does_not_bypass_recompilation(monkeypatch, conditional_sn
 
 
 def test_conditional_artifacts_keep_exact_hash_premises_and_nonzero_terminal(tmp_path, monkeypatch, conditional_snapshot, capsys):
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     import hashlib
     import json
     from types import SimpleNamespace
@@ -178,7 +181,7 @@ def test_conditional_artifacts_keep_exact_hash_premises_and_nonzero_terminal(tmp
         debug_output="", function=function, function_cfg=None, tail_validation=conditional_snapshot,
         validated_payload_hash=digest, gcc_checked_payload_hash=digest)
     args = SimpleNamespace(output_c_dir=tmp_path)
-    assert cli_core._emit_conditional_result_8616(result, args=args) == 5
+    assert source_core._emit_conditional_result_8616(result, args=args) == 5
     generated = tmp_path / "conditional" / "00001020-f.c"
     receipt = json.loads(generated.with_suffix(".json").read_text())
     assert generated.read_text() == payload
@@ -190,8 +193,8 @@ def test_conditional_artifacts_keep_exact_hash_premises_and_nonzero_terminal(tmp
     # The direct terminal route must precede every fallback and cache path.
     owner = SimpleNamespace(direct_result=result, direct_project=object(), args=args)
     monkeypatch.delenv("INERTIA_SERIAL_CLEAN_WORKER_RESULT", raising=False)
-    monkeypatch.setattr(cli_core, "_complete_serial_clean_worker_result_8616", lambda *a, **kw: False)
-    assert cli_core._DirectAddrCliRun8616.run_8616_part5_8616_b1(owner) == 5
+    monkeypatch.setattr(source_core, "_complete_serial_clean_worker_result_8616", lambda *a, **kw: False)
+    assert source_core._DirectAddrCliRun8616.run_8616_part5_8616_b1(owner) == 5
 
 
 @pytest.mark.parametrize("mutation", ["payload", "compiler_hash", "premise"])

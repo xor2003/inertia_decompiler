@@ -57,3 +57,23 @@ def test_normalize_unresolved_c_text_does_not_guess_void_object_type() -> None:
     assert "static void local_unknown;" in normalized
     assert "unsigned short g_unknown" not in normalized
     assert "unsigned short local_unknown" not in normalized
+
+
+def test_numeric_call_cleanup_keeps_save_after_numbered_comment() -> None:
+    """A declaration comment must not absorb the next executable statement."""
+    rendered = """void save(void)
+{
+    unsigned short word;  // tmp #4
+
+    ((unsigned char *)&word)[0] = 42;
+    1169 (word);
+}
+"""
+    assert normalize_unresolved_c_text(rendered) == rendered.replace("1169 (", "sub_1169(")
+
+
+def test_numeric_call_cleanup_preserves_quoted_and_commented_examples() -> None:
+    """Only code tokens are eligible for numeric call formatting."""
+    rendered = r'''/* 45() */ log("example: \"67()\""); // 89()
+123();'''
+    assert normalize_unresolved_c_text(rendered) == rendered.replace("123()", "sub_123()")

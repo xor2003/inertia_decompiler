@@ -174,20 +174,19 @@ def test_unknown_or_clobbered_allocation_size_still_refuses(marked: bool) -> Non
 @pytest.mark.parametrize(
     "helper,expected_proof",
     [
-        (NATIVE_BYTES, True),
-        (RETURNING_TAIL_BYTES, True),
+        (NATIVE_BYTES, False),
+        (RETURNING_TAIL_BYTES, False),
+        (NATIVE_BYTES[:0x11] + bytes.fromhex("ebfe"), True),
+        (NATIVE_BYTES[:0x11] + bytes.fromhex("eb00 ebfc"), True),
         (b"\x90" * 0x11, False),
     ],
-    ids=["probe-trampoline", "probe-trampoline-tail", "unrecognized-helper"],
+    ids=["probe-trampoline", "probe-trampoline-tail", "failure-loop", "failure-cycle", "unrecognized-helper"],
 )
 def test_guarded_helper_position_requires_pattern_authority(helper: bytes, expected_proof: bool) -> None:
-    """A registered probe pattern with a measured allocation publishes the position.
+    """The BP-clobbering return below invalidates pattern-only stack positions.
 
-    The R100-R104 byte-pattern contract supersedes the return-effect-only
-    authority: a registered aNchkstk trampoline (no RET, sp -= ax) with the
-    caller-measured allocation proves the whole per-site effect. A marked
-    summary whose target matches no registered pattern still refuses — the
-    label alone was never authority.
+    The two closed cycles exercise the same measured allocation while
+    excluding a return through either failure edge.
     """
     base = SITE - 3
     continuation = SITE + 3

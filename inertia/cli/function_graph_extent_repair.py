@@ -10,19 +10,17 @@ that this boundary silently omitted.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from enum import Enum
 
 import angr
+import cython
 import networkx as nx
 from angr.codenode import BlockNode
 from angr.knowledge_plugins.functions.function import Function
-import dataclasses
-import operator
-import builtins
 
 
 class FunctionGraphExtentRepairVerdict8616(Enum):
@@ -67,7 +65,7 @@ class FunctionGraphExtentRepairStats8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    refusals: object
+    refusals: tuple[FunctionGraphExtentRefusal8616, ...]
 
     @property
     def verdict(self) -> FunctionGraphExtentRepairVerdict8616:
@@ -81,6 +79,10 @@ class FunctionGraphExtentRepairStats8616:
 
 class FunctionGraphExtentRepairError(RuntimeError):
     """Raised when an undercovered transition source cannot be proven safe."""
+
+
+class FunctionGraphOutsideRegionError(FunctionGraphExtentRepairError):
+    """Every refused extension crossed the candidate's exact address bounds."""
 
 
 @cython.ccall
@@ -367,7 +369,12 @@ def enforce_covered_transition_sources_8616(
             f"reason={refusal.reason.value} detail={refusal.detail or '-'}"
             for refusal in iter(stats.refusals)
         )
-        raise FunctionGraphExtentRepairError(
+        outside_only = bool(stats.refusals) and all(
+            refusal.reason is FunctionGraphExtentRefusalReason8616.OUTSIDE_EXACT_REGION
+            for refusal in stats.refusals
+        )
+        error = FunctionGraphOutsideRegionError if outside_only else FunctionGraphExtentRepairError
+        raise error(
             "x86-16 function graph has unresolved undercovered transition sources: "
             f"raw={stats.raw_fact_count} normalized={stats.normalized_fact_count} "
             f"classified={stats.classified_fact_count} materialized={stats.materialized_count} "

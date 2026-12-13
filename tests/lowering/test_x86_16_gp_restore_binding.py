@@ -9,6 +9,8 @@ from angr.sim_type import SimTypeChar, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.ir import IRBlock, IRCallStackEffect8616, IRFunctionArtifact, IRInstr
+from inertia.lowering.gp_adjusted_restore import adjusted_restore
 from inertia.lowering.gp_register_state import (
     runtime_gp_state_assignment_8616,
     runtime_gp_state_expr_8616,
@@ -103,6 +105,7 @@ def test_existing_byte_saves_need_no_duplicate_wide_snapshot(corruption, nested)
                              tags={"ins_addr": fact.saved_instruction_addr})
     restore = runtime_gp_state_assignment_8616("ax", restore.rhs, codegen=codegen,
                                                function_addr=0x1000)
+    assert restore is not None
     restore.tags = {"ins_addr": fact.restore_instruction_addr}
     marker = _assignment(codegen, _restore(codegen, -8, 0x1001).lhs, 0x1001)
     statements = [low_save, high_save, marker, restore]
@@ -138,3 +141,252 @@ def test_existing_byte_saves_need_no_duplicate_wide_snapshot(corruption, nested)
     else:
         assert changed
     assert codegen._inertia_gp_stack_restore_lowering_stats_8616.materialized_count == 1
+
+@pytest.mark.parametrize("mutation", ["none", "foreign", "high", "delta", "incomplete", "duplicate", "native", "unknown", "branch"])
+def test_sp_adjustment_needs_matching_byte_views(mutation):
+    """No unrelated instruction or unbound CALL may authorize an adjusted reload."""
+    cg = _codegen()
+    fact = replace(_artifact().facts[0], block_addr=0x1010, saved_instruction_addr=0x1010,
+                   restore_instruction_addr=0x1018, stack_offsets=(-4, -3))
+    effect = IRCallStackEffect8616(net_stack_delta=-4 if mutation == "delta" else -2,
+                                   complete=mutation != "unknown")
+    call = IRInstr("CALL", None, (), addr=0x100D, call_stack_effect=effect)
+    ir = IRFunctionArtifact(function_addr=0x1000, blocks=(
+        IRBlock(addr=0x1000, instrs=(call,), successor_addrs=(0x1010,)),
+        IRBlock(addr=0x1010),
+    ))
+    cg._inertia_vex_ir_artifact = replace(ir) if mutation == "foreign" else ir
+    cg._inertia_stack_register_restore_artifact_8616 = replace(_artifact(), facts=(fact,), source_artifact=ir)
+    native = _restore(cg, -2, 0x1018)
+    source = runtime_gp_state_expr_8616("ax", codegen=cg, function_addr=0x1000)
+    upper = c.CBinaryOp("Shr", source, c.CConstant(8, SimTypeChar(False), codegen=cg), codegen=cg)
+    low = c.CAssignment(native.rhs.lhs, source, tags={"ins_addr": 0x1010}, codegen=cg)
+    high = c.CAssignment(native.rhs.rhs.lhs, source if mutation == "high" else upper,
+                         tags={"ins_addr": 0x1010}, codegen=cg)
+    restore = runtime_gp_state_assignment_8616("ax", native.rhs, codegen=cg, function_addr=0x1000)
+    assert restore is not None
+    restore.tags = {"ins_addr": 0x1018}
+    body = [low, high, native if mutation == "native" else restore]
+    if mutation == "branch":
+        body.insert(2, c.CReturn([], codegen=cg))
+    if mutation == "duplicate":
+        body.append(restore)
+    if mutation == "incomplete":
+        body.pop(0)
+    tree = c.CStatements(body, codegen=cg)
+    pair = adjusted_restore(cg, fact, (tree,), 0x1000)
+    assert (pair is not None) == (mutation == "none")
+
+
+@pytest.mark.parametrize("shift", [8, 7])
+def test_adjusted_word_save_survives_unrelated_local_overwrite(shift):
+    """An alias-proven register snapshot stays separate from the reused C local."""
+    from angr.sim_type import SimTypeNum, SimTypePointer
+
+    from inertia.lowering.gp_stack_restore_identity import _runtime_restore_word_8616
+    from tests.lowering.test_x86_16_gp_restore_word_views import _fixture
+
+    cg, terminal = _fixture(value=None, shift=shift)
+    fact = replace(_artifact().facts[0], block_addr=0x1010, saved_instruction_addr=0x1010,
+                   restore_instruction_addr=0x1018, stack_offsets=(-4, -3))
+    effect = IRCallStackEffect8616(net_stack_delta=-2, complete=True)
+    call = IRInstr("CALL", None, (), addr=0x100D, call_stack_effect=effect)
+    ir = IRFunctionArtifact(function_addr=0x1000, blocks=(
+        IRBlock(addr=0x1000, instrs=(call,), successor_addrs=(0x1010,)),
+        IRBlock(addr=0x1010),
+    ))
+    cg._inertia_vex_ir_artifact = ir
+    cg._inertia_stack_register_restore_artifact_8616 = replace(_artifact(), facts=(fact,), source_artifact=ir)
+    word = terminal.retval
+    local = word.lhs.expr
+    word.rhs = c.CTypeCast(None, SimTypeNum(16, False), word.rhs, codegen=cg)
+    pointer = c.CTypeCast(None, SimTypePointer(SimTypeChar(False)).with_arch(cg.project.arch),
+                         c.CUnaryOp("Reference", local, codegen=cg), codegen=cg)
+    source = runtime_gp_state_expr_8616("ax", codegen=cg, function_addr=0x1000)
+    high = c.CBinaryOp("Shr", source, c.CConstant(8, SimTypeShort(False), codegen=cg), codegen=cg)
+    saves = [
+        c.CAssignment(c.CIndexedVariable(pointer, c.CConstant(i, SimTypeShort(False), codegen=cg),
+                                        codegen=cg), value, tags={"ins_addr": 0x1010}, codegen=cg)
+        for i, value in enumerate((source, high))
+    ]
+    overwrite = _assignment(cg, local, 0x1013)
+    pop = runtime_gp_state_assignment_8616("ax", word, codegen=cg, function_addr=0x1000)
+    assert pop is not None
+    pop.tags = {"ins_addr": 0x1018}
+    tree = c.CStatements([*saves, overwrite, pop], codegen=cg)
+    cg.cfunc.statements = tree
+    before = list(tree.statements)
+    if shift != 8:
+        with pytest.raises(PipelineHardError, match="none materialized"):
+            materialize_gp_stack_restores_8616(cg)
+        assert tree.statements == before
+        return
+    assert materialize_gp_stack_restores_8616(cg)
+    snapshot, retained, reload = tree.statements
+    assert retained is overwrite
+    assert snapshot.lhs.variable.offset == -4
+    assert snapshot.lhs.variable != local.variable
+    restored = _runtime_restore_word_8616(reload, "ax")
+    assert isinstance(restored, c.CVariable) and restored.variable == snapshot.lhs.variable
+    assert not materialize_gp_stack_restores_8616(cg)
+    assert tree.statements == [snapshot, overwrite, reload]
+
+
+def _add_save_pair(mutation, cg, body):
+    """Exercise independently bound native and generated stack ranges."""
+    if mutation in ("pair", "wrong_high", "consumer", "other_local", "projected"):
+        native = _restore(cg, -2, 0x1020)
+        source = runtime_gp_state_expr_8616("si", codegen=cg, function_addr=0x1000)
+        upper = c.CBinaryOp("Shr", source, c.CConstant(8, SimTypeChar(False), codegen=cg), codegen=cg)
+        low = c.CAssignment(native.rhs.lhs, source, tags={"ins_addr": 0x1010}, codegen=cg)
+        high = c.CAssignment(native.rhs.rhs.lhs, source if mutation == "wrong_high" else upper,
+                             tags={"ins_addr": 0x1010}, codegen=cg)
+        body[:0] = [low, high]
+        if mutation == "other_local":
+            body[-1] = c.CReturn(_restore(cg, -4, 0x1020).rhs, codegen=cg)
+        if mutation in ("consumer", "projected"):
+            body[-1] = c.CReturn(low.lhs, codegen=cg)
+
+
+def _projection_fixture(mutation, cg, expression):
+    """Build tagged generated projections and adversarial lookalikes."""
+    if mutation in ("segment", "pointer", "fake", "mismatch", "nested", "arity"):
+        pointer = mutation == "pointer"
+        tag = "inertia_x86_16_runtime_pointer_helper" if pointer else "inertia_x86_16_runtime_segment_helper"
+        target = "PTR_U16" if pointer else "SEG_U8"
+        args = [expression] if pointer or mutation == "arity" else [expression, expression]
+        if mutation == "nested":
+            args[0] = c.CFunctionCall("unknown", None, [], codegen=cg)
+        tags = {} if mutation == "fake" else {tag: "SEG_U16" if mutation == "mismatch" else target}
+        expression = c.CFunctionCall(target, None, args, codegen=cg, tags=tags)
+    if mutation in ("insert", "untagged", "wide"):
+        tags = {"inertia_x86_16_insert_base_bits": 16, "inertia_x86_16_insert_value_bits": 32 if mutation == "wide" else 8}
+        expression = c.CFunctionCall("_INSERT", None, [expression] * 3, codegen=cg,
+                                     tags={} if mutation == "untagged" else tags)
+    return expression
+
+
+@pytest.mark.parametrize("mutation", [
+    "none", "native_write", "foreign", "call", "exit", "c_call", "stack_read", "register", "empty", "disjoint", "overlap", "pair", "wrong_high", "consumer",
+    "segment", "pointer", "fake", "mismatch", "nested", "arity",
+    "pointer_arg", "pointer_local",
+    "insert", "untagged", "wide", "other_local", "projected",
+])
+def test_prove_untouched_restore_only_from_current_complete_body(mutation):
+    """Missing C nodes alone never prove a deleted save/restore pair."""
+    from inertia.ir import IRValue, MemSpace
+    from inertia.lowering.gp_unchanged_restore import unchanged_restore
+
+    cg = _codegen()
+    reg = IRValue(MemSpace.REG, name="si", size=2)
+    fact = replace(_artifact().facts[0], block_addr=0x1020, saved_instruction_addr=0x1010,
+                   saved_register="si", restore_register="si", restore_instruction_addr=0x1020)
+    if mutation in ("other_local", "projected"):
+        fact = replace(fact, stack_offsets=(-6, -5))
+    save = IRInstr("MOV", None, (reg,), addr=0x1010)
+    pop = IRInstr("MOV", reg, (), addr=0x1020)
+    ops = [save]
+    if mutation == "call":
+        ops.append(IRInstr("CALL", None, (), addr=0x1011))
+    if mutation == "native_write":
+        ops.append(IRInstr("MOV", reg, (), addr=0x1011))
+    ir = IRFunctionArtifact(function_addr=0x1000, blocks=(
+        IRBlock(addr=0x1000, successor_addrs=(0x1010,)),
+        IRBlock(addr=0x1010, instrs=tuple(ops), successor_addrs=() if mutation == "exit" else (0x1020,)),
+        IRBlock(addr=0x1020, instrs=(pop,)),
+    ))
+    cg._inertia_vex_ir_artifact = replace(ir) if mutation == "foreign" else ir
+    cg._inertia_stack_register_restore_artifact_8616 = replace(_artifact(), facts=(fact,), source_artifact=ir)
+    expression = c.CConstant(0, SimTypeShort(False), codegen=cg)
+    if mutation == "stack_read":
+        expression = _restore(cg, -2, 0x1020).rhs
+    if mutation == "register":
+        expression = runtime_gp_state_expr_8616("si", codegen=cg, function_addr=0x1000)
+    if mutation in ("disjoint", "overlap"):
+        from angr.sim_variable import SimRegisterVariable
+
+        offset = cg.project.arch.registers["si"][0]
+        variable = SimRegisterVariable(offset + (2 if mutation == "disjoint" else 1), 2)
+        expression = c.CVariable(variable, variable_type=SimTypeShort(False), codegen=cg)
+    if mutation == "c_call":
+        expression = c.CFunctionCall("other", None, [], codegen=cg)
+    if mutation in ("pointer_arg", "pointer_local"):
+        from angr.sim_type import SimTypePointer
+
+        slot = SimStackVariable(2 if mutation == "pointer_arg" else -2, 2, base="bp")
+        expression = c.CVariable(slot, variable_type=SimTypePointer(SimTypeChar()).with_arch(cg.project.arch), codegen=cg)
+    expression = _projection_fixture(mutation, cg, expression)
+    body: list[c.CStatement] = [] if mutation == "empty" else [c.CReturn(expression, codegen=cg)]
+    _add_save_pair(mutation, cg, body)
+    tree = c.CStatements(body, codegen=cg)
+    assert unchanged_restore(cg, (tree,), fact, 0x1000) == (mutation in ("none", "disjoint", "pair", "pointer", "segment", "pointer_arg", "insert", "other_local"))
+
+
+def _spill_view(cg, word, fault):
+    """Retain both read operands after structure projection."""
+    from angr.sim_type import SimStruct
+
+    local = word.lhs.expr
+    if fault not in ("field", "field_offset", "field_ptr", "field_split", "unbound"):
+        return local
+    struct = SimStruct({"first": SimTypeShort(False), "next": SimTypeShort(False)}).with_arch(cg.project.arch)
+    if fault == "unbound":
+        struct = SimStruct({"first": SimTypeShort(False), "next": SimTypeShort(False)})
+    assert isinstance(struct, SimStruct)
+    base = c.CVariable(SimStackVariable(-2, 4, base="bp"), variable_type=struct, codegen=cg)
+    member = c.CStructField(struct, 2 if fault == "field_offset" else 0, "first", codegen=cg)
+    view = c.CVariableField(base, member, var_is_ptr=fault == "field_ptr", codegen=cg)
+    word.lhs.expr = view
+    if fault != "field_split":
+        word.rhs.lhs.expr.lhs = view
+    return view
+
+
+@pytest.mark.parametrize("fault", ["none", "address", "other", "split", "overwrite", "shift", "untagged", "call", "register_write", "widened", "field", "field_offset", "field_ptr", "field_split", "unbound"])
+def test_register_word_read_inside_expression(fault):
+    """The exact saved SSA word can be consumed by an enclosing operation."""
+    from angr.sim_type import SimTypePointer
+
+    from tests.lowering.test_x86_16_gp_restore_word_views import _fixture
+
+    cg, terminal = _fixture(value=None, shift=7 if fault == "shift" else 8)
+    word = terminal.retval
+    word.tags = {} if fault == "untagged" else {"ins_addr": 0x1008}
+    if fault == "widened":
+        word.lhs.expr.variable.size = 4
+    local = _spill_view(cg, word, fault)
+    pointer = c.CTypeCast(None, SimTypePointer(SimTypeChar(False)).with_arch(cg.project.arch),
+                         c.CUnaryOp("Reference", local, codegen=cg), codegen=cg)
+    short = SimTypeShort(False)
+    reg = cg.project.arch.registers["bx" if fault == "other" else "ax"][0]
+    source = c.CVariable(SimRegisterVariable(reg, 2), variable_type=short, codegen=cg)
+    init = _assignment(cg, source, 0xffe)
+    high = c.CBinaryOp("Shr", source, c.CConstant(8, short, codegen=cg), codegen=cg)
+    saves = [
+        c.CAssignment(c.CIndexedVariable(pointer, c.CConstant(i, short, codegen=cg), codegen=cg),
+                      value, tags={"ins_addr": 0x1001 if fault == "address" else 0x1000}, codegen=cg)
+        for i, value in enumerate((source, high))
+    ]
+    expr = c.CBinaryOp("And", word, c.CConstant(255, short, codegen=cg), codegen=cg)
+    dest = c.CVariable(SimRegisterVariable(reg, 2, ident="out"), variable_type=short, codegen=cg)
+    use = c.CAssignment(dest, expr, codegen=cg, tags={"ins_addr": 0x100a})
+    body = [init, *saves, use]
+    if fault == "register_write":
+        update = runtime_gp_state_assignment_8616("cx", c.CConstant(1, short, codegen=cg), codegen=cg, function_addr=0x1000)
+        assert update is not None
+        body.insert(3, update)
+    if fault == "split":
+        body.insert(2, c.CReturn(None, codegen=cg))
+    if fault == "overwrite":
+        body.insert(3, _assignment(cg, local, 0x1006))
+    if fault == "call":
+        body.insert(3, c.CFunctionCall("unknown", None, [], codegen=cg))
+    cg.cfunc.statements = c.CStatements(body, codegen=cg)
+    from inertia.pipeline.errors import PipelineHardError
+
+    if fault in ("none", "register_write", "widened", "field", "unbound"):
+        assert not materialize_gp_stack_restores_8616(cg)
+        assert cg._inertia_gp_stack_restore_lowering_stats_8616.materialized_count == 1
+    else:
+        with pytest.raises(PipelineHardError, match="GP stack-restore"):
+            materialize_gp_stack_restores_8616(cg)

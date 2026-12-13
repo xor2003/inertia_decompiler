@@ -226,7 +226,9 @@ def test_terminal_guard_preserves_exception_identity_and_cause() -> None:
 
 def test_terminal_failure_skips_direct_sidecar_retry() -> None:
     """Terminal failures cannot enter the sidecar lane outside its budget gate."""
-    from inertia.cli.cli_core import _DirectAddrCliRun8616
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
 
     def forbidden_retry() -> None:
         pytest.fail("terminal failure entered sidecar retry")
@@ -242,7 +244,7 @@ def test_terminal_failure_skips_direct_sidecar_retry() -> None:
         _phase_direct_emit_batch_8616_part0_8616_b3_zb0=forbidden_retry,
         _phase_direct_emit_batch_8616_part0_8616_b3_zb1=forbidden_retry,
     )
-    assert _DirectAddrCliRun8616._phase_direct_emit_batch_8616_part0_8616_b3(run) is None
+    assert source_core._DirectAddrCliRun8616._phase_direct_emit_batch_8616_part0_8616_b3(run) is None
 
 
 def test_direct_run_retains_terminal_failure() -> None:

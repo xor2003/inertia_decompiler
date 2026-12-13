@@ -19,6 +19,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
 )
 from angr.sim_type import SimTypeShort
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.near_pointer_argument_values import (
     materialize_near_pointer_argument_value_8616,
@@ -84,34 +85,26 @@ def _cli_state(codegen, statements):
     import inertia.cli.cli_decompilation as cli_decompilation
 
     codegen.cfunc = SimpleNamespace(statements=statements)
-    state = SimpleNamespace(
-        current_func_addr=0x1000,
-        function=SimpleNamespace(addr=0x1000, name="probe"),
-        pass_name="test",
-        call_loss_guard_active=True,
-        expected_call_guard_active=False,
-        iter_changed=False,
-        stack_lowering_dirty=False,
-        large_x86_16_function=False,
-        block_count=1,
-        byte_count=0x10,
-        dec=SimpleNamespace(codegen=codegen),
-        project=codegen.project,
-        semantic_call_helper_names=getattr(
-            cli_decompilation, "_SEMANTIC_CODEGEN_HELPER_NAMES_8616", _FALLBACK_HELPER_NAMES
-        ),
-        _stack_lowering_already_attempted=False,
-        _run_stack_lowering_pass=object(),
-    )
+    # Cython dispatches methods through the extension type's own layout.
+    # Passing an unrelated namespace as self can crash the interpreter.
     run = cli_decompilation._DecompileRun8616
-    state._is_semantic_codegen_call = lambda node: run._is_semantic_codegen_call(state, node)
-    state._codegen_call_expr_count = lambda: run._codegen_call_expr_count(state)
-    state._codegen_call_inventory_8616 = lambda with_names: run._codegen_call_inventory_8616(state, with_names=with_names)
-    state._snapshot_codegen_cfunc = lambda: run._snapshot_codegen_cfunc(state)
-    state._restore_codegen_cfunc = lambda snapshot: run._restore_codegen_cfunc(state, snapshot)
-    state._rewrite_round_guarded_evidence_8616 = lambda index, changed: (
-        run._rewrite_round_guarded_evidence_8616(state, index, changed)
+    state = run.__new__(run)
+    state.current_func_addr = 0x1000
+    state.function = SimpleNamespace(addr=0x1000, name="probe")
+    state.pass_name = "test"
+    state.call_loss_guard_active = True
+    state.expected_call_guard_active = False
+    state.iter_changed = False
+    state.stack_lowering_dirty = False
+    state.large_x86_16_function = False
+    state.block_count = 1
+    state.byte_count = 0x10
+    state.dec = SimpleNamespace(codegen=codegen)
+    state.project = codegen.project
+    state.semantic_call_helper_names = getattr(
+        cli_decompilation, "_SEMANTIC_CODEGEN_HELPER_NAMES_8616", _FALLBACK_HELPER_NAMES
     )
+    state._stack_lowering_already_attempted = False
     return state
 
 
@@ -287,9 +280,8 @@ def test_rewrite_guard_restores_when_a_real_nested_call_is_removed(codegen, monk
 
 def test_rewrite_guard_raises_when_call_loss_is_not_restorable(codegen, monkeypatch):
     """Without a snapshot, removing a real call fails closed, as before."""
-    from inertia.pipeline.errors import PipelineHardError
-
     import inertia.cli.cli_decompilation as cli_decompilation
+    from inertia.pipeline.errors import PipelineHardError
 
     real_call = CFunctionCall("io_emit", None, [], codegen=codegen)
     root = CStatements([CExpressionStatement(real_call, codegen=codegen)], codegen=codegen)

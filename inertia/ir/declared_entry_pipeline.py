@@ -296,7 +296,7 @@ def prepare_declared_entry_pipeline_8616(
 
 
 def _prepare_pending_native_entry_8616(
-    project: object, source: object, function_addr: cython.longlong,
+    project: object, source: Real16InvocationSource8616 | None, function_addr: cython.longlong,
 ) -> NativeNearCallPipeline8616 | None:
     """Use indexed native entry only for unresolved selector-dependent control.
 
@@ -308,7 +308,7 @@ def _prepare_pending_native_entry_8616(
     recovered: object
     from .entry_domain_call_preservation import _exact_boundary_for_8616, _invocation_premise_source_8616
     from .function_ssa_registry import function_boundary_at_address_8616
-    from .near_call_entry_pipeline import prepare_near_call_entry_pipeline_8616
+    from .near_call_entry_pipeline import _incoming_rows_8616, prepare_near_call_entry_pipeline_8616
     from .vex_import import raw_x86_16_function_bundle_8616
     from .vex_terminal_jump import TerminalJumpRefusalReason8616
 
@@ -322,7 +322,8 @@ def _prepare_pending_native_entry_8616(
                        for evidence in builtins.iter(pending.terminal_evidence.values())):
                 return None
             source = _invocation_premise_source_8616(project)
-        if source is None or not source.callsite_index.for_target(function_addr):
+        # Lookup aliases cannot establish a native near-call entry contract.
+        if source is None or not _incoming_rows_8616(source, function_addr):
             return None
         boundary = _exact_boundary_for_8616(project, function_addr)
         if boundary is None:
@@ -331,7 +332,7 @@ def _prepare_pending_native_entry_8616(
         if not any(evidence.failure is TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED
                    for evidence in builtins.iter(bundle.terminal_evidence.values())):
             return None
-        if _universal_pending_control_complete_8616(project, bundle):
+        if _universal_pending_control_complete_8616(project, bundle, boundary):
             return None
         result = prepare_near_call_entry_pipeline_8616(project, boundary, bundle=bundle)
         if result.entry is None:
@@ -357,13 +358,14 @@ def _prepare_pending_native_entry_8616(
 @cython.ccall
 def _universal_pending_control_complete_8616(
     project: object, bundle: RawIRFunctionImportBundle8616,
+    boundary: ExactFunctionRangeBoundary8616,
 ) -> cython.bint:
     """Keep native root-fetch discharge ahead of conditional caller selection.
 
     Raw selector-dependent terminals are candidates, not evidence that a caller
     premise is necessary. The canonical universal owner checks native encoding,
     reachable control and unchanged entry CS before admitting every candidate.
-    No conditional scope, incoming caller or callee effect is supplied here.
+    Only independently verified call effects may cross the entry gate.
     """
     from .entry_jump_domain import (
         EntryJumpDomainApplicationStatus8616,
@@ -371,11 +373,16 @@ def _universal_pending_control_complete_8616(
         collect_pending_terminal_jumps_8616,
         prove_entry_jump_domains_8616,
     )
+    from .entry_jump_transport import universal_entry_call_records_8616, universal_window_candidate_count_8616
 
     pending = collect_pending_terminal_jumps_8616(bundle.terminal_evidence)
+    # This gate requires all jumps, unlike partial Clinic conversion.
+    if not pending or universal_window_candidate_count_8616(bundle.artifact, pending) != len(pending):
+        return False
+    records = universal_entry_call_records_8616(project, boundary, bundle.artifact)
     proof = prove_entry_jump_domains_8616(
-        bundle.artifact, bundle.terminal_evidence, project=project)
-    if not pending or proof.stats.failure_count or operator.ne(len(proof.admitted), len(pending)):
+        bundle.artifact, bundle.terminal_evidence, project=project, call_preservations=records)
+    if proof.stats.failure_count or operator.ne(len(proof.admitted), len(pending)):
         return False
     application = apply_entry_jump_domain_8616(bundle.artifact, proof)
     return (application.status is EntryJumpDomainApplicationStatus8616.APPLIED

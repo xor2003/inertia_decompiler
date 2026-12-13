@@ -15,7 +15,6 @@ from typing import cast
 import pytest
 
 import inertia.ir.direct_evidence_deadline as deadline_owner
-import inertia.ir.entry_domain_call_preservation as owner
 import inertia.semantics.direct_near_call_target_binding as binding_owner
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
@@ -26,6 +25,9 @@ from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSp
 
 pytestmark = pytest.mark.decompiler
 
+from .source_module import load_source_module
+
+owner = load_source_module("inertia.ir.entry_domain_call_preservation")
 _HEAD = 0x10000
 _SELECTOR = binding_owner.DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
 _UNRESOLVED = owner.EntryDomainCallPreservationFailure8616.CALLEE_UNRESOLVED
@@ -248,11 +250,14 @@ def test_refusal_remains_refusal_when_premise_cannot_discharge(
         owner, "_caller_invocation_premise_8616", lambda *args: None
     )
 
+    # This staged collector fixture supplies synthetic caller and index objects.
+    monkeypatch.setattr(owner, "_caller_surface_failure_8616", lambda _record: None)
+    monkeypatch.setattr(owner, "_callsite_entry_failure_8616", lambda _record: None)
     records = _collect(project, artifact, boundary)
 
     assert len(records) == 1
     record = records[0]
-    assert record.failure is not None
+    assert record.failure is owner.EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
     assert record.binding is not None
     assert record.binding.failure is _SELECTOR
 

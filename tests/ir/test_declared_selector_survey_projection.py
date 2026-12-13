@@ -24,6 +24,7 @@ pytestmark = pytest.mark.decompiler
 
 
 @pytest.mark.parametrize('refused,stale', [(True, False), (False, False), (False, True)])
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_only_positive_candidates_pay_final_native_seal(
     monkeypatch: pytest.MonkeyPatch, refused: bool, stale: bool,
 ) -> None:
@@ -91,6 +92,7 @@ def test_only_positive_candidates_pay_final_native_seal(
 
 
 @pytest.mark.parametrize('refusal', ['missing', 'budget', None])
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_phase_a_stops_resolving_callees_after_first_refusal(
     monkeypatch: pytest.MonkeyPatch, refusal: str | None,
 ) -> None:
@@ -140,6 +142,7 @@ def _blocks() -> tuple[IRBlock, ...]:
             IRBlock(0x1004, (unknown,)))
 
 
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_survey_emits_exact_sparse_projection_in_one_classification_visit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -164,6 +167,7 @@ def test_survey_emits_exact_sparse_projection_in_one_classification_visit(
         survey.selector_blocks[0].rows, blocks[0].instrs[1:3], strict=True))
 
 
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_sparse_projection_charges_blocks_and_never_reclassifies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -246,6 +250,7 @@ def test_record_projection_keeps_every_effect_and_first_native_fetch() -> None:
 
 
 @pytest.mark.parametrize('mutation', ['none', 'store', 'selector', 'provenance'])
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_record_projection_initial_native_snapshot_rejects_later_mutation(
     monkeypatch: pytest.MonkeyPatch, mutation: str,
 ) -> None:
@@ -322,6 +327,7 @@ def _bound_fixture() -> tuple[object, IRFunctionArtifact, ExactFunctionRangeBoun
     return project, artifact, boundary
 
 
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_reinduction_retains_earliest_source_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second selector seed cannot overwrite evidence captured before callbacks."""
     from typing import cast
@@ -361,6 +367,7 @@ def test_reinduction_retains_earliest_source_snapshot(monkeypatch: pytest.Monkey
     assert initial.graph != later.graph
 
 
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_refused_machine_preparation_never_runs_native_survey(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -417,6 +424,7 @@ def test_refused_machine_preparation_never_runs_native_survey(
 
 
 @pytest.mark.parametrize('control', ['positive', 'unclassified', 'budget'])
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_deferred_survey_keeps_census_and_budget_gates(
     monkeypatch: pytest.MonkeyPatch, control: str,
 ) -> None:
@@ -473,6 +481,7 @@ def test_deferred_survey_keeps_census_and_budget_gates(
 
 
 @pytest.mark.parametrize('exhaustion', ['deadline', 'local_work', 'shared_work'])
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_deferred_survey_keeps_preparation_budget_admission(
     monkeypatch: pytest.MonkeyPatch, exhaustion: str,
 ) -> None:
@@ -501,3 +510,18 @@ def test_deferred_survey_keeps_preparation_budget_admission(
                     else ObligationKind.BUDGET_EXCEEDED)
         assert result.kind is expected
         assert traversal.census_work_units == before
+
+
+@pytest.fixture
+def _survey_callbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep classification, sealing and the test's budget hooks observable."""
+    from tests.ir.source_module import install_source_module
+
+    native = install_source_module(monkeypatch, "inertia.ir.declared_selector_native_effects")
+    survey = install_source_module(monkeypatch, "inertia.ir.declared_selector_invariant")
+    monkeypatch.setitem(globals(), "effects", native)
+    monkeypatch.setitem(globals(), "ObligationKind", survey.ObligationKind)
+    monkeypatch.setitem(globals(), "_Budget", survey._Budget)
+    monkeypatch.setitem(globals(), "_record_fetch", survey._record_fetch)
+    monkeypatch.setitem(globals(), "_record_fetch_census", survey._record_fetch_census)
+    monkeypatch.setitem(globals(), "_selector_rows_from_survey_8616", survey._selector_rows_from_survey_8616)

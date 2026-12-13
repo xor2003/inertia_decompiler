@@ -7,12 +7,13 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import cython
 
 import builtins as builtins
 import contextlib
+import dataclasses
 import importlib as importlib
 import logging
+import operator
 import os
 import sys
 import threading
@@ -22,7 +23,8 @@ import typing as _cli_compat_typing
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import MutableMapping as MutableMapping
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -30,6 +32,9 @@ from typing import Literal as Literal
 from typing import Self as Self
 
 import angr
+import cython
+from capstone import CS_GRP_BRANCH_RELATIVE, CS_GRP_JUMP
+from capstone.x86_const import X86_INS_JMP
 
 from inertia.cli.cache import (
     _cache_key_lock,
@@ -89,8 +94,6 @@ from inertia.cli.project_loading import (
 from inertia.cli.runtime_support import (
     AnalysisTimeout as _AnalysisTimeout,
 )
-import dataclasses
-import operator
 
 # Static named reexports keep the legacy CLI facade's names explicit for type checkers; runtime bindings and __all__ are unchanged.
 if _cli_compat_typing.TYPE_CHECKING:
@@ -1969,7 +1972,7 @@ def _repair_x86_16_function_graph_8616(
 
     enforce_covered_transition_sources_8616(project, function, exact_region=exact_region)
 
-    gates = _graph_repair_block_addrs_8616(function, debug_indirect)
+    gates = _graph_repair_block_addrs_8616(project, function, exact_region, debug_indirect)
     if gates is None:
         return
     block_addrs, seed_max_byte = gates
@@ -2044,6 +2047,78 @@ class _GraphRepairDiscovery8616:
     clip_ends: object = field(default_factory=dict)
 
 
+def _straight_gap_8616(project: angr.Project, start: int, end: int) -> _AngrBlock | None:
+    """Require one complete straight-line lift up to the next owned leader."""
+    block = project.factory.block(start, size=end - start, opt_level=0)
+    if block.size != end - start:
+        return None
+    # Capstone generic control groups span JUMP through BRANCH_RELATIVE.
+    cursor = start
+    for instruction in block.capstone.insns:
+        if instruction.address != cursor or any(CS_GRP_JUMP <= group <= CS_GRP_BRANCH_RELATIVE for group in instruction.insn.groups):
+            return None
+        cursor += instruction.size
+    return block if cursor == end else None
+
+
+def _repair_returning_gaps_8616(
+    project: angr.Project, function: _AngrFunction, exact_region: object, debug_indirect: bool
+) -> None:
+    """Recover direct backedges into skipped straight-line blocks without replacing existing edges."""
+    blocks = {block.addr: block for block in (_dynamic_attr(function, "blocks", ()) or ())}
+    starts = sorted(blocks)
+    if len(starts) < 2:
+        return
+    lower, upper = starts[0], starts[-1] + blocks[starts[-1]].size
+    region = cast(tuple[int, int] | None, exact_region)
+    if region is not None and (lower < region[0] or upper > region[1]):
+        return
+    gaps: dict[int, int] = {}
+    leaders = cast(set[int], _repair_leader_addrs_8616(function, blocks))
+    for left, right in pairwise(starts):
+        end = left + blocks[left].size
+        if end > right:
+            return
+        if end < right and not any(end <= leader < right for leader in leaders):
+            gaps[end] = right
+    if gaps:
+        _install_gap_edges_8616(project, function, blocks, gaps, debug_indirect)
+
+
+def _install_gap_edges_8616(
+    project: angr.Project, function: _AngrFunction, blocks: dict[int, _AngrBlock],
+    gaps: dict[int, int], debug_indirect: bool,
+) -> None:
+    """Use the frontend's decoded targets and preserve the existing return and call sites."""
+    for addr, source in blocks.items():
+        instructions = source.capstone.insns
+        if not instructions or instructions[-1].insn.id != X86_INS_JMP:
+            continue
+        terminal = instructions[-1]
+        if terminal.address + terminal.size != addr + source.size:
+            continue
+        decoded = _x86_16_block_successors_from_capstone_8616(
+            source, region_start=min(gaps), region_end=addr
+        )
+        targets, unresolved = cast(tuple[set[int], bool], decoded)
+        if unresolved or len(targets) != 1:
+            continue
+        target = next(iter(targets))
+        if target not in gaps:
+            continue
+        leader = gaps[target]
+        bridge = _straight_gap_8616(project, target, leader)
+        if bridge is None:
+            continue
+        repair = _GraphRepairDiscovery8616(
+            {addr: source, target: bridge}, {(addr, target), (target, leader)}, None
+        )
+        node_cls = _dynamic_attr(importlib.import_module("angr.knowledge_plugins.cfg.cfg_node"), "BlockNode")
+        _install_repair_edges_8616(function, node_cls, repair, debug_indirect)
+
+
+
+
 @cython.ccall
 def _graph_repair_entry_addr_8616(project: angr.Project, function: _AngrFunction) -> int | None:
     """Apply the arch/entry/graph entry gates and return the entry address."""
@@ -2059,18 +2134,11 @@ def _graph_repair_entry_addr_8616(project: angr.Project, function: _AngrFunction
 
 
 def _graph_repair_block_addrs_8616(
-    function: _AngrFunction, debug_indirect: cython.bint
+    project: angr.Project, function: _AngrFunction, exact_region: object, debug_indirect: cython.bint
 ) -> object:
-    """Apply the repair gates and collect sorted existing block addresses."""
-    if bool(_dynamic_attr(function, "returning", None)):
-        if debug_indirect:
-            logging.getLogger(__name__).warning("x86-16 graph repair refused: function already returning")
-        return None
-
-    existing_ret_sites = tuple(_dynamic_attr(function, "ret_sites", ()) or ())
-    if existing_ret_sites:
-        if debug_indirect:
-            logging.getLogger(__name__).warning("x86-16 graph repair refused: existing return sites")
+    """Limit returning graphs to interior repairs and admit open graphs for traversal."""
+    if _dynamic_attr(function, "returning", None) or _dynamic_attr(function, "ret_sites", ()):
+        _repair_returning_gaps_8616(project, function, exact_region, debug_indirect)
         return None
 
     existing_blocks = tuple(_dynamic_attr(function, "blocks", ()) or ())
@@ -2080,7 +2148,7 @@ def _graph_repair_block_addrs_8616(
         return None
 
     block_addrs = sorted(
-        addr for addr in iter((_dynamic_attr(block, "addr", None) for block in iter(existing_blocks))) if isinstance(addr, int)
+        addr for addr in iter(_dynamic_attr(block, "addr", None) for block in iter(existing_blocks)) if isinstance(addr, int)
     )
     if not block_addrs:
         return None

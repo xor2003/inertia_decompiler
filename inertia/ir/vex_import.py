@@ -1514,6 +1514,7 @@ def _entry_domain_call_preservations_8616(
     function: object,
     function_addr: cython.longlong,
     domain_artifact: IRFunctionArtifact,
+    universal_only: cython.bint = False,
 ) -> tuple[EntryDomainCallPreservation8616, ...]:
     """Collect bound callsite CS-preservation evidence for the entry proof.
 
@@ -1541,6 +1542,7 @@ def _entry_domain_call_preservations_8616(
         project,
         domain_artifact,
         boundary,
+        universal_only=universal_only,
         direct_target_resolver=partial(
             resolve_direct_call_target_from_instruction_8616, project,
         ),
@@ -1871,6 +1873,7 @@ def _finalize_x86_16_ir_artifact_8616(
     blocks: object,
     refusals: object,
     *,
+    call_records: tuple[EntryDomainCallPreservation8616, ...] = (),
     entry_jump_domain: EntryJumpDomainProof8616 | None = None,
     entry_jump_application: EntryJumpDomainApplication8616 | None = None,
 ) -> IRFunctionArtifact:
@@ -1949,6 +1952,10 @@ def _finalize_x86_16_ir_artifact_8616(
                 if entry_jump_domain is None or entry_jump_application is None
                 else {
                     "entry_jump_domain": entry_jump_domain.to_dict(),
+                    "entry_call_failures": [
+                        record.to_dict() for record in iter(call_records)
+                        if record.failure is not None
+                    ],
                     "entry_jump_domain_application": (
                         entry_jump_application.to_dict()
                     ),
@@ -2600,6 +2607,7 @@ def _build_x86_16_ir_function_artifact_8616(project: object, function: object) -
     function_addr = surface.function_addr
     blocks = list(surface.blocks)
     refusals = list(surface.refusals)
+    call_preservations: tuple[EntryDomainCallPreservation8616, ...] = ()
     entry_jump_domain: EntryJumpDomainProof8616 | None = None
     entry_jump_application: EntryJumpDomainApplication8616 | None = None
     # A census re-derivation must reproduce the pre-discharge artifact the
@@ -2703,6 +2711,7 @@ def _build_x86_16_ir_function_artifact_8616(project: object, function: object) -
             surface,
             tuple(blocks),
             tuple(refusals),
+            call_records=call_preservations,
             entry_jump_domain=entry_jump_domain,
             entry_jump_application=entry_jump_application,
         ),

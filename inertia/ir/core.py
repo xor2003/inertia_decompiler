@@ -292,19 +292,20 @@ class IRCallStackEffect8616:
         )
 
     def to_dict(self) -> dict[str, object]:
-        """Serialize this call effect for diagnostics and clean workers."""
+        """Derive the published delta and its evidence from one fresh observation."""
+        coordinates = self.stack_coordinates
+        observation = None if coordinates is None else coordinates.observe()
+        current_delta = self.net_stack_delta
+        if observation is not None and operator.ne(observation.proven_net_sp_delta, current_delta):
+            current_delta = None
         return {
             "net_stack_delta": self.net_stack_delta,
-            "current_net_stack_delta": self.current_net_stack_delta,
+            "current_net_stack_delta": current_delta,
             "bp_preserved": self.bp_preserved,
             "preserved_ranges": [item.to_dict() for item in iter(self.preserved_ranges)],
             "escaped_ranges": [item.to_dict() for item in iter(self.escaped_ranges)],
             "complete": self.complete,
-            "stack_coordinates": (
-                None
-                if self.stack_coordinates is None
-                else self.stack_coordinates.to_dict()
-            ),
+            "stack_coordinates": None if observation is None else observation.to_dict(),
             "scoped_coordinates": (
                 None
                 if self.scoped_coordinates is None

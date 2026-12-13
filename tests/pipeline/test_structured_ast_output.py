@@ -503,3 +503,29 @@ def test_distinct_architecture_objects_keep_their_own_digests() -> None:
 
     assert len(encoder.architecture_digests) == 2
     assert first == second
+
+
+def test_global_call_return_store_preserves_complete_identity() -> None:
+    """Every call and store coordinate must contribute to the live AST version."""
+    from inertia.lowering.segmented_global_loads import DirectGlobalCallReturnStoreEvidence8616
+
+    evidence = DirectGlobalCallReturnStoreEvidence8616(16, 4, "callee", 256, 32, 35, 38)
+    generator, constant = _actual_ast()
+    constant.tags["store"] = evidence
+    initial = observe_structured_ast_output_8616(generator)
+    assert initial.snapshot is not None
+    for changed in (
+        replace(evidence, offset=18),
+        replace(evidence, width=2),
+        replace(evidence, source_call_name=None),
+        replace(evidence, source_call_target=None),
+        replace(evidence, source_call_ins_addr=31),
+        replace(evidence, low_store_ins_addr=36),
+        replace(evidence, high_store_ins_addr=None),
+    ):
+        constant.tags["store"] = changed
+        current = observe_structured_ast_output_8616(generator)
+        assert current.snapshot is not None
+        assert current.snapshot.digest != initial.snapshot.digest
+    constant.tags["store"] = replace(evidence, source_call_name=object())
+    assert observe_structured_ast_output_8616(generator).failure is StructuredASTFailure8616.FIELD_UNSUPPORTED

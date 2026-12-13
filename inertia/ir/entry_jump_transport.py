@@ -13,9 +13,9 @@ It never parses serialized summaries, fabricates per-block terminal
 evidence or an address-name admission map, registers or publishes the
 pending or discharged artifact, mutates execution VEX, or touches AIL.
 
-This early pass uses only the function-entry fetch domain. It never resolves
-callers or recursively discharges callees: unknown calls and transfers that
-need invocation premises retain the existing proof owner's honest refusal. A deadline expiry or an in-flight
+This pass admits only entry-fetch proofs. Call effects must be complete
+without an invocation or selector premise. Unknown transfers keep their
+original refusal. A deadline expiry or an in-flight
 native census re-derivation returns a typed refusal product rather than a
 partial proof. This is a narrow transport seam, not a second proof engine.
 Owns typed Value, Address, Condition, instruction facts, and lossless normalization
@@ -23,30 +23,33 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import cython
 
+import dataclasses
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from .core import IRFunctionArtifact, IRRefusal
 from .direct_evidence_deadline import direct_evidence_deadline_expired_8616
+from .entry_domain_call_preservation import EntryDomainCallPreservation8616
 from .entry_jump_domain import (
-    AdmittedTerminalJump8616,
     EntryJumpDomainApplication8616,
     EntryJumpDomainApplicationStatus8616,
     EntryJumpDomainProof8616,
     PendingTerminalJump8616,
+    _window_invariant_target_8616,
     apply_entry_jump_domain_8616,
     collect_pending_terminal_jumps_8616,
     prove_entry_jump_domains_8616,
 )
 from .vex_import import (
     RawIRFunctionImportBundle8616,
+    _entry_domain_call_preservations_8616,
     native_census_import_active_8616,
     raw_x86_16_function_bundle_8616,
 )
-import dataclasses
 
 __all__ = [
     "EntryJumpTransportProof8616",
@@ -121,6 +124,30 @@ class EntryJumpTransportProof8616:
         }
 
 
+def universal_window_candidate_count_8616(
+    artifact: IRFunctionArtifact, pending: Mapping[int, PendingTerminalJump8616],
+) -> int:
+    """Count feasible fetch windows before resolving callees.
+
+    This is only a necessary condition. The proof and application owners
+    still authenticate the original census and every admitted transfer.
+    """
+    return sum(
+        _window_invariant_target_8616(candidate.decoded, artifact.function_addr) is not None
+        for candidate in pending.values()
+    )
+
+
+def universal_entry_call_records_8616(
+    project: object, function: object, artifact: IRFunctionArtifact,
+) -> tuple[EntryDomainCallPreservation8616, ...]:
+    """Bind only call effects that replay without a conditional premise."""
+    records = _entry_domain_call_preservations_8616(
+        project, function, artifact.function_addr, artifact, universal_only=True,
+    )
+    return tuple(record for record in records if record.complete_for(None))
+
+
 def prove_entry_jump_transport_8616(
     project: object, function: object,
 ) -> EntryJumpTransportProof8616:
@@ -128,8 +155,8 @@ def prove_entry_jump_transport_8616(
 
     Mirrors the universal importer's discharge segment over a fresh raw
     bundle: an identical domain artifact over the imported blocks and the
-    existing proof and application owners, without caller or callee
-    resolution. The pending surface is never registered,
+    existing proof and application owners, admitting only independently
+    proved call effects. The pending surface is never registered,
     published, or attached. A native census re-derivation context or an
     expired direct-evidence deadline returns a typed refusal product; a
     surface with no pending candidates takes the constant-cost fast path
@@ -166,7 +193,8 @@ def prove_entry_jump_transport_8616(
             "direct-evidence deadline elapsed before the entry-domain "
             "proof could start",
         )
-    if not collect_pending_terminal_jumps_8616(bundle.terminal_evidence):
+    pending = collect_pending_terminal_jumps_8616(bundle.terminal_evidence)
+    if not pending:
         return EntryJumpTransportProof8616(
             project=project,
             function=function,
@@ -184,6 +212,10 @@ def prove_entry_jump_transport_8616(
     proof = prove_entry_jump_domains_8616(
         domain_artifact,
         bundle.terminal_evidence,
+        call_preservations=(
+            universal_entry_call_records_8616(project, function, domain_artifact)
+            if universal_window_candidate_count_8616(domain_artifact, pending) else ()
+        ),
         project=project,
     )
     if direct_evidence_deadline_expired_8616(project):

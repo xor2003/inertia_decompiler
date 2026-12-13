@@ -1,5 +1,351 @@
 # Small DOS C Programs: Decompiler Round Trips
 
+### MS C 5.1 pointer loops and returning function graphs (2026-12-13)
+
+On `array_pointer_writes@msc51-small`, the CLI omitted the increment
+blocks in `fill_bytes`, `sum_words` and `offset_copy`. At 1110h the six
+original blocks covered 50 bytes. The direct jump at 113Ch targets
+1123h, where the three missing bytes lead into the existing test at
+1126h. A known return elsewhere in the graph had disabled repair.
+
+The returning graph path now admits a direct backedge only at the
+start of a gap with an uninterrupted instruction sequence up to the
+next leader. It leaves call and return evidence in place. Refusal
+controls include an instruction interior, an out-of-range edge, a
+return and a truncated instruction. In source-mode direct CLI checks,
+1110h, 1145h and 11B2h changed from `entry_jump_domain_path_incomplete`
+to `validation=passed`. Their byte store, word sum and incremented word
+copy match the three loops in `examples/msc6_constructs/pointer_memory.c`.
+
+With the compiled discovery module, 28 focused graph and recovery-policy
+checks passed. The policy test now supplies a bounded NOP/RET image and
+observes CFGFast requests and convention seeding directly. A monkeypatch
+on the internal Cython call had bypassed the intended test in native mode.
+
+The official case replay produced a byte-identical POINT.EXE. Six of seven
+shown functions validated, up from three. The 120-second stage expired
+before main at 120Dh returned a result. No rebuilt DOS comparison or
+coverage credit follows. See the two `case-000/POINT.dec.err.txt` logs
+under `.cache/agent-tool-output/sort-boot.X56x/point-integration.xcOJ3U/`
+in `standard` and `gap`. Total elapsed for the latter was 133.103 seconds.
+
+### MS C 5.1 replay through interrupt services (2026-12-13)
+
+For `branches_loops@msc51-small`, replay now accounts for authenticated
+service receipts at decoded interrupt sites alongside nested native
+calls. The callee reached at 1308h has four such sites and two native
+calls. Reusing it at 130Dh added zero census units to the first transport
+(81,741 total). A missing receipt still prevents reuse. The compiled
+focused suite passed 71 tests.
+
+Normal admission at 1310h still stops at 16A2h → 16DCh with
+`census_work_exceeded`. The child limit is 20,000 units and aggregate
+usage was 118,909 of 128,000. A diagnostic run varying the child limit
+reached the 16DCh return at 86,979 and derived 170Fh at 98,369 in
+34.66 seconds. This diagnostic does not count toward coverage.
+
+### MS C 5.1 raw caller replay after prior returns (2026-12-13)
+
+A changed earlier return invalidates the cached caller and any later
+callee reached through that caller. On the focused MZ fixture, a fresh
+caller now supplies its state without a second census when all earlier
+return surfaces can be rechecked. A new traversal reproduces the same
+registers, memory and direction independently. The installed startup
+suite passed 97 tests. See [the regression record](known-issues.md#startup-caller-replay-and-code-changes-2026-12-13).
+
+For branches_loops@msc51-small, the installed 1308h query completed
+in 4,701 units and replayed at 8,470 with CS=0110h. It has no prior
+return records. Requests for 130Dh and 1310h both stopped at 1308h
+with census_deadline_exceeded after 53,441 and 34,534 units respectively.
+This run did not reproduce the earlier 130Dh acceptance. The change has
+no demonstrated end-to-end speedup or additional accepted matrix cells.
+A separate sampler fell behind and was interrupted. Recheck 130Dh and
+1310h under lower load without changing the proof budgets.
+
+Evidence is in .cache/agent-tool-output/sortfix.{BY2Iz9,Zi1bFD,frieLc,bLIl0T}.
+
+### MS C 5.1 nested startup return (2026-12-13)
+
+The native trial for `branches_loops@msc51-small` reached 130Dh
+from the authenticated boot entry at 1294h. The return suffix at
+1346h contains two near calls. The first crosses 13FDh to 14A2h,
+the second crosses 1406h to 1493h. The return census reaches
+1409h with both records and a live selector proof at 13C2h.
+
+Constructing each caller after the native binding checks removed
+duplicate prefix work. The earlier native retry exceeded 128,000
+units. The new run used 103,202 units at 130Dh and 119,768 after
+public replay. Total elapsed time was 71.087 seconds including setup
+and teardown. The proof stops before the next call. It establishes
+neither the state at 1321h nor validation of main. See
+`.cache/agent-tool-output/sortfix.{QsN3sR,oX1GFG}` and
+`.cache/agent-tool-output/sort-boot.X56x/envone.py`.
+
+### MS C 5.1 startup prefix (2026-12-13)
+
+For the branches and loops fixture below, the first 26 bytes of the
+launch environment matched the captured guest memory. The static
+prefix now traverses the comparison at 13B5h and the device loop,
+with five service receipts at 13E6h. At 13FDh SI and DI are both
+00FEh. The native return analysis recovered segment effects at all
+four interrupt sites and rejected stale and foreign receipts.
+
+The trial retry to 1321h still refused the call at 1308h after
+53.046 seconds and 111966 of 128000 census units. The probe exited
+zero because it printed the refusal. The guarded first-batch case
+remains open. See `.cache/agent-tool-output/sortfix.{IhjYnh,wazT1L,tXdIt4}`
+for the prefix, retry and 66 passing native tests.
+
+### First-batch guard check (2026-12-13)
+
+The historical MS C 5.1 branches and loops pass below needs a new
+proof. On the guarded build the suite exited 1 in 67.981 s. Functions
+1110h, 1154h and 119Eh passed. Main at 11FAh failed call-stack
+position validation. All four begin with a measured call to 14DCh.
+Neither of the two failure edges is a closed jump cycle. They lead
+to 14EDh and then 1337h, which reaches an indirect CALL through
+DS:46h. A measured AX request does not rule out that path. The live
+build has no verified unconditional first-batch pass from this run.
+
+The preceding MS C 5.1 array case timed out before comparison.
+1187h, 11F1h and 1414h passed validation. The blocks at 1131h,
+116Bh and 11D3h retained selector-dependent jumps in 1110h,
+1145h and 11B2h respectively. At 113Ch the near jump to 1123h
+follows a call to the guarded helper at 165Ch.
+
+Evidence under `.cache/agent-tool-output/` includes
+`sort-boot.X56x/{branch-guard-msc,array-probe-msc}/case-000/`
+and `sortfix.{g2boKr,pMISes}`.
+
+The launch-bound startup probe installed the real receipt. A generic
+55-block import at 1294h refused selector jumps at 13C2h and 14D6h.
+The raw boot query for 1321h instead reached 1308h and refused
+`call_boundary_unproven`. A fresh retry with preservation records
+still failed there after 20.819 s. Its 1346h callee could not close
+the call at 13FDh to 14A2h. The earlier conditional return partition
+below used a separate declaration. Its validity for this launch has
+not been established. See `sort-boot.X56x/retry-branch.py` and
+`sortfix.{8m2EJM,cKRvaz,1k36py}` under the same log directory.
+Isolating the first nested edge with the same launch receipt proved
+the prefix to 1308h in 14.011 s including startup and the failed
+child query. The state at the call has SP=09DCh, CS=0110h and
+SS=DS=017Bh. The call binding succeeds. The chained query from
+1346h to 13FDh fails with `path_effect_unproven` at 13B5h, the
+REPE CMPSB instruction. No state at 1321h follows from this prefix.
+See `sort-boot.X56x/branch-chain.py` and `sortfix.UmVYpI`.
+
+
+### Fresh first-batch evidence (2026-12-13)
+
+The frozen `branches_loops@msc51-small` case has a full-program,
+unconditional round-trip result. This establishes one observed pass
+among the 16 starter cases. The older inventory below predates this run.
+The matrix's separate emitted-feature obligations remain open.
+
+The DOS harness now requests the C89-compatible DOS runtime. The first
+recompile had failed with C2054 on a portable inline helper. A separate
+entry mismatch used the main offset FAh at base 10000h, whereas the
+verified launch places the image at 1100h. Translation now binds the
+same-build main at 11FAh. A conflicting label pair admits no binding.
+
+The first corrected run matched both DOS observations but lacked
+coverage evidence for the direct sweep. The verifier now checks both
+tail stages and both payload pins for each accepted function and
+reassembles the complete translation unit in worker order. It verifies
+byte equality with the delivered unit and binds the prepared and
+recompiled source hashes to the same image and scope. Startup's
+`helper_model` is separate from the four required application functions.
+A missing stage, conditional premise, stale payload, or omitted application
+body still fails. No previous report was promoted.
+
+The new sweep exited 0. The runner measured 117.78 s for decompilation
+against 120 s allowed. Required and emitted application addresses agree
+at 1110h, 1154h, 119Eh and 11FAh. The original and rebuild each returned
+255 with empty stdout. Independent corruptions of the **generated**
+return, store and branch produced exits 254, 5 and 4. The observation
+comparator returned `behavior_failed` for each. The combined coverage
+tests passed 127 checks. Evidence under `.cache/agent-tool-output/`:
+
+* `sort-boot.X56x/branch-proof/case-000/{report.json,coverage-result.json}`
+* `sort-boot.X56x/{negative_check.py,branches-corruption-eiohik41}`
+* `sortfix.{J4uQcS,TdfNo0,w3QySG,w0JDfq,CTZu8E,aUFiGC}`
+
+The immediate repeat reached validation for 1110h, 1154h and 119Eh,
+then timed out at 121.48 s. The negative controls ran concurrently
+during part of that repeat. Neither environment nor implementation
+identity changed according to the suite. The first result remains a
+single pass. Reproducibility is open. See
+`.cache/agent-tool-output/sort-boot.X56x/branch-proof-repeat/case-000`
+and `.cache/agent-tool-output/sortfix.CX5RdW`.
+
+The December 13 repeat after the native readiness repair timed out at
+120.31 s with the same three worker results. The subsequent
+`bitfield_neighbors@msc51-small` run reached 120.56 s without any worker
+receipts. Concurrent host compilation makes these runs unsuitable for
+speed comparisons. Neither adds coverage. Reports are under
+`.cache/agent-tool-output/sort-boot.X56x/{branch-readiness,bit-readiness}/case-000`.
+
+The follow-up with native admission reuse also overlapped compilation.
+The bitfield case returned one of five worker results (`1144`) and the
+branch case returned three (`1110`, `1154`, `119e`). Both ran out of time.
+The receipts in `.cache/agent-tool-output/sort-boot.X56x/{bit-admission,branch-admission}/case-000`
+leave full-program equivalence unresolved for these runs.
+
+The bounded caller-chain repeat (`branch-chain`) timed out. Four
+receipts survived, including the startup model. After the stricter GP
+restore check, `branch-adjusted` returned all five workers in 80.80 s
+but failed decompilation. The receipts for 1110h and 119Eh rejected
+two unmaterialized index-register restores each. The startup model,
+1154h and 11FAh completed. This is a regression from the one historical
+pass. The earlier check could miss a live read by comparing a string
+base to a tuple. See `.cache/agent-tool-output/sort-boot.X56x/` and
+`sortfix.{Imwqpk,7XApgC}`. These results leave the first batch open.
+
+The index-register regression above is closed for this case. The native
+IR and the generated tree must independently support an unchanged register.
+The binding requires the current Alias proof, no other write to that
+register and no competing exit. A surviving read of the saved local,
+a partial register overlap, or an incorrect high-byte save still refuses.
+All 308 focused tests passed on the live build. Scoped ty and the startup
+architecture check passed (`sortfix.{w092ia,sfOeNT}`).
+
+Two fresh runs passed with full-program scope and unconditional proof.
+Decompilation took 117.17 s before the type cleanup and 112.91 s after it.
+In both runs the original and rebuilt DOS programs returned 255 with
+empty stdout. See `.cache/agent-tool-output/sort-boot.X56x/{branch-identity,branch-typed}/case-000`
+and `sortfix.{Jn9V2a,hPYwcH}`. Both runs cover the same starter case.
+Feature verification and the other 15 starter cases remain separate.
+
+### Supplemental MS C 5.1 bitfield checks (2026-12-13)
+
+The [bitfield harness](../examples/compiler_coverage/probes/bitfield_paths.c)
+ran 33,792 transitions in each of two small-model DOS programs. It used
+the original struct declaration for both, with a static object in the data
+segment. It exercised each of the eight modes and both armed states for
+the 528 pairs of starting level and nonnegative delta that fit five bits.
+The tag values were 0, 1, 32767 and 65535. The oracle checks each named
+field after adding the delta and after disarming, plus the unsigned
+16-bit score at both points.
+
+The reference used the frozen source. The rebuild used the three
+validated workers from `services/case-000/BITNBR.attempt1-cpqykgli`.
+Each payload matched both the validation and GCC hashes. The harness
+called `inertia_init_segments` before exercising `sub_1110`, `sub_1144`
+and `sub_115c` through their generated near-pointer interfaces.
+Both programs exited 255 with empty stdout and stderr under kvikdos.
+Flipping mode after the update, flipping a score bit, or forcing the
+armed bit on after disarming gave exits 1, 2 and 3 respectively.
+
+The worker evidence excludes the original main and cannot establish
+a full-program round trip. See `.cache/agent-tool-output/sortfix.pIvOBK`
+and `.cache/agent-tool-output/sort-boot.X56x/` for `bit_paths.py` and
+`bit-paths-ozguxhgx/checks.json`.
+
+The later `bit-typed` sweep returned four application failures at
+register restoration. Generated accesses to memory are expression nodes
+carrying owned tags. Their arguments still require inspection for effects.
+The unchanged-register check now distinguishes those projections from
+calls and checks reads against both the original and projected stack
+ranges. In `bit-slots` the three application helpers passed. A new build
+of the same 33,792-transition DOS harness with those three verified
+payloads passed, and mode, score and armed mutations again failed with
+codes 1, 2 and 3. See `sortfix.{56H1k0,M9lxs8}` and
+`sort-boot.X56x/bit-paths-5hkjp73s/checks.json` under
+`.cache/agent-tool-output/`. Main still refused the two embedded AX
+reloads. The subsequent `bit-fields` run timed out with those same three
+application workers validated. Neither result adds a full-program pass.
+
+Binding both the owner and member layouts to the target architecture
+preserved the two AX reloads at 11D7h and 11ECh through structure
+projection. The isolated native main completed in 85.546 s with both
+facts materialized and tail validation passed. Its four calls preserve
+the pointer argument and the update's value argument. The startup
+architecture check, scoped ty and 336 register tests passed
+(`sortfix.HB9ryO`). Both full sweeps (`bit-layout` and `bit-layout-repeat`)
+exhausted 120 s without a main receipt. The case remains unaccepted.
+
+A diagnostic build combined the three verified workers from the repeat
+with the structure declaration and main body from the direct run.
+Both inputs used the same executable SHA-256. The harness supplied a
+runtime header and entry wrapper, omitting the standalone forward
+declarations. MS C warned about mismatched pointer types at all four
+calls. The original and rebuild returned 255 with empty stdout and
+stderr. Flipping the low result bit in the wrapper returned 254.
+This check cannot establish a single verified translation unit. Evidence
+under `.cache/agent-tool-output/` includes `sortfix.{owZC0N,Q44vzm,b7d1K7}`
+and `sort-boot.X56x/{components.py,bit-paths-emjxn6qt/checks.json}`.
+
+### Supplemental MS C 5.1 control-flow checks (2026-12-13)
+
+The frozen main calls `switch_fold(2)`. The independent
+[control-path harness](../examples/compiler_coverage/probes/control_paths.c)
+checked all five switch values or groups (0, 1, 2, 3 and default), both signs,
+the class boundaries, the zero-trip loop and both parities. Each executable
+checked 164,200 function results against integer formulas.
+
+| Function | Inclusive input range | Results checked per executable |
+| --- | --- | ---: |
+| `classify` | −32768 through 32767 | 65,536 |
+| `switch_fold` | −32763 through 32767 | 65,531 |
+| `sum_to` | −32768 through 364 | 33,133 |
+
+The default switch arm would overflow below −32763. The first overflowing
+loop iteration would add 364 to 32760. For a positive limit of 2k the sum
+is k(k−2). For 2k+1 it is k². The harness compares 16-bit return words
+and stops on the first mismatch.
+
+Both small-model DOS executables returned 255 with empty stdout and
+stderr under kvikdos. Flipping the low bit of just one result for
+`classify(10)`, `switch_fold(3)` or `sum_to(0)` produced exits 1, 2
+and 3 respectively. The rebuild retained compiler warnings including
+identifier truncation, data conversion and an unused variable.
+
+The probe compiled separate translation units with the existing main
+renamed to `frozen_main` by the preprocessor. The reference used the
+unchanged `simple_control.c`. The other used the compiler input bound to
+the passing receipt, SHA-256
+`52aee674a798f8a5ba7c5ee74311e43d4c4caf0937051ea818ccba6050bc8621`.
+Its same-build listing offsets 0, 44h and 8Eh relative to the first
+function at 1110h bind the probe macros as follows.
+
+```c
+#define CONTROL_CLASSIFY sub_1110
+#define CONTROL_SUM sub_1154
+#define CONTROL_SWITCH sub_119e
+#define CONTROL_INIT inertia_init_segments
+```
+
+The harness runs after these bindings and the renamed translation unit.
+It checks the three functions independently of the frozen whole-program
+main and provides no additional accepted matrix cells. Reproduction files
+are under `.cache/agent-tool-output/sort-boot.X56x/` in `control_paths.py`,
+`branch-proof/case-000/` and `control-paths-7t3t0jml/`. The five results
+and source and executable digests are in the latter's `checks.json`.
+See also `.cache/agent-tool-output/sortfix.700EDn`.
+
+### MS C 5.1 switch dispatch and swapped targets (2026-12-13)
+
+For `branches_loops@msc51-small`, the original SIMPLE.EXE uses a
+comparison chain for `switch_fold`. Decoding the 16-bit image at 119Eh
+shows the zero test at 11D2h and comparisons against 1, 2 and 3 at
+11D9h, 11E1h and 11E9h. The zero arm starts at 11AFh, the shared 1/2
+arm at 11B5h, the 3 arm at 11BEh and the default at 11C6h. All four
+arms jump to 11F4h. Addresses use the verified load base 1100h.
+
+The control-path reference executable has identical image bytes from
+offset A7h through F9h, after the stack probe. In a copy, swapping the
+near jump targets at image offsets D6h and EEh exchanged cases 0 and 3.
+A second decode verified every other direct jump in the function.
+The unchanged reference returned 255 under kvikdos. The copy returned
+2, the switch mismatch. Both output streams were empty in both runs.
+The frozen main only calls this function with 2, so this control needs
+the supplemental harness. Dense and enum dispatch and BC 3.1 remain
+separate obligations for `flow.switch`.
+
+Evidence under `.cache/agent-tool-output/` includes
+`sortfix.{LIqg8b,o5hGFL,45ejr9}` and
+`sort-boot.X56x/{swap_arms.py,swap-arms-_ro93fxl/}`.
+
 ### First batch by source function
 
 The saved inventory covers 36 source functions in two compiler profiles.
@@ -2651,6 +2997,196 @@ This function remains open. See .cache/agent-tool-output/live-handle-frontier.lo
 
 
 ## Acceptance and current work
+
+### MS C 5.1 branches and loops, helper replay (2026-12-13)
+
+The frozen case built and ran the original twice. Decompilation timed
+out at 120.51 s and 120.29 s respectively. In the second run only
+application main (11FAh) lacked a result. A separate timing run of the
+same binary with the same launch receipt and no outer suite timer
+exited 0 after 145.55 s. All four application functions passed tail
+validation. The fifth result (1294h) is the known astart helper model
+with an empty body. It provides no independent startup equivalence.
+
+Main took 101.64 s. Its emitted calls retain the five source arguments
+in order (7, 6, 2, FFFCh, 0) as values. The combined translation unit
+declares signed parameters for classify and switch_fold but returns
+unsigned short for both and main, where the source returns int.
+The separate main fragment uses unsigned prototypes. The emitted text
+alone establishes neither interface equivalence nor a DOS round trip.
+No new coverage is accepted. See
+`.cache/agent-tool-output/sort-boot.X56x/{branch-wrap,branch-quiet}`,
+including `branch-wrap/diagnostic`, and
+`.cache/agent-tool-output/sortfix.{8JDicJ,HOR9Ib,rOCbZr}`.
+
+### Universal call evidence through AIL conversion (2026-12-12)
+
+The helper evidence now also requires a selector-invariant near-call
+target. For E8 0F 00 at 11010h, two legal CS values lead to 1022h and
+11022h. Matching a helper at only the latter previously admitted the
+following jump. The frontend now shares its complete fetch-window
+calculation with IR helper replay. The regression refuses the ambiguous
+call and keeps the low-address positive control. Explicit enumeration
+agreed on 112 cases. The isolated native tests passed 23 checks, and the
+main tree reported 78 passes (the parent did not retain the exit code).
+Changed-file type checks exited 0. Scoped Ruff still reports pre-existing
+formatting and complexity findings. Evidence under
+`.cache/agent-tool-output/` includes
+`sortfix.{9zB63T,qhaXch,kkvBpa,gEWf2d,amdHST,yy4hpF}` and
+`sort-boot.X56x/pairlint`. This check grants no additional matrix cell.
+
+A narrower proof for 119eh does not require selecting a caller at 1223h.
+The unconditional entry-window proof for 119eh was missing a call
+preservation record for 11a4h. With the exact artifact's bound record
+replayed without any conditional scope, the focused run went from
+16 raw, 5 normalized, 5 classified, 0 materialized and 5 failed to
+16 raw, 5 normalized, 5 classified, 5 materialized and 0 failed.
+The same gate now supplies that proof during AIL conversion. The negative
+control changes the saved-return transfer from JMP CX to JMP DX and must
+leave the pending jump unresolved. Conditional records still cannot cross
+this boundary.
+
+Before conversion consumed this evidence, GCC rejected the portable output
+at three jumps with a value-less return in a non-void function. Afterward,
+the binary-only 119eh probe exited 0 with passed validation. The four arms
+of switch_fold return 10, x + 20, 2*x and x - 5, with no missing source
+calls. The generated unsigned short return still differs from the signed
+source. The frozen run validated 1110h, 1154h and 119eh and then timed
+out. Main and startup remain unverified on this run. No new acceptance.
+See `.cache/agent-tool-output/sortfix.{Q96JRC,cuUUJ2,duam06,LPdMvI,JC2SgC}`
+and `.cache/agent-tool-output/sort-boot.X56x/branch-transport/case-000`.
+
+After the complete instruction fetch correction, the frozen branches case
+built and ran the original. Its decompiler timed out in 120.50 seconds.
+1110h and 1154h validated. The suite parent exited without a final status
+receipt, so this is direct runner evidence only. The first CLI loading
+message appeared about 31 seconds after process startup. Separately, on
+the same host, importing cli_core with import timing enabled took 24.22
+seconds. This diagnostic is not an attribution of all startup time to
+imports. Keep the original deadline. Evidence is under
+`.cache/agent-tool-output/sort-boot.X56x/branch-fetch/case-000/`
+in `runner.log` and `SIMPLE.dec.err.txt`, with the import profile in
+`.cache/agent-tool-output/sortfix.ZHXKQT`.
+
+### Startup service binding and remaining call dependency (2026-12-12)
+
+The pinned kvikdos startup policy now includes INT 21h vector zero reads
+and writes (AX=3500h and 2500h) and device information (AX=4400h).
+The latter requires the measured stream inventory. The invocation still
+needs proof of the actual site and service inputs. Other vectors, missing
+stream evidence and launches without the pinned policy remain negative
+controls. The version 2 digest invalidates earlier boot evidence.
+
+The eight static launch tests passed in isolation. In the MSC 5.1 small
+branches fixture, the diagnostic targeting linear 130dh still stopped
+at the call from 1308h to 1346h after 60.7 seconds. The trace includes
+a repeated in-flight dependency and unresolved selector windows. This
+does not prove a cycle in the executable. The diagnostic made no new
+matrix admission. Logs under `.cache/agent-tool-output/` are
+`sortfix.tq744N` and `sortfix.19WANT`.
+
+The version 2 startup policy run for `branches_loops@msc51-small` finished
+the sweep. Four functions (1110h, 1154h, 11fah and 1294h) passed validation.
+The only remaining selected function, 119eh, failed in the IR entry gate.
+At the backward near call at 1223h, fetching the three instruction bytes
+does not establish the selector range required for 119eh. The gate counted
+one raw, normalized and classified fact, zero materializations and one
+failure. The emitted call in 11fah is insufficient to prove its target.
+For `bitfield_neighbors@msc51-small`, the original binary built and ran.
+1110h, 1144h, 115ch and 12e2h passed but the sweep timed out in 120.24s
+without a completed 11a2h. Neither case qualifies for acceptance. See
+`.cache/agent-tool-output/sort-boot.X56x/{v2-branch,v2-bitfield}/case-000`.
+
+
+### Verified launch transport and first two U1 services (2026-12-12)
+
+The original-run adapter now stores the pinned launch in a content-addressed
+receipt. The sweep passes it with `--kvikdos-launch` and keeps its boot
+digest and load base in failure reports too. Each CLI project reconstructs
+the same MZ from the mounted bytes, argv, runner identity and stream types.
+The receipt supplies no function entries, register snapshots or service sites.
+A changed receipt, executable, selector or environment fails binding. Manual
+declarations retain their own admission rules and conditional verdict.
+The verified startup policy changes the boot digest relative to the older
+loader-only projection below.
+
+The invocation census can now bind INT 21h version (3000h) and resize (4Ah)
+at a proven site under this startup policy. With no supplied service list,
+the compiled SORTDEMO startup probe reached 0110:1031 in 20.79s with
+SS:SP=06ea:13a8. The inventory still refused. This proves a prefix only.
+See `.cache/agent-tool-output/sortfix.ALon9W`.
+
+In the frozen BITNBR run, Rizin's cached entry 101e2h now maps to 12e2h at
+load base 1100h. Both the layout-only run and the receipt run passed tail
+validation for 1110h, 1144h, 115ch and 12e2h. Both timed out before the
+whole sweep completed. No new matrix cell is accepted. Evidence is in
+`.cache/agent-tool-output/sort-boot.X56x/{mapped2,services}/case-000`.
+The focused native and transport cohort passed 359 tests
+(`.cache/agent-tool-output/sortfix.pTxM84`).
+
+After separating independent validation reads from shared snapshot roots,
+the isolated binary-only 11a2h run at a diagnostic 240-second limit passed
+tail validation in 122.16s. Both calls to 115ch, the call to 1110h and the
+call to 1144h receive pointers to the same local object. The second input
+to 1110h is a scalar. This matches the four source call sites in order.
+The unchanged frozen sweep still timed out with four validated functions.
+See `.cache/agent-tool-output/sortfix.{Ccewnw,6pVXpJ}` and the
+`sort-boot.X56x/snapshot/case-000` receipts. This does not prove a DOS
+round trip. Snapshot regressions passed 77 tests. Across 614 validation
+tests, the two-module HEAD control and candidate each passed 592, with the
+same 22 failures (`sortfix.XveJNf` and `sortfix.eiLQNs`).
+
+After the call-stack retention and validation fixes, the same validation
+selection plus one file-routing regression passed all 615 tests. The frozen
+BITNBR run again validated 1110h, 1144h, 115ch and 12e2h before timeout.
+There is no main or rebuilt execution verdict. See
+`.cache/agent-tool-output/sortfix.{H6h7XO,wYqtrM}` and
+`.cache/agent-tool-output/sort-boot.X56x/reattach/case-000`.
+
+### Pinned top-level MZ launch projection (2026-12-12)
+
+For the pinned kvikdos runner (`a720efdd4f12…`), original-build receipts
+now carry `kvikdos_launch.initial_registers` and `boot_sha256` for an
+ordinary full-grant MZ with the harness's exact empty-tail invocation.
+The proof binds the mounted EXE hash, drive, current directory, program
+arguments and runner profile. It covers the default MS C invocation and
+Borland's `--dpmi=off`. Unsupported layouts and possible EXEPACK rewrites
+receive no projection. The static inputs are the PSP, anonymous allocation,
+interrupt vectors, PSP-owned final MCB, register file and existing service
+policies. The executable image is relocated from source. The unmodeled
+BIOS data and DOS environment below the PSP stay outside the memory layout.
+
+The independent entry-only loader harness agreed on all 16 register fields
+and all 652,304 modeled bytes per image for SIMPLE, BITNBR, POINT and
+SORTDEMO. The original BITNBR build ran successfully and its retained
+runner, arguments, stream types and EXE reproduced the same boot digest.
+See `.cache/agent-tool-output/sort-boot.X56x/{verify.py,recheck.py,projected/}`.
+The guest snapshots are verification controls only.
+
+In the static prefix diagnostic with explicit version and resize relations,
+SIMPLE reached 0x1308 in 6.94s. Without relations it refused at 0x1296.
+At the measured image base 0x1100, SORTDEMO admitted its ordinary startup
+IR and reached 0x2131 in 10.10s with CS=0110 and SS:SP=06ea:13a8.
+These probes use the conditional intake with independently supplied service
+sites. They do not authorize undeclared service dispatch, prove a caller
+chain to main or count as accepted matrix cells. The original runner's
+load layout must remain distinct from the CLI's generic 0x10000 layout.
+
+### MS C 5.1 bitfield_neighbors paired run (2026-12-12)
+
+The frozen `bitfield_neighbors@msc51-small` case passed the whole-file
+round trip with `.cache/decl-BITNBR/declared-bitnbr.json` in 231 seconds.
+The suite reports `proof_discharge=conditional` and
+`full_program_accepted=false`. Without the declaration, compilation and
+original execution passed, but decompilation failed in 87 seconds. The
+uncollected function at 0x100a2 refused its native entry (`entry_unproved`).
+Both runs used `first16.json` and the existing budgets. Their reports are
+under `.cache/agent-tool-output/sort-first16-bn{,-static}/`.
+
+The separate stack tracker experiment passed 31 focused checks but caused
+GCC to reject the initial field read in the declared main. The experiment
+is excluded from both runs. The matrix audit passed. No new unconditional
+acceptance or matrix credit follows from these runs.
 
 A re-audit of retained first-batch results matched frozen source digests,
 compiler profiles, exit expectations and budgets, then reclassified

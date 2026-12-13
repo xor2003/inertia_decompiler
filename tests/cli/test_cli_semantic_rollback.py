@@ -35,31 +35,40 @@ def test_rewrite_call_loss_snapshot_requires_calls_or_named_guard(
         snapshots.append(saved)
         return saved
 
-    def restore(saved):
-        calls[:] = saved
+    def restore(snapshot: object) -> bool:
+        assert isinstance(snapshot, list)
+        calls[:] = snapshot
         return True
 
     def rewrite():
         calls[:] = after
         return True
 
-    state = SimpleNamespace(
-        current_func_addr=0x10000, function=SimpleNamespace(addr=0x10000, name="probe"),
-        pass_name="test", call_loss_guard_active=True, expected_call_guard_active=named_guard,
-        _codegen_call_inventory_8616=lambda with_names: cli_decompilation.CliCallInventory8616(
-            len(calls), {name: calls.count(name) for name in set(calls)} if with_names else {}
-        ),
-        _missing_expected_call_names_8616=lambda counts: [] if counts.get("needed") else ["needed"],
-        _snapshot_codegen_cfunc=snapshot, _restore_codegen_cfunc=restore,
-        _run_stack_lowering_pass=object(), _stack_lowering_already_attempted=False,
-        iter_changed=False, dec=SimpleNamespace(codegen=None),
-    )
-    state._rewrite_round_guarded_evidence_8616 = lambda index, changed: (
-        cli_decompilation._DecompileRun8616._rewrite_round_guarded_evidence_8616(state, index, changed)
-    )
+    class GuardRun(cli_decompilation._DecompileRun8616):
+        """Observe rollback decisions on the production run layout."""
+
+        def _codegen_call_inventory_8616(self, with_names):
+            counts = {name: calls.count(name) for name in set(calls)} if with_names else {}
+            return cli_decompilation.CliCallInventory8616(len(calls), counts)
+
+        def _missing_expected_call_names_8616(self, counts):
+            return [] if counts.get("needed") else ["needed"]
+
+        _snapshot_codegen_cfunc = staticmethod(snapshot)
+        _restore_codegen_cfunc = staticmethod(restore)
+
+    state = GuardRun.__new__(GuardRun)
+    state.current_func_addr = 0x10000
+    state.function = SimpleNamespace(addr=0x10000, name="probe")
+    state.pass_name = "test"
+    state.call_loss_guard_active = True
+    state.expected_call_guard_active = named_guard
+    state._stack_lowering_already_attempted = False
+    state.iter_changed = False
+    state.dec = SimpleNamespace(codegen=None)
     monkeypatch.setattr(cli_decompilation, "_debug_dump_rewrite_pass_lines_8616", lambda *a, **kw: None)
     monkeypatch.setattr(cli_decompilation, "function_original_addr", lambda function: function.addr)
-    cli_decompilation._DecompileRun8616._rewrite_round_apply_8616(state, rewrite, 0, 0)
+    state._rewrite_round_apply_8616(rewrite, 0, 0)
     assert len(snapshots) == copies
     assert calls == expected
     assert state.call_loss_guard_active is True
@@ -99,7 +108,7 @@ def test_trusted_snapshot_preserves_angr_variable_manager_bindings() -> None:
 
     snapshot = snapshot_trusted_cfunc_8616(cfunc)
 
-    assert snapshot is not None
+    assert isinstance(snapshot, SimpleNamespace)
     assert live_manager.types._kb is kb
     snapshot_manager = snapshot.variable_manager
     assert snapshot_manager is not live_manager
@@ -120,6 +129,12 @@ def test_semantic_rollback_restores_and_revalidates_trusted_core() -> None:
     reports = iter((_Report({"def_use": ("v9",)}), _Report({})))
     replayed: list[object] = []
 
+    def replay(active_codegen: object) -> bool:
+        assert isinstance(active_codegen, SimpleNamespace)
+        replayed.append(active_codegen.cfunc)
+        return True
+
+
     def refresh(_project: object, _codegen: object) -> _Report:
         return next(reports)
 
@@ -133,7 +148,7 @@ def test_semantic_rollback_restores_and_revalidates_trusted_core() -> None:
         trusted,
         refresh_validation=refresh,
         restore_cfunc=restore,
-        replay_projections=lambda active_codegen: not replayed.append(active_codegen.cfunc),
+        replay_projections=replay,
         function_addr=0x10678,
     )
 
@@ -165,6 +180,12 @@ def test_semantic_rollback_rejects_invalid_snapshot_transactionally() -> None:
     )
     replayed: list[object] = []
 
+    def replay(active_codegen: object) -> bool:
+        assert isinstance(active_codegen, SimpleNamespace)
+        replayed.append(active_codegen.cfunc)
+        return True
+
+
     def restore(cfunc: object) -> bool:
         codegen.cfunc = cfunc
         return True
@@ -175,7 +196,7 @@ def test_semantic_rollback_rejects_invalid_snapshot_transactionally() -> None:
         trusted,
         refresh_validation=lambda _project, _codegen: next(reports),
         restore_cfunc=restore,
-        replay_projections=lambda active_codegen: not replayed.append(active_codegen.cfunc),
+        replay_projections=replay,
         function_addr=0x10678,
     )
 
@@ -191,12 +212,17 @@ def test_semantic_rollback_leaves_clean_ast_unchanged() -> None:
     codegen = SimpleNamespace(cfunc="current")
     restore_calls: list[object] = []
 
+    def restore(cfunc: object) -> bool:
+        restore_calls.append(cfunc)
+        return True
+
+
     changed = rollback_final_semantic_drift_8616(
         project,
         codegen,
         None,
         refresh_validation=lambda _project, _codegen: _Report({}),
-        restore_cfunc=lambda cfunc: not restore_calls.append(cfunc),
+        restore_cfunc=restore,
         function_addr=0x10678,
     )
 
@@ -212,6 +238,9 @@ def test_x86_retry_falls_back_to_pure_binary_clean_worker(
     capsys,
     metadata_available: bool,
 ) -> None:
+    from tests.ir.source_module import load_source_module
+
+    cli_core = load_source_module("inertia.cli.cli_core")
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
     project = SimpleNamespace(arch=SimpleNamespace(name="86_16"), _inertia_c_target="portable-flat")

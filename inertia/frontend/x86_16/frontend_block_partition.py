@@ -9,18 +9,17 @@ their original blocks and edges are preserved for diagnostics.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from bisect import bisect_right
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Sequence
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
+
 from .frontend_capstone_block import DirectCapstoneBlock8616
-import dataclasses
-import operator
 
 
 class _InstructionBoundary8616(Protocol):
@@ -65,15 +64,16 @@ class FrontendBlockPartitionFact8616:
     block_addr: cython.longlong
     suffix_addr: int | None = None
     failure: FrontendBlockPartitionFailure8616 | None = None
+    alternate_entry_addr: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
 class FrontendBlockPartitionArtifact8616:
     """Immutable partition result with closed per-block evidence accounting."""
 
-    blocks: object
-    successor_edges: object
-    facts: object
+    blocks: tuple[object, ...]
+    successor_edges: tuple[tuple[int, int], ...]
+    facts: tuple[FrontendBlockPartitionFact8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -98,8 +98,8 @@ class _DecodedBlockView8616:
     block: object
     addr: cython.longlong
     end: cython.longlong
-    instructions: object
-    instruction_extents: object
+    instructions: tuple[object, ...]
+    instruction_extents: tuple[tuple[int, int], ...]
 
 
 def _decoded_view_8616(block: object) -> _DecodedBlockView8616:
@@ -133,7 +133,7 @@ def _extent_failure_8616(
 
 
 @cython.ccall
-def _block_bytes_8616(view: _DecodedBlockView8616) -> object:
+def _block_bytes_8616(view: _DecodedBlockView8616) -> bytes | None:
     """Read exact bytes only when a partition actually requires byte proof."""
     try:
         code = cast(_BlockBoundary8616, view.block).bytes
@@ -147,11 +147,11 @@ def _suffix_failure_8616(
     source: _DecodedBlockView8616,
     suffix: _DecodedBlockView8616,
     split_index: cython.longlong,
-    outgoing: object,
+    outgoing: dict[int, tuple[int, ...]],
 ) -> FrontendBlockPartitionFailure8616 | None:
     """Require the same decoded tail, bytes and terminal edge census."""
-    source_code: object
-    suffix_code: object
+    source_code: bytes | None
+    suffix_code: bytes | None
     if operator.ne(source.end, suffix.end):
         return FrontendBlockPartitionFailure8616.SUFFIX_EXTENT_CONFLICT
     if operator.ne(source.instruction_extents[split_index:], suffix.instruction_extents):
@@ -169,14 +169,14 @@ def _suffix_failure_8616(
 
 def _partition_one_8616(
     source: _DecodedBlockView8616,
-    suffix: object,
-    outgoing: object,
+    suffix: _DecodedBlockView8616 | None,
+    outgoing: dict[int, tuple[int, ...]],
     region_start: cython.longlong,
     region_end: cython.longlong,
 ) -> tuple[object, tuple[cython.longlong, ...], FrontendBlockPartitionFact8616]:
     """Retain one block or partition its prefix using a byte-proven suffix."""
-    code: object
-    failure: object
+    code: bytes | None
+    failure: FrontendBlockPartitionFailure8616 | None
     failure = _extent_failure_8616(source, region_start, region_end)
     if failure is not None:
         return source.block, outgoing[source.addr], FrontendBlockPartitionFact8616(source.addr, failure=failure)
@@ -184,10 +184,11 @@ def _partition_one_8616(
         return source.block, outgoing[source.addr], FrontendBlockPartitionFact8616(source.addr)
     instruction_addrs = tuple(address for address, _size in iter(source.instruction_extents))
     if suffix.addr not in instruction_addrs:
-        failure = FrontendBlockPartitionFailure8616.MID_INSTRUCTION_ENTRY
-    else:
-        split_index = instruction_addrs.index(suffix.addr)
-        failure = _suffix_failure_8616(source, suffix, split_index, outgoing)
+        return source.block, outgoing[source.addr], FrontendBlockPartitionFact8616(
+            source.addr, suffix.addr, FrontendBlockPartitionFailure8616.MID_INSTRUCTION_ENTRY,
+        )
+    split_index = instruction_addrs.index(suffix.addr)
+    failure = _suffix_failure_8616(source, suffix, split_index, outgoing)
     if failure is not None:
         return source.block, outgoing[source.addr], FrontendBlockPartitionFact8616(source.addr, suffix.addr, failure)
     code = _block_bytes_8616(source)
@@ -199,9 +200,37 @@ def _partition_one_8616(
     return prefix, (suffix.addr,), FrontendBlockPartitionFact8616(source.addr, suffix.addr)
 
 
+def _independent_join_8616(
+    source: _DecodedBlockView8616,
+    alternate: _DecodedBlockView8616,
+    join: _DecodedBlockView8616,
+    outgoing: dict[int, tuple[int, ...]],
+    region_start: int,
+    region_end: int,
+) -> bool:
+    """Require two byte-consistent streams and an independently discovered common tail.
+
+    Only the last instruction before the join may span the alternate entry.
+    Neither prefix can fall through to the other's entry. Both must reprove
+    the complete tail and its terminal edges at the same instruction head.
+    """
+    if not any(start < alternate.addr < start + size == join.addr for start, size in source.instruction_extents):
+        return False
+    if _extent_failure_8616(join, region_start, region_end) is not None:
+        return False
+    if _extent_failure_8616(alternate, region_start, region_end) is not None:
+        return False
+    left = _block_bytes_8616(source)
+    right = _block_bytes_8616(alternate)
+    if left is None or right is None or left[alternate.addr - source.addr:] != right:
+        return False
+    _, _, fact = _partition_one_8616(alternate, join, outgoing, region_start, region_end)
+    return fact.failure is None and fact.suffix_addr == join.addr
+
+
 def partition_decoded_blocks_8616(
-    blocks: object,
-    successor_edges: object,
+    blocks: Iterable[object],
+    successor_edges: Collection[tuple[int, int]],
     *,
     region_start: cython.longlong,
     region_end: cython.longlong,
@@ -212,7 +241,7 @@ def partition_decoded_blocks_8616(
     This publication pass uses the final entry census, not traversal order.
     It does not re-decode blocks or alter the request-local decode cache.
     """
-    view: object
+    view: _DecodedBlockView8616
     views = tuple(sorted((_decoded_view_8616(block) for block in iter(blocks)), key=lambda view: view.addr))
     addresses = tuple(view.addr for view in iter(views))
     views_by_addr = {view.addr: view for view in iter(views)}
@@ -229,6 +258,12 @@ def partition_decoded_blocks_8616(
         next_index = bisect_right(addresses, view.addr)
         suffix = views[next_index] if next_index < len(views) else None
         block, targets, fact = _partition_one_8616(view, suffix, outgoing, region_start, region_end)
+        if fact.failure is FrontendBlockPartitionFailure8616.MID_INSTRUCTION_ENTRY and next_index + 1 < len(views):
+            join = views[next_index + 1]
+            if _independent_join_8616(view, views[next_index], join, outgoing, region_start, region_end):
+                block, targets, fact = _partition_one_8616(view, join, outgoing, region_start, region_end)
+                if fact.failure is None:
+                    fact = dataclasses.replace(fact, alternate_entry_addr=views[next_index].addr)
         normalized_blocks.append(block)
         facts.append(fact)
         if fact.suffix_addr is not None and fact.failure is None:
@@ -240,3 +275,41 @@ def partition_decoded_blocks_8616(
         tuple(normalized_blocks), tuple(sorted(normalized_edges)), tuple(facts),
         count, count, count, count - failures, failures,
     )
+
+
+def reconvergent_terminal_paths_8616(
+    blocks: dict[int, object],
+    edges: set[tuple[int, int]],
+    partition: FrontendBlockPartitionArtifact8616,
+) -> tuple[int, ...]:
+    """Retain distinct decodes only for an independent terminal census.
+
+    An instruction may consume bytes that another path executes. Neither path
+    can own the other as a suffix. They can still end in the identical decoded
+    terminal with identical successors. Require that fact on every overlap.
+    The caller must independently close the unpartitioned traversal first.
+    """
+    outgoing: dict[int, set[int]] = {}
+    for parent, child in edges:
+        outgoing.setdefault(parent, set()).add(child)
+    for fact in partition.facts:
+        if fact.failure is None:
+            continue
+        if fact.failure is not FrontendBlockPartitionFailure8616.MID_INSTRUCTION_ENTRY:
+            return ()
+        if fact.suffix_addr is None:
+            return ()
+        left = _decoded_view_8616(blocks[fact.block_addr])
+        right = _decoded_view_8616(blocks[fact.suffix_addr])
+        if not left.instruction_extents or not right.instruction_extents or left.end != right.end:
+            return ()
+        left_terminal = left.instruction_extents[len(left.instruction_extents) - 1]
+        right_terminal = right.instruction_extents[len(right.instruction_extents) - 1]
+        if left_terminal != right_terminal:
+            return ()
+        original = _block_bytes_8616(left)
+        if original is None or original[right.addr - left.addr:] != _block_bytes_8616(right):
+            return ()
+        if outgoing.get(left.addr) != outgoing.get(right.addr):
+            return ()
+    return tuple(sorted(blocks))

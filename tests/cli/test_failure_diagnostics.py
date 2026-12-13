@@ -500,3 +500,38 @@ def test_emit_default_writes_run_report_under_cache(tmp_path, capsys, monkeypatc
     decoded = json.loads(emitted.read_text(encoding="utf-8"))
     assert decoded["schema"] == "inertia-failure-diagnostics/1"
     assert decoded["summary"]["functions"] == 1
+
+
+def test_direct_worker_transports_terminal_cause(source_modules, tmp_path):
+    """A direct-address clean worker must retain the cause through parent import."""
+    cli = source_modules["cli_core"]
+    run = cli._DirectAddrCliRun8616(context=None)
+    run.status = "validation_failed"
+    run.func = SimpleNamespace(addr=0x26FA, name="fn_26fa")
+    run.payload = "opaque failure"
+    run.direct_debug_output = ""
+    run.direct_project = SimpleNamespace()
+    run.direct_tail_validation_snapshot = {"status": "failed"}
+    run._elapsed = 1.25
+    run._byte_count = 2
+    run._block_count = 1
+    run.direct_terminal_failure = _terminal(
+        {"refusals": [{"kind": "terminal_jump_selector_window_unproved", "block_addr": 0x26FB}]},
+        layer="semantics", function_addr=0x26FA,
+    )
+    assert run.run_8616_part5_8616_b0() is None
+    path = tmp_path / "failure.result.json"
+    cli._write_serial_clean_worker_result_8616(run.direct_result, project=None, result_path=path)
+    reset_failure_diagnostics_for_tests_8616()
+    item = SimpleNamespace(index=4, function=run.func, function_cfg=None)
+    result = cli._read_serial_clean_worker_result_8616(path, item=item, debug_output="")
+    merge_result_diagnostics_8616(result, function_addr=run.func.addr, function_name=run.func.name)
+    report = build_failure_diagnostics_report_8616()
+    summary, failures = report["summary"], report["failures"]
+    assert isinstance(summary, dict) and summary["functions"] == 1
+    assert isinstance(failures, list) and len(failures) == 1
+    failure = failures[0]
+    assert failure["terminal"]["layer"] == "semantics"
+    assert failure["details"]["refusals"][0]["block_addr"] == 0x26FB
+    assert failure["index"] == 4
+    assert failure["execution_origin"] == "clean_process"

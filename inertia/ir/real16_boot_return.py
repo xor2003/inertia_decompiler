@@ -1,0 +1,396 @@
+"""Layer: IR.
+Responsibility: Bind nested native returns to the observed DOS boot prefix.
+"""
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable, Container
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+from inertia.frontend.real16_kvikdos_startup import startup_policy
+from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    DirectCallTargetResolver8616,
+    decoded_callsite_index_for_boundary_8616,
+)
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.semantics.direct_near_call_target_binding import (
+    DirectNearCallTargetBinding8616,
+    _construct_direct_near_call_target_binding_from_decoded_8616,
+    _consume_direct_near_call_target_binding_from_decoded_8616,
+)
+
+from . import entry_domain_call_preservation as owner
+from .core import IRBlock, IRFunctionArtifact
+from .real16_boot_entry_link import RawBootEntrySurface8616
+from .real16_declared_interrupt8616 import interrupt_call_vector_8616
+from .real16_invocation_domain import (
+    Real16CallChainLink8616,
+    Real16CallInvocation8616,
+    Real16InvocationDomain8616,
+    Real16InvocationFailure8616,
+    Real16InvocationKind8616,
+    _block_dominates_8616,
+    _DeclaredCallChainConstruction8616,
+    _DeclaredInvocationConstruction8616,
+    _derive_invocation_domain_8616,
+    _domain_from_derivation_8616,
+    _invocation_boot_evidence_8616,
+    _invocation_use_bound_8616,
+    _retain_accepted_chain_parent_replay_8616,
+    prove_fresh_real16_chained_invocation_domain_8616,
+    real16_native_census_import_8616,
+)
+
+if TYPE_CHECKING:
+    from .entry_domain_call_preservation import EntryDomainCallPreservation8616, Real16InvocationSource8616
+
+
+def _consumed_interrupt_sites(scope: Real16InvocationDomain8616) -> set[int]:
+    """Identify lifted interrupts already covered by the proven return census.
+
+    Their bytes belong to the retained callee boundary. They consume a
+    service receipt instead of introducing another native callee surface.
+    """
+    chain = scope.chain
+    if not isinstance(chain, Real16CallChainLink8616) or not scope.service_consumptions:
+        return set()
+    sites = {receipt.callsite_addr for receipt in scope.service_consumptions}
+    blocks = cast(tuple[IRBlock, ...], chain.callee_artifact.blocks)
+    return {
+        row.addr for block in blocks if block.addr in cast(Container[int], scope.path_block_addrs)
+        for row in block.instrs if row.op == "CALL" and type(row.addr) is int
+        and row.addr in sites and interrupt_call_vector_8616(row) is not None
+    }
+
+
+def _returns_recheckable(records: tuple[EntryDomainCallPreservation8616, ...]) -> bool:
+    """Permit sharing only when native boundary checks cover every earlier return.
+
+    Segment summaries and probe templates have their own live evidence.
+    They still require a fresh replay. Nested returns must have the actual
+    entry records on the scope that the invocation verifier walks.
+    """
+    pending = list(records)
+    seen: set[int] = set()
+    while pending:
+        record = pending.pop()
+        if id(record) in seen:
+            continue
+        seen.add(id(record))
+        if type(record) is not owner.EntryDomainCallPreservation8616 or record.failure is not None:
+            return False
+        callee = record.callee
+        if callee is None or callee.state.call_preservations or callee.state.probe_call_retentions:
+            return False
+        if not callee.callsite_addrs:
+            continue
+        scope = callee.state.invocation_scope
+        if not isinstance(scope, Real16InvocationDomain8616):
+            return False
+        nested = scope.entry_call_preservations
+        if type(nested) is not tuple or not all(type(row) is owner.EntryDomainCallPreservation8616 for row in nested):
+            return False
+        verified = cast("tuple[EntryDomainCallPreservation8616, ...]", nested)
+        native_sites = {row.callsite_addr for row in verified}
+        service_sites = _consumed_interrupt_sites(scope)
+        if native_sites & service_sites or set(callee.state.return_call_retentions) != native_sites | service_sites:
+            return False
+        pending.extend(verified)
+    return True
+
+
+@dataclass(frozen=True)
+class RawBootCallRequest8616:
+    """Inputs to construct a caller domain after the binder reads the native CALL."""
+
+    source: Real16InvocationSource8616
+    callsite_addr: int
+    prior: tuple[EntryDomainCallPreservation8616, ...]
+
+    def construct(
+        self, project: object, block: IRBlock, surface: RawBootEntrySurface8616, target: int,
+    ) -> Real16CallInvocation8616 | None:
+        """Admit the fresh derivation inside this binding only. Later consumers still replay."""
+        source, site = self.source, self.callsite_addr
+        if type(surface) is not RawBootEntrySurface8616 or type(self.prior) is not tuple:
+            return None
+        if source.declared_services or owner.direct_evidence_deadline_expired_8616(project):
+            return None
+        derived = _derive_invocation_domain_8616(
+            project, None, site, source.boot, source.boot_recompute, (),
+            chain=surface, entry_call_preservations=self.prior,
+        )
+        premise = _domain_from_derivation_8616(
+            project, None, site, source.boot, source.boot_recompute, (), self.prior, (),
+            Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH, surface, derived,
+        )
+        if not premise._complete_with_fresh_derivation_8616(derived):
+            return None
+        if not _invocation_use_bound_8616(
+            premise, project=project, block=block, callsite_addr=site, target_addr=target,
+        ):
+            return None
+        if _returns_recheckable(self.prior):
+            _retain_accepted_chain_parent_replay_8616(premise, derived)
+        return Real16CallInvocation8616(premise, site, target, project, block)
+
+
+def _descend(
+    project: object, parent: Real16InvocationDomain8616 | RawBootCallRequest8616, body: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, resolver: DirectCallTargetResolver8616,
+) -> Real16CallChainLink8616 | None:
+    """Match a single native CALL, its indexed target and its authenticated parent state."""
+    site = parent.callsite_addr
+    pairs = [(block, row) for block in cast(tuple[IRBlock, ...], body.blocks) for row in block.instrs
+             if row.addr == site and row.op == "CALL"]
+    if len(pairs) != 1 or owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    index = decoded_callsite_index_for_boundary_8616(project, boundary, direct_target_resolver=resolver).index
+    if index is None:
+        return None
+    decoded = owner._decoded_entry_for_callsite_8616(
+        index, boundary, owner._decoded_instruction_map_8616(boundary), site, resolver,
+    )
+    if decoded is None or decoded.caller_start != body.function_addr:
+        return None
+    block, instruction = pairs[0]
+    if isinstance(parent, RawBootCallRequest8616):
+        surface = RawBootEntrySurface8616(body, boundary)
+        request = parent
+        proof = _construct_direct_near_call_target_binding_from_decoded_8616(
+            project, block=block, instruction=instruction, decoded=decoded,
+            factory=lambda: request.construct(project, block, surface, decoded.target_addr),
+        )
+        if proof.invocation is None:
+            return None
+        parent = proof.invocation.premise
+    else:
+        proof = _consume_direct_near_call_target_binding_from_decoded_8616(
+            project, block=block, instruction=instruction, decoded=decoded, invocation=parent,
+            consumer=lambda candidate: candidate.complete,
+        )
+    if proof.failure is not None or owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    bounds = owner._scoped_callee_boundary_8616(project, decoded.target_addr, decoded, caller_scope=parent)
+    if bounds is None or owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    callee = real16_native_census_import_8616(project, bounds)
+    if callee is None:
+        return None
+    return Real16CallChainLink8616(
+        parent, index, decoded, body, boundary, parent.callsite_call_state, callee, bounds, entry_binding=proof,
+    )
+
+
+def _derive(
+    project: object, link: Real16CallChainLink8616, target: int,
+    records: tuple[EntryDomainCallPreservation8616, ...],
+) -> Real16InvocationDomain8616 | None:
+    """Retain the original launch and proof budget for every prefix."""
+    if owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    parent = link.parent
+    return prove_fresh_real16_chained_invocation_domain_8616(
+        project, None, target, boot=parent.boot, boot_recompute=parent.boot_recompute,
+        chain=link, declared_services=parent.declared_services, entry_call_preservations=records,
+    )
+
+
+def _single_return(body: IRFunctionArtifact) -> int | None:
+    """Require a unique near return before requesting its reachability proof."""
+    sites = [row.addr for block in cast(tuple[IRBlock, ...], body.blocks) for row in block.instrs if row.op == "RET"]
+    return sites[0] if len(sites) == 1 and type(sites[0]) is int else None
+
+
+def _record(
+    project: object, link: Real16CallChainLink8616, terminal: Real16InvocationDomain8616,
+    resolver: DirectCallTargetResolver8616,
+) -> EntryDomainCallPreservation8616 | None:
+    """Consume a scoped return only at its own native caller row."""
+    if owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    collected = owner.collect_entry_domain_call_preservations_8616(
+        project, link.callsite_artifact, link.callsite_boundary, direct_target_resolver=resolver,
+        selected_callsites=frozenset((link.callsite.callsite_addr,)), return_domain=terminal,
+    )
+    rows = cast("tuple[EntryDomainCallPreservation8616, ...]", collected)
+    return rows[0] if len(rows) == 1 and rows[0].failure is None else None
+
+
+def _child_record(
+    project: object, link: Real16CallChainLink8616, site: int,
+    resolver: DirectCallTargetResolver8616, records: tuple[EntryDomainCallPreservation8616, ...],
+) -> EntryDomainCallPreservation8616 | None:
+    """Construct the caller prefix only after the child binding checked its native bytes."""
+    body, boundary = link.callee_artifact, link.callee_boundary
+    pairs = [(b, i) for b in cast(tuple[IRBlock, ...], body.blocks) for i in b.instrs
+             if i.addr == site and i.op == "CALL"]
+    if len(pairs) != 1:
+        return None
+    block, instruction = pairs[0]
+    index = decoded_callsite_index_for_boundary_8616(project, boundary, direct_target_resolver=resolver).index
+    if index is None:
+        return None
+    row = owner._decoded_entry_for_callsite_8616(
+        index, boundary, owner._decoded_instruction_map_8616(boundary), site, resolver,
+    )
+    if row is None:
+        return None
+    bounds = owner._scoped_callee_boundary_8616(project, row.target_addr, row)
+    if bounds is None:
+        return None
+    raw = real16_native_census_import_8616(project, bounds)
+    if raw is None:
+        return None
+    candidates = _child_return_sites(raw)
+    if not candidates:
+        return None
+    scope = _derive(project, link, body.function_addr, records)
+    if scope is None:
+        return None
+
+    def bind(factory: Callable[[], Real16CallInvocation8616 | None]) -> DirectNearCallTargetBinding8616:
+        """Run the native binding before the single-use caller factory."""
+        return _construct_direct_near_call_target_binding_from_decoded_8616(
+            project, block=block, instruction=instruction, decoded=row, factory=factory,
+        )
+
+    request = _DeclaredCallChainConstruction8616(
+        _DeclaredInvocationConstruction8616(
+            project, link, site, scope.boot, scope.boot_recompute,
+            entry_call_preservations=cast(tuple[object, ...], scope.entry_call_preservations),
+            declared_services=scope.declared_services, required_scope=scope,
+        ), index, row, block, raw, bounds, bind,
+    )
+    return _prove_child_exit(project, candidates, request, resolver)
+
+
+def _child_return_sites(body: IRFunctionArtifact) -> tuple[int, ...]:
+    """Schedule native exits by CFG distance, without treating proximity as evidence."""
+    blocks = {block.addr: block for block in cast(tuple[IRBlock, ...], body.blocks)}
+    pending = deque([body.function_addr])
+    seen: set[int] = set()
+    sites: list[int] = []
+    while pending:
+        address = pending.popleft()
+        if address in seen or address not in blocks:
+            continue
+        seen.add(address)
+        block = blocks[address]
+        sites.extend(row.addr for row in block.instrs if row.op == "RET" and type(row.addr) is int)
+        pending.extend(block.successor_addrs)
+    return tuple(sites)
+
+
+def _prove_child_exit(
+    project: object, candidates: tuple[int, ...], request: _DeclaredCallChainConstruction8616,
+    resolver: DirectCallTargetResolver8616,
+) -> EntryDomainCallPreservation8616 | None:
+    """Require the native return projection to prove exactly one live exit in the full body."""
+    for target in candidates:
+        if owner.direct_evidence_deadline_expired_8616(project):
+            break
+        record = _consume_child_return(project, target, request, resolver, multiple=len(candidates) > 1)
+        if record is not None:
+            return record
+    return None
+
+
+def _consume_child_return(
+    project: object, target: int, request: _DeclaredCallChainConstruction8616,
+    resolver: DirectCallTargetResolver8616, *, multiple: bool,
+) -> EntryDomainCallPreservation8616 | None:
+    """Admit the child only with the newly constructed chain and its complete return proof."""
+    if owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    scope = request.caller
+    derived = _derive_invocation_domain_8616(
+        project, None, target, scope.boot, scope.boot_recompute, (),
+        declared_services=scope.declared_services, construction=request,
+    )
+    child = derived.constructed_chain
+    if child is None or child.entry_binding is None:
+        return None
+    terminal = _domain_from_derivation_8616(
+        project, None, target, scope.boot, scope.boot_recompute, (), (), scope.declared_services,
+        Real16InvocationKind8616.CALL_CHAINED, child, derived,
+    )
+    if not terminal._complete_with_fresh_derivation_8616(derived):
+        return None
+    if multiple:
+        from .scoped_return_reachability import ScopedNativeReturnView8616
+
+        view = ScopedNativeReturnView8616.from_return_domain(child.callee_artifact, child.callee_boundary, terminal)
+        if view.cfg_projection_for(terminal) is None:
+            return None
+    return _record(project, child, terminal, resolver)
+
+
+def _return_suffix(
+    body: IRFunctionArtifact, target: int,
+) -> tuple[int, ...]:
+    """Visit dominating call blocks in entry order. The census still proves each invocation."""
+    blocks = {block.addr: block for block in cast(tuple[IRBlock, ...], body.blocks)}
+    ends = [block for block in blocks.values() if any(row.addr == target for row in block.instrs)]
+    if len(ends) != 1:
+        return ()
+    # Every path to a later dominator visits earlier ones first, even across joins.
+    pending = [body.function_addr]
+    seen: set[int] = set()
+    calls: list[int] = []
+    while pending:
+        addr = pending.pop()
+        if addr in seen or addr not in blocks:
+            continue
+        seen.add(addr)
+        current = blocks[addr]
+        # Interrupts also lift to CALL. Only the invocation census can discharge a service.
+        sites = [
+            row.addr for row in current.instrs
+            if row.op == "CALL" and type(row.addr) is int and interrupt_call_vector_8616(row) is None
+        ]
+        if sites and _block_dominates_8616(body, current, ends[0]):
+            calls.extend(sites)
+        if current is ends[0]:
+            return tuple(calls)
+        pending.extend(current.successor_addrs)
+    return ()
+
+
+def prove_nested_boot_return_8616(
+    project: object, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
+) -> Real16InvocationDomain8616 | None:
+    """Prove each direct call in the return suffix, then independently prove the whole return."""
+    body = link.callee_artifact
+    target = _single_return(body)
+    if target is None:
+        return None
+    records: tuple[EntryDomainCallPreservation8616, ...] = ()
+    for site in _return_suffix(body, target):
+        record = _child_record(project, link, site, resolver, records)
+        if record is None:
+            return None
+        records += (record,)
+    return _derive(project, link, target, records)
+
+
+def boot_return_record_8616(
+    project: object, source: Real16InvocationSource8616, body: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, site: int, prior: tuple[EntryDomainCallPreservation8616, ...],
+) -> EntryDomainCallPreservation8616 | None:
+    """Attempt launch-bound service returns before falling back to ordinary prefix collection."""
+    if source.declared_services or owner.direct_evidence_deadline_expired_8616(project):
+        return None
+    boot = _invocation_boot_evidence_8616(source.boot)
+    if isinstance(boot, Real16InvocationFailure8616) or boot.entry_linear != body.function_addr:
+        return None
+    if startup_policy(boot.environment) is None:
+        return None
+    parent = RawBootCallRequest8616(source, site, prior)
+    resolver = cast(DirectCallTargetResolver8616, owner._premise_target_resolver_8616(project))
+    link = _descend(project, parent, body, boundary, resolver)
+    if link is None:
+        return None
+    terminal = prove_nested_boot_return_8616(project, link, resolver)
+    return None if terminal is None else _record(project, link, terminal, resolver)

@@ -17,7 +17,7 @@ from __future__ import annotations
 import builtins
 import operator
 import typing
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import field, fields, is_dataclass
 from enum import Enum, EnumType
 from itertools import pairwise
@@ -127,20 +127,24 @@ def _standard_enum_repr_8616(value: object) -> cython.bint:
 def _pure_mapping_atoms_8616(items: object) -> cython.bint:
     """Require pure builtin repr without expanding repeated tuple descendants."""
     item: object
-    pending = list(items)
-    seen: set[cython.longlong] = set()
+    pending: list[object] = list(items)
+    seen: set[int] = set()
+    seen_count: cython.Py_ssize_t = 0
     while pending:
         item = pending.pop()
         item_type = type(item)
+        if item_type is tuple:
+            # Exact tuples need no enum inspection. A single set insertion
+            # detects shared descendants without a second lookup per node.
+            seen.add(id(item))
+            if len(seen) != seen_count:
+                seen_count = len(seen)
+                pending.extend(cast("tuple[ValidationGenerationAtom8616, ...]", item))
+            continue
         if item is None or item_type is bool or item_type is int or item_type is str:
             continue
-        if _standard_enum_repr_8616(item):
-            continue
-        if item_type is not tuple:
+        if not _standard_enum_repr_8616(item):
             return False
-        if id(item) not in seen:
-            seen.add(id(item))
-            pending.extend(cast("tuple[ValidationGenerationAtom8616, ...]", item))
     return True
 
 
@@ -177,6 +181,7 @@ class ValidationGenerationAtomBuilder8616:
     so mutations between builds are still observed exactly as before.
     """
 
+    share_snapshot_roots: bool = False
     _active: object = field(default_factory=dict, init=False)
     _context_memo: object = field(default_factory=dict, init=False)
     _context_references: cython.longlong = field(default=0, init=False)
@@ -205,18 +210,14 @@ class ValidationGenerationAtomBuilder8616:
 
     @cython.ccall
     def _begin_root(self) -> None:
-        """Keep one memo for the whole builder session (one snapshot request).
+        """Reset both memo tables between independent public reads.
 
-        Each builder instance serves exactly one generation snapshot: its
-        field reads happen back-to-back with no production code between
-        them, so a field subtree cannot go stale within the session. The
-        memo pins every cached ``value`` reference, so object identities
-        cannot be reused while an entry is live. Clearing between roots
-        rebuilt shared subtrees once per field (7M atom visits per
-        validation round on CMP16 main, 2026-11-20).
+        The summary owner opts into sharing for one uninterrupted snapshot
+        only. Independent callers can mutate even acyclic children between
+        reads. Nested requests must retain the active cycle guards.
         """
-        return
-        if not self._active:
+        if not self.share_snapshot_roots and not self._active:
+            cast("dict[int, object]", self._memo).clear()
             self._context_memo.clear()
             self._context_references = 0
 
@@ -327,6 +328,11 @@ class ValidationGenerationAtomBuilder8616:
             except AttributeError:
                 field_atoms.append((field_name, ("missing", field_name)))
                 continue
+            # Exact scalar leaves never consult or modify the graph memo.
+            # Preserve the general dispatch for subclasses and enums.
+            if field_value is None or type(field_value) is int or type(field_value) is str or type(field_value) is bool:
+                field_atoms.append((field_name, field_value))
+                continue
             field_atom, field_cacheable = atom_with_cacheability(field_value)
             field_atoms.append((field_name, field_atom))
             cacheable = cacheable and field_cacheable
@@ -404,17 +410,17 @@ class ValidationGenerationAtomBuilder8616:
         value: object,
     ) -> object:
         """Normalize one non-active, non-memoized compound value."""
-        container_atom: object
-        field_value: object
-        field_name: object
         value_type = type(value)
         # Exact builtin containers are never dataclass instances, so identity
         # dispatch reproduces the general branch order below without adding
         # a frame per nesting level and without invoking arbitrary metaclass
         # __hash__/__eq__ on the value's class.
-        container_atom = _EXACT_CONTAINER_ATOMS_8616.get(id(value_type))
-        if container_atom is not None:
-            return container_atom(self, value)
+        if value_type is dict:
+            return self._mapping_atom(cast("Mapping[object, object]", value))
+        if value_type is list or value_type is tuple:
+            return self._sequence_atom(cast("Sequence[object]", value))
+        if value_type is set or value_type is frozenset:
+            return self._set_atom(cast("Set[object]", value))
         if is_dataclass(value) and not isinstance(value, type):
             return self._dataclass_atom(value)
         if isinstance(value, Mapping):
@@ -424,6 +430,13 @@ class ValidationGenerationAtomBuilder8616:
         if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
             return self._sequence_atom(value)
 
+        return self._external_surface_atom(value, value_type)
+
+    @cython.ccall
+    def _external_surface_atom(self, value: object, value_type: type[object]) -> object:
+        """Read the optional fields at the third-party angr/codegen boundary."""
+        field_value: object
+        field_name: object
         semantic_fields: list[ValidationGenerationAtom8616] = []
         cacheable = True
         atom_with_cacheability = self._atom_with_cacheability
@@ -444,36 +457,6 @@ class ValidationGenerationAtomBuilder8616:
         return ("opaque", _qualified_type_name_8616(value_type), id(value)), True
 
 
-_ContainerAtomMethod8616 = Callable[
-    [ValidationGenerationAtomBuilder8616, object],
-    tuple[ValidationGenerationAtom8616, bool],
-]
-
-
-# Strongly retain the builtin container types so their ids are stable and
-# can never be reused by another class for the table's whole lifetime.
-_EXACT_CONTAINER_TYPES_8616 = (dict, list, tuple, set, frozenset)
-
-# Exact builtin containers are never dataclass instances, so they reach the
-# same branch as the general isinstance order inside ``_uncached_atom``.
-# The table is keyed by ``id`` of the strongly retained builtin types, so
-# lookup hashes an int and never invokes arbitrary metaclass
-# ``__hash__``/``__eq__`` on the value's class; an unhashable or
-# equality-poisoned class misses the table and falls through to the same
-# isinstance order as before. The single cast records that the table only
-# ever pairs a builtin with its matching container handler.
-_EXACT_CONTAINER_ATOMS_8616 = cast(
-    "dict[int, _ContainerAtomMethod8616]",
-    {
-        id(dict): ValidationGenerationAtomBuilder8616._mapping_atom,
-        id(list): ValidationGenerationAtomBuilder8616._sequence_atom,
-        id(tuple): ValidationGenerationAtomBuilder8616._sequence_atom,
-        id(set): ValidationGenerationAtomBuilder8616._set_atom,
-        id(frozenset): ValidationGenerationAtomBuilder8616._set_atom,
-    },
-)
-
-
 @cython.ccall
 def build_validation_generation_atom_8616(
     value: object,
@@ -492,20 +475,32 @@ class _PureAtomComparison8616(Enum):
 
 @cython.ccall
 def _queue_tuple_comparisons_8616(
-    pending: object,
-    left: object,
-    right: object,
+    pending: list[tuple[ValidationGenerationAtom8616, ValidationGenerationAtom8616] | None],
+    left: tuple[ValidationGenerationAtom8616, ...],
+    right: tuple[ValidationGenerationAtom8616, ...],
 ) -> None:
     """Schedule common-prefix comparisons before checking unequal lengths.
 
     None is a work-item marker for unequal lengths, never an atom pair.
     A custom equality method in the common prefix must precede this mismatch.
     """
-    if operator.ne(len(left), len(right)):
+    if len(left) != len(right):
         pending.append(None)
     count = min(len(left), len(right))
     for index in range(count - 1, -1, -1):
-        pending.append((left[index], right[index]))
+        first, second = left[index], right[index]
+        if first is second:
+            continue
+        # A dataclass field often has identical name and value objects in
+        # both snapshots. Exact tuples compare their elements by identity
+        # before calling equality. No subclass protocol is bypassed.
+        if (
+            type(first) is tuple and type(second) is tuple
+            and len(first) == 2 == len(second)
+            and first[0] is second[0] and first[1] is second[1]
+        ):
+            continue
+        pending.append((first, second))
 
 
 @cython.ccall

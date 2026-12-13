@@ -12,10 +12,10 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import enum
 
 import builtins
 import dataclasses
+import enum
 import hashlib
 import operator
 import os
@@ -532,19 +532,15 @@ def _scoped_reuse_context_current_8616(
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
                 _rp_f.write("[pass] RP ctx-function-differs\n")
         return False
-    if not (scoped.source_ir is source_ir
-            or _ir_artifact_digest_8616(scoped.source_ir)
-            == _ir_artifact_digest_8616(source_ir)):
+    if scoped.source_ir is not source_ir:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
                 _rp_f.write("[pass] RP ctx-source-digest-mismatch\n")
         return False
-    if not (entry.bundle.artifact is source_ir
-            or _ir_artifact_digest_8616(entry.bundle.artifact)
-            == _ir_artifact_digest_8616(source_ir)):
+    if entry.bundle.artifact is not source_ir:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-                _rp_f.write("[pass] RP ctx-bundle-digest-mismatch\n")
+                _rp_f.write("[pass] RP ctx-bundle-identity-mismatch\n")
         return False
     if scoped.scope is not entry.scope or scoped.view is not entry.view:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
@@ -622,8 +618,10 @@ def _admit_retained_projection_8616(
     scoped = projection.scoped_input
     codegen_identity = projection.matches_codegen(raw_ir, function_ssa)
     recorded_digest = projection.source_digest
+    # Scoped proofs bind the actual raw attachments. Equal bytes cannot
+    # establish which IR, source function and SSA supplied the entry.
     codegen_content = codegen_identity or (
-        recorded_digest is not None
+        scoped is None and entry is None and recorded_digest is not None
         and _ir_artifact_digest_8616(raw_ir) == recorded_digest
     )
     restore = not codegen_content
@@ -885,12 +883,6 @@ def _reusable_projection_8616(
         project=project,
         function=function,
     )
-    if admission is not None and existing_projection.function_ssa is not existing_ssa:
-        # Digest-admitted reuse: the projection's artifacts were built from
-        # content-identical IR, but the boundary still carries its own raw
-        # imports. Re-attach the semantic artifacts so downstream consumers
-        # observe the semantic SSA this reuse stands for.
-        _attach_semantic_artifacts_8616(boundary, existing_projection)
     if admission is None:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
@@ -913,8 +905,11 @@ def _reusable_projection_8616(
             "native call Semantics premise changed during reauthentication",
             layer="semantics",
         )
-    if admission.restore:
+    # No publication may precede the accounting and attachment checks.
+    # Even a legitimate raw reattachment changes the very slots sealed above.
+    if admission.restore or existing_projection.function_ssa is not existing_ssa:
         _attach_semantic_artifacts_8616(boundary, existing_projection)
+    if admission.restore:
         _record_function_info_8616(
             function,
             existing_projection.outputs,
@@ -1058,6 +1053,20 @@ def _record_function_info_8616(
         info["x86_16_call_outputs"] = outputs.to_dict()
 
 
+def _entry_jump_diagnostics_8616(source: IRFunctionArtifact) -> dict[str, object]:
+    """Report path refusals and the separate call census without inferring causal links."""
+    summary = source.summary
+    if not isinstance(summary, dict):
+        return {}
+    domain = summary.get("entry_jump_domain")
+    if not isinstance(domain, dict):
+        return {}
+    return {
+        "entry_jump_refusals": domain.get("refusals"),
+        "entry_call_failures": summary.get("entry_call_failures"),
+    }
+
+
 @cython.ccall
 def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cython.bint:
     """Replace raw function SSA with the Semantics-enriched production artifact."""
@@ -1128,6 +1137,7 @@ def apply_x86_16_call_stack_effects_8616(project: object, codegen: object) -> cy
                 "function_addr": source_ir.function_addr,
                 "failure": FunctionIRArtifactFailure8616.ARTIFACT_REFUSED.value,
                 "refusals": [refusal.to_dict() for refusal in iter(source_ir.refusals)],
+                **_entry_jump_diagnostics_8616(source_ir),
             },
         )
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):

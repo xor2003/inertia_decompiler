@@ -227,7 +227,13 @@ def test_clean_worker_parent_reuses_validated_result_without_second_process(monk
         dump_layer_dir=tmp_path / "layers",
         dump_layer_filter="",
     )
-    context = SimpleNamespace(args=args, project=SimpleNamespace(), lst_metadata=None)
+    code = b"\x90" * 16 + bytes.fromhex("558bec5dc3")
+    project = SimpleNamespace(
+        arch=SimpleNamespace(name="86_16"), entry=0x1000,
+        loader=SimpleNamespace(memory=SimpleNamespace(load=lambda start, size: code[:size])),
+    )
+    metadata = SimpleNamespace(code_ranges={0x0FF0: (0x0FF0, 0x1005)}, absolute_addrs=True, code_labels={0x1000: "sub_1000"})
+    context = SimpleNamespace(args=args, project=project, lst_metadata=metadata)
     item = cli_core.FunctionWorkItem(
         index=1,
         function_cfg=SimpleNamespace(),
@@ -270,11 +276,6 @@ def test_clean_worker_parent_reuses_validated_result_without_second_process(monk
 
     monkeypatch.setattr(cli_core, "run_captured_subprocess_tree", fake_run)
     monkeypatch.setattr(cli_core, "_ARCHITECTURE_GUARD_STATUS_8616", True)
-    monkeypatch.setattr(
-        cli_core,
-        "_canonicalize_direct_addr_from_sidecar_padding_8616",
-        lambda *_args: SimpleNamespace(canonical_addr=0x1000),
-    )
 
     first = cli_core._run_serial_clean_process_work_item_8616(context, item, timeout=60)
     cached_only = cli_core._run_serial_clean_process_work_item_8616(
@@ -351,6 +352,7 @@ def test_serial_clean_worker_bypasses_parent_owned_direct_lock(monkeypatch):
 @pytest.mark.parametrize(
     ("returncode", "diagnostics", "status", "stage", "skip"),
     [
+        (None, "", "timeout", "clean_process_decompilation", True),
         (1, '[inertia-terminal] {"schema": 1, "status": "timeout"}\n', "timeout", "clean_process_decompilation", True),
         (0, '[inertia-terminal] {"schema": 1, "status": "timeout"}\n', "timeout", "clean_process_decompilation", True),
         (1, "worker timed out (unstructured prose)\n", "error", "clean_process_decompilation", False),
@@ -362,6 +364,9 @@ def test_clean_worker_terminal_failure_transport(
     monkeypatch, tmp_path, returncode, diagnostics, status, stage, skip
 ):
     """Child terminal records survive failed process transport without prose guessing."""
+    from inertia.cli import failure_diagnostics as reports
+
+    reports.reset_failure_diagnostics_for_tests_8616()
     _redirect_cache(monkeypatch, tmp_path / "cache")
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ\x00\x01")
@@ -375,7 +380,7 @@ def test_clean_worker_terminal_failure_transport(
     )
     context = SimpleNamespace(args=args, project=SimpleNamespace(), lst_metadata=None)
     item = cli_core.FunctionWorkItem(
-        index=1, function_cfg=SimpleNamespace(), function=SimpleNamespace(addr=0x1000),
+        index=1, function_cfg=SimpleNamespace(), function=SimpleNamespace(addr=0x1000, name="target"),
         recovery_addr=0x1000,
     )
     monkeypatch.setattr(cli_core, "_canonicalize_direct_addr_from_sidecar_padding_8616", lambda *_: None)
@@ -383,6 +388,11 @@ def test_clean_worker_terminal_failure_transport(
         cli_core, "run_captured_subprocess_tree",
         lambda command, **kwargs: subprocess.CompletedProcess(command, returncode, stdout="", stderr=diagnostics),
     )
+    if returncode is None:
+        def expire(command, **kwargs):
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+        monkeypatch.setattr(cli_core, "run_captured_subprocess_tree", expire)
     result = cli_core._run_serial_clean_process_work_item_8616(context, item, timeout=60)
     assert result is not None
     assert result.status == status
@@ -390,6 +400,17 @@ def test_clean_worker_terminal_failure_transport(
     assert result.skip_heavy_fallbacks is skip
     assert result.debug_output == diagnostics
     assert result.execution_origin is cli_core.FunctionWorkExecutionOrigin8616.CLEAN_PROCESS
+    if status == "timeout":
+        for _ in range(2):
+            reports.merge_result_diagnostics_8616(result, function_addr=0x1000, function_name="target")
+        failures = reports.build_failure_diagnostics_report_8616()["failures"]
+        assert len(failures) == 1
+        deadline = failures[0]["details"]["deadline"]
+        assert deadline["source"] == ("parent_watchdog" if returncode is None else "worker_terminal")
+        assert deadline["requested_seconds"] == 60
+        assert deadline["outer_limit_seconds"] == 105
+        assert failures[0]["function_name"] == "target"
+    reports.reset_failure_diagnostics_for_tests_8616()
     assert not list((tmp_path / "cache").rglob("*.json"))
 
 
@@ -427,7 +448,7 @@ def test_known_nonoptimized_fallback_respects_terminal_skip(monkeypatch, skip):
 @pytest.mark.parametrize("skip", [False, True])
 @pytest.mark.parametrize("sidecar", ["lst", "cod"])
 @pytest.mark.parametrize("partial", [None, "int partial(void) { return 1; }"])
-def test_emission_terminal_skip_blocks_preemission_retry(monkeypatch, skip, sidecar, partial):
+def test_emission_terminal_skip_blocks_preemission_retry(monkeypatch, skip, sidecar, partial, capsys, tmp_path):
     """Terminal skip survives the complete emission entry point even with sidecars."""
     project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
     function = SimpleNamespace(addr=0x1000, name="sub_1000", project=project)
@@ -453,12 +474,10 @@ def test_emission_terminal_skip_blocks_preemission_retry(monkeypatch, skip, side
         return (0, 1)
 
     monkeypatch.setattr(cli_core, "_emit_function_result_fallback_lanes_8616", fallback)
-    partial_emissions = []
-    monkeypatch.setattr(cli_core, "_emit_partial_payload_block_8616", lambda *args: partial_emissions.append(args))
     metadata = object()
     outcome = cli_core._emit_function_result(
         item, result, project=project,
-        args=SimpleNamespace(addr=None, show_asm=False, timeout=60, output_c_dir=None),
+        args=SimpleNamespace(addr=None, show_asm=False, timeout=60, output_c_dir=None, binary=tmp_path / "test.exe", alternate_source_c=False),
         lst_metadata=metadata if sidecar == "lst" else None,
         cod_metadata=metadata if sidecar == "cod" else None,
         synthetic_globals=None, precise_sidecar_regions=False,
@@ -467,7 +486,8 @@ def test_emission_terminal_skip_blocks_preemission_retry(monkeypatch, skip, side
     )
     assert outcome == ((0, 1) if skip else (1, 0))
     assert len(calls) == (0 if skip else 1)
-    assert len(partial_emissions) == (1 if skip and partial is not None else 0)
+    if partial is not None:
+        assert capsys.readouterr().out.count(partial) == int(skip)
 
 
 @pytest.mark.parametrize("skip", [False, True])
@@ -482,3 +502,30 @@ def test_validation_failed_retry_gate_respects_terminal_skip(skip):
         SimpleNamespace(addr=None), SimpleNamespace(arch=SimpleNamespace(name="86_16")),
         result, object(), None,
     ) is (not skip)
+
+
+def test_distinct_clean_worker_timeout_attempts_retain_separate_records() -> None:
+    """Repeated emission of one timeout is distinct from a new attempt at that address."""
+    from inertia.cli import failure_diagnostics as reports
+
+    function = SimpleNamespace(addr=0x1000, name="target")
+    item = cli_core.FunctionWorkItem(index=1, function=function, function_cfg=object())
+    failed = cli_core.FunctionWorkResult(
+        index=1, function=function, function_cfg=item.function_cfg, status="timeout",
+        payload="deadline", debug_output="", failure_stage="decompilation",
+        execution_origin=cli_core.FunctionWorkExecutionOrigin8616.CLEAN_PROCESS,
+    )
+    reports.reset_failure_diagnostics_for_tests_8616()
+    try:
+        for seconds in (15, 20):
+            result = cli_core._attach_clean_worker_deadline_8616(
+                failed, function.addr, seconds, seconds + 45, cli_core.CleanWorkerDeadlineSource8616.WORKER_RESULT,
+            )
+            assert cli_core._accept_with_diagnostics_8616(item, result, SimpleNamespace()) is result
+            reports.merge_result_diagnostics_8616(result)
+        failures = reports.build_failure_diagnostics_report_8616()["failures"]
+        assert [entry["details"]["deadline"]["requested_seconds"] for entry in failures] == [15, 20]
+        assert len({entry["record_id"] for entry in failures}) == 2
+        assert all(entry["details"]["deadline"]["source"] == "worker_result" for entry in failures)
+    finally:
+        reports.reset_failure_diagnostics_for_tests_8616()

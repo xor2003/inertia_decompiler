@@ -228,7 +228,9 @@ def test_device_service_segments_require_the_current_return_census(repeat):
             project, block=block, instruction=call, decoded=row, invocation=parent, consumer=lambda d: d.complete,
         )
         boundary = exact_function_range_boundary_8616(project, head, head + len(callee))
+        assert boundary is not None
         raw = real16_native_census_import_8616(project, boundary)
+        assert raw is not None
         chain = Real16CallChainLink8616(parent, index, row, root, coverage.boundary, parent.callsite_call_state,
                                         raw, boundary, entry_binding=binding)
         scope = prove_real16_chained_invocation_domain_8616(
@@ -236,6 +238,8 @@ def test_device_service_segments_require_the_current_return_census(repeat):
             declared_services=(service,), chain=chain,
         )
         assert scope.complete, scope.failure
+        from inertia.ir.real16_boot_return import _return_suffix
+        assert _return_suffix(raw, head + len(callee) - 1) == ()
         view = ScopedNativeReturnView8616.from_return_domain(raw, boundary, scope)
         assert view.cfg_projection_for(scope) is not None
         expected = {head + interrupt_offset: frozenset({"cs", "ds", "es", "ss", "fs", "gs"})}
@@ -253,6 +257,15 @@ def test_device_service_segments_require_the_current_return_census(repeat):
                 selected_callsites={row.callsite_addr}, return_domain=scope,
             )
             assert record.complete_for(parent), record.failure
+            from inertia.ir.real16_boot_return import _returns_recheckable
+
+            assert _returns_recheckable((record,))
+            closure = record.callee
+            assert closure is not None
+            missing = replace(scope, service_consumptions=())
+            changed_state = replace(closure.state, invocation_scope=missing)
+            changed = replace(record, callee=replace(closure, state=changed_state))
+            assert not _returns_recheckable((changed,))
             entry.install_real16_invocation_source_8616(
                 project, entry.Real16InvocationSource8616(
                     boot, native._recompute, index, declared_services=(service,),
@@ -404,3 +417,64 @@ def test_nested_near_return_reaches_the_next_outer_call(mutation, leaf_code, mon
                 ds = dict(following.callsite_call_state)["ds"]
                 assert dict(following.callsite_memory.known)[(ds << 4) + 0x0200] == 0x5A
                 assert following.checked_store_count > 0
+
+
+@pytest.mark.parametrize("destination", [0x1070, 0x1071])
+@pytest.mark.parametrize("suffix", ["c3", "85c0 7502 9090 c3"])
+def test_automatic_boot_return_binds_nested_target(destination, suffix):
+    """Replay the caller, rejecting a redirected leaf that enters a non-returning loop."""
+    from inertia.ir import real16_boot_return as boots
+    from inertia.ir.real16_boot_return import _descend, prove_nested_boot_return_8616
+    assert boots.owner is entry
+
+    middle = bytes.fromhex("85c0 7502 ebfe e8") + (destination - 0x1059).to_bytes(2, "little") + bytes.fromhex(suffix)
+    project, _, root, boundary, resolver, _ = _forward_world(
+        helper_bytes=middle, leaf_bytes=bytes.fromhex("c3 ebfe"),
+    )
+    with native_import_request_8616():
+        parent = entry._caller_invocation_premise_8616(project, root, boundary, 0x1043, ())
+        assert parent is not None
+        link = _descend(project, parent, root, boundary, resolver)
+        assert link is not None
+        result = prove_nested_boot_return_8616(project, link, resolver)
+        if destination == 0x1071:
+            assert result is None
+        else:
+            assert result is not None and result.complete
+            assert result.callsite_addr == 0x1058 + len(bytes.fromhex(suffix))
+            assert isinstance(result.entry_call_preservations, tuple)
+            assert [row.callsite_addr for row in result.entry_call_preservations] == [0x1056]
+
+
+@pytest.mark.parametrize(("argument", "expected"), [(0x1234, 1), (0, 2), (None, None)])
+def test_nested_leaf_returns_require_one_live_exit(argument, expected):
+    """Derive the selected byte from a complete branch proof and refuse an unknown condition."""
+    from inertia.ir.real16_boot_return import _descend, _record, prove_nested_boot_return_8616
+
+    project, _, root, boundary, resolver, _ = _forward_world(
+        argument=argument or 0, known_argument=argument is not None,
+        helper_bytes=bytes.fromhex("e81d00 c3"),
+        leaf_bytes=bytes.fromhex("85c0 7406 c606000201 c3 c606000202 c3"),
+    )
+    with native_import_request_8616():
+        parent = entry._caller_invocation_premise_8616(project, root, boundary, 0x1043, ())
+        assert parent is not None
+        link = _descend(project, parent, root, boundary, resolver)
+        assert link is not None
+        result = prove_nested_boot_return_8616(project, link, resolver)
+        if expected is None:
+            assert result is None or not result.complete
+        else:
+            assert result is not None and result.complete
+            assert isinstance(result.entry_call_preservations, tuple)
+            record, = result.entry_call_preservations
+            terminal = record.callee.coverage.scoped_view.invocation_scope
+            assert terminal.callsite_addr == (0x1079 if expected == 1 else 0x107F)
+            outer = _record(project, link, result, resolver)
+            assert outer is not None
+            following = entry._caller_invocation_premise_8616(project, root, boundary, 0x1046, (outer,))
+            assert following is not None and following.complete and following.callsite_memory is not None
+            ds = dict(following.callsite_call_state)["ds"]
+            assert isinstance(following.callsite_memory.known, tuple)
+            known = dict(following.callsite_memory.known)
+            assert known[(ds << 4) + 0x200] == expected

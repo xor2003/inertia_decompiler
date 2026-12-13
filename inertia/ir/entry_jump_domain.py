@@ -699,12 +699,12 @@ def _segment_solve_terms_8616(blocks: object) -> cython.longlong:
 
 @cython.ccall
 def _joint_fetch_window_8616(heads: object) -> object:
-    """Intersect the selector fetch windows of the given loader-linear heads.
+    """Intersect the selector fetch windows of the given loader-linear byte positions.
 
     A selector ``s`` can fetch loader-linear ``h`` only when
     ``(s << 4) <= h <= (s << 4) + 0xFFFF``. The joint window is the
     intersection over every proof-relevant head; an empty intersection means
-    no single selector fetches both the root and the transfer.
+    no single selector fetches the root and the complete transfer.
     """
     head: object
     minimum = 0
@@ -733,7 +733,10 @@ def _window_invariant_target_8616(
     parent-jump entry theorem, evaluated without trusting any receipt.
     """
     window: object
-    window = _joint_fetch_window_8616((root, decoded.head))
+    # The IR admission authenticates the complete native instruction. The
+    # selector must fetch every byte through its last displacement byte.
+    # The next IP itself may wrap, so never require fetching next_head.
+    window = _joint_fetch_window_8616((root, decoded.head, decoded.next_head - 1))
     if window is None:
         return None
     target: cython.longlong = decoded.next_head + decoded.displacement

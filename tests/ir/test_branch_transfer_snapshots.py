@@ -14,7 +14,7 @@ from tests.ir.test_x86_16_invocation_edge_refinement import _branch, _live_sourc
 pytestmark = pytest.mark.decompiler
 
 
-def _run(artifact, *, pure=False, work=10000, iterations=64, **kwargs):
+def _run(artifact, *, pure=False, scheduled=False, work=10000, iterations=64, **kwargs):
     return owner.invocation_feasible_scope_8616(
         artifact=artifact,
         dangerous=frozenset(block.addr for block in artifact.blocks),
@@ -23,7 +23,8 @@ def _run(artifact, *, pure=False, work=10000, iterations=64, **kwargs):
         seed={"ax": 0, "cx": 0}, seed_memory=PathMemory8616(),
         apply_service=lambda *_: False, iteration_limit=iterations,
         deadline=time.monotonic() + 5, work_limit=work,
-        branch_snapshot_replay=(owner.BranchSnapshotReplay8616.PURE_TRANSFER
+        branch_snapshot_replay=(owner.BranchSnapshotReplay8616.EXECUTABLE_EDGES if scheduled else
+                                owner.BranchSnapshotReplay8616.PURE_TRANSFER
                                 if pure else owner.BranchSnapshotReplay8616.OBSERVABLE),
         **kwargs,
     )
@@ -153,9 +154,13 @@ def test_pure_entry_chain_excludes_expensive_dead_loop_before_fixpoint():
     assert actual.work_units < 100
 
 
-def test_completed_entry_pruning_does_not_repeat_the_same_fixpoint():
+def test_completed_entry_pruning_does_not_repeat_the_same_fixpoint(monkeypatch, request):
     """A round already run on its final pruned CFG needs no identical retry."""
     import sys
+
+    from tests.ir.source_module import load_source_module
+
+    monkeypatch.setattr(request.module, "owner", load_source_module(owner.__name__))
 
     artifact = _guarded_expensive_loop()
     calls = []
@@ -215,6 +220,12 @@ def test_replaced_collector_keeps_native_callee_on_fresh_replay(tmp_path, monkey
     def untrusted(*_args, **_kwargs):
         raise AssertionError("A changed observation producer cannot authorize pure replay")
 
+    if producer is owner._BranchTransferCollector8616:
+        class ChangedCollector(producer):
+            pass
+
+        monkeypatch.setattr(owner, "_BranchTransferCollector8616", ChangedCollector)
+        producer = ChangedCollector
     monkeypatch.setattr(producer, method, untrusted)
     seed = domain._PathState8616(
         {"cs": native.LOAD_SEGMENT, "ss": native.LOAD_SEGMENT + 0x10, "esp": 0x100, "ax": 0},
@@ -243,8 +254,8 @@ def test_interior_loop_header_skips_unreachable_expensive_body():
 def test_retained_terminal_branch_with_inert_repeat_matches_fresh_replay() -> None:
     """A callback-free branch can reuse its last converged integer edge observation."""
     artifact = _long_branch()
-    hooks = dict(apply_repeat=lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
-                 repeat_consult_noop=lambda _: True)
+    hooks = {"apply_repeat": lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
+             "repeat_consult_noop": lambda _: True}
     full = _run(artifact, **hooks)
     reused = _run(artifact, retain_pure_terminal=True, **hooks)
     assert full.converged and reused.converged
@@ -265,3 +276,51 @@ def test_declined_repeat_replays_terminal_branch() -> None:
         assert result.converged
         return visits, _observations(result)
     assert observed(True) == observed(False)
+
+
+def test_scheduled_calls_require_a_live_edge_and_a_confirmed_snapshot():
+    """An unreachable CALL contributes no effects, while the same reachable CALL still runs."""
+    artifact = _live_source_diamond()
+    live = list(artifact.blocks)
+    assert isinstance(live[3], IRBlock)
+    live[3] = replace(live[3], instrs=(IRInstr("CALL", None, (_value(100),), addr=30),))
+    artifact = replace(artifact, blocks=tuple(live))
+    calls = []
+
+    def apply_call(instruction, registers, memory):
+        calls.append(instruction.addr)
+        return False
+
+    baseline = _run(artifact, apply_call=apply_call)
+    assert 30 in calls
+    calls.clear()
+    actual = _run(artifact, scheduled=True, apply_call=apply_call)
+    assert _observations(actual) == _observations(baseline)
+    assert not calls
+    assert actual.work_units < baseline.work_units
+    blocks = list(artifact.blocks)
+    assert isinstance(blocks[0], IRBlock)
+    blocks[0] = replace(blocks[0], instrs=(*blocks[0].instrs[:-1], _branch(1, "bx", 0, 10)))
+    uncertain = _run(replace(artifact, blocks=tuple(blocks)), scheduled=True, apply_call=apply_call)
+    assert 30 in uncertain.live_blocks and 30 in calls
+
+
+def test_scheduled_edge_requires_agreement_after_callback():
+    """A differing call result on the snapshot walk invalidates the withheld edge."""
+    artifact = IRFunctionArtifact(0, (
+        IRBlock(0, (IRInstr("CALL", None, (_value(100),), addr=0),
+                    _branch(1, "ax", 1, 35)), successor_addrs=(35, 40)),
+        IRBlock(35, (IRInstr("NOP", None, (), addr=35),), successor_addrs=(40,)),
+        IRBlock(40, (IRInstr("RET", None, (), addr=40),)),
+    ))
+    calls = []
+
+    def change_answer(instruction, registers, memory):
+        registers["ax"] = int(bool(calls))
+        calls.append(instruction.addr)
+        return True
+
+    actual = _run(artifact, scheduled=True, apply_call=change_answer)
+    assert len(calls) >= 2
+    assert not actual.converged and not actual.infeasible_edges
+    assert actual.live_blocks == frozenset({0, 35, 40})

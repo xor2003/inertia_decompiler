@@ -28,7 +28,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from typing import Protocol, cast
 
@@ -51,8 +51,9 @@ from inertia.frontend.real16_device_info_response8616 import (
     program_device_query,
 )
 from inertia.frontend.real16_dosbox_entry_policy import DosBoxInt21EntryPolicy8616, dosbox_entry_policy_matches
-from inertia.frontend.real16_dosbox_resize import DosboxResizePolicy
+from inertia.frontend.real16_dosbox_resize import DosboxMcbEntry, DosboxResizePolicy
 from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
+from inertia.frontend.real16_kvikdos_startup import KvikdosStartupService, bind_startup_digest, startup_policy
 from inertia.frontend.real16_resize_response8616 import (
     INT21_RESIZE_FUNCTION_8616,
     RESIZE_CONVENTIONAL_END_8616,
@@ -1108,7 +1109,7 @@ def _service_policy_fields_8616(environment: object) -> object:
     return (*version_fields, *entry_fields)
 
 
-def _resize_digest_part_8616(resize: object) -> object:
+def _resize_digest_part_8616(resize: DeclaredResizeSurface8616 | None) -> bytes:
     """Serialize the declared resize surface into the environment digest.
 
     The KvikDOS tail profile keeps its exact legacy ``R`` encoding; the
@@ -1123,7 +1124,7 @@ def _resize_digest_part_8616(resize: object) -> object:
         resize.block_segment.to_bytes(2, "little")
         + resize.maximum.to_bytes(4, "little")
         + resize.metadata_linear.to_bytes(4, "little")
-        + resize.metadata
+        + cast(bytes, resize.metadata)
     )
     if resize.split_policy is not None:
         return b"K" + common
@@ -1134,12 +1135,37 @@ def _resize_digest_part_8616(resize: object) -> object:
         b"R\x02"
         + common
         + dosbox.psp_segment.to_bytes(2, "little")
-        + len(dosbox.chain).to_bytes(4, "little")
+        + len(cast(tuple[DosboxMcbEntry, ...], dosbox.chain)).to_bytes(4, "little")
         + b"".join(
-            entry.segment.to_bytes(2, "little") + entry.image
-            for entry in iter(dosbox.chain)
+            entry.segment.to_bytes(2, "little") + cast(bytes, entry.image)
+            for entry in cast(tuple[DosboxMcbEntry, ...], dosbox.chain)
         )
     )
+
+
+def _append_service_policies_8616(environment: object, parts: list[bytes]) -> bool:
+    """Serialize the vector, version, resize and optional clock in certificate order."""
+    entry_fields = _vector_entry_fields_8616(environment)
+    if entry_fields is None:
+        return False
+    parts.append(b"E" + b"".join(field.to_bytes(2, "little") for field in cast(tuple[int, ...], entry_fields)))
+    version_fields = _version_policy_fields_8616(environment)
+    parts.append(
+        b"V\x00"
+        if version_fields is None
+        else b"V" + b"".join(field.to_bytes(4, "little") for field in cast(tuple[int, ...], version_fields))
+    )
+    parts.append(_resize_digest_part_8616(_resize_policy_fields_8616(environment)))
+    try:
+        clock = cast(_ServiceEnvironmentSurface8616, environment).bios_clock_policy
+    except AttributeError:
+        # Legacy environment adapters have no clock declaration.
+        clock = None
+    if clock is not None:
+        if not isinstance(clock, BiosClockPolicy):
+            return False
+        parts.append(b"BIOS1A" + clock.vector_bytes())
+    return True
 
 
 def declared_environment_digest_8616(environment: object) -> object:
@@ -1157,9 +1183,7 @@ def declared_environment_digest_8616(environment: object) -> object:
     ``None`` means the environment cannot present the complete declared
     surface — any relation minted against it is unbindable.
     """
-    entry_fields: object
     entry_policy: object
-    version_fields: object
     data: object
     pair: object
     start: object
@@ -1181,7 +1205,7 @@ def declared_environment_digest_8616(environment: object) -> object:
     if (any(type(value) is not int or not 0 <= value <= 0xFFFF for value in iter(words))
             or not dosbox_entry_policy_matches(entry_policy, psp_segment)):
         return None
-    parts = [
+    parts: list[bytes] = [
         b"D\x00" if entry_policy is None else b"D" + entry_policy.psp_segment.to_bytes(2, "little"),
         psp_segment.to_bytes(2, "little"),
         fs.to_bytes(2, "little"),
@@ -1194,31 +1218,14 @@ def declared_environment_digest_8616(environment: object) -> object:
         if type(name) is not str or type(value) is not int or not 0 <= value <= 0xFFFFFFFF:
             return None
         parts.append(name.encode("ascii") + b"=" + value.to_bytes(4, "little"))
-    entry_fields = _vector_entry_fields_8616(environment)
-    if entry_fields is None:
+    if not _append_service_policies_8616(environment, parts):
         return None
-    parts.append(b"E" + b"".join(field.to_bytes(2, "little") for field in iter(entry_fields)))
-    version_fields = _version_policy_fields_8616(environment)
-    parts.append(
-        b"V\x00"
-        if version_fields is None
-        else b"V" + b"".join(field.to_bytes(4, "little") for field in iter(version_fields))
-    )
-    parts.append(_resize_digest_part_8616(_resize_policy_fields_8616(environment)))
-    try:
-        clock = env.bios_clock_policy
-    except AttributeError:
-        # Legacy environment adapters have no clock declaration.
-        clock = None
-    if clock is not None:
-        if not isinstance(clock, BiosClockPolicy):
-            return None
-        parts.append(b"BIOS1A" + clock.vector_bytes())
     for start, data in sorted(chunks):
         if type(start) is not int or not isinstance(data, bytes | bytearray):
             return None
         parts.append(start.to_bytes(8, "little") + bytes(data))
-    return bind_device_info_environment_digest(hashlib.sha256(b"|".join(parts)).digest(), devices)
+    digest = bind_device_info_environment_digest(hashlib.sha256(b"|".join(parts)).digest(), devices)
+    return bind_startup_digest(environment, digest)
 
 
 @cython.ccall
@@ -1508,6 +1515,44 @@ def _relation_matches_site_8616(
     return checked
 
 
+def _startup_relation_8616(
+    environment: object, environment_sha256: object, caller_addr: int, callsite_addr: int,
+    vector: int, function: int, selector: int | None,
+) -> DeclaredInterruptService8616 | DeclaredInterruptRefusal8616:
+    """Bind a pinned launch to a proven site without inventing a declared site list."""
+    policy = startup_policy(environment)
+    if policy is None:
+        return DeclaredInterruptRefusal8616.RELATION_ABSENT
+    service = policy.service(vector, function, selector)
+    if service is None:
+        return DeclaredInterruptRefusal8616.RELATION_ABSENT
+    digest = declared_environment_digest_8616(environment)
+    if digest is None or digest != environment_sha256:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_MISMATCH
+    if service is KvikdosStartupService.RESIZE:
+        effect = declared_resize_expectation_8616(environment)
+    elif service is KvikdosStartupService.VECTOR:
+        effect = declared_vector_expectation_8616(environment, function)
+    elif service is KvikdosStartupService.DEVICE_INFO:
+        effect = declared_device_info_expectation_8616(environment)
+    elif service is KvikdosStartupService.VERSION:
+        effect = declared_service_expectation_8616(environment)
+    else:
+        return DeclaredInterruptRefusal8616.RELATION_ABSENT
+    if not isinstance(effect, DeclaredServiceExpectation8616):
+        return effect
+    relation = DeclaredInterruptService8616(
+        caller_addr=caller_addr, callsite_addr=callsite_addr, vector=effect.vector,
+        function=effect.function, selector=effect.selector, answer_ax=effect.answer_ax,
+        answer_bx=effect.answer_bx, answer_cx=effect.answer_cx, frame_bytes=effect.frame_bytes,
+        preserved=effect.preserved, ivt_entry_segment=effect.ivt_entry_segment,
+        ivt_entry_offset=effect.ivt_entry_offset, ivt_slot_bytes=effect.ivt_slot_bytes,
+        environment_sha256=digest, resize=effect.resize,
+        dosbox_int21_entry_policy=effect.dosbox_int21_entry_policy, vectors=effect.vectors,
+    )
+    return validated_declared_service_8616(relation)
+
+
 @cython.ccall
 def service_relation_for_8616(
     relations: object,
@@ -1535,13 +1580,22 @@ def service_relation_for_8616(
     consumption. A record replaced coherently under an unchanged
     environment refuses on the re-derived fields, not on mint provenance.
     Exactly-one matching wins; zero is ``RELATION_ABSENT``, two-or-more
-    and malformed records refuse rather than pick.
+    and malformed records refuse rather than pick. An empty tuple on a
+    pinned launch permits its frontend policy to supply the relation.
+    Explicit declarations always take precedence, including refusals.
     """
     verdict: object
     candidate: object
     matched: list[DeclaredInterruptService8616] = []
     malformed = False
-    for candidate in relations:
+    if type(relations) is tuple and not relations and startup_policy(environment) is not None:
+        derived = _startup_relation_8616(
+            environment, environment_sha256, caller_addr, callsite_addr, vector, function, selector,
+        )
+        if type(derived) is not DeclaredInterruptService8616:
+            return derived
+        relations = (derived,)
+    for candidate in cast(Iterable[object], relations):
         checked = validated_declared_service_8616(candidate)
         if type(checked) is not DeclaredInterruptService8616:
             malformed = True

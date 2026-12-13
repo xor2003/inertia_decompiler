@@ -228,3 +228,18 @@ def test_generation_atom_list_colliding_metaclass_matches_original() -> None:
     """A list-colliding metaclass still reaches only the poisoned ABC branch."""
     with pytest.raises(TypeError, match="not iterable"):
         build_validation_generation_atom_8616(_ListColliding())
+
+
+def test_shared_snapshot_sees_in_place_field_schema_change() -> None:
+    """Sharing roots must not hide live changes to one declaration mapping."""
+    from inertia.validation.tail_validation_generation_atoms import ValidationGenerationAtomBuilder8616
+
+    builder = ValidationGenerationAtomBuilder8616(share_snapshot_roots=True)
+    first = _InstanceFieldsRow(1, 2)
+    second = _InstanceFieldsRow(3, 4)
+    declaration = dict(_InstanceFieldsRow.__dataclass_fields__)
+    first.__dataclass_fields__ = declaration  # type: ignore[misc]
+    second.__dataclass_fields__ = declaration  # type: ignore[misc]
+    assert ("b", 2) in builder.atom(first)[2]
+    del declaration["b"]
+    assert builder.atom(second)[2] == (("a", 3),)

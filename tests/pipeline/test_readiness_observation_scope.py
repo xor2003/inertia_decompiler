@@ -24,9 +24,27 @@ from tests.pipeline.test_function_readiness import BASE, MOV_AX_BX_RET, MOV_AX_D
 pytestmark = pytest.mark.decompiler
 
 
+def _install_monitorable_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Observe source twins of the Cython entry points with Python monitoring."""
+    from tests.ir.source_module import load_source_module
+
+    # PY_RETURN events require Python frames for each observed entry point.
+    local_owner = load_source_module(owner.__name__)
+    monkeypatch.setitem(globals(), "owner", local_owner)
+    for alias, module, entry in (
+        ("raw_registry", raw_registry, "registered_function_ir_artifact_8616"),
+        ("ssa_registry", ssa_registry, "registered_function_ssa_artifact_8616"),
+        ("contracts", contracts, "function_artifact_body_digest_8616"),
+    ):
+        source = load_source_module(module.__name__)
+        monkeypatch.setitem(globals(), alias, source)
+        monkeypatch.setattr(local_owner, entry, vars(source)[entry])
+
+
 @pytest.mark.parametrize("mutation", ("evidence", "source"))
-def test_observation_shares_stage_and_body_reads_but_never_next_observation(mutation: str) -> None:
-    """A shared native body is read once; a later edit must still revoke it."""
+def test_observation_shares_stage_and_body_reads_but_never_next_observation(mutation: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shared native body is read once. A later edit must still revoke it."""
+    _install_monitorable_entries(monkeypatch)
     project, _ = _project(MOV_AX_BX_RET)
     artifact = function_ssa_artifact_at_address_8616(project, BASE).artifact
     assert artifact is not None
@@ -174,3 +192,80 @@ def test_artifact_body_digest_covers_the_to_dict_projection() -> None:
         digest = contracts.function_artifact_body_digest_8616(mutated)
         assert digest is not None
         assert digest != base_digest
+
+
+@pytest.mark.parametrize(("native", "observations"), [(False, 1), (True, 2)])
+def test_readiness_shares_live_coordinate_observation_only_within_one_admission(monkeypatch: pytest.MonkeyPatch, native: bool, observations: int) -> None:
+    """Two projections of one effect must agree, then revoke after the callee changes."""
+    from inertia.ir.call_stack_coordinates import IRCallStackCoordinateObservation8616, IRCallStackCoordinates8616
+    from inertia.ir.core import IRCallStackEffect8616
+    from tests.semantics.test_callee_stack_effects import _effect
+
+    project, _ = _project(MOV_AX_BX_RET)
+    assert function_ssa_artifact_at_address_8616(project, BASE).artifact is not None
+    _, source, _, coordinates = _effect("c3")
+    effect = IRCallStackEffect8616(net_stack_delta=0, stack_coordinates=coordinates)
+    projection = IRCallStackEffect8616(net_stack_delta=0, stack_coordinates=coordinates, bp_preserved=True)
+    for stage in (Stage.ALIAS, Stage.WIDENING):
+        owner.record_function_stage_evidence_8616(
+            project, BASE, stage, producer="live_coordinate_test",
+            outputs=(effect if stage is Stage.ALIAS else projection,),
+            upstream=() if stage is Stage.ALIAS else ((Stage.ALIAS, effect),),
+        )
+    fresh = IRCallStackCoordinates8616._observe_fresh
+    reads = []
+
+    def count_reads(self: IRCallStackCoordinates8616) -> IRCallStackCoordinateObservation8616:
+        reads.append(self)
+        return fresh(self)
+
+    monkeypatch.setattr(IRCallStackCoordinates8616, "_observe_fresh", count_reads)
+    evaluate = owner._native_stage_admission_8616 if native else owner.function_stage_readiness_8616
+    check = evaluate(project, BASE, Stage.WIDENING)
+    assert check.verdict is FunctionStageVerdict8616.CURRENT
+    assert len(reads) == observations
+    source.loader.memory.store(0x1010, b"\xc2")
+    check = evaluate(project, BASE, Stage.WIDENING)
+    assert check.verdict is FunctionStageVerdict8616.STALE
+    assert len(reads) == observations + 1
+
+
+def test_native_pass_transaction_evidence_tracks_mutations() -> None:
+    """Native transaction fields remain observable without a Python instance dictionary."""
+    from inertia.postprocess.pass_transaction import PostprocessPassTransactionState8616
+
+    state = PostprocessPassTransactionState8616(baseline_summary=None, known_cycle_path=None)
+    before = owner._evidence_fingerprint_8616(state)
+    assert before is not None
+    state.accept_change("cleanup")
+    after = owner._evidence_fingerprint_8616(state)
+    assert after is not None and before != after
+    state.known_cycle_path = object()
+    assert owner._evidence_fingerprint_8616(state) is None
+
+
+def test_native_admission_revalidates_after_successful_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A callee edit after the initial observation must block final authorization."""
+    from inertia.ir.call_stack_coordinates import IRCallStackCoordinateObservation8616, IRCallStackCoordinates8616
+    from inertia.ir.core import IRCallStackEffect8616
+    from tests.semantics.test_callee_stack_effects import _effect
+
+    project, _ = _project(MOV_AX_BX_RET)
+    assert function_ssa_artifact_at_address_8616(project, BASE).artifact is not None
+    _, source, _, coordinates = _effect("c3")
+    effect = IRCallStackEffect8616(net_stack_delta=0, stack_coordinates=coordinates)
+    owner.record_function_stage_evidence_8616(
+        project, BASE, Stage.ALIAS, producer="callee_currency", outputs=(effect,),
+    )
+    fresh = IRCallStackCoordinates8616._observe_fresh
+
+    def mutate_after_read(self: IRCallStackCoordinates8616) -> IRCallStackCoordinateObservation8616:
+        """Preserve this observation while invalidating its source for the next read."""
+        result = fresh(self)
+        source.loader.memory.store(0x1010, b"\xc2")
+        return result
+
+    monkeypatch.setattr(IRCallStackCoordinates8616, "_observe_fresh", mutate_after_read)
+    check = owner._native_stage_admission_8616(project, BASE, Stage.ALIAS)
+    assert check.verdict is FunctionStageVerdict8616.STALE
+    assert check.blocking_stage is Stage.ALIAS

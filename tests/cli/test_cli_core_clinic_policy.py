@@ -232,6 +232,9 @@ def test_optional_sidecar_probe_expiry_keeps_original_function(
     monkeypatch: pytest.MonkeyPatch, cli_timeout: int, probe_timeout: int
 ) -> None:
     """AnalysisTimeout in the optional re-recovery keeps the original CFG/func."""
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     state = _direct_probe_state(cli_timeout)
     seen: dict[str, object] = {}
     marked: list[tuple[object, object]] = []
@@ -241,15 +244,15 @@ def test_optional_sidecar_probe_expiry_keeps_original_function(
         seen["window"] = kwargs["window"]
         raise AnalysisTimeout
 
-    monkeypatch.setattr(cli_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
-    monkeypatch.setattr(cli_core, "_function_complexity", lambda func: (2, 16))
-    monkeypatch.setattr(cli_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
-    monkeypatch.setattr(cli_core, "_recover_lst_function", fake_recover)
-    monkeypatch.setattr(cli_core, "mark_function_original_addr", lambda func, addr: marked.append((func, addr)))
+    monkeypatch.setattr(source_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
+    monkeypatch.setattr(source_core, "_function_complexity", lambda func: (2, 16))
+    monkeypatch.setattr(source_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
+    monkeypatch.setattr(source_core, "_recover_lst_function", fake_recover)
+    monkeypatch.setattr(source_core, "mark_function_original_addr", lambda func, addr: marked.append((func, addr)))
 
     original_cfg, original_func = state.cfg, state.func
-    result = cli_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
-        cast(cli_core._DirectAddrCliRun8616, state)
+    result = source_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
+        cast(source_core._DirectAddrCliRun8616, state)
     )
 
     assert result is None
@@ -264,6 +267,9 @@ def test_optional_sidecar_probe_unexpected_error_propagates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Unexpected defects in the optional re-recovery are not swallowed."""
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     state = _direct_probe_state(30)
     cause = ValueError("stub metadata")
     failure = RuntimeError("sidecar decode failed")
@@ -272,15 +278,15 @@ def test_optional_sidecar_probe_unexpected_error_propagates(
     def fake_recover(*args: object, **kwargs: object) -> tuple[object, object]:
         raise failure
 
-    monkeypatch.setattr(cli_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
-    monkeypatch.setattr(cli_core, "_function_complexity", lambda func: (2, 16))
-    monkeypatch.setattr(cli_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
-    monkeypatch.setattr(cli_core, "_recover_lst_function", fake_recover)
+    monkeypatch.setattr(source_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
+    monkeypatch.setattr(source_core, "_function_complexity", lambda func: (2, 16))
+    monkeypatch.setattr(source_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
+    monkeypatch.setattr(source_core, "_recover_lst_function", fake_recover)
 
     original_cfg, original_func = state.cfg, state.func
     with pytest.raises(RuntimeError) as excinfo:
-        cli_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
-            cast(cli_core._DirectAddrCliRun8616, state)
+        source_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
+            cast(source_core._DirectAddrCliRun8616, state)
         )
 
     assert excinfo.value is failure
@@ -293,19 +299,22 @@ def test_optional_sidecar_probe_refinement_still_applies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A successful optional re-recovery still refines CFG/func and marks origin."""
+    from tests.ir.source_module import load_source_module
+
+    source_core = load_source_module("inertia.cli.cli_core")
     state = _direct_probe_state(30)
     new_cfg = SimpleNamespace(name="refined_cfg")
     new_func = SimpleNamespace(name="refined_func")
     marked: list[tuple[object, object]] = []
 
-    monkeypatch.setattr(cli_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
-    monkeypatch.setattr(cli_core, "_function_complexity", lambda func: (2, 16))
-    monkeypatch.setattr(cli_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
-    monkeypatch.setattr(cli_core, "_recover_lst_function", lambda *args, **kwargs: (new_cfg, new_func))
-    monkeypatch.setattr(cli_core, "mark_function_original_addr", lambda func, addr: marked.append((func, addr)))
+    monkeypatch.setattr(source_core, "_lst_code_region", lambda metadata, addr: (0x12340, 0x12380))
+    monkeypatch.setattr(source_core, "_function_complexity", lambda func: (2, 16))
+    monkeypatch.setattr(source_core, "_lst_code_label", lambda metadata, addr, entry: "add_sc")
+    monkeypatch.setattr(source_core, "_recover_lst_function", lambda *args, **kwargs: (new_cfg, new_func))
+    monkeypatch.setattr(source_core, "mark_function_original_addr", lambda func, addr: marked.append((func, addr)))
 
-    result = cli_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
-        cast(cli_core._DirectAddrCliRun8616, state)
+    result = source_core._DirectAddrCliRun8616._phase_direct_probe_setup_8616(
+        cast(source_core._DirectAddrCliRun8616, state)
     )
 
     assert result is None

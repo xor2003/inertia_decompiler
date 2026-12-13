@@ -659,7 +659,7 @@ def test_import_deadline_refuses_without_starting_later_work(monkeypatch, expiry
         {0x1000: _block(0x1000, _wrtmp(0, _get_register("ax")), SimpleNamespace(tag="Ist_Dirty"))},
         function,
     )
-    original_import = importer._import_x86_16_function_surface_8616
+    original_import = importer._lift_x86_16_function_surface_8616
     original_refusals = []
     called = []
 
@@ -709,7 +709,7 @@ def test_import_deadline_refuses_without_starting_later_work(monkeypatch, expiry
     def forbid(*args, **kwargs):
         pytest.fail("expired import started finalization")
 
-    monkeypatch.setattr(importer, "_import_x86_16_function_surface_8616", imported_surface)
+    monkeypatch.setattr(importer, "_lift_x86_16_function_surface_8616", imported_surface)
     monkeypatch.setattr(importer, "_entry_domain_call_preservations_8616", collect)
     monkeypatch.setattr(importer, "entry_domain_caller_boundary_8616", boundary)
     monkeypatch.setattr(importer, "prove_entry_jump_domains_8616", prove)

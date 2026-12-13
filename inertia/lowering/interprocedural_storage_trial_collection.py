@@ -11,12 +11,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
+
+import operator
+from dataclasses import dataclass
+from itertools import groupby
+
 import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.ir.core import IRAddress
-from inertia.ir.function_ssa_registry import FunctionSSAArtifactVerdict8616
+from inertia.ir.function_ssa_registry import FunctionSSAArtifactFailure8616, FunctionSSAArtifactVerdict8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 from inertia.semantics.call_stack_effect_pipeline import (
@@ -55,6 +59,7 @@ from .interprocedural_storage_contracts import (
     StorageTrialValueClass8616,
 )
 from .interprocedural_storage_input_preflight import (
+    CallsiteInputPreflightResult8616,
     classify_callsite_inputs_before_ssa_8616,
 )
 from .interprocedural_storage_logical_input_contracts import LogicalInputRootBinding8616
@@ -69,7 +74,6 @@ from .interprocedural_storage_trial_types import (
     callee_storage_pieces_8616,
 )
 from .modular_argument_type_facts import ModularArgumentTypeFacts8616
-import operator
 
 __all__ = [
     "collect_function_input_storage_trials_8616",
@@ -161,23 +165,33 @@ def _input_trials_8616(
     return tuple(trials)
 
 
-def _callsite_trials_8616(
+@dataclass(frozen=True)
+class _PreparedSite8616:
+    """One independently checked site awaiting the caller's SSA verdict."""
+
+    fact: CalleeCallsiteFact8616
+    preflight: CallsiteInputPreflightResult8616 | None
+    failures: tuple[StorageTrialCollectionFailure8616, ...]
+
+
+def _caller_key_8616(fact: CalleeCallsiteFact8616) -> tuple[int, int, int | None]:
+    """Separate projects and native boundaries even at identical addresses."""
+    return id(fact.evidence_project), id(fact.caller_function), fact.caller_addr
+
+
+def _prepare_callsite_8616(
     callee_addr: cython.longlong,
     fact: CalleeCallsiteFact8616,
     argument_storage: object,
     signedness_facts: ConditionArgumentFactsResult8616,
     pointer_evidence: CalleePointerArgumentEvidence8616 | None,
     modular_facts: ModularArgumentTypeFacts8616,
-) -> tuple[CallsiteStorageTrials8616 | None, tuple[StorageTrialCollectionFailure8616, ...], cython.bint]:
-    """Materialize every logical input at one exact caller or refuse the callsite."""
-    function_ssa: object
-    input_trials: object
-    summary: object
-    classified_input: object
+) -> _PreparedSite8616:
+    """Classify every site before asking for any shared caller evidence."""
     caller_addr = fact.caller_addr
     summary = fact.summary
     if not isinstance(caller_addr, int):
-        return None, (_failure_8616(StorageTrialCollectionFailureKind8616.CALLER_ADDRESS_UNKNOWN, callee_addr, fact),), False
+        return _PreparedSite8616(fact, None, (_failure_8616(StorageTrialCollectionFailureKind8616.CALLER_ADDRESS_UNKNOWN, callee_addr, fact),))
     logical_argument_count = (
         None
         if summary is None
@@ -186,9 +200,9 @@ def _callsite_trials_8616(
         else summary.arg_count
     )
     if summary is None or operator.ne(len(argument_storage), logical_argument_count):
-        return None, (_failure_8616(StorageTrialCollectionFailureKind8616.ARGUMENT_STORAGE_UNKNOWN, callee_addr, fact),), False
+        return _PreparedSite8616(fact, None, (_failure_8616(StorageTrialCollectionFailureKind8616.ARGUMENT_STORAGE_UNKNOWN, callee_addr, fact),))
     if not isinstance(summary.stack_cleanup, int) or summary.stack_cleanup < 0:
-        return None, (_failure_8616(StorageTrialCollectionFailureKind8616.STACK_DELTA_UNKNOWN, callee_addr, fact),), False
+        return _PreparedSite8616(fact, None, (_failure_8616(StorageTrialCollectionFailureKind8616.STACK_DELTA_UNKNOWN, callee_addr, fact),))
     preflight = classify_callsite_inputs_before_ssa_8616(
         callee_addr,
         fact,
@@ -198,23 +212,64 @@ def _callsite_trials_8616(
         pointer_evidence,
         modular_facts,
     )
-    if not preflight.complete:
-        return None, preflight.failures, True
-    ssa_resolution = semantic_function_ssa_artifact_at_address_8616(
-        fact.evidence_project,
-        caller_addr,
-        function=fact.caller_function,
-    )
-    function_ssa = ssa_resolution.artifact
-    if ssa_resolution.verdict is not FunctionSSAArtifactVerdict8616.PROVEN or function_ssa is None:
-        failure = StorageTrialCollectionFailure8616(
+    if not isinstance(preflight.failures, tuple):
+        raise TypeError("Callsite preflight requires an immutable failure tuple")
+    return _PreparedSite8616(fact, preflight, preflight.failures)
+
+
+def _caller_trials_8616(
+    callee_addr: int, sites: tuple[_PreparedSite8616, ...],
+    callsites: list[CallsiteStorageTrials8616], failures: list[StorageTrialCollectionFailure8616],
+) -> int:
+    """Fan one rejected IR build out to pending sites in this exact caller.
+
+    No refusal crosses a collection or an intervening proof operation.
+    Successful sites still resolve their own targets and reaching definitions.
+    """
+    normalized = 0
+    refused = False
+    for site in sites:
+        fact = site.fact
+        caller_addr = fact.caller_addr
+        if site.preflight is None or not site.preflight.complete:
+            failures.extend(site.failures)
+            normalized += int(site.preflight is not None)
+            continue
+        if caller_addr is None:
+            raise ValueError("A prepared storage trial requires a caller address")
+        if refused:
+            failure = FunctionSSAArtifactFailure8616.IR_BUILD_REFUSED
+        else:
+            resolution = semantic_function_ssa_artifact_at_address_8616(
+                fact.evidence_project, caller_addr, function=fact.caller_function,
+            )
+            if resolution.verdict is FunctionSSAArtifactVerdict8616.PROVEN and resolution.artifact is not None:
+                callsite, issues = _materialize_site_8616(callee_addr, fact, site.preflight, resolution.artifact)
+                failures.extend(issues)
+                if callsite is not None:
+                    callsites.append(callsite)
+                normalized += 1
+                continue
+            failure = resolution.failure
+            refused = (failure is FunctionSSAArtifactFailure8616.IR_BUILD_REFUSED
+                       and fact.caller_function is not None and resolution.function_addr == caller_addr)
+        failures.append(StorageTrialCollectionFailure8616(
             kind=StorageTrialCollectionFailureKind8616.CALLER_SSA_UNAVAILABLE,
-            callee_addr=callee_addr,
-            caller_addr=caller_addr,
-            callsite_addr=fact.callsite_addr,
-            ssa_failure=ssa_resolution.failure,
-        )
-        return None, (failure,), False
+            callee_addr=callee_addr, caller_addr=caller_addr,
+            callsite_addr=fact.callsite_addr, ssa_failure=failure,
+        ))
+    return normalized
+
+
+def _materialize_site_8616(
+    callee_addr: int, fact: CalleeCallsiteFact8616,
+    preflight: CallsiteInputPreflightResult8616, function_ssa: SSAFunctionArtifact,
+) -> tuple[CallsiteStorageTrials8616 | None, tuple[StorageTrialCollectionFailure8616, ...]]:
+    """Resolve each argument using only the prepared site's own call evidence."""
+    caller_addr = fact.caller_addr
+    summary = fact.summary
+    if caller_addr is None or summary is None:
+        raise ValueError("A prepared storage trial requires a caller and its callsite summary")
     evidence = resolve_call_target_evidence_8616(
         fact.evidence_project,
         caller_addr,
@@ -276,7 +331,7 @@ def _callsite_trials_8616(
             continue
         trials.extend(input_trials)
     if failures:
-        return None, tuple(failures), True
+        return None, tuple(failures)
     return (
         CallsiteStorageTrials8616(
             caller_addr=caller_addr,
@@ -286,7 +341,6 @@ def _callsite_trials_8616(
             stack_delta=summary.stack_cleanup,
         ),
         (),
-        True,
     )
 
 
@@ -296,9 +350,7 @@ def collect_function_input_storage_trials_8616(
     function_addr: cython.longlong,
 ) -> FunctionInputStorageTrialCollection8616:
     """Collect all input trials only when the caller and type censuses close."""
-    callsite: object
     count_evidence: object
-    fact: object
     width_evidence = collect_callee_argument_width_evidence_8616(project, function_addr)
     count_evidence = width_evidence.count_evidence
     facts = () if count_evidence is None else count_evidence.callsite_facts
@@ -327,19 +379,16 @@ def collect_function_input_storage_trials_8616(
     callsites: list[CallsiteStorageTrials8616] = []
     normalized_count = 0
     if not failures:
-        for fact in sorted(facts, key=lambda item: (item.callsite_addr, item.caller_addr or -1)):
-            callsite, callsite_failures, normalized = _callsite_trials_8616(
-                function_addr,
-                fact,
-                width_evidence.argument_storage,
-                signedness_facts,
-                pointer_evidence,
-                modular_facts,
+        ordered = sorted(facts, key=lambda item: (item.callsite_addr, item.caller_addr or -1))
+        for _, group in groupby(ordered, key=_caller_key_8616):
+            sites = tuple(
+                _prepare_callsite_8616(
+                    function_addr, fact, width_evidence.argument_storage,
+                    signedness_facts, pointer_evidence, modular_facts,
+                )
+                for fact in group
             )
-            normalized_count += int(normalized)
-            failures.extend(callsite_failures)
-            if callsite is not None:
-                callsites.append(callsite)
+            normalized_count += _caller_trials_8616(function_addr, sites, callsites, failures)
     raw_count = width_evidence.raw_fact_count
     materialized_count = len(callsites)
     stats = StorageTrialStats8616(

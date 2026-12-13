@@ -8,6 +8,7 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_direct_callsite_index import build_boundary_direct_callsite_index_8616
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir import entry_domain_call_preservation as owner
+from inertia.ir.core import IRBlock
 from inertia.ir.real16_invocation_domain import real16_native_census_import_8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 from tests.ir.test_x86_16_boot_entry_link import _mz, _recompute
@@ -47,7 +48,7 @@ def _world(monkeypatch, *, suffix_call=False):
     boundary = exact_function_range_boundary_8616(project, 0x1000, 0x1025)
     assert boundary is not None
     raw = real16_native_census_import_8616(project, boundary)
-    assert raw is not None and any(block.refusals for block in raw.blocks)
+    assert raw is not None and any(isinstance(block, IRBlock) and block.refusals for block in raw.blocks)
     index = build_boundary_direct_callsite_index_8616(
         boundary, direct_target_resolver=lambda instruction:
         resolve_direct_call_target_from_instruction_8616(project, instruction),
@@ -64,7 +65,14 @@ def _world(monkeypatch, *, suffix_call=False):
 
 
 @pytest.mark.parametrize("suffix_call", [False, True])
-def test_raw_boot_prefix_uses_only_prior_cfg_calls(monkeypatch, suffix_call):
+@pytest.mark.parametrize("trace_calls", [False, True], ids=["native-records", "source-spy"])
+def test_raw_boot_prefix_uses_only_prior_cfg_calls(monkeypatch, suffix_call, trace_calls, request):
+    """Check retained native evidence and independently trace all attempted proof sites."""
+    if trace_calls:
+        from tests.ir.source_module import install_call_spies
+
+        install_call_spies(monkeypatch, request.module)
+
     project, source = _world(monkeypatch, suffix_call=suffix_call)
     sites = []
     original = owner.prove_entry_domain_call_preservation_8616
@@ -73,12 +81,16 @@ def test_raw_boot_prefix_uses_only_prior_cfg_calls(monkeypatch, suffix_call):
         sites.append(args[4].addr)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(owner, "prove_entry_domain_call_preservation_8616", observe)
+    if trace_calls:
+        monkeypatch.setattr(owner, "prove_entry_domain_call_preservation_8616", observe)
     premise = owner._registered_invocation_premise_8616(
         project, 0x1000, 0x1010, source, owner._PremiseResolution8616(),
     )
     assert premise is not None and premise.complete
-    assert set(sites) == {0x1020}
+    assert isinstance(premise.entry_call_preservations, tuple)
+    assert [record.callsite_addr for record in premise.entry_call_preservations] == [0x1020]
+    if trace_calls:
+        assert set(sites) == {0x1020}
     project.loader.memory.store(0x1040, b"\x90")
     assert not premise.complete
 

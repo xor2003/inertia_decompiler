@@ -1,6 +1,8 @@
 """Scratch range compaction preserves every protected byte and honest budgets."""
 
 
+from collections.abc import Iterator
+
 import pytest
 
 from inertia.ir import real16_invocation_domain as owner
@@ -130,3 +132,16 @@ def test_unknown_interval_metadata_selects_original_union_route(extra):
     selected = select_caller_intervals_8616(ctx, spans, ScratchCallerRange8616(0x1000, 0x1064), owner._census_work_exceeded_8616)
     assert selected.status is CallerIntervalSelectionStatus8616.ORIGINAL and selected.intervals is None
     assert spans == before
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _scratch_callbacks() -> Iterator[None]:
+    """Exercise the scratch owner with the same-module transfer hooks installed."""
+    from tests.ir import test_fused_callee_transfer as transfer
+    from tests.ir.source_module import install_source_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        replay = install_source_module(patch, "inertia.ir.real16_invocation_domain")
+        patch.setitem(globals(), "owner", replay)
+        patch.setattr(transfer, "owner", replay)
+        yield

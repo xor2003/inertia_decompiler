@@ -826,6 +826,10 @@ class _RewriteProductionCase8616:
 @pytest.fixture
 def production_scope_case_8616(monkeypatch: pytest.MonkeyPatch) -> _RewriteProductionCase8616:
     """Keep source-version identity distinct from the contextual render lease."""
+    from tests.ir.source_module import load_source_module
+
+    # Same-module Cython calls bypass the prerequisite spies below.
+    monkeypatch.setitem(globals(), "readiness_owner", load_source_module(readiness_owner.__name__))
     project = SimpleNamespace()
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=BASE))
     evidence = FunctionStageEvidence8616(FunctionLifecycleStage8616.STRUCTURING, None, ("actual-input",), (), "test_structuring")

@@ -10,19 +10,18 @@ Do not recover storage, guess allocations, mutate C or infer helper names.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Protocol, cast
 
+import cython
 import pyvex
 from angr.analyses.stack_pointer_tracker import (
     StackPointerTracker,
     StackPointerTrackerState,
 )
-from angr.knowledge_plugins.functions.function import Function
 
 from inertia.ir import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
 from inertia.semantics.call_stack_allocation import (
@@ -32,16 +31,13 @@ from inertia.semantics.call_stack_allocation import (
 
 from .function_knowledge_base import function_knowledge_base_8616
 from .stack_tracker_return_segment import (
-    NativeMachineCallFrameResult8616,
-    _bound_terminal_direct_call_8616,
+    NativeCallTransfer8616,
     apply_native_argument_cleanup_8616,
     apply_native_machine_call_frame_8616,
     apply_native_return_segment_8616,
 )
-import operator
 
 _PATCH_NAME = "_process_vex_allocations_8616"
-_ProcessVex8616 = typing.TypeAliasType("_ProcessVex8616", Callable[[StackPointerTracker, object, pyvex.IRSB, StackPointerTrackerState], int | None])
 
 
 class _NativeFrameEvidence8616(Protocol):
@@ -76,7 +72,7 @@ def _bind_proven_call_target_8616(
 
 
 def _apply_allocation(
-    tracker: StackPointerTracker, vex: pyvex.IRSB,
+    tracker: StackPointerTracker, transfer: NativeCallTransfer8616,
     state: StackPointerTrackerState, callsite: object,
 ) -> None:
     """Keep guarded allocation identities from becoming scalar SP proofs.
@@ -92,12 +88,13 @@ def _apply_allocation(
     """
     bound: object
     candidate: object
+    vex = transfer.vex
     if tracker.project.arch.name != "86_16" or vex.jumpkind != "Ijk_Call" or callsite is None:
         return
     sp_offset = tracker.project.arch.sp_offset
     if sp_offset not in tracker.reg_offsets:
         return
-    bound = _bound_terminal_direct_call_8616(tracker.project, vex)
+    bound = transfer.binding
     if bound is None:
         return
     block, instruction, target = bound
@@ -138,8 +135,11 @@ def _bind_native_stack_tracker_function_kb_8616() -> None:
 def apply_x86_16_stack_tracker_allocations_8616() -> None:
     """Install the idempotent adapter without changing other architectures."""
     _bind_native_stack_tracker_function_kb_8616()
-    original = cast(_ProcessVex8616, StackPointerTracker._process_vex_irsb)
-    if operator.eq(original.__name__, _PATCH_NAME):
+    original = cast(
+        Callable[[StackPointerTracker, object, pyvex.IRSB, StackPointerTrackerState], int | None],
+        StackPointerTracker._process_vex_irsb,
+    )
+    if operator.eq(StackPointerTracker._process_vex_irsb.__name__, _PATCH_NAME):
         return
 
     def _process_vex_allocations_8616(
@@ -155,8 +155,11 @@ def apply_x86_16_stack_tracker_allocations_8616() -> None:
             except AttributeError:
                 prior = ()
             surface._inertia_machine_call_frames_8616 = (*prior, result)
-        apply_native_argument_cleanup_8616(self, node, vex_block, state)
-        _apply_allocation(self, vex_block, state, callsite)
+        if self.project.arch.name != "86_16" or vex_block.jumpkind != "Ijk_Call":
+            return callsite
+        transfer = NativeCallTransfer8616(self.project, vex_block)
+        apply_native_argument_cleanup_8616(self, node, transfer, state)
+        _apply_allocation(self, transfer, state, callsite)
         apply_native_return_segment_8616(self, vex_block, state, callsite)
         return callsite
 

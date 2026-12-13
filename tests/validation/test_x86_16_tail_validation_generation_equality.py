@@ -239,3 +239,20 @@ def test_generation_equality_bounds_shared_enum_and_identical_scalar_dags() -> N
         child.terminate()
         child.join(timeout=5)
     assert child.exitcode == 0, "shared enum DAG comparison exceeded component budget"
+
+
+def test_generation_field_pairs_preserve_tuple_subclass_comparison() -> None:
+    """Only exact tuples may skip comparison of identical field objects."""
+    class UnequalPair(tuple):
+        def __eq__(self, other: object) -> bool:
+            return False
+
+    leaf = _SelfUnequalInt(7)
+    left = ("field", leaf)
+    right = ("field", leaf)
+    _SelfUnequalInt.comparisons = 0
+    assert atoms.validation_generation_atoms_equal_8616((left,), (right,))
+    assert _SelfUnequalInt.comparisons == 0
+    assert not atoms.validation_generation_atoms_equal_8616((UnequalPair(left),), (right,))
+    assert not atoms.validation_generation_atoms_equal_8616((left,), (UnequalPair(right),))
+    assert not atoms.validation_generation_atoms_equal_8616((left,), (("field", 8),))

@@ -629,11 +629,107 @@ def _measured_probe_allocation_8616(
     return None
 
 
+def _closed_probe_failure_8616(project: object, target: int) -> bool:
+    """Require a closed, selector-independent jump cycle on both failure edges.
+
+    The near probe pattern's borrow and limit checks both branch to the
+    byte immediately past the trampoline. A returning failure handler can
+    bypass the allocation. Reject unknown code and incomplete fetches.
+    """
+    from inertia.frontend.x86_16.relative_control_edge import (
+        DecodedRelativeEdge,
+        decode_relative_edge,
+        invariant_relative_destination,
+    )
+
+    from .compiler_helpers import CompilerHelperEvidenceKind8616, identify_x86_16_compiler_helper_at_8616
+
+    evidence = identify_x86_16_compiler_helper_at_8616(project, target)
+    if evidence is None or evidence.kind is not CompilerHelperEvidenceKind8616.STACK_PROBE or evidence.addr != target:
+        return False
+    failure = target + evidence.matched_bytes
+    # The guard branches must reach the same physical failure address
+    # under every possible selector, including at a word wrap.
+    try:
+        memory = cast(Any, project).loader.memory
+        for offset in (5, 11):
+            head = target + offset
+            guard = decode_relative_edge(head, bytes(memory.load(head, 2)))
+            if not isinstance(guard, DecodedRelativeEdge) or invariant_relative_destination(guard).target != failure:
+                return False
+        visited: set[int] = set()
+        cursor = failure
+        while cursor not in visited:
+            visited.add(cursor)
+            size = {b"\xeb": 2, b"\xe9": 3}.get(bytes(memory.load(cursor, 1)))
+            if size is None:
+                return False
+            edge = decode_relative_edge(cursor, bytes(memory.load(cursor, size)))
+            if not isinstance(edge, DecodedRelativeEdge):
+                return False
+            destination = invariant_relative_destination(edge).target
+            if destination is None:
+                return False
+            cursor = destination
+    except (AttributeError, KeyError):
+        return False
+    return True
+
+
+def _bound_probe_site_8616(
+    project: object, summary: CallsiteSummary8616, allocation: int, parent: object, delta: int,
+) -> tuple[object, CallsiteSummary8616] | None:
+    """Bind the caller's MOV AX,imm16 and E8 at both physical coordinates."""
+    from dataclasses import replace
+
+    from .direct_ret_call_effect import direct_near_call_target_is_bound_8616
+
+    active = cast(Any, project)
+    site = summary.callsite_addr
+    target = summary.target_addr
+    if parent is None or type(delta) is not int or target is None or site < 3:
+        return None
+    if summary.return_addr != site + 3 or site + delta < 3 or not 0 <= allocation < 0x8000:
+        return None
+    if not direct_near_call_target_is_bound_8616(
+        parent, site + delta, site + delta + 3, target, CallsiteMachineFrameKind8616.NEAR,
+    ):
+        return None
+    if not _closed_probe_failure_8616(parent, target):
+        return None
+    try:
+        actual = bytes(active.loader.memory.load(site - 3, 6))
+        original = bytes(cast(Any, parent).loader.memory.load(site + delta - 3, 6))
+    except (AttributeError, KeyError):
+        return None
+    if actual != original or len(actual) != 6 or actual[:3] != b"\xb8" + allocation.to_bytes(2, "little"):
+        return None
+    return parent, replace(summary, callsite_addr=site + delta, return_addr=site + delta + 3)
+
+
+def _probe_body_site_8616(
+    project: object, summary: CallsiteSummary8616, allocation: int,
+) -> tuple[object, CallsiteSummary8616] | None:
+    """Choose a physically bound helper with no return through the failure path."""
+    active = cast(Any, project)
+    try:
+        original = active._inertia_original_project
+    except AttributeError:
+        original = None
+    if original is None or summary.target_addr is None or active.loader.find_object_containing(summary.target_addr) is not None:
+        return _bound_probe_site_8616(project, summary, allocation, project, 0)
+    try:
+        delta = active._inertia_original_linear_delta
+    except AttributeError:
+        return None
+    return _bound_probe_site_8616(project, summary, allocation, original, delta)
+
+
 def _stack_probe_contract_coordinates_8616(
-    project: object, summary: object, allocation: cython.longlong,
-    instruction: object, block: object, return_frame: object,
-    retained: object, recheck_retained: cython.bint,
-) -> object:
+    project: object, summary: CallsiteSummary8616, allocation: cython.longlong,
+    instruction: IRInstr | None, block: IRBlock | None, return_frame: ReturnSegmentFrame8616 | None,
+    retained: CalleeStackCallResult8616 | None, recheck_retained: cython.bint,
+) -> IRCallStackCoordinates8616 | None:
     """Prove the near stack-probe trampoline coordinates from live bytes.
 
     The byte-pattern owner publishes the whole-callee transfer (popped return
@@ -644,6 +740,10 @@ def _stack_probe_contract_coordinates_8616(
     exact; anything else falls back to the generic (refusing) chain.
     """
     known = 5
+    site = _probe_body_site_8616(project, summary, allocation)
+    if site is None:
+        return None
+    body_project, physical = site
     if recheck_retained:
         if retained is None or retained.project is not project:
             return None
@@ -652,11 +752,25 @@ def _stack_probe_contract_coordinates_8616(
                 summary.callsite_addr, summary.return_addr, summary.target_addr,
                 CallsiteMachineFrameKind8616.NEAR):
             return None
+        if (
+            retained.body is None or retained.body.coverage.boundary.project is not body_project
+            or retained.observed_return_sp_delta != 2 - allocation
+        ):
+            return None
         proof = retained
     else:
-        proof = stack_probe_trampoline_proof_8616(project, summary, allocation)
+        proof = stack_probe_trampoline_proof_8616(body_project, physical, allocation)
         if proof is None:
             return None
+        if body_project is not project:
+            from dataclasses import replace
+
+            # The transfer belongs to the local CALL. Only the helper body
+            # belongs to the original image. Reauthenticate both on reuse.
+            proof = replace(
+                proof, project=project, callsite_addr=summary.callsite_addr,
+                return_addr=summary.return_addr,
+            )
     return IRCallStackCoordinates8616(
         callsite_addr=summary.callsite_addr,
         target_addr=summary.target_addr,

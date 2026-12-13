@@ -83,23 +83,27 @@ def test_invalid_selector_batch_budget_is_rejected(invalid: object) -> None:
         pytest.fail('invalid local budget admitted')
 
 
-def test_batch_consumer_exposes_local_budget_obligation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_batch_consumer_exposes_local_budget_obligation() -> None:
+    """Exercise the real admission charge before any claim can be trusted."""
     from inertia.ir import declared_selector_invariant as selector
+    from tests.ir.test_declared_selector_batch import _synthetic
 
-    def consume(_project: object, _projections: tuple, budget: _Budget, **_kwargs: object) -> tuple[bool]:
-        assert budget.limit == 25000
-        assert not budget.charge(25001, 0)
-        return (False,)
-
-    monkeypatch.setattr(selector, '_consume_selector_callsite_batch_8616', consume)
+    project, scope, _, block, row = _synthetic()
+    limit = 25000
+    # Unique claimed sites count toward admission even before authentication.
+    claims = tuple(
+        selector.DeclaredSelectorCallsite8616(scope, block, row, site, 0x1040, site + 3, 0x100)
+        for site in range(0x1000, 0x1000 + limit + 1)
+    )
     obligations: list[selector.Obligation] = []
     with segment_call_dependency_traversal_scope_8616(
-        census_work_limit=100000, selector_batch_work_limit=25000,
+        census_work_limit=100000, selector_batch_work_limit=limit,
     ) as ledger:
-        assert selector.consume_declared_selector_cs_preservation_batch_8616(
-            object(), (), obligations=obligations,
-        ) == (False,)
-        assert ledger.census_work_units == 25001
+        verdicts = selector.consume_declared_selector_cs_preservation_batch_8616(
+            project, claims, obligations=obligations,
+        )
+        assert verdicts == (False,) * len(claims)
+        assert ledger.census_work_units == len(claims)
     assert [item.kind for item in obligations] == [ObligationKind.BUDGET_EXCEEDED]
 
 
@@ -182,3 +186,29 @@ def test_scoped_replay_uses_declared_policy_without_renewing_outer_request(
             assert before + 49 <= deadline <= time.monotonic() + 50
         else:
             assert deadline is None
+
+
+def test_refused_snapshot_never_becomes_free_on_retry() -> None:
+    """Only an admitted snapshot can supply the same boundary twice."""
+    from inertia.ir.real16_invocation_domain import _nested_capture_admitted_8616
+
+    with segment_call_dependency_traversal_scope_8616(census_work_limit=27) as ledger:
+        assert _nested_capture_admitted_8616(27, (1, 2))
+        assert _nested_capture_admitted_8616(27, (1, 2))
+        assert ledger.census_work_units == 27
+        assert not _nested_capture_admitted_8616(1, (1, 3))
+        assert not _nested_capture_admitted_8616(1, (1, 3))
+        assert not _nested_capture_admitted_8616(27, (1, 2))
+
+
+def test_larger_snapshot_and_expired_deadline_are_not_reusable() -> None:
+    """Reusing a key must never hide a different census size or expiry."""
+    from inertia.ir.real16_invocation_domain import _nested_capture_admitted_8616
+
+    with segment_call_dependency_traversal_scope_8616(census_work_limit=2):
+        assert _nested_capture_admitted_8616(1, (1, 2))
+        assert not _nested_capture_admitted_8616(2, (1, 2))
+    with segment_call_dependency_traversal_scope_8616() as ledger:
+        assert _nested_capture_admitted_8616(1, (1, 2))
+        ledger.census_deadline = 0.0
+        assert not _nested_capture_admitted_8616(1, (1, 2))

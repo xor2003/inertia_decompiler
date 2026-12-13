@@ -474,12 +474,10 @@ def test_unproven_identity_refusal_survives_serialization() -> None:
     )
     assert summary.unproven_goto_target_identities
 
-    restored = X86_16TailValidationSummary(
-        **{
-            key: tuple(value)
-            for key, value in json.loads(json.dumps(summary.as_dict())).items()
-        }
-    )
+    payload = json.loads(json.dumps(summary.as_dict()))
+    assert payload.pop("entry_premise") is None
+    restored = X86_16TailValidationSummary(**{key: tuple(value) for key, value in payload.items()})
+    assert restored == summary
 
     assert restored.unproven_goto_target_identities == summary.unproven_goto_target_identities
     comparison = compare_x86_16_tail_validation_summaries(restored, restored)

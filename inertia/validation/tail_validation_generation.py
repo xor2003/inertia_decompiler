@@ -16,11 +16,12 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
 from typing import Protocol, cast
+
+import cython
 
 from inertia.lowering.return_type_evidence import proven_function_return_class_8616
 from inertia.semantics.callsite_summary import (
@@ -36,8 +37,6 @@ from .tail_validation_generation_atoms import (
     ValidationGenerationAtomBuilder8616,
     validation_generation_atoms_equal_8616,
 )
-import dataclasses
-import builtins
 
 _CODEGEN_EVIDENCE_FIELDS_8616 = (
     "_inertia_call_addressed_frame_object_facts_8616",
@@ -210,7 +209,8 @@ def tail_validation_summary_input_generation_8616(
 ) -> TailValidationSummaryInputGeneration8616:
     """Return the current typed evidence generation for summary validators."""
     function_addr: object
-    builder = ValidationGenerationAtomBuilder8616()
+    # No production passes run between the fields of this one snapshot.
+    builder = ValidationGenerationAtomBuilder8616(share_snapshot_roots=True)
     codegen_evidence = tuple(
         (
             field_name,

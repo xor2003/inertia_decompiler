@@ -2,7 +2,7 @@
 import hashlib
 import io
 from dataclasses import replace
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import angr
 import pytest
@@ -205,7 +205,11 @@ def test_conditional_semantic_projection_mutation_refuses(installed_leaf, mutati
 
 
 def test_semantic_consumption_replays_once_and_never_reuses_proof(installed_leaf, monkeypatch):
-    import inertia.ir.ir_boundary_cfg as coverage
+    from inertia.semantics import scoped_call_projection
+    from tests.ir.source_module import load_source_module
+    coverage = load_source_module("inertia.ir.ir_boundary_cfg")
+    monkeypatch.setattr(scoped_call_projection, "consume_scoped_ir_boundary_projection_8616",
+                        coverage.consume_scoped_ir_boundary_projection_8616)
     from inertia.ir.scoped_function_ir_view import ScopedFunctionIRView8616
     project, codegen, _ = installed_leaf
     _run_full_prefix(project, codegen)
@@ -483,12 +487,12 @@ def test_changed_context_cannot_reuse_scoped_projection(installed_leaf: object, 
         owner.apply_x86_16_call_stack_effects_8616(project, codegen)
 
 
-def test_prepare_declared_head_constructs_once_before_bundle_callback(installed_leaf, monkeypatch):
+def test_prepare_declared_head_constructs_once_before_bundle_callback(_observable_domain, installed_leaf, monkeypatch):
     """The canonical fresh factory consumes one derivation before later callbacks."""
     import sys
 
     from inertia.ir import declared_entry_pipeline as pipeline
-    from inertia.ir import real16_invocation_domain as domain
+    domain = _observable_domain
     from inertia.ir import vex_import
     from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
@@ -523,10 +527,10 @@ def test_prepare_declared_head_constructs_once_before_bundle_callback(installed_
 
 
 @pytest.mark.parametrize('exhausted', ['work', 'deadline', 'domains'])
-def test_prepare_declared_head_preserves_current_construction_resource_refusal(installed_leaf, monkeypatch, exhausted):
+def test_prepare_declared_head_preserves_current_construction_resource_refusal(_observable_domain, installed_leaf, monkeypatch, exhausted):
     """Fresh routing does not fabricate a premise when construction admission fails."""
     from inertia.ir import declared_entry_pipeline as pipeline
-    from inertia.ir import real16_invocation_domain as domain
+    domain = _observable_domain
     from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
     project, _codegen, source = installed_leaf
@@ -561,3 +565,19 @@ def test_prepare_declared_head_reauthenticates_native_mutation_after_fresh_const
     monkeypatch.setattr(vex_import, 'raw_x86_16_import_bundle_for_artifact_8616', changed)
     with segment_call_dependency_traversal_scope_8616(), pytest.raises(PipelineHardError):
         pipeline._prepare_native_entry_8616(project, source, source.function_entries[0])
+
+
+@pytest.fixture
+def _observable_domain(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Exercise the instrumented derivation and deadline callbacks in Python."""
+    from inertia.ir import declared_entry_pipeline, real16_invocation_domain
+    from tests.ir.source_module import load_source_module
+
+    domain = load_source_module("inertia.ir.real16_invocation_domain")
+    # Use the installed contracts at the boundary with the compiled CFG checks.
+    for name, contract in vars(real16_invocation_domain).items():
+        if isinstance(contract, type) and contract.__module__ == domain.__name__ and name in vars(domain):
+            vars(domain)[name] = contract
+    monkeypatch.setattr(declared_entry_pipeline, "prove_fresh_real16_declared_function_entry_domain_8616",
+                        domain.prove_fresh_real16_declared_function_entry_domain_8616)
+    return domain

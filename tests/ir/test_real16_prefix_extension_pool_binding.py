@@ -1,5 +1,6 @@
 """Only genuinely consumed native CALL identities constrain prefix pool reuse."""
 
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -89,3 +90,17 @@ def test_native_prefix_binds_consumed_proof_identity_only(monkeypatch, change):
                 premise = invoke(site, current)
                 assert premise is not None and premise.complete
     _assert_derived_equal(actual, captured[-1])
+
+@pytest.fixture(autouse=True)
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import (
+        test_fused_caller_prefix,
+        test_real16_prefix_capture_core,
+        test_real16_prefix_extension_controls,
+    )
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_real16_prefix_capture_core, test_real16_prefix_extension_controls, test_fused_caller_prefix)
+        yield

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from inertia.validation.tail_validation_routing import build_tail_validation_family_routing
 
 
@@ -44,3 +46,27 @@ def test_tail_validation_family_routing_rows_are_stable_and_mapped():
     unclassified = rows[1]
     assert unclassified["likely_layer"] == "triage"
     assert unclassified["next_root_cause_file"].endswith("tail_validation.py")
+
+
+def test_validation_routes_point_to_existing_source_files():
+    families = (
+        "helper call delta",
+        "live-out register delta",
+        "stack write delta",
+        "segmented/global write delta",
+        "global write delta",
+        "segmented write delta",
+        "return delta",
+        "control-flow/guard delta",
+        "unclassified observable delta",
+    )
+    rows = build_tail_validation_family_routing(
+        [{"family": family, "count": 1, "function_count": 1} for family in families]
+    )
+    assert {row["family"] for row in rows} == set(families)
+    root = Path(__file__).resolve().parents[2]
+    for row in rows:
+        path = Path(row["next_root_cause_file"])
+        assert path.parts[0] == "inertia"
+        assert path.suffix == ".py"
+        assert (root / path).is_file()

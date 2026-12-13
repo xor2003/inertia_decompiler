@@ -1,6 +1,7 @@
 """An identical chained scope authenticates its parent through one forced replay."""
 
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -21,6 +22,7 @@ def chained_scope():
     return world, scope
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_identical_chain_replays_parent_only_after_native_entry_gates(chained_scope):
     _world, scope = chained_scope
     callers = []
@@ -66,6 +68,7 @@ def test_identical_chain_refuses_missing_link(chained_scope):
 
 
 @pytest.mark.parametrize("mutation", ["native", "source", "frame", "frame_value", "declaration"])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_identical_chain_rechecks_inputs_after_native_callback(chained_scope, monkeypatch, mutation):
     from inertia.semantics import direct_near_call_target_binding as binding_owner
 
@@ -107,3 +110,14 @@ def test_identical_cyclic_chain_refuses(chained_scope):
     _world, scope = chained_scope
     object.__setattr__(scope.chain, "parent", scope)
     assert not owner.same_real16_entry_scope_8616(scope, scope)
+
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import test_declared_function_entry_domain, test_forward_declared_call_scope
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_forward_declared_call_scope, test_declared_function_entry_domain)
+        yield

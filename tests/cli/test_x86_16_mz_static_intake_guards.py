@@ -106,3 +106,20 @@ def test_malformed_owned_request_fails_loudly():
         project = SimpleNamespace(_inertia_mz_static_invocation_request_8616=request)
         with pytest.raises((AttributeError, TypeError)):
             consumer._real16_invocation_source_8616(project)
+
+
+def test_one_inventory_attempt_per_premise_tree() -> None:
+    """Nested calls share a demand budget, never a permanent negative verdict."""
+    calls = []
+    request = SimpleNamespace(install=calls.append)
+    project = SimpleNamespace(_inertia_mz_static_invocation_request_8616=request)
+    project._inertia_entry_domain_premise_resolution_8616 = consumer._PremiseResolution8616()
+    for _ in range(3):
+        assert consumer._invocation_premise_source_8616(project) is None
+    assert len(calls) == 1
+    project._inertia_mz_static_invocation_request_8616 = SimpleNamespace(install=calls.append)
+    assert consumer._invocation_premise_source_8616(project) is None
+    assert len(calls) == 2
+    project._inertia_entry_domain_premise_resolution_8616 = consumer._PremiseResolution8616()
+    assert consumer._invocation_premise_source_8616(project) is None
+    assert len(calls) == 3

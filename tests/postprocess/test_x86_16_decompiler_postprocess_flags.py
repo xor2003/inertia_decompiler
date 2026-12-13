@@ -17,6 +17,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimRegisterVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.postprocess.flags_cleanup import (
     _c_expr_uses_var_8616,
@@ -26,7 +27,6 @@ from inertia.postprocess.flags_cleanup import (
     _rewrite_flag_bit_value_uses_8616,
     _rewrite_flag_condition_pairs_8616,
 )
-
 from inertia.validation.tail_validation import (
     collect_x86_16_tail_validation_summary,
     compare_x86_16_tail_validation_summaries,
@@ -870,3 +870,28 @@ def test_fix_interval_guard_conditions_simplifies_split_ordering_if_chain_with_n
         collect_x86_16_tail_validation_summary(project, after_codegen),
     )
     assert diff["changed"] is False
+
+
+def test_shifted_comparison_keeps_the_existing_predicate() -> None:
+    """The Boolean is the exact selected bit before the shift."""
+    from inertia.postprocess.flags_cleanup import _extract_flag_predicate_from_expr_8616
+
+    codegen = _DummyCodegen()
+    predicate = CBinaryOp("CmpEQ", _const(3, codegen), _const(4, codegen), codegen=codegen)
+    shifted = CBinaryOp("Shl", predicate, _const(6, codegen), codegen=codegen)
+    assert _extract_flag_predicate_from_expr_8616(shifted, 0x40) is predicate
+
+
+def test_shifted_flag_value_uses_its_low_bit() -> None:
+    """An even, nonzero input must leave the selected bit clear."""
+    from inertia.postprocess.flags_cleanup import _extract_flag_predicate_from_expr_8616
+
+    codegen = _DummyCodegen()
+    for number in (0, 1, 2, 3):
+        value = _const(number, codegen)
+        shifted = CBinaryOp("Shl", value, _const(3, codegen), codegen=codegen)
+        result = _extract_flag_predicate_from_expr_8616(shifted, 8)
+        assert isinstance(result, CBinaryOp) and result.op == "CmpNE"
+        assert result.codegen is codegen and result.rhs.value == 0
+        assert result.lhs.op == "And" and result.lhs.lhs is value
+        assert (number & result.lhs.rhs.value != result.rhs.value) == bool((number << 3) & 8)

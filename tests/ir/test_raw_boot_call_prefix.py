@@ -19,6 +19,7 @@ refusal legs.
 from __future__ import annotations
 
 import io
+from collections.abc import Iterator
 from dataclasses import replace
 
 import angr
@@ -132,7 +133,7 @@ def _resolver(project: object):
 
 def _install(
     monkeypatch: pytest.MonkeyPatch, project: object, boundary: object, boot: object,
-) -> object:
+) -> owner.Real16InvocationSource8616:
     """Install the typed source and bind the exact boot-boundary seam."""
     index = build_boundary_direct_callsite_index_8616(
         boundary, direct_target_resolver=_resolver(project)
@@ -161,6 +162,7 @@ def test_record_free_raw_boot_refuses_unproven_prefix_call() -> None:
     assert not premise.complete
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_raw_boot_retry_collects_only_cfg_prefix_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -196,6 +198,7 @@ def test_raw_boot_retry_collects_only_cfg_prefix_calls(
     assert collected == {PREFIX_CALL}
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_raw_boot_prefix_records_require_target_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,6 +257,7 @@ def test_raw_boot_prefix_premise_rejects_mutated_callee_bytes(
     )
 
 
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_raw_boot_retry_runs_only_for_call_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -322,6 +326,7 @@ def test_prefix_selection_refuses_unbound_or_ambiguous_callsite() -> None:
 
 
 @pytest.mark.parametrize("retry_boot", [False, True])
+@pytest.mark.usefixtures("_intercept_call_spies")
 def test_registered_retry_collects_only_its_cfg_prefix(
     monkeypatch: pytest.MonkeyPatch, retry_boot: bool,
 ) -> None:
@@ -334,7 +339,10 @@ def test_registered_retry_collects_only_its_cfg_prefix(
     late = IRInstr("CALL", None, (), addr=0x1018)
     artifact = IRFunctionArtifact(0x1010, (IRBlock(0x1010, (early, target, late)),))
     boundary = SimpleNamespace(project=project, addr=artifact.function_addr)
-    source = SimpleNamespace(callsite_index=SimpleNamespace(for_target=lambda _head: (object(),)))
+    parent = SimpleNamespace(caller_start=0x1000, encoded_near_coordinates=lambda: None)
+    source = SimpleNamespace(
+        function_entries=(), callsite_index=SimpleNamespace(for_target=lambda _head: (parent,)),
+    )
     resolution = owner._PremiseResolution8616()
     selected: list[frozenset[int] | None] = []
 
@@ -377,3 +385,197 @@ def test_raw_boot_demands_each_prior_call_only_after_reaching_it(
     if resolve:
         expected.append(frozenset((PREFIX_CALL + 3,)))
     assert selected == expected
+
+
+def test_raw_boot_read_pool_refuses_corrupted_peer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing registry entry cannot excuse a failed consulted CALL record."""
+    from dataclasses import replace
+
+    from inertia.ir.real16_invocation_domain import same_real16_entry_scope_8616
+
+    project, boundary, _raw, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    premise = owner._registered_invocation_premise_8616(
+        project, HEAD, CALLSITE, source, owner._PremiseResolution8616()
+    )
+    assert premise is not None and premise.complete and premise.coverage is None
+    first, *rest = premise.entry_call_preservations
+    assert first.failure is None
+    peer = replace(premise, entry_call_preservations=(first, *rest))
+    assert same_real16_entry_scope_8616(premise, peer)
+    broken = replace(first, failure=owner.EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE)
+    changed = replace(premise, entry_call_preservations=(broken, *rest))
+    assert not changed.complete
+    assert not same_real16_entry_scope_8616(premise, changed)
+
+
+
+@pytest.fixture
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module)
+        yield
+
+
+@pytest.mark.parametrize("work", [True, False])
+def test_prefix_retry_preserves_exhausted_census(monkeypatch: pytest.MonkeyPatch, work: bool) -> None:
+    """An exhausted nested proof must retain the requesting call and the resource failure."""
+    from inertia.ir import real16_boot_return
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, _raw, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        def exhaust(*_args: object) -> None:
+            if work:
+                traversal.census_work_units = traversal.census_work_limit + 1
+            else:
+                traversal.census_deadline = 0.0
+
+        monkeypatch.setattr(real16_boot_return, "boot_return_record_8616", exhaust)
+        result = owner._raw_boot_invocation_premise_8616(
+            project, HEAD, CALLSITE, source, owner._PremiseResolution8616(),
+        )
+        assert result is not None and not result.complete
+        expected = (Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED if work
+                    else Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED)
+        assert result.failure is expected
+        assert result.refusal_site is not None and result.refusal_site.instruction_addr == PREFIX_CALL
+
+
+def test_raw_binding_constructs_once_and_rejects_changed_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A native CALL must share the first current proof and reject a changed prefix."""
+    from typing import cast
+
+    from inertia.ir import real16_boot_return as binding
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, body, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    resolver = _resolver(project)
+    with declared_entry_dependency_traversal_scope_8616() as baseline:
+        ordinary = prove_real16_raw_boot_invocation_domain_8616(
+            project, RawBootEntrySurface8616(body, boundary), PREFIX_CALL,
+            boot=source.boot, boot_recompute=source.boot_recompute,
+        )
+        assert ordinary.failure is None
+        initial = baseline.census_work_units
+        assert ordinary.complete
+        replayed = baseline.census_work_units
+    assert initial < replayed
+    request = binding.RawBootCallRequest8616(source, PREFIX_CALL, ())
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        link = binding._descend(project, request, body, boundary, resolver)
+        assert link is not None and link.parent.complete
+        assert link.parent.callsite_call_state == ordinary.callsite_call_state
+        assert traversal.census_work_units < replayed
+        block = next(item for item in body.blocks if item.addr == PREFIX_CALL)
+        assert request.construct(project, block, cast(RawBootEntrySurface8616, link), PREFIX_CALLEE) is None
+        project.loader.memory.store(HEAD, b"\x90")
+        assert binding._derive(project, link, PREFIX_CALLEE, ()) is None
+    with declared_entry_dependency_traversal_scope_8616():
+        assert not link.parent.complete
+        assert binding._descend(project, request, body, boundary, resolver) is None
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_raw_chain_seed_rechecks_each_binding(monkeypatch: pytest.MonkeyPatch, corrupt: bool) -> None:
+    """A shared parent proof cannot authorize another link's altered native target."""
+    from dataclasses import replace
+
+    from inertia.ir import real16_boot_return as binding
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, body, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    request = binding.RawBootCallRequest8616(source, PREFIX_CALL, ())
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        link = binding._descend(project, request, body, boundary, _resolver(project))
+        assert link is not None and link.entry_binding is not None
+        assert id(link.parent) in traversal.chain_parent_replays
+        assert binding._derive(project, link, PREFIX_CALLEE, ()) is not None
+        assert id(link.parent) in traversal.chain_parent_replays
+        if corrupt:
+            changed = replace(link.entry_binding, target_addr=PREFIX_CALLEE + 1)
+            link = replace(link, entry_binding=changed)
+        repeated = binding._derive(project, link, PREFIX_CALLEE, ())
+        assert (repeated is None) == corrupt
+
+
+@pytest.mark.parametrize("changed_before_use", [False, True])
+def test_raw_caller_withdraws_cached_verdict_after_prior_return_changes(
+    monkeypatch: pytest.MonkeyPatch, changed_before_use: bool,
+) -> None:
+    """A changed RET in an earlier callee invalidates the caller inside one traversal."""
+    from inertia.ir import real16_boot_return as binding
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, body, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    resolver = _resolver(project)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        records = owner.collect_entry_domain_call_preservations_8616(
+            project, body, boundary, direct_target_resolver=resolver,
+            selected_callsites=frozenset((PREFIX_CALL,)),
+        )
+        assert isinstance(records, tuple) and len(records) == 1
+        record = records[0]
+        assert isinstance(record, owner.EntryDomainCallPreservation8616)
+        assert record.complete
+        request = binding.RawBootCallRequest8616(source, CALLSITE, (record,))
+        link = binding._descend(project, request, body, boundary, resolver)
+        assert link is not None and link.parent.complete
+        if changed_before_use:
+            project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
+            assert binding._derive(project, link, 0x1080, ()) is None
+            assert not link.parent.complete
+            return
+        child = binding._derive(project, link, 0x1080, ())
+        assert child is not None and child.complete
+        work = traversal.census_work_units
+        assert link.parent.complete and traversal.census_work_units == work
+
+        project.loader.memory.store(PREFIX_CALLEE, b"\xf4")
+        assert not link.parent.complete
+        assert not child.complete
+        assert not record.complete
+        assert binding._derive(project, link, 0x1080, ()) is None
+
+
+def test_fresh_raw_caller_reuses_previous_leaf_after_native_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unchanged earlier RET permits reuse only within the construction traversal."""
+    from inertia.ir import real16_boot_return as binding
+    from inertia.ir.real16_invocation_domain import _chain_link_seed_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    project, boundary, body, boot = _prefix_world()
+    source = _install(monkeypatch, project, boundary, boot)
+    resolver = _resolver(project)
+    with declared_entry_dependency_traversal_scope_8616() as traversal:
+        records = owner.collect_entry_domain_call_preservations_8616(
+            project, body, boundary, direct_target_resolver=resolver,
+            selected_callsites=frozenset((PREFIX_CALL,)),
+        )
+        assert isinstance(records, tuple) and len(records) == 1
+        record = records[0]
+        assert isinstance(record, owner.EntryDomainCallPreservation8616)
+        request = binding.RawBootCallRequest8616(source, CALLSITE, (record,))
+        link = binding._descend(project, request, body, boundary, resolver)
+        assert link is not None
+        before = traversal.census_work_units
+        seed = _chain_link_seed_8616(project, link.callee_artifact, link.callee_boundary, link, 0)
+        assert isinstance(seed, tuple)
+        assert traversal.census_work_units == before
+    with declared_entry_dependency_traversal_scope_8616() as replay:
+        current = _chain_link_seed_8616(project, link.callee_artifact, link.callee_boundary, link, 0)
+        assert isinstance(current, tuple)
+        assert current[0] == seed[0]
+        assert current[1].known == seed[1].known
+        assert current[1].unknown == seed[1].unknown
+        assert current[2] == seed[2]
+        assert replay.census_work_units > 0

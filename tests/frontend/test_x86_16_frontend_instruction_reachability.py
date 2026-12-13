@@ -492,3 +492,82 @@ def test_exact_coverage_accepts_only_binary_proven_unreachable_instructions() ->
     assert evidence.materialized_count == 2
     assert evidence.excluded_unreachable_count == 3
     assert evidence.failure_count == 0
+
+
+def test_conditional_switch_targets_close_only_the_decoding_inventory() -> None:
+    """A two-arm dispatch must retain both assumptions and require IR proof."""
+    code = bytes.fromhex("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00")
+    project = _build_project_from_bytes(code, base_addr=0x1000, entry_point=0x1000)
+    options = {"entry": 0x1000, "region_start": 0x1000, "region_end": 0x100F}
+    edges = tuple(ConditionalIndirectEdge8616(0x1005, 0x1007, dest) for dest in (0x100C, 0x100D))
+    result = collect_instruction_reachability_8616(project, **options, conditional_edges=edges)
+    assert result.inventory_complete and not result.complete
+    assert result.conditional_edges == edges
+    assert result.successor_edges == ((0x1000, 0x1005), (0x1000, 0x100E), (0x1005, 0x100C), (0x1005, 0x100D))
+    assert not collect_instruction_reachability_8616(project, **options).inventory_complete
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", None),
+        ("3d0100 7603 e90a00 03c0 93 2effa71300 c3 c3 c3 1000 1100", None),
+        ("83fb01 7f09 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", "GUARD"),
+        ("83f801 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", "GUARD"),
+        ("83fb01 7709 d1e3 3effa70f00 c3 c3 c3 0c00 0d00", "DISPATCH"),
+        ("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00", "TABLE"),
+        ("83fb01 7709 d1e3 2effa7feff c3 c3 c3 0c00 0d00", "TABLE"),
+        ("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0f00", "TARGET"),
+    ],
+)
+def test_unsigned_switch_inventory_keeps_assumptions(code: str, reason: str | None) -> None:
+    """Only unsigned guards and fully readable in-range CS tables can contribute targets."""
+    from inertia.frontend.x86_16.frontend_switch_inventory import (
+        SwitchInventoryFailure8616,
+        collect_switch_inventory_8616,
+    )
+
+    data = bytes.fromhex(code)
+    project = _build_project_from_bytes(data, base_addr=0x1000, entry_point=0x1000)
+    result = collect_switch_inventory_8616(
+        project, entry=0x1000, region_start=0x1000, region_end=0x1000+len(data), selector=0x100,
+    )
+    assert not result.inventory.complete
+    if reason is None:
+        assert result.failure is None and result.inventory.inventory_complete
+        assert len(result.inventory.conditional_edges) == 2
+        assert result.words == (len(data)-7, len(data)-6)
+    else:
+        assert result.failure is SwitchInventoryFailure8616[reason]
+        assert not result.inventory.conditional_edges
+
+
+def test_switch_inventory_rechecks_source_and_table() -> None:
+    """Changing an entry changes its conditional edge. Changing the guard withdraws it."""
+    from inertia.frontend.x86_16.frontend_switch_inventory import (
+        SwitchInventoryFailure8616,
+        collect_switch_inventory_8616,
+    )
+
+    data = bytes.fromhex("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00")
+    project = _build_project_from_bytes(data, base_addr=0x1000, entry_point=0x1000)
+    options = {"entry": 0x1000, "region_start": 0x1000, "region_end": 0x1013}
+    assert collect_switch_inventory_8616(project, **options, selector=0x101).failure is SwitchInventoryFailure8616.SELECTOR
+    assert collect_switch_inventory_8616(project, **options, selector=0x100).words == (12, 13)
+    project.loader.memory.store(0x100F, b"\x0d")
+    changed = collect_switch_inventory_8616(project, **options, selector=0x100)
+    assert changed.words == (13, 13) and not changed.inventory.complete
+    project.loader.memory.store(0x1002, b"\x00")
+    assert collect_switch_inventory_8616(project, **options, selector=0x100).failure is SwitchInventoryFailure8616.SOURCE
+
+
+@pytest.mark.parametrize("prefix", ["3e", "f2"])
+def test_prefixed_indirect_jump_has_no_fallthrough(prefix: str) -> None:
+    """Decoder prefix labels must not turn an unresolved JMP into sequential code."""
+    code = bytes.fromhex(prefix + "ffe3 c3")
+    project = _build_project_from_bytes(code, base_addr=0x1000, entry_point=0x1000)
+    evidence = collect_instruction_reachability_8616(
+        project, entry=0x1000, region_start=0x1000, region_end=0x1004,
+    )
+    assert not evidence.complete and evidence.unresolved_block_addrs == (0x1000,)
+    assert evidence.successor_edges == ()

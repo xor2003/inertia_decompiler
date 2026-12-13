@@ -416,6 +416,7 @@ def test_final_callback_cannot_mutate_native_bytes(monkeypatch: pytest.MonkeyPat
     assert isinstance(result, ConditionalNearCallPreservationFailure8616)
 
 
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_final_callback_cannot_mutate_callee_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Staged callee projections refuse drift at the final dependency seal."""
     surface = _surface(_TWO_CALL_CODE, root_end=0x1017)
@@ -450,6 +451,7 @@ def test_final_callback_cannot_mutate_callee_facts(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.parametrize("forge_coordinates", [False, True])
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_final_derivation_rejects_forged_staged_theorem(monkeypatch: pytest.MonkeyPatch, forge_coordinates: bool) -> None:
     """A staged theorem forged after every seal fails pure derivation."""
     surface = _surface(_TWO_CALL_CODE, root_end=0x1017)
@@ -520,6 +522,7 @@ def test_staging_callback_cannot_replace_entry_witness(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize("address", [0x1000, 0x1008, 0x1011])
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_callee_chain_callback_cannot_mutate_native_bytes(monkeypatch: pytest.MonkeyPatch, address: int) -> None:
     """Byte drift inside the final callee seal trips the later seals."""
     surface = _surface(_TWO_CALL_CODE, root_end=0x1017)
@@ -539,6 +542,7 @@ def test_callee_chain_callback_cannot_mutate_native_bytes(monkeypatch: pytest.Mo
     assert isinstance(result, ConditionalNearCallPreservationFailure8616)
 
 
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_callee_chain_callback_cannot_mutate_staged_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Theorem/callee drift inside the final callee seal trips later seals."""
     surface = _surface(_TWO_CALL_CODE, root_end=0x1017)
@@ -666,6 +670,7 @@ def test_pipeline_prepares_conditional_entry() -> None:
 from tests.ir.test_near_call_jump_scope import _scoped_two_call
 
 
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_final_callee_callback_cannot_change_native_caller(monkeypatch):
     surface = _surface()
     census=(bp._CensusCall8616(surface.block,surface.call,surface.coordinates),)
@@ -690,6 +695,7 @@ def test_missing_call_in_fresh_census_refuses():
     assert isinstance(result,bp.ConditionalNearCallPreservationFailure8616)
 
 
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_callback_cannot_replace_later_census_entry_with_duplicate(monkeypatch):
     surface,scope=_scoped_two_call()
     census=tuple(bp._CensusCall8616(step.theorem.block,step.theorem.instruction,DirectNearCallCoordinates8616(step.theorem.callsite_addr,step.theorem.next_addr,step.theorem.target_addr)) for step in scope.preservations)
@@ -709,6 +715,7 @@ def test_callback_cannot_replace_later_census_entry_with_duplicate(monkeypatch):
     assert isinstance(result,bp.ConditionalNearCallPreservationFailure8616)
 
 
+@pytest.mark.usefixtures("_stage_callbacks")
 def test_final_context_expiry_stops_before_owned_graph_capture(monkeypatch):
     surface=_surface()
     census=(bp._CensusCall8616(surface.block,surface.call,surface.coordinates),)
@@ -731,3 +738,13 @@ def test_final_context_expiry_stops_before_owned_graph_capture(monkeypatch):
     monkeypatch.setattr(bp,'_final_owned_seal_8616',capture)
     result=bp.prove_near_call_preservation_census_8616(surface.project,census,artifact=surface.artifact,context=surface.context,direct_target_resolver=_resolver(surface.project))
     assert result is bp.ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+
+
+@pytest.fixture
+def _stage_callbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Route same-module mutations through the census staging callbacks."""
+    from tests.ir.source_module import install_source_module
+
+    source = install_source_module(monkeypatch, "inertia.ir.near_call_census")
+    monkeypatch.setitem(globals(), "bp", source)
+    monkeypatch.setattr(oep, "prove_near_call_preservation_census_8616", source.prove_near_call_preservation_census_8616)

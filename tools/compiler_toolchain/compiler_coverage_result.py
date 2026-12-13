@@ -107,8 +107,21 @@ def roundtrip_diagnostics(payload: object) -> dict[str, object]:
     return result
 
 
+def _verified_sweep(profile: dict[str, object]) -> bool:
+    """Require clean individual bodies and independently established program scope."""
+    from tools.compiler_toolchain.compiler_coverage_sweep import sweep_matches
+
+    record = _program_scope(profile)
+    return (
+        "fallback_rebuild" not in profile and "conditional_case" not in profile
+        and _clean_function(profile) and record is not None
+        and _inventory_scope(record)[0] is CoverageScope.FULL_PROGRAM
+        and sweep_matches(profile, record)
+    )
+
+
 def _validated_functions(profile_text: object) -> bool:
-    """Require final clean evidence for every selected fallback function."""
+    """Require final clean evidence for every selected application function."""
     if not isinstance(profile_text, str):
         return False
     try:
@@ -117,6 +130,8 @@ def _validated_functions(profile_text: object) -> bool:
         return False
     if not isinstance(profile, dict):
         return False
+    if "full_sweep" in profile:
+        return _verified_sweep(profile)
     fallback = profile.get("fallback_rebuild")
     if not isinstance(fallback, dict):
         conditional = profile.get("conditional_case")
@@ -511,6 +526,8 @@ def _proof_discharge(profile: dict[str, object] | None) -> ProofDischarge:
     """Use the composition's discharge receipt, or aggregate final fallback body proofs."""
     if not isinstance(profile, dict):
         return ProofDischarge.MISSING
+    if "full_sweep" in profile:
+        return ProofDischarge.UNCONDITIONAL if _verified_sweep(profile) else ProofDischarge.MISSING
     conditional = profile.get("conditional_case")
     if conditional is None:
         fallback = profile.get("fallback_rebuild")

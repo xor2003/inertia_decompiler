@@ -7,11 +7,16 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from inertia.frontend.real16_kvikdos_startup import startup_policy
 from inertia.ir import real16_edge_feasibility8616 as edge
 from inertia.ir import real16_invocation_domain as domain
 from inertia.ir.core import IRBlock, IRFunctionArtifact
 from inertia.ir.real16_comparison_loop8616 import _branch_successors, _reachable
-from inertia.ir.real16_declared_interrupt8616 import DeclaredDeviceInfoConsumption8616, DeclaredInterruptService8616
+from inertia.ir.real16_declared_interrupt8616 import (
+    DECLARED_DOS_VECTOR_8616,
+    DeclaredDeviceInfoConsumption8616,
+    DeclaredInterruptService8616,
+)
 
 
 @dataclass(slots=True)
@@ -35,12 +40,10 @@ class ServiceLoop8616:
     ) -> domain.Real16InvocationFailure8616 | bool:
         """Publish per-block must states after every branch has one proved successor."""
         incoming = exits.get(self.predecessor)
-        if incoming is None:
+        if incoming is None or incoming == self.entry:
             return False
         if self.entry is not None:
-            if incoming != self.entry:
-                return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
-            return False
+            return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
         exact = incoming
         bits = edge._KbPathState8616(edge._kb_seed_state_8616(exact.registers, exact.direction), exact.memory.copy())
         address = self.header
@@ -69,7 +72,7 @@ class ServiceLoop8616:
             states[address] = transferred if previous is None else domain._meet_path_state_8616((previous, transferred))
             source = address
             exact, address = transferred, successors[0]
-        if self.service_block not in states or (self.outgoing is not None and self.outgoing != (source, address)):
+        if not self._accepts_exit(states, source, address):
             return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
         self.entry = incoming
         self.escaping = exact
@@ -77,6 +80,10 @@ class ServiceLoop8616:
         exits.update(states)
         return True
 
+
+    def _accepts_exit(self, states: Mapping[int, domain._PathState8616], source: int, target: int) -> bool:
+        """Require a visit to the interrupt and agreement with the sole in-scope exit."""
+        return self.service_block in states and (self.outgoing is None or self.outgoing == (source, target))
 
     def _return_bits(
         self, ctx: domain._PathCensusContext8616, block: IRBlock, before: int, state: domain._PathState8616,
@@ -139,10 +146,12 @@ def queried_service_loop_8616(
              if isinstance(relation, DeclaredInterruptService8616) and relation.caller_addr == head
              and relation.function == domain.DEVICE_INFO_FUNCTION}
     if not sites:
-        return None
+        if startup_policy(ctx.environment) is None:
+            return None
+        return _startup_loop(ctx, blocks, scope, head, excluded, predecessors)
     if site in sites:
         start = ctx.stop_block_addr
-        if start not in scope:
+        if start is None or start not in scope:
             return None
     else:
         ctx.work_units += len(scope)
@@ -150,7 +159,42 @@ def queried_service_loop_8616(
                       and blocks[a].instrs[-1].op == "CALL" and blocks[a].instrs[-1].addr in sites]
         if len(candidates) != 1:
             return None
-        start, site = candidates[0]
+        start, selected_site = candidates[0]
+        if selected_site is None:
+            return None
+        site = selected_site
+    return _candidate_loop(ctx, blocks, scope, head, start, site, excluded, predecessors)
+
+
+def _startup_loop(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, excluded: Collection[tuple[int, int]], predecessors: Mapping[int, Sequence[int]],
+) -> ServiceLoop8616 | None:
+    """Find a unique cyclic DOS interrupt without guessing the runtime AX or handle."""
+    ctx.work_units += len(scope)
+    result = None
+    for addr in sorted(scope):
+        if not blocks[addr].instrs:
+            continue
+        call = blocks[addr].instrs[-1]
+        if call.op != "CALL" or call.addr is None:
+            continue
+        if domain.interrupt_call_vector_8616(call) != DECLARED_DOS_VECTOR_8616:
+            continue
+        candidate = _candidate_loop(ctx, blocks, scope, head, addr, call.addr, excluded, predecessors)
+        if candidate is None:
+            continue
+        if result is not None:
+            return None
+        result = candidate
+    return result
+
+
+def _candidate_loop(
+    ctx: domain._PathCensusContext8616, blocks: Mapping[int, IRBlock], scope: Collection[int],
+    head: int, start: int, site: int, excluded: Collection[tuple[int, int]], predecessors: Mapping[int, Sequence[int]],
+) -> ServiceLoop8616 | None:
+    """Check only loop shape here. Every visit still needs a live device receipt."""
     component = _service_component(ctx, start, blocks, predecessors, scope, excluded)
     if component is None:
         return None

@@ -26,8 +26,9 @@ from tests.ir.test_invocation_indirect_target import _fixture
 pytestmark = pytest.mark.decompiler
 
 
-def _native_view(mutation=None):
-    parent, _ = _fixture(2)
+def _native_view(mutation=None, *, parent=None):
+    if parent is None:
+        parent, _ = _fixture(2)
     project = parent.project
     caller, caller_boundary = census._retained_parent_census_surface_8616(parent)
     index = build_boundary_direct_callsite_index_8616(
@@ -101,14 +102,13 @@ def test_foreign_or_changed_scope_cannot_consume_view():
 def test_late_declared_table_mutation_cannot_reuse_earlier_discovery(monkeypatch):
     """A fresh head-scope proof does not seal data only consumed by the JMP."""
     original = view_owner.prove_entry_jump_domains_8616
+    parent, _ = _fixture(2)
+    admission = parent.chain.admission
+    mutations = []
 
     def mutate_after_proof(*args, **kwargs):
         proof = original(*args, **kwargs)
-        import inspect
-
-        frame = inspect.currentframe().f_back
-        view = frame.f_locals["view"]
-        admission = view.discovery.invocation.chain.admission
+        mutations.append(proof)
         memory = tuple(
             replace(span, data=bytes.fromhex("1e0323031e032a03")) if span.address == 0x1339 else span
             for span in admission.spec.memory
@@ -117,7 +117,8 @@ def test_late_declared_table_mutation_cannot_reuse_earlier_discovery(monkeypatch
         return proof
 
     monkeypatch.setattr(view_owner, "prove_entry_jump_domains_8616", mutate_after_proof)
-    view, scope = _native_view()
+    view, scope = _native_view(parent=parent)
+    assert mutations
     assert view.failure is not None
     assert view.cfg_projection_for(scope) is None
 

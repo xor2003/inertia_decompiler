@@ -249,6 +249,13 @@ def _slotted_evidence_members_8616(value: object) -> object:
                 members[name] = getattr(value, name)
             except AttributeError:
                 continue
+    if not members and dataclasses.is_dataclass(value) and not isinstance(value, type):
+        # Cython dataclasses expose generated descriptors without Python slots.
+        for descriptor in dataclasses.fields(value):
+            try:
+                members[descriptor.name] = getattr(value, descriptor.name)
+            except AttributeError:
+                return {}
     return members
 
 
@@ -737,6 +744,7 @@ def _evaluate_function_stage_readiness_8616(
     project: object,
     function_addr: cython.longlong,
     stage: FunctionLifecycleStage8616,
+    checked: dict[FunctionLifecycleStage8616, FunctionStageEvidence8616],
 ) -> FunctionStageReadiness8616:
     """Evaluate one stage's readiness from recorded evidence only.
 
@@ -806,6 +814,7 @@ def _evaluate_function_stage_readiness_8616(
                 blocking_stage=prior,
                 failure=blocked.failure,
             )
+        checked[prior] = evidence
     own = evidence_map.get(stage)
     if own is None:
         return _unrecorded_stage_readiness_8616(project, function_addr, stage, current, bodies)
@@ -830,7 +839,23 @@ def function_stage_readiness_8616(
     project: object, function_addr: cython.longlong, stage: FunctionLifecycleStage8616,
 ) -> FunctionStageReadiness8616:
     """Observe producer currency; diagnostics alone cannot promote native maturity."""
-    readiness = _evaluate_function_stage_readiness_8616(project, function_addr, stage)
+    return _checked_stage_readiness_8616(project, function_addr, stage, {})
+
+
+@cython.ccall
+def _checked_stage_readiness_8616(
+    project: object,
+    function_addr: cython.longlong,
+    stage: FunctionLifecycleStage8616,
+    checked: dict[FunctionLifecycleStage8616, FunctionStageEvidence8616],
+) -> FunctionStageReadiness8616:
+    """Keep verified producer identities local to one observation."""
+    from inertia.ir.call_stack_coordinates import call_stack_coordinate_observation_scope_8616
+
+    # The same call can appear in distinct semantic and alias projections.
+    # Observe once per readiness decision, before any lifecycle update.
+    with call_stack_coordinate_observation_scope_8616():
+        readiness = _evaluate_function_stage_readiness_8616(project, function_addr, stage, checked)
     if readiness.verdict is not FunctionStageVerdict8616.CURRENT:
         _observe_function_readiness_8616(project, readiness)
     return readiness
@@ -878,12 +903,23 @@ def _native_stage_admission_8616(
     """Require completed native producers in the canonical dependency order."""
     failure: object
     required: object
-    target = function_stage_readiness_8616(project, function_addr, stage)
+    checked: dict[FunctionLifecycleStage8616, FunctionStageEvidence8616] = {}
+    target = _checked_stage_readiness_8616(project, function_addr, stage, checked)
     if target.verdict is FunctionStageVerdict8616.STALE:
         return target
     target_index = FUNCTION_LIFECYCLE_STAGES_8616.index(stage)
     for required in FUNCTION_LIFECYCLE_STAGES_8616[: target_index + 1]:
-        readiness = function_stage_readiness_8616(project, function_addr, required)
+        # A successful target walk already checked every recorded producer.
+        # Unrecorded authorities and replaced publications need their own read.
+        evidence = checked.get(required)
+        if (
+            target.verdict is FunctionStageVerdict8616.CURRENT
+            and evidence is not None
+            and function_stage_evidence_map_8616(project, function_addr).get(required) is evidence
+        ):
+            readiness = FunctionStageReadiness8616(function_addr, required, FunctionStageVerdict8616.CURRENT)
+        else:
+            readiness = function_stage_readiness_8616(project, function_addr, required)
         if readiness.verdict is FunctionStageVerdict8616.UNTRACKED:
             return FunctionStageReadiness8616(
                 function_addr, stage, FunctionStageVerdict8616.UNKNOWN_REFUSE,
@@ -904,6 +940,8 @@ def _native_stage_admission_8616(
                     blocking_stage=required, failure=failure,
                 )
         _observe_function_readiness_8616(project, readiness)
+    # Check again after lifecycle updates and AST handoffs. Never reuse
+    # the initial fingerprints to authorize the consumer.
     return function_stage_readiness_8616(project, function_addr, stage)
 
 

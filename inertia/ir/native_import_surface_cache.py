@@ -392,6 +392,8 @@ class _Session:
     #: Opaque terminal-fact records pinned by owning consumers. Released with
     #: the session on outer request exit; no global or cross-request store.
     terminal_facts: object = field(default_factory=dict)
+    # A single candidate for rechecking a missing boot prerequisite.
+    boot_blocker: object | None = None
     #: Settled ``complete`` revalidation verdicts for this request, keyed by
     #: ``id()`` with the result object retained beside the verdict so its
     #: identifier cannot be recycled while the session lives. Only proven
@@ -400,6 +402,19 @@ class _Session:
     complete_revalidations: object = field(default_factory=dict)
 
 _ACTIVE: ContextVar[_Session | None] = ContextVar("native_import_surface", default=None)
+
+
+def pin_native_boot_blocker_8616(candidate: object) -> None:
+    """Keep only the latest missing-service candidate for this native request."""
+    session = _ACTIVE.get()
+    if session is not None:
+        session.boot_blocker = candidate
+
+
+def native_boot_blocker_8616() -> object | None:
+    """Supply a candidate for reauthentication, never a usable verdict."""
+    session = _ACTIVE.get()
+    return None if session is None else session.boot_blocker
 
 
 @cython.ccall

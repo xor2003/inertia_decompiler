@@ -32,13 +32,13 @@ def _recompute(boot: object) -> object:
     return program_from_mz_bytes(boot.source, boot.environment, code_ranges=boot.image.code_ranges)
 
 
-def _world(prefix: bytes = bytes.fromhex("eb0e")) -> tuple:
+def _world(prefix: bytes = bytes.fromhex("eb0e"), *, body: bytes = b"\xc3") -> tuple:
     """Retain genuine bytes, frontend census and raw native IR."""
     from tools.dosunit.runtime.real16_program_boot import ProgramEnvironment
-    image = prefix + bytes.fromhex("90") * (16 - len(prefix)) + bytes.fromhex("e81000c3") + bytes(0x23-0x14) + bytes.fromhex("c3")
+    image = prefix + bytes.fromhex("90") * (16 - len(prefix)) + bytes.fromhex("e81000c3") + bytes(0x23-0x14) + body
     environment = ProgramEnvironment(psp_segment=0xff0, allocation=bytes(0x300),
         registers=tuple((name, 0) for name in ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eflags")), fs=0, gs=0)
-    boot = program_from_mz_bytes(_mz(image), environment, code_ranges=(LinearRange(0x10000, len(prefix)), LinearRange(0x10010, 4), LinearRange(0x10023, 1)))
+    boot = program_from_mz_bytes(_mz(image), environment, code_ranges=(LinearRange(0x10000, len(prefix)), LinearRange(0x10010, 4), LinearRange(0x10023, len(body))))
     arch = Arch86_16()
     arch.bits = 32
     project = angr.Project(io.BytesIO(boot.image.chunks[0][1]), main_opts={"backend":"blob", "arch":arch, "base_addr":0x10000, "entry_point":0x10000}, auto_load_libs=False)
@@ -448,7 +448,9 @@ def test_static_service_blocker_requires_unavoidable_native_prefix(monkeypatch, 
     from capstone import CS_GRP_CALL, CS_GRP_JUMP
 
     from inertia.frontend.x86_16.mz_static_boot import mz_static_boot_8616, recompute_mz_static_boot_8616
-    from inertia.ir import raw_boot_blocked_prefix as blocked_owner
+    from tests.ir.source_module import load_source_module
+
+    blocked_owner = load_source_module("inertia.ir.raw_boot_blocked_prefix")
 
     project, boundary, _, declared_boot = _world(bytes.fromhex("b430cd21eb0a"))
     boot = mz_static_boot_8616(declared_boot.source, 0x1000)
@@ -481,6 +483,9 @@ def test_static_service_blocker_requires_unavoidable_native_prefix(monkeypatch, 
 ])
 def test_current_entry_route_controls_universal_import(monkeypatch, route, head, expected_imports):
     """Only absence of both current entry routes avoids expensive import."""
+    from tests.ir.source_module import load_source_module
+
+    owner = load_source_module("inertia.ir.entry_domain_call_preservation")
     from inertia.frontend.x86_16.frontend_caller_entry_identity import CallerEntryIdentity8616
 
     project, boundary, _, boot = _world()
@@ -527,6 +532,9 @@ def test_current_entry_route_is_rechecked_for_fresh_source(monkeypatch):
 
 def test_current_entry_route_extraction_consumes_request_budget(monkeypatch):
     """Boot-evidence extraction cannot admit import after the shared deadline."""
+    from tests.ir.source_module import load_source_module
+
+    owner = load_source_module("inertia.ir.entry_domain_call_preservation")
     from inertia.ir import real16_invocation_domain as domain
 
     project, boundary, _, boot = _world()
@@ -606,3 +614,81 @@ def test_typed_compound_jump_target_closes_or_refuses_without_attribute_error(kn
     assert len(ctx.materialized_facts) == int(known)
     assert ctx.failures == int(not known)
     assert len(ctx.classified_facts) == len(ctx.materialized_facts) + ctx.failures
+
+
+def test_blocked_parent_precedes_child_import_and_rechecks_bytes(monkeypatch):
+    """A changed image must reopen the child route within the same request."""
+    from inertia.frontend.x86_16.mz_static_boot import mz_static_boot_8616, recompute_mz_static_boot_8616
+    from tests.ir.source_module import load_source_module
+
+    resolver = load_source_module("inertia.ir.entry_domain_call_preservation")
+    project, boundary, _, declared = _world(bytes.fromhex("b430cd21eb0a"))
+    boot = mz_static_boot_8616(declared.source, 0x1000)
+    index = build_boundary_direct_callsite_index_8616(
+        boundary, direct_target_resolver=lambda instruction:
+        resolve_direct_call_target_from_instruction_8616(project, instruction),
+    )
+    source = resolver.Real16InvocationSource8616(boot, recompute_mz_static_boot_8616, index)
+    session = resolver._PremiseResolution8616()
+    imports = []
+    monkeypatch.setattr(resolver, "_exact_boundary_for_8616", lambda current, head: boundary)
+    monkeypatch.setattr(resolver, "_caller_premise_surface_8616", lambda p, head: imports.append(head))
+    resolve = resolver._registered_invocation_premise_8616
+    assert resolve(project, 0x10000, 0x10010, source, session) is None
+    assert session.blocked_prefixes
+    assert index.for_target(0x10023)
+    imports.clear()
+    remaining = session.remaining
+    assert resolve(project, 0x10023, 0x10026, source, session) is None
+    assert imports == []
+    assert session.remaining == remaining - 2
+    assert session.blocked_prefix_reuse_count == 1
+    project.loader.memory.store(0x10000, b"\x90")
+    assert resolve(project, 0x10023, 0x10026, source, session) is None
+    assert imports == [0x10023]
+    assert session.blocked_prefix_reuse_count == 1
+
+
+@pytest.mark.parametrize("alternate", [False, True])
+def test_blocked_grandparent_requires_an_exclusive_chain(monkeypatch, alternate):
+    """Only a unique route to the retained boot refusal can skip intake."""
+    from inertia.frontend.x86_16.frontend_direct_callsite_index import build_decoded_direct_callsite_index_8616
+    from inertia.frontend.x86_16.mz_static_boot import mz_static_boot_8616, recompute_mz_static_boot_8616
+    from tests.ir.source_module import load_source_module
+
+    resolver = load_source_module("inertia.ir.entry_domain_call_preservation")
+    # The second function calls 10030h. A separate function can call it too.
+    body = bytes.fromhex("e80a00c3e80600c3") + bytes(5) + b"\xc3"
+    project, boundary, _, declared = _world(bytes.fromhex("b430cd21eb0a"), body=body)
+    boot = mz_static_boot_8616(declared.source, 0x1000)
+    boundaries = [boundary, exact_function_range_boundary_8616(project, 0x10023, 0x10027)]
+    if alternate:
+        boundaries.append(exact_function_range_boundary_8616(project, 0x10027, 0x1002B))
+    def target(instruction):
+        return resolve_direct_call_target_from_instruction_8616(project, instruction)
+    censuses = []
+    for region in boundaries:
+        local = build_boundary_direct_callsite_index_8616(region, direct_target_resolver=target)
+        censuses.extend(local.caller_censuses)
+    index = build_decoded_direct_callsite_index_8616(
+        tuple(censuses), direct_target_resolver=target,
+        instruction_address_resolver=lambda instruction: instruction.address,
+    )
+    assert len(index.for_target(0x10030)) == 1 + int(alternate)
+    source = resolver.Real16InvocationSource8616(boot, recompute_mz_static_boot_8616, index)
+    session = resolver._PremiseResolution8616()
+    imports = []
+    monkeypatch.setattr(resolver, "_exact_boundary_for_8616", lambda current, head: boundary)
+    monkeypatch.setattr(resolver, "_caller_premise_surface_8616", lambda p, head: imports.append(head))
+    resolve = resolver._registered_invocation_premise_8616
+    assert resolve(project, 0x10000, 0x10010, source, session) is None
+    assert session.blocked_prefixes
+    imports.clear()
+    remaining = session.remaining
+    assert resolve(project, 0x10030, 0x10031, source, session) is None
+    assert imports == ([0x10030] if alternate else [])
+    assert session.remaining == remaining - (1 if alternate else 3)
+    project.loader.memory.store(0x10000, b"\x90")
+    imports.clear()
+    assert resolve(project, 0x10030, 0x10031, source, session) is None
+    assert imports == [0x10030]

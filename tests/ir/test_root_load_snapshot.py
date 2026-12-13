@@ -481,10 +481,12 @@ def test_ctx_field_replacement_declines_per_call(tmp_path: Path) -> None:
     assert repeat_noop(block) is True
 
 
-def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("source_spies", [False, True], ids=["native-bindings", "source-methods"])
+def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, source_spies: bool) -> None:
     """Every rebound consulted binding keeps the generic observable path."""
-    owner = _domain()
+    from tests.ir.source_module import install_snapshot_spies
     ctx = _world_ctx(tmp_path)
+    owner = install_snapshot_spies(monkeypatch, request.module) if source_spies else _domain()
     pair = owner._snapshot_omission_hooks_8616(ctx)
     assert pair is not None
     repeat_noop, load_readonly = pair
@@ -492,6 +494,10 @@ def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.M
     assert call_noop is not None
     block = _pure(10)
     call_row = IRInstr("CALL", None, (_value(40),), addr=30)
+    class ReboundMemory(PathMemory8616):
+        def taint(self) -> None:
+            raise AssertionError("A rebound memory must force replay")
+
     checked = [
         (owner, "_apply_repeated_store_8616"),
         (owner, "native_repeated_store_8616"),
@@ -503,12 +509,13 @@ def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.M
         (owner, "_feasibility_call_rows_8616"),
         (repeat_owner, "repeated_store_candidate_shape_8616"),
         (repeat_owner, "decoded_repeated_store_8616"),
-        (PathMemory8616, "taint"),
+        (PathMemory8616, "taint") if source_spies else (owner, "PathMemory8616"),
         (edge, "interrupt_call_vector_8616"),
         (edge, "path_memory_tainted_8616"),
         (edge, "_kb_snapshot_observed_8616"),
         (edge, "scalar_instruction_effect_8616"),
         (edge, "_kb_block_exit_8616"),
+        (edge, "_completed_transfer_inputs_8616"),
         (edge, "_kb_repeat_exit_8616"),
         (edge, "_kb_transfer_effect_8616"),
     ]
@@ -517,7 +524,10 @@ def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.M
         assert repeat_noop(block) is True, name
         assert load_readonly() is True, name
         assert call_noop(call_row) is True, name
-        monkeypatch.setattr(module, name, lambda *args, **kwargs: None)
+        if name == "PathMemory8616":
+            monkeypatch.setattr(module, name, ReboundMemory)
+        else:
+            monkeypatch.setattr(module, name, lambda *args, **kwargs: None)
         assert repeat_noop(block) is False, name
         assert load_readonly() is False, name
         assert call_noop(call_row) is False, name

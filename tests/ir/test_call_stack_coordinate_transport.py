@@ -182,3 +182,26 @@ def test_observation_scope_never_outlives_changed_evidence():
         changed = coordinates.observe()
         assert changed is coordinates.observe()
     assert not changed.sp_delta_proven and changed.proven_net_sp_delta is None
+
+
+def test_effect_serialization_observes_one_consistent_coordinate_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh read must not mix a proven delta with a later revoked receipt."""
+    from inertia.ir.call_stack_coordinates import IRCallStackCoordinateObservation8616, IRCallStackCoordinates8616
+    from inertia.ir.core import IRCallStackEffect8616
+
+    _code, project, _result, coordinates = _effect('c3')
+    effect = IRCallStackEffect8616(net_stack_delta=coordinates.net_sp_delta, stack_coordinates=coordinates)
+    fresh = IRCallStackCoordinates8616._observe_fresh
+
+    def revoke_after_read(self: IRCallStackCoordinates8616) -> IRCallStackCoordinateObservation8616:
+        observed = fresh(self)
+        project.loader.memory.store(0x1010, b'\xc2')
+        return observed
+
+    monkeypatch.setattr(IRCallStackCoordinates8616, '_observe_fresh', revoke_after_read)
+    first = effect.to_dict()
+    assert first['current_net_stack_delta'] == 0
+    assert first['stack_coordinates']['sp_delta_proven']
+    second = effect.to_dict()
+    assert second['current_net_stack_delta'] is None
+    assert not second['stack_coordinates']['sp_delta_proven']

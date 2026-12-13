@@ -12,12 +12,12 @@ flow, or facts from rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import operator
+import typing
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -43,8 +43,6 @@ from inertia.postprocess.decompiler_postprocess_utils import (
 )
 
 from .flag_dead_definitions import prune_unread_flag_definitions_8616
-import dataclasses
-import operator
 
 __all__ = [
     "_bool_cite_values_8616",
@@ -314,14 +312,20 @@ def _shl_flag_predicate_8616(node: CBinaryOp, bit: cython.longlong) -> object | 
     shift = _c_constant_value_8616(rhs)
     if shift is None or shift < 0 or operator.ne((1 << shift), bit):
         return None
+    if isinstance(lhs, CBinaryOp) and lhs.op in {"CmpEQ", "CmpNE", "CmpLT", "CmpLE", "CmpGT", "CmpGE"}:
+        return lhs
     if bit == 1:
         predicate = _extract_flag_predicate_from_expr_8616(lhs, 1)
-        return lhs if predicate is None else predicate
-    # A multi-bit mask unshifts to a VALUE expression (e.g. ``arg_8 << 3``);
-    # a boolean predicate is required downstream (negation renders ``!value``,
-    # which gcc rejects under -Werror=int-in-bool-context), so normalize to an
-    # explicit nonzero comparison.
-    return CBinaryOp("CmpNE", lhs, CConstant(0, lhs.type, codegen=codegen), codegen=codegen)
+        if predicate is not None:
+            return predicate
+    lhs = node.lhs
+    if not isinstance(lhs, CExpression):
+        return None
+    # The selected bit comes from bit zero of the unshifted value. A
+    # nonzero comparison alone would also accept even inputs such as 2.
+    codegen = node.codegen
+    low_bit = CBinaryOp("And", lhs, CConstant(1, lhs.type, codegen=codegen), codegen=codegen)
+    return CBinaryOp("CmpNE", low_bit, CConstant(0, lhs.type, codegen=codegen), codegen=codegen)
 
 
 @cython.ccall

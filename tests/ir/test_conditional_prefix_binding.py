@@ -1,5 +1,6 @@
 """Conditional native helper evidence must survive only fresh scoped checks."""
 
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -99,3 +100,14 @@ def test_conditional_prefix_has_fresh_native_source_bindings(monkeypatch, change
                 )
                 assert premise is not None and premise.complete
     _assert_derived_equal(actual, captures[-1])
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _intercept_call_spies(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the call-chain instrumentation and its fixtures on matching owners."""
+    from tests.ir import test_real16_prefix_capture_core, test_real16_prefix_extension_controls
+    from tests.ir.source_module import install_call_spies
+
+    with pytest.MonkeyPatch.context() as patch:
+        install_call_spies(patch, request.module, test_real16_prefix_capture_core, test_real16_prefix_extension_controls)
+        yield

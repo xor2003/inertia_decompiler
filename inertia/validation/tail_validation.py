@@ -1657,10 +1657,18 @@ class _TailValidationBoundaryContext8616:
     mode: object
     root_id: cython.longlong
     boundary_fingerprint: object
-    summary_input_generation: TailValidationSummaryInputGeneration8616
+    summary_input_generation: TailValidationSummaryInputGeneration8616 | None
     contextual_call_fingerprints: object
     contextual_call_summaries: object
     contextual_condition_fingerprints: object
+
+    def summary_cache_key(
+        self, premise: EntryPremiseReceipt8616 | None,
+    ) -> tuple[object, ...] | None:
+        """Permit fast summary reuse only with an exact generation snapshot."""
+        if self.summary_input_generation is None:
+            return None
+        return self.mode, self.boundary_fingerprint, self.summary_input_generation, premise
 
 
 @cython.ccall
@@ -3510,7 +3518,8 @@ def _structured_node_boundary_fingerprint_8616(
 
 
 @cython.ccall
-def _tail_validation_summary_cache_store(codegen: TailValidationValue) -> object:
+def _tail_validation_summary_cache_store(codegen: TailValidationValue) -> dict[str, Any]:
+    """Return the per-codegen validation cache and initialize both lookup tables."""
     cache: object
     cache = getattr(codegen, "_inertia_tail_validation_summary_cache", None)
     if not isinstance(cache, dict):
@@ -3979,6 +3988,26 @@ def _switch_case_items_8616(cases: TailValidationValue) -> tuple[tuple[TailValid
     return ()
 
 
+def _boundary_cache_generation_8616(
+    project: TailValidationValue, codegen: TailValidationValue, fingerprint: object,
+) -> TailValidationSummaryInputGeneration8616 | None:
+    """Defer expensive source snapshots until the same boundary recurs.
+
+    The previous fingerprint is only a cost hint. An absent generation
+    disables both cache lookup and insertion, leaving every validator active.
+    Repeated boundaries still snapshot the full current evidence each time.
+    """
+    try:
+        artifact = codegen._inertia_segment_state_artifact
+    except AttributeError:
+        artifact = None
+    if isinstance(artifact, SegmentStateArtifact) and artifact.source_artifact is not None:
+        cache = _tail_validation_summary_cache_store(codegen)
+        if cache.get("last_collected_boundary") != fingerprint:
+            return None
+    return tail_validation_summary_input_generation_8616(project, codegen)
+
+
 @cython.ccall
 def fingerprint_x86_16_tail_validation_boundary(
     project: TailValidationValue, codegen: TailValidationValue, *, mode: object = "live_out"
@@ -4073,9 +4102,8 @@ def fingerprint_x86_16_tail_validation_boundary(
             mode=mode,
             root_id=id(root),
             boundary_fingerprint=descriptor.fingerprint,
-            summary_input_generation=tail_validation_summary_input_generation_8616(
-                project,
-                codegen,
+            summary_input_generation=_boundary_cache_generation_8616(
+                project, codegen, descriptor.fingerprint,
             ),
             contextual_call_fingerprints=contextual_call_fingerprints,
             contextual_call_summaries=contextual_call_summaries,
@@ -7686,12 +7714,8 @@ def collect_x86_16_tail_validation_summary(
         root=root,
     )
     boundary_entries = cache.get("boundary_entries")
-    boundary_cache_key = (
-        mode,
-        summary_boundary_fingerprint,
-        boundary_context.summary_input_generation,
-        premise,
-    ) if boundary_context is not None else None
+    boundary_cache_key = boundary_context.summary_cache_key(premise) if boundary_context is not None else None
+    cache["last_collected_boundary"] = summary_boundary_fingerprint
     import time as _tv_time
     _tv_t0 = _tv_time.perf_counter()
     if isinstance(boundary_entries, dict) and boundary_cache_key is not None:

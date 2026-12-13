@@ -539,3 +539,50 @@ def test_multi_push_roots_do_not_claim_complete_logical_argument() -> None:
     assert all(binding is not None and not binding.covers_logical_argument for binding in bindings)
     assert tuple(binding.argument_offset for binding in bindings if binding is not None) == (0, 1, 2, 3)
     assert tuple(binding.push_argument_offset for binding in bindings if binding is not None) == (0, 0, 2, 2)
+
+
+def test_refused_caller_ir_fans_out_once_per_exact_boundary(monkeypatch):
+    """One caller refusal covers both sites, with a fresh proof on each collection."""
+    from inertia.ir.function_ssa_registry import FunctionSSAArtifactResolution8616, FunctionSSAArtifactVerdict8616
+
+    summary = _summary(
+        callsite_addr=0x1002, target_addr=0x1005, push_addr=0x1000,
+        source=(CallsitePushSourceKind8616.IMMEDIATE.value, -1),
+    )
+    project = _project_with_census(bytes.fromhex("6affe80000"), summary, duplicate_callsite=True)
+    census = vars(project)["_inertia_callee_argument_count_evidence_8616"]
+    count = census[0x1005]
+    first = count.callsite_facts[0]
+    second = replace(summary, callsite_addr=0x1008)
+    attempts = []
+    reason = FunctionSSAArtifactFailure8616.IR_BUILD_REFUSED
+
+    def refuse(owner, address, *, function):
+        attempts.append((owner, address, function))
+        return FunctionSSAArtifactResolution8616(
+            address, FunctionSSAArtifactVerdict8616.UNKNOWN_REFUSE, None,
+            reason, None,
+        )
+
+    monkeypatch.setattr(storage_trial_collection, "semantic_function_ssa_artifact_at_address_8616", refuse)
+    for boundary, expected in ((first.caller_function, 1), (first.caller_function, 2), (object(), 4)):
+        other = replace(first, callsite_addr=0x1008, summary=second, caller_function=boundary)
+        census[0x1005] = replace(
+            count, callsite_addrs=(0x1002, 0x1008), callsite_summaries=(summary, second),
+            callsite_facts=(first, other),
+        )
+        result = collect_function_input_storage_trials_8616(project, _signed_codegen(), 0x1005)
+        assert not result.complete
+        assert isinstance(result.failures, tuple)
+        assert [f.callsite_addr for f in result.failures] == [0x1002, 0x1008]
+        assert all(f.ssa_failure is FunctionSSAArtifactFailure8616.IR_BUILD_REFUSED for f in result.failures)
+        assert len(attempts) == expected
+
+    distinct_project = replace(other, evidence_project=object(), caller_function=first.caller_function)
+    census[0x1005] = replace(census[0x1005], callsite_facts=(first, distinct_project))
+    collect_function_input_storage_trials_8616(project, _signed_codegen(), 0x1005)
+    assert len(attempts) == 6
+    reason = FunctionSSAArtifactFailure8616.SEMANTIC_BUILD_FAILED
+    census[0x1005] = replace(census[0x1005], callsite_facts=(first, replace(other, caller_function=first.caller_function)))
+    collect_function_input_storage_trials_8616(project, _signed_codegen(), 0x1005)
+    assert len(attempts) == 8

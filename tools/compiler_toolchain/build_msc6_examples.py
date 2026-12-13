@@ -98,6 +98,8 @@ from tools.compiler_toolchain.msc6_runtime_support import (  # noqa: E402
     msc6_runtime_support_source,
 )
 from tools.dev.decompile_process_budget import focused_decompile_process_timeout  # noqa: E402
+from tools.dosunit.catalog.real16_kvikdos_input import write_launch_receipt  # noqa: E402
+from tools.dosunit.runtime.real16_program_boot import ProgramBoot  # noqa: E402
 from tools.signatures.flair_paths import default_flair_startup_root  # noqa: E402
 from tools.signatures.signature_catalog import build_signature_catalog  # noqa: E402
 
@@ -3359,8 +3361,12 @@ def _decompile(
     decompile_signature_catalog: Path | None = None,
     frozen_stage_timeout: int | None = None,
     decompile_declared_input: Path | None = None,
+    launch_boot: ProgramBoot | None = None,
+    launch_receipt: Path | None = None,
 ) -> tuple[bool, Path, Path, float, dict[str, object]]:
     """Run binary recovery; metadata may select targets, never replace bodies."""
+    if launch_boot is not None and launch_boot.source != exe_path.read_bytes():
+        raise ValueError("executable changed between kvikdos boot projection and decompilation")
     declared_head_count = _declared_sweep_head_count_8616(decompile_declared_input)
     stage_deadline = _frozen_decompile_deadline(
         frozen_stage_timeout,
@@ -3378,7 +3384,12 @@ def _decompile(
         decompile_pat_backend=decompile_pat_backend,
         decompile_signature_catalog=decompile_signature_catalog,
         decompile_declared_input=decompile_declared_input,
+        launch_boot=launch_boot,
     )
+    if launch_receipt is not None:
+        if launch_boot is None or decompile_declared_input is not None:
+            raise ValueError("launch receipt requires an independent original boot")
+        base_cmd.extend(("--kvikdos-launch", str(launch_receipt)))
     profile: dict[str, object] = {
         "decompile_mode": decompile_mode,
         "discovery_backend": decompile_function_discovery_backend,
@@ -3612,11 +3623,14 @@ def _decompile_base_cmd(
     decompile_pat_backend: str | None,
     decompile_signature_catalog: Path | None,
     decompile_declared_input: Path | None = None,
+    launch_boot: ProgramBoot | None = None,
 ) -> list[str]:
     """Build the shared decompile command prefix with optional evidence flags."""
     cmd = [
         _decompile_python_executable(),
         str(decompile_py),
+        "--c-target",
+        "msc-dos",
         "--no-alternate-source-c",
         "--timeout",
         str(decompile_timeout),
@@ -3633,6 +3647,11 @@ def _decompile_base_cmd(
         cmd.extend(["--pat-backend", decompile_pat_backend])
     if decompile_signature_catalog is not None:
         cmd.extend(["--signature-catalog", str(decompile_signature_catalog)])
+    if launch_boot is not None:
+        if decompile_declared_input is not None:
+            raise ValueError("conflicting MZ load authorities")
+        # The DOS MZ CLI takes a paragraph. The header still owns CS:IP.
+        cmd.extend(["--base-addr", hex(launch_boot.image.load_segment)])
     if decompile_declared_input is not None:
         cmd.extend(["--real16-declared-input", str(decompile_declared_input)])
     return cmd
@@ -3800,6 +3819,15 @@ def _accept_decompile_run(
     run_profile["selected"] = profile.get("selected", {})
     run_profile["slowest_function_summary"] = _extract_profile_summary(run_profile)
     source_text = _prepare_decompiled_source_for_c89(proc.stdout)
+    folder = run_profile.get("artifact_dir")
+    count = run_profile.get("functions_queued")
+    if proc.returncode == 0 and isinstance(folder, str) and type(count) is int:
+        from tools.compiler_toolchain.compiler_coverage_sweep import collect_sweep
+
+        sweep = collect_sweep(Path(folder), proc.stdout, count)
+        if sweep is not None:
+            run_profile["verified_batch"] = sweep
+            run_profile["prepared_source_sha256"] = hashlib.sha256(source_text.encode()).hexdigest()
     _attach_decompile_quality_profile(run_profile, source_text)
     stdout_path.write_text(source_text, encoding="utf-8")
     stderr_path.write_text(proc.stderr, encoding="utf-8")
@@ -3985,6 +4013,7 @@ class _DecompileValidateOptions:
     decompile_declared_input: Path | None
     memory_model: MSCMemoryModel
     toolchain: CompilerToolchain | None
+    launch_boot: ProgramBoot | None = None
 
 
 def _expected_run_ok(
@@ -3997,6 +4026,18 @@ def _expected_run_ok(
         options.expected_stdout_contains is None
         or options.expected_stdout_contains in stdout
     )
+
+
+def _original_boot_input(
+    original_launch: KvikdosLaunch | None, exe_path: Path, out_dir: Path,
+) -> tuple[ProgramBoot | None, Path | None]:
+    """Pair the load coordinates and worker receipt from one authenticated launch."""
+    if original_launch is None:
+        return None, None
+    boot = original_launch.program_boot(exe_path)
+    if boot is None:
+        return None, None
+    return boot, write_launch_receipt(out_dir, original_launch, boot)
 
 
 def _decompile_and_validate(
@@ -4027,12 +4068,17 @@ def _decompile_and_validate(
     toolchain: CompilerToolchain | None = None,
     decompile_stage_timeout: int | None = None,
     decompile_declared_input: Path | None = None,
+    original_launch: KvikdosLaunch | None = None,
 ) -> _DecompileValidateResult:
     """Validate generated C under the same toolchain model as the original."""
     if decompile_declared_input is not None and (
         decompile_mode != "functions" or decompile_fallback_rebuild is not None
     ):
         raise ValueError("Declared entry evidence requires the full function sweep without fixture fallback")
+    launch_boot, launch_receipt = _original_boot_input(
+        original_launch if decompile_mode == "functions" and decompile_declared_input is None else None,
+        exe_path, out_dir,
+    )
     options = _DecompileValidateOptions(
         exe_path=exe_path,
         out_dir=out_dir,
@@ -4058,6 +4104,7 @@ def _decompile_and_validate(
         decompile_signature_catalog=decompile_signature_catalog,
         decompile_fallback_rebuild=decompile_fallback_rebuild,
         decompile_declared_input=decompile_declared_input,
+        launch_boot=launch_boot,
         memory_model=memory_model,
         toolchain=toolchain,
     )
@@ -4089,6 +4136,8 @@ def _decompile_and_validate(
         decompile_mode=decompile_mode,
         frozen_stage_timeout=decompile_stage_timeout,
         decompile_declared_input=decompile_declared_input,
+        launch_boot=launch_boot,
+        launch_receipt=launch_receipt,
         decompile_cod_path=decompile_cod_path,
         decompile_max_functions=decompile_max_functions,
         decompile_function_discovery_backend=decompile_function_discovery_backend,
@@ -4099,6 +4148,9 @@ def _decompile_and_validate(
         decompile_pat_backend=decompile_pat_backend,
         decompile_signature_catalog=decompile_signature_catalog,
     )
+    if launch_boot is not None:
+        decompile_profile["launch_boot_sha256"] = launch_boot.boot_sha256
+        decompile_profile["load_base"] = launch_boot.image.load_segment << 4
     if prepared is not None and prepared.open_indirect_callsites:
         # A register or memory CALL has no static target. Its sites stay
         # visible next to the verdict of the function lane that owns them.
@@ -4854,6 +4906,8 @@ def _decompile_space_base(options: _DecompileValidateOptions) -> int | None:
     each supplied entry against the same boot and rejects inconsistent input.
     """
     if options.decompile_declared_input is None:
+        if options.launch_boot is not None:
+            return options.launch_boot.image.load_segment << 4
         return _LABEL_SPACE_BASE
 
     from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
@@ -4997,6 +5051,15 @@ def _program_scope_record(
     }
 
 
+def _rebuild_main_address(options: _DecompileValidateOptions, labels: dict[str, int]) -> int | None:
+    """Translate the unique same-build main offset into the recovery load space."""
+    label = _label_addr(labels, "main")
+    if label is None or label < _LABEL_SPACE_BASE:
+        return None
+    base = _decompile_space_base(options)
+    return None if base is None else base + (label - _LABEL_SPACE_BASE)
+
+
 def _rebuild_and_run(
     options: _DecompileValidateOptions,
     dec_out: Path,
@@ -5015,10 +5078,11 @@ def _rebuild_and_run(
     sidecar_labels = _lookup_sidecar_code_labels(
         options.exe_path, signature_catalog=options.decompile_signature_catalog,
     )
+    prepared_source = decomp_src.read_text(encoding="utf-8")
     entry = bind_msc6_fixture_entrypoint(
-        decomp_src.read_text(encoding="utf-8"),
+        prepared_source,
         main_address=(
-            main_address if main_address is not None else sidecar_labels.get("main")
+            main_address if main_address is not None else _rebuild_main_address(options, sidecar_labels)
         ),
         entry_premise=entry_premise,
         expected_exit_code=(
@@ -5046,6 +5110,12 @@ def _rebuild_and_run(
         encoding="utf-8",
     )
     decompile_profile["recompiled_source_sha256"] = hashlib.sha256(decomp_src.read_bytes()).hexdigest()
+
+    sweep = decompile_profile.pop("verified_batch", None)
+    if isinstance(sweep, dict) and decompile_profile.get("prepared_source_sha256") == hashlib.sha256(prepared_source.encode()).hexdigest():
+        from tools.compiler_toolchain.compiler_coverage_sweep import bind_sweep
+
+        bind_sweep(decompile_profile, sweep)
 
     recompiled_ok, rec_out, rec_err, rel_out, rel_err = _compile_and_link(
         decomp_src,
@@ -5241,6 +5311,7 @@ class _ExampleBuild:
     run_exit_code: int | None
     run_stdout: str
     run_stderr: str
+    launch: KvikdosLaunch | None = None
 
 
 @dataclass(frozen=True)
@@ -5537,6 +5608,7 @@ def _build_example(
         run_exit_code=run_exit_code,
         run_stdout=run_stdout,
         run_stderr=run_stderr,
+        launch=launches[0] if launches else None,
     )
 
 
@@ -5611,6 +5683,7 @@ def _decompile_example(
         decompile_run_timeout=args.decompile_run_timeout,
         decompile_stage_timeout=args.stage_timeout,
         decompile_declared_input=args.decompile_real16_declared_input,
+        original_launch=build.launch,
         decompile_mode=args.decompile_mode,
         decompile_cod_path=build.cod_path,
         decompile_max_functions=args.decompile_max_functions,

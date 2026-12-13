@@ -7836,6 +7836,10 @@ def _census_invocation_8616(
         apply_repeat=apply_repeat,
         apply_call=apply_call,
         retain_pure_terminal=repeat_consult_noop is not None,
+        branch_snapshot_replay=(
+            BranchSnapshotReplay8616.EXECUTABLE_EDGES if omission is not None
+            else BranchSnapshotReplay8616.OBSERVABLE
+        ),
         repeat_consult_noop=repeat_consult_noop,
         load_reader_readonly=load_reader_readonly,
         terminal_call_noop=terminal_call_noop,
@@ -8739,12 +8743,14 @@ def _chain_link_seed_8616(
     retained_state = _transported_call_state_8616(chain.call_state)
     if retained_state is None:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
-    derived = _accepted_chain_parent_replay_8616(parent)
-    if derived is None:
-        derived = (
-            _consume_chain_parent_8616(chain, chain_depth) if consume_entry
-            else _derive_parent_for_chain_8616(parent, chain_depth)
-        )
+    # An accepted caller replay authenticates its state only. Each entry
+    # binding still needs its own native row and invocation check.
+    if consume_entry:
+        derived = _consume_chain_parent_8616(chain, chain_depth)
+    else:
+        derived = _accepted_chain_parent_replay_8616(parent)
+        if derived is None:
+            derived = _derive_parent_for_chain_8616(parent, chain_depth)
     if derived is None:
         return Real16InvocationFailure8616.CHAIN_LINK_UNPROVEN
     return _chain_seed_from_capture_8616(chain, derived, retained_state)
@@ -9187,9 +9193,19 @@ def _declared_function_entry_seed_8616(
     initialize memory; absent register lanes remain unknown. The census
     surface must first be the declaration's own extent.
     """
-    specification = link.admission.spec
+    from inertia.frontend.x86_16.declared_function_entry import (
+        DeclaredFunctionEntryAdmission8616,
+        DeclaredFunctionEntrySpec8616,
+    )
+
+    # Boot recomputation can invalidate the admission after link capture.
+    admission = link.admission
+    if type(admission) is not DeclaredFunctionEntryAdmission8616:
+        return Real16InvocationFailure8616.DECLARED_ENTRY_UNPROVEN
+    specification = admission.spec
     if (
-        operator.ne(specification.range_start, boundary.addr)
+        type(specification) is not DeclaredFunctionEntrySpec8616
+        or operator.ne(specification.range_start, boundary.addr)
         or operator.ne(specification.range_end, boundary.addr + boundary.size)
         or operator.ne((specification.entry_segment << _SEGMENT_SHIFT_8616) + specification.entry_offset, artifact.function_addr)
         or link.artifact is not artifact or link.boundary is not boundary
@@ -10247,7 +10263,49 @@ def _enrolled_verdict_current_8616(subject: object, enrolled: object) -> cython.
 def _enrolled_verdict_boundaries_8616(
     subject: Real16InvocationDomain8616,
 ) -> tuple[object, ...] | None:
-    """Name every captured census boundary an enrolled verdict consumed.
+    """Include prior returning callees and caller ancestry in live byte checks.
+
+    Entry records can carry a return proof from a different native surface.
+    Revisit each retained scope once, without recursively admitting any domain.
+    """
+    from .entry_domain_call_preservation import EntryDomainCallPreservation8616
+
+    pending = [subject]
+    seen: set[int] = set()
+    boundaries: dict[int, object] = {}
+    while pending:
+        domain = pending.pop()
+        if id(domain) in seen:
+            continue
+        seen.add(id(domain))
+        linked = _linked_verdict_boundaries_8616(domain)
+        if linked is None:
+            return None
+        for boundary in iter(linked):
+            boundaries[id(boundary)] = boundary
+        chain = domain.chain
+        if isinstance(chain, Real16CallChainLink8616 | Real16EnclosedEntryLink8616):
+            pending.append(chain.parent)
+        records = domain.entry_call_preservations
+        if type(records) is not tuple:
+            return None
+        for record in iter(records):
+            if type(record) is not EntryDomainCallPreservation8616 or record.callee is None:
+                continue
+            callee = record.callee
+            boundary = callee.coverage.boundary
+            boundaries[id(boundary)] = boundary
+            scope = callee.state.invocation_scope
+            if isinstance(scope, Real16InvocationDomain8616):
+                pending.append(scope)
+    return tuple(boundaries.values())
+
+
+@cython.ccall
+def _linked_verdict_boundaries_8616(
+    subject: Real16InvocationDomain8616,
+) -> tuple[object, ...] | None:
+    """Name the native boundaries captured by one invocation link.
 
     ``None`` is the honest non-result: an unrecognized chain shape carries
     surfaces this contract cannot enumerate, so currency cannot be
@@ -10415,13 +10473,19 @@ def _nested_capture_admitted_8616(
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
     with segment_call_dependency_traversal_scope_8616() as traversal:
-        if boundary_key is not None:
-            if boundary_key in traversal.census_charged_boundaries:
-                return time.monotonic() <= _census_deadline_8616()
-            traversal.census_charged_boundaries.add(boundary_key)
-        traversal.census_work_units += units
-        return (traversal.census_work_units <= traversal.census_work_limit
-                and time.monotonic() <= _census_deadline_8616())
+        # A failed debit cannot authorize a retry. Even a previously admitted
+        # snapshot remains subject to the enclosing request's current limits.
+        charge = (boundary_key, units)
+        shared = boundary_key is not None and charge in traversal.census_charged_boundaries
+        if not shared:
+            traversal.census_work_units += units
+        if traversal.census_work_units > traversal.census_work_limit:
+            return False
+        if time.monotonic() > _census_deadline_8616():
+            return False
+        if boundary_key is not None and not shared:
+            traversal.census_charged_boundaries.add(charge)
+        return True
 
 
 def _derive_construction_target_8616(
@@ -12109,7 +12173,12 @@ def _same_scope_8616(
     # through the coterminous retained chain established above; the consuming
     # authentication is the offered side's own completeness. A registered
     # retained scope keeps the symmetric completeness demand.
-    _fallback = offered.complete and (required.complete or required.coverage is None)
+    # Raw boot and declared roots can lack registry coverage too. They
+    # must independently replay an entry-call pool when sharing failed.
+    _fallback = offered.complete and (
+        required.complete
+        or (required.coverage is None and type(required.chain) in (Real16CallChainLink8616, Real16EnclosedEntryLink8616))
+    )
     if __debug__ and not _fallback and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
         import sys as _sys
         print(
@@ -12846,6 +12915,7 @@ def _snapshot_omission_producers_8616() -> tuple[object, ...]:
         kb_owner_8616._BranchTransferObservation8616,
         kb_owner_8616._BranchTransferObservation8616.__init__,
         kb_owner_8616._kb_fixpoint_8616,
+        kb_owner_8616._completed_transfer_inputs_8616,
         kb_owner_8616._KbFixpointResult8616,
         kb_owner_8616._KbFixpointResult8616.__init__,
         kb_owner_8616._kb_ready_entry_8616,

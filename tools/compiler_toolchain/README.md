@@ -23,6 +23,16 @@ Changed runner bytes require another probe and a new frozen context. This execut
 KVM. Captured DOSBox entry environments remain bound to DOSBox, even when
 kvikdos produces identical executable bytes.
 
+During a full function sweep of a supported top-level MZ, the harness
+reconstructs the load layout from the original kvikdos launch. The pinned
+runner, mounted image, arguments and stream types are retained with the case
+in `<sha256>.kvikdos-launch.json`. The CLI receives this path through
+`--kvikdos-launch`. Keep the original case directory and EXE together for
+replay because the guest mount path is part of the evidence. The CLI checks
+the receipt hash, reconstructs the boot and checks the mapped bytes.
+It accepts no function heads or interrupt sites from this receipt.
+A caller-supplied declaration selects the separate conditional path below.
+
 For a single schema-2 case with measured DOS entry evidence, pass
 `--real16-declared-input entry.json` to the coverage suite. The suite forwards
 it through the build harness to the decompiler and every clean worker; the CLI

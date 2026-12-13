@@ -18,6 +18,10 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux owner-dea
 OWNER = r'''
 import os, pathlib, subprocess, sys, time
 import inertia.cli.fork_timeout as module
+if sys.argv[3] in {"delayed_guardian", "guardian_dies_before_ready", "guardian_never_ready"}:
+    # Only the tests replacing same-module guardian hooks need Python dispatch.
+    from tests.ir.source_module import load_source_module
+    module = load_source_module("inertia.cli.fork_timeout")
 root = pathlib.Path(sys.argv[2])
 original_fork = os.fork
 fork_count = 0

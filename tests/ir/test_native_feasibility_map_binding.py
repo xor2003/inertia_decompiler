@@ -4,8 +4,11 @@ from dataclasses import replace
 
 import pytest
 
-from inertia.ir import real16_invocation_domain as owner
+from tests.ir.source_module import load_source_module
 from tests.ir.test_callee_local_feasibility import SHARED, world
+
+# Internal Cython calls bypass the Python instrumentation exercised here.
+owner = load_source_module("inertia.ir.real16_invocation_domain")
 
 pytestmark = pytest.mark.decompiler
 

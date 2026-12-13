@@ -11,48 +11,19 @@ import errno
 import json
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
-from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
 from tools.compiler_toolchain.compiler_coverage_provenance import input_fingerprint
 from tools.compiler_toolchain.msc6_memory_model import MSCMemoryModel
+from tools.dosunit.runtime.real16_kvikdos_launch import KvikdosLaunch as KvikdosLaunch
 from tools.dosunit.runtime.real16_program_device_info import device_info_policy_document
 
 
-@dataclass(frozen=True)
-class KvikdosLaunch:
-    """Identify the pinned host runner, mounted guest bytes and actual launch arguments."""
-
-    runner_sha256: str
-    image_sha256: str
-    argv: tuple[str, ...]
-    standard_stream_types: tuple[int | None, int, int]
-
-    def initial_device_policy(self) -> DeviceInfoPolicy | None:
-        """Project startup handle answers for the measured kvikdos runner.
-
-        Its get_linux_fd maps AUX to stderr and PRN to stdout. Its 4400h
-        handler classifies the underlying descriptor with fstat. A missing
-        stream measurement supplies no answer for that stream or its aliases.
-        """
-        if self.runner_sha256 != "a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942":
-            return None
-        stdin, stdout, stderr = self.standard_stream_types
-        known_types = {stat.S_IFCHR, stat.S_IFIFO, stat.S_IFREG, stat.S_IFSOCK,
-                       stat.S_IFBLK, stat.S_IFDIR}
-        handles = tuple(
-            DeviceInformation(handle, 0x80A0 if mode == stat.S_IFCHR else 0x8002)
-            for handle, mode in enumerate((stdin, stdout, stderr, stderr, stdout))
-            if mode in known_types
-        )
-        return DeviceInfoPolicy(handles) if handles else None
-
-
 @contextmanager
-def bound_kvikdos_stdin() -> Iterator[tuple[int | None, int | None]]:
+def bound_kvikdos_stdin() -> Generator[tuple[int | None, int | None]]:
     """Hold a duplicate of inherited stdin and report its POSIX file type.
 
     A closed or close-on-exec descriptor supplies no input binding. Leave
@@ -113,6 +84,16 @@ def record_original_execution(
         if artifacts.get("exe", {}).get("sha256") != launch.image_sha256:
             raise ValueError("original build artifact differs from the mounted guest at launch")
         launch_record = asdict(launch)
+        if build_artifacts is not None:
+            boot = launch.program_boot(build_artifacts["exe"])
+            if boot is not None:
+                env = boot.environment
+                launch_record["boot_sha256"] = boot.boot_sha256
+                launch_record["initial_registers"] = {
+                    **dict(env.registers), "cs": boot.entry.segment, "ip": boot.entry.offset,
+                    "ss": boot.stack.segment, "ds": env.psp_segment, "es": env.psp_segment,
+                    "fs": env.fs, "gs": env.gs,
+                }
         policy = launch.initial_device_policy()
         if policy is not None:
             launch_record["initial_dos_device_info"] = device_info_policy_document(policy)

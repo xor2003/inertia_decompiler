@@ -8,8 +8,10 @@ import angr
 import pytest
 from angr.analyses.calling_convention.fact_collector import FactCollector
 
+from inertia.cli.project_loading import _build_project_from_bytes
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.call_frame_compat import _FactCollectorBoundary8616
+from inertia.frontend.x86_16.compat import apply_x86_16_compatibility
 from inertia.semantics.call_return_frame_effects import CallReturnFrameEffectRole8616
 from inertia.semantics.call_return_segment import (
     ReturnSegmentRefusal8616,
@@ -24,11 +26,9 @@ from inertia.semantics.terminal_stack_cleanup import (
 
 
 def _project(callee):
+    apply_x86_16_compatibility()
     code = bytes.fromhex("0e e8 01 00 c3 " + callee)
-    project = angr.Project(
-        io.BytesIO(code), auto_load_libs=False,
-        main_opts={"backend": "blob", "arch": Arch86_16(), "base_addr": 0x1000, "entry_point": 0x1000},
-    )
+    project = _build_project_from_bytes(code, base_addr=0x1000, entry_point=0x1000)
     cfg = project.analyses.CFGFast(normalize=True)
     return project, cfg.kb.functions[0x1000]
 
@@ -90,16 +90,25 @@ def test_return_segment_requires_known_callee():
      ("ca 02 00", ReturnSegmentRefusal8616.UNSUPPORTED_WIDTH_OR_CLEANUP),
      ("ff e0", ReturnSegmentRefusal8616.UNKNOWN_CALLEE)],
 )
-def test_bodyless_callee_uses_complete_binary_return_evidence(callee, reason):
+@pytest.mark.parametrize("partial_graph", [False, True])
+def test_incomplete_callee_uses_complete_binary_return_evidence(
+    callee: str, reason: ReturnSegmentRefusal8616 | None, partial_graph: bool,
+) -> None:
+    """A registered entry may lack exit metadata even with decoded blocks."""
+    from angr.codenode import BlockNode
     project, caller = _project(callee)
     del project.kb.functions[0x1005]
     stub = project.kb.functions.function(addr=0x1005, create=True)
     assert stub is not None
     assert not stub.block_addrs_set and not stub.ret_sites
+    if partial_graph:
+        block = project.factory.block(0x1005)
+        stub._register_node(True, BlockNode(0x1005, block.size, bytestr=block.bytes))
+        assert stub.block_addrs_set and not stub.ret_sites
     (frame,) = collect_return_segment_frames_8616(project, caller, {0x1001: 0x1004})
     assert frame.refusal is reason
     assert bool(frame.effects) is (reason is None)
-    assert not stub.block_addrs_set and not stub.ret_sites
+    assert bool(stub.block_addrs_set) is partial_graph and not stub.ret_sites
 
 
 @pytest.mark.parametrize(
@@ -188,3 +197,25 @@ def test_rebased_argument_cleanup_retains_independent_width_and_agreement(encode
     assert evidence.raw_fact_count == evidence.normalized_fact_count
     assert evidence.classified_fact_count == evidence.materialized_count == evidence.raw_fact_count
     assert evidence.failure_count == 0
+
+
+@pytest.mark.parametrize("caller_has_stub", [True, False])
+def test_push_cs_uses_the_callers_exact_knowledge_base(caller_has_stub):
+    """An unrelated project-wide stub may neither grant nor hide a return frame."""
+    project = _build_project_from_bytes(
+        bytes.fromhex("0e e8 01 00 c3 cb"), base_addr=0x1000, entry_point=0x1000,
+    )
+    apply_x86_16_compatibility()
+    local = angr.KnowledgeBase(project)
+    project.analyses.CFGFast(kb=local, normalize=True)
+    caller = local.functions[0x1000]
+    del local.functions[0x1005]
+    owner = local if caller_has_stub else project.kb
+    owner.functions.function(addr=0x1005, create=True)
+    (frame,) = collect_return_segment_frames_8616(project, caller, {0x1001: 0x1004})
+    if caller_has_stub:
+        assert frame.refusal is None
+        assert frame.additional_return_bytes == 2
+    else:
+        assert frame.refusal is ReturnSegmentRefusal8616.UNKNOWN_CALLEE
+        assert not frame.effects

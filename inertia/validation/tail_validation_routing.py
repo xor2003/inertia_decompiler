@@ -11,12 +11,11 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import dataclasses
+from collections.abc import Mapping, Sequence
+
+import cython
 
 __all__ = [
     "TailValidationFamilyRoute",
@@ -56,12 +55,12 @@ _FAMILY_ROUTING_TABLE: dict[str, tuple[str, str, str]] = {
     ),
     "live-out register delta": (
         "postprocess/flags",
-        "inertia.postprocess.flags_cleanup",
+        "inertia/postprocess/flags_cleanup.py",
         "register/flag normalization",
     ),
     "stack write delta": (
         "postprocess/stack",
-        "inertia.postprocess.decompiler_postprocess_simplify",
+        "inertia/postprocess/decompiler_postprocess_simplify.py",
         "stack write normalization",
     ),
     "segmented/global write delta": (
@@ -81,12 +80,12 @@ _FAMILY_ROUTING_TABLE: dict[str, tuple[str, str, str]] = {
     ),
     "return delta": (
         "postprocess/returns",
-        "inertia.postprocess.decompiler_postprocess_stage",
+        "inertia/postprocess/decompiler_postprocess_stage.py",
         "return lowering/cleanup",
     ),
     "control-flow/guard delta": (
         "structuring",
-        "inertia.structuring.structuring_sequences",
+        "inertia/structuring/structuring_sequences.py",
         "guard normalization and structuring order",
     ),
 }

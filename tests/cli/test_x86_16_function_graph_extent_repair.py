@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import cast
 
 import angr
@@ -14,8 +16,8 @@ import inertia.cli.cli_function_discovery as discovery
 import inertia.cli.function_graph_extent_repair as extent_repair
 from inertia.cli.function_graph_extent_repair import (
     FunctionGraphExtentRefusalReason8616,
-    FunctionGraphExtentRepairError,
     FunctionGraphExtentRepairVerdict8616,
+    FunctionGraphOutsideRegionError,
     enforce_covered_transition_sources_8616,
     repair_undercovered_transition_sources_8616,
 )
@@ -229,31 +231,42 @@ def test_replacement_failure_rolls_back_graph_and_all_caches(monkeypatch: pytest
     assert function._block_sizes[0x1000] == 2
 
 
-def test_fallback_entry_forwards_recovery_region_to_graph_repair(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(scope="module")
+def patchable_discovery() -> ModuleType:
+    """Load the same source for spies on calls compiled to direct C dispatch."""
+    path = Path(discovery.__file__).with_name("cli_function_discovery.py")
+    spec = spec_from_file_location(discovery.__name__, path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_fallback_entry_forwards_recovery_region_to_graph_repair(monkeypatch: pytest.MonkeyPatch, patchable_discovery: ModuleType) -> None:
     project = SimpleNamespace(entry=0x1000, arch=SimpleNamespace(name="86_16"))
     function = SimpleNamespace(addr=project.entry)
     captured: list[tuple[int, int] | None] = []
-    monkeypatch.setattr(discovery, "_infer_x86_16_linear_region", lambda *_args, window: (0x1000, 0x1000 + window))
-    monkeypatch.setattr(discovery, "_pick_function", lambda *_args, **_kwargs: (SimpleNamespace(), function))
+    monkeypatch.setattr(patchable_discovery, "_infer_x86_16_linear_region", lambda *_args, window: (0x1000, 0x1000 + window))
+    monkeypatch.setattr(patchable_discovery, "_pick_function", lambda *_args, **_kwargs: (SimpleNamespace(), function))
     monkeypatch.setattr(
-        discovery,
+        patchable_discovery,
         "_stitch_x86_16_exact_function_8616",
         lambda _project, candidate, _region: (candidate, False),
     )
     monkeypatch.setattr(
-        discovery,
+        patchable_discovery,
         "_repair_x86_16_function_graph_8616",
         lambda _project, _function, *, exact_region=None: captured.append(exact_region),
     )
 
-    discovery._fallback_entry_function(project, timeout=10, window=0x200)
+    patchable_discovery._fallback_entry_function(project, timeout=10, window=0x200)
 
     assert captured == [(0x1000, 0x1200)]
 
 
 @pytest.mark.parametrize("label", [None, "entry"])
 @pytest.mark.parametrize("exact_region", [None, (0x1000, 0x1100)])
-def test_direct_addr_forwards_inferred_region_to_graph_repair(monkeypatch, label, exact_region) -> None:
+def test_direct_addr_forwards_inferred_region_to_graph_repair(monkeypatch, label, exact_region, patchable_discovery: ModuleType) -> None:
     project = SimpleNamespace(
         entry=0x1000,
         arch=SimpleNamespace(name="86_16"),
@@ -261,15 +274,15 @@ def test_direct_addr_forwards_inferred_region_to_graph_repair(monkeypatch, label
     )
     function = SimpleNamespace(addr=project.entry)
     captured: list[tuple[int, int] | None] = []
-    monkeypatch.setattr(discovery, "_infer_x86_16_linear_region", lambda *_args, window: (0x1000, 0x1000 + window))
-    monkeypatch.setattr(discovery, "_pick_function", lambda *_args, **_kwargs: (SimpleNamespace(), function))
+    monkeypatch.setattr(patchable_discovery, "_infer_x86_16_linear_region", lambda *_args, window: (0x1000, 0x1000 + window))
+    monkeypatch.setattr(patchable_discovery, "_pick_function", lambda *_args, **_kwargs: (SimpleNamespace(), function))
     monkeypatch.setattr(
-        discovery,
+        patchable_discovery,
         "_repair_x86_16_function_graph_8616",
         lambda _project, _function, *, exact_region=None: captured.append(exact_region),
     )
 
-    discovery._recover_direct_addr_function(
+    patchable_discovery._recover_direct_addr_function(
         project,
         0x1000,
         timeout=10,
@@ -287,7 +300,7 @@ def test_direct_addr_forwards_inferred_region_to_graph_repair(monkeypatch, label
 def test_refuses_extension_outside_exact_region() -> None:
     function = _function_with_transition()
 
-    with pytest.raises(FunctionGraphExtentRepairError, match="outside_exact_region"):
+    with pytest.raises(FunctionGraphOutsideRegionError, match="outside_exact_region"):
         enforce_covered_transition_sources_8616(
             _project_with_decoded_block(),
             function,
@@ -329,3 +342,32 @@ def test_reset_function_graph_clears_cached_edges_and_nodes() -> None:
 
     assert not tuple(function.transition_graph.nodes)
     assert not tuple(function.graph.nodes)
+
+
+@pytest.mark.parametrize(
+    "gap,jump,restore",
+    [("40", "ebfb", True), ("40", "ebfa", False), ("40", "ebf8", False),
+     ("c3", "ebfb", False), ("b8", "ebfb", False)],
+)
+def test_returning_graph_only_restores_proven_gap(gap: str, jump: str, restore: bool) -> None:
+    """Recover a skipped increment only for a direct branch to its start."""
+    code = bytes.fromhex(f"eb01 {gap} 7402 {jump} c3")
+    project = angr.load_shellcode(code, arch=Arch86_16(), load_address=0x1000)
+    function = project.kb.functions.function(addr=0x1000, create=True)
+    nodes = {}
+    for offset, size in ((0, 2), (3, 2), (5, 2), (7, 1)):
+        node = BlockNode(0x1000 + offset, size, bytestr=code[offset:offset + size])
+        function._register_node(True, node)
+        nodes[offset] = node
+    for source, target in ((0, 3), (3, 5), (3, 7)):
+        function._transit_to(nodes[source], nodes[target], ins_addr=nodes[source].addr)
+    function._ret_sites.add(nodes[7])
+    function.returning = True
+    expected = {(a.addr, b.addr) for a, b in function.graph.edges}
+    if restore:
+        expected.update({(0x1005, 0x1002), (0x1002, 0x1003)})
+    discovery._repair_x86_16_function_graph_8616(project, function, exact_region=(0x1000, 0x1008))
+    assert {(a.addr, b.addr) for a, b in function.graph.edges} == expected
+    assert function._ret_sites == {nodes[7]}
+    if restore:
+        assert function.get_node(0x1002).size == 1

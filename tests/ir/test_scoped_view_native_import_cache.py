@@ -36,9 +36,9 @@ def test_raw_rebind_checks_deadline_after_work(native_scope, monkeypatch, expiry
     project, link, _, _ = native_scope
     expired = False
     owner = vex_import if expiry_stage == "import" else source_graph_binding
-    name = ("_import_x86_16_function_surface_8616" if expiry_stage == "import"
+    name = ("request_native_surface_8616" if expiry_stage == "import"
             else "source_graphs_equal_8616")
-    original = (vex_import._import_x86_16_function_surface_8616 if expiry_stage == "import"
+    original = (vex_import.request_native_surface_8616 if expiry_stage == "import"
                 else source_graph_binding.source_graphs_equal_8616)
 
     def expire_after_work(*args, **kwargs):
@@ -91,7 +91,7 @@ def test_scoped_request_reuses_lifting_but_repeats_proofs_and_releases_cache(nat
     bundle = vex_import.raw_x86_16_import_bundle_for_artifact_8616(project, link.boundary, link.artifact)
     assert bundle is not None
     counts = {'requests': 0, 'lifts': 0, 'proofs': 0}
-    old_request = vex_import._import_x86_16_function_surface_8616
+    old_request = vex_import.request_native_surface_8616
     old_lift = vex_import._lift_x86_16_function_surface_8616
     old_proof = vex_import.prove_entry_jump_domains_8616
 
@@ -113,7 +113,7 @@ def test_scoped_request_reuses_lifting_but_repeats_proofs_and_releases_cache(nat
             assert retained is not None and retained.artifact is link.artifact
         return old_proof(*args, **kwargs)
 
-    monkeypatch.setattr(vex_import, '_import_x86_16_function_surface_8616', request)
+    monkeypatch.setattr(vex_import, 'request_native_surface_8616', request)
     monkeypatch.setattr(vex_import, '_lift_x86_16_function_surface_8616', lift)
     monkeypatch.setattr(vex_import, 'prove_entry_jump_domains_8616', proof)
     for index in (1, 2):

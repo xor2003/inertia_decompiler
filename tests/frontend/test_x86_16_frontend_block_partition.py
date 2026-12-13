@@ -153,3 +153,33 @@ def test_unexpected_decoder_defect_is_not_an_unknown_successor(monkeypatch: pyte
         collect_instruction_reachability_8616(
             project, entry=0x1000, region_start=0x1000, region_end=0x1001,
         )
+
+
+@pytest.mark.parametrize("fault", ["alternate-bytes", "tail-bytes", "alternate-edge", "tail-edge"])
+def test_alternate_stream_must_agree_through_join(fault: str) -> None:
+    """A shared downstream address alone cannot justify either prefix edge."""
+    data = bytes.fromhex("3d 24 13 40 c3")
+    project = _build_project_from_bytes(data, base_addr=0x1000, entry_point=0x1000)
+    source, alternate, join = (
+        collect_decoded_block_evidence_8616(project, address).block
+        for address in (0x1000, 0x1001, 0x1003)
+    )
+    assert isinstance(source, DirectCapstoneBlock8616)
+    assert isinstance(alternate, DirectCapstoneBlock8616)
+    assert isinstance(join, DirectCapstoneBlock8616)
+    edges: tuple[tuple[int, int], ...] = ()
+    if fault == "alternate-bytes":
+        alternate = replace(alternate, code=bytes.fromhex("24 12 40 c3"))
+    elif fault == "tail-bytes":
+        join = replace(join, code=bytes.fromhex("41 c3"))
+    elif fault == "alternate-edge":
+        edges = ((alternate.addr, source.addr),)
+    else:
+        edges = ((join.addr, source.addr),)
+    evidence = partition_decoded_blocks_8616(
+        (source, alternate, join), edges, region_start=0x1000, region_end=0x1005,
+    )
+    assert not evidence.complete
+    assert evidence.blocks[0] is source
+    assert evidence.facts[0].alternate_entry_addr is None
+    assert (source.addr, join.addr) not in evidence.successor_edges

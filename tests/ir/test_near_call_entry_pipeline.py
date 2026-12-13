@@ -318,6 +318,8 @@ def test_raw_reattach_proof_or_drift_refuses(monkeypatch, drift):
     from inertia.semantics.scoped_call_projection import ScopedCallSemanticInput8616
 
     surface, _source, codegen, _entry, projection = _semantics_reattached_native()
+    original_ir = codegen._inertia_vex_ir_artifact
+    original_ssa = codegen._inertia_vex_ir_function_ssa
     if drift == "native_bytes":
         surface.project.loader.memory.store(surface.boundary.addr + 1, b"\x00")
     elif drift == "forged_outputs":
@@ -337,6 +339,9 @@ def test_raw_reattach_proof_or_drift_refuses(monkeypatch, drift):
             ScopedCallSemanticInput8616, "authenticates_outputs", swap_after_real_proof)
     with pytest.raises(PipelineHardError):
         owner.apply_x86_16_call_stack_effects_8616(surface.project, codegen)
+    assert codegen._inertia_vex_ir_function_ssa is original_ssa
+    if drift != "attachment_swap":
+        assert codegen._inertia_vex_ir_artifact is original_ir
 
 
 def test_native_attachment_seal_unchanged_reuses(monkeypatch):
@@ -389,3 +394,94 @@ def test_native_source_replacement_during_authentication_refuses(monkeypatch, sw
     monkeypatch.setattr(ScopedCallSemanticInput8616, "authenticates_outputs", drifting)
     with pytest.raises(PipelineHardError):
         owner.apply_x86_16_call_stack_effects_8616(surface.project, codegen)
+
+
+def test_local_caller_authority_is_conditional_and_revocable() -> None:
+    """A refused inventory can supply a scoped index without publishing a source."""
+    surface, source = _installed()
+    project = surface.project
+    install_real16_invocation_source_8616(project, None)
+    project._inertia_mz_static_invocation_request_8616 = SimpleNamespace(
+        install=lambda _project: None,
+        scoped_invocation_source_8616=lambda _project: source,
+    )
+    result = prepare_near_call_entry_pipeline_8616(project, surface.boundary)
+    assert result.status is NearCallEntryPipelineStatus8616.CONDITIONAL, result.to_dict()
+    assert result.entry is not None
+    assert result.entry.source is source
+    assert result.entry.authenticates(project)
+    assert not result.entry.view.complete
+    assert project._inertia_real16_invocation_source_8616 is None
+    project._inertia_mz_static_invocation_request_8616 = None
+    assert not result.entry.authenticates(project)
+
+
+def test_native_entry_reports_typed_frontend_refusal(monkeypatch):
+    """Keep the frontend's exact stop and coordinates in the CLI details."""
+    from inertia.frontend.x86_16.near_call_entry_context import (
+        NativeNearCallEntryFailure8616,
+        NativeNearCallEntryRefusal8616,
+    )
+    from inertia.ir import near_call_entry_pipeline as owner
+
+    surface, _ = _installed()
+    reason = NativeNearCallEntryRefusal8616(
+        NativeNearCallEntryFailure8616.SELECTOR_WINDOW_UNPROVED,
+        callsite_addr=surface.context.premise.callsite_addr,
+        callee_addr=surface.boundary.addr,
+    )
+    monkeypatch.setattr(owner, "bind_native_near_call_entry_8616", lambda *args, **kwargs: reason)
+    result = owner.prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.entry is None
+    assert result.entry_refusal is reason
+    assert result.to_dict()["entry_refusal"] == reason.to_dict()
+    assert result.stats.materialized_count == 0
+
+
+@pytest.mark.parametrize("cause", ["REQUEST_EXPIRED", "CALLEE_INCOMPLETE"])
+def test_call_preservation_refusal_retains_census_cause(monkeypatch, cause):
+    """A failed census cannot authorize entry or erase its typed cause."""
+    import json
+
+    import inertia.ir.near_call_entry_pipeline as pipeline
+    from inertia.ir.near_call_preservation import ConditionalNearCallPreservationFailure8616
+
+    surface, _ = _installed()
+    reason = ConditionalNearCallPreservationFailure8616[cause]
+    monkeypatch.setattr(pipeline, "prove_near_call_preservation_census_8616", lambda *args, **kwargs: reason)
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.failure is pipeline.NearCallEntryPipelineFailure8616.CALL_PRESERVATION_UNPROVED
+    assert result.entry is None
+    assert result.preservation_failure is reason
+    report = json.loads(json.dumps(result.to_dict()))
+    assert report["preservation_failure"] == reason.value
+    assert report["function_addr"] == surface.artifact.function_addr
+
+
+def test_semantics_reports_entry_jump_refusal_and_failed_calls(monkeypatch):
+    """Preserve the distinct path and call failures through JSON serialization."""
+    import json
+
+    from inertia.ir.entry_domain_call_preservation import EntryDomainCallPreservationFailure8616
+    from inertia.ir.entry_jump_domain import EntryJumpDomainRefusal8616
+    from inertia.ir.vex_import import IRFunctionArtifact, IRRefusal
+    from inertia.pipeline.errors import PipelineHardError
+    from inertia.semantics import call_stack_effect_pipeline as owner
+
+    refusal = IRRefusal("terminal_jump_selector_window_unproved", "selector dependent", 0x4120)
+    path = IRRefusal(EntryJumpDomainRefusal8616.CALL_ON_PATH.value, "no binding", 0x4120)
+    call = {"callsite_addr": 0x4102,
+            "failure": EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED.value}
+    summary = {"entry_jump_domain": {"refusals": [path.to_dict()]},
+               "entry_call_failures": [call]}
+    source = IRFunctionArtifact(function_addr=0x4100, blocks=(), refusals=(refusal,), summary=summary)
+    function = SimpleNamespace(addr=0x4100)
+    codegen = SimpleNamespace(cfunc=function, _inertia_vex_ir_artifact=source)
+    monkeypatch.setattr(owner, "codegen_function_8616", lambda *_: (function, function.addr))
+    monkeypatch.setattr(owner, "scoped_call_semantic_input_8616", lambda *_: None)
+    with pytest.raises(PipelineHardError) as error:
+        owner.apply_x86_16_call_stack_effects_8616(SimpleNamespace(), codegen)
+    details = json.loads(json.dumps(error.value.details))
+    assert details["refusals"] == [refusal.to_dict()]
+    assert details["entry_jump_refusals"] == [path.to_dict()]
+    assert details["entry_call_failures"] == [call]

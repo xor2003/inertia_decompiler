@@ -12,12 +12,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
+
+import cython
 
 from inertia.ir.core import (
     IRAddress,
@@ -36,10 +38,6 @@ from inertia.semantics.callsite_summary import (
 )
 
 from .bp_call_preservation import BPCallPreservationResult8616, prove_direct_bp_call_preservation_8616
-from .compiler_helpers import (
-    identify_x86_16_compiler_helper_at_8616,
-    is_x86_16_stack_probe_evidence_kind_8616,
-)
 from .call_register_effects import (
     SyntheticCallRegisterEffectVerdict8616,
     classify_synthetic_call_register_effect_8616,
@@ -58,13 +56,15 @@ from .call_stack_effect_contracts import (
     CallStackEffectVerdict8616,
 )
 from .call_stack_provenance import stack_address_offset_8616
+from .compiler_helpers import (
+    identify_x86_16_compiler_helper_at_8616,
+    is_x86_16_stack_probe_evidence_kind_8616,
+)
 from .direct_near_call_target_binding import (
     DirectNearCallTargetBinding8616,
     prove_direct_near_call_target_binding_8616,
 )
 from .direct_ret_call_effect import prove_direct_near_ret_only_effect_8616
-import dataclasses
-import operator
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -180,26 +180,29 @@ def _range_contains_bp_offset_8616(address: IRAddress, offset: cython.longlong) 
     return bool(stack_ranges_may_overlap_8616(address, pointed_byte))
 
 
-def _effect_from_summary_8616(
+def _allocation_effect_8616(
     summary: CallsiteSummary8616,
-    ranges: object,
+    ranges: tuple[IRAddress, ...],
     allocation: CallStackAllocationCandidate8616 | None = None,
     *,
     instruction: object = None,
     block: object = None,
     project: object = None,
 ) -> object:
-    """Classify caller-frame preservation from one authoritative summary."""
-    allocation_effect: object
-    source_failure: object
-    stack_cleanup: object
-    allocation_size = summary.stack_probe_allocation_size
+    """Keep measured requests separate from instruction-bound stack effects."""
+    allocation_size: int | None = summary.stack_probe_allocation_size
     if allocation_size is None and summary.stack_probe_helper:
         from .call_stack_coordinates import _measured_probe_allocation_8616
 
-        allocation_size = _measured_probe_allocation_8616(summary, instruction, block)
+        measured = _measured_probe_allocation_8616(summary, instruction, block)
+        allocation_size = measured if type(measured) is int else None
     if summary.stack_probe_helper:
         allocation_size = proven_stack_probe_allocation_8616(project, summary.target_addr, allocation_size)
+    if instruction is not None and allocation_size is not None and summary.stack_probe_helper:
+        from .call_stack_coordinates import _probe_body_site_8616
+
+        if _probe_body_site_8616(project, summary, allocation_size) is None:
+            return resolve_call_stack_allocation_8616(summary, allocation)
     if summary.stack_probe_helper and allocation_size is not None:
         # The registered near stack-probe pattern writes no memory: the whole
         # caller-visible effect is the measured allocation release and every
@@ -214,8 +217,24 @@ def _effect_from_summary_8616(
             ),
             None,
         )
-    allocation_effect = (
-        resolve_call_stack_allocation_8616(summary, allocation)
+    return resolve_call_stack_allocation_8616(summary, allocation)
+
+
+def _effect_from_summary_8616(
+    summary: CallsiteSummary8616,
+    ranges: tuple[IRAddress, ...],
+    allocation: CallStackAllocationCandidate8616 | None = None,
+    *,
+    instruction: object = None,
+    block: object = None,
+    project: object = None,
+) -> object:
+    """Classify caller-frame preservation from one authoritative summary."""
+    allocation_effect: object
+    source_failure: object
+    stack_cleanup: object
+    allocation_effect = _allocation_effect_8616(
+        summary, ranges, allocation, instruction=instruction, block=block, project=project,
     )
     if allocation_effect is not None:
         return allocation_effect

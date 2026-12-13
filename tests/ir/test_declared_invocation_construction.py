@@ -1,5 +1,6 @@
 """Fresh declared construction acquires the same owner guard before its body."""
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -395,3 +396,18 @@ def test_cached_true_forced_uses_current_active_and_depth_guard(world: tuple[obj
         assert calls == ([] if depth_exhausted else [1])
         assert traversal.active_domains == original_active
         assert traversal.remaining_domains == before
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _capture_callbacks() -> Iterator[None]:
+    """Keep the entry fixture and its prefix-capture spies on the same owner."""
+    from tests.ir import test_declared_function_entry_domain as entry
+    from tests.ir import test_real16_prefix_capture_core as capture
+    from tests.ir.source_module import install_source_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        replay = install_source_module(patch, "inertia.ir.real16_invocation_domain")
+        patch.setitem(globals(), "owner", replay)
+        patch.setattr(capture, "owner", replay)
+        patch.setattr(entry, "DeclaredFunctionEntryLink8616", replay.DeclaredFunctionEntryLink8616)
+        yield

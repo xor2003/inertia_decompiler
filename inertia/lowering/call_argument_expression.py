@@ -13,16 +13,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
+import typing
 from collections.abc import Callable
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeChar, SimTypeFixedSizeArray, SimTypePointer
+from angr.sim_type import SimType, SimTypeChar, SimTypeFixedSizeArray, SimTypeInt, SimTypeNum, SimTypePointer
 
 from inertia.semantics.callsite_summary import CallsitePushExprOp8616
-import operator
 
 CallArgumentSource8616 = typing.TypeAliasType("CallArgumentSource8616", tuple[object, ...])
 CallArgumentOperation8616 = typing.TypeAliasType("CallArgumentOperation8616", tuple[str, object])
@@ -71,6 +71,16 @@ __all__ = (
 )
 
 
+def _array_with_displacement_8616(base: object, offset: object) -> cython.bint:
+    """Require array decay plus an integral C operand, excluding pointer differences."""
+    return (
+        isinstance(base, structured_c.CVariable)
+        and isinstance(base.variable_type, SimTypeFixedSizeArray)
+        and isinstance(offset, structured_c.CExpression)
+        and isinstance(offset.type, (SimTypeInt, SimTypeChar, SimTypeNum))
+    )
+
+
 @cython.ccall
 def call_argument_has_materialized_object_address_8616(expression: object) -> cython.bint:
     """Recognize concrete C object addresses, not guessed near-pointer values.
@@ -80,6 +90,11 @@ def call_argument_has_materialized_object_address_8616(expression: object) -> cy
     Numeric constants, pointer-typed scalar carriers, and integer conversions
     are not evidence of either form and remain subject to address lowering.
     """
+    if isinstance(expression, structured_c.CBinaryOp):
+        if expression.op == "Add":
+            return (_array_with_displacement_8616(expression.lhs, expression.rhs)
+                    or _array_with_displacement_8616(expression.rhs, expression.lhs))
+        return expression.op == "Sub" and _array_with_displacement_8616(expression.lhs, expression.rhs)
     if isinstance(expression, structured_c.CVariable):
         return isinstance(expression.variable_type, SimTypeFixedSizeArray)
     if not isinstance(expression, structured_c.CConstant):

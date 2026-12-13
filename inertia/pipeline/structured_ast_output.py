@@ -381,19 +381,28 @@ class _StructuredASTEncoder8616:
         return {"architecture_digest": digest}
 
     @cython.ccall
-    def _owned_fact(self, value: object, path: object) -> object:
-        """Project declared semantic facts without dropping any owned identity field."""
+    def _call_fact(self, value: object, path: object) -> object:
+        """Observe call input, position and return-store evidence at the AST boundary."""
         # Runtime import keeps native materialization independent of snapshot
         # initialization while admitting only this explicit owned contract.
         from inertia.lowering.call_stack_input_contracts import CallStackInputBinding8616
-        from inertia.lowering.condition_stack_projection_contracts import (
-            ConditionStackProjectionFact8616,
-        )
         from inertia.lowering.entry_stack_pointer_capture import (
             EntryStackPointerCapture8616,
             ScopedCallPositionAuthority8616,
         )
+        from inertia.lowering.segmented_global_loads import DirectGlobalCallReturnStoreEvidence8616
 
+        if type(value) is DirectGlobalCallReturnStoreEvidence8616:
+            store = {
+                "offset": value.offset,
+                "width": value.width,
+                "source_call_name": value.source_call_name,
+                "source_call_target": value.source_call_target,
+                "source_call_ins_addr": value.source_call_ins_addr,
+                "low_store_ins_addr": value.low_store_ins_addr,
+                "high_store_ins_addr": value.high_store_ins_addr,
+            }
+            return {"global_call_return_store": self.encode(store, path)}
         if type(value) is ScopedCallPositionAuthority8616:
             result = value.result
             diagnostic = {
@@ -406,6 +415,18 @@ class _StructuredASTEncoder8616:
             return {"call_stack_input_binding": self.encode(asdict(value), path)}
         if isinstance(value, EntryStackPointerCapture8616) and type(value) is EntryStackPointerCapture8616:
             return {"entry_sp_capture": self.encode(asdict(value), path)}
+        return None
+
+    @cython.ccall
+    def _owned_fact(self, value: object, path: object) -> object:
+        """Project declared semantic facts without dropping any owned identity field."""
+        from inertia.lowering.condition_stack_projection_contracts import (
+            ConditionStackProjectionFact8616,
+        )
+
+        call_fact = self._call_fact(value, path)
+        if call_fact is not None:
+            return call_fact
         if type(value) is ConditionChainProvenance8616:
             return {"condition_chain_provenance": {
                 "jcc_addrs": self.encode(value.jcc_addrs, (*path, "jcc_addrs")),

@@ -31,6 +31,11 @@ class KvikdosSplitTailPolicy:
     psp_segment: int
     initial_mcb: bytes
 
+    @classmethod
+    def fresh_launch(cls) -> KvikdosSplitTailPolicy:
+        """Return the launcher-owned header before any allocation change."""
+        return cls(_PSP, _INITIAL_HEADER)
+
     def __post_init__(self) -> None:
         """Reject a partial header or one belonging to another allocator."""
         if type(self.psp_segment) is not int or self.psp_segment != _PSP:

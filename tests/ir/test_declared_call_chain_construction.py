@@ -1,5 +1,6 @@
 """A declared first CALL constructs its caller exactly once after native intake."""
 import time
+from collections.abc import Iterator
 
 import pytest
 
@@ -574,3 +575,20 @@ def test_unknown_or_foreign_pool_advice_keeps_eligibility_scan(
     monkeypatch.setattr(domain, '_entry_pool_unused_prefix_8616', conservative)
     assert not domain._unused_pool_replay_selected_8616(offered)
     assert len(calls) == 1 and calls[0] is offered
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _intercept_internal_calls() -> Iterator[None]:
+    """Expose the native intake, binding and replay callbacks to test spies."""
+    from tests.ir import test_raw_callee_scoped_call_chain as chain
+    from tests.ir.source_module import install_source_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        replay = install_source_module(patch, "inertia.ir.real16_invocation_domain")
+        install_source_module(patch, "inertia.semantics.direct_near_call_target_binding")
+        collection = install_source_module(patch, "inertia.ir.entry_domain_call_preservation")
+        patch.setitem(globals(), "domain", replay)
+        patch.setitem(globals(), "intake", collection)
+        patch.setattr(chain, "domain_owner", replay)
+        patch.setattr(chain, "owner", collection)
+        yield

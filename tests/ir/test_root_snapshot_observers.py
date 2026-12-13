@@ -17,10 +17,13 @@ pytestmark = pytest.mark.decompiler
 
 @pytest.mark.parametrize("target", ["path_byte", "memory_copy", "memory_write", "memory_taint", "store_row", "checker", "binding_class", "binding_constructor", "ordinary_target", "store_data", "eval_atom", "store_clean", "branch_successor"])
 def test_foreign_effect_owner_keeps_snapshot_replay(
-    target: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    target: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
 ) -> None:
     """A foreign observer cannot be hidden by a previously armed policy."""
     ctx, _proof = fixtures.world(tmp_path, fixtures.SHARED)
+    from tests.ir.source_module import install_snapshot_spies
+    if target in ("memory_copy", "memory_write", "memory_taint"):
+        install_snapshot_spies(monkeypatch, request.module)
     ctx.deadline = time.monotonic() + 30
     ctx.work_units = 0
     hooks = domain._snapshot_omission_hooks_8616(ctx)
@@ -55,10 +58,12 @@ def test_foreign_effect_owner_keeps_snapshot_replay(
 
 
 def test_store_taint_observer_is_not_suppressed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
 ) -> None:
     """Real STORE transfer invokes a foreign taint observer in both paths."""
     ctx, _proof = fixtures.world(tmp_path, fixtures.SHARED)
+    from tests.ir.source_module import install_snapshot_spies
+    install_snapshot_spies(monkeypatch, request.module)
     ctx.deadline = time.monotonic() + 30
     ctx.work_units = 0
     hooks = domain._snapshot_omission_hooks_8616(ctx)

@@ -182,7 +182,11 @@ def test_default_walk_never_invokes_cut_observer(monkeypatch):
 
 
 @pytest.mark.parametrize("stage", ["validation", "sorting"])
-def test_expiry_after_final_validation_or_sorting_drops_only_cut(monkeypatch, stage):
+def test_expiry_after_final_validation_or_sorting_drops_only_cut(monkeypatch, stage, request):
+    from tests.ir.source_module import load_source_module
+
+    if stage == "sorting":
+        monkeypatch.setattr(request.module, "owner", load_source_module(owner.__name__))
     artifact, block, row = world()
     request = owner.Real16CallCutRequest8616(artifact, block, 0, row)
     clock = [100.0]

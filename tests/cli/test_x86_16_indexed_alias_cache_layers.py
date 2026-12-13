@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,7 +122,20 @@ def test_indexed_alias_cache_scope_uses_exact_artifact_owners() -> None:
         "inertia/lowering/register_local_declarations.py",
         "inertia/structuring/condition_lowering.py",
     }.isdisjoint(relative_paths)
-    assert all(path.is_file() and path.suffix == ".py" for path in indexed_paths)
+    root = Path(__file__).resolve().parents[2]
+    for path in indexed_paths:
+        assert path.is_file()
+        if path.suffix == ".py":
+            continue
+        # Pure-mode installations fingerprint the actual loaded extension.
+        suffix = next((ext for ext in EXTENSION_SUFFIXES if path.name.endswith(ext)), None)
+        assert suffix is not None, path
+        source = path.with_name(path.name.removesuffix(suffix) + ".py")
+        assert source.is_file()
+        parts = source.relative_to(root).with_suffix("").parts
+        module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        spec = find_spec(module)
+        assert spec is not None and spec.origin == str(path)
 
 
 def test_callsite_cache_miss_reuses_persisted_alias_widening(
@@ -334,3 +349,20 @@ def test_recovered_catalog_retains_actual_function_owner(monkeypatch: pytest.Mon
     artifact = build_x86_16_ir_function_artifact(catalog.evidence_project, function)
     assert artifact.blocks and artifact.source_revision is not None
     assert project.kb.functions.function(addr=0x1000, create=False) is None
+
+
+def test_optional_catalog_refuses_foreign_extent_only(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A speculative foreign block cannot abort the direct function or supply evidence."""
+    from inertia.cli import function_graph_extent_repair as repair
+
+    monkeypatch.setattr(indexed_recovery, "isolated_discovery_evidence_project_8616", lambda project: project)
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(indexed_recovery, "_recover_fast_exe_catalog", fail)
+    error = repair.FunctionGraphOutsideRegionError("foreign source")
+    assert indexed_recovery.recover_direct_indexed_alias_catalog_8616(object(), timeout=2, window=32) is None
+    assert "foreign source" in caplog.text
+    error = repair.FunctionGraphExtentRepairError("materialization defect")
+    with pytest.raises(repair.FunctionGraphExtentRepairError, match="materialization defect"):
+        indexed_recovery.recover_direct_indexed_alias_catalog_8616(object(), timeout=2, window=32)
