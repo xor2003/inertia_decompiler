@@ -6,6 +6,8 @@ collected candidate must resolve as an explicit STACK_ALLOCATION_UNPROVEN
 refusal instead of a complete effect or a silent balanced-call fall-through.
 """
 
+import gc
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +97,18 @@ def _resolve(summary: CallsiteSummary8616, candidates: dict[int, CallStackAlloca
     result = resolve_call_stack_allocation_8616(summary, candidates.get(SITE))
     assert result is not None
     return result
+
+
+@pytest.fixture(autouse=True)
+def _release_emulated_engines() -> Iterator[None]:
+    """Free each test's Unicorn engine before the next test starts one.
+
+    ``hook_add`` binds a test's hook to its engine, so only the cyclic collector
+    frees a started engine, and a started engine holds about a gigabyte of
+    address space until then.
+    """
+    yield
+    gc.collect()
 
 
 def _emulate(code: bytes, allocation_size: int, *, sp: int = 0x10, ds_limit: int = 0x100):
@@ -217,22 +231,35 @@ def test_guarded_helper_position_requires_pattern_authority(helper: bytes, expec
         assert position.refusal is CallStackPositionRefusal8616.UNPROVEN_EFFECT
 
 
+RUNTIME_STARTUP = 0x2010
+RUNTIME_GROUP = 0x2400
+
+
 def _runtime_exit_binary(*, tail: bytes) -> bytes:
-    """Caller, probe, handler, returning callees, exit routine and exit pointer of a runtime exit chain."""
+    """Startup, caller, probe, handler, returning callees, exit routine and exit pointer of a runtime exit chain.
+
+    The startup moves the data and stack group's segment into SS and calls the
+    routine under test; the handler's exit pointer is read from that group.
+    """
     base = SITE - 3
     continuation = SITE + 3
-    image = bytearray(0x1448)
+    image = bytearray(0x1600)
 
     def place(address: int, code: bytes) -> None:
         start = address - base
         image[start:start + len(code)] = code
 
+    place(RUNTIME_STARTUP, bytes.fromhex("bf") + ((RUNTIME_GROUP - base) // 16).to_bytes(2, "little")
+          + bytes.fromhex("8e d7 e8") + (base - RUNTIME_STARTUP - 7).to_bytes(2, "little", signed=True) + b"\xc3")
     place(base, b"\xb8\x12\x00\xe8" + (HELPER - continuation).to_bytes(2, "little", signed=True) + b"\xc3")
     place(HELPER, NATIVE_BYTES[:0x11] + tail)
     place(0x2100, bytes.fromhex("50 e8 fc 00 e8 fa 00 b8 ff 00 50 ff 16 46 00"))
     place(0x2200, b"\xc3\xc3")
     place(0x2300, bytes.fromhex("55 8b ec b4 4c cd 21"))
-    place(0x2400 + 0x46, (0x2300 - base).to_bytes(2, "little"))
+    place(RUNTIME_GROUP + 0x46, (0x2300 - base).to_bytes(2, "little"))
+    # A second terminating routine behind a word at another paragraph's displacement.
+    place(0x2320, bytes.fromhex("b4 4c cd 21"))
+    place(0x2546, (0x2320 - base).to_bytes(2, "little"))
     return bytes(image)
 
 
@@ -251,7 +278,9 @@ def test_runtime_exit_chain_authorizes_the_pattern_position(tail: bytes, expecte
     """
     base = SITE - 3
     continuation = SITE + 3
-    project = _build_project_from_bytes(_runtime_exit_binary(tail=tail), base_addr=base, entry_point=base)
+    project = _build_project_from_bytes(
+        _runtime_exit_binary(tail=tail), base_addr=base, entry_point=RUNTIME_STARTUP,
+    )
     function = project.analyses.CFGFast(normalize=True).functions[base]
     artifact = build_x86_16_ir_function_artifact(project, function)
     frames = collect_return_segment_frames_8616(project, function, {SITE: continuation})

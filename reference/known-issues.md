@@ -1,5 +1,77 @@
 # Known issues and acceptance blockers
 
+### The CRT handler's exit pointer is resolved by the startup's data group (2026-12-14, 00:00–00:15)
+
+**Closed at the owner.** The exit-pointer resolution of commit `e7668171d`
+(`_failure_path_exit_through_pointer_8616`,
+`inertia/semantics/compiler_helpers.py`) scanned every paragraph-aligned base
+for the unique routine proved non-returning. That is not evidence: a unique
+candidate need not be the true base, and in CMP16.EXE the true base `0x1a20`
+(`0x58f -> 0x168f`) and a spurious `0x1940` (`-> 0x1556`) both name proven
+routines, so the proof refused `RETURNS` and the main `0x12cd` of
+`word_comparisons@msc51-small` failed at one site (`0x14b6 -> 0x12b3`,
+`callee_stack_effect_unproven`).
+
+**Model, from `Microsoft C v5.1/STARTUP/DOS/CRT0.ASM` (read only).** `_astart`
+does `mov di,DGROUP; ...; mov ss,di` and later `push ss / pop ds`. `_amsg_exit`
+is `push ax; call _FF_MSGBANNER; call _NMSG_WRITE; mov ax,255; push ax; call
+word ptr [_aexit_rtn]`; `_cintDIV` reestablishes `ds`, stores `_exit` into
+that slot and falls into it; the stack-probe failure tail is `xor ax,ax; jmp
+_amsg_exit`. The MZ loader adds the load segment to every relocation site, so
+the `mov di` word is an absolute segment once loaded.
+
+**Resolution now.** `_failure_path_data_base_8616` reads the program entry
+(`project.entry`): a `mov r16, imm16` whose register reaches `mov ss, r16`
+with no write to its family in between (direct jumps followed, 128
+instructions). `_failure_path_group_base_8616` reads that word as an absolute
+segment when it is a relocation site of the MZ backend
+(`DOSMZ.mz_relocation_entries`), else as paragraphs from the image.
+`_failure_path_slot_census_8616` takes every value the slot can hold: the
+image word and each `mov word ptr [disp], imm16` in the image; any other
+instruction that writes the word refuses. The call ends the program only when
+every routine those values name is proved to.
+
+**Evidence.** Six MS C 5.1 samples prove at base `0x1100` through the CLI
+loader (`g13/entry_base_check.py`): BITNBR, POINT, FPTR, MDALIAS, STRVAL,
+CMP16, CSMITH, each with two exit routines (one named by the image word, one
+by the stored immediate). One proof costs about 20 ms (223 instructions).
+Tests in `tests/semantics/test_x86_16_compiler_helpers.py`: nine entry-code
+variants (another group, a changed register, a followed jump, no startup), a
+real MZ image loaded by the CLI loader (relocated and unrelocated control),
+a stored exit that terminates and one that returns, five writes from registers
+and byte/accumulator forms, reads that are not writes;
+`test_runtime_exit_chain_authorizes_the_pattern_position` now enters through a
+startup and carries a second exit word. RED on the `HEAD` source: 14 + 1
+fail; GREEN compiled: 52 + 51 pass.
+
+**Result.** CMP16 main `0x12cd` (worker, `g13/worker_probe.py`): structuring
+`stable`, before `changed: helper_calls: +addr:0x12b3`. Regression of the two
+accepted cells on this tree: `branches_loops@msc51-small` 83.4 s and
+`bitfield_neighbors@msc51-small` 98.7 s, both `passed/full_program/
+unconditional`, `full_program_accepted=true` (host load 5–8, a foreign qemu
+VM; not a quiet-host timing).
+
+**Scope, stated.** The failing routine is taken to run with that group in
+`ds`, which is the runtime's contract (`assumes ds,data` at the call); the
+handler's callees are taken to keep `ds`. Recorded decode order in BITNBR,
+CMP16 and CSMITH: the only writers of `ds` (two `pop ds`) are decoded after
+the pointer call, in the routines it names. A write to the slot through a
+computed address is not visible to a byte census.
+
+**Open for this cell.** The main's first refusal moved to postprocess:
+`whole-tail validation [live_out] failed: control_flow:
+branch-condition:invalid-fingerprint:jcc=0x12e7:matches=0:cause=candidate_shape`.
+Its worker time rose from 55.6 s to 112.5 s; a proof is too cheap to explain
+that and the run was not profiled.
+
+**Fixed in passing, pre-existing.** The whole file
+`tests/semantics/test_guarded_stack_allocation_authority.py` stopped without
+a message at its sixth Unicorn test under the VM limit (`Could not allocate
+dynamic translator buffer`; the same on the `HEAD` file and source). Unicorn
+2.1.4's `hook_add` binds the hook to its engine, so only the cyclic collector
+frees a started engine, which holds about 1 GB of address space. An autouse
+fixture now collects after each test.
+
 ### The probe's failure path is proved to terminate; `branches_loops@msc51-small` passes unconditionally (2026-12-13, 21:00–22:50)
 
 **Closed at the owner.** `_closed_probe_failure_8616`
@@ -15,10 +87,11 @@ in a closed cycle, or inside a routine proved the same way; every CALL and
 every other interrupt is assumed to return; `ret`/`retf`/`iret`, an indirect
 or far jump, or the caller's return address refuses with a typed reason.
 `_bound_probe_site_8616` now requires "closed cycle, or proved non-return".
-Scope, stated: the exit pointer is read from the loaded image by scanning
-paragraph-aligned data bases for the unique routine that is proved
-non-returning; relative transfers are projected inside the bound code
-segment; without an object range only selector-invariant targets count.
+Scope, stated as of that commit: the exit pointer was read from the loaded
+image by scanning paragraph-aligned data bases for the unique routine proved
+non-returning; the block above replaces that with the startup's data group.
+Relative transfers are projected inside the bound code segment; without an
+object range only selector-invariant targets count.
 Tests: `tests/semantics/test_x86_16_compiler_helpers.py` (refusal kinds,
 cache identity, real chain) and
 `test_runtime_exit_chain_authorizes_the_pattern_position` in
