@@ -4533,6 +4533,7 @@ def test_retry_recovered_candidate_is_bounded_by_worker_timeout(monkeypatch, tmp
         api_style="default",
         alternate_source_c=False,
         output_c_dir=None,
+        addr=None,
     )
     wrapper_calls = {}
 
@@ -4600,6 +4601,7 @@ def test_retry_recovered_candidate_uses_thread_when_tail_validation_enabled(monk
         api_style="default",
         alternate_source_c=False,
         output_c_dir=None,
+        addr=None,
     )
     wrapper_calls = {}
 
@@ -4647,6 +4649,67 @@ def test_retry_recovered_candidate_uses_thread_when_tail_validation_enabled(monk
         "thread_name_prefix": "retry-recovered-candidate",
     }
     assert "retry lane: recovered validation-passed candidate" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("direct_addr", "expects_c_block"),
+    [(None, False), (0x10010, True)],
+)
+def test_retry_recovered_candidate_prints_c_block_only_for_direct_address(
+    monkeypatch, tmp_path, capsys, direct_addr, expects_c_block
+):
+    """A batch run carries the recovered body in its assembled translation unit only."""
+    project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
+    function = SimpleNamespace(addr=0x10010, name="main", project=project)
+    item = decompile.FunctionWorkItem(index=1, function_cfg=SimpleNamespace(), function=function)
+    args = SimpleNamespace(
+        addr=direct_addr,
+        binary=tmp_path / "sample.exe",
+        timeout=7,
+        api_style="default",
+        alternate_source_c=False,
+        output_c_dir=None,
+    )
+
+    def _fake_daemon_thread(fn, *, timeout, thread_name_prefix):
+        return fn()
+
+    def _fake_work_item(work_item, **_kwargs):
+        return decompile.FunctionWorkResult(
+            index=work_item.index,
+            status="ok",
+            payload="int main(void) { return 0; }",
+            debug_output="",
+            function=work_item.function,
+            function_cfg=work_item.function_cfg,
+            tail_validation={
+                "structuring": {"status": "stable", "changed": False},
+                "postprocess": {"status": "stable", "changed": False},
+            },
+        )
+
+    monkeypatch.setattr(decompile, "_direct_addr_use_fork_lane_8616", lambda **_kwargs: False)
+    monkeypatch.setattr(decompile, "_run_with_timeout_in_daemon_thread", _fake_daemon_thread)
+    monkeypatch.setattr(decompile, "_run_function_work_item", _fake_work_item)
+    result_state_by_index = {}
+
+    ok = decompile._try_emit_retry_recovered_candidate_8616(
+        item=item,
+        function=function,
+        project=project,
+        args=args,
+        lst_metadata=None,
+        cod_metadata=None,
+        synthetic_globals=None,
+        result_state_by_index=result_state_by_index,
+    )
+
+    assert ok is True
+    out = capsys.readouterr().out
+    assert "retry lane: recovered validation-passed candidate" in out
+    assert ("/* -- c -- */" in out) is expects_c_block
+    assert ("int main(void) { return 0; }" in out) is expects_c_block
+    assert result_state_by_index[1].payload == "int main(void) { return 0; }"
 
 
 def test_retry_recovered_candidate_refuses_raw_memory_payload(monkeypatch, tmp_path, capsys):

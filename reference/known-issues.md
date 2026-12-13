@@ -1,5 +1,89 @@
 # Known issues and acceptance blockers
 
+### The probe's failure path is proved to terminate; `branches_loops@msc51-small` passes unconditionally (2026-12-13, 21:00–22:50)
+
+**Closed at the owner.** `_closed_probe_failure_8616`
+(`inertia/semantics/call_stack_coordinates.py`) accepted only a closed jump
+cycle at the failure address. The registered MS C 5.1 near probe
+(`pop cx; mov bx,sp; sub bx,ax; jb F; cmp bx,[limit]; jb F; mov sp,bx; jmp cx`)
+does not have that shape: `F` is `xor ax,ax; jmp` into the CRT handler, which
+ends in `call word ptr [46h]`, the exit routine and `int 21h` AH=4Ch.
+`prove_stack_probe_failure_nonreturn_8616` (`inertia/semantics/compiler_helpers.py`)
+is a standard non-return proof over the decoded failure path: every path
+ends at a DOS terminate service (`int 20h`; `int 21h` with AH 00h, 31h, 4Ch),
+in a closed cycle, or inside a routine proved the same way; every CALL and
+every other interrupt is assumed to return; `ret`/`retf`/`iret`, an indirect
+or far jump, or the caller's return address refuses with a typed reason.
+`_bound_probe_site_8616` now requires "closed cycle, or proved non-return".
+Scope, stated: the exit pointer is read from the loaded image by scanning
+paragraph-aligned data bases for the unique routine that is proved
+non-returning; relative transfers are projected inside the bound code
+segment; without an object range only selector-invariant targets count.
+Tests: `tests/semantics/test_x86_16_compiler_helpers.py` (refusal kinds,
+cache identity, real chain) and
+`test_runtime_exit_chain_authorizes_the_pattern_position` in
+`tests/semantics/test_guarded_stack_allocation_authority.py`; RED on the
+HEAD sources, GREEN on the fix. On SIMPLE.EXE main `0x11fa` passes; it
+refused before only because it has stack-argument calls after its probe.
+
+**What the fix exposed next, both in `inertia/cli/cli_core.py`.**
+
+1. *The clean worker crashed instead of returning its evidence-recovered
+   result.* For SIMPLE.EXE `sub_1154` the first typed refusal is
+   `stack_lowering: GP stack-restore facts were classified but none
+   materialized` (`pop si` `0x1198`, `pop di` `0x1199`; `restore_obligations`
+   `si` with `stack_offsets` `(-10, -9)`, `di` with `(-8, -7)`;
+   `replacement_count=0` for both). The
+   direct lane then accepted the binary-evidence candidate, but the result
+   still carried the scalar interface receipt exported for the rejected
+   bytes, so the worker boundary raised `ValueError: unaccepted or stale
+   scalar interface result` and the pool reported
+   `status=error stage=clean_process_decompilation`. A receipt names the
+   payload it was exported for: the direct result now keeps it only for an
+   accepted result whose bytes it names (`_retained_direct_receipt_8616`).
+   Reproducer `.cache/agent-tool-output/g13/worker_probe.py`: 13.3 s,
+   `returncode=1`, no result file; after the fix `returncode=0`, status `ok`,
+   both tail stages `stable`, mode `binary_evidence_recovery`.
+2. *A recovered body was printed twice into a batch run.* The pre-emission
+   retry lane printed its recovered C block into stdout, and
+   `_finish_batch_cli_8616` then printed the assembled translation unit with
+   the same body. The suite prepares all of stdout for the legacy compiler,
+   so `DSIMP01.C` failed with `C2084: function 'sub_1154' already has a body`.
+   The block is now printed for a direct-address run only.
+
+**Result.** `.cache/g13/suite-fix/bl2/case-000`: `outcome=passed`,
+`coverage_scope=full_program`, `proof_discharge=unconditional`,
+`full_program_accepted=true`; original and rebuilt exit 255 with empty
+stdout; 49.6 s per case, decompile 44.6 s under a 120 s stage budget; five
+verified bodies (`0x1110`, `0x119e`, `0x11fa` `live_out`; `0x1154`
+`binary_evidence_recovery`; `0x1294` `helper_model`), no retry lane. One of
+sixteen cells. Host load 1.5–5 (a foreign qemu VM and cppcheck), so the
+timing is not a quiet-host measurement.
+
+**Open for this cell.** `0x1154` reaches acceptance through the
+binary-evidence lane. The IR retains `terminal_jump_selector_window_unproved`
+on the backward word-form jump `0x118f -> 0x116c` (blocks `0x118c` and
+`0x118f` share that tail; `0x1189` jumps to it), and the function-entry
+proof refuses it (`entry_jump_domain_transfer_fact_mismatch`,
+`entry_jump_domain_path_incomplete`: "reachable block 0x118f lists successor
+0x116c outside the census"). Because the IR carries refusals,
+`unchanged_restore` (`inertia/lowering/gp_unchanged_restore.py`) cannot
+certify the dead `si`/`di` pair (`_bound_body` refuses any IR with
+refusals), so the stack-restore contract fails. Projected with
+`taken_control` over the selectors able to fetch both the root `0x1154` and
+the jump (`0x0`–`0x115`), the target is `0x116c` for every one; the jump's
+own all-selector window (`0x0`–`0x118`) is not invariant.
+
+**Failures seen while verifying, not from this round.** Three
+`test_retry_recovered_candidate_*` tests fail on the compiled tree (patched
+`ccall` owners; in the 11-27 and 12-06 baseline lists). Four tests in
+`tests/cli/test_serial_clean_worker_cache.py` fail `disabled no_key` with the
+HEAD sources of every module changed here; the baseline commit `ca7e91b2a`
+rewrote that test file. `test_main_direct_sidecar_bounded_asm_fallback_does_not_reuse_stale_project_snapshot`
+returns 0 where it expects 4, also with HEAD sources.
+`test_decompile_cli_small_cod_logic_batch[path0|path3]` fail under load and
+pass or fail with their siblings run by run.
+
 ### Two-lane scoreboards on a frozen worktree snapshot; the msc51 mains regress in the uncommitted call-stack semantics (2026-12-13, evening)
 
 **Why.** Step 4 of the plan needs the verdict of every starter case on the

@@ -153,3 +153,49 @@ def test_cached_scalar_receipt_still_requires_current_generation(tmp_path, stale
     else:
         restored = cli_core._with_scalar_interface_8616(cached, project)
         assert restored.scalar_interface == accepted.scalar_interface
+
+
+@pytest.mark.parametrize(('status', 'blocker', 'payload', 'kept'), [
+    ('ok', None, 'typed acceptance fixture', True),
+    ('validation_failed', None, 'typed acceptance fixture', False),
+    ('empty', None, 'typed acceptance fixture', False),
+    ('ok', 'blocked: changed behavior', 'typed acceptance fixture', False),
+    ('ok', None, 'another lane accepted these bytes', False),
+])
+def test_direct_receipt_is_kept_only_for_the_accepted_result_bytes(tmp_path, status, blocker, payload, kept):
+    """A receipt names payload bytes; a rejected candidate or other bytes drop it."""
+    project, function, _ = _world(tmp_path)
+    accepted = cli_core._with_scalar_interface_8616(_accepted(function), project)
+    interface, generation = cli_core._retained_direct_receipt_8616(
+        status, blocker, accepted.scalar_interface, accepted.scalar_interface_generation, payload)
+    if kept:
+        assert interface == accepted.scalar_interface
+        assert generation == accepted.scalar_interface_generation
+    else:
+        assert interface is None and generation is None
+
+
+def test_direct_receipt_is_not_fabricated_for_a_job_that_exported_none():
+    interface, generation = cli_core._retained_direct_receipt_8616(
+        'ok', None, None, '0' * 64, 'typed acceptance fixture')
+    assert interface is None and generation is None
+
+
+def test_substituted_lane_payload_crosses_the_worker_boundary_with_a_fresh_receipt(tmp_path):
+    """A lane's accepted bytes replace a rejected candidate; the old receipt must not travel."""
+    project, function, _ = _world(tmp_path)
+    accepted = cli_core._with_scalar_interface_8616(_accepted(function), project)
+    rejected = replace(accepted, status='validation_failed', failure_stage='stack_lowering')
+    interface, generation = cli_core._retained_direct_receipt_8616(
+        rejected.status, None, rejected.scalar_interface, rejected.scalar_interface_generation, rejected.payload)
+    retained = replace(rejected, scalar_interface=interface, scalar_interface_generation=generation)
+    payload = 'binary evidence recovery accepted these bytes'
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    substituted = replace(retained, status='ok', payload=payload,
+                          validated_payload_hash=digest, gcc_checked_payload_hash=digest)
+    with pytest.raises(ValueError, match='unaccepted or stale scalar interface result'):
+        cli_core._with_scalar_interface_8616(replace(substituted, scalar_interface=accepted.scalar_interface,
+                                                     scalar_interface_generation=accepted.scalar_interface_generation), project)
+    result = cli_core._with_scalar_interface_8616(substituted, project)
+    assert result.scalar_interface.payload_sha256 == digest
+    assert result.scalar_interface_generation == _cache_source_digest(DECOMPILATION_CACHE_SOURCE_FILES)

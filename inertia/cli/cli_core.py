@@ -2865,6 +2865,31 @@ def _import_scalar_interface_8616(result: FunctionWorkResult, project: object) -
 
 
 @cython.ccall
+def _retained_direct_receipt_8616(
+    status: object,
+    blocker: object,
+    interface: object,
+    generation: object,
+    payload: object,
+) -> tuple[object, object]:
+    """Keep a direct job's scalar receipt only for the accepted result bytes.
+
+    A scalar interface receipt names the payload it was exported for. A rejected
+    candidate keeps no receipt: a later lane may substitute another payload, and
+    the worker boundary refuses a receipt that does not name the result bytes.
+    That boundary publishes a fresh receipt for the accepted bytes of a live
+    producer, so dropping the stale one here loses no prototype authority.
+    """
+    if operator.ne(status, WorkItemStatus.OK.value) or blocker is not None:
+        return None, None
+    if not isinstance(interface, ScalarInterface8616) or not isinstance(payload, str):
+        return None, None
+    if operator.ne(interface.payload_sha256, hashlib.sha256(payload.encode()).hexdigest()):
+        return None, None
+    return interface, generation
+
+
+@cython.ccall
 def _function_work_result_for_fork_ipc(result: FunctionWorkResult) -> FunctionWorkResult:
     """Retain scalar evidence before stripping non-pickleable angr surfaces."""
     if result.function is not None:
@@ -5663,13 +5688,16 @@ def _record_retry_success_8616(
             name=function.name,
             payload=retry_payload,
         )
-    _emit_optional_source_sidecar_c_block(
-        args.binary,
-        function.name,
-        retry_payload,
-        alternate_source_c=bool(args.alternate_source_c),
-        c_header="/* -- c -- */",
-    )
+    if args.addr is not None:
+        # A batch run assembles its translation unit from the recorded result;
+        # a recovered body printed here would be defined twice in its stdout.
+        _emit_optional_source_sidecar_c_block(
+            args.binary,
+            function.name,
+            retry_payload,
+            alternate_source_c=bool(args.alternate_source_c),
+            c_header="/* -- c -- */",
+        )
 
 
 def _emit_function_result_fallback_lanes_8616(
@@ -8443,6 +8471,7 @@ class _DirectAddrCliRun8616:
     def run_8616_part5_8616_b0(self) -> int | None:
         """Run an extracted zone sub-phase; return an exit code to abort."""
         _rc: object
+        _receipt: object
         import os as _b0_os
         import time as _b0_time
         _b0_dbg = _b0_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
@@ -8499,13 +8528,20 @@ class _DirectAddrCliRun8616:
         _rc = self._phase_direct_status_sync_8616()
         if _rc is not None:
             return _rc
+        _receipt = _retained_direct_receipt_8616(
+            self.direct_status,
+            self.direct_blocker,
+            self.direct_scalar_interface,
+            self.direct_scalar_generation,
+            self.direct_payload,
+        )
         self.direct_result = replace(
             self.direct_result,
             status=self.direct_status,
             payload=self.direct_blocker if self.direct_blocker is not None else self.direct_payload,
             partial_payload=self.preserved_candidate if self.direct_blocker is not None else self.direct_result.partial_payload,
-            scalar_interface=self.direct_scalar_interface,
-            scalar_interface_generation=self.direct_scalar_generation,
+            scalar_interface=_receipt[0],
+            scalar_interface_generation=_receipt[1],
             validated_payload_hash=(self.direct_acceptance.validated_payload_hash if self.direct_blocker is None else None),
             gcc_checked_payload_hash=(self.direct_acceptance.gcc_checked_payload_hash if self.direct_blocker is None else None),
         )
