@@ -217,6 +217,61 @@ def test_guarded_helper_position_requires_pattern_authority(helper: bytes, expec
         assert position.refusal is CallStackPositionRefusal8616.UNPROVEN_EFFECT
 
 
+def _runtime_exit_binary(*, tail: bytes) -> bytes:
+    """Caller, probe, handler, returning callees, exit routine and exit pointer of a runtime exit chain."""
+    base = SITE - 3
+    continuation = SITE + 3
+    image = bytearray(0x1448)
+
+    def place(address: int, code: bytes) -> None:
+        start = address - base
+        image[start:start + len(code)] = code
+
+    place(base, b"\xb8\x12\x00\xe8" + (HELPER - continuation).to_bytes(2, "little", signed=True) + b"\xc3")
+    place(HELPER, NATIVE_BYTES[:0x11] + tail)
+    place(0x2100, bytes.fromhex("50 e8 fc 00 e8 fa 00 b8 ff 00 50 ff 16 46 00"))
+    place(0x2200, b"\xc3\xc3")
+    place(0x2300, bytes.fromhex("55 8b ec b4 4c cd 21"))
+    place(0x2400 + 0x46, (0x2300 - base).to_bytes(2, "little"))
+    return bytes(image)
+
+
+@pytest.mark.parametrize(
+    "tail,expected_proof",
+    [(bytes.fromhex("33 c0 e9 80 00"), True), (bytes.fromhex("33 c0 ff e1"), False)],
+    ids=["runtime-exit-chain", "returning-tail"],
+)
+def test_runtime_exit_chain_authorizes_the_pattern_position(tail: bytes, expected_proof: bool) -> None:
+    """A failure path proved to end the program is authority; a tail that returns is not.
+
+    The probe branches to a handler whose last CALL goes through a near pointer
+    to a routine that ends at INT 21h AH=4Ch. The closed-cycle rule alone
+    refuses this shape; the non-return proof accepts it and still refuses the
+    same probe with a tail that jumps through CX.
+    """
+    base = SITE - 3
+    continuation = SITE + 3
+    project = _build_project_from_bytes(_runtime_exit_binary(tail=tail), base_addr=base, entry_point=base)
+    function = project.analyses.CFGFast(normalize=True).functions[base]
+    artifact = build_x86_16_ir_function_artifact(project, function)
+    frames = collect_return_segment_frames_8616(project, function, {SITE: continuation})
+    assert frames
+    effects = materialize_call_stack_effects_8616(
+        artifact, {SITE: _summary(marked=True, allocation_size=18)}, project=project,
+        return_segment_frames={frame.callsite_addr: frame for frame in frames},
+    )
+    block, index = next(
+        (block, index) for block in effects.function.blocks
+        for index, instruction in enumerate(block.instrs)
+        if instruction.addr == SITE and instruction.op == "CALL"
+    )
+
+    position = prove_call_stack_position_8616(effects.function, block.addr, index)
+
+    assert (position.proof is not None) is expected_proof
+    assert (position.refusal is CallStackPositionRefusal8616.UNPROVEN_EFFECT) is not expected_proof
+
+
 def test_mutated_returning_tail_keeps_identity_without_effect() -> None:
     """A failure head that returns to the caller is still not authority."""
     project = _project(RETURNING_TAIL_BYTES)

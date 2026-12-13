@@ -1,7 +1,8 @@
 # cython: language_level=3, infer_types=True
 """Layer: Recovery metadata.
 
-Responsibility: identify and hook proven compiler helper patterns such as stack probes.
+Responsibility: identify and hook proven compiler helper patterns such as stack probes,
+and prove what the registered near probe's failure path establishes about a return to its caller.
 Forbidden: helper signature synthesis from COD/source names or rendered C.
 
 Package ownership contract (canonical inertia/semantics package):
@@ -12,23 +13,54 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import dataclasses
-from dataclasses import dataclass
+import operator
+import weakref
 from enum import Enum
-from typing import Protocol, cast
+from typing import NoReturn, Protocol, cast
 
+import cython
 from angr import SimProcedure
+from capstone import (
+    CS_ARCH_X86,
+    CS_GRP_CALL,
+    CS_GRP_IRET,
+    CS_GRP_JUMP,
+    CS_GRP_RET,
+    CS_MODE_16,
+    Cs,
+    CsInsn,
+)
+from capstone.x86 import X86Op
+from capstone.x86_const import (
+    X86_INS_CALL,
+    X86_INS_HLT,
+    X86_INS_INT,
+    X86_INS_INT1,
+    X86_INS_INT3,
+    X86_INS_INTO,
+    X86_INS_JMP,
+    X86_INS_MOV,
+    X86_INS_SUB,
+    X86_INS_XOR,
+    X86_OP_IMM,
+    X86_OP_MEM,
+    X86_OP_REG,
+    X86_REG_AH,
+    X86_REG_AX,
+    X86_REG_DS,
+    X86_REG_EAX,
+)
 
 from .callee_name_normalization import normalize_callee_name_8616
-import operator
-import builtins
 
 __all__ = [
     "CompilerHelperEvidence8616",
     "CompilerHelperEvidenceKind8616",
+    "StackProbeFailureProof8616",
+    "StackProbeFailureRefusal8616",
     "X86_16MscStackProbeFarSimProcedure8616",
     "X86_16MscStackProbeSimProcedure8616",
     "hook_x86_16_compiler_helper_at_8616",
@@ -38,6 +70,7 @@ __all__ = [
     "is_x86_16_stack_probe_evidence_kind_8616",
     "is_x86_16_stack_probe_helper_at_8616",
     "is_x86_16_stack_probe_name_8616",
+    "prove_stack_probe_failure_nonreturn_8616",
     "transfer_x86_16_compiler_helper_evidence_8616",
     "x86_16_compiler_helper_targets_8616",
 ]
@@ -454,3 +487,420 @@ def transfer_x86_16_compiler_helper_evidence_8616(
     registry = cast(_ArchWithStackProbeRegistry8616, destination_arch)
     registry._inertia_stack_probe_helper_targets_8616 = frozenset(sorted(merged_targets))
     return len(source_targets)
+
+
+# --- Failure path of the registered near stack probe -------------------------
+
+#: INT 21h services (by AH) after which a DOS program no longer runs.
+_DOS_TERMINATE_SERVICES_8616: frozenset[int] = frozenset({0x00, 0x31, 0x4C})
+
+#: Instructions that hand control to an interrupt handler or wait for one.
+_FAILURE_PATH_INTERRUPTS_8616: frozenset[int] = frozenset({X86_INS_HLT, X86_INS_INT, X86_INS_INT1, X86_INS_INT3, X86_INS_INTO})
+
+#: Instructions one failure-path proof may decode, shared by every routine it enters.
+_FAILURE_PATH_INSTRUCTION_BUDGET_8616 = 4096
+
+#: How many CALLs deep one failure-path proof follows into other routines.
+_FAILURE_PATH_WALK_DEPTH_8616 = 16
+
+#: Proofs kept per project; a proof reads bytes only, so it stays valid for that project.
+_FAILURE_PATH_PROOF_CACHE_LIMIT_8616 = 256
+
+_FAILURE_PATH_PROOF_CACHE_8616: weakref.WeakKeyDictionary[object, dict[tuple[int, int | None], StackProbeFailureProof8616]] = (
+    weakref.WeakKeyDictionary()
+)
+
+_FAILURE_PATH_DISASSEMBLER_8616 = Cs(CS_ARCH_X86, CS_MODE_16)
+_FAILURE_PATH_DISASSEMBLER_8616.detail = True
+
+
+class StackProbeFailureRefusal8616(Enum):
+    """Typed reason a near stack probe's failure path is not proved unable to return."""
+
+    NOT_NEAR_PROBE = "not_near_probe"
+    GUARD_EDGE_UNBOUND = "guard_edge_unbound"
+    UNDECODED = "undecoded"
+    BUDGET_EXCEEDED = "budget_exceeded"
+    UNSUPPORTED_CONTROL = "unsupported_control"
+    INDIRECT_JUMP = "indirect_jump"
+    RETURNS = "returns"
+    RETURN_ADDRESS_REACHED = "return_address_reached"
+
+
+#: ``(ends without a return, refusal, routines reached through image pointers)``.
+_FAILURE_PATH_OUTCOME_8616 = tuple[bool, StackProbeFailureRefusal8616 | None, tuple[tuple[int, int], ...]]
+
+#: ``(states to walk next, refusal that ends the walk, routine reached through an image pointer)``.
+_FAILURE_PATH_STEP_8616 = tuple[list[tuple[int, int | None]], StackProbeFailureRefusal8616 | None, tuple[int, int] | None]
+
+
+@dataclasses.dataclass(frozen=True, )
+class StackProbeFailureProof8616:
+    """Whether the failure path of a registered near stack probe can reach its caller.
+
+    ``proven`` holds only when every path from the failure address ends at a DOS
+    terminate service, in a closed cycle, or inside a routine proved the same way.
+    Every CALL and every other interrupt is assumed to return to the next
+    instruction, which is the assumption every call effect in this decompiler
+    rests on. ``terminal_addrs`` lists the terminating interrupts and
+    ``exit_addrs`` the routines reached through near pointers; ``exit_addr`` and
+    ``exit_pointer_addr`` name the first of them and the image word that held its
+    near offset. That word is read as the loaded image keeps it, so a program
+    that rewrites it while it runs is outside this proof.
+    """
+
+    proven: bool
+    refusal: StackProbeFailureRefusal8616 | None
+    helper_addr: int
+    failure_addr: int | None
+    exit_addr: int | None
+    exit_pointer_addr: int | None
+    exit_addrs: tuple[tuple[int, int], ...]
+    terminal_addrs: tuple[int, ...]
+    instruction_count: int
+
+
+class _FailurePathLedger8616:
+    """Instruction budget and terminating sites shared by one proof's walks."""
+
+    __slots__ = ("remaining", "terminals")
+
+    def __init__(self) -> None:
+        """Start one proof with the full instruction budget and no terminating site."""
+        self.remaining = _FAILURE_PATH_INSTRUCTION_BUDGET_8616
+        self.terminals: list[int] = []
+
+
+def _failure_path_proof_8616(
+    proven: bool, refusal: StackProbeFailureRefusal8616 | None, target: int, failure: int | None,
+    exits: tuple[tuple[int, int], ...], terminals: tuple[int, ...], decoded: int,
+) -> StackProbeFailureProof8616:
+    """Assemble one typed proof outcome."""
+    return StackProbeFailureProof8616(
+        proven=proven, refusal=refusal, helper_addr=target, failure_addr=failure,
+        exit_addr=exits[0][0] if exits else None,
+        exit_pointer_addr=exits[0][1] if exits else None,
+        exit_addrs=exits, terminal_addrs=terminals, instruction_count=decoded,
+    )
+
+
+def _failure_path_concrete_only_8616(value: object, width: object) -> NoReturn:
+    """Refuse a symbolic coordinate at the control owner's projection boundary."""
+    raise TypeError(f"expected a concrete control coordinate, received {value!r}:{width!r}")
+
+
+def _failure_path_code_base_8616(project: object) -> int | None:
+    """Return the loaded object's first paragraph, the code segment of a near helper."""
+    window = _main_object_addr_range_8616(project)
+    if window is None:
+        return None
+    return cast("tuple[int, int]", window)[0] & ~0xF
+
+
+def _failure_path_decode_8616(project: object, pc: int) -> CsInsn | None:
+    """Decode the one instruction at an address, or None where the bytes do not decode."""
+    raw = _load_project_bytes_8616(project, pc, 15)
+    if raw is None:
+        return None
+    return next(iter(_FAILURE_PATH_DISASSEMBLER_8616.disasm(raw, pc, count=1)), None)
+
+
+def _failure_path_relative_target_8616(instruction: CsInsn, code_base: int | None) -> int | None:
+    """Project one decoded relative transfer to its loaded target.
+
+    With the code segment bound the WORD offset wraps inside it. Without it
+    the target counts only where it is the same under every possible CS.
+    """
+    from inertia.frontend.x86_16.relative_control_edge import (
+        DecodedRelativeEdge,
+        decode_relative_edge,
+        invariant_relative_destination,
+    )
+
+    edge = decode_relative_edge(instruction.address, bytes(instruction.bytes))
+    if not isinstance(edge, DecodedRelativeEdge):
+        return None
+    if code_base is None:
+        return invariant_relative_destination(edge).target
+    destination = edge.taken_control(code_base // 16, _failure_path_concrete_only_8616)
+    return destination if type(destination) is int else None
+
+
+def _failure_path_pointer_displacement_8616(instruction: CsInsn) -> int | None:
+    """Return the displacement of ``call word ptr [disp16]`` through the data segment, else None."""
+    operands = instruction.operands
+    if instruction.id != X86_INS_CALL or len(operands) != 1:
+        return None
+    operand = cast(X86Op, operands[0])
+    if operand.type != X86_OP_MEM or operand.size != 2:
+        return None
+    memory = operand.mem
+    if memory.base != 0 or memory.index != 0 or memory.segment not in (0, X86_REG_DS):
+        return None
+    return memory.disp
+
+
+def _failure_path_ah_after_8616(instruction: CsInsn, ah: int | None) -> int | None:
+    """Return the constant AH after one instruction, or None once an unknown value reaches it."""
+    _read, written = instruction.regs_access()
+    if X86_REG_AX not in written and X86_REG_AH not in written and X86_REG_EAX not in written:
+        return ah
+    operands = instruction.operands
+    immediate_load = (
+        instruction.id == X86_INS_MOV and len(operands) == 2
+        and operands[0].type == X86_OP_REG and operands[1].type == X86_OP_IMM
+    )
+    if immediate_load and operands[0].reg == X86_REG_AH:
+        return cast(X86Op, operands[1]).imm & 0xFF
+    if immediate_load and operands[0].reg in (X86_REG_AX, X86_REG_EAX):
+        return (cast(X86Op, operands[1]).imm >> 8) & 0xFF
+    self_cancel = (
+        instruction.id in (X86_INS_XOR, X86_INS_SUB) and len(operands) == 2
+        and operands[0].type == X86_OP_REG and operands[1].type == X86_OP_REG
+        and operands[0].reg == operands[1].reg
+    )
+    return 0 if self_cancel and operands[0].reg in (X86_REG_AX, X86_REG_EAX) else None
+
+
+def _failure_path_interrupt_8616(
+    instruction: CsInsn, following: int, ah: int | None, ledger: _FailurePathLedger8616,
+) -> list[tuple[int, int | None]]:
+    """Return where control continues after an interrupt; an empty list means the program ended."""
+    if instruction.id == X86_INS_INT:
+        vector = cast(X86Op, instruction.operands[0]).imm
+        if vector == 0x20 or (vector == 0x21 and ah in _DOS_TERMINATE_SERVICES_8616):
+            ledger.terminals.append(instruction.address)
+            return []
+    # A returning service owns its registers.
+    return [(following, None)]
+
+
+def _failure_path_jump_8616(
+    instruction: CsInsn, following: int, ah: int | None, code_base: int | None,
+) -> _FAILURE_PATH_STEP_8616:
+    """Follow a JMP or a conditional jump through its relative target."""
+    destination = _failure_path_relative_target_8616(instruction, code_base)
+    if destination is not None:
+        successors = [(destination, ah)]
+        if instruction.id != X86_INS_JMP:
+            successors.append((following, ah))
+        return successors, None, None
+    operands = instruction.operands
+    if instruction.id == X86_INS_JMP and not (len(operands) == 1 and operands[0].type == X86_OP_IMM):
+        return [], StackProbeFailureRefusal8616.INDIRECT_JUMP, None
+    return [], StackProbeFailureRefusal8616.UNSUPPORTED_CONTROL, None
+
+
+def _failure_path_call_8616(
+    project: object, instruction: CsInsn, following: int, return_addr: int | None, code_base: int | None,
+    depth: int, ledger: _FailurePathLedger8616, memo: dict[tuple[int, int | None], object],
+) -> _FAILURE_PATH_STEP_8616:
+    """Follow a CALL: a callee proved to end the program ends the path, any other returns."""
+    if depth >= _FAILURE_PATH_WALK_DEPTH_8616:
+        return [(following, None)], None, None
+    callee = _failure_path_relative_target_8616(instruction, code_base)
+    if callee is None and instruction.id == X86_INS_CALL:
+        displacement = _failure_path_pointer_displacement_8616(instruction)
+        if displacement is not None:
+            exit_record = _failure_path_exit_through_pointer_8616(
+                project, displacement, return_addr, code_base, depth, ledger, memo,
+            )
+            if exit_record is not None:
+                return [], None, exit_record
+    if callee is not None:
+        outcome = _failure_path_callee_8616(
+            project, callee, return_addr, code_base, depth, ledger, memo,
+        )
+        if outcome is StackProbeFailureRefusal8616.RETURN_ADDRESS_REACHED:
+            return [], outcome, None
+        if outcome is True:
+            return [], None, None
+    # An unknown or returning callee hands control back with unknown registers.
+    return [(following, None)], None, None
+
+
+def _failure_path_step_8616(
+    project: object, instruction: CsInsn, following: int, ah: int | None, return_addr: int | None,
+    code_base: int | None, depth: int, ledger: _FailurePathLedger8616,
+    memo: dict[tuple[int, int | None], object],
+) -> _FAILURE_PATH_STEP_8616:
+    """Return the states that follow one instruction, or the refusal that ends the walk."""
+    if instruction.id in _FAILURE_PATH_INTERRUPTS_8616:
+        return _failure_path_interrupt_8616(instruction, following, ah, ledger), None, None
+    if instruction.group(CS_GRP_IRET) or instruction.group(CS_GRP_RET):
+        return [], StackProbeFailureRefusal8616.RETURNS, None
+    if instruction.group(CS_GRP_JUMP):
+        return _failure_path_jump_8616(instruction, following, ah, code_base)
+    if instruction.group(CS_GRP_CALL):
+        return _failure_path_call_8616(
+            project, instruction, following, return_addr, code_base, depth, ledger, memo,
+        )
+    return [(following, _failure_path_ah_after_8616(instruction, ah))], None, None
+
+
+def _failure_path_walk_8616(
+    project: object, entry: int, return_addr: int | None, code_base: int | None, depth: int,
+    ledger: _FailurePathLedger8616, memo: dict[tuple[int, int | None], object],
+) -> _FAILURE_PATH_OUTCOME_8616:
+    """Follow every path from one entry until each ends without a return to the caller.
+
+    A path ends at a terminating interrupt, at a CALL into a routine already
+    proved to end the same way, or where it revisits a decoded state. It is
+    refused where it returns, jumps through a register or memory, reaches the
+    caller's return address, or cannot be decoded inside the budget.
+    """
+    pending: list[tuple[int, int | None]] = [(entry, None)]
+    seen: set[tuple[int, int | None]] = set()
+    exits: list[tuple[int, int]] = []
+    while pending:
+        pc, ah = pending.pop()
+        if return_addr is not None and pc == return_addr:
+            return False, StackProbeFailureRefusal8616.RETURN_ADDRESS_REACHED, ()
+        if (pc, ah) in seen:
+            continue
+        seen.add((pc, ah))
+        ledger.remaining -= 1
+        if ledger.remaining < 0:
+            return False, StackProbeFailureRefusal8616.BUDGET_EXCEEDED, ()
+        instruction = _failure_path_decode_8616(project, pc)
+        if instruction is None:
+            return False, StackProbeFailureRefusal8616.UNDECODED, ()
+        successors, refusal, exit_record = _failure_path_step_8616(
+            project, instruction, pc + instruction.size, ah, return_addr, code_base, depth, ledger, memo,
+        )
+        if refusal is not None:
+            return False, refusal, ()
+        if exit_record is not None:
+            exits.append(exit_record)
+        pending.extend(successors)
+    return True, None, tuple(exits)
+
+
+def _failure_path_callee_8616(
+    project: object, callee: int, return_addr: int | None, code_base: int | None, depth: int,
+    ledger: _FailurePathLedger8616, memo: dict[tuple[int, int | None], object],
+) -> object:
+    """Return whether a called routine ends the program, or the refusal that it reaches the caller.
+
+    ``True`` means the routine never returns, ``False`` that it returns or is
+    unknown, and ``RETURN_ADDRESS_REACHED`` that a path of the routine reaches
+    the caller's return address. A routine still being walked counts as returning.
+    """
+    key = (callee, return_addr)
+    if key in memo:
+        return memo[key]
+    memo[key] = False
+    ok, refusal, _exits = _failure_path_walk_8616(
+        project, callee, return_addr, code_base, depth + 1, ledger, memo,
+    )
+    if refusal is StackProbeFailureRefusal8616.RETURN_ADDRESS_REACHED:
+        memo[key] = refusal
+        return refusal
+    memo[key] = ok
+    return ok
+
+
+def _failure_path_exit_through_pointer_8616(
+    project: object, displacement: int, return_addr: int | None, code_base: int | None, depth: int,
+    ledger: _FailurePathLedger8616, memo: dict[tuple[int, int | None], object],
+) -> tuple[int, int] | None:
+    """Resolve ``call word ptr [displacement]`` to the one routine that ends the program.
+
+    The image does not say where its data segment starts, so every
+    paragraph-aligned data base is tried against the loaded object's first
+    paragraph as the code base. A candidate counts only when its word is a near
+    offset of code below it and that routine is proved to end the program. Two
+    different routines leave the call unresolved.
+    """
+    window = _main_object_addr_range_8616(project)
+    if window is None or code_base is None:
+        return None
+    _low, high = cast("tuple[int, int]", window)
+    proven: dict[int, int] = {}
+    for data_base in range(code_base + 16, high, 16):
+        pointer_addr = data_base + displacement
+        raw = _load_project_bytes_8616(project, pointer_addr, 2)
+        if raw is None or len(raw) != 2:
+            continue
+        target = code_base + (raw[0] | (raw[1] << 8))
+        if not code_base <= target < data_base:
+            continue
+        if _failure_path_callee_8616(
+            project, target, return_addr, code_base, depth + 1, ledger, memo,
+        ) is True:
+            proven[target] = pointer_addr
+    if len(proven) != 1:
+        return None
+    return next(iter(proven.items()))
+
+
+def _prove_stack_probe_failure_nonreturn_8616(
+    project: object, target: int, return_addr: int | None,
+) -> StackProbeFailureProof8616:
+    """Prove the failure path once, without the per-project proof cache."""
+    from inertia.frontend.x86_16.relative_control_edge import (
+        DecodedRelativeEdge,
+        decode_relative_edge,
+        invariant_relative_destination,
+    )
+
+    evidence = identify_x86_16_compiler_helper_at_8616(project, target)
+    if (
+        evidence is None or evidence.kind is not CompilerHelperEvidenceKind8616.STACK_PROBE
+        or evidence.addr != target
+    ):
+        return _failure_path_proof_8616(
+            False, StackProbeFailureRefusal8616.NOT_NEAR_PROBE, target, None, (), (), 0,
+        )
+    failure = target + evidence.matched_bytes
+    # Both guard branches must reach the same failure address under every fetch selector.
+    for offset in (5, 11):
+        head = target + offset
+        raw = _load_project_bytes_8616(project, head, 2)
+        guard = decode_relative_edge(head, raw) if type(raw) is bytes else None
+        if not isinstance(guard, DecodedRelativeEdge) or invariant_relative_destination(guard).target != failure:
+            return _failure_path_proof_8616(
+                False, StackProbeFailureRefusal8616.GUARD_EDGE_UNBOUND, target, failure, (), (), 0,
+            )
+    ledger = _FailurePathLedger8616()
+    ok, refusal, exits = _failure_path_walk_8616(
+        project, failure, return_addr, _failure_path_code_base_8616(project), 0, ledger, {},
+    )
+    return _failure_path_proof_8616(
+        ok, None if ok else refusal, target, failure, exits if ok else (),
+        tuple(dict.fromkeys(ledger.terminals)) if ok else (),
+        _FAILURE_PATH_INSTRUCTION_BUDGET_8616 - max(ledger.remaining, 0),
+    )
+
+
+def prove_stack_probe_failure_nonreturn_8616(
+    project: object, target: object, return_addr: int | None,
+) -> StackProbeFailureProof8616:
+    """Prove from bytes that a near stack probe's failure path cannot return to its caller.
+
+    The registered probe branches to the byte past its pattern when the request
+    borrows or falls below the stack limit. That path is accepted only when
+    every way out of it ends the program: a DOS terminate service, a closed
+    cycle, or a routine proved the same way. A failure tail that jumps through
+    CX, returns, or reaches ``return_addr`` is refused with the typed reason,
+    so the pattern alone never authorizes the stack adjustment. The result is
+    cached per project because it reads bytes only.
+    """
+    if type(target) is not int:
+        return _failure_path_proof_8616(
+            False, StackProbeFailureRefusal8616.NOT_NEAR_PROBE, -1, None, (), (), 0,
+        )
+    try:
+        cache = _FAILURE_PATH_PROOF_CACHE_8616.setdefault(project, {})
+    except TypeError:
+        # A project that cannot be hashed or weakly referenced is simply proved again.
+        return _prove_stack_probe_failure_nonreturn_8616(project, target, return_addr)
+    key = (target, return_addr)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    proof = _prove_stack_probe_failure_nonreturn_8616(project, target, return_addr)
+    if len(cache) >= _FAILURE_PATH_PROOF_CACHE_LIMIT_8616:
+        cache.clear()
+    cache[key] = proof
+    return proof

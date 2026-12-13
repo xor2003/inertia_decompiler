@@ -676,6 +676,21 @@ def _closed_probe_failure_8616(project: object, target: int) -> bool:
     return True
 
 
+def _probe_failure_cannot_return_8616(project: object, target: int, return_addr: int) -> bool:
+    """Accept a closed failure cycle, or a failure path proved to end without returning.
+
+    The Microsoft C near probe branches into a runtime exit chain rather than
+    a jump cycle. ``prove_stack_probe_failure_nonreturn_8616`` follows that
+    chain under the call-return assumption every call effect rests on and
+    refuses a tail that returns, so the pattern alone still authorizes nothing.
+    """
+    if _closed_probe_failure_8616(project, target):
+        return True
+    from .compiler_helpers import prove_stack_probe_failure_nonreturn_8616
+
+    return prove_stack_probe_failure_nonreturn_8616(project, target, return_addr).proven
+
+
 def _bound_probe_site_8616(
     project: object, summary: CallsiteSummary8616, allocation: int, parent: object, delta: int,
 ) -> tuple[object, CallsiteSummary8616] | None:
@@ -695,7 +710,7 @@ def _bound_probe_site_8616(
         parent, site + delta, site + delta + 3, target, CallsiteMachineFrameKind8616.NEAR,
     ):
         return None
-    if not _closed_probe_failure_8616(parent, target):
+    if not _probe_failure_cannot_return_8616(parent, target, site + delta + 3):
         return None
     try:
         actual = bytes(active.loader.memory.load(site - 3, 6))
