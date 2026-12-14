@@ -11,10 +11,11 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFunctionCall,
     CMultiStatementExpression,
     CStatements,
+    CUnaryOp,
     CVariable,
 )
 from angr.sim_type import SimTypeShort
-from angr.sim_variable import SimTemporaryVariable
+from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.condition_zero_input import project_register_zero_input_8616
@@ -24,13 +25,17 @@ from inertia.lowering.call_stack_input_contracts import (
     CallStackInputBinding8616,
     call_stack_value_size_8616,
 )
-from inertia.semantics.callsite_summary import bind_structured_callsite_identity_8616
+from inertia.semantics.callsite_summary import (
+    CallsiteReturnUseKind8616,
+    bind_structured_callsite_identity_8616,
+)
 from inertia.validation.validation_branch_conditions import (
     BranchConditionIssue8616,
     BranchConditionIssueKind8616,
     CallReturnProofGate8616,
     _call_return_proof_gate_8616,
     _proven_call_return_condition_8616,
+    _proven_stored_call_return_condition_8616,
 )
 from tests.structuring.test_x86_16_call_return_conditions import _summary, _surface
 
@@ -203,3 +208,66 @@ def test_input_projection_matches_every_word_result(operation, delta, predicate)
         result_is_zero = ((value + delta) & 0xffff) == 0
         input_matches = value == projection.constant
         assert result_is_zero == input_matches
+
+
+def _negated_candidates_8616(codegen: object, operand: object) -> dict:
+    """Build negated shapes over one call result: the guard clause of CMP16 main and its refusals."""
+    word = SimTypeShort(False)
+    constant = CConstant(0xFFFF, word, codegen=codegen)
+    equal = CBinaryOp("CmpEQ", operand, constant, codegen=codegen)
+    return {
+        "guard-clause": CUnaryOp("Not", CBinaryOp("CmpNE", operand, constant, codegen=codegen), codegen=codegen),
+        "twice-negated": CUnaryOp("Not", CUnaryOp("Not", equal, codegen=codegen), codegen=codegen),
+        "negated-ordering": CUnaryOp("Not", CBinaryOp("CmpLT", operand, constant, codegen=codegen), codegen=codegen),
+        "negated-other-constant": CUnaryOp(
+            "Not", CBinaryOp("CmpNE", operand, CConstant(0, word, codegen=codegen), codegen=codegen), codegen=codegen,
+        ),
+        "negated-call": CUnaryOp("Not", operand, codegen=codegen),
+        "bitwise-negated-call": CUnaryOp("BitwiseNeg", equal, codegen=codegen),
+    }
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["bare-call", "context-wrapper"])
+@pytest.mark.parametrize(
+    "shape,gate",
+    [
+        ("guard-clause", CallReturnProofGate8616.PROVEN),
+        ("twice-negated", CallReturnProofGate8616.PROVEN),
+        ("negated-ordering", CallReturnProofGate8616.CANDIDATE_SHAPE),
+        ("negated-other-constant", CallReturnProofGate8616.CONSTANT_MISMATCH),
+        ("negated-call", CallReturnProofGate8616.CANDIDATE_SHAPE),
+        ("bitwise-negated-call", CallReturnProofGate8616.CANDIDATE_SHAPE),
+    ],
+)
+def test_call_return_proof_reads_a_logically_negated_comparison(wrapped: bool, shape: str, gate: CallReturnProofGate8616) -> None:
+    """A guard clause tests ``!(call != c)``: the same result against the same constant, negated.
+
+    The negation changes which way the branch goes, which the CFG owns; the
+    proof reads what is compared. Any other shape keeps its typed refusal.
+    """
+    _, codegen, _ = _surface()
+    summary = _summary()
+    call = CFunctionCall("unlabelled", None, [], codegen=codegen)
+    bind_structured_callsite_identity_8616(call, summary)
+    codegen._inertia_callsite_summaries = {id(call): summary}
+    codegen.project = SimpleNamespace(arch=codegen.project.arch)
+    candidate = _negated_candidates_8616(codegen, _context_wrapper(codegen, call) if wrapped else call)[shape]
+
+    assert _call_return_proof_gate_8616(codegen, _bound_inc_fact(summary), candidate) is gate
+    assert _proven_call_return_condition_8616(codegen, _bound_inc_fact(summary), candidate) is (gate is CallReturnProofGate8616.PROVEN)
+
+
+def test_stored_call_return_condition_reads_its_negated_comparison() -> None:
+    """A guard clause over the stack slot that holds a call's result is the same stored comparison."""
+    _, codegen, _ = _surface()
+    summary = replace(
+        _summary(), return_use_kind=CallsiteReturnUseKind8616.VALUE,
+        return_store_destination=("bp", -4), return_store_width=2,
+    )
+    codegen._inertia_callsite_summary_inventory_8616 = {summary.callsite_addr: summary}
+    slot = CVariable(SimStackVariable(-4, 2, base="bp"), codegen=codegen)
+    plain = CBinaryOp("CmpEQ", slot, CConstant(1, SimTypeShort(False), codegen=codegen), codegen=codegen)
+    fact = _bound_inc_fact(summary)
+
+    assert _proven_stored_call_return_condition_8616(codegen, fact, plain)
+    assert _proven_stored_call_return_condition_8616(codegen, fact, CUnaryOp("Not", plain, codegen=codegen))

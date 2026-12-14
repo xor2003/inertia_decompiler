@@ -30,6 +30,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CIfBreak,
     CIfElse,
     CMultiStatementExpression,
+    CUnaryOp,
     CVariable,
     CWhileLoop,
 )
@@ -311,21 +312,36 @@ def _bound_call_8616(operand: object) -> object:
     return None
 
 
+@cython.ccall
+def _without_logical_negation_8616(candidate: object) -> object:
+    """Return the comparison under any number of logical negations, else the candidate itself.
+
+    A guard clause tests the negation of a comparison. Negation only chooses
+    which way the branch goes, and the CFG owns that, so the proof reads what
+    the comparison compares. Bitwise negation is arithmetic and is kept.
+    """
+    while isinstance(candidate, CUnaryOp) and candidate.op == "Not":
+        candidate = candidate.operand
+    return candidate
+
+
 def _call_return_operands_8616(fact: ConditionIR, candidate: object) -> tuple:
     """Classify the compared operands, or name the gate refusing them.
 
     Returns either ``(gate,)`` with the refusing gate, or ``(None, zero-input
     projection, call operands, constant operands)`` for one direct call
-    compared against one integer constant.
+    compared against one integer constant for (in)equality, under logical
+    negation or not.
     """
     from inertia.ir.condition_zero_input import project_register_zero_input_8616
 
-    if not isinstance(candidate, CBinaryOp) or candidate.op not in {"CmpEQ", "CmpNE"}:
+    comparison = _without_logical_negation_8616(candidate)
+    if not isinstance(comparison, CBinaryOp) or comparison.op not in {"CmpEQ", "CmpNE"}:
         return (CallReturnProofGate8616.CANDIDATE_SHAPE,)
     input_projection = project_register_zero_input_8616(fact)
     if fact.op not in {"eq", "ne"} and input_projection is None:
         return (CallReturnProofGate8616.FACT_FAMILY,)
-    operands = (candidate.lhs, candidate.rhs)
+    operands = (comparison.lhs, comparison.rhs)
     calls = tuple(
         call for call in (_bound_call_8616(operand) for operand in iter(operands))
         if call is not None
@@ -408,9 +424,10 @@ def _call_return_proof_gate_8616(
     direct call — bare or carried by its owned call-context wrapper — and one
     integer constant are compared for (in)equality and the call's summary
     binds the exact return register, return address and callsite of the
-    tested condition. An arithmetic producer on the return register
-    (``inc``/``dec``) projects the zero test onto the call result; an
-    equality fact carries its constant itself.
+    tested condition. A logical negation of that comparison is the same
+    predicate: it only chooses the branch. An arithmetic producer on the
+    return register (``inc``/``dec``) projects the zero test onto the call
+    result; an equality fact carries its constant itself.
     """
     operands = _call_return_operands_8616(fact, candidate)
     if operands[0] is not None:
@@ -442,12 +459,13 @@ def _proven_stored_call_return_condition_8616(
 ) -> cython.bint:
     """Accept a condition bound to the exact stack store of a call return."""
     summary: object
-    if not isinstance(candidate, CBinaryOp) or candidate.op not in {"CmpEQ", "CmpNE"}:
+    comparison = _without_logical_negation_8616(candidate)
+    if not isinstance(comparison, CBinaryOp) or comparison.op not in {"CmpEQ", "CmpNE"}:
         return False
     surface = cast(_TypedConditionCodegen8616, codegen)
     stack_nodes = tuple(
         node.variable
-        for node in builtins.iter(_iter_c_nodes_deep_8616(candidate))
+        for node in builtins.iter(_iter_c_nodes_deep_8616(comparison))
         if isinstance(node, CVariable)
         and isinstance(node.variable, SimStackVariable)
         and node.variable.base == "bp"
