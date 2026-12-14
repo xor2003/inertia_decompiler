@@ -1,5 +1,96 @@
 # Known issues and acceptance blockers
 
+### A decoded guard keeps a structured comparison instead of a rebuilt call; the call-return proof reads a negated comparison (2026-12-14, 00:15–04:45)
+
+**Closed at the owners, two gates of the CMP16 main `0x12cd`
+(`word_comparisons@msc51-small`).** The source is one guard clause,
+`if (cmp_i16(-2, 5) != -1) { return 1; }`, which MS C 5.1 compiles to
+`call 0x1110; add sp,4; inc ax; jne 0x12ec`.
+
+1. **Validation** (`4ff24a340`, `inertia/validation/validation_branch_conditions.py`).
+A guard clause tests the negation of a comparison, so `_call_return_operands_8616`
+and `_proven_stored_call_return_condition_8616` now read the comparison under
+any number of logical negations (`_without_logical_negation_8616`); bitwise
+negation is arithmetic and is kept. Before, `!(call != c)` was refused as
+`cause=candidate_shape`. Tests in
+`tests/validation/test_x86_16_call_result_zero_validation.py`: bare call and
+context wrapper in a guard clause, twice negated, negated ordering, negated
+call, bitwise negation. RED on the `HEAD` source: 7 fail; GREEN: 174 pass and
+the one pre-existing failure (`test_branch_validation_builds_one_logical_reload_context`,
+compiled only). Regression of the two accepted cells: 56.4 s and 74.5 s, both
+`passed/full_program/unconditional`.
+
+2. **The postprocess jcc pass.** The arithmetic decoder (`inc ax; jne`) builds
+its guard from a call it rebuilds by scanning the instructions before the
+guard (`_scan_call_return_before_insn_8616`). That call carries no callsite
+identity. The pass replaced the structured condition — `CITE(a != b ? 0 : 1)`
+with tags `ins_addr`, `vex_block_addr`, `vex_stmt_idx` — by
+`!(sub_1110(0xfffe, 5) != -1)`. An arithmetic guard has no fingerprint of its
+own (`project_register_zero_input_8616`), so the call-return proof is the only
+way to validate it, and the proof binds the call's summary by callsite:
+`branch-condition:invalid-fingerprint:jcc=0x12e7:matches=0:cause=summary_missing`.
+`_decoded_unbound_call_gate_8616` now refuses that replacement while the
+condition being replaced already compares structured values
+(`_has_materialized_nonflag_cmp_8616`, register carriers allowed); a raw flag
+test still takes the decoded comparison. The refusal is typed
+(`_inertia_jcc_rewrite_refused_unbound_call_8616`, one count per key).
+Tests in `tests/postprocess/test_x86_16_decompiler_postprocess_jcc.py`: a
+rebuilt call over a saved-result comparison is refused and the counter is 1;
+a call with `ins_addr` is published; a helper call (`MEM_U16`) is published.
+RED on `HEAD`: 1 fail. GREEN: 101 pass and two pre-existing failures of the
+compiled module (`..._uses_target_body_polarity_for_inverted_cite`,
+`..._uses_following_target_as_early_guard_polarity`; both pass with the `HEAD`
+source served interpreted). Regression of the two accepted cells on a quiet
+host (load about 2): 37.1 s and 50.2 s, both `passed`, `full_program_accepted`.
+
+**A wrong turn, recorded.** The first rule looked for Structuring's tag
+`inertia_structuring_condition_cfg_materialized_8616` on the condition and
+compared tests through it; it could not fire, because only Structuring's own
+call-comparison materializer (`inertia/structuring/bound_call_condition.py`)
+stamps that tag and the CMP16 node does not carry it. The node shape was read
+from an opt-in trace, not assumed. Binding the rebuilt call to its summary
+inside the pass is barred by the architecture guard: the jcc module may not
+import `inertia.semantics.callsite_summary`.
+
+**Open for this cell: the gate this one masked.** With the guard kept, the
+main's `control_flow` family reports 17 of 17 facts materialized, and the
+first refusal is postprocess `absolute final semantic guard failed:
+def_use=15`: `uninitialized-read:virtual-carrier:tmp_id-23:size1` in every
+nested guard body (`root.stmt3.if0.body.stmt0.stmt0.rhs` and deeper);
+`call_interfaces` counts one failure as well. Read from
+`INERTIA_DEBUG_DEF_USE=1`: the stack-pointer carrier after the first call's
+cleanup (`add sp,4`, the tagged capture `tmp_23 = tmp_22 + 4`) has no
+definition in the final C, while each nested body's first push reads it
+(`tmp_24 = tmp_23 - 2`). For the later calls the analogous statement survives
+(`tmp_25 = tmp_24 + 2`); only the first call, the one whose result feeds the
+guard, loses it. The statement disappears between the validation walks where
+arguments are still pushed and the walks where the call is written with direct
+arguments, which places the actor in the structuring baseline
+(`_materialize_unbound_structuring_callsite_stack_arguments_8616` consumes the
+typed callsite facts there). Skipping passes does not reach it: with either
+half of the 99 postprocess passes skipped, with each optimization rule skipped
+(`dce`, `dead_setup_prune`, `adjacent_temporary_copy_prune`, the other four),
+with all four argument-materialization passes skipped, and with the three
+consumed-argument prune passes skipped, the same 15 failures are reported.
+Owner and fix are not yet identified; nothing is changed for it.
+
+**Recipes and traps of this round.** One function without the limit:
+`g13/worker_probe.py <exe> <addr> <out> <base-paragraph>` with
+`WORKER_TIMEOUT=900` (a diagnostic, never evidence), `INERTIA_DEBUG_JCC_REWRITE=1`
+for the pass's decisions, `INERTIA_DEBUG_DEF_USE=1` for every walked statement
+with its rendered text (the final C is dumped nowhere else when the CLI
+boundary's guard fails: `INERTIA_DEBUG_POSTPROCESS_DISCARD_TEXT_FILE` and the
+per-pass trace flags write nothing on that path). `g13/bisect_pp.sh <label>
+--range <from> <to>` runs one skip-list probe; `g13/defuse_status.py` reads its
+result. `INERTIA_DEBUG_POSTPROCESS_TEXT_TRACE_DIR` dumps accepted deltas and
+the final text only. A wrong base for the scratch disassembler reads zeros:
+this image has a `0x200`-byte header, so the file offset is `address -
+0x1100 + 0x200`. Under a host loaded by other tenants (load 7–17 on 8 cores)
+one diagnostic run took 196–767 s and the jcc module 2–5 minutes to rebuild.
+`/home` was at 100 % with 2 GB free; my outdated mirror `.cache/g13/tree`
+(730 MB) was removed. Scratch launcher `g13/suite_main.sh` set
+`PYTHON_HASHSEED`, which is not a variable; it sets `PYTHONHASHSEED=0` now.
+
 ### The CRT handler's exit pointer is resolved by the startup's data group (2026-12-14, 00:00–00:15)
 
 **Closed at the owner.** The exit-pointer resolution of commit `e7668171d`
@@ -58,11 +149,12 @@ CMP16 and CSMITH: the only writers of `ds` (two `pop ds`) are decoded after
 the pointer call, in the routines it names. A write to the slot through a
 computed address is not visible to a byte census.
 
-**Open for this cell.** The main's first refusal moved to postprocess:
+**Open for this cell at the time.** The main's first refusal moved to postprocess:
 `whole-tail validation [live_out] failed: control_flow:
 branch-condition:invalid-fingerprint:jcc=0x12e7:matches=0:cause=candidate_shape`.
 Its worker time rose from 55.6 s to 112.5 s; a proof is too cheap to explain
-that and the run was not profiled.
+that and the run was not profiled. Both the proof and that refusal are closed
+by the block above; the cell stays open on its def-use gate.
 
 **Fixed in passing, pre-existing.** The whole file
 `tests/semantics/test_guarded_stack_allocation_authority.py` stopped without

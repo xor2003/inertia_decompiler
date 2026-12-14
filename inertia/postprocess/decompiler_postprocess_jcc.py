@@ -128,6 +128,11 @@ _JCC_COMPARE_OPS_8616: dict[str, str] = {
     if cond_op in _COND_TO_CMP_OP_8616
 }
 
+# Codegen helpers that read or build a segmented value; they name no machine call.
+_DECODED_GUARD_HELPER_CALLEES_8616: frozenset[str] = frozenset(
+    {"SEG_PTR", "MK_FP", "SEG_U8", "SEG_U16", "SEG_U32", "MEM_U8", "MEM_U16", "MEM_U32"}
+)
+
 _JCC_COMPARE_MASK_TESTS_8616: dict[str, tuple[cython.longlong, cython.bint]] = {
     "jo": (0x800, True),
     "jno": (0x800, False),
@@ -3156,6 +3161,7 @@ class _JccRewriteRun8616:
     key_conflicts: object = field(default_factory=set)
     unknown_polarity_refused_keys: object = field(default_factory=set)
     raw_state_refused_keys: object = field(default_factory=set)
+    unbound_call_refused_keys: object = field(default_factory=set)
     consumed_wide_compare_low_branch_keys: object = field(default_factory=set)
     call_return_guard_sources: object = field(default_factory=dict)
     _arg_stack_offsets: object = field(default_factory=set)
@@ -3191,6 +3197,7 @@ class _JccRewriteRun8616:
         self.key_conflicts = set()
         self.unknown_polarity_refused_keys = set()
         self.raw_state_refused_keys = set()
+        self.unbound_call_refused_keys = set()
         self.consumed_wide_compare_low_branch_keys = {
             key
             for key in builtins.iter(tuple(getattr(self.codegen, "_inertia_jcc_consumed_32bit_low_guard_keys_8616", ()) or ()))
@@ -3374,7 +3381,12 @@ class _JccRewriteRun8616:
     def _expr_uses_nonsegment_register_carrier_8616(self, expr: Any) -> cython.bint:
         return _m_expr_uses_nonsegment_register_carrier_8616(expr, self.project_dynamic.arch)
 
-    def _has_materialized_nonflag_cmp_8616(self, expr: object) -> cython.bint:
+    def _has_materialized_nonflag_cmp_8616(self, expr: object, allow_register_carrier: cython.bint = False) -> cython.bint:
+        """Return whether the condition holds a comparison that reads no flags.
+
+        A comparison carried by an ordinary register is not materialized
+        unless ``allow_register_carrier`` is set.
+        """
         seen: set[cython.longlong] = set()
 
         def _walk(node: object) -> cython.bint:
@@ -3389,7 +3401,7 @@ class _JccRewriteRun8616:
                 op = node.op
                 if isinstance(op, str) and op.startswith("Cmp"):  # noqa: SIM102
                     if not _c_expr_uses_register_8616(node, self.flags_offset):
-                        return not self._expr_uses_nonsegment_register_carrier_8616(node)
+                        return allow_register_carrier or not self._expr_uses_nonsegment_register_carrier_8616(node)
                 return _walk(node.lhs) or _walk(node.rhs)
             if isinstance(node, CUnaryOp):
                 return _walk(node.operand)
@@ -3525,16 +3537,28 @@ class _JccRewriteRun8616:
                 if not isinstance(child, CFunctionCall):
                     continue
                 callee = child.callee_target
-                if isinstance(callee, str) and callee in {
-                    "SEG_PTR",
-                    "MK_FP",
-                    "SEG_U8",
-                    "SEG_U16",
-                    "SEG_U32",
-                    "MEM_U8",
-                    "MEM_U16",
-                    "MEM_U32",
-                }:
+                if isinstance(callee, str) and callee in _DECODED_GUARD_HELPER_CALLEES_8616:
+                    continue
+                return True
+        return False
+
+    @cython.ccall
+    def _decoded_guard_unbound_call_8616(self, decoded: _DecodedCmpGuard8616) -> cython.bint:
+        """Return whether a decoded guard carries a machine call without its callsite identity."""
+        child: object
+        callee: object
+        tags: object
+        roots: tuple[object, ...]
+        roots = (decoded.expr,) if decoded.expr is not None else (decoded.lhs, decoded.rhs)
+        for root in roots:
+            for child in _iter_c_nodes_deep_8616(root):
+                if not isinstance(child, CFunctionCall):
+                    continue
+                callee = child.callee_target
+                if isinstance(callee, str) and callee in _DECODED_GUARD_HELPER_CALLEES_8616:
+                    continue
+                tags = getattr(child, "tags", None)
+                if isinstance(tags, dict) and isinstance(tags.get("ins_addr"), int):
                     continue
                 return True
         return False
@@ -4182,6 +4206,39 @@ class _JccRewriteRun8616:
         return True
 
     @cython.ccall
+    def _decoded_unbound_call_gate_8616(self,
+        cond: object,
+        decoded: _DecodedCmpGuard8616,
+        key: object,
+        narrowed_key: object,
+        debug_jcc: cython.bint,
+    ) -> cython.bint:
+        """Refuse a decoded guard that would trade a structured comparison for a rebuilt call.
+
+        The decoder rebuilds such a call from the instructions before the
+        guard, without the identity of its callsite. A raw flag test gains
+        from the decoded comparison; a condition that already compares
+        structured values only loses, because no proof can bind the rebuilt
+        call. That comparison stays as Structuring wrote it.
+        """
+        if not (
+            self._decoded_guard_unbound_call_8616(decoded)
+            and self._has_materialized_nonflag_cmp_8616(cond, allow_register_carrier=True)
+        ):
+            return False
+        should_count_refusal = True
+        if isinstance(key, tuple):
+            should_count_refusal = narrowed_key not in self.unbound_call_refused_keys
+            self.unbound_call_refused_keys.add(narrowed_key)
+        if should_count_refusal:
+            self.codegen_dynamic._inertia_jcc_rewrite_refused_unbound_call_8616 = (
+                int(getattr(self.codegen, "_inertia_jcc_rewrite_refused_unbound_call_8616", 0) or 0) + 1
+            )
+        if debug_jcc:
+            _log.warning("[jcc-rewrite] decode skip unbound-call guard key=%r", key)
+        return True
+
+    @cython.ccall
     def _decoded_materialized_keep_gate_8616(self,
         cond: object,
         key: object,
@@ -4267,6 +4324,8 @@ class _JccRewriteRun8616:
             return None
         narrowed_key, polarity_evidence, decoded = resolved
         if self._decoded_raw_state_gate_8616(decoded, key, narrowed_key, debug_jcc):
+            return None
+        if self._decoded_unbound_call_gate_8616(cond, decoded, key, narrowed_key, debug_jcc):
             return None
         if bool(decoded.expr is not None):
             if debug_jcc:

@@ -1747,6 +1747,85 @@ def test_rewrite_decoded_jcc_conditions_refuses_raw_state_decoded_guard(monkeypa
     assert not getattr(codegen, "_inertia_jcc_decoded_condition_fingerprints_8616", ())
 
 
+def _call_result_guard(program, codegen, *, call_tags=None, callee="sub_2000"):
+    """Build a call's guard clause and the guard decoded from its return test."""
+    saved = _reg(program, "ax", codegen, var_name="ret")
+    comparison = CBinaryOp(
+        "CmpNE", saved, _const(-1, codegen), codegen=codegen, tags={"ins_addr": 0x4020, "vex_block_addr": 0x4000}
+    )
+    carrier = CITE(
+        comparison,
+        _const(0, codegen),
+        _const(1, codegen),
+        codegen=codegen,
+        tags={"ins_addr": 0x4020, "vex_block_addr": 0x4000},
+    )
+    if_stmt = CIfElse([(carrier, CStatements([], codegen=codegen))], codegen=codegen)
+    if_stmt.condition_and_nodes = tuple(if_stmt.condition_and_nodes)
+    if_stmt.condition = carrier
+    codegen.cfunc.statements = CStatements([if_stmt], addr=0x4010, codegen=codegen)
+    codegen.cfunc.body = codegen.cfunc.statements
+    call = CFunctionCall(
+        callee,
+        SimpleNamespace(name=callee, prototype=None),
+        [_const(0xFFFE, codegen), _const(5, codegen)],
+        codegen=codegen,
+        tags=dict(call_tags) if call_tags else None,
+    )
+    decoded = _DecodedCmpGuard8616(lhs=call, rhs=_const(-1, codegen), op="CmpNE")
+    return if_stmt, carrier, decoded
+
+
+def test_rewrite_decoded_jcc_conditions_refuses_a_decoded_guard_with_a_rebuilt_call(monkeypatch):
+    project = _project()
+    codegen = _codegen([])
+    if_stmt, carrier, decoded = _call_result_guard(project, codegen)
+    monkeypatch.setattr(
+        "inertia.postprocess.decompiler_postprocess_jcc._translate_cmp_jcc_guard_8616",
+        lambda _project, _codegen, _block_addr, _jcc_addr: decoded,
+    )
+
+    changed = _rewrite_decoded_jcc_conditions_8616(project, codegen)
+
+    assert changed is False
+    assert if_stmt.condition_and_nodes[0][0] is carrier
+    assert codegen._inertia_jcc_rewrite_refused_unbound_call_8616 == 1
+    assert not getattr(codegen, "_inertia_jcc_decoded_condition_fingerprints_8616", ())
+
+
+def test_rewrite_decoded_jcc_conditions_publishes_a_decoded_guard_with_a_bound_call(monkeypatch):
+    project = _project()
+    codegen = _codegen([])
+    if_stmt, _carrier, decoded = _call_result_guard(project, codegen, call_tags={"ins_addr": 0x4013})
+    monkeypatch.setattr(
+        "inertia.postprocess.decompiler_postprocess_jcc._translate_cmp_jcc_guard_8616",
+        lambda _project, _codegen, _block_addr, _jcc_addr: decoded,
+    )
+
+    changed = _rewrite_decoded_jcc_conditions_8616(project, codegen)
+
+    assert changed is True
+    assert if_stmt.condition_and_nodes[0][0] is not _carrier
+    assert getattr(codegen, "_inertia_jcc_rewrite_refused_unbound_call_8616", 0) == 0
+    assert codegen._inertia_jcc_decoded_condition_fingerprints_8616
+
+
+def test_rewrite_decoded_jcc_conditions_keeps_a_decoded_helper_call(monkeypatch):
+    project = _project()
+    codegen = _codegen([])
+    if_stmt, _carrier, decoded = _call_result_guard(project, codegen, callee="MEM_U16")
+    monkeypatch.setattr(
+        "inertia.postprocess.decompiler_postprocess_jcc._translate_cmp_jcc_guard_8616",
+        lambda _project, _codegen, _block_addr, _jcc_addr: decoded,
+    )
+
+    changed = _rewrite_decoded_jcc_conditions_8616(project, codegen)
+
+    assert changed is True
+    assert if_stmt.condition_and_nodes[0][0] is not _carrier
+    assert getattr(codegen, "_inertia_jcc_rewrite_refused_unbound_call_8616", 0) == 0
+
+
 def test_rewrite_decoded_jcc_conditions_decodes_raw_register_carrier(monkeypatch):
     project = _project()
     codegen = _codegen([])
