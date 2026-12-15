@@ -106,7 +106,7 @@ iteration is a coherent edit plus its focused regression, not each keystroke.
 
 | When | Checks |
 | --- | --- |
-| Python edit iteration | `make lint-iteration FILES="path.py test_path.py"`: Ruff autofix, then the type/doc/owned-access ratchet. Includes new and unpromoted files. Run the relevant focused regression. |
+| Python edit iteration | `make lint-iteration FILES="path.py test_path.py"`: Ruff autofix, then the type/doc/owned-access/loud-exception ratchet. Includes new and unpromoted files. A new or touched broad `except` or `contextlib.suppress` must re-raise, exit, or catch a specific type. Run the relevant focused regression. |
 | Completed implementation or changed interfaces | Scoped ty (`ty-files`); inspect skipped-file notices and check new owners directly with shared configuration. Add scoped Pyright for inference, third-party boundaries, or its existing diagnostics; disable watch mode. |
 | CLI or layer-boundary import changes | Run `architecture-check-fast` before native or xdist tests; scoped lint/type checks do not validate the architecture import policy. |
 | Compiled Python/Cython changes | Applicable mypyc/Cython build and smoke tests after source stabilizes, before proof tests. No rebuild for unrelated Python or documentation edits. |

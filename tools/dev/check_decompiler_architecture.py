@@ -1415,7 +1415,7 @@ _PROJECT_MAP_MARKERS = (
     "make agent-context-check",
     "make test-ownership-check",
     "make check-files",
-    "changed-file module/doc/type/dot-access ratchet",
+    "changed-file module/doc/type/dot-access/loud-exception ratchet",
     "architecture/context guards, ownership-manifest validation, and owned tests",
     "legacy `Responsibility:` header debt explicitly",
     "remove entries from those lists as soon as the owning module docstring is fixed",
@@ -1467,7 +1467,7 @@ _DECOMPILER_MAP_MARKERS = (
     "default tier",
     "expanded tier",
     "runtime guard entrypoints",
-    "docs/types/dot-access ratchets",
+    "docs/types/dot-access/loud-exception ratchets",
 )
 
 _DECOMPILER_MAP_FORBIDDEN_MARKERS = (
@@ -4335,7 +4335,7 @@ _GATE_SCRIPT_DOCSTRING_MARKERS: dict[str, tuple[str, ...]] = {
     ),
     "tools/dev/check_changed_non_test_types.py": (
         "Layer: Tooling/gates",
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets",
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets",
     ),
     "tools/dev/agent_context_check.py": (
         "Layer: Tooling/gates",

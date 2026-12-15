@@ -918,3 +918,224 @@ def test_unchanged_module_is_not_parsed(monkeypatch, tmp_path):
     path.write_text("invalid syntax here !")
     monkeypatch.setattr(check_changed_non_test_types, "_changed_lines", lambda selected: set())
     assert check_changed_non_test_types.main([str(path)]) == 0
+
+
+_LOUD_MODULE_HEADER = (
+    '"""Module contract.\n\nLayer: Tooling/gates.\n"""\n\nfrom __future__ import annotations\n\n'
+)
+
+
+def _loud_diagnostics(monkeypatch, tmp_path, body: str, changed: set[int]) -> list[str]:
+    """Run the loud-exception ratchet over one module whose body starts at line 8."""
+
+    module = _write_module(tmp_path / "module.py", _LOUD_MODULE_HEADER + body)
+    monkeypatch.setattr(check_changed_non_test_types, "_tracked_by_git", lambda _path: True)
+    monkeypatch.setattr(check_changed_non_test_types, "_changed_lines", lambda _path: changed)
+    return check_changed_non_test_types._changed_broad_silent_handlers(module)
+
+
+_SILENT_HANDLER = (
+    "def load(value: int) -> int:\n"  # line 8
+    "    try:\n"  # line 9
+    "        return int(value)\n"  # line 10
+    "    except Exception:\n"  # line 11
+    "        return 0\n"  # line 12
+)
+_SILENT_HANDLER_DIAGNOSTIC = (
+    ":11: broad 'Exception' handler can complete silently; "
+    "catch the specific exception type, or re-raise or wrap it with its cause"
+)
+
+
+def test_changed_broad_handler_returning_default_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, _SILENT_HANDLER, {11})
+
+    assert diagnostics == [f"{module}{_SILENT_HANDLER_DIAGNOSTIC}"]
+
+
+def test_changed_bare_handler_pass_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = _SILENT_HANDLER.replace("except Exception:", "except:").replace("        return 0", "        pass")
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {11})
+
+    assert diagnostics == [f"{module}:11: broad 'bare except' handler can complete silently; "
+                           "catch the specific exception type, or re-raise or wrap it with its cause"]
+
+
+def test_changed_tuple_catching_broad_base_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except (ValueError, TypeError, Exception) as error:\n        log.warning('unreadable: %s', error)\n",
+    )
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {11})
+
+    assert diagnostics == [f"{module}{_SILENT_HANDLER_DIAGNOSTIC}"]
+
+
+def test_changed_broad_handler_wrapping_with_cause_is_allowed(monkeypatch, tmp_path):
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception as error:\n        raise ValueError('unreadable') from error\n",
+    )
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def test_changed_broad_handler_logging_then_reraising_is_allowed(monkeypatch, tmp_path):
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception:\n        log.exception('unreadable')\n        raise\n",
+    )
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def test_changed_broad_handler_exiting_process_is_allowed(monkeypatch, tmp_path):
+    body = "import sys\n\n" + _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception:\n        sys.exit(2)\n",
+    )
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {14}) == []
+
+
+def test_changed_broad_handler_raising_in_both_branches_is_allowed(monkeypatch, tmp_path):
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception as error:\n"
+        "        if error.args:\n"
+        "            raise ValueError('unreadable') from error\n"
+        "        else:\n"
+        "            raise\n",
+    )
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def test_changed_broad_handler_raising_in_one_branch_only_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception as error:\n        if error.args:\n            raise ValueError('unreadable') from error\n",
+    )
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {11})
+
+    assert diagnostics == [f"{module}{_SILENT_HANDLER_DIAGNOSTIC}"]
+
+
+def test_changed_broad_handler_raising_only_in_nested_function_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = _SILENT_HANDLER.replace(
+        "    except Exception:\n        return 0\n",
+        "    except Exception:\n        def report() -> None:\n            raise ValueError('unreadable')\n        return 0\n",
+    )
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {11})
+
+    assert diagnostics == [f"{module}{_SILENT_HANDLER_DIAGNOSTIC}"]
+
+
+def test_changed_specific_handler_returning_default_is_allowed(monkeypatch, tmp_path):
+    body = _SILENT_HANDLER.replace("except Exception:", "except (ValueError, TypeError):")
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def test_changed_handler_narrowed_to_specific_exception_is_allowed(monkeypatch, tmp_path):
+    body = _SILENT_HANDLER.replace("except Exception:", "except OSError:")
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def test_unchanged_broad_handler_stays_unreported_debt(monkeypatch, tmp_path):
+    assert _loud_diagnostics(monkeypatch, tmp_path, _SILENT_HANDLER, {9}) == []
+
+
+def test_changed_body_line_of_broad_handler_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, _SILENT_HANDLER, {12})
+
+    assert diagnostics == [f"{module}{_SILENT_HANDLER_DIAGNOSTIC}"]
+
+
+def test_changed_contextlib_suppress_of_broad_exception_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = "import contextlib\n\nwith contextlib.suppress(Exception):\n    load('x')\n"
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {10})
+
+    assert diagnostics == [f"{module}:10: suppress(Exception) silences every failure; "
+                           "suppress only the specific exception type"]
+
+
+def test_changed_imported_suppress_alias_of_broad_exception_is_rejected(monkeypatch, tmp_path):
+    module = tmp_path / "module.py"
+    body = "from contextlib import suppress as quiet\n\nwith quiet((OSError, BaseException)):\n    load('x')\n"
+
+    diagnostics = _loud_diagnostics(monkeypatch, tmp_path, body, {10})
+
+    assert diagnostics == [f"{module}:10: suppress(BaseException) silences every failure; "
+                           "suppress only the specific exception type"]
+
+
+def test_changed_contextlib_suppress_of_specific_exception_is_allowed(monkeypatch, tmp_path):
+    body = "import contextlib\n\nwith contextlib.suppress(OSError, ValueError):\n    load('x')\n"
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {10}) == []
+
+
+def test_unrelated_suppress_name_is_not_a_broad_catch(monkeypatch, tmp_path):
+    body = (
+        "def suppress(error: BaseException) -> None:\n"
+        "    return None\n\n"
+        "with suppress(BaseException):\n"
+        "    load('x')\n"
+    )
+
+    assert _loud_diagnostics(monkeypatch, tmp_path, body, {11}) == []
+
+
+def _documented_module(handler: str) -> str:
+    return (
+        '"""Module contract.\n\n'
+        "Layer: Tooling/gates.\n"
+        "Responsibility: exercise the loud-exception ratchet end to end.\n"
+        '"""\n\n'
+        "from __future__ import annotations\n\n\n"
+        "def load(value: str) -> int:\n"
+        '    """Return a parsed integer, or zero for malformed input."""\n'
+        "    try:\n"
+        "        return int(value)\n"
+        f"    {handler}\n"
+        "        return 0\n"
+    )
+
+
+def test_main_reports_changed_broad_silent_handler(monkeypatch, tmp_path, capsys):
+    module = _write_module(tmp_path / "module.py", _documented_module("except Exception:"))
+    monkeypatch.setattr(check_changed_non_test_types, "_tracked_by_git", lambda _path: False)
+
+    rc = check_changed_non_test_types.main([str(module)])
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "changed non-test code must keep failures loud (AGENTS.md: Loud exceptions)" in captured.err
+    assert f"{module}:14: broad 'Exception' handler can complete silently" in captured.err
+
+
+def test_main_passes_changed_specific_handler(monkeypatch, tmp_path, capsys):
+    module = _write_module(tmp_path / "module.py", _documented_module("except ValueError:"))
+    monkeypatch.setattr(check_changed_non_test_types, "_tracked_by_git", lambda _path: False)
+
+    rc = check_changed_non_test_types.main([str(module)])
+
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""

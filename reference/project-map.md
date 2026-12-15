@@ -77,7 +77,7 @@ closed:
    (`tools/compiler_toolchain/build_msc6_examples.py` owns the build command).
 4. Use `rg`/`rg --files` only after the map identifies the likely owner.
 5. Run `make check-files PYTHON=./.venv/bin/python FILES="..."` while editing
-   so focused linters, the changed-file module/doc/type/dot-access ratchet,
+   so focused linters, the changed-file module/doc/type/dot-access/loud-exception ratchet,
    architecture/context guards, ownership-manifest validation, and owned tests
    run together, then the broader target named by the owning domain.
 
@@ -92,7 +92,7 @@ closed:
 - Full-promotion debt files stay out of `QA_TYPED_FILES` and `QA_RUFF_TARGETS`; only Pyright-only partial promotion debt may appear in `QA_TYPED_FILES`.
 - `make test-ownership-check PYTHON=./.venv/bin/python` validates that changed-file ownership rules point at existing pytest targets.
 - Ownership-manifest tests are fast-only; slower/default/expanded coverage belongs in `tools/dev/test_pipeline.py` tiers.
-- `make quality-fast PYTHON=./.venv/bin/python` runs linters, the changed-file module/doc/type/dot-access ratchet, startup architecture/context checks, ownership-manifest validation, and the fast decompiler gate for regular local checks.
+- `make quality-fast PYTHON=./.venv/bin/python` runs linters, the changed-file module/doc/type/dot-access/loud-exception ratchet, startup architecture/context checks, ownership-manifest validation, and the fast decompiler gate for regular local checks.
 - `make quality-hard PYTHON=./.venv/bin/python` adds the full repository
   architecture scan and remains the mandatory pre-PR/incremental gate.
 - `make test-pipeline-fast PYTHON=./.venv/bin/python` runs the fast curated pipeline tier used by `quality-fast`. Its `binary-budgeted` phase runs transitive-call controls with at most two workers before `unit-focused` uses the requested pool. Proof budgets stay unchanged; local checks still require no external compiler/decompiler lane.

@@ -1,7 +1,7 @@
 """Check that changed non-test Python modules and definitions have explicit contracts.
 
 Layer: Tooling/gates.
-Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.
+Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import ast
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +20,8 @@ type LineTrackedNode = (
 )
 
 _DYNAMIC_ATTR_BOUNDARY_TERMS = frozenset(("third-party", "angr", "codegen", "plugin", "compatibility"))
+_BROAD_EXCEPTION_NAMES = frozenset(("Exception", "BaseException"))
+_PROCESS_EXIT_CALL_NAMES = frozenset(("exit", "_exit", "quit"))
 
 
 def _is_test_path(path: Path) -> bool:
@@ -502,6 +504,133 @@ def _changed_dynamic_attribute_access_missing_reason(path: Path, review: _Module
     return diagnostics
 
 
+def _qualified_simple_name(node: ast.expr) -> str | None:
+    """Return the last identifier of a plain or attribute-qualified expression."""
+
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def _broad_name_among(clauses: Iterable[ast.expr]) -> str | None:
+    """Return the first broad base named by caught exception clauses."""
+
+    for clause in clauses:
+        name = _qualified_simple_name(clause)
+        if name in _BROAD_EXCEPTION_NAMES:
+            return name
+    return None
+
+
+def _caught_broad_exception_name(caught: ast.expr | None) -> str | None:
+    """Return the broad base an except clause catches, or None when the catch is specific."""
+
+    if caught is None:
+        return "bare except"
+    return _broad_name_among(caught.elts if isinstance(caught, ast.Tuple) else (caught,))
+
+
+def _ends_process(stmt: ast.stmt) -> bool:
+    """Return whether one statement is a call that exits the interpreter."""
+
+    if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+        return False
+    return _qualified_simple_name(stmt.value.func) in _PROCESS_EXIT_CALL_NAMES
+
+
+def _match_cannot_complete_normally(stmt: ast.Match) -> bool:
+    """Return whether every match arm raises and an unguarded arm always applies."""
+
+    always_applies = any(
+        isinstance(choice.pattern, ast.MatchAs) and choice.pattern.pattern is None and choice.guard is None
+        for choice in stmt.cases
+    )
+    return always_applies and all(_cannot_complete_normally(choice.body) for choice in stmt.cases)
+
+
+def _cannot_complete_normally(stmts: list[ast.stmt]) -> bool:
+    """Return whether a statement list always raises or exits instead of falling through."""
+
+    for stmt in stmts:
+        if isinstance(stmt, ast.Raise) or _ends_process(stmt):
+            return True
+        if isinstance(stmt, ast.If):
+            if stmt.orelse and _cannot_complete_normally(stmt.body) and _cannot_complete_normally(stmt.orelse):
+                return True
+        elif isinstance(stmt, ast.With | ast.AsyncWith):
+            if _cannot_complete_normally(stmt.body):
+                return True
+        elif isinstance(stmt, ast.Try):
+            if stmt.finalbody and _cannot_complete_normally(stmt.finalbody):
+                return True
+        elif isinstance(stmt, ast.Match) and _match_cannot_complete_normally(stmt):
+            return True
+    return False
+
+
+def _contextlib_suppress_names(tree: ast.Module) -> frozenset[str]:
+    """Return the names bound to contextlib.suppress by the module's imports."""
+
+    return frozenset(
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == "contextlib"
+        for alias in node.names
+        if alias.name == "suppress"
+    )
+
+
+def _suppressed_broad_exception_name(node: ast.Call, suppress_names: frozenset[str]) -> str | None:
+    """Return the broad base a contextlib.suppress call silences, or None."""
+
+    func = node.func
+    is_contextlib_suppress = (
+        isinstance(func, ast.Attribute)
+        and func.attr == "suppress"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "contextlib"
+    ) or (isinstance(func, ast.Name) and func.id in suppress_names)
+    if not is_contextlib_suppress:
+        return None
+    caught: list[ast.expr] = list(node.args)
+    for argument in node.args:
+        if isinstance(argument, ast.Tuple):
+            caught.extend(argument.elts)
+    return _broad_name_among(caught)
+
+
+def _changed_broad_silent_handlers(path: Path, review: _ModuleReview | None = None) -> list[str]:
+    """Return diagnostics for changed broad exception handlers that can complete silently."""
+
+    review = _module_review(path, review)
+    changed = review.changed
+    if not changed:
+        return []
+    suppress_names = _contextlib_suppress_names(review.tree)
+    diagnostics: list[str] = []
+    for node in review.nodes:
+        if isinstance(node, ast.ExceptHandler):
+            if not _line_range_touches_changed_lines(node.lineno, node.end_lineno, changed):
+                continue
+            broad_name = _caught_broad_exception_name(node.type)
+            if broad_name is None or _cannot_complete_normally(node.body):
+                continue
+            diagnostics.append(
+                f"{path}:{node.lineno}: broad '{broad_name}' handler can complete silently; "
+                "catch the specific exception type, or re-raise or wrap it with its cause"
+            )
+        elif isinstance(node, ast.Call) and _line_range_touches_changed_lines(node.lineno, node.end_lineno, changed):
+            broad_name = _suppressed_broad_exception_name(node, suppress_names)
+            if broad_name is not None:
+                diagnostics.append(
+                    f"{path}:{node.lineno}: suppress({broad_name}) silences every failure; "
+                    "suppress only the specific exception type"
+                )
+    return diagnostics
+
+
 def _changed_module_missing_docstring(path: Path, review: _ModuleReview | None = None) -> list[str]:
     """Return diagnostics when a changed module lacks a module docstring."""
 
@@ -570,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("files", nargs="*")
     args = parser.parse_args(argv)
     diagnostics: list[str] = []
+    loud_failures: list[str] = []
     for raw_path in args.files:
         path = Path(raw_path)
         if path.suffix != ".py" or _is_test_path(path) or not path.exists():
@@ -586,12 +716,16 @@ def main(argv: list[str] | None = None) -> int:
         diagnostics.extend(_changed_public_assignments_missing_annotations(path, review))
         diagnostics.extend(_changed_computed_dunder_all(path, review))
         diagnostics.extend(_changed_dynamic_attribute_access_missing_reason(path, review))
+        loud_failures.extend(_changed_broad_silent_handlers(path, review))
     if diagnostics:
         print("changed non-test modules and definitions must be typed and documented:", file=sys.stderr)
         for diagnostic in diagnostics:
             print(diagnostic, file=sys.stderr)
-        return 1
-    return 0
+    if loud_failures:
+        print("changed non-test code must keep failures loud (AGENTS.md: Loud exceptions):", file=sys.stderr)
+        for failure in loud_failures:
+            print(failure, file=sys.stderr)
+    return 1 if diagnostics or loud_failures else 0
 
 
 if __name__ == "__main__":

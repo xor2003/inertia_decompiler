@@ -142,7 +142,7 @@ def _write_project_awareness_docs(tmp_path: Path) -> None:
                 "make agent-context-check",
                 "make test-ownership-check",
                 "make check-files",
-                "changed-file module/doc/type/dot-access ratchet",
+                "changed-file module/doc/type/dot-access/loud-exception ratchet",
                 "architecture/context guards, ownership-manifest validation, and owned tests",
                 "legacy `Responsibility:` header debt explicitly",
                 "remove entries from those lists as soon as the owning module docstring is fixed",
@@ -176,7 +176,7 @@ def _write_project_awareness_docs(tmp_path: Path) -> None:
                 "default tier",
                 "expanded tier",
                 "runtime guard entrypoints",
-                "docs/types/dot-access ratchets",
+                "docs/types/dot-access/loud-exception ratchets",
             )
         ),
         encoding="utf-8",
@@ -4124,7 +4124,7 @@ def test_architecture_check_requires_project_map_ratchet_marker(tmp_path):
     assert any(
         item.rule == "project-map-marker"
         and (
-            "changed-file module/doc/type/dot-access ratchet" in item.detail
+            "changed-file module/doc/type/dot-access/loud-exception ratchet" in item.detail
             or "architecture/context guards, ownership-manifest validation, and owned tests" in item.detail
             or "Ownership-manifest tests are fast-only" in item.detail
         )
@@ -4316,7 +4316,7 @@ def test_architecture_check_rejects_decompiler_map_two_rulebooks(tmp_path):
                 "default tier",
                 "expanded tier",
                 "runtime guard entrypoints",
-                "docs/types/dot-access ratchets",
+                "docs/types/dot-access/loud-exception ratchets",
             )
         ),
         encoding="utf-8",
@@ -4403,7 +4403,7 @@ def test_architecture_check_requires_decompiler_map_architecture_ratchet_scope(t
 
     assert any(
         item.rule == "decompiler-map-marker"
-        and ("runtime guard entrypoints" in item.detail or "docs/types/dot-access ratchets" in item.detail)
+        and ("runtime guard entrypoints" in item.detail or "docs/types/dot-access/loud-exception ratchets" in item.detail)
         for item in violations
     )
 
@@ -4934,7 +4934,7 @@ def test_architecture_check_rejects_dynamic_attr_boundary_term_drift(tmp_path):
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         '_DYNAMIC_ATTR_BOUNDARY_TERMS = frozenset(("third-party", "plugin", "angr"))\n',
@@ -4959,7 +4959,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_dynamic_bounda
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> object:\n"
@@ -4987,7 +4987,7 @@ def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_com
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> object:\n"
@@ -5016,7 +5016,7 @@ def test_architecture_check_allows_promoted_typed_file_docstring_dynamic_boundar
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> object:\n"
@@ -5057,7 +5057,7 @@ def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_doc
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> object:\n"
@@ -5085,7 +5085,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_builtins_dynam
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "import builtins\n\n"
@@ -5113,7 +5113,7 @@ def test_architecture_check_rejects_promoted_typed_file_undocumented_builtins_dy
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "import builtins\n\n"
@@ -5142,7 +5142,7 @@ def test_architecture_check_rejects_promoted_typed_file_detached_dynamic_boundar
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> object:\n"
@@ -5173,7 +5173,7 @@ def test_architecture_check_rejects_promoted_typed_file_setattr_without_boundary
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> None:\n"
@@ -5200,7 +5200,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_setattr_bounda
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def plugin_field(plugin: object, field_name: str) -> None:\n"
@@ -5228,7 +5228,7 @@ def test_architecture_check_rejects_promoted_typed_file_documented_static_setatt
     (scripts / "check_changed_non_test_types.py").write_text(
         '"""Changed-file type ratchet.\n\n'
         "Layer: Tooling/gates.\n"
-        "Responsibility: enforce changed-file docstring, type annotation, and dot-access ratchets.\n"
+        "Responsibility: enforce changed-file docstring, type annotation, dot-access, and loud-exception ratchets.\n"
         '"""\n'
         "from __future__ import annotations\n\n"
         "def set_cache(plugin: object) -> None:\n"

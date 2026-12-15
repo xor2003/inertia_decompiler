@@ -85,7 +85,7 @@ make test-pipeline-expanded PYTHON=./.venv/bin/python
 `make architecture-check PYTHON=./.venv/bin/python` is the ratchet for future
 agents. It checks postprocess guard headers, protected import exceptions,
 canonical CLI imports, runtime guard entrypoints, documentation
-markers, ownership manifests, and docs/types/dot-access ratchets. If it fails,
+markers, ownership manifests, and docs/types/dot-access/loud-exception ratchets. If it fails,
 either move the work to the correct layer or explicitly update the architecture
 allowlist with a documented migration reason and regression.
 
