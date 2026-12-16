@@ -607,17 +607,21 @@ def test_tampered_premise_fields_replay_to_incomplete() -> None:
         )
 
 
-def test_authentic_unknown_effect_refuses_at_classifier() -> None:
-    """``f6 e3`` (``mul bx``) lifts rows the scalar classifier refuses.
+def test_authentic_mul_bl_proves_ax_at_call_boundary() -> None:
+    """The native MUL BL computes the supported word product in AX."""
+    code = bytes.fromhex("b006 b307 f6e3 e80000 c3")
+    premise, _, raw = _prove_stub(_boot(code), code, 0x1036)
+    assert any(row.op == "Iop_Mul16" for block in raw.blocks for row in block.instrs)
+    assert premise.complete, premise.failure
+    assert dict(premise.callsite_call_state)["ax"] == 42
 
-    The authentic Iop_Mul16 rows are byte-exact under native binding, so
-    the refusal comes from the authoritative scalar-effect classifier —
-    ``path_effect_unproven`` with the row classified then refused — the
-    UNKNOWN gate at its real layer, preserved.
-    """
-    code = bytes.fromhex("f6 e3 e8 0000 c3")
+
+def test_authentic_unknown_effect_refuses_at_classifier() -> None:
+    """Native AAM lifts an unsupported unsigned division, refused at classification."""
+    code = bytes.fromhex("d4 0a e8 0000 c3")
     boot = _boot(code)
-    premise, _, _ = _prove_stub(boot, code, 0x1032)
+    premise, _, raw = _prove_stub(boot, code, 0x1032)
+    assert any(row.op == "Iop_DivU8" and row.addr == 0x1030 for block in raw.blocks for row in block.instrs)
     _assert_row_refusal(
         premise, Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
     )

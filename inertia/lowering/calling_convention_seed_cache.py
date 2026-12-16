@@ -12,14 +12,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimTypeFunction
 
@@ -28,8 +28,6 @@ from inertia.semantics.call_target_identity import resolve_x86_16_call_target_fu
 from inertia.semantics.callsite_summary import CallerReturnUseVerdict8616
 
 from .return_type_evidence import proven_function_result_observation_8616
-import dataclasses
-import builtins
 
 
 class _Node8616(Protocol):
@@ -65,8 +63,8 @@ class FunctionSeedState8616:
     """Detached local inputs; prototype copies detect in-place type changes."""
 
     address: int | None
-    blocks: object
-    graph: object
+    blocks: tuple[int, ...]
+    graph: tuple[tuple[int, int | None, tuple[int, ...]], ...] | None
     prototype: SimTypeFunction | None
     guessed: cython.bint
     source: PrototypeSource | None
@@ -88,7 +86,7 @@ class CallingConventionSeedRevision8616:
     project_identity: cython.longlong
     local: FunctionSeedState8616
     observation: CallerReturnUseVerdict8616 | None
-    callees: object
+    callees: tuple[CalleeSeedDependency8616, ...]
 
 
 @cython.ccall
@@ -99,7 +97,7 @@ def _prototype_snapshot(prototype: object) -> SimTypeFunction | None:
     return deepcopy(prototype, {id(prototype._arch): prototype._arch})
 
 
-def _graph_snapshot(function: _Function8616) -> object:
+def _graph_snapshot(function: _Function8616) -> tuple[tuple[int, int | None, tuple[int, ...]], ...] | None:
     """Snapshot the exact graph fields consumed by terminal-return traversal."""
     try:
         graph = function.graph
@@ -148,7 +146,7 @@ def _function_state(function: object) -> FunctionSeedState8616:
 def calling_convention_seed_revision_8616(
     project: object,
     function: object,
-    inspected_targets: object,
+    inspected_targets: tuple[int, ...],
 ) -> CallingConventionSeedRevision8616:
     """Refresh only the local facts and callees consumed by the previous seed."""
     callee: object

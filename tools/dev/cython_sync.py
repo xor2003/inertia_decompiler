@@ -1,4 +1,4 @@
-"""Layer: Development tooling.
+"""Layer: Tooling.
 
 Responsibility: refresh in-place Inertia extensions before CPython loads them.
 """

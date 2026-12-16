@@ -12,24 +12,22 @@ assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
+
+import dataclasses
+from dataclasses import field
+from typing import Any
+
 import cython
 
-from dataclasses import dataclass, field
-from typing import Any
-import dataclasses
-
-# Opaque angr structured-codegen values are intentionally dynamic at this
-# boundary; mypyc cannot import dataclass fields annotated as builtin object.
-OpaqueCodegenValue8616 = typing.TypeAliasType("OpaqueCodegenValue8616", Any)
+# Structured codegen values are opaque at the angr boundary.
 
 
 @dataclasses.dataclass(frozen=True, )
 class ProtectedCallArgument8616:
     """One quality-ranked argument tied to its original structured call."""
 
-    call: OpaqueCodegenValue8616
-    expression: OpaqueCodegenValue8616
+    call: Any
+    expression: Any
     score: cython.longlong
 
 
@@ -37,25 +35,23 @@ class ProtectedCallArgument8616:
 class ProtectedCallArgumentStore8616:
     """Identity-verified protected arguments for one codegen lifecycle."""
 
-    entries: object = field(default_factory=dict)
+    entries: dict[tuple[int, int], ProtectedCallArgument8616] = field(default_factory=dict)
 
     @cython.ccall
-    def get(self, call: OpaqueCodegenValue8616, argument_index: cython.longlong) -> ProtectedCallArgument8616 | None:
+    def get(self, call: object, argument_index: cython.longlong) -> ProtectedCallArgument8616 | None:
         """Return an entry only when the retained call is the exact live object."""
-        entry: object
         entry = self.entries.get((id(call), argument_index))
         return entry if entry is not None and entry.call is call else None
 
     @cython.ccall
     def remember(
         self,
-        call: OpaqueCodegenValue8616,
+        call: object,
         argument_index: cython.longlong,
-        expression: OpaqueCodegenValue8616,
+        expression: object,
         score: cython.longlong,
     ) -> None:
         """Retain the highest-quality expression for one exact live call argument."""
-        current: object
         current = self.get(call, argument_index)
         if current is None or score >= current.score:
             self.entries[(id(call), argument_index)] = ProtectedCallArgument8616(
@@ -65,10 +61,8 @@ class ProtectedCallArgumentStore8616:
             )
 
     @cython.ccall
-    def discard_call(self, call: OpaqueCodegenValue8616) -> None:
+    def discard_call(self, call: object) -> None:
         """Discard every protected argument owned by one exact call object."""
-        entry: object
-        key: object
         for key, entry in tuple(self.entries.items()):
             if entry.call is call:
                 del self.entries[key]

@@ -1930,7 +1930,7 @@ def _single_bp_push_source_8616(
 
 @cython.ccall
 def _strict_shape_remat_ok_8616(
-    rematerialize_call_args: StructuredAstValue, call: object, expected_arg_count: StructuredAstValue, has_exact_direct_push_sources: StructuredAstValue, has_safe_non_stack_fallback: StructuredAstValue, probe_seen_without_ss_address: StructuredAstValue,
+    rematerialize_call_args: StructuredAstValue, call: object, expected_arg_count: StructuredAstValue, has_exact_direct_push_sources: StructuredAstValue, probe_seen_without_ss_address: StructuredAstValue,
 ) -> cython.bint:
     """Predicate extracted from a callsite gate."""
     return (
@@ -1938,7 +1938,7 @@ def _strict_shape_remat_ok_8616(
     and isinstance(expected_arg_count, int)
     and expected_arg_count > 0
     and rematerialize_call_args
-    and (not probe_seen_without_ss_address or has_exact_direct_push_sources or has_safe_non_stack_fallback)
+    and (not probe_seen_without_ss_address or has_exact_direct_push_sources)
     )
 
 
@@ -1998,20 +1998,6 @@ def _single_probe_fact_arg_gate_8616(
     and stack_probe_seen
     and not is_stack_probe_helper
     and len(new_statements) >= 1
-    )
-
-
-@cython.ccall
-def _named_probe_fact_gate_8616(
-    strict_arg_shape_applied: StructuredAstValue, expected_arg_count: StructuredAstValue, stack_probe_address_seen: StructuredAstValue, semantic_call_name: object, call_name: object, stack_probe_seen: StructuredAstValue, typed_stack_probe_fact: object,
-) -> cython.bint:
-    """Predicate extracted from a callsite gate."""
-    return (
-        not strict_arg_shape_applied
-    and (semantic_call_name is not None or call_name is not None)
-    and isinstance(expected_arg_count, int)
-    and expected_arg_count > 0
-    and (not stack_probe_seen or stack_probe_address_seen or typed_stack_probe_fact is None)
     )
 
 
@@ -7955,6 +7941,19 @@ def _conservative_seed_for_call_node_8616(
         seeded_args = tuple(default_args)
     if seeded_args is None:
         return False
+    # A later seed needs instruction evidence to replace arguments already
+    # materialized for this call. Unresolved placeholders remain eligible.
+    protected = getattr(codegen, "_inertia_protected_call_args_8616", None)
+    if (
+        current_args and len(current_args) == len(seeded_args)
+        and isinstance(protected, ProtectedCallArgumentStore8616)
+        and not (summary is not None and _instruction_bound_push_sources_8616(
+            summary.push_arg_sources, summary.push_arg_instruction_addrs,
+        ))
+    ):
+        for idx in range(len(current_args)):
+            if protected.get(node, idx) is not None:
+                return False
     return _commit_seeded_call_args_8616(
         node, seeded_args, call_name, summary,
         set_materialized_call_args_fn, refresh_summary_arg_shape_fn,
@@ -8237,7 +8236,6 @@ class _CallEvidenceFlags8616:
     probe_seen_without_ss_address: StructuredAstValue
     has_exact_direct_push_sources: StructuredAstValue
     has_instruction_proven_direct_push_sources: StructuredAstValue
-    has_safe_non_stack_fallback: StructuredAstValue
     has_recent_stack_arg_store_evidence: StructuredAstValue
     has_physical_far_pointer_push_sources: StructuredAstValue
     has_exact_arithmetic_push_sources: StructuredAstValue
@@ -9243,6 +9241,7 @@ class _CallsiteStackArgsMaterializer8616:
 
     @cython.ccall
     def _register_carrier_transform_8616(self, node: StructuredAstValue, statements_prefix: object, seen_keys: object, failed: object) -> StructuredAstValue:
+        """Substitute values without copying the execution of a producer call."""
         key: object
         resolved: object
         scoped_key: object
@@ -9257,6 +9256,10 @@ class _CallsiteStackArgsMaterializer8616:
         if resolved is None:
             failed[0] = True
             return node
+        for child in _iter_c_nodes_deep_8616(resolved):
+            if isinstance(child, CFunctionCall):
+                failed[0] = True
+                return node
         next_seen = set(seen_keys)
         current_prefix_len = len(statements_prefix)
         next_prefix = (
@@ -13317,6 +13320,7 @@ class _CallsiteStackArgsMaterializer8616:
         direct_args, consumed_return_call_indices = (
             self._direct_args_from_ordered_push_sources_consuming_return_calls_8616(
                 ordered_sources,
+                consumer=call,
                 call_name=call_name,
                 statements=statements,
             )
@@ -15443,6 +15447,7 @@ class _CallsiteStackArgsMaterializer8616:
         source_idx: cython.longlong,
         statements: object,
         *,
+        consumer: CFunctionCall,
         call_name: object,
     ) -> object:
         """Consume only the register sources proven to belong to one return value."""
@@ -15458,7 +15463,7 @@ class _CallsiteStackArgsMaterializer8616:
         first_callsite, first_reg = first_info
         result_read = materialize_runtime_call_result_read_8616(
             _structured_root_8616(self.codegen.cfunc), statements, first_callsite, first_reg,
-            codegen=self.codegen, function_addr=self.codegen.cfunc.addr,
+            codegen=self.codegen, function_addr=self.codegen.cfunc.addr, consumer=consumer,
         )
         self.codegen._inertia_runtime_call_result_read_8616 = result_read
         if result_read.verdict is RuntimeCallResultVerdict8616.PROVEN:
@@ -15528,12 +15533,14 @@ class _CallsiteStackArgsMaterializer8616:
     def _direct_args_from_ordered_push_sources_consuming_return_calls_8616(self,
         ordered_sources: object,
         *,
+        consumer: CFunctionCall,
         call_name: object,
         statements: object,
     ) -> tuple[
         list[StructuredAstValue] | None,
         tuple[tuple[list[StructuredAstValue], cython.longlong], ...],
     ]:
+        """Resolve return sources against this exact consuming occurrence."""
         call_stmt_ref: object
         expr: object
         ret_arg: object
@@ -15546,6 +15553,7 @@ class _CallsiteStackArgsMaterializer8616:
                 ordered_sources,
                 source_idx,
                 statements,
+                consumer=consumer,
                 call_name=call_name,
             )
             if ret_arg is not None:
@@ -17352,6 +17360,7 @@ class _CallsiteStackArgsMaterializer8616:
         stack_probe_seen: cython.bint,
         typed_probe_fact: TypedStackProbeReturnFact8616 | None,
         allow_setup_assignment_prune: cython.bint,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> tuple[list[StructuredAstValue], cython.bint]:
         idx: object
         stmt: object
@@ -17364,7 +17373,7 @@ class _CallsiteStackArgsMaterializer8616:
 
 
         later_identity_keys_by_index = (
-            self._later_identity_keys_by_index_8616(statements)
+            self._later_identity_keys_by_index_8616(statements, enclosing_reads)
             if allow_setup_assignment_prune
             else ()
         )
@@ -18310,6 +18319,7 @@ class _CallsiteStackArgsMaterializer8616:
         inherited_typed_stack_probe_fact: TypedStackProbeReturnFact8616 | None = None,
         allow_setup_assignment_prune: cython.bint,
         depth: cython.longlong = 0,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> object:
         statements: object
         block_id = id(block)
@@ -18343,6 +18353,7 @@ class _CallsiteStackArgsMaterializer8616:
                 inherited_typed_stack_probe_fact=inherited_typed_stack_probe_fact,
                 allow_setup_assignment_prune=allow_setup_assignment_prune,
                 depth=depth,
+                enclosing_reads=enclosing_reads,
             )
 
     @cython.ccall
@@ -18416,6 +18427,7 @@ class _CallsiteStackArgsMaterializer8616:
     @cython.ccall
     def _strict_direct_args_from_unproven_sources_8616(self,
         *,
+        consumer: CFunctionCall,
         call_name: object,
         logical_arg_widths_for_sources: StructuredAstValue,
         new_statements: object,
@@ -18426,6 +18438,7 @@ class _CallsiteStackArgsMaterializer8616:
         consumed_direct_args, consumed_return_call_indices = (
             self._direct_args_from_ordered_push_sources_consuming_return_calls_8616(
                 ordered_push_sources,
+                consumer=consumer,
                 call_name=semantic_call_name or call_name,
                 statements=new_statements,
             )
@@ -18495,6 +18508,7 @@ class _CallsiteStackArgsMaterializer8616:
         else:
             direct_args, consumed_return_call_indices = (
                 self._strict_direct_args_from_unproven_sources_8616(
+                    consumer=call,
                     ordered_push_sources=ordered_push_sources,
                     call_name=call_name,
                     logical_arg_widths_for_sources=logical_arg_widths_for_sources,
@@ -18900,40 +18914,6 @@ class _CallsiteStackArgsMaterializer8616:
         return applied
 
     @cython.ccall
-    def _strict_remat_arm_8_8616(self,
-        *,
-        call: StructuredAstValue,
-        call_name: object,
-        expected_arg_count: StructuredAstValue,
-        semantic_call_name: object,
-        summary: StructuredAstValue,
-    ) -> cython.bint:
-        """Strict-rematerialization attempt arm 8."""
-        default_args: object
-        applied = False
-        resolved_call_name = semantic_call_name or call_name
-        default_args = (
-            _known_default_args_for_missing_8616(resolved_call_name, self.codegen)
-            if isinstance(resolved_call_name, str)
-            else None
-        )
-        if default_args is not None and operator.eq(len(default_args), expected_arg_count):
-            transaction = self._set_materialized_call_args(
-                call,
-                list(default_args),
-                call_name=semantic_call_name or call_name,
-                force_replace=True,
-            )
-            if transaction.arguments_changed:
-                record_stack_arg_materialization_8616(self.codegen, len(default_args))
-            if transaction.arguments_accepted:
-                self._refresh_summary_arg_shape(call, summary)
-                applied = True
-            if transaction.changed:
-                self.changed = True
-        return applied
-
-    @cython.ccall
     def _strict_shape_remat_stmt_8616(self,
         *,
         call: StructuredAstValue,
@@ -19080,7 +19060,7 @@ class _CallsiteStackArgsMaterializer8616:
         if (
             _single_probe_fact_arg_gate_8616(stack_probe_seen, strict_arg_shape_applied, expected_arg_count, typed_stack_probe_fact, is_stack_probe_helper, new_statements)
         ):
-            applied = self._strict_remat_arm_7_8616(
+            self._strict_remat_arm_7_8616(
                 call=call,
                 call_name=call_name,
                 i=i,
@@ -19091,18 +19071,6 @@ class _CallsiteStackArgsMaterializer8616:
                 summary_return_addr=summary_return_addr,
                 typed_stack_probe_fact=typed_stack_probe_fact,
             )
-            strict_arg_shape_applied = strict_arg_shape_applied or applied
-        if (
-            _named_probe_fact_gate_8616(strict_arg_shape_applied, expected_arg_count, stack_probe_address_seen, semantic_call_name, call_name, stack_probe_seen, typed_stack_probe_fact)
-        ):
-            applied = self._strict_remat_arm_8_8616(
-                call=call,
-                call_name=call_name,
-                expected_arg_count=expected_arg_count,
-                semantic_call_name=semantic_call_name,
-                summary=summary,
-            )
-            strict_arg_shape_applied = strict_arg_shape_applied or applied
         return None
 
     def _remat_fallback_args_8616(self,
@@ -19113,7 +19081,7 @@ class _CallsiteStackArgsMaterializer8616:
         push_arg_sources: StructuredAstValue,
         semantic_call_name: object,
     ) -> object:
-        """Resolve exact-shape direct push sources or known default args."""
+        """Require direct push evidence before replacing existing arguments."""
         fallback_args: object
         if not (isinstance(expected_arg_count, int) and expected_arg_count > 0):
             return None
@@ -19136,10 +19104,6 @@ class _CallsiteStackArgsMaterializer8616:
             ]
             if all(arg is not None for arg in iter(direct_args)):
                 fallback_args = tuple(direct_args)
-        if fallback_args is None:
-            fallback_args = _known_default_args_for_missing_8616(
-                semantic_call_name or call_name or "", self.codegen
-            )
         return fallback_args
 
     @cython.ccall
@@ -19741,7 +19705,6 @@ class _CallsiteStackArgsMaterializer8616:
         probe_seen_without_ss_address = fl.probe_seen_without_ss_address
         has_exact_direct_push_sources = fl.has_exact_direct_push_sources
         has_instruction_proven_direct_push_sources = fl.has_instruction_proven_direct_push_sources
-        has_safe_non_stack_fallback = fl.has_safe_non_stack_fallback
         has_recent_stack_arg_store_evidence = fl.has_recent_stack_arg_store_evidence
         has_physical_far_pointer_push_sources = fl.has_physical_far_pointer_push_sources
         has_exact_arithmetic_push_sources = fl.has_exact_arithmetic_push_sources
@@ -19767,7 +19730,7 @@ class _CallsiteStackArgsMaterializer8616:
             if single_i is not None:
                 return single_i
         if (
-            _strict_shape_remat_ok_8616(rematerialize_call_args, call, expected_arg_count, has_exact_direct_push_sources, has_safe_non_stack_fallback, probe_seen_without_ss_address)
+            _strict_shape_remat_ok_8616(rematerialize_call_args, call, expected_arg_count, has_exact_direct_push_sources, probe_seen_without_ss_address)
         ):
             remat_i = self._strict_shape_remat_stmt_8616(
                 call=call,
@@ -19889,11 +19852,6 @@ class _CallsiteStackArgsMaterializer8616:
             has_complete_exact_direct_push_sources
             and _instruction_bound_push_sources_8616(push_arg_sources, push_arg_instruction_addrs)
         )
-        has_safe_non_stack_fallback = (
-            isinstance(expected_arg_count, int)
-            and expected_arg_count > 0
-            and _known_default_args_for_missing_8616(semantic_call_name or call_name or "", self.codegen) is not None
-        )
         # Do not destructively clear existing call args when inferred arg-count
         # drops to zero. Zero can be an unproven placeholder; preserving current
         # args keeps call semantics stable until stronger evidence rematerializes.
@@ -19971,7 +19929,6 @@ class _CallsiteStackArgsMaterializer8616:
             probe_seen_without_ss_address=probe_seen_without_ss_address,
             has_exact_direct_push_sources=has_exact_direct_push_sources,
             has_instruction_proven_direct_push_sources=has_instruction_proven_direct_push_sources,
-            has_safe_non_stack_fallback=has_safe_non_stack_fallback,
             has_recent_stack_arg_store_evidence=has_recent_stack_arg_store_evidence,
             has_physical_far_pointer_push_sources=has_physical_far_pointer_push_sources,
             has_exact_arithmetic_push_sources=has_exact_arithmetic_push_sources,
@@ -20077,13 +20034,19 @@ class _CallsiteStackArgsMaterializer8616:
         typed_stack_probe_fact: StructuredAstValue,
         allow_setup_assignment_prune: cython.bint,
         depth: cython.longlong,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> tuple[cython.bint, cython.bint, StructuredAstValue]:
         """Recurse into nested blocks, propagating stack-probe facts."""
         nested_statements: object
         stmt: object
-        for stmt in getattr(block, "statements", ()) or ():
+        # A nested sequence can define a value consumed after the sequence ends.
+        siblings = getattr(block, "statements", ()) or ()
+        later_reads = ()
+        for index, stmt in enumerate(siblings):
             nested_statements = getattr(stmt, "statements", None)
             if isinstance(nested_statements, (list, tuple)):
+                if allow_setup_assignment_prune and not later_reads:
+                    later_reads = self._later_identity_keys_by_index_8616(siblings, enclosing_reads)
                 (stack_probe_seen, stack_probe_address_seen, typed_stack_probe_fact) = (
                     self._rewrite_child_merge_8616(
                         stmt,
@@ -20092,6 +20055,7 @@ class _CallsiteStackArgsMaterializer8616:
                         stack_probe_seen,
                         stack_probe_address_seen,
                         typed_stack_probe_fact,
+                        later_reads[index] if later_reads else enclosing_reads,
                     )
                 )
             if type(stmt).__name__ == "CSwitchCase":
@@ -20121,6 +20085,7 @@ class _CallsiteStackArgsMaterializer8616:
         stack_probe_seen: cython.bint,
         stack_probe_address_seen: cython.bint,
         typed_stack_probe_fact: StructuredAstValue,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> tuple[cython.bint, cython.bint, StructuredAstValue]:
         """Rewrite one child block and merge its probe facts."""
         child_fact: object
@@ -20131,6 +20096,7 @@ class _CallsiteStackArgsMaterializer8616:
             inherited_typed_stack_probe_fact=typed_stack_probe_fact,
             allow_setup_assignment_prune=allow_setup_assignment_prune,
             depth=depth + 1,
+            enclosing_reads=enclosing_reads,
         )
         stack_probe_seen = stack_probe_seen or child_seen
         stack_probe_address_seen = stack_probe_address_seen or child_addr_seen
@@ -20260,6 +20226,7 @@ class _CallsiteStackArgsMaterializer8616:
         inherited_typed_stack_probe_fact: TypedStackProbeReturnFact8616 | None,
         allow_setup_assignment_prune: cython.bint,
         depth: cython.longlong,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> tuple[cython.bint, cython.bint, TypedStackProbeReturnFact8616 | None]:
         typed_stack_probe_fact: object
         new_statements: list[StructuredAstValue] = []
@@ -21291,6 +21258,7 @@ class _CallsiteStackArgsMaterializer8616:
                 stack_probe_seen=stack_probe_seen,
                 typed_probe_fact=typed_stack_probe_fact if stack_probe_seen else None,
                 allow_setup_assignment_prune=allow_setup_assignment_prune,
+                enclosing_reads=enclosing_reads,
             )
             if not prune_changed:
                 break
@@ -21310,6 +21278,7 @@ class _CallsiteStackArgsMaterializer8616:
                 typed_stack_probe_fact,
                 allow_setup_assignment_prune,
                 depth,
+                enclosing_reads=enclosing_reads,
             )
         )
         return stack_probe_seen, stack_probe_address_seen, typed_stack_probe_fact
@@ -23719,10 +23688,11 @@ class _CallsiteStackArgsMaterializer8616:
     @cython.ccall
     def _later_identity_keys_by_index_8616(self,
         statement_list: object,
+        enclosing_reads: frozenset[tuple[StructuredAstValue, ...]] = frozenset(),
     ) -> tuple[frozenset[tuple[StructuredAstValue, ...]], ...]:
         """Build suffix identity sets so live-later checks stay linear."""
         statement: object
-        suffix_keys: set[tuple[StructuredAstValue, ...]] = set()
+        suffix_keys: set[tuple[StructuredAstValue, ...]] = set(enclosing_reads)
         reversed_suffixes: list[frozenset[tuple[StructuredAstValue, ...]]] = []
         for statement in reversed(statement_list):
             reversed_suffixes.append(frozenset(suffix_keys))

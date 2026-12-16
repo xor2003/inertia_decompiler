@@ -378,6 +378,55 @@ def _scratch_args(binding: object, instruction: object) -> tuple:
     return ctx, binding.artifact, pair[0], owner.ScratchCallerRange8616(start, end), caller_spans
 
 
+def test_scratch_callee_effects_receive_the_authenticated_crossing_row(
+    calls_with_pending_helper: tuple, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bind the interior CALL in scratch without publishing it to the caller."""
+    real_scope = owner.invocation_feasible_scope_8616
+    real_simulate = owner._simulate_scope_8616
+    active = []
+    observed = []
+
+    def scope(**kwargs: object) -> object:
+        binding = kwargs.get("apply_call")
+        if binding is not None:
+            def proxy(instruction: object, registers: object, memory: object) -> object:
+                if not _binding_reaches_scratch(binding, instruction):
+                    return binding(instruction, registers, memory)
+                caller = binding.ctx
+                prior_crossing = caller.crossing_row
+                prior_ledger = _ledger(caller)
+                active.append((caller, binding.selected_rows[id(instruction)][0], instruction))
+                try:
+                    return binding(instruction, registers, memory)
+                finally:
+                    active.pop()
+                    assert caller.crossing_row is prior_crossing
+                    assert _ledger(caller) == prior_ledger
+
+            kwargs["apply_call"] = proxy
+        return real_scope(**kwargs)
+
+    def simulate(ctx: object, artifact: object, *args: object, **kwargs: object) -> object:
+        if active and kwargs.get("callsite_addr") is None:
+            caller, expected_block, expected_instruction = active[-1]
+            observed.append((ctx is not caller, ctx.crossing_row, expected_block, expected_instruction, artifact))
+        return real_simulate(ctx, artifact, *args, **kwargs)
+
+    monkeypatch.setattr(owner, "invocation_feasible_scope_8616", scope)
+    monkeypatch.setattr(owner, "_simulate_scope_8616", simulate)
+    assert _collect(_branch_world(calls_with_pending_helper))
+    assert observed
+    for detached, crossing_row, expected_block, expected_instruction, artifact in observed:
+        assert detached
+        assert crossing_row is not None
+        block, instruction, proof = crossing_row
+        assert block is expected_block
+        assert instruction is expected_instruction
+        assert proof.callsite_addr == instruction.addr
+        assert proof.callee.coverage.artifact is artifact
+
+
 def _adverse_memory(world: tuple, mode: str, artifact: object, instruction: object, memory: object) -> object:
     """Build the mode's adverse memory input from real objects."""
     actual_memory = memory.copy()

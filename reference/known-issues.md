@@ -1,5 +1,53 @@
 # Known issues and acceptance blockers
 
+### POINT passes the MS C 5.1 whole-program gate twice (2026-12-16)
+
+Three functions refused register restoration. Their native exits now admit
+void results and direct stack reads disjoint from the saved register bytes.
+The first complete rebuild still returned 5. Four DOS observations at the
+failed branch established bytes 3, 7, 7, 0 instead of 3, 7, 7, 3.
+
+The outgoing count at 12C2h occupied entry-SP minus 28, or BP minus 26.
+Lowering had placed its high byte at BP minus 5 in the local byte array.
+Alias now checks both ordered SS stores against the CALL position. Lowering
+uses the proven frame origin and binds the exact assignment destination
+before projecting locals into fields. For a prior push at 124Bh, eliding
+dead flag writes changed VEX indices 264/267 to 200/203. Replaying both
+lifts on the same bytes recovered the ordered stores. A changed SS, stale
+call evidence or an incomplete pair cannot authorize this projection.
+
+Evidence under `.cache/agent-tool-output/` includes the failing build
+`recheck.IW8KhS.suite`, the four observations `recheck.9NlBjc`, and
+`recheck.AFPBPQ.suite` and `recheck.vogh6q.suite`. Both runs accepted
+`array_pointer_writes@msc51-small` unconditionally with complete program
+coverage, identical generated source hashes and DOS exits 255/255.
+Decompilation took 79.43 and 77.66 seconds. The comparator rejected
+generated return, store and branch mutations with exits 254, 5 and 1
+(`recheck.I9sZMd`). No tracker policy or compiler budget changed.
+
+### CMP16 passes twice on MS C 5.1, Borland remains open (2026-12-16)
+
+The MS build of `word_comparisons` needed discovery through the final RET,
+typed call operands and a proven SI/DI restore on each duplicated exit.
+Once validation passed, MS C 5.1 rejected the generated C at line 328
+with C1026. Virtual inlining collapsed 39 of 40 arithmetic captures in
+the focused reproduction. Keeping tagged Add/Sub assignments preserves
+the register-width conversion and bounds expression nesting.
+
+Under `.cache/agent-tool-output/`, `recheck.ePCJIV.suite` and
+`recheck.rxO3zr.suite` both report full-program unconditional acceptance.
+Decompilation took 92.47 and 90.86 seconds. Both runs produced the same
+recompiled source hash and DOS exit 255 with empty stdout. The generated
+return, operand and branch mutations produced 254, 1 and 2 respectively.
+All three were rejected as `behavior_failed` (`recheck.6leGgH`).
+The 30 focused inliner tests passed (`recheck.lwrBu7`).
+
+The Borland run (`recheck.SfJ1yG.suite`) timed out at 120.22 seconds.
+Before timeout the postprocess call-interface validator could not prove
+stack input positions. Check discovery of the indirect call in the EXIT
+module at 169Bh against binary signature coverage and function bounds.
+The MAP gives diagnostic coordinates only.
+
 ### A decoded guard keeps a structured comparison instead of a rebuilt call; the call-return proof reads a negated comparison (2026-12-14, 00:15–04:45)
 
 **Closed at the owners, two gates of the CMP16 main `0x12cd`
@@ -589,6 +637,17 @@ and both jumps. The focused run spent 163.26 s reaching project creation
 and 186.60 s overall under load. See .cache/agent-tool-output/sortfix.WUdbbj.
 
 ### SORTDEMO whole-image call failures (2026-12-13)
+
+2026-12-16 — The CLI now retains seven call-interface failures for main
+in run-1969801.json (exit 2, 81.95 s). For the original MZ mapping,
+run `PYTHONPATH=. PYTHON_JIT=1 INERTIA_DEBUG_TIMING=1 nice -n10 .venv/bin/python  -m tools.dev.repro_near_call_stack_effect SORTDEMO.EXE --linear-base 0x10000 --call 0x10021 0x10024 0x12a29 --out .cache/agent-tool-output/sort-stack.json`.
+The original 3.82 s probe (recheck.Bxhckt.debug) checked call and jump
+bytes. The maintained probe exits 4 on refusal (recheck.6GURzQ.json).
+Call 10021h to 12A29h loses stack coordinates at block 12A6Ah.
+Jump 12A6Dh to 12A78h depends on preservation at 12A47h and 12A67h.
+The caller chain through main and 1104Ah reaches a declared service
+refusal at 10F9Ch. Raw boot coverage is independently unbound.
+Do not infer a DOS entry contract from this diagnostic.
 
 The rebuilt default CLI exited 2 after 753.208 seconds. Of 20 functions
 only Swaps validated. The 21 attempts included six timeouts, 13 validation
@@ -5465,3 +5524,278 @@ A quiet-host rerun of the three cells is the receipt the plan rows need; until t
 **Gate state at `ee0a04367`, identical before and after this change.** `make ruff` exits 1 with 4,482 findings in the promoted scope: unused `import typing` (796), `from dataclasses import dataclass` left unused by `@dataclasses.dataclass(...)` (719), unsorted imports (1,131), E402 (291). They are genuine debt of the Cython rewrite, not tool drift; Ruff is unpinned (0.17.2, installed 2026-10-23). `architecture-check` exits 1 with 316 violations in 98 files: `promoted-typed-file-dynamic-attr` 193, `x86-16-typed-promotion-coverage` 35, `promoted-typed-public-annotations` 31, `semantic-layer-ownership-header` 21, `decompiler-annotation-debt-new` 20, and `AGENTS.md` at 169 lines over its own 140-line limit. A full run takes 228–369 s and 1.0 GB RSS. `reference/codefactory/README.md` still says `quality-hard` invokes Ruff fixes; `RUFF_FIX ?=` has been empty since `fb2fed05c`. That README is hash-pinned in `ORIGIN.json`, so the sentence needs an upstream fix or a hash regeneration.
 
 **Candidates measured and not built.** A status text-matching lint (rule 11) hit 1,532 literal comparisons in a 26 s enum-vocabulary scan, nearly all legitimate (`instruction.op == 'MOV'`); it needs type information. Segment linearization (rule 3) is legitimate VEX-backend interop wherever `<< 4` occurs in IR, semantics and lowering. Explicit conditions (rule 5) are an emitted-C property the pipeline cannot satisfy yet.
+
+### Borland word comparisons, private OMF coverage (2026-12-16)
+
+The shipped catalog and CS.LIB replay on CMP16.EXE verified anonymous
+[169Ah,16E8h) and [1BE0h,1C3Dh) before the exit and fseek publics
+(recheck.f5RiUM). Only a completely emitted CODE segment with unique
+full masked match and unique public anchor supplies a private prefix.
+The binary-only metadata loader now carries those starts without labels.
+Scoped lint passed and signature tests had 128 passes, 3 skips
+(recheck.FNvsa5). Keep split or sparse emissions unverified.
+
+The 120 s gate still timed out (recheck.zsYAIp.suite). Neither 169Bh
+nor 1BE0h appeared among the seven logged function starts. Startup
+119Fh (37 blocks, 278 bytes) did. Inspect its provenance and the
+remaining main work independently before claiming acceptance.
+
+Follow-up — the original C0S.OBJ writes [0,2BEh) and [2C0h,2C2h).
+The matcher now verifies the continuous initial extent through the entire
+first public signature. It stops at the first gap. The shipped catalog
+confirms [1100h,125Fh) before cleanup, including 119Fh (recheck.0BGxYE).
+Signature tests 131 passed, 3 skipped (recheck.eH01Vu).
+
+The suite (recheck.8UOpRv) queued seven candidates and six passed before
+the 120 s deadline. The separate declared-launch main probe at 14A3h
+(recheck.ko5kvM.json) took 126.37 s wall, 85.59 s inside decompilation.
+Both stages retain a conditional native near-call premise at 1258h
+(E8 48 02, CS range 0..125h). No unconditional acceptance. Native stack
+samples during preparation and decompilation captured caller-premise IR
+lifting and projection-store digesting respectively (recheck.qhHFOZ.bt,
+recheck.tZRO85.bt). Measure their total costs before optimizing.
+
+The first blocked universal proof for 14A3h is the backward CALL at
+14AEh (E8 11 FF). CS 0110h selects 13C2h and CS 014Ah selects 113C2h.
+Both permit fetching 14A3h. The incoming CALL at 1258h would restrict
+CS to 0..0125h, but that requires verified incoming control. The raw
+entry probe rejects 16 pending jumps with no universal call records
+(recheck.xruMN3.probe, 4.73 s). The launch-bound startup probe
+(.cache/agent-tool-output/bc31-boot.py, recheck.ZwIBqB.debug, 9.13 s)
+first refuses 1125h to 12ACh with call_boundary_unproven. That callee
+saves DS and invokes INT 21h AH=35h at 12B0h, 12BDh, 12CAh and 12D7h.
+Inspect declared service support and preservation there. Keep the
+selector counterexample as a negative control.
+
+2026-12-16 — kvikdos startup v3 admits non-dispatch AH=35h byte
+selectors with the existing complete live IVT contract. Vector writes
+retain the prior zero-only restriction. Regenerate launch receipts from
+the original argv and image because the policy digest changed. The
+pinned runner (a720efdd…4942) returned the live ES:BX for all 256 slots
+and preserved AX in .cache/agent-tool-output/vectors.U7kxTq/CHECK.EXE
+(exit 0). Its BX mutation exited 1. Scoped lint and 20 static service
+tests passed (recheck.IyWJWc). The launch-bound 1258h probe passed the
+previous 1125h barrier but now reports census_work_exceeded. The final
+shared ledger was 21352/20000 (recheck.gzXgJB.debug). Investigate work
+accounting and reuse without raising the gate. This is not acceptance.
+
+The managed kvikdos route now prepares the first linear ordinary return
+when it belongs to the target's CFG prefix. The native census remains
+authoritative. The original 1258h probe now consumes 17540/20000 units
+in 6.18 s (recheck.fAystT.debug), down from an exhausted 21352.
+Before the change the root feasibility walk cost 4034 units twice
+(recheck.WtePpH.debug). The next refusal is declared_service_unproven
+at 11B5h, INT 21h AH=4Ah. Separate diagnostic instrumentation with a
+larger private ledger found ES=0100h and missing BX on the reached path
+(recheck.y9rkaD.debug). Check DI and DX before the 119Fh join. No
+production budget changed. Boot and service tests 203 passed
+(recheck.oCKJG0.tests). The call preservation owner still has the same
+15 Ruff findings as HEAD.
+
+BC31 resize input, 2026-12-16 — The concrete census reaches 1196h with
+BP=40455 and DI=4096. Both successors remain in the feasibility view.
+At the 119Fh join DI becomes unknown, DX stays 505, and BX is missing
+before 11B5h (recheck.KNFTF8.debug). The final typed refusal remains
+DECLARED_SERVICE_UNPROVEN, not budget exhaustion. The speculative 1125h
+CALL returns false at the code-write check before publishing its effect
+(recheck.rxF3Ok.debug, recheck.omceLf.debug). Known writes 13BEh and
+13BFh intersect the protected span [13A9h,13ECh) following the decoded
+13BBh CALL (recheck.Yly3Vn.debug). The disjoint OMF records corroborate
+the gap but cannot authorize execution semantics. A private experiment
+protecting only the CFG ancestor blocks still lost DI (recheck.k3ACX9.debug).
+Keep full protection. Check both the native continuation and the first
+state lost by branch transfer independently. Negative controls include
+call reauthentication, changed code bytes, and the 14AEh selector split.
+
+The detached feasibility replay now binds the exact authenticated crossing
+row before callee simulation, matching the ordinary CALL path. The regression
+failed on an absent row (crossing-row-red.BDONTW) and 30 native tests passed
+afterward (recheck.v6VaG0.tests, exit 0). Scoped lint exited 2 with 19 existing
+findings, unchanged after line normalization. The production probe retained
+the full code protection and the same 11B5h refusal (recheck.D77N1q.debug).
+
+Diagnostic only — the private ancestor-only experiment now crosses 1125h,
+retains DI=4096 and reaches 11B5h with BX=4345, then refuses 1222h
+(recheck.mogv3F.debug versus recheck.t8GWQq.debug). No experimental
+protection relaxation is in production. Investigate the native continuation
+of 13BBh through 16F7h, 169Bh and 129Ah before classifying 13BEh as data.
+
+BC31 CMP16 follow-up — 13BBh remains protected. The call at 16DFh
+reaches an exit service, but 16CEh can branch to a RET 6 path, so its
+mere presence cannot establish nonreturn (recheck.aaEqAJ.ops).
+The launch-bound census now runs the mandatory linear prefix through
+the first proven call before suffix feasibility. It carries the returned
+registers, memory and direction, rejects prefix re-entry, and checks prior
+writes against all subsequently admitted code. Scratch guards are unchanged.
+
+Reproducer from the repository root, with the existing case artifacts
+and original launch metadata (policy v3 regenerated by the script)
+
+```sh
+PYTHONPATH=. PYTHON_JIT=1 INERTIA_DEBUG_TIMING=1 nice -n10 .venv/bin/python .cache/agent-tool-output/bc31-budget.py
+```
+
+The source trace reached 11B5h with BX=4345 (recheck.SYLEdj.debug).
+Native execution cleared that refusal and stopped at 1222h (INT 1Ah,
+AH=00h), CALL_BOUNDARY_UNPROVEN, 18238/20000 units, 10.58 s
+(recheck.c4P3Lv.debug). The probe process exits 0 even for a refused proof.
+The pinned runner samples wall time and updates BDA ticks separately.
+Do not reuse the deterministic BIOS clock's snapshot-and-clear contract
+without evidence. Focused native regression exit 0, 287 passed
+(recheck.8Jq2q8.tests). Scoped lint still exits 2 with the baseline 19
+findings. No cell or full pipeline acceptance claimed.
+
+BC31 CMP16 startup clock, 2026-12-16 — The pinned kvikdos INT 1Ah
+AH=00h handler returns the live rollover byte unchanged. CX:DX and the
+BDA ticks come from separate host samples. The invocation domain now
+invalidates both samples and whole flags while retaining direction.
+Manual BIOS declarations keep their snapshot-and-clear semantics. A
+native launch with rollover 7Bh and STD verifies the receipt and memory
+effects. Launch and interrupt tests passed (60, recheck.VQw499.tests).
+Scoped lint still exits 2 with the same 19 findings (recheck.MDwWID.lint).
+Later guest writes to the asynchronously updated tick bytes still need
+a volatility audit before relying on a subsequent constant load.
+
+The native bc31-budget.py diagnostic reached 1249h in block 123Ch
+from 1100h for 1258h, then refused with census_work_exceeded at
+20681/20000 (recheck.dDoikU.debug, 90.45s, process exit 0, result False).
+Profile repeated feasibility work in real16_invocation_domain before
+changing traversal. Retain the work limit and code protections. No cell
+acceptance or full-suite result follows from the focused checks.
+
+### Invocation census and nested callbacks (2026-12-16)
+
+Ordered byte validation in real16_boot_return and real16_invocation_domain
+reduced the measured proof charge from 2408 to 191. The native regression
+group passed 371 tests (recheck.kBqPCx.tests). BC31 now passes 1249h,
+reaches 131Ch and lacks a CS proof at the alternate far and near calls
+at 1351h and 1358h. Confirm ES table contents across each iteration.
+The main at 1258h still exceeds the work limit at 20467/20000
+(recheck.flHGDe.debug, recheck.TFPYY8.suite, six of seven). The MS 5.1
+multidim_alias case has a separate 20368/20000 refusal on the path from
+1188h through 1442h to 145Bh (recheck.OQ985b.suite, three of four).
+
+MS 5.1 call_composition passed four of eight functions after near memory
+target recovery (recheck.KlWHFq.suite). Functions 1140h, 116Fh and 1206h
+lack call stack inputs. Compare authenticated probe calls against the
+nested record census at 1146h and the BP proofs for both callback leaves.
+One observed target cannot establish completeness of the indirect set.
+
+For 11D4h the alias and lowering stages conflated distinct PUSH words at
+SS offsets -2 and -1. Using proven SP and ordered byte origins recovered
+the saves. Nested expression substitution then duplicated a result call.
+The consumer-prefix repair passed 402 native tests (recheck.OByrCW.tests).
+Two later pruning passes still discarded restored bytes. Source DCE and
+CLI fixes preserved the four stores. The native pair and dependent tests
+passed (556, recheck.bPpwMb.tests), including the previously failing
+strong liveness counters and typed projections. Generated C agreed with
+the reference over all 65536 inputs and 131072 calls and rejected the
+mutated callback (recheck.CSS2a8). The native MS 5.1 case now passes
+11D4h and five of eight functions overall (recheck.bCq3j3.suite).
+
+The BP and stack-probe cohort passed 765 native tests (recheck.HI1XsJ).
+The nested return cohort (recheck.ccExeZ.cohort) passes 269 native
+tests with four skips (recheck.OqI1Vv.tests). Three failures from
+recheck.8VBCGS.tests reproduced on the previous native cohort. The
+updated tests verify both a supported byte multiply and an unsupported
+adjust operation, revocation at actual dependency admission, and a mix
+of full-callee and selector-only proofs. The stack transfer also refuses
+duplicate sites, missing evidence and changed helper or call bytes.
+
+FPTR at 1140h still lacks SP evidence at 114Eh and 115Ah on physical
+boot (recheck.BsDJkV.json). Both callbacks must agree on the inner SP
+transfer for every reachable parent of the wrapper. A later MOV SP,BP
+can erase disagreement between RET and RET 2 at the outer boundary.
+The ordinary boot import refuses two unresolved jumps at 13F8h and
+150Ch. A raw boot prefix to 1357h instead exhausted the local census
+at 16D8h → 1712h, 20001 units against 20000 (recheck.VHGeHV.debug
+and recheck.Yx4F0o.debug). The preceding return proof for 16D8h spent
+6695 simulation units, which may be reusable with a verified seed,
+unchanged dependencies and full protection of later caller code.
+Preserve distinct contexts from 1357h through 1206h and any transitive
+wrapper. One callback or one observed execution proves no such census.
+
+SORTDEMO.EXE main has seven call failures. The static boot proof for
+10021h to 12A29h stops on selector evidence at 12A6Ah
+(recheck.6GURzQ.json). DOS version at 10F9Ch is undeclared in that
+domain. A pinned execution cannot establish a general static proof.
+
+### Selector evidence and Cython test coverage (2026-12-16)
+
+Corrupting the earlier 1023h call record in the declared 1020h function
+turned a scoped binding at 1026h into a universal one. Both a foreign
+artifact and an incomplete earlier proof reproduced this. The collector
+passed the changed record correctly. When invocation proof failed,
+the target binder derived a window from entry CS without establishing
+its survival to the second call. Entry CS alone no longer authorizes a CALL.
+The earlier workaround for multidim_alias in 937a39444 lacks that evidence.
+Recheck this case with a scoped proof before counting the former result.
+
+The backward target at 1010h now requires the caller scope. The forward
+target at 1070h remains valid for every fetch selector. Refusals retain
+the binding cause and coordinates through JSON. Selector surveys keep
+all same-target callsites and only reuse universal callee closures.
+The VEX converter invoked on a cache miss now matches the producer
+identity in the key.
+
+The source checks passed 110 tests (recheck.XCVGPU). The native cohort
+recheck.mFS3Se loaded all five verified artifacts. Its extended regression
+ran 529 tests, with 478 passes, 33 skips and 18 failures in three
+instrumented batch files (recheck.8MHw66). Synthetic tests now install
+the source owner explicitly. Real late mutations run after the compiled
+collector returns. Those three files passed 45 tests with seven existing
+skips (selector-batch-native.1440SH). This leaves the full suite open.
+
+The new pipeline recheck.hpmfNE passed 315 contract checks. The comparator
+lane passed 299 and returned INCOMPLETE for the 89f8 variant of
+test_bounded_scan_two_iterations_match_two_scalar_scans. The abbreviated
+trace has no underlying cause. Verify with the original budgets before
+attributing the failure to host load.
+
+## Incremental builds, compiled test fixtures and catalog startup — 2026-12-16
+
+The isolated 34m29 Cython build had an empty cache and 48 changed inputs.
+Repeated calls still replaced unchanged extensions and probed the compiler
+for each module. The installer now verifies the installed binary and stamp
+under the shared build lock. It preserves identity on a match and reinstalls
+on corruption. The compiler capability check is cached per command. A
+controlled two-module run covered unchanged inputs, one same-mtime edit,
+flags, forced rebuilds and binary damage. The native installation rechecked
+100 unchanged modules in 1.89 s with all 100 inodes and mtimes unchanged.
+The 39-module mypyc gate passed in 6m04 and reused its build and smoke
+attestation in 3.59 s. Evidence under `.cache/agent-tool-output/` includes
+`recheck.0ff45d.cycle`, `recheck.vEBmJu.warm`, `recheck.7sd7zZ.mypyc` and
+`recheck.bNh9CR.mypyc`.
+
+A separate SORTDEMO startup problem involved concurrent catalog builds,
+a second 576947148-byte copy of all_compilers.pat under a generated ZIP
+cache and repeated archive parsing. The previous full CLI run was
+interrupted after 34m25 before function recovery. A ten-second sample
+recorded 111 of 111 successful samples in private segment indexing.
+The previous eight-entry process LRU parsed 14 real libraries 42 times
+over three passes. A request-local index bound to each source snapshot
+reduced that to 14 with the same decisions. The catalog owner now stages
+and checks its build before replacement. A changed input with restored
+size and mtime invalidates cached records. In the isolated full catalog
+check, 17 inputs reproduced all 543918106 output bytes in 370.94 s.
+A fresh lookup took 0.00556 s and kept the original inode and mtime.
+See `recheck.RuuNbN.samples`, `recheck.tUIwr3.anchor`,
+`recheck.R0ELX9.anchor` and `recheck.CFjwT1.cold`.
+These are catalog checks. SORTDEMO function-level validation remains open.
+
+Compiled tests must supply typed ownership, native boundary evidence and
+observable mocks. Test-only fixes cover direct C calls bypassing patched
+Python names, untyped stack owners, partial fork frames and CLI proof
+inspection. The previous failed-node replay was interrupted after 113
+failures and 203 passes when a second SORTDEMO subprocess attempted
+the same cold catalog build. Rerun the remaining nodes on stable inputs.
+The segment nonleaf fixture reports NATIVE_CENSUS_MISMATCH before checking
+budgets. It needs bound instructions and separate construction and replay
+scopes. The existing proof budgets remain unchanged.
+
+On FPTR the authenticated 1346h to 154Ah edge reaches a segment-write
+refusal at 16D4h because PUSH SS at 1606h lacks explicit Capstone access
+bits. The frontend must still reject actual segment writes. Independently,
+the saved continuation moves through DS offset 00EEh and intervening
+stores need disjointness evidence. SUB SP,DX prevents an assumed zero
+delta. Neither that edge nor the dependent callbacks are accepted.

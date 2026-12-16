@@ -4,12 +4,16 @@ from dataclasses import replace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen import c
+from angr.sim_type import SimTypeShort
+from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimTemporaryVariable
 
 from inertia.alias.call_stack_positions import prove_call_stack_position_8616
 from inertia.lowering.entry_stack_pointer_capture import (
     EntryStackPointerCapture8616,
     EntryStackPointerCaptureFailure8616,
+    observe_entry_stack_pointer_capture_8616,
     prepare_entry_stack_pointer_capture_8616,
+    revalidate_entry_stack_pointer_capture_8616,
 )
 from inertia.lowering.numeric_stack_pointer_returns import lower_numeric_stack_pointer_returns_8616
 from tests.lowering.test_numeric_stack_pointer_returns import _fixture
@@ -112,7 +116,9 @@ def test_unknown_retained_use_is_a_typed_capture_refusal():
     assert first is not None and first.value is not None
     assignment = codegen.cfunc.statements.statements[0]
     key = next(key for key, value in assignment.tags.items() if isinstance(value, EntryStackPointerCapture8616))
-    assignment.tags[key] = EntryStackPointerCapture8616(0x1000, (object(),))
+    marker = EntryStackPointerCapture8616(0x1000, ())
+    object.__setattr__(marker, "uses", (object(),))
+    assignment.tags[key] = marker
     result = prepare_entry_stack_pointer_capture_8616(codegen, source, ())
     assert result is not None and result.value is None
     assert result.failure is EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
@@ -127,10 +133,16 @@ def test_capture_marker_cannot_claim_a_different_function():
     assignment = codegen.cfunc.statements.statements[0]
     key, marker = next((key, value) for key, value in assignment.tags.items()
                       if isinstance(value, EntryStackPointerCapture8616))
-    assignment.tags[key] = replace(marker, function_addr=0x2000)
+    foreign = replace(marker, function_addr=0x2000)
+    assignment.tags[key] = foreign
     result = prepare_entry_stack_pointer_capture_8616(codegen, source, ())
     assert result is not None and result.value is None
     assert result.failure is EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
+    assert result.changed_count == 0
+    assert revalidate_entry_stack_pointer_capture_8616(codegen, source) is None
+    assert codegen.cfunc.statements.statements[0] is assignment
+    assert assignment.tags[key] is foreign
+    assert len(codegen.cfunc.variables_in_use) == 1
 
 
 @pytest.mark.parametrize("op, reused", [("Not", True), ("Reference", False)])
@@ -161,3 +173,55 @@ def test_only_address_taking_breaks_capture_immutability(op, reused):
     else:
         assert observed.value is not result.value
         assert len(codegen.cfunc.variables_in_use) == 2
+        assignments = codegen.cfunc.statements.statements
+        assert assignments[1].lhs is result.value
+        assert assignments[0].lhs is observed.value
+        current = observe_entry_stack_pointer_capture_8616(codegen, source)
+        assert current is not None and current.value is observed.value
+
+
+@pytest.mark.parametrize("target", ["temporary", "flags", "sp"])
+def test_entry_prefix_must_preserve_the_input_stack_pointer(target: str) -> None:
+    """Sibling inputs may precede capture, but an SP write destroys its entry value."""
+    project, codegen, _, _ = _fixture()
+    source = codegen._inertia_vex_ir_artifact
+    first = prepare_entry_stack_pointer_capture_8616(codegen, source, (_call_use(source),))
+    assert first is not None and first.value is not None
+    word = SimTypeShort(False)
+    if target == "temporary":
+        variable = SimTemporaryVariable(730, 2)
+    else:
+        offset, width = project.arch.registers[target]
+        variable = SimRegisterVariable(offset, width, region=0x1000, ident="reg")
+    lhs = c.CVariable(variable, variable_type=word, codegen=codegen)
+    rhs = c.CVariable(
+        SimMemoryVariable(0x10020, 2, name="inertia_flags", region=0x1000, category="inertia_flags_state"),
+        variable_type=word, codegen=codegen,
+    )
+    prefix = c.CAssignment(lhs, rhs, codegen=codegen)
+    codegen.cfunc.statements.statements.insert(0, prefix)
+    observed = observe_entry_stack_pointer_capture_8616(codegen, source)
+    result = prepare_entry_stack_pointer_capture_8616(codegen, source, ())
+    assert result is not None and result.changed_count == 0
+    if target == "sp":
+        assert observed is None
+        assert result.failure is EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
+        assert result.value is None
+    else:
+        assert observed is not None and observed.value is first.value
+        assert result.failure is None and result.value is first.value
+
+
+def test_revalidation_can_restore_a_missing_capture_after_regeneration() -> None:
+    """A freshly published use census survives a complete C tree regeneration."""
+    _, codegen, returned, _ = _fixture()
+    source = codegen._inertia_vex_ir_artifact
+    call = _call_use(source)
+    first = prepare_entry_stack_pointer_capture_8616(codegen, source, (call,))
+    assert first is not None and first.value is not None
+    codegen.cfunc.statements = c.CStatements([returned], codegen=codegen)
+    codegen.cfunc.variables_in_use.clear()
+    restored = revalidate_entry_stack_pointer_capture_8616(codegen, source)
+    assert restored is not None and restored.uses == (call,)
+    assert restored.assignment is codegen.cfunc.statements.statements[0]
+    assert restored.value is not first.value

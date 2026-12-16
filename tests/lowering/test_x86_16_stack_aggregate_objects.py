@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import (
     SimTypeChar,
@@ -24,7 +26,6 @@ from capstone.x86_const import (
     X86_OP_REG,
 )
 
-import inertia.lowering.stack_aggregate_objects as aggregate_objects
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.real_mode_linear import (
     DirectStackMoveFact8616,
@@ -35,10 +36,8 @@ from inertia.lowering.real_mode_linear import (
 from inertia.lowering.stack_aggregate_objects import (
     StackAggregateEvidenceKind8616,
     StackAggregateObjectFact8616,
-    StackAggregateRecovery8616,
     StackAggregateRecoveryStatus8616,
     decay_stack_aggregate_call_arguments_8616,
-    materialize_stack_aggregate_objects_8616,
     prune_nonmemory_stack_aggregate_carriers_8616,
     reapply_stack_aggregate_object_facts_8616,
     recover_stack_aggregate_object_facts_from_instructions_8616,
@@ -47,11 +46,18 @@ from inertia.lowering.stack_variable_coordinates import (
     machine_bp_offset_for_stack_variable_8616,
     record_stack_variable_coordinate_projection_8616,
 )
+from tests.ir.source_module import load_source_module
 from tests.lowering.x86_16_frame_coordinate_fixtures import proven_frame_coordinate
 
 _AX = 1
 _BP = 2
 _SI = 3
+
+
+@pytest.fixture
+def aggregate_objects() -> ModuleType:
+    """Exercise the owner source when its internal evidence provider is mocked."""
+    return load_source_module("inertia.lowering.stack_aggregate_objects")
 
 
 @dataclass(frozen=True)
@@ -444,13 +450,13 @@ def test_refuses_interior_word_array_without_element_scale_proof() -> None:
     assert recovery.materialized_count == 0
 
 
-def test_materialization_promotes_interior_word_array(monkeypatch) -> None:
+def test_materialization_promotes_interior_word_array(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     _base_var, base_cvar = _stack_cvar(codegen, -90, 2, "aTemp", SimTypeShort(False))
     _boundary_var, boundary_cvar = _stack_cvar(codegen, -4, 2, "iRowMax", SimTypeShort(False))
-    fact = StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=8,
         normalized_fact_count=8,
         classified_fact_count=1,
@@ -458,24 +464,22 @@ def test_materialization_promotes_interior_word_array(monkeypatch) -> None:
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert isinstance(base_cvar.variable_type, SimTypeFixedSizeArray)
     assert base_cvar.variable_type.length == 43
     assert base_cvar.variable_type.elem_type == SimTypeShort(False).with_arch(codegen.project.arch)
     assert boundary_cvar.variable_type == SimTypeShort(False)
+    collect_facts.assert_called()
 
 
-def test_materialization_creates_missing_binary_proven_aggregate_base(monkeypatch) -> None:
+def test_materialization_creates_missing_binary_proven_aggregate_base(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
-    fact = StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=8,
         normalized_fact_count=8,
         classified_fact_count=1,
@@ -483,13 +487,10 @@ def test_materialization_creates_missing_binary_proven_aggregate_base(monkeypatc
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     tracked = codegen._inertia_stack_aggregate_cvars_8616[-90]
     assert isinstance(tracked.variable, SimStackVariable)
     assert tracked.variable.offset == -90
@@ -500,21 +501,22 @@ def test_materialization_creates_missing_binary_proven_aggregate_base(monkeypatc
     assert codegen._inertia_stack_aggregate_recovery_8616.materialized_count == 1
     assert codegen._inertia_stack_aggregate_recovery_8616.failure_count == 0
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is False
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is False
     assert codegen._inertia_stack_aggregate_cvars_8616[-90] is tracked
+    collect_facts.assert_called()
 
 
-def test_materialization_promotes_exact_base_without_merging_overlaps(monkeypatch) -> None:
+def test_materialization_promotes_exact_base_without_merging_overlaps(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     base_var, base_cvar = _stack_cvar(codegen, -82, 1, "achTmp", SimTypeChar(False))
     overlap_var, overlap_cvar = _stack_cvar(codegen, -85, 4, "local_55", SimTypeLong(False))
     scalar_var, scalar_cvar = _stack_cvar(codegen, -2, 2, "iRow", SimTypeShort(False))
-    fact = StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
+    fact = aggregate_objects.StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
     unified = SimStackVariable(-82, 1, base="bp", name="achTmp", region=0x1000)
     base_cvar.unified_variable = unified
     codegen.cfunc.unified_local_vars[unified] = {(base_cvar, SimTypeShort(False))}
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -522,13 +524,10 @@ def test_materialization_promotes_exact_base_without_merging_overlaps(monkeypatc
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert base_var.size == 1
     assert base_cvar.variable_type.length == 80
     assert overlap_var.size == 4
@@ -540,25 +539,26 @@ def test_materialization_promotes_exact_base_without_merging_overlaps(monkeypatc
     assert codegen._inertia_stack_aggregate_recovery_8616.failure_count == 0
     assert next(iter(codegen.cfunc.unified_local_vars[unified]))[1].length == 80
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is False
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is False
     assert codegen._inertia_stack_aggregate_recovery_8616.materialized_count == 1
     assert codegen._inertia_stack_aggregate_recovery_8616.failure_count == 0
 
     base_var.size = 2
     base_cvar.variable_type = SimTypeShort(False)
     codegen.cfunc.unified_local_vars[unified] = {(base_cvar, SimTypeShort(False))}
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert base_var.size == 2
     assert base_cvar.variable_type.length == 80
     assert next(iter(codegen.cfunc.unified_local_vars[unified]))[1].length == 80
+    collect_facts.assert_called()
 
 
-def test_materialization_rebinds_stale_tracked_cvar_after_codegen_regeneration(monkeypatch) -> None:
+def test_materialization_rebinds_stale_tracked_cvar_after_codegen_regeneration(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     stale_var, stale_cvar = _stack_cvar(codegen, -82, 1, "local_52", SimTypeChar(False))
-    fact = StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -566,13 +566,10 @@ def test_materialization_rebinds_stale_tracked_cvar_after_codegen_regeneration(m
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert codegen._inertia_stack_aggregate_cvars_8616 == {-82: stale_cvar}
 
     current_var = SimStackVariable(-82, 2, base="bp", name="achTmp", region=0x1000)
@@ -584,24 +581,25 @@ def test_materialization_rebinds_stale_tracked_cvar_after_codegen_regeneration(m
     codegen.cfunc.variables_in_use = {current_var: current_cvar}
     codegen.cfunc.unified_local_vars = {current_var: {(current_cvar, SimTypeShort(False))}}
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert stale_var.size == 1
     assert current_var.size == 2
     assert current_cvar.variable_type.length == 80
     assert next(iter(codegen.cfunc.unified_local_vars[current_var]))[1].length == 80
     assert codegen._inertia_stack_aggregate_cvars_8616 == {-82: current_cvar}
+    collect_facts.assert_called()
 
 
-def test_materialization_restores_proven_scalar_boundary_width_after_regeneration(monkeypatch) -> None:
+def test_materialization_restores_proven_scalar_boundary_width_after_regeneration(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     _base_var, base_cvar = _stack_cvar(codegen, -82, 1, "achTmp", SimTypeChar(False))
     boundary_var, boundary_cvar = _stack_cvar(codegen, -2, 4, "iRow", SimTypeLong(False))
     codegen.cfunc.unified_local_vars = {
         boundary_var: {(boundary_cvar, SimTypeLong(False))},
     }
-    fact = StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -609,22 +607,20 @@ def test_materialization_restores_proven_scalar_boundary_width_after_regeneratio
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert base_cvar.variable_type.length == 80
     assert boundary_var.size == 4
     assert boundary_cvar.variable_type == SimTypeShort(False).with_arch(codegen.project.arch)
     assert next(iter(codegen.cfunc.unified_local_vars[boundary_var]))[1] == SimTypeShort(
         False
     ).with_arch(codegen.project.arch)
+    collect_facts.assert_called()
 
 
-def test_materialization_supports_addressed_top_partition(monkeypatch) -> None:
+def test_materialization_supports_addressed_top_partition(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     _base_var, base_cvar = _stack_cvar(codegen, -44, 1, "achT", SimTypeChar(False))
     boundary_var, boundary_cvar = _stack_cvar(
@@ -644,7 +640,7 @@ def test_materialization_supports_addressed_top_partition(monkeypatch) -> None:
         codegen=codegen,
     )
     codegen.cfunc.statements = structured_c.CStatements([call], codegen=codegen)
-    fact = StackAggregateObjectFact8616(
+    fact = aggregate_objects.StackAggregateObjectFact8616(
         -44,
         44,
         1,
@@ -654,10 +650,10 @@ def test_materialization_supports_addressed_top_partition(monkeypatch) -> None:
         (-44,),
         -46,
         2,
-        StackAggregateEvidenceKind8616.ADDRESSED_PARTITION,
+        aggregate_objects.StackAggregateEvidenceKind8616.ADDRESSED_PARTITION,
     )
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=6,
         normalized_fact_count=6,
         classified_fact_count=1,
@@ -665,22 +661,20 @@ def test_materialization_supports_addressed_top_partition(monkeypatch) -> None:
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert base_cvar.variable_type.length == 44
     assert boundary_cvar.variable_type == SimTypeShort(False).with_arch(codegen.project.arch)
     assert next(iter(codegen.cfunc.unified_local_vars[boundary_var]))[1] == SimTypeShort(
         False
     ).with_arch(codegen.project.arch)
     assert call.args == [base_cvar]
+    collect_facts.assert_called()
 
 
-def test_materialization_promotes_projected_entry_sp_aggregate_base(monkeypatch) -> None:
+def test_materialization_promotes_projected_entry_sp_aggregate_base(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     codegen._inertia_vex_ir_frame = proven_frame_coordinate(-2)
     base_var, base_cvar = _stack_cvar(
@@ -699,9 +693,9 @@ def test_materialization_promotes_projected_entry_sp_aggregate_base(monkeypatch)
         size=2,
         display_name="local_5a",
     )
-    fact = StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-90, 86, 2, 118, 0, 3, (-90,), -4, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -709,13 +703,10 @@ def test_materialization_promotes_projected_entry_sp_aggregate_base(monkeypatch)
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert isinstance(base_cvar.variable_type, SimTypeFixedSizeArray)
     assert base_cvar.variable_type.length == 43
     assert base_var.size == 2
@@ -723,9 +714,10 @@ def test_materialization_promotes_projected_entry_sp_aggregate_base(monkeypatch)
     assert machine_bp_offset_for_stack_variable_8616(codegen, base_var) == -90
     regenerated = SimStackVariable(-92, 86, base="bp", name="local_5a")
     assert machine_bp_offset_for_stack_variable_8616(codegen, regenerated) == -90
+    collect_facts.assert_called()
 
 
-def test_projected_array_preserves_narrow_saved_register_view(monkeypatch) -> None:
+def test_projected_array_preserves_narrow_saved_register_view(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     """An array and a saved-register byte may share an entry-SP offset."""
     codegen = _AggregateCodegen()
     codegen._inertia_vex_ir_frame = proven_frame_coordinate(-2)
@@ -749,9 +741,9 @@ def test_projected_array_preserves_narrow_saved_register_view(monkeypatch) -> No
         size=1,
         display_name="local_14",
     )
-    fact = StackAggregateObjectFact8616(-18, 16, 1, 18, 8, 0, (), -2, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-18, 16, 1, 18, 8, 0, (), -2, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=14,
         normalized_fact_count=14,
         classified_fact_count=1,
@@ -759,21 +751,19 @@ def test_projected_array_preserves_narrow_saved_register_view(monkeypatch) -> No
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert isinstance(array_cvar.variable_type, SimTypeFixedSizeArray)
     assert saved_cvar.variable_type == SimTypeChar(False)
     assert codegen.cfunc.variables_in_use[saved_var] is saved_cvar
     assert codegen._inertia_stack_aggregate_cvars_8616[-18] is array_cvar
     assert array_var.size == 16
+    collect_facts.assert_called()
 
 
-def test_materialization_creates_missing_base_at_projected_entry_sp(monkeypatch) -> None:
+def test_materialization_creates_missing_base_at_projected_entry_sp(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     codegen._inertia_vex_ir_frame = proven_frame_coordinate(-2)
     boundary_var, boundary_cvar = _stack_cvar(
@@ -792,9 +782,9 @@ def test_materialization_creates_missing_base_at_projected_entry_sp(monkeypatch)
         size=2,
         display_name="local_2",
     )
-    fact = StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -802,13 +792,10 @@ def test_materialization_creates_missing_base_at_projected_entry_sp(monkeypatch)
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     aggregate_vars = tuple(
         variable
         for variable in codegen.cfunc.variables_in_use
@@ -817,9 +804,10 @@ def test_materialization_creates_missing_base_at_projected_entry_sp(monkeypatch)
     assert len(aggregate_vars) == 1
     assert aggregate_vars[0].offset == -84
     assert machine_bp_offset_for_stack_variable_8616(codegen, aggregate_vars[0]) == -82
+    collect_facts.assert_called()
 
 
-def test_materialization_decays_addressed_stack_array_call_argument(monkeypatch) -> None:
+def test_materialization_decays_addressed_stack_array_call_argument(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     _base_var, base_cvar = _stack_cvar(codegen, -82, 80, "achTmp", SimTypeChar(False))
     stale_operand = structured_c.CVariable(
@@ -834,9 +822,9 @@ def test_materialization_decays_addressed_stack_array_call_argument(monkeypatch)
         codegen=codegen,
     )
     codegen.cfunc.statements = structured_c.CStatements([call], codegen=codegen)
-    fact = StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    fact = aggregate_objects.StackAggregateObjectFact8616(-82, 80, 1, 82, 1, 2, (-83, -82), -2, 2)
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=5,
         normalized_fact_count=5,
         classified_fact_count=1,
@@ -844,19 +832,17 @@ def test_materialization_decays_addressed_stack_array_call_argument(monkeypatch)
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert call.args == [base_cvar]
     assert codegen._inertia_stack_aggregate_call_decay_8616.materialized_count == 1
     assert codegen._inertia_stack_aggregate_call_decay_8616.failure_count == 0
+    collect_facts.assert_called()
 
 
-def test_materialization_decays_nested_addressed_stack_array_call_argument(monkeypatch) -> None:
+def test_materialization_decays_nested_addressed_stack_array_call_argument(monkeypatch: pytest.MonkeyPatch, aggregate_objects: ModuleType) -> None:
     codegen = _AggregateCodegen()
     _base_var, base_cvar = _stack_cvar(codegen, -44, 1, "achT", SimTypeChar(False))
     stale_operand = structured_c.CVariable(
@@ -877,7 +863,7 @@ def test_materialization_decays_nested_addressed_stack_array_call_argument(monke
         codegen=codegen,
     )
     codegen.cfunc.statements = structured_c.CStatements([call], codegen=codegen)
-    fact = StackAggregateObjectFact8616(
+    fact = aggregate_objects.StackAggregateObjectFact8616(
         -44,
         44,
         1,
@@ -887,10 +873,10 @@ def test_materialization_decays_nested_addressed_stack_array_call_argument(monke
         (-44,),
         -46,
         2,
-        StackAggregateEvidenceKind8616.ADDRESSED_PARTITION,
+        aggregate_objects.StackAggregateEvidenceKind8616.ADDRESSED_PARTITION,
     )
-    recovery = StackAggregateRecovery8616(
-        StackAggregateRecoveryStatus8616.MATERIALIZABLE,
+    recovery = aggregate_objects.StackAggregateRecovery8616(
+        aggregate_objects.StackAggregateRecoveryStatus8616.MATERIALIZABLE,
         raw_fact_count=6,
         normalized_fact_count=6,
         classified_fact_count=1,
@@ -898,17 +884,15 @@ def test_materialization_decays_nested_addressed_stack_array_call_argument(monke
         failure_count=0,
         facts=(fact,),
     )
-    monkeypatch.setattr(
-        aggregate_objects,
-        "collect_stack_aggregate_object_facts_8616",
-        lambda *_args, **_kwargs: recovery,
-    )
+    collect_facts = Mock(return_value=recovery)
+    monkeypatch.setattr(aggregate_objects, "collect_stack_aggregate_object_facts_8616", collect_facts)
 
-    assert materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
+    assert aggregate_objects.materialize_stack_aggregate_objects_8616(codegen, object(), object()) is True
     assert pointer.lhs is base_cvar
     assert call.args == [pointer]
     assert codegen._inertia_stack_aggregate_call_decay_8616.materialized_count == 1
     assert codegen._inertia_stack_aggregate_call_decay_8616.failure_count == 0
+    collect_facts.assert_called()
 
 
 def test_final_decay_replays_after_call_argument_regeneration_and_is_idempotent() -> None:

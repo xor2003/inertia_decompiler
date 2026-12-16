@@ -211,6 +211,22 @@ def _rich_value() -> IRValue:
     )
 
 
+def test_canonical_graph_rereads_shared_instruction_fields() -> None:
+    """Reusing the same block tuple must not authenticate a stale instruction."""
+    def graph(op: str) -> tuple[IRBlock, ...]:
+        instruction = IRInstr(op=op, dst=None, args=(), addr=0x100)
+        return (IRBlock(addr=0x100, instrs=(instruction,)),)
+
+    blocks = graph("RET")
+    before = canonical_source_graph_8616(0x100, blocks)
+    object.__setattr__(blocks[0].instrs[0], "op", "NOP")
+    changed = canonical_source_graph_8616(0x100, blocks)
+    assert changed != before
+    assert changed == canonical_source_graph_8616(0x100, graph("NOP"))
+    object.__setattr__(blocks[0].instrs[0], "op", "RET")
+    assert canonical_source_graph_8616(0x100, blocks) == before
+
+
 def _rich_blocks() -> tuple[IRBlock, IRBlock]:
     """Build a two-block census exercising every owned node kind."""
     value = _rich_value()

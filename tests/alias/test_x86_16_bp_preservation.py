@@ -9,6 +9,7 @@ import pytest
 
 from inertia.alias.bp_preservation import prove_bp_preservation_8616
 from inertia.alias.saved_stack_store_window import _site_reaches_8616
+from inertia.cli.project_loading import _build_project_from_bytes
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_function_boundary import (
     ExactFunctionRangeBoundary8616,
@@ -65,6 +66,33 @@ def _identity_effect(addr: int) -> IRInstr:
         size=2,
         addr=addr,
     )
+
+
+@pytest.mark.parametrize("fault", [None, "template", "returning_failure", "saved_bp", "bp"])
+def test_zero_allocation_native_stack_probe_preserves_bp(fault):
+    """Accept only the current stack-probe bytes and a caller that restores BP."""
+    origin, local = 0x2800, 0x1000
+    tail = {
+        "saved_bp": "c746003412 89ec 5d c3",
+        "bp": "89ec 5d bd3412 c3",
+    }.get(fault, "89ec 5d c3")
+    caller = bytes.fromhex("55 89e5 b80000 e81700 " + tail)
+    probe = bytes.fromhex("59 8bdc 2bd8 720a 3b1e c202 7204 8be3 ffe1")
+    if fault == "template":
+        probe = b"\x5a" + probe[1:]
+    failure = bytes.fromhex("bdefbe ffe1" if fault == "returning_failure" else "ebfe 909090")
+    parent = _build_project_from_bytes(
+        caller.ljust(32, b"\x90") + probe + failure, base_addr=origin, entry_point=origin,
+    )
+    project = _build_project_from_bytes(caller, base_addr=local, entry_point=local)
+    project._inertia_original_project = parent
+    project._inertia_original_linear_delta = origin - local
+    coverage = _bound_binary_coverage_8616(project, local, local + len(caller))
+    assert coverage.complete
+
+    proof = prove_bp_preservation_8616(coverage)
+
+    assert proof.complete is (fault is None), proof.failure
 
 
 @pytest.mark.parametrize("code,accepted", (

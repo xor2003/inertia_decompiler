@@ -80,6 +80,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             missing.add(relative.as_posix())
     if missing:
         raise pytest.UsageError(
-            "Tests without component ownership (update reference/test-components.json "
+            "Tests without component ownership (update the owning declaration in reference/components/ "
             "or add explicit component markers):\n" + "\n".join(sorted(missing))
         )

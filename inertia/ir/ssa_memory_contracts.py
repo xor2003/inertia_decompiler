@@ -10,19 +10,19 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
+import typing
 from enum import StrEnum
+
+import cython
 
 from .core import IRAddress, IRCallStackEffect8616, IRRefusal
 from .logical_memory_contracts import IRLogicalMemoryArtifact8616
 from .ssa import SSABlock
-import dataclasses
-import operator
 
-MemoryRangeKey8616 = typing.TypeAliasType("MemoryRangeKey8616", tuple[str, tuple[str, ...], int, int])
+MemoryRangeKey8616 = typing.TypeAliasType("MemoryRangeKey8616", tuple[str, tuple[str, ...], int, int])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class SSAMemoryOverlapRelation8616(StrEnum):
@@ -101,7 +101,7 @@ class SSAMemoryAccess8616:
     block_addr: cython.longlong
     instr_index: cython.longlong
     address: IRAddress
-    slices: object
+    slices: tuple[SSAMemoryAccessSlice8616, ...]
 
     def _slice_matches_8616(
         self,
@@ -181,7 +181,7 @@ class SSAMemoryPhiNode8616:
     block_addr: cython.longlong
     key: MemoryRangeKey8616
     target: IRAddress
-    incoming: object
+    incoming: tuple[SSAMemoryIncomingValue8616, ...]
 
     def to_dict(self) -> dict[str, object]:
         """Return a deterministic JSON-friendly representation."""
@@ -218,10 +218,10 @@ class SSAMemoryStats8616:
 class SSAFunctionMemoryResult8616:
     """Rewritten blocks plus exact memory definitions, joins, and refusals."""
 
-    blocks: object
-    bindings: object
-    phi_nodes: object
-    refusals: object
+    blocks: tuple[SSABlock, ...]
+    bindings: tuple[SSAMemoryBinding8616, ...]
+    phi_nodes: tuple[SSAMemoryPhiNode8616, ...]
+    refusals: tuple[IRRefusal, ...]
     stats: SSAMemoryStats8616
     overlaps: tuple[SSAMemoryOverlap8616, ...] = ()
     accesses: tuple[SSAMemoryAccess8616, ...] = ()

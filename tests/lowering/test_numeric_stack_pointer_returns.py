@@ -16,7 +16,10 @@ from inertia.lowering.numeric_stack_pointer_returns import (
 )
 from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
-from inertia.semantics.numeric_stack_pointer_returns import apply_numeric_stack_pointer_return_inventory_8616
+from inertia.semantics.numeric_stack_pointer_returns import (
+    NumericStackPointerReturnObservation8616,
+    apply_numeric_stack_pointer_return_inventory_8616,
+)
 from tests.semantics.test_call_stack_coordinates import _world
 
 
@@ -88,7 +91,13 @@ def test_mutated_capture_is_not_reused(mutation):
         root.statements.insert(1, c.CAssignment(assignment.lhs, assignment.rhs, codegen=codegen))
     else:
         root.statements = [returned, assignment]
+    before = tuple(root.statements)
+    tags = dict(assignment.tags)
+    locals_before = dict(codegen.cfunc.variables_in_use)
     result = lower_numeric_stack_pointer_returns_8616(codegen)
+    assert tuple(root.statements) == before
+    assert assignment.tags == tags
+    assert codegen.cfunc.variables_in_use == locals_before
     assert result is not None and result.failure is NumericStackPointerLoweringFailure8616.INVALID_CAPTURE
     assert result.stats.materialized_count == 0 and result.stats.failure_count == 1
 
@@ -160,9 +169,11 @@ def test_equivalent_branch_reordering_preserves_entry_capture():
     codegen.cfunc.variable_manager = project.kb.variables[0x1000]
     codegen._inertia_vex_ir_artifact = artifact
     inventory = apply_numeric_stack_pointer_return_inventory_8616(codegen)
-    assert inventory.stats.classified_fact_count == 2
+    assert inventory is not None and inventory.stats.classified_fact_count == 2
+    assert isinstance(inventory.observations, tuple)
     returned = []
     for item in inventory.observations:
+        assert isinstance(item, NumericStackPointerReturnObservation8616)
         assert item.proof is not None
         origin = ReturnValueOrigin8616(item.proof.assignment.instruction_addr, item.block_addr,
                                       16, item.return_addr, item.block_addr)
@@ -173,11 +184,11 @@ def test_equivalent_branch_reordering_preserves_entry_capture():
     conditional = c.CIfElse([(c.CConstant(1, SimTypeLong(False), codegen=codegen), left)], right, codegen=codegen)
     codegen.cfunc.statements = c.CStatements([conditional], codegen=codegen)
     first = lower_numeric_stack_pointer_returns_8616(codegen)
-    assert first.stats.materialized_count == 2
+    assert first is not None and first.stats.materialized_count == 2
     capture = codegen.cfunc.statements.statements[0]
     conditional.condition_and_nodes = [(c.CConstant(0, SimTypeLong(False), codegen=codegen), right)]
     conditional.else_node = left
     repeated = lower_numeric_stack_pointer_returns_8616(codegen)
-    assert repeated.failure is None
+    assert repeated is not None and repeated.failure is None
     assert repeated.status is NumericStackPointerLoweringStatus8616.STABLE
     assert codegen.cfunc.statements.statements[0] is capture

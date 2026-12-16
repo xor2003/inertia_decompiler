@@ -12,20 +12,20 @@ postprocess, or validation work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-import re
-from dataclasses import dataclass, field
-from pathlib import Path
 import dataclasses
+import re
+from dataclasses import field
+from pathlib import Path
+
+import cython
 
 
 @dataclasses.dataclass(frozen=True)
 class DebugTypeMemberEvidence:
     """Optional debug evidence for one member of a recovered type."""
 
-    name: object
+    name: str
     offset: int | None = None
     owner_type_index: int | None = None
     type_index: int | None = None
@@ -38,7 +38,7 @@ class DebugTypeMemberEvidence:
 class DebugTypeReferenceEvidence:
     """Optional debug evidence linking a symbol name to a type index."""
 
-    name: object
+    name: str
     type_index: cython.longlong
     symbol_class: str = ""
     source: str = ""
@@ -48,7 +48,7 @@ class DebugTypeReferenceEvidence:
 class DebugSymbolEvidence:
     """Optional debug evidence for one named data or code symbol."""
 
-    name: object
+    name: str
     symbol_class: str = ""
     storage: str = ""
     offset: int | None = None
@@ -67,7 +67,7 @@ class DebugTypeDescriptorEvidence:
     """Optional debug evidence describing a type record from listing metadata."""
 
     type_index: cython.longlong
-    kind: object
+    kind: str
     name: str = ""
     size: int | None = None
     base_type_index: int | None = None
@@ -84,7 +84,7 @@ class DebugTypeDescriptorEvidence:
 class DebugEnumMemberEvidence:
     """Optional debug evidence for one enum member value."""
 
-    name: object
+    name: str
     value: cython.longlong
     owner_type_index: int | None = None
     attributes: int | None = None
@@ -95,11 +95,11 @@ class DebugEnumMemberEvidence:
 class LSTMetadata:
     """Optional listing metadata consumed as labels and diagnostics only."""
 
-    data_labels: object
-    code_labels: object
-    code_ranges: object = field(default_factory=dict)
-    function_entry_addrs: object = field(default_factory=frozenset)
-    signature_code_addrs: object = field(default_factory=frozenset)
+    data_labels: dict[int, str]
+    code_labels: dict[int, str]
+    code_ranges: dict[int, tuple[int, int]] = field(default_factory=dict)
+    function_entry_addrs: frozenset[int] = field(default_factory=frozenset)
+    signature_code_addrs: frozenset[int] = field(default_factory=frozenset)
     absolute_addrs: cython.bint = False
     source_format: str = "generic_lst"
     struct_names: tuple[str, ...] = ()
@@ -111,11 +111,11 @@ class LSTMetadata:
     debug_type_members: tuple[DebugTypeMemberEvidence, ...] = ()
     debug_enum_members: tuple[DebugEnumMemberEvidence, ...] = ()
     debug_identifiers: tuple[str, ...] = ()
-    debug_line_map: object = field(default_factory=dict)
-    cod_path: object = None
-    cod_proc_kinds: object = field(default_factory=dict)
+    debug_line_map: dict[int, tuple[int, int]] = field(default_factory=dict)
+    cod_path: str | None = None
+    cod_proc_kinds: dict[int, str] = field(default_factory=dict)
     # Binary-pattern extents only; never synthesized from labels or debug bounds.
-    signature_code_ranges: object = field(default_factory=dict)
+    signature_code_ranges: dict[int, tuple[int, int]] = field(default_factory=dict)
 
 
 _DATA_LABEL_RE = re.compile(
@@ -153,7 +153,7 @@ _MASM_SYMBOL_ROW_RE = re.compile(
 
 
 @cython.ccall
-def _update_summary_section_8616(stripped: object, current_summary_section: object) -> object:
+def _update_summary_section_8616(stripped: str, current_summary_section: str | None) -> str | None:
     if _PROCEDURES_HEADER_RE.match(stripped):
         return "procedures"
     if _SYMBOLS_HEADER_RE.match(stripped):
@@ -165,11 +165,11 @@ def _update_summary_section_8616(stripped: object, current_summary_section: obje
 
 @cython.ccall
 def _consume_summary_row_8616(
-    stripped: object,
-    current_summary_section: object,
-    code_labels: object,
-    code_ranges: object,
-    data_labels: object,
+    stripped: str,
+    current_summary_section: str | None,
+    code_labels: dict[int, str],
+    code_ranges: dict[int, tuple[int, int]],
+    data_labels: dict[int, str],
 ) -> cython.bint:
     procedure_row: object
     symbol_row: object
@@ -193,8 +193,8 @@ def _consume_summary_row_8616(
 
 @cython.ccall
 def _segment_directive_target_8616(
-    stripped: object, current_segment: object
-) -> object:
+    stripped: str, current_segment: str | None
+) -> tuple[str | None, bool] | None:
     """Resolve one ``SEGMENT`` directive to its space or keep the current one."""
     segment_match: object
     segment_match = _SEGMENT_RE.match(stripped)
@@ -210,8 +210,8 @@ def _segment_directive_target_8616(
 
 @cython.ccall
 def _ends_directive_target_8616(
-    stripped: object, current_segment: object
-) -> object:
+    stripped: str, current_segment: str | None
+) -> tuple[str | None, bool] | None:
     """Resolve one ``ENDS`` directive closing the matching space."""
     ends_match: object
     ends_match = _ENDS_RE.match(stripped)
@@ -227,8 +227,8 @@ def _ends_directive_target_8616(
 
 @cython.ccall
 def _maybe_update_current_segment_8616(
-    stripped: object, upper: object, current_segment: object
-) -> object:
+    stripped: str, upper: str, current_segment: str | None
+) -> tuple[str | None, bool]:
     """Track the listing's current segment space from its directives."""
     dot_segment_match: object
     target: object
@@ -252,11 +252,11 @@ def _maybe_update_current_segment_8616(
 
 @cython.ccall
 def _consume_code_segment_line_8616(
-    stripped: object,
-    code_labels: object,
-    code_ranges: object,
-    colon_code_labels: object,
-    open_proc_starts: object,
+    stripped: str,
+    code_labels: dict[int, str],
+    code_ranges: dict[int, tuple[int, int]],
+    colon_code_labels: dict[str, int],
+    open_proc_starts: dict[str, int],
 ) -> None:
     endp_match: object
     label_match: object
@@ -282,7 +282,7 @@ def _consume_code_segment_line_8616(
         colon_code_labels.setdefault(label_match.group(2), int(label_match.group(1), 16))
 
 
-def _infer_lst_source_format_8616(lines: object) -> str:
+def _infer_lst_source_format_8616(lines: list[str]) -> str:
     if lines and lines[0].startswith("UASM "):
         return "uasm_lst"
     if lines and lines[0].startswith("Microsoft (R) Macro Assembler"):
@@ -296,7 +296,7 @@ def _infer_lst_source_format_8616(lines: object) -> str:
 def extract_lst_metadata(lst_path: Path) -> LSTMetadata:
     """Parse optional LST labels without making listing text semantic proof."""
     end_match: object
-    entry_label_name: object
+    entry_label_name: str | None
     entry_offset: object
     match: object
     line: object
@@ -306,8 +306,8 @@ def extract_lst_metadata(lst_path: Path) -> LSTMetadata:
     code_ranges: dict[cython.longlong, tuple[cython.longlong, cython.longlong]] = {}
     colon_code_labels: dict[str, cython.longlong] = {}
 
-    current_segment: object = None
-    current_summary_section: object = None
+    current_segment: str | None = None
+    current_summary_section: str | None = None
     open_proc_starts: dict[str, cython.longlong] = {}
     entry_label_name = None
 

@@ -10,12 +10,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import cython
+
 import builtins
+
+import cython
 
 
 @cython.ccall
-def split_condition_fingerprint_arguments_8616(value: object) -> object:
+def split_condition_fingerprint_arguments_8616(value: str) -> list[str]:
     """Split at commas whose running parenthesis balance is zero.
 
     Preserve negative balance on malformed input, empty interior arguments and

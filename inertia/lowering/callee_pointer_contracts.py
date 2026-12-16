@@ -11,13 +11,13 @@ source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, replace
-from typing import Protocol, cast
 import dataclasses
 import operator
+from dataclasses import replace
+from typing import Protocol, cast
+
+import cython
 
 __all__ = [
     "CalleePointerArgumentEvidence8616",
@@ -37,9 +37,9 @@ class CalleePointerArgumentEvidence8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    pointer_stack_offsets: object
-    pointer_argument_indices: object
-    ambiguous_displaced_stack_offsets: object
+    pointer_stack_offsets: tuple[int, ...]
+    pointer_argument_indices: tuple[int, ...]
+    ambiguous_displaced_stack_offsets: tuple[int, ...]
     ambiguous_indexed_stack_offsets: tuple[cython.longlong, ...] = ()
 
     def _validate_counters_8616(self) -> None:
@@ -75,18 +75,18 @@ class CalleePointerArgumentEvidence8616:
 
     def _validate_coordinates_8616(self) -> None:
         """Reject non-canonical, out-of-range, or overlapping coordinates."""
-        if operator.ne(self.pointer_stack_offsets, tuple(sorted(tuple(set(self.pointer_stack_offsets))))):
+        if operator.ne(self.pointer_stack_offsets, tuple(sorted(set(self.pointer_stack_offsets)))):
             raise ValueError("callee pointer stack offsets are not canonical")
         if operator.ne(self.pointer_argument_indices, tuple(
-            sorted(tuple(set(self.pointer_argument_indices)))
+            sorted(set(self.pointer_argument_indices))
         )):
             raise ValueError("callee pointer argument indices are not canonical")
         if operator.ne(self.ambiguous_displaced_stack_offsets, tuple(
-            sorted(tuple(set(self.ambiguous_displaced_stack_offsets)))
+            sorted(set(self.ambiguous_displaced_stack_offsets))
         )):
             raise ValueError("callee pointer ambiguous offsets are not canonical")
         if operator.ne(self.ambiguous_indexed_stack_offsets, tuple(
-            sorted(tuple(set(self.ambiguous_indexed_stack_offsets)))
+            sorted(set(self.ambiguous_indexed_stack_offsets))
         )):
             raise ValueError("callee pointer indexed offsets are not canonical")
         all_offsets = (
@@ -131,13 +131,13 @@ class CalleePointerArgumentEvidence8616:
 class _ProjectEvidenceCarrier8616(Protocol):
     """Owned lowering evidence registry carried across one angr project."""
 
-    _inertia_callee_pointer_argument_evidence_8616: object
+    _inertia_callee_pointer_argument_evidence_8616: dict[int, CalleePointerArgumentEvidence8616]
 
 
 @cython.ccall
 def _project_evidence_registry_8616(
     project: object,
-) -> object:
+) -> dict[int, CalleePointerArgumentEvidence8616]:
     """Return the authoritative mutable registry at the project boundary."""
     carrier = cast(_ProjectEvidenceCarrier8616, project)
     try:
@@ -153,7 +153,7 @@ def _project_evidence_registry_8616(
 @cython.ccall
 def callee_pointer_argument_evidence_by_addr_8616(
     project: object,
-) -> object:
+) -> dict[int, CalleePointerArgumentEvidence8616]:
     """Return a validated snapshot of retained callee pointer evidence."""
     evidence: object
     target_addr: object

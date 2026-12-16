@@ -6,6 +6,7 @@ Responsibility: provide optional compiler signature evidence without owning sema
 
 from __future__ import annotations
 
+import fcntl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -94,12 +95,13 @@ def _iter_dir_signature_inputs(
     """Collect signature inputs under one directory root."""
     inputs: list[Path] = []
     iterator = root.rglob("*") if recursive else root.glob("*")
+    generated = {".inertia_pat_cache", ".signature_catalog_cache", ".zip_catalog_cache", "__pycache__"}
     for candidate in sorted(iterator):
         if not candidate.is_file():
             continue
         if candidate.suffix.lower() not in suffixes:
             continue
-        if any(part in {".inertia_pat_cache", ".signature_catalog_cache", "__pycache__"} for part in candidate.parts):
+        if not generated.isdisjoint(candidate.relative_to(root).parts):
             continue
         resolved = candidate.resolve()
         if resolved in seen:
@@ -260,7 +262,10 @@ def match_signature_catalog(
         backend=backend,
         compiler_names=compiler_names,
         architecture=architecture,
-        provenance_sources=tuple(sorted({entry[0] for entry in provenance_index if entry[2] > 0})),
+        provenance_sources=tuple(sorted({
+            path.strip() for sources, _, count in provenance_index for path in sources.split(" || ")
+            if path.strip() and (count > 0 or Path(path.strip()).suffix.lower() in {".lib", ".obj"})
+        })),
     )
     if cache_key is not None:
         cached = _load_cache_json("signature_catalog_match", cache_key)
@@ -322,7 +327,11 @@ def _filtered_provenance_index(
     compiler_names: tuple[str, ...],
 ) -> tuple[tuple[str, str, int], ...]:
     """Light per-spec provenance index narrowed by the compiler-name filter."""
-    index = load_pat_provenance_index(catalog_path, cache_dir)
+    # A miss also builds the regex and metadata files. Serialize only that
+    # lookup for this catalog. Scanning different binaries remains parallel.
+    with catalog_path.open("rb") as catalog:
+        fcntl.flock(catalog.fileno(), fcntl.LOCK_EX)
+        index = load_pat_provenance_index(catalog_path, cache_dir)
     normalized_filters = _normalized_compiler_filters(compiler_names)
     if not normalized_filters:
         return index

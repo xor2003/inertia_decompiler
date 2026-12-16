@@ -29,7 +29,7 @@ import typing
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import asdict, field, replace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import cython
 from angr.ailment.expression import VirtualVariableCategory
@@ -222,10 +222,13 @@ from .validation_storage import (
     validate_storage_identities_8616,
 )
 
+if TYPE_CHECKING:
+    from inertia.structuring.indexed_stack_ranges import IndexedStackReadProof8616
+
 T = typing.TypeVar("T")
 
-StructuredAstValue = typing.TypeAliasType("StructuredAstValue", Any)
-TailValidationValue = typing.TypeAliasType("TailValidationValue", Any)
+StructuredAstValue = typing.TypeAliasType("StructuredAstValue", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+TailValidationValue = typing.TypeAliasType("TailValidationValue", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 _TAIL_VALIDATION_EXPRESSION_CALLBACKS_8616 = ExpressionFingerprintCallbacks8616(
     expr_fingerprint=_expr_fingerprint,
@@ -355,7 +358,7 @@ _CONTROL_FLOW_WRITE_LOCATION_MARKERS_8616 = (
 
 def _conditional_continue_removed_gate_8616(
     delta: Mapping[str, TailValidationValue],
-    touched_fields: object,
+    touched_fields: set[str],
 ) -> cython.bint:
     """Return whether all touched removals are ifbreak/Cmp evidence."""
     field_delta: object
@@ -384,7 +387,7 @@ def _conditional_continue_removed_gate_8616(
 @cython.ccall
 def _evidenced_duplicate_guards_8616(
     facts: Sequence[LoopHeaderDuplicateGuardRemovalFact8616],
-) -> object:
+) -> set[str] | None:
     """Return normalized removed guards proven by loop-header JCC facts."""
     inverted_guard: object
     fact: object
@@ -417,8 +420,8 @@ def _evidenced_duplicate_guards_8616(
 
 @cython.ccall
 def _removed_ifbreak_guards_8616(
-    removed_controls: object,
-) -> object:
+    removed_controls: tuple[TailValidationValue, ...],
+) -> set[str] | None:
     """Return normalized guards from ifbreak control effects."""
     control: object
 
@@ -558,7 +561,7 @@ def loop_exit_return_guard_repair_delta_8616(
 @cython.ccall
 def _switch_loop_exit_returns_gate_8616(
     returns_delta: TailValidationValue,
-    touched_fields: object,
+    touched_fields: set[str],
 ) -> cython.bint:
     """Return whether the returns delta matches a switch-loop exit repair."""
 
@@ -607,9 +610,9 @@ def switch_loop_exit_return_repair_delta_8616(
 
 
 def _switch_loop_exit_return_replacement_delta_8616(
-    added_returns: object,
-    removed_returns: object,
-    touched_fields: object,
+    added_returns: tuple[TailValidationValue, ...],
+    removed_returns: tuple[TailValidationValue, ...],
+    touched_fields: set[str],
 ) -> cython.bint:
     """Return whether a return delta is an allowed switch-loop void-tail replacement."""
     if not touched_fields or touched_fields - {"returns", "control_flow_effects"}:
@@ -777,7 +780,7 @@ def direct_stack_move_function_pointer_prune_delta_8616(
 
 
 @cython.ccall
-def validation_stack_offsets_in_token_8616(token: object) -> frozenset[cython.longlong]:
+def validation_stack_offsets_in_token_8616(token: str) -> frozenset[cython.longlong]:
     """Return BP-relative stack offsets mentioned in a validation token."""
     match: object
     offsets: set[cython.longlong] = set()
@@ -808,7 +811,7 @@ def validation_stack_write_delta_offsets_are_evidenced_8616(
 def validation_without_delta_fields_8616(
     validation: Mapping[str, TailValidationValue],
     fields: Collection[str],
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Return validation payload copy with selected delta fields removed."""
     delta: object
     delta = validation.get("delta")
@@ -896,7 +899,7 @@ def callsite_resolved_indirect_helper_control_delta_8616(control_delta: Mapping[
     if operator.ne(len(added_control), len(removed_nonhash)):
         return False
 
-    def _normalize(token: TailValidationValue) -> object:
+    def _normalize(token: TailValidationValue) -> str | None:
         if not isinstance(token, str):
             return None
         normalized = re.sub(r"name:addr:0x[0-9a-fA-F]+", "name:<resolved>", token)
@@ -1147,7 +1150,7 @@ def _mixed_helper_delta_gate_8616(
 def _mixed_stack_delta_removed_8616(
     stack_delta: TailValidationValue,
     pruned_stack_tokens: Collection[str],
-) -> object:
+) -> tuple[TailValidationValue, ...] | None:
     """Return the removed stack tokens when the stack delta is a pure prune."""
 
     if not isinstance(stack_delta, Mapping):
@@ -1165,9 +1168,9 @@ def _mixed_stack_delta_removed_8616(
 
 def _mixed_control_delta_gate_8616(
     control_delta: TailValidationValue,
-    removed_stack: object,
+    removed_stack: tuple[TailValidationValue, ...],
     has_indirect_removed: cython.bint,
-    target_set: object,
+    target_set: set[int],
 ) -> cython.bint:
     """Validate control effects as helper/stack body-only changes."""
 
@@ -1264,12 +1267,12 @@ def callsite_stack_arg_slot_alias_condition_delta_8616(
 
 def _canonicalize_stack_arg_alias_token_8616(
     token: TailValidationValue, aliases: Mapping[tuple[str, int | None], str]
-) -> object:
+) -> str | None:
     """Replace stack-argument names with evidenced stack-slot fingerprints."""
     if not isinstance(token, str) or not aliases:
         return token if isinstance(token, str) else None
 
-    def _replace(match: re.Match[str]) -> object:
+    def _replace(match: re.Match[str]) -> str:
         name = match.group("name")
         raw_size = match.group("size")
         size = int(raw_size) if isinstance(raw_size, str) and raw_size else None
@@ -1294,7 +1297,7 @@ def validation_delta_touched_fields_8616(delta: Mapping[str, TailValidationValue
 
 
 @cython.ccall
-def _validation_delta_touched_fields_from_mapping_8616(delta: Mapping[str, TailValidationValue]) -> object:
+def _validation_delta_touched_fields_from_mapping_8616(delta: Mapping[str, TailValidationValue]) -> set[str]:
     """Compatibility helper for internal validation delta-field checks."""
     return validation_delta_touched_fields_8616(delta)
 
@@ -1337,7 +1340,7 @@ def _is_outgoing_ss_sp_segmented_write_token_8616(token: TailValidationValue) ->
 
 
 @cython.ccall
-def _strip_stack_slot_write_fragments_8616(token: TailValidationValue) -> object:
+def _strip_stack_slot_write_fragments_8616(token: TailValidationValue) -> str | None:
     """Remove stack-slot write fragments from a control-flow token."""
     if not isinstance(token, str):
         return None
@@ -1366,7 +1369,7 @@ _CALL_TARGET_TOKEN_RE_8616 = re.compile(r"\b(?:name:)?addr:0x[0-9a-fA-F]+\b")
 
 
 @cython.ccall
-def _canonicalize_control_call_targets_for_compare_8616(token: TailValidationValue) -> object:
+def _canonicalize_control_call_targets_for_compare_8616(token: TailValidationValue) -> str | None:
     """Normalize resolved control-flow call target tokens for validation comparison."""
     if not isinstance(token, str) or not token:
         return None
@@ -1389,13 +1392,13 @@ def _helper_call_addr_token_8616(token: TailValidationValue) -> int | None:
 
 
 @cython.ccall
-def _helper_call_fingerprint_targets_stack_probe_8616(project: TailValidationValue, fingerprint: object) -> cython.bint:
+def _helper_call_fingerprint_targets_stack_probe_8616(project: TailValidationValue, fingerprint: str | None) -> cython.bint:
     """Return whether a helper-call fingerprint resolves to a compiler stack probe."""
     addr = _helper_call_addr_token_8616(fingerprint)
     return _target_addr_is_stack_probe_helper_8616(project, addr)
 
 
-def _normalize_segmented_stack_slot_size_token_8616(token: object) -> object:
+def _normalize_segmented_stack_slot_size_token_8616(token: str) -> str:
     """Erase only stack-slot size suffixes when comparing segmented-write tokens."""
     return _SEGMENTED_STACK_SLOT_SIZE_TOKEN_RE_8616.sub(
         lambda match: f"stack_slot:SS:BP{match.group('offset')}:size*",
@@ -1451,14 +1454,14 @@ _EMBEDDED_NAME_ADDR_HELPER_CALL_TOKEN_RE_8616 = re.compile(r"(?P<prefix>^|[:,])n
 class X86_16TailValidationSummary:
     """Immutable observable effects collected for one tail-validation stage."""
 
-    helper_calls: object
-    register_writes: object
-    stack_writes: object
-    global_writes: object
-    segmented_writes: object
-    returns: object
-    conditions: object
-    control_flow_effects: object
+    helper_calls: tuple[str, ...]
+    register_writes: tuple[str, ...]
+    stack_writes: tuple[str, ...]
+    global_writes: tuple[str, ...]
+    segmented_writes: tuple[str, ...]
+    returns: tuple[str, ...]
+    conditions: tuple[str, ...]
+    control_flow_effects: tuple[str, ...]
     def_use_issues: tuple[str, ...] = ()
     missing_required_calls: tuple[str, ...] = ()
     control_flow_issues: tuple[str, ...] = ()
@@ -1476,7 +1479,7 @@ class X86_16TailValidationSummary:
 
     entry_premise: EntryPremiseReceipt8616 | None = None
 
-    def as_dict(self) -> object:
+    def as_dict(self) -> dict[str, TailValidationValue]:
         """Return observable fingerprints and a detached conditional receipt."""
         result = asdict(self)
         result["entry_premise"] = self.entry_premise.to_dict() if self.entry_premise else None
@@ -1518,7 +1521,7 @@ class X86_16FinalSemanticValidationReport8616:
             and self.software_interrupt_inputs.passed
         )
 
-    def semantic_failures(self) -> object:
+    def semantic_failures(self) -> dict[str, tuple[str, ...]]:
         """Return typed failure families for the canonical tail snapshot."""
         issues: object
         key: object
@@ -1645,22 +1648,22 @@ class X86_16FinalSemanticValidationReport8616:
 class X86_16ValidationCacheDescriptor:
     """Stable identity for a validation cache namespace and payload."""
 
-    namespace: object
-    fingerprint: object
-    cache_key: object
+    namespace: str
+    fingerprint: str
+    cache_key: str
 
 
 @dataclasses.dataclass(frozen=True, )
 class _TailValidationBoundaryContext8616:
     """One-shot facts shared from boundary fingerprinting into summary collection."""
 
-    mode: object
+    mode: str
     root_id: cython.longlong
-    boundary_fingerprint: object
+    boundary_fingerprint: str
     summary_input_generation: TailValidationSummaryInputGeneration8616 | None
-    contextual_call_fingerprints: object
-    contextual_call_summaries: object
-    contextual_condition_fingerprints: object
+    contextual_call_fingerprints: dict[int, str]
+    contextual_call_summaries: dict[int, TailValidationValue]
+    contextual_condition_fingerprints: dict[int, str]
 
     def summary_cache_key(
         self, premise: EntryPremiseReceipt8616 | None,
@@ -1673,7 +1676,7 @@ class _TailValidationBoundaryContext8616:
 
 @cython.ccall
 def build_x86_16_validation_cache_descriptor(
-    namespace: object, payload: TailValidationValue
+    namespace: str, payload: TailValidationValue
 ) -> X86_16ValidationCacheDescriptor:
     """Build a deterministic cache descriptor for validation payload data."""
     fingerprint = _json_fingerprint({"namespace": namespace, "payload": payload})
@@ -1685,9 +1688,9 @@ def build_x86_16_validation_cache_descriptor(
 
 
 @cython.ccall
-def resolve_x86_16_validation_cached_artifact(
+def resolve_x86_16_validation_cached_artifact(  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     *,
-    cache: object,
+    cache: MutableMapping[str, TailValidationValue] | None,
     descriptor: X86_16ValidationCacheDescriptor,
     build: Callable[[], T],
     clone_on_hit: Callable[[T], T] | None = None,
@@ -1735,12 +1738,12 @@ def _codegen_root(codegen: TailValidationValue) -> TailValidationValue | None:
 
 
 @cython.ccall
-def _sorted_unique(values: object) -> tuple[str, ...]:
+def _sorted_unique(values: set[str]) -> tuple[str, ...]:
     return tuple(sorted(values))
 
 
 @cython.ccall
-def _compact_tail_validation_observable_8616(field_name: object, value: object) -> object:
+def _compact_tail_validation_observable_8616(field_name: str, value: str) -> str:
     """Bound validation diagnostics for huge exact fingerprints.
 
     Large raw flag expressions can be thousands of characters long. Validation
@@ -1791,13 +1794,13 @@ def _compact_tail_validation_observable_8616(field_name: object, value: object) 
 
 
 @cython.ccall
-def _compact_tail_validation_observables_8616(field_name: object, values: object) -> object:
+def _compact_tail_validation_observables_8616(field_name: str, values: set[str]) -> set[str]:
     if field_name not in _COMPACT_OBSERVABLE_FIELDS_8616:
         return values
     return {_compact_tail_validation_observable_8616(field_name, value) for value in iter(values)}
 
 
-def _json_fingerprint(payload: TailValidationValue) -> object:
+def _json_fingerprint(payload: TailValidationValue) -> str:
     def _json_default(value: TailValidationValue) -> str:
         # Validation cache fingerprinting must never crash on rich AST objects.
         # Keep fallback deterministic and side-effect free.
@@ -1817,9 +1820,9 @@ def _clear_tail_validation_expr_fingerprint_cache_8616(project: TailValidationVa
 
 @cython.ccall
 def canonicalize_tail_validation_summary_field_values_8616(
-    field_name: object,
-    values: object,
-) -> object:
+    field_name: str,
+    values: set[str],
+) -> set[str]:
     """Canonicalize condition/control-flow fingerprint strings for comparison.
 
     Delegates condition semantics to the IR-layer owners:
@@ -1867,7 +1870,7 @@ def canonicalize_tail_validation_summary_field_values_8616(
     return normalized
 
 
-def _canonicalize_stack_arg_storage_fingerprint_8616(value: object) -> object:
+def _canonicalize_stack_arg_storage_fingerprint_8616(value: str) -> str:
     def _replace_legacy_stack(match: re.Match[str]) -> str:
         return f"{match.group('prefix')}stack_slot:SS:BP{match.group('offset')}:size2"
 
@@ -1875,7 +1878,7 @@ def _canonicalize_stack_arg_storage_fingerprint_8616(value: object) -> object:
     return _LEGACY_STACK_LOCATION_TOKEN_RE_8616.sub(_replace_legacy_stack, value)
 
 
-def _canonicalize_embedded_helper_call_tokens_for_compare_8616(value: object) -> object:
+def _canonicalize_embedded_helper_call_tokens_for_compare_8616(value: str) -> str:
     def _replace(match: re.Match[str]) -> str:
         return f"{match.group('prefix')}{match.group('addr').lower()}"
 
@@ -1883,7 +1886,7 @@ def _canonicalize_embedded_helper_call_tokens_for_compare_8616(value: object) ->
 
 
 @cython.ccall
-def _fp_ds_global_offset_8616(fingerprint: object) -> int | None:
+def _fp_ds_global_offset_8616(fingerprint: str) -> int | None:
     match: object
     match = re.fullmatch(r"ds_global:(0x[0-9a-fA-F]+|\d+)", fingerprint)
     if match is None:
@@ -1892,7 +1895,7 @@ def _fp_ds_global_offset_8616(fingerprint: object) -> int | None:
 
 
 @cython.ccall
-def _fp_const_value_8616(fingerprint: object) -> int | None:
+def _fp_const_value_8616(fingerprint: str) -> int | None:
     match: object
     match = re.fullmatch(r"const:(0x[0-9a-fA-F]+|\d+)", fingerprint)
     if match is None:
@@ -1901,7 +1904,7 @@ def _fp_const_value_8616(fingerprint: object) -> int | None:
 
 
 @cython.ccall
-def _fp_scaled_ds_global_byte_offset_8616(fingerprint: object) -> int | None:
+def _fp_scaled_ds_global_byte_offset_8616(fingerprint: str) -> int | None:
     call: object
     call = _split_fingerprint_call_8616(fingerprint)
     if call is None:
@@ -1921,7 +1924,7 @@ def _fp_scaled_ds_global_byte_offset_8616(fingerprint: object) -> int | None:
 
 
 @cython.ccall
-def _fp_flatten_or_args_8616(fingerprint: object) -> object:
+def _fp_flatten_or_args_8616(fingerprint: str) -> list[str]:
     call: object
     arg: object
     call = _split_fingerprint_call_8616(fingerprint)
@@ -1937,7 +1940,7 @@ def _fp_flatten_or_args_8616(fingerprint: object) -> object:
     return flattened
 
 
-def _fp_adjacent_word_pair_base_8616(fingerprint: object) -> object:
+def _fp_adjacent_word_pair_base_8616(fingerprint: str) -> str | None:
     parts = _fp_flatten_or_args_8616(fingerprint)
     if len(parts) != 2:
         return None
@@ -1952,7 +1955,7 @@ def _fp_adjacent_word_pair_base_8616(fingerprint: object) -> object:
 
 
 @cython.ccall
-def _fp_normalize_and_pair_8616(op: object, normalized_args: object) -> object:
+def _fp_normalize_and_pair_8616(op: str, normalized_args: list[str]) -> str | None:
     """Fold And masks and adjacent-word compares into canonical ds globals."""
     pair_base: object
     candidate: object
@@ -1978,7 +1981,7 @@ def _fp_normalize_and_pair_8616(op: object, normalized_args: object) -> object:
     return None
 
 
-def _fp_normalize_or_8616(op: object, normalized_args: object) -> object:
+def _fp_normalize_or_8616(op: str, normalized_args: list[str]) -> str | None:
     """Flatten Or chains and fold adjacent byte pairs into ds globals."""
 
     if op != "Or":
@@ -2000,7 +2003,7 @@ def _fp_normalize_or_8616(op: object, normalized_args: object) -> object:
 
 
 @cython.ccall
-def _fp_normalize_expr_8616(fingerprint: object) -> object:
+def _fp_normalize_expr_8616(fingerprint: str) -> str:
     call: object
     or_result: object
     pair_result: object
@@ -2023,13 +2026,13 @@ def _fp_normalize_expr_8616(fingerprint: object) -> object:
     return f"{op}({','.join(normalized_args)})"
 
 @cython.ccall
-def _canonicalize_global_word_pair_condition_fingerprint_8616(value: object) -> object:
+def _canonicalize_global_word_pair_condition_fingerprint_8616(value: str) -> str:
     """Fold adjacent byte views after Condition IR has canonicalized DS storage."""
 
     return _fp_normalize_expr_8616(value)
 
 @cython.ccall
-def _canonicalize_condition_fingerprint_for_compare_8616(value: object) -> object:
+def _canonicalize_condition_fingerprint_for_compare_8616(value: str) -> str:
     """Normalize one condition through the Condition IR storage owner."""
     normalized = normalize_condition_fingerprint_string_8616(value)
     normalized = normalize_condition_fingerprint_algebraic_8616(normalized)
@@ -2039,13 +2042,13 @@ def _canonicalize_condition_fingerprint_for_compare_8616(value: object) -> objec
 
 
 @cython.ccall
-def _canonicalize_final_branch_condition_fingerprint_8616(value: object) -> object:
+def _canonicalize_final_branch_condition_fingerprint_8616(value: str) -> str:
     """Normalize exact storage-view equivalences for final branch validation."""
     return _canonicalize_condition_fingerprint_for_compare_8616(value)
 
 
 @cython.ccall
-def _canonicalize_helper_call_fingerprint_for_compare_8616(value: object) -> object:
+def _canonicalize_helper_call_fingerprint_for_compare_8616(value: str) -> str:
     match: object
     if not isinstance(value, str):
         return value
@@ -2056,7 +2059,7 @@ def _canonicalize_helper_call_fingerprint_for_compare_8616(value: object) -> obj
 
 
 @cython.ccall
-def _const_fingerprint_value_8616(value: object) -> int | None:
+def _const_fingerprint_value_8616(value: str) -> int | None:
     if not isinstance(value, str) or not value.startswith("const:"):
         return None
     try:
@@ -2066,7 +2069,7 @@ def _const_fingerprint_value_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _flatten_additive_terms_8616(term: object, sign: cython.longlong, terms: object) -> None:
+def _flatten_additive_terms_8616(term: str, sign: cython.longlong, terms: list[tuple[int, str]]) -> None:
     """Append the signed additive terms for one expression."""
     inner: object
     inner_arg: object
@@ -2088,7 +2091,7 @@ def _flatten_additive_terms_8616(term: object, sign: cython.longlong, terms: obj
     terms.append((sign, _canonicalize_additive_expr_8616(term)))
 
 
-def _canonicalize_additive_expr_8616(expr: object) -> object:
+def _canonicalize_additive_expr_8616(expr: str) -> str:
     """Canonicalize one expression under the additive compare surface."""
     call: object
     arg: object
@@ -2127,24 +2130,24 @@ def _canonicalize_additive_expr_8616(expr: object) -> object:
 
 
 @cython.ccall
-def _canonicalize_additive_fingerprint_for_compare_8616(value: object) -> object:
+def _canonicalize_additive_fingerprint_for_compare_8616(value: str) -> str:
     return _canonicalize_additive_expr_8616(value)
 
 @cython.ccall
-def _canonicalize_linear_ds_deref_condition_fingerprint_8616(value: object) -> object:
+def _canonicalize_linear_ds_deref_condition_fingerprint_8616(value: str) -> str:
     """Compatibility wrapper for the Condition IR storage owner."""
     return canonicalize_condition_storage_fingerprint_8616(value)
 
 
 @cython.ccall
-def _canonicalize_segmented_write_fingerprint_for_compare_8616(value: object) -> object:
+def _canonicalize_segmented_write_fingerprint_for_compare_8616(value: str) -> str:
     if not isinstance(value, str) or not value.startswith("deref:"):
         return value
     return "deref:" + _canonicalize_additive_fingerprint_for_compare_8616(value[len("deref:") :])
 
 
 @cython.ccall
-def _canonicalize_summary_field_counter_8616(field_name: object, values: Sequence[str]) -> Counter[str]:
+def _canonicalize_summary_field_counter_8616(field_name: str, values: Sequence[str]) -> Counter[str]:
     value: object
     counter: Counter[str] = Counter()
     for value in values:
@@ -2187,7 +2190,7 @@ def _summary_is_stack_probe_helper_8616(
 
 
 @cython.ccall
-def _is_stack_probe_helper_name_8616(name: object) -> cython.bint:
+def _is_stack_probe_helper_name_8616(name: str | None) -> cython.bint:
     normalized = normalize_callee_name_8616(name)
     if not isinstance(normalized, str):
         return False
@@ -2195,7 +2198,7 @@ def _is_stack_probe_helper_name_8616(name: object) -> cython.bint:
 
 
 @cython.ccall
-def _project_function_name_for_addr_8616(project: TailValidationValue, addr: cython.longlong) -> object:
+def _project_function_name_for_addr_8616(project: TailValidationValue, addr: cython.longlong) -> str | None:
     candidate_project: object
     code_labels: object
     functions: object
@@ -2285,7 +2288,7 @@ def _callsite_expected_fingerprint_8616(
     project: TailValidationValue,
     callsite_addr: cython.longlong,
     summary_inventory: Mapping[int, CallsiteSummary8616] | None = None,
-) -> object:
+) -> str | None:
     summary = (
         summary_inventory.get(callsite_addr)
         if summary_inventory is not None
@@ -2301,10 +2304,10 @@ def _callsite_expected_fingerprint_8616(
     return f"callsite:{callsite_addr:#x}"
 
 
-def _function_callsite_addrs_for_validation_8616(function: TailValidationValue) -> object:
+def _function_callsite_addrs_for_validation_8616(function: TailValidationValue) -> tuple[int, ...]:
     """Return callsite addresses from dynamic angr function metadata."""
     # Dynamic boundary: angr Function may expose get_call_sites as a method.
-    callsite_addrs = _boundary_tuple_8616(sorted(tuple(getattr(function, "get_call_sites", list)() or ())))
+    callsite_addrs = _boundary_tuple_8616(sorted(getattr(function, "get_call_sites", list)() or ()))
     if callsite_addrs:
         return callsite_addrs
     return tuple(
@@ -2318,7 +2321,7 @@ def _function_callsite_addrs_for_validation_8616(function: TailValidationValue) 
 def _append_missing_contextual_callsite_fingerprints_8616(
     root: TailValidationValue,
     project: TailValidationValue,
-    helper_calls: object,
+    helper_calls: list[str],
     summary_inventory: Mapping[int, CallsiteSummary8616] | None = None,
 ) -> None:
     """Append missing contextual callsite fingerprints to helper-call tokens."""
@@ -2355,7 +2358,7 @@ def _append_missing_contextual_callsite_fingerprints_8616(
 @cython.ccall
 def _invert_condition_fingerprint_8616(
     node: TailValidationValue, project: TailValidationValue, contextual_condition_fingerprints: Mapping[cython.longlong, str]
-) -> object:
+) -> str | None:
     contextual: object
     inverted_contextual: object
     inverted_op: object
@@ -2388,7 +2391,7 @@ def _is_void_loop_exit_stmt_8616(stmt: TailValidationValue) -> cython.bint:
 @cython.ccall
 def _loop_break_guard_stmt_parts_8616(
     guard_stmt: TailValidationValue,
-) -> object:
+) -> tuple[TailValidationValue, set[int]] | None:
     """Classify the loop guard statement into break cond + suppressed ids."""
     else_node: object
     _branch_cond: object
@@ -2416,7 +2419,7 @@ def _loop_break_guard_stmt_parts_8616(
 
 
 def _loop_break_prefix_call_gate_8616(
-    statements: object,
+    statements: tuple[TailValidationValue, ...],
     guard_index: cython.longlong,
     break_cond: TailValidationValue,
     contextual_condition_fingerprints: Mapping[cython.longlong, str],
@@ -2487,7 +2490,7 @@ def _producer_effect_pretest_guard_8616(loop: TailValidationValue, codegen: obje
 
 def _extract_loop_break_guard_normalization_8616(
     loop: TailValidationValue, project: TailValidationValue, contextual_condition_fingerprints: Mapping[cython.longlong, str]
-) -> object:
+) -> tuple[str, set[int]] | None:
     body: object
     break_cond: object
     condition: object
@@ -2554,7 +2557,7 @@ def _read_carrier_record_gate_8616(record: TailValidationValue) -> cython.bint:
 def _do_while_post_body_condition_fingerprint_8616(
     loop: TailValidationValue,
     project: TailValidationValue,
-) -> object:
+) -> str | None:
     """Fingerprint a proven affine do-while guard in its post-body state."""
     if not isinstance(loop, CDoWhileLoop) or not isinstance(loop.condition, CBinaryOp):
         return None
@@ -2570,7 +2573,7 @@ def _do_while_post_body_condition_fingerprint_8616(
     replacement = _expr_fingerprint(iterator.rhs, project)
     occurrence_count = 0
 
-    def _fingerprint(node: TailValidationValue) -> object:
+    def _fingerprint(node: TailValidationValue) -> str:
         """Substitute the proven iterator update at its unique guard use."""
         nonlocal occurrence_count
         if isinstance(node, CVariable) and operator.eq(_expr_fingerprint(node, project), target):
@@ -2633,7 +2636,7 @@ def _active_validation_function_8616(project: TailValidationValue) -> TailValida
 
 
 @cython.ccall
-def _active_callsite_target_fingerprint_8616(project: TailValidationValue, callsite_addr: cython.longlong) -> object:
+def _active_callsite_target_fingerprint_8616(project: TailValidationValue, callsite_addr: cython.longlong) -> str | None:
     function: object
     function = _active_validation_function_8616(project)
     if function is None:
@@ -2691,7 +2694,7 @@ def _known_function_entry_addr_8616(project: TailValidationValue, addr: cython.l
 
 
 @cython.ccall
-def _token_int_addr_8616(raw: object) -> int | None:
+def _token_int_addr_8616(raw: str) -> int | None:
     """Parse a hex-prefixed or decimal address token."""
 
     try:
@@ -2704,8 +2707,8 @@ def _token_int_addr_8616(raw: object) -> int | None:
 def _normalized_helper_addr_fingerprint_8616(
     project: TailValidationValue,
     resolved_addr: cython.longlong,
-    fallback: object,
-) -> object:
+    fallback: str,
+) -> str:
     """Normalize a resolved call address, keeping the fallback on failure."""
 
     normalized = _normalized_call_target_addr_8616(project, resolved_addr)
@@ -2713,7 +2716,7 @@ def _normalized_helper_addr_fingerprint_8616(
 
 
 @cython.ccall
-def _normalize_addr_helper_token_8616(project: TailValidationValue, token: object) -> object:
+def _normalize_addr_helper_token_8616(project: TailValidationValue, token: str) -> str:
     """Normalize an ``addr:`` helper token through entry/callsite evidence."""
     value: object
 
@@ -2729,7 +2732,7 @@ def _normalize_addr_helper_token_8616(project: TailValidationValue, token: objec
 
 
 @cython.ccall
-def _normalize_name_addr_helper_token_8616(project: TailValidationValue, token: object) -> object:
+def _normalize_name_addr_helper_token_8616(project: TailValidationValue, token: str) -> str:
     """Normalize a ``name:addr:`` helper token."""
     value: object
 
@@ -2741,7 +2744,7 @@ def _normalize_name_addr_helper_token_8616(project: TailValidationValue, token: 
 
 
 @cython.ccall
-def _normalize_symbol_helper_token_8616(project: TailValidationValue, token: object, prefix: object) -> object:
+def _normalize_symbol_helper_token_8616(project: TailValidationValue, token: str, prefix: str) -> str:
     """Resolve a symbol-name helper token to a normalized addr fingerprint."""
 
     raw_name = token[len(prefix):]
@@ -2753,7 +2756,7 @@ def _normalize_symbol_helper_token_8616(project: TailValidationValue, token: obj
 
 
 @cython.ccall
-def _normalize_helper_call_fingerprint_8616(project: TailValidationValue, token: object) -> object:
+def _normalize_helper_call_fingerprint_8616(project: TailValidationValue, token: str | None) -> str | None:
     if not isinstance(token, str) or not token:
         return token
     if token.startswith("addr:"):
@@ -2810,7 +2813,7 @@ def _active_codegen_return_value_is_unobserved_8616(project: TailValidationValue
 
 
 @cython.ccall
-def _function_has_void_return_evidence_8616(function: object) -> cython.bint:
+def _function_has_void_return_evidence_8616(function: TailValidationValue) -> cython.bint:
     prototype: object
     if function is None:
         return False
@@ -2828,7 +2831,7 @@ def _call_effect_fingerprint_8616(
     *,
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue],
     contextual_call_fingerprints: Mapping[cython.longlong, str],
-) -> object:
+) -> str:
     call_fingerprint: object
     summary: object
     summary = contextual_call_summaries.get(id(node))
@@ -2990,7 +2993,7 @@ def _candidate_target_addrs_from_call_8616(project: TailValidationValue, node: T
 
 @cython.ccall
 def _call_node_matches_summary_8616(
-    project: TailValidationValue, node: object, summary: object
+    project: TailValidationValue, node: TailValidationValue, summary: TailValidationValue
 ) -> cython.bint:
     if node is None or summary is None:
         return False
@@ -3040,8 +3043,8 @@ def _index_call_nodes_by_callsite_8616(
 
 @cython.ccall
 def _exact_callsite_pairs_8616(
-    nodes_by_callsite: object,
-    callsite_addrs: object,
+    nodes_by_callsite: dict[int, list[CFunctionCall]],
+    callsite_addrs: tuple[int, ...],
 ) -> tuple[list[tuple[CFunctionCall, cython.longlong]], set[cython.longlong], list[cython.longlong]]:
     """Pair callsites that have direct node evidence; list the rest."""
     matched_nodes: object
@@ -3067,9 +3070,9 @@ def _evidence_call_pairs_8616(
     project: TailValidationValue,
     function: TailValidationValue,
     unmatched_callsites: Sequence[cython.longlong],
-    available_nodes: object,
-    summary_inventory: object,
-    ordered_pairs: object,
+    available_nodes: list[CFunctionCall],
+    summary_inventory: Mapping[int, CallsiteSummary8616] | None,
+    ordered_pairs: list[tuple[CFunctionCall, int]],
 ) -> None:
     """Pair unmatched callsites to remaining nodes by summary evidence."""
     matched_index: object
@@ -3100,14 +3103,14 @@ def _ordered_contextual_call_pairs_impl_8616(
     root: TailValidationValue,
     project: TailValidationValue,
     summary_inventory: Mapping[int, CallsiteSummary8616] | None,
-) -> object:
+) -> list[tuple[CFunctionCall, int]]:
     """Build ordered call-node/callsite pairs from direct then summary evidence."""
     function: object
 
     function = _function_for_call_context_8616(root, project)
     if function is None:
         return []
-    callsite_addrs = _boundary_tuple_8616(sorted(tuple(getattr(function, "get_call_sites", list)() or ())))
+    callsite_addrs = _boundary_tuple_8616(sorted(getattr(function, "get_call_sites", list)() or ()))
     if not callsite_addrs:
         callsite_addrs = _collect_direct_capstone_callsite_addrs_8616(function)
     call_nodes = list(_iter_observable_call_nodes_for_validation_8616(root))
@@ -3137,7 +3140,7 @@ def _ordered_contextual_call_pairs_8616(
     root: TailValidationValue,
     project: TailValidationValue,
     summary_inventory: Mapping[int, CallsiteSummary8616] | None = None,
-) -> object:
+) -> list[tuple[CFunctionCall, int]]:
     return _ordered_contextual_call_pairs_impl_8616(root, project, summary_inventory)
 
 @cython.ccall
@@ -3295,7 +3298,7 @@ def _node_boundary_generic_fields_fingerprint_8616(
 
 @cython.ccall
 def _node_boundary_fingerprint_impl_8616(
-    node: object,
+    node: TailValidationValue,
     project: TailValidationValue,
     contextual_call_fingerprints: Mapping[int, str] | None,
     contextual_call_summaries: Mapping[int, TailValidationValue] | None,
@@ -3330,7 +3333,7 @@ def _node_boundary_fingerprint_impl_8616(
 
 @cython.ccall
 def _node_boundary_fingerprint(
-    node: object,
+    node: TailValidationValue,
     project: TailValidationValue,
     contextual_call_fingerprints: Mapping[int, str] | None = None,
     contextual_call_summaries: Mapping[int, TailValidationValue] | None = None,
@@ -3498,7 +3501,7 @@ def _structured_node_boundary_fingerprint_8616(
                 )
                 for case_value, case_body in builtins.iter(sorted(
                     # Dynamic angr/codegen compatibility boundary.
-                    tuple(_switch_case_items_8616(node.cases)),
+                    _switch_case_items_8616(node.cases),
                     key=lambda item: _switch_case_fingerprint(item[0], project),
                 ))
             )
@@ -3537,8 +3540,8 @@ def _tail_validation_summary_cache_store(codegen: TailValidationValue) -> dict[s
 def _consume_tail_validation_boundary_context_8616(
     codegen: TailValidationValue,
     *,
-    mode: object,
-    boundary_fingerprint: object,
+    mode: str,
+    boundary_fingerprint: str,
     root: TailValidationValue,
 ) -> _TailValidationBoundaryContext8616 | None:
     """Return matching boundary facts once, then clear them from codegen."""
@@ -3571,7 +3574,7 @@ def _records_with_uncollected_placeholders(
     records: Sequence[Mapping[str, TailValidationValue]],
     *,
     scanned: cython.longlong,
-) -> object:
+) -> list[Mapping[str, TailValidationValue]]:
     normalized = [record for record in iter(records) if isinstance(record, Mapping)]
     missing_records = max(0, int(scanned or 0) - len(normalized))
     if missing_records <= 0:
@@ -3580,7 +3583,7 @@ def _records_with_uncollected_placeholders(
 
 
 @cython.ccall
-def _tail_validation_validation_cache_store(owner: object) -> MutableMapping[str, TailValidationValue]:
+def _tail_validation_validation_cache_store(owner: TailValidationValue) -> MutableMapping[str, TailValidationValue]:
     if owner is None:
         return {}
     if isinstance(owner, MutableMapping):
@@ -3594,7 +3597,7 @@ def _tail_validation_validation_cache_store(owner: object) -> MutableMapping[str
 
 
 @cython.ccall
-def _tail_validation_records_fingerprint(records: Sequence[Mapping[str, TailValidationValue]], *, scanned: cython.longlong) -> object:
+def _tail_validation_records_fingerprint(records: Sequence[Mapping[str, TailValidationValue]], *, scanned: cython.longlong) -> str:
     payload = {
         "scanned": int(scanned or 0),
         "records": [
@@ -3614,7 +3617,7 @@ def _tail_validation_records_fingerprint(records: Sequence[Mapping[str, TailVali
     return build_x86_16_validation_cache_descriptor("tail_validation.aggregate.records", payload).fingerprint
 
 
-def _tail_validation_changed_observable_fields(entry: Mapping[str, TailValidationValue]) -> object:
+def _tail_validation_changed_observable_fields(entry: Mapping[str, TailValidationValue]) -> tuple[str, ...]:
     def _impl() -> tuple[str, ...]:
         delta: object
         field_delta: object
@@ -3676,8 +3679,8 @@ def _tail_validation_changed_families(entry: Mapping[str, TailValidationValue]) 
 
 def _tail_validation_changed_family_summary(
     changed_functions: Sequence[Mapping[str, TailValidationValue]],
-) -> object:
-    def _impl() -> object:
+) -> list[dict[str, TailValidationValue]]:
+    def _impl() -> list[dict[str, TailValidationValue]]:
         families: object
         stage: object
         family: object
@@ -3734,7 +3737,7 @@ def _tail_validation_changed_family_summary(
 
 
 @cython.ccall
-def _tail_validation_sort_value(value: TailValidationValue) -> object:
+def _tail_validation_sort_value(value: TailValidationValue) -> str:
     return value if isinstance(value, str) else ""
 
 
@@ -3749,7 +3752,7 @@ def _tail_validation_function_sort_key(item: Mapping[str, TailValidationValue]) 
 
 
 @cython.ccall
-def _tail_validation_stage_status(entry: TailValidationValue) -> object:
+def _tail_validation_stage_status(entry: TailValidationValue) -> str:
     """Normalize one stage entry into its honest per-stage status string.
 
     Conditional and refused entry-premise evidence keep their explicit
@@ -3802,7 +3805,7 @@ def _tail_validation_record_proc_name(record: Mapping[str, TailValidationValue])
 
 def _tail_validation_function_accounting(
     records: Sequence[Mapping[str, TailValidationValue]],
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Aggregate per-function status; refused and conditional never pass."""
 
     def _impl() -> dict[str, TailValidationValue]:
@@ -3833,7 +3836,7 @@ def _tail_validation_function_accounting(
                     "proc_name": proc_name,
                     "proc_kind": record.get("proc_kind"),
                     "status": status,
-                    "stage_statuses": dict(sorted(tuple(stage_statuses.items()))),
+                    "stage_statuses": dict(sorted(stage_statuses.items())),
                     "exit_kind": record.get("exit_kind"),
                     "exit_detail": record.get("exit_detail"),
                     "tail_validation_uncollected": bool(record.get("tail_validation_uncollected", False)),
@@ -3841,7 +3844,7 @@ def _tail_validation_function_accounting(
             )
         rows.sort(key=_tail_validation_function_sort_key)
         return {
-            "function_status_counts": dict(sorted(tuple(status_counts.items()))),
+            "function_status_counts": dict(sorted(status_counts.items())),
             "function_statuses": rows,
             "passed_functions": [row for row in iter(rows) if row["status"] == "passed"],
             "changed_functions": [row for row in iter(rows) if row["status"] == "changed"],
@@ -3859,7 +3862,7 @@ def _tail_validation_function_accounting(
 
 
 @cython.ccall
-def _tail_validation_stage_bucket_8616(entry: TailValidationValue) -> object:
+def _tail_validation_stage_bucket_8616(entry: TailValidationValue) -> str:
     """Classify one stage entry into its honest summary counter bucket.
 
     Conditional and refused premise evidence keep explicit buckets even when a
@@ -3881,8 +3884,8 @@ def _tail_validation_stage_bucket_8616(entry: TailValidationValue) -> object:
 
 
 def _tail_validation_stage_summary(
-    records: Sequence[Mapping[str, TailValidationValue]], stage: object
-) -> object:
+    records: Sequence[Mapping[str, TailValidationValue]], stage: str
+) -> dict[str, TailValidationValue]:
     """Summarize one stage; conditional/refused evidence never counts stable."""
 
     def _impl() -> dict[str, TailValidationValue]:
@@ -3948,7 +3951,7 @@ def _tail_validation_stage_summary(
         )
         top_verdicts = [
             {"verdict": verdict, "count": count}
-            for verdict, count in builtins.iter(sorted(tuple(verdict_counter.items()), key=lambda item: (-item[1], item[0])))
+            for verdict, count in builtins.iter(sorted(verdict_counter.items(), key=lambda item: (-item[1], item[0])))
         ]
         return {
             "stable_count": stable_count,
@@ -3958,7 +3961,7 @@ def _tail_validation_stage_summary(
             "unknown_count": unknown_count,
             "missing_count": missing_count,
             "coverage_count": stable_count + changed_count + unknown_count,
-            "mode_counts": dict(sorted(tuple(mode_counter.items()))),
+            "mode_counts": dict(sorted(mode_counter.items())),
             "top_verdicts": top_verdicts,
             "changed_functions": changed_functions,
             "changed_families": _tail_validation_changed_family_summary(changed_functions),
@@ -3967,7 +3970,7 @@ def _tail_validation_stage_summary(
     return _impl()
 
 
-def _switch_case_fingerprint(case_value: TailValidationValue, project: TailValidationValue) -> object:
+def _switch_case_fingerprint(case_value: TailValidationValue, project: TailValidationValue) -> str:
     if isinstance(case_value, int):
         return f"const:{case_value}"
     if isinstance(case_value, (tuple, list)):
@@ -4008,10 +4011,20 @@ def _boundary_cache_generation_8616(
     return tail_validation_summary_input_generation_8616(project, codegen)
 
 
+def _record_boundary_timing_8616(stage: str, *, started_at: float | None = None) -> None:
+    """Write opt-in wall times without consulting the clock when tracing is off."""
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        with open(path, "a") as trace:
+            wall = time.perf_counter()
+            elapsed = "" if started_at is None else f" elapsed={time.perf_counter() - started_at:.2f}"
+            trace.write(f"[pass] FP {stage} wall={wall:.2f}{elapsed}\n")
+
+
 @cython.ccall
 def fingerprint_x86_16_tail_validation_boundary(
-    project: TailValidationValue, codegen: TailValidationValue, *, mode: object = "live_out"
-) -> object:
+    project: TailValidationValue, codegen: TailValidationValue, *, mode: str = "live_out"
+) -> str:
     """Fingerprint the structured-codegen boundary used for validation caching."""
     func_addr: object
     previous_active_codegen: object
@@ -4028,9 +4041,7 @@ def fingerprint_x86_16_tail_validation_boundary(
         codegen._inertia_jcc_register_exprs_by_ins_addr_8616 = None
     root = _codegen_root(codegen)
     _fp_elapsed_total = time.perf_counter()
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-            _fp_probe.write("[pass] FP start wall=%.2f\n" % time.perf_counter())
+    _record_boundary_timing_8616("start")
     previous_active_codegen = getattr(project, "_inertia_tail_validation_active_codegen", None)
     project._inertia_tail_validation_active_codegen = codegen
     # Dynamic angr/codegen compatibility boundary.
@@ -4042,23 +4053,17 @@ def fingerprint_x86_16_tail_validation_boundary(
             project,
             summary_inventory=summary_inventory,
         )
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-            _fp_probe.write("[pass] FP ctx-calls wall=%.2f\n" % time.perf_counter())
+    _record_boundary_timing_8616("ctx-calls")
     with span("x86_16.tail_validation.boundary.call_summaries", function=func_addr):
         contextual_call_summaries = _build_contextual_call_summary_map(
             root,
             project,
             summary_inventory,
         )
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-            _fp_probe.write("[pass] FP ctx-summaries wall=%.2f\n" % time.perf_counter())
+    _record_boundary_timing_8616("ctx-summaries")
     with span("x86_16.tail_validation.boundary.contextual_conditions", function=func_addr):
         contextual_condition_fingerprints = build_x86_16_contextual_condition_fingerprints(root, project)
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-            _fp_probe.write("[pass] FP ctx-conditions wall=%.2f\n" % time.perf_counter())
+    _record_boundary_timing_8616("ctx-conditions")
     previous_condition_fingerprints = getattr(
         project,
         "_inertia_tail_validation_contextual_condition_fingerprints",
@@ -4083,9 +4088,7 @@ def fingerprint_x86_16_tail_validation_boundary(
                 contextual_call_fingerprints,
                 contextual_call_summaries,
             )
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-                _fp_probe.write("[pass] FP root-fp wall=%.2f\n" % time.perf_counter())
+        _record_boundary_timing_8616("root-fp")
         payload = {
             # Dynamic angr/codegen compatibility boundary.
             "arch": getattr(getattr(project, "arch", None), "name", None),
@@ -4095,9 +4098,7 @@ def fingerprint_x86_16_tail_validation_boundary(
             "entry_premise": entry_premise_cache_identity_8616(codegen),
         }
         descriptor = build_x86_16_validation_cache_descriptor("tail_validation.boundary", payload)
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-                _fp_probe.write("[pass] FP descriptor wall=%.2f\n" % time.perf_counter())
+        _record_boundary_timing_8616("descriptor")
         codegen._inertia_tail_validation_boundary_context_8616 = _TailValidationBoundaryContext8616(
             mode=mode,
             root_id=id(root),
@@ -4109,10 +4110,7 @@ def fingerprint_x86_16_tail_validation_boundary(
             contextual_call_summaries=contextual_call_summaries,
             contextual_condition_fingerprints=contextual_condition_fingerprints,
         )
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _fp_probe:
-                _fp_probe.write("[pass] FP end wall=%.2f elapsed=%.2f\n" % (
-                    time.perf_counter(), time.perf_counter() - _fp_elapsed_total))
+        _record_boundary_timing_8616("end", started_at=_fp_elapsed_total)
     finally:
         if previous_condition_fingerprints is None:
             with contextlib.suppress(Exception):
@@ -4154,7 +4152,7 @@ def accepted_tail_stage_status_8616(validation: Mapping[str, TailValidationValue
 
 @cython.ccall
 def _transport_entry_premise_8616(
-    source: Mapping[str, TailValidationValue], target: object,
+    source: Mapping[str, TailValidationValue], target: dict[str, TailValidationValue],
 ) -> None:
     """Retain conditional identity; damaged or dropped receipts cannot become stable."""
     premise: object
@@ -4173,9 +4171,9 @@ def _transport_entry_premise_8616(
 
 @cython.ccall
 def _tail_validation_stage_snapshot_entry_8616(
-    stage: object,
+    stage: str,
     entry: Mapping[str, TailValidationValue],
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Build one persisted stage snapshot from its stored entry."""
     delta: object
     status: object
@@ -4211,10 +4209,10 @@ def _tail_validation_stage_snapshot_entry_8616(
 
 def extract_x86_16_tail_validation_snapshot(
     function_info: Mapping[str, TailValidationValue] | None,
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Extract persisted structuring/postprocess validation stage snapshots."""
 
-    def _impl() -> object:
+    def _impl() -> dict[str, TailValidationValue]:
         entry: object
         validation_info: object
         stage: object
@@ -4313,10 +4311,10 @@ def x86_16_tail_validation_snapshot_passed(
 def persist_x86_16_tail_validation_snapshot(
     *,
     function_info: MutableMapping[str, TailValidationValue] | None,
-    codegen: object,
-    stage: object,
+    codegen: TailValidationValue,
+    stage: str,
     validation: Mapping[str, TailValidationValue],
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Persist one validation stage snapshot onto function info and codegen."""
     delta: object
     snapshot: object
@@ -4361,7 +4359,7 @@ def _surface_stage_summaries_8616(summary: Mapping[str, TailValidationValue]) ->
 
 
 @cython.ccall
-def _surface_stage_rows_8616(surface: Mapping[str, TailValidationValue]) -> object:
+def _surface_stage_rows_8616(surface: Mapping[str, TailValidationValue]) -> dict[str, Mapping[str, TailValidationValue]]:
     """Index the surface stage rows by stage name."""
     stage_name: object
     row: object
@@ -4376,7 +4374,7 @@ def _surface_stage_rows_8616(surface: Mapping[str, TailValidationValue]) -> obje
     return rows
 
 
-def _surface_summary_total_8616(stage_summaries: object, key: object) -> cython.longlong:
+def _surface_summary_total_8616(stage_summaries: dict[str, Mapping[str, TailValidationValue]], key: str) -> cython.longlong:
     """Sum one counter across per-stage summaries."""
 
     return sum(int(stage.get(key, 0) or 0) for stage in builtins.iter(stage_summaries.values()))
@@ -4385,7 +4383,7 @@ def _surface_summary_total_8616(stage_summaries: object, key: object) -> cython.
 @cython.ccall
 def _surface_scalar_checks_8616(
     summary: Mapping[str, TailValidationValue],
-    stage_summaries: object,
+    stage_summaries: dict[str, Mapping[str, TailValidationValue]],
 ) -> tuple[tuple[str, cython.longlong], ...]:
     """Return the scalar surface-vs-summary consistency expectations."""
 
@@ -4407,7 +4405,7 @@ def _surface_scalar_checks_8616(
 
 @cython.ccall
 def _record_surface_scalar_issues_8616(
-    issues: object,
+    issues: list[str],
     surface: Mapping[str, TailValidationValue],
     checks: Sequence[tuple[str, cython.longlong]],
 ) -> None:
@@ -4423,9 +4421,9 @@ def _record_surface_scalar_issues_8616(
 
 @cython.ccall
 def _record_surface_stage_row_issues_8616(
-    issues: object,
-    stage_summaries: object,
-    stage_rows: object,
+    issues: list[str],
+    stage_summaries: dict[str, Mapping[str, TailValidationValue]],
+    stage_rows: dict[str, Mapping[str, TailValidationValue]],
 ) -> None:
     """Append issues for per-stage rows that disagree with the summary."""
     row: object
@@ -4470,10 +4468,10 @@ def check_x86_16_tail_validation_surface_consistency(
 
 def build_x86_16_tail_validation_surface(
     summary: Mapping[str, TailValidationValue], *, scanned: cython.longlong
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Build a human-facing aggregate tail-validation surface."""
 
-    def _impl() -> object:
+    def _impl() -> dict[str, TailValidationValue]:
         count: object
         stage: object
         verdict: object
@@ -4519,7 +4517,7 @@ def build_x86_16_tail_validation_surface(
                     verdict_counter[verdict] += count
         top_changed_verdicts = [
             {"verdict": verdict, "count": count}
-            for verdict, count in builtins.iter(sorted(tuple(verdict_counter.items()), key=lambda item: (-item[1], item[0])))
+            for verdict, count in builtins.iter(sorted(verdict_counter.items(), key=lambda item: (-item[1], item[0])))
         ]
         changed_function_rows: dict[
             tuple[TailValidationValue, TailValidationValue, TailValidationValue], dict[str, TailValidationValue]
@@ -4755,7 +4753,7 @@ def compare_x86_16_tail_validation_baseline(
 def annotate_x86_16_tail_validation_surface_with_baseline(
     surface: Mapping[str, TailValidationValue],
     comparison: Mapping[str, TailValidationValue] | None,
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Attach baseline comparison fields to an existing validation surface."""
     status: object
     annotated = dict(surface)
@@ -5009,7 +5007,7 @@ class _ObservedLocationCollector8616:
 def _collect_observed_locations(
     root: TailValidationValue,
     project: TailValidationValue,
-    mode: object,
+    mode: str,
     contextual_conditions: Mapping[int, str] | None = None,
 ) -> StackObservedLocations8616:
     """Collect observable reads and explicit address exposure in one summary."""
@@ -5053,7 +5051,7 @@ def _observable_call_children_8616(node: TailValidationValue) -> Iterator[TailVa
 
 
 def _observable_function_call_nodes_8616(
-    node: CFunctionCall, seen: object
+    node: CFunctionCall, seen: set[int]
 ) -> Iterator[TailValidationValue]:
     """Yield the call itself when observable plus calls nested in its args."""
     arg: object
@@ -5065,7 +5063,7 @@ def _observable_function_call_nodes_8616(
 
 
 def _iter_observable_call_nodes_impl_8616(
-    node: object, seen: object
+    node: TailValidationValue, seen: set[int]
 ) -> Iterator[TailValidationValue]:
     """Yield observable calls under ``node``, guarding on the seen set."""
     rhs: object
@@ -5095,7 +5093,7 @@ def _iter_observable_call_nodes_impl_8616(
 
 
 def _iter_observable_call_nodes_for_validation_8616(
-    node: TailValidationValue, _seen: object = None
+    node: TailValidationValue, _seen: set[int] | None = None
 ) -> TailValidationValue:
     """Yield every observable call, including calls nested in call arguments."""
 
@@ -5105,7 +5103,7 @@ def _iter_observable_call_nodes_for_validation_8616(
 
 
 @cython.ccall
-def _summary_attr_8616(summary_entry: object, attr: object) -> TailValidationValue:
+def _summary_attr_8616(summary_entry: TailValidationValue, attr: str) -> TailValidationValue:
     """Read an explicit field from a contextual callsite summary contract."""
     nested: object
     if summary_entry is None:
@@ -5163,11 +5161,11 @@ class _SplitTailReturnRun8616:
 
     project: TailValidationValue
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue]
-    split_return_fingerprints: object = field(default_factory=list)
+    split_return_fingerprints: list[str] = field(default_factory=list)
     unaccounted_bare_returns: cython.longlong = 0
 
     @cython.ccall
-    def record_bare_return(self, statement_list: object, idx: cython.longlong) -> None:
+    def record_bare_return(self, statement_list: list[TailValidationValue], idx: cython.longlong) -> None:
         """Account for one bare return through its preceding tail call."""
         previous_call: object
 
@@ -5230,7 +5228,7 @@ def _split_tail_return_call_fingerprints_8616(
     root: TailValidationValue,
     project: TailValidationValue,
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue],
-) -> object:
+) -> tuple[str, ...] | None:
     root_statements: object
     run = _SplitTailReturnRun8616(
         project=project,
@@ -5251,7 +5249,7 @@ def _seed_call_summaries_from_existing_8616(
     project: TailValidationValue,
     call_nodes: Sequence[TailValidationValue],
     existing_summaries: TailValidationValue,
-) -> object:
+) -> dict[int, TailValidationValue]:
     """Seed the summary map from exact codegen callsite mappings."""
     summary: object
     node: object
@@ -5290,9 +5288,9 @@ def _seed_call_summaries_from_existing_8616(
 def _pair_call_summaries_from_ordered_pairs_8616(
     project: TailValidationValue,
     function: TailValidationValue,
-    summary_map: object,
+    summary_map: dict[int, TailValidationValue],
     ordered_pairs: Iterable[tuple[TailValidationValue, cython.longlong]],
-    summary_inventory: object,
+    summary_inventory: Mapping[int, CallsiteSummary8616] | None,
 ) -> None:
     """Pair unmatched call nodes to callsite summaries by ordered evidence."""
     summary: object
@@ -5325,7 +5323,7 @@ def _direct_capstone_call_summary_fallback_8616(
     project: TailValidationValue,
     function: TailValidationValue,
     call_nodes: Sequence[TailValidationValue],
-) -> object:
+) -> dict[int, TailValidationValue]:
     """Fallback pairing of call nodes to direct Capstone targets by position."""
     idx: object
     node: object
@@ -5345,10 +5343,10 @@ def _direct_capstone_call_summary_fallback_8616(
 
 @cython.ccall
 def _contextual_call_summary_map_impl_8616(
-    root: object,
+    root: TailValidationValue,
     project: TailValidationValue,
     summary_inventory: Mapping[int, CallsiteSummary8616] | None,
-) -> object:
+) -> dict[int, TailValidationValue]:
     """Build the observable-call summary map through the evidence chain."""
     codegen: object
     existing_summaries: object
@@ -5389,7 +5387,7 @@ def _build_contextual_call_summary_map(
     root: TailValidationValue,
     project: TailValidationValue,
     summary_inventory: Mapping[int, CallsiteSummary8616] | None = None,
-) -> object:
+) -> dict[int, TailValidationValue]:
     """Map each observable call to the strongest available callsite summary.
 
     Exact codegen mappings are preferred, but they may be partial after an AST
@@ -5447,7 +5445,7 @@ def _iter_assignment_nodes_8616(node: TailValidationValue) -> Iterator[TailValid
 
 
 @cython.ccall
-def _assignment_lhs_writes_memory_8616(lhs: object, project: TailValidationValue) -> cython.bint:
+def _assignment_lhs_writes_memory_8616(lhs: TailValidationValue, project: TailValidationValue) -> cython.bint:
     if lhs is None:
         return False
     if _dirty_expression_is_temporary_lvalue_8616(lhs):
@@ -5520,7 +5518,7 @@ def _assignment_effects_before_store_8616(reader: TailValidationValue) -> cython
     return False
 
 
-_AdjacentTemporaryIndex8616 = typing.TypeAliasType("_AdjacentTemporaryIndex8616", dict[int, dict[int, TailValidationValue]])
+_AdjacentTemporaryIndex8616 = typing.TypeAliasType("_AdjacentTemporaryIndex8616", dict[int, dict[int, TailValidationValue]])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 def _temporary_definitions_8616(
@@ -5834,7 +5832,7 @@ def _looks_like_ss_segment_store_8616(lhs: TailValidationValue, project: TailVal
 
 
 @cython.ccall
-def _is_dynamic_dirty_ss_location_8616(location: object) -> cython.bint:
+def _is_dynamic_dirty_ss_location_8616(location: str) -> cython.bint:
     if not isinstance(location, str) or not location.startswith("deref:"):
         return False
     if "reg:ss" in location and re.search(r"virtual:(?:vvar|tmp|ir)_\d+", location):
@@ -5867,7 +5865,7 @@ def _lhs_aliases_dynamic_stack_frame_8616(lhs: TailValidationValue, project: Tai
 
 
 @cython.ccall
-def _canonicalize_segmented_write_aliases_8616(segmented_writes: object, global_writes: object) -> object:
+def _canonicalize_segmented_write_aliases_8616(segmented_writes: set[str], global_writes: set[str]) -> set[str]:
     direct_match: object
     linear_match: object
     location: object
@@ -5900,7 +5898,7 @@ class _PrunableSegmentScanRun8616:
 
     project: TailValidationValue
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue]
-    prunable_ids: object = field(default_factory=set)
+    prunable_ids: set[int] = field(default_factory=set)
 
     def wanted_prunable_count(self, call: TailValidationValue) -> cython.longlong:
         """Return how many preceding segment stores the call could absorb."""
@@ -5937,7 +5935,7 @@ class _PrunableSegmentScanRun8616:
         return wanted_prunable_count
 
     @cython.ccall
-    def scan_call_backwards(self, stmt_list: object, idx: cython.longlong) -> None:
+    def scan_call_backwards(self, stmt_list: list[TailValidationValue], idx: cython.longlong) -> None:
         """Collect prunable SS segment stores preceding the call at ``idx``."""
         call: object
 
@@ -6007,7 +6005,7 @@ def _prunable_live_out_segment_write_ids_8616(
     root: TailValidationValue,
     project: TailValidationValue,
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue],
-) -> object:
+) -> set[int]:
     run = _PrunableSegmentScanRun8616(
         project=project,
         contextual_call_summaries=contextual_call_summaries,
@@ -6025,7 +6023,7 @@ def _capstone_block_call_targets_8616(
     block_addr: cython.longlong,
     linked_base: TailValidationValue,
     image_end: TailValidationValue,
-) -> object:
+) -> list[int]:
     """Collect resolved direct call targets from one lifted block."""
     insn: object
 
@@ -6067,7 +6065,7 @@ def _collect_direct_capstone_call_targets_impl_8616(function: TailValidationValu
     if factory is None:
         return ()
     targets: list[cython.longlong] = []
-    for block_addr in sorted(tuple(getattr(function, "block_addrs_set", ()) or ())):
+    for block_addr in sorted(getattr(function, "block_addrs_set", ()) or ()):
         targets.extend(
             _capstone_block_call_targets_8616(project, factory, block_addr, linked_base, image_end)
         )
@@ -6075,7 +6073,7 @@ def _collect_direct_capstone_call_targets_impl_8616(function: TailValidationValu
 
 
 @cython.ccall
-def _collect_direct_capstone_call_targets_for_function(function: TailValidationValue) -> object:
+def _collect_direct_capstone_call_targets_for_function(function: TailValidationValue) -> tuple[int, ...]:
     return _collect_direct_capstone_call_targets_impl_8616(function)
 
 
@@ -6108,7 +6106,7 @@ def _direct_capstone_call_target_8616(insn: TailValidationValue) -> int | None:
 
 @cython.ccall
 def _maybe_add_coarse_conditions_8616(
-    node: TailValidationValue, project: TailValidationValue, conditions: object, mode: object
+    node: TailValidationValue, project: TailValidationValue, conditions: set[str], mode: str
 ) -> None:
     value: object
     attr: object
@@ -6126,8 +6124,8 @@ class _ControlFlowEffectRun8616:
 
     node: TailValidationValue
     project: TailValidationValue
-    mode: object
-    observed_locations: object
+    mode: str
+    observed_locations: set[str]
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue]
     contextual_call_fingerprints: Mapping[cython.longlong, str]
     expected_helper_call_counts: Counter[str]
@@ -6135,9 +6133,9 @@ class _ControlFlowEffectRun8616:
     normalized_loop_conditions: Mapping[cython.longlong, str]
     canonical_loop_node_ids: Collection[cython.longlong]
     canonical_loop_body_suppressed_write_ids: Mapping[cython.longlong, frozenset[cython.longlong]]
-    prunable_segment_write_ids: object
-    conditions: object
-    control_flow_effects: object
+    prunable_segment_write_ids: set[int]
+    conditions: set[str]
+    control_flow_effects: set[str]
     adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
@@ -6145,7 +6143,7 @@ class _ControlFlowEffectRun8616:
         self,
         body: TailValidationValue,
         suppressed_write_ids: Collection[cython.longlong],
-    ) -> object:
+    ) -> tuple[str, ...]:
         child: object
         location: object
         locations: set[str] = set()
@@ -6178,8 +6176,8 @@ class _ControlFlowEffectRun8616:
     @cython.ccall
     def _record_loop_body_writes(
         self,
-        kind: object,
-        cond_fp: object,
+        kind: str,
+        cond_fp: str,
         body: TailValidationValue,
         loop_id: cython.longlong,
     ) -> None:
@@ -6193,7 +6191,7 @@ class _ControlFlowEffectRun8616:
         self.control_flow_effects.add(f"{kind}-body-writes:{cond_fp}:{writes_fp}")
 
     @cython.ccall
-    def _observable_body_call_fingerprints(self, body: TailValidationValue) -> object:
+    def _observable_body_call_fingerprints(self, body: TailValidationValue) -> tuple[str, ...]:
         callsite_addr: object
         child: object
         fingerprint: object
@@ -6236,27 +6234,27 @@ class _ControlFlowEffectRun8616:
         return _cap_helper_call_fingerprints_to_expected_8616(self.project, collapsed_calls, self.expected_helper_call_counts)
 
     @cython.ccall
-    def _record_body_calls(self, kind: object, cond_fp: object, body: TailValidationValue) -> None:
+    def _record_body_calls(self, kind: str, cond_fp: str, body: TailValidationValue) -> None:
         body_calls = self._observable_body_call_fingerprints(body)
         if not body_calls:
             return
         self.control_flow_effects.add(f"{kind}-body-calls:{cond_fp}:{','.join(body_calls)}")
 
     @cython.ccall
-    def _condition_fp(self, cond: TailValidationValue) -> object:
+    def _condition_fp(self, cond: TailValidationValue) -> str:
         return self.contextual_condition_fingerprints.get(
             id(cond), _expr_fingerprint(cond, self.project)
         )
 
     @cython.ccall
-    def _loop_condition_fp(self, node: TailValidationValue) -> object:
+    def _loop_condition_fp(self, node: TailValidationValue) -> str:
         cond = node.condition
         return self.normalized_loop_conditions.get(
             id(node), self._condition_fp(cond)
         )
 
     @cython.ccall
-    def _record_loop_effect(self, node: TailValidationValue, base_kind: object) -> None:
+    def _record_loop_effect(self, node: TailValidationValue, base_kind: str) -> None:
         cond_fp = self._loop_condition_fp(node)
         loop_kind = "loop" if id(node) in self.canonical_loop_node_ids else base_kind
         self.control_flow_effects.add(f"{loop_kind}:{cond_fp}")
@@ -6369,8 +6367,8 @@ def _process_control_flow_node_8616(
     node: TailValidationValue,
     *,
     project: TailValidationValue,
-    mode: object,
-    observed_locations: object,
+    mode: str,
+    observed_locations: set[str],
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue],
     contextual_call_fingerprints: Mapping[cython.longlong, str],
     expected_helper_call_counts: Counter[str],
@@ -6378,9 +6376,9 @@ def _process_control_flow_node_8616(
     normalized_loop_conditions: Mapping[cython.longlong, str],
     canonical_loop_node_ids: Collection[cython.longlong],
     canonical_loop_body_suppressed_write_ids: Mapping[cython.longlong, frozenset[cython.longlong]],
-    prunable_segment_write_ids: object,
-    conditions: object,
-    control_flow_effects: object,
+    prunable_segment_write_ids: set[int],
+    conditions: set[str],
+    control_flow_effects: set[str],
     adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 | None = None,
 ) -> cython.bint:
     run = _ControlFlowEffectRun8616(
@@ -6408,8 +6406,8 @@ class _TailValidationNodeRun8616:
 
     node: TailValidationValue
     project: TailValidationValue
-    mode: object
-    observed_locations: object
+    mode: str
+    observed_locations: set[str]
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue]
     contextual_call_fingerprints: Mapping[cython.longlong, str]
     expected_helper_call_counts: Counter[str]
@@ -6417,18 +6415,18 @@ class _TailValidationNodeRun8616:
     normalized_loop_conditions: Mapping[cython.longlong, str]
     canonical_loop_node_ids: Collection[cython.longlong]
     canonical_loop_body_suppressed_write_ids: Mapping[cython.longlong, frozenset[cython.longlong]]
-    prunable_segment_write_ids: object
-    helper_calls: object
-    helper_call_node_ids: object
-    helper_callsite_keys: object
-    helper_callsite_fingerprints: object
-    register_writes: object
-    stack_writes: object
-    global_writes: object
-    segmented_writes: object
-    returns: object
-    conditions: object
-    control_flow_effects: object
+    prunable_segment_write_ids: set[int]
+    helper_calls: list[str]
+    helper_call_node_ids: set[int]
+    helper_callsite_keys: set[int]
+    helper_callsite_fingerprints: set[str]
+    register_writes: set[str]
+    stack_writes: set[str]
+    global_writes: set[str]
+    segmented_writes: set[str]
+    returns: set[str]
+    conditions: set[str]
+    control_flow_effects: set[str]
     adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
@@ -6487,7 +6485,7 @@ class _TailValidationNodeRun8616:
         self.control_flow_effects.add("return")
 
     @cython.ccall
-    def _record_assignment_location(self, node: TailValidationValue, location: object) -> None:
+    def _record_assignment_location(self, node: TailValidationValue, location: str) -> None:
         if location.startswith("reg:"):
             if self.mode == "coarse" or location in self.observed_locations:
                 self.register_writes.add(location)
@@ -6576,8 +6574,8 @@ def _process_tail_validation_node_8616(
     node: TailValidationValue,
     *,
     project: TailValidationValue,
-    mode: object,
-    observed_locations: object,
+    mode: str,
+    observed_locations: set[str],
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue],
     contextual_call_fingerprints: Mapping[cython.longlong, str],
     expected_helper_call_counts: Counter[str],
@@ -6585,18 +6583,18 @@ def _process_tail_validation_node_8616(
     normalized_loop_conditions: Mapping[cython.longlong, str],
     canonical_loop_node_ids: Collection[cython.longlong],
     canonical_loop_body_suppressed_write_ids: Mapping[cython.longlong, frozenset[cython.longlong]],
-    prunable_segment_write_ids: object,
-    helper_calls: object,
-    helper_call_node_ids: object,
-    helper_callsite_keys: object,
-    helper_callsite_fingerprints: object,
-    register_writes: object,
-    stack_writes: object,
-    global_writes: object,
-    segmented_writes: object,
-    returns: object,
-    conditions: object,
-    control_flow_effects: object,
+    prunable_segment_write_ids: set[int],
+    helper_calls: list[str],
+    helper_call_node_ids: set[int],
+    helper_callsite_keys: set[int],
+    helper_callsite_fingerprints: set[str],
+    register_writes: set[str],
+    stack_writes: set[str],
+    global_writes: set[str],
+    segmented_writes: set[str],
+    returns: set[str],
+    conditions: set[str],
+    control_flow_effects: set[str],
     adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 | None = None,
 ) -> None:
     """Collect one structured node's validation-visible semantic effects."""
@@ -6634,7 +6632,7 @@ def _build_tail_validation_stage_rows_8616(
     scanned_count: cython.longlong,
     structuring: Mapping[str, TailValidationValue],
     postprocess: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[list[dict[str, TailValidationValue]], int, int, int, int]:
     def _impl() -> tuple[list[dict[str, TailValidationValue]], cython.longlong, cython.longlong, cython.longlong, cython.longlong]:
         stage_name: object
         stage_summary: object
@@ -6674,7 +6672,7 @@ def _build_tail_validation_stage_rows_8616(
 
 
 @cython.ccall
-def _tail_validation_headline_8616(severity: object, scanned_count: cython.longlong, changed_function_count: cython.longlong) -> str:
+def _tail_validation_headline_8616(severity: str, scanned_count: cython.longlong, changed_function_count: cython.longlong) -> str:
     if scanned_count == 0:
         return "whole-tail validation: no functions scanned"
     if severity == "clean":
@@ -6721,7 +6719,7 @@ def _def_use_node_call_summary_8616(
 
 def _def_use_call_output_facts_8616(
     raw_facts: TailValidationValue,
-) -> object:
+) -> dict[int, list[CallOutputStackObjectFact8616]]:
     """Group proven stack-object facts by callsite address."""
     fact: object
 
@@ -6741,7 +6739,7 @@ def _def_use_call_output_definitions_8616(
     codegen: TailValidationValue,
     query_index: StructuredAstQueryIndex8616 | None = None,
     root: TailValidationValue | None = None,
-) -> object:
+) -> dict[int, tuple[DefUseCallOutputDefinition8616, ...]]:
     """Join lowering-owned output facts to exact current structured calls.
 
     Structuring may regenerate a call node after Lowering records its output
@@ -6760,10 +6758,8 @@ def _def_use_call_output_definitions_8616(
         summary_map = codegen._inertia_callsite_summaries
     except AttributeError:
         return {}
-    try:
-        written_ranges = codegen._inertia_callee_written_frame_ranges_8616
-    except AttributeError:
-        written_ranges = ()
+    # This optional publication belongs to the dynamic angr code generator.
+    written_ranges = getattr(codegen, "_inertia_callee_written_frame_ranges_8616", ())
     if root is None:
         try:
             root = codegen.cfunc.statements
@@ -6861,7 +6857,7 @@ def _def_use_machine_uninitialized_reads_8616(codegen: TailValidationValue) -> o
 def _def_use_indexed_stack_read_proofs_8616(
     codegen: TailValidationValue,
     root: object,
-) -> object:
+) -> dict[int, IndexedStackReadProof8616]:
     """Collect Structuring-owned bounded-index proofs for the exact final AST."""
     try:
         raw_facts = codegen._inertia_direct_stack_move_facts_8616
@@ -7253,10 +7249,10 @@ class _SummaryValidationReports8616:
 def _finish_tail_validation_summary_8616(
     summary: X86_16TailValidationSummary,
     codegen: TailValidationValue,
-    cache: object,
+    cache: dict[str, TailValidationValue],
     *,
     cache_hit: cython.bint,
-    cache_key: object,
+    cache_key: str,
 ) -> X86_16TailValidationSummary:
     """Emit the optional debug dump and record cache identity."""
 
@@ -7386,31 +7382,31 @@ class _TailSummaryBuildRun8616:
     project: TailValidationValue
     codegen: TailValidationValue
     root: TailValidationValue
-    mode: object
+    mode: str
     boundary_context: TailValidationValue
     reports: _SummaryValidationReports8616
-    helper_calls: object = field(default_factory=list)
-    register_writes: object = field(default_factory=set)
-    stack_writes: object = field(default_factory=set)
-    global_writes: object = field(default_factory=set)
-    segmented_writes: object = field(default_factory=set)
-    returns: object = field(default_factory=set)
-    conditions: object = field(default_factory=set)
-    control_flow_effects: object = field(default_factory=set)
-    helper_call_node_ids: object = field(default_factory=set)
-    helper_callsite_keys: object = field(default_factory=set)
-    helper_callsite_fingerprints: object = field(default_factory=set)
+    helper_calls: list[str] = field(default_factory=list)
+    register_writes: set[str] = field(default_factory=set)
+    stack_writes: set[str] = field(default_factory=set)
+    global_writes: set[str] = field(default_factory=set)
+    segmented_writes: set[str] = field(default_factory=set)
+    returns: set[str] = field(default_factory=set)
+    conditions: set[str] = field(default_factory=set)
+    control_flow_effects: set[str] = field(default_factory=set)
+    helper_call_node_ids: set[int] = field(default_factory=set)
+    helper_callsite_keys: set[int] = field(default_factory=set)
+    helper_callsite_fingerprints: set[str] = field(default_factory=set)
     contextual_call_fingerprints: Mapping[cython.longlong, str] = field(default_factory=dict)
     contextual_call_summaries: Mapping[cython.longlong, TailValidationValue] = field(default_factory=dict)
     contextual_condition_fingerprints: Mapping[cython.longlong, str] = field(default_factory=dict)
     observed_locations: StackObservedLocations8616 = field(default_factory=StackObservedLocations8616)
     expected_helper_call_counts: Counter[str] = field(default_factory=Counter)
-    prunable_segment_write_ids: object = field(default_factory=set)
-    split_tail_return_call_fingerprints: object = ()
-    normalized_loop_conditions: object = field(default_factory=dict)
-    suppressed_control_flow_nodes: object = field(default_factory=set)
-    canonical_loop_node_ids: object = field(default_factory=set)
-    canonical_loop_body_suppressed_write_ids: object = field(default_factory=dict)
+    prunable_segment_write_ids: set[int] = field(default_factory=set)
+    split_tail_return_call_fingerprints: tuple[str, ...] | None = ()
+    normalized_loop_conditions: dict[int, str] = field(default_factory=dict)
+    suppressed_control_flow_nodes: set[int] = field(default_factory=set)
+    canonical_loop_node_ids: set[int] = field(default_factory=set)
+    canonical_loop_body_suppressed_write_ids: dict[int, frozenset[int]] = field(default_factory=dict)
     adjacent_temporary_definitions: _AdjacentTemporaryIndex8616 = field(default_factory=dict)
 
     @cython.ccall
@@ -7674,16 +7670,32 @@ class _TailSummaryBuildRun8616:
                 self.project._inertia_tail_validation_active_codegen = previous_active_codegen
 
 
+def _cached_boundary_summary_8616(
+    entries: object, key: tuple[object, ...] | None, *, started_at: float,
+) -> X86_16TailValidationSummary | None:
+    """Reuse a typed summary only for a boundary with an exact generation key."""
+    if not isinstance(entries, dict) or key is None:
+        return None
+    summary = entries.get(key)
+    if not isinstance(summary, X86_16TailValidationSummary):
+        return None
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        with open(path, "a") as trace:
+            trace.write(f"[pass] TV boundary-hit wall={time.perf_counter():.2f} t0={started_at:.2f}\n")
+    return summary
+
+
 def collect_x86_16_tail_validation_summary(
     project: TailValidationValue,
     codegen: TailValidationValue,
     *,
-    mode: object = "live_out",
-    boundary_fingerprint: object = None,
+    mode: str = "live_out",
+    boundary_fingerprint: str | None = None,
 ) -> X86_16TailValidationSummary:
     """Collect observable structured-codegen effects for whole-tail validation."""
-    boundary_cache_key: object
-    boundary_cached_summary: object
+    boundary_cache_key: tuple[object, ...] | None
+    boundary_cached_summary: X86_16TailValidationSummary | None
     boundary_context: object
     boundary_entries: object
     entries: object
@@ -7716,22 +7728,18 @@ def collect_x86_16_tail_validation_summary(
     boundary_entries = cache.get("boundary_entries")
     boundary_cache_key = boundary_context.summary_cache_key(premise) if boundary_context is not None else None
     cache["last_collected_boundary"] = summary_boundary_fingerprint
-    import time as _tv_time
-    _tv_t0 = _tv_time.perf_counter()
-    if isinstance(boundary_entries, dict) and boundary_cache_key is not None:
-        boundary_cached_summary = boundary_entries.get(boundary_cache_key)
-        if isinstance(boundary_cached_summary, X86_16TailValidationSummary):
-            if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-                with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _tv_f:
-                    _tv_f.write("[pass] TV boundary-hit wall=%.2f t0=%.2f\n"
-                                % (_tv_time.perf_counter(), _tv_t0))
-            return _finish_tail_validation_summary_8616(
-                boundary_cached_summary,
-                codegen,
-                cache,
-                cache_hit=True,
-                cache_key=f"tail_validation.summary.boundary:{summary_boundary_fingerprint}",
-            )
+    started_at = time.perf_counter()
+    boundary_cached_summary = _cached_boundary_summary_8616(
+        boundary_entries, boundary_cache_key, started_at=started_at,
+    )
+    if boundary_cached_summary is not None:
+        return _finish_tail_validation_summary_8616(
+            boundary_cached_summary,
+            codegen,
+            cache,
+            cache_hit=True,
+            cache_key=f"tail_validation.summary.boundary:{summary_boundary_fingerprint}",
+        )
     # Observable fingerprints intentionally canonicalize structural detail,
     # but semantic guards depend on that detail. Include their current
     # results in cache identity so a rewritten definition or callsite cannot
@@ -7793,9 +7801,10 @@ def collect_x86_16_tail_validation_summary(
         boundary_entries[boundary_cache_key] = summary
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _tv_f:
-            _tv_f.write("[pass] TV full-collect wall=%.2f elapsed=%.2f hit=%s\n"
-                        % (_tv_time.perf_counter(), _tv_time.perf_counter() - _tv_t0,
-                           bool(cached["cache_hit"])))
+            _tv_f.write(
+                f"[pass] TV full-collect wall={time.perf_counter():.2f} "
+                f"elapsed={time.perf_counter() - started_at:.2f} hit={bool(cached['cache_hit'])!s}\n"
+            )
     return _finish_tail_validation_summary_8616(
         summary,
         codegen,
@@ -7805,10 +7814,10 @@ def collect_x86_16_tail_validation_summary(
     )
 
 def _tail_validation_return_precision_improvement_8616(
-    field_name: object,
+    field_name: str,
     *,
-    added: object,
-    removed: object,
+    added: tuple[str, ...],
+    removed: tuple[str, ...],
 ) -> cython.bint:
     if field_name != "returns" or not added or not removed:
         return False
@@ -7830,7 +7839,7 @@ def _tail_validation_return_precision_improvement_8616(
 
 
 @cython.ccall
-def _tail_validation_linear_ds_write_offset_8616(location: object) -> int | None:
+def _tail_validation_linear_ds_write_offset_8616(location: str) -> int | None:
     """Return the DS-relative byte offset from an accepted write fingerprint."""
     direct_match: object
     match: object
@@ -7851,7 +7860,7 @@ def _tail_validation_linear_ds_write_offset_8616(location: object) -> int | None
 
 
 @cython.ccall
-def _tail_validation_ds_global_write_offset_8616(location: object) -> int | None:
+def _tail_validation_ds_global_write_offset_8616(location: str) -> int | None:
     """Return the offset from Condition IR's canonical DS-global identity."""
     match: object
     if not isinstance(location, str):
@@ -7865,8 +7874,8 @@ def _tail_validation_ds_global_write_offset_8616(location: object) -> int | None
 
 @cython.ccall
 def _linear_ds_write_offset_maps_8616(
-    global_values: object,
-    segmented_values: object,
+    global_values: set[TailValidationValue],
+    segmented_values: set[TailValidationValue],
 ) -> tuple[dict[cython.longlong, TailValidationValue], dict[cython.longlong, set[str]]]:
     """Index global and segmented write locations by resolved DS offset."""
     location: object
@@ -7886,8 +7895,8 @@ def _linear_ds_write_offset_maps_8616(
 
 @cython.ccall
 def _ds_byte_expanded_word_bases_8616(
-    global_by_offset: object,
-    segmented_by_offset: object,
+    global_by_offset: dict[int, TailValidationValue],
+    segmented_by_offset: dict[int, set[str]],
 ) -> set[cython.longlong]:
     """Return word bases whose low/high bytes appear in both surfaces."""
 
@@ -7899,10 +7908,10 @@ def _ds_byte_expanded_word_bases_8616(
 
 
 def _suppress_linear_ds_alias_writes_8616(
-    global_values: object,
-    segmented_values: object,
-    byte_expanded_word_bases: object,
-    global_by_offset: object,
+    global_values: set[TailValidationValue],
+    segmented_values: set[TailValidationValue],
+    byte_expanded_word_bases: set[int],
+    global_by_offset: dict[int, TailValidationValue],
 ) -> cython.bint:
     """Remove proven byte/word aliases from both location sets."""
     high_global: object
@@ -7940,10 +7949,10 @@ def _suppress_linear_ds_alias_writes_8616(
 
 @cython.ccall
 def _suppress_linear_ds_aliases_8616(
-    global_delta: object,
-    segmented_delta: object,
-    global_key: object,
-    segmented_key: object,
+    global_delta: dict[str, TailValidationValue],
+    segmented_delta: dict[str, TailValidationValue],
+    global_key: str,
+    segmented_key: str,
 ) -> cython.bint:
     """Suppress matching DS/global aliases for one delta direction."""
 
@@ -7965,7 +7974,7 @@ def _suppress_linear_ds_aliases_8616(
 
 
 @cython.ccall
-def _suppress_global_linear_ds_write_precision_delta_8616(diff: object) -> None:
+def _suppress_global_linear_ds_write_precision_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Suppress only proven DS/global write-location precision aliases."""
     delta: object
     global_delta: object
@@ -7984,7 +7993,7 @@ def _suppress_global_linear_ds_write_precision_delta_8616(diff: object) -> None:
 def compare_x86_16_tail_validation_summaries(
     before: X86_16TailValidationSummary,
     after: X86_16TailValidationSummary,
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Compare two tail-validation summaries and return normalized deltas."""
     field_name: object
     changed = False
@@ -8077,7 +8086,7 @@ def compare_x86_16_tail_validation_summaries(
 def _compare_entry_premises_8616(
     before: X86_16TailValidationSummary,
     after: X86_16TailValidationSummary,
-    diff: object,
+    diff: dict[str, TailValidationValue],
 ) -> None:
     """Require identical explicit conditions and prevent unconditional promotion."""
     after_premise: object
@@ -8097,9 +8106,9 @@ def _compare_entry_premises_8616(
 
 
 def _typed_stack_condition_pair_8616(
-    condition_delta: object,
-    control_delta: object,
-) -> object:
+    condition_delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+) -> tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None:
     """Return the normalized stack/global condition pair when the shape holds."""
 
     added = tuple(str(value) for value in iter(condition_delta.get("added", ()) or ()))
@@ -8122,7 +8131,7 @@ def _typed_stack_condition_pair_8616(
 
 
 @cython.ccall
-def _suppress_typed_stack_condition_storage_delta_8616(diff: object) -> None:
+def _suppress_typed_stack_condition_storage_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify a typed local-store condition replacing a wider global alias.
 
     The branch validator separately proves the final predicate against ConditionIR
@@ -8161,7 +8170,7 @@ def _suppress_typed_stack_condition_storage_delta_8616(diff: object) -> None:
 
 
 @cython.ccall
-def _control_body_call_addr_tokens_8616(values: Sequence[str]) -> object:
+def _control_body_call_addr_tokens_8616(values: Sequence[str]) -> set[str]:
     value: object
     tokens: set[str] = set()
     for value in values:
@@ -8188,13 +8197,13 @@ def _control_body_call_token_counter_8616(values: Sequence[str]) -> Counter[str]
 
 
 @cython.ccall
-def _is_control_body_call_fingerprint_token_8616(value: object) -> cython.bint:
+def _is_control_body_call_fingerprint_token_8616(value: str) -> cython.bint:
     if value in {"<indirect>", "name:<indirect>", "<unknown-call>"}:
         return True
     return value.startswith(("addr:", "name:"))
 
 
-def _split_control_flow_body_call_effect_8616(value: object) -> object:
+def _split_control_flow_body_call_effect_8616(value: str) -> tuple[str, tuple[str, ...]] | None:
     char: object
     idx: object
     if "-body-calls:" not in value:
@@ -8216,7 +8225,7 @@ def _split_control_flow_body_call_effect_8616(value: object) -> object:
     return None
 
 
-def _canonicalize_structuring_precision_condition_text_8616(value: object) -> object:
+def _canonicalize_structuring_precision_condition_text_8616(value: str) -> str:
     value = _canonicalize_local_stack_abi_int_width_8616(value)
 
     def _replace_linear_ds(match: re.Match[str]) -> str:
@@ -8229,7 +8238,7 @@ def _canonicalize_structuring_precision_condition_text_8616(value: object) -> ob
     )
 
 
-def _canonicalize_structuring_precision_effect_8616(value: object) -> object:
+def _canonicalize_structuring_precision_effect_8616(value: str) -> str | None:
     split: object
     value = _canonicalize_embedded_helper_call_tokens_for_compare_8616(
         _canonicalize_structuring_precision_condition_text_8616(value)
@@ -8262,9 +8271,9 @@ def _canonicalize_structuring_precision_counter_8616(values: Sequence[str]) -> C
 
 
 def _collect_structuring_precision_suppressed_fields_8616(
-    delta: object,
-    allowed_fields: object,
-) -> object:
+    delta: dict[str, TailValidationValue],
+    allowed_fields: set[str],
+) -> dict[str, dict[str, tuple[str, ...]]] | None:
     """Collect nonempty field deltas limited to the allowed field set."""
     field_delta: object
     field_name: object
@@ -8286,8 +8295,8 @@ def _collect_structuring_precision_suppressed_fields_8616(
 
 
 def _callsite_int_helper_control_gate_8616(
-    helper_delta: object,
-    control_delta: object,
+    helper_delta: dict[str, tuple[str, ...]],
+    control_delta: dict[str, tuple[str, ...]],
 ) -> cython.bint:
     """Return whether helper and body-call targets share an identity."""
 
@@ -8307,7 +8316,7 @@ def _callsite_int_helper_control_gate_8616(
     return any(value in body_targets for value in iter(helper_added))
 
 
-def _stack_writes_int_width_gate_8616(stack_delta: object) -> cython.bint:
+def _stack_writes_int_width_gate_8616(stack_delta: dict[str, tuple[str, ...]]) -> cython.bint:
     """Return whether stack writes only narrow DOS int locals to size2."""
 
     added_stack = stack_delta["added"]
@@ -8319,7 +8328,7 @@ def _stack_writes_int_width_gate_8616(stack_delta: object) -> cython.bint:
     return not any(count > added_canonical.get(key, 0) for key, count in builtins.iter(removed_canonical.items()))
 
 
-def _conditions_canonical_gate_8616(condition_delta: object) -> cython.bint:
+def _conditions_canonical_gate_8616(condition_delta: dict[str, tuple[str, ...]]) -> cython.bint:
     """Return whether added/removed conditions canonicalize identically."""
 
     added_conditions = Counter(
@@ -8332,7 +8341,7 @@ def _conditions_canonical_gate_8616(condition_delta: object) -> cython.bint:
 
 
 def _callsite_int_precision_field_gates_8616(
-    suppressed: object,
+    suppressed: dict[str, dict[str, tuple[str, ...]]],
 ) -> cython.bint:
     """Return whether all optional per-field precision gates pass."""
     condition_delta: object
@@ -8367,7 +8376,7 @@ def _callsite_int_precision_field_gates_8616(
 
 
 @cython.ccall
-def _suppress_structuring_callsite_target_local_int_precision_delta_8616(diff: object) -> None:
+def _suppress_structuring_callsite_target_local_int_precision_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify structuring-only precision when the same loop helper remains.
 
     This comparison accepts a narrow before/after bundle produced when
@@ -8402,8 +8411,8 @@ def _suppress_structuring_callsite_target_local_int_precision_delta_8616(diff: o
 
 
 def _void_return_exit_condition_pair_8616(
-    condition_delta: object,
-) -> object:
+    condition_delta: dict[str, tuple[str, ...]],
+) -> tuple[str, str] | None:
     """Return the normalized added/inverted-removed condition pair."""
 
     condition_added = tuple(value for value in iter(condition_delta["added"]) if value != "const:True")
@@ -8422,10 +8431,10 @@ def _void_return_exit_condition_pair_8616(
 
 @cython.ccall
 def _void_return_exit_control_gate_8616(
-    control_delta: object,
-    added_condition: object,
-    removed_condition: object,
-    helper_target: object,
+    control_delta: dict[str, tuple[str, ...]],
+    added_condition: str,
+    removed_condition: str,
+    helper_target: str,
 ) -> cython.bint:
     """Return whether control effects match the expected guard fold."""
 
@@ -8445,9 +8454,9 @@ def _void_return_exit_control_gate_8616(
 
 
 def _void_return_exit_helper_target_8616(
-    helper_delta: object,
-    return_delta: object,
-) -> object:
+    helper_delta: dict[str, tuple[str, ...]],
+    return_delta: dict[str, tuple[str, ...]],
+) -> str | None:
     """Return the single removed helper target when the shape gates pass."""
 
     helper_added = helper_delta["added"]
@@ -8463,7 +8472,7 @@ def _void_return_exit_helper_target_8616(
 
 
 @cython.ccall
-def _suppress_void_return_loop_exit_guard_structuring_delta_8616(diff: object) -> None:
+def _suppress_void_return_loop_exit_guard_structuring_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify while(true)+void-exit guard normalization.
 
     Structuring can turn ``while (true) { if (exit) return; body; }`` into a
@@ -8523,9 +8532,9 @@ def _suppress_void_return_loop_exit_guard_structuring_delta_8616(diff: object) -
             field_delta["removed"] = ()
 
 def _inverse_guard_condition_control_parts_8616(
-    condition_delta: object,
-    control_delta: object,
-) -> object:
+    condition_delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None:
     """Return condition/control tuples when they invert one guard exactly."""
 
     condition_added = _boundary_tuple_8616(
@@ -8555,7 +8564,7 @@ def _inverse_guard_condition_control_parts_8616(
 
 def _inverse_guard_register_suppression_8616(
     register_delta: TailValidationValue,
-    suppressed: object,
+    suppressed: dict[str, dict[str, tuple[str, ...]]],
 ) -> cython.bint:
     """Validate the optional register delta (AX add only) and record it."""
 
@@ -8575,7 +8584,7 @@ def _inverse_guard_register_suppression_8616(
 
 
 @cython.ccall
-def _suppress_loop_continue_exit_guard_inverse_structuring_delta_8616(diff: object) -> None:
+def _suppress_loop_continue_exit_guard_inverse_structuring_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify loop continue guard vs machine exit-branch guard inversion.
 
     A structured loop commonly prints the condition for continuing the loop
@@ -8624,10 +8633,10 @@ def _suppress_loop_continue_exit_guard_inverse_structuring_delta_8616(diff: obje
             field_delta["removed"] = ()
 
 def _inverse_guard_condition_parts_8616(
-    condition_delta: object,
+    condition_delta: dict[str, TailValidationValue],
     before: Mapping[str, TailValidationValue],
     after: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[tuple[str, ...], tuple[str, ...], str, str] | None:
     """Validate the inverse-guard condition delta and return its parts."""
 
     condition_added = _boundary_tuple_8616(
@@ -8663,12 +8672,12 @@ def _inverse_guard_condition_parts_8616(
 
 
 def _inverse_guard_control_parts_8616(
-    control_delta: object,
+    control_delta: dict[str, TailValidationValue],
     before: Mapping[str, TailValidationValue],
     after: Mapping[str, TailValidationValue],
-    removed_condition: object,
-    inverted_condition: object,
-) -> object:
+    removed_condition: str,
+    inverted_condition: str,
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """Validate the else-fold control-flow delta and return added/removed."""
     split_else: object
 
@@ -8715,11 +8724,11 @@ def _inverse_guard_control_parts_8616(
 
 @cython.ccall
 def _inverse_guard_delta_stability_gate_8616(
-    delta: object,
-    precision: object,
+    delta: dict[str, TailValidationValue],
+    precision: dict[str, TailValidationValue],
     before: Mapping[str, TailValidationValue],
     after: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[dict[str, TailValidationValue], dict[str, TailValidationValue]] | None:
     """Return the condition/control delta maps when the entry gates pass."""
     condition_delta: object
     control_delta: object
@@ -8740,7 +8749,7 @@ def _inverse_guard_delta_stability_gate_8616(
 
 
 @cython.ccall
-def _suppress_if_else_inverse_guard_structuring_delta_8616(diff: object) -> None:
+def _suppress_if_else_inverse_guard_structuring_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify an empty-then inverse guard folded into one direct if body.
 
     angr may initially represent ``if (x == 0) {} else { call(); }`` and later
@@ -8802,7 +8811,7 @@ def _suppress_if_else_inverse_guard_structuring_delta_8616(diff: object) -> None
 @cython.ccall
 def _delta_other_fields_stable_8616(
     delta: Mapping[str, TailValidationValue],
-    excluded: object,
+    excluded: frozenset[str],
 ) -> cython.bint:
     """Return whether every non-excluded delta field has no add/remove."""
     field_delta: object
@@ -8819,11 +8828,11 @@ def _delta_other_fields_stable_8616(
 
 
 def _suppress_removed_else_membership_8616(
-    delta: object,
-    control_delta: object,
-    control_removed: object,
+    delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+    control_removed: tuple[str, ...],
     before: Mapping[str, TailValidationValue],
-    precision: object,
+    precision: dict[str, TailValidationValue],
 ) -> cython.bint:
     """Accept an else-body membership loss covered by the helper multiset."""
     value: object
@@ -8852,12 +8861,12 @@ def _suppress_removed_else_membership_8616(
 
 
 def _suppress_added_membership_8616(
-    delta: object,
-    control_delta: object,
-    control_added: object,
-    normalized_added_parts: object,
+    delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+    control_added: tuple[str, ...],
+    normalized_added_parts: list[tuple[str, tuple[str, ...]]],
     after: Mapping[str, TailValidationValue],
-    precision: object,
+    precision: dict[str, TailValidationValue],
 ) -> cython.bint:
     """Accept an added-only body-call superset covered by helper evidence."""
     _added_prefix: object
@@ -8880,8 +8889,8 @@ def _suppress_added_membership_8616(
 
 
 def _added_parts_cover_removed_parts_8616(
-    added_parts: object,
-    removed_parts: object,
+    added_parts: list[tuple[str, tuple[str, ...]]],
+    removed_parts: list[tuple[str, tuple[str, ...]]],
 ) -> cython.bint:
     """Return whether added body-call parts strictly cover every removal."""
     match_idx: object
@@ -8935,7 +8944,7 @@ def _helper_multiset_stable_gate_8616(
 
 
 def _membership_control_parts_8616(
-    control_delta: object,
+    control_delta: dict[str, TailValidationValue],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return the string-normalized control add/remove tuples."""
 
@@ -8949,12 +8958,12 @@ def _membership_control_parts_8616(
 
 
 def _suppress_added_removed_membership_8616(
-    delta: object,
-    control_delta: object,
-    control_added: object,
-    control_removed: object,
+    delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+    control_added: tuple[str, ...],
+    control_removed: tuple[str, ...],
     after: Mapping[str, TailValidationValue],
-    precision: object,
+    precision: dict[str, TailValidationValue],
 ) -> None:
     """Suppress the added-removed if-body membership supersets that survive."""
 
@@ -8987,7 +8996,7 @@ def _suppress_added_removed_membership_8616(
 
 
 @cython.ccall
-def _suppress_if_body_call_membership_structuring_delta_8616(diff: object) -> None:
+def _suppress_if_body_call_membership_structuring_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify an if-body call membership refinement with no call-count change.
 
     The pre-structuring surface can know a branch condition and all helper
@@ -9494,7 +9503,7 @@ def _suppress_unresolved_call_argument_precision_structuring_delta_8616(diff: ob
     control_delta["removed"] = ()
 
 
-def _suppress_helper_calls_accounted_by_control_body_calls_8616(diff: object) -> None:
+def _suppress_helper_calls_accounted_by_control_body_calls_8616(diff: dict[str, TailValidationValue]) -> None:
     """Suppress top-level helper-call accounting loss when body-call evidence remains.
 
     Some postprocess cleanup can change how validation walks helper calls:
@@ -9550,7 +9559,7 @@ def _suppress_helper_calls_accounted_by_control_body_calls_8616(diff: object) ->
     helper_delta["removed"] = ()
 
 
-def _control_body_call_effect_without_calls_8616(value: object, removed_calls: object) -> object:
+def _control_body_call_effect_without_calls_8616(value: str, removed_calls: set[str]) -> str | None:
     """Return a body-call effect fingerprint with selected helper calls removed."""
     split: object
     split = _split_control_flow_body_call_effect_8616(value)
@@ -9563,7 +9572,7 @@ def _control_body_call_effect_without_calls_8616(value: object, removed_calls: o
     return f"{prefix}{','.join(kept)}" if kept else None
 
 
-def _canonical_control_flow_effect_for_compare_8616(value: object) -> object:
+def _canonical_control_flow_effect_for_compare_8616(value: str) -> str:
     """Return the canonical validation-comparison form for one control-flow effect."""
     offset: object
     split: object
@@ -9602,7 +9611,7 @@ def _canonical_control_flow_effect_for_compare_8616(value: object) -> object:
 
 def _helper_removed_delta_parts_8616(
     helper_delta: TailValidationValue,
-) -> object:
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """Return helper add/remove tuples only for a pure removal delta."""
 
     if not isinstance(helper_delta, dict):
@@ -9620,7 +9629,7 @@ def _helper_removed_delta_parts_8616(
 
 def _removed_helpers_accounted_in_after_text_8616(
     after: Mapping[str, TailValidationValue],
-    removed_call_tokens: object,
+    removed_call_tokens: set[str],
 ) -> cython.bint:
     """Return whether every removed helper still appears in after evidence."""
 
@@ -9633,10 +9642,10 @@ def _removed_helpers_accounted_in_after_text_8616(
 
 
 def _control_body_call_delta_gate_8616(
-    control_delta: object,
-    removed_calls: object,
+    control_delta: dict[str, TailValidationValue],
+    removed_calls: set[str],
     after: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """Return control tuples when every change stays in body-call effects."""
     reduced: object
     added_effect: object
@@ -9666,7 +9675,7 @@ def _control_body_call_delta_gate_8616(
 
 
 @cython.ccall
-def _suppress_helper_calls_accounted_by_conditions_8616(diff: object) -> None:
+def _suppress_helper_calls_accounted_by_conditions_8616(diff: dict[str, TailValidationValue]) -> None:
     """Suppress helper-call loss when the same calls remain in condition evidence."""
     after: object
     control_delta: object
@@ -9712,19 +9721,19 @@ def _suppress_helper_calls_accounted_by_conditions_8616(diff: object) -> None:
     control_delta["removed"] = ()
 
 @cython.ccall
-def _value_mentions_helper_target_8616(value: object, helper_target: object) -> cython.bint:
+def _value_mentions_helper_target_8616(value: str, helper_target: str) -> cython.bint:
     """Return whether a validation fingerprint references a helper target."""
     return helper_target in value or f"call:{helper_target}" in value
 
 
-def _loop_body_write_effect_has_only_register_carriers_8616(value: object) -> cython.bint:
+def _loop_body_write_effect_has_only_register_carriers_8616(value: str) -> cython.bint:
     """Return whether a loop body-write effect contains only register carriers."""
     locations: object
     locations = _control_flow_loop_body_write_locations_8616(value)
     return locations is not None and all(location.startswith("reg:") for location in iter(locations))
 
 
-def _after_control_mentions_helper_as_loop_evidence_8616(after_controls: Sequence[str], helper_target: object) -> cython.bint:
+def _after_control_mentions_helper_as_loop_evidence_8616(after_controls: Sequence[str], helper_target: str) -> cython.bint:
     """Return whether after-summary loop evidence still accounts for a helper."""
     return any(
         _value_mentions_helper_target_8616(value, helper_target)
@@ -9734,9 +9743,9 @@ def _after_control_mentions_helper_as_loop_evidence_8616(after_controls: Sequenc
 
 
 def _no_condition_change_carrier_arm_8616(
-    control_added: object,
-    control_removed: object,
-    helper_removed: object,
+    control_added: tuple[str, ...],
+    control_removed: tuple[str, ...],
+    helper_removed: tuple[str, ...],
 ) -> cython.bint:
     """Accept loop carriers absorbed into existing loop-head evidence."""
     value: object
@@ -9764,11 +9773,11 @@ def _no_condition_change_carrier_arm_8616(
 
 
 def _carrier_arm_added_loop_kind_8616(
-    added_condition: object,
-    control_added: object,
-    helper_removed: object,
+    added_condition: str,
+    control_added: tuple[str, ...],
+    helper_removed: tuple[str, ...],
     condition_mentions_removed_helper: cython.bint,
-) -> object:
+) -> str | None:
     """Return the loop kind when the added controls match the carrier shape."""
 
     loop_kinds = ("while", "for", "dowhile", "do-while")
@@ -9796,10 +9805,10 @@ def _carrier_arm_added_loop_kind_8616(
 
 
 def _carrier_arm_removed_controls_gate_8616(
-    loop_kind: object,
-    removed_break_condition: object,
-    control_removed: object,
-    helper_removed: object,
+    loop_kind: str,
+    removed_break_condition: str | None,
+    control_removed: tuple[str, ...],
+    helper_removed: tuple[str, ...],
 ) -> cython.bint:
     """Return whether the removed controls match the carrier fold shape."""
 
@@ -9830,11 +9839,11 @@ def _carrier_arm_removed_controls_gate_8616(
 
 
 def _condition_change_carrier_arm_8616(
-    condition_added: object,
-    condition_removed: object,
-    control_added: object,
-    control_removed: object,
-    helper_removed: object,
+    condition_added: tuple[str, ...],
+    condition_removed: tuple[str, ...],
+    control_added: tuple[str, ...],
+    control_removed: tuple[str, ...],
+    helper_removed: tuple[str, ...],
 ) -> cython.bint:
     """Accept a restructured loop condition carrying the removed helper."""
     loop_kind: object
@@ -9873,7 +9882,7 @@ def _condition_change_carrier_arm_8616(
     )
 
 
-def _suppress_loop_condition_call_result_carrier_delta_8616(diff: object) -> None:
+def _suppress_loop_condition_call_result_carrier_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify a call-result carrier disappearing into a structured loop condition.
 
     Structuring can turn ``while (true)`` plus a helper-backed compare carrier
@@ -9961,7 +9970,7 @@ def _suppress_loop_condition_call_result_carrier_delta_8616(diff: object) -> Non
 
 
 @cython.ccall
-def _suppress_flags_register_write_condition_transfer_delta_8616(diff: object) -> None:
+def _suppress_flags_register_write_condition_transfer_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     delta: object
     precision: object
     register_delta: object
@@ -9991,8 +10000,8 @@ def _suppress_flags_register_write_condition_transfer_delta_8616(diff: object) -
 
 
 def _call_feeder_control_gate_8616(
-    control_added: object,
-    register_added: object,
+    control_added: tuple[TailValidationValue, ...],
+    register_added: tuple[TailValidationValue, ...],
 ) -> cython.bint:
     """Return whether control effects prove a loop-body call feeding a register."""
 
@@ -10005,7 +10014,7 @@ def _call_feeder_control_gate_8616(
     return any(any(str(reg) in value for reg in iter(register_added)) for value in iter(control_added))
 
 
-def _suppress_void_return_loop_call_feeder_delta_8616(diff: object) -> None:
+def _suppress_void_return_loop_call_feeder_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     control_delta: object
     delta: object
     precision: object
@@ -10041,7 +10050,7 @@ def _suppress_void_return_loop_call_feeder_delta_8616(diff: object) -> None:
     control_delta["added"] = ()
     control_delta["removed"] = ()
 
-def _control_flow_loop_body_write_locations_8616(value: object) -> object:
+def _control_flow_loop_body_write_locations_8616(value: str) -> tuple[str, ...] | None:
     """Parse top-level write locations from a loop-body effect fingerprint."""
     char: object
     idx: object
@@ -10069,7 +10078,7 @@ def _control_flow_loop_body_write_locations_8616(value: object) -> object:
 
 
 @cython.ccall
-def _split_control_flow_loop_body_write_effect_8616(value: object) -> object:
+def _split_control_flow_loop_body_write_effect_8616(value: str) -> tuple[str, tuple[str, ...]] | None:
     locations = _control_flow_loop_body_write_locations_8616(value)
     if not locations:
         return None
@@ -10080,7 +10089,7 @@ def _split_control_flow_loop_body_write_effect_8616(value: object) -> object:
     return value[:idx], locations
 
 
-def _indexed_span_evidenced_location_8616(location: object, spans: object) -> cython.bint:
+def _indexed_span_evidenced_location_8616(location: str, spans: tuple[tuple[int, int], ...]) -> cython.bint:
     """Return whether one location lies inside an evidenced span."""
 
     offset = _tail_validation_ds_global_write_offset_8616(location)
@@ -10089,8 +10098,8 @@ def _indexed_span_evidenced_location_8616(location: object, spans: object) -> cy
 
 def _indexed_global_delta_parts_8616(
     delta: Mapping[str, TailValidationValue],
-    spans: object,
-) -> object:
+    spans: tuple[tuple[int, int], ...],
+) -> tuple[tuple[TailValidationValue, ...], tuple[TailValidationValue, ...]] | None:
     """Return global add/remove tuples when every changed byte is evidenced."""
     control_delta: object
     global_delta: object
@@ -10117,7 +10126,7 @@ def _indexed_global_delta_parts_8616(
 @cython.ccall
 def _indexed_control_location_parts_8616(
     control_delta: TailValidationValue,
-) -> object:
+) -> tuple[Counter[str], Counter[str]] | None:
     """Return added/removed location counters from one control-effect pair."""
     after_split: object
     before_split: object
@@ -10188,7 +10197,7 @@ def indexed_segmented_global_precision_delta_8616(
 
 def _read_carrier_delta_parts_8616(
     delta: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[str, str, str, tuple[str, ...], tuple[str, ...]] | None:
     """Return carrier/condition/control parts for an exact load replacement."""
     condition_delta: object
     control_delta: object
@@ -10234,11 +10243,11 @@ def _read_carrier_delta_parts_8616(
 @cython.ccall
 def _read_carrier_site_matches_8616(
     site: TailValidationValue,
-    removed_register: object,
-    before_condition: object,
-    after_condition: object,
-    control_removed: object,
-    control_added: object,
+    removed_register: str,
+    before_condition: str,
+    after_condition: str,
+    control_removed: tuple[str, ...],
+    control_added: tuple[str, ...],
 ) -> cython.bint:
     """Return whether one evidence site proves the carrier replacement."""
     effect: object
@@ -10303,14 +10312,14 @@ def indexed_global_read_carrier_precision_delta_8616(
 
 def _dword_zero_test_condition_parts_8616(
     condition_delta: TailValidationValue,
-    control_added: object,
-    control_removed: object,
-    touched_fields: object,
-) -> object:
+    control_added: tuple[TailValidationValue, ...],
+    control_removed: tuple[TailValidationValue, ...],
+    touched_fields: set[str],
+) -> tuple[str | None, str | None] | None:
     """Resolve the condition add/remove pair for a dword zero-test delta."""
 
-    condition_added: object = None
-    condition_removed: object = None
+    condition_added: str | None = None
+    condition_removed: str | None = None
     if touched_fields == {"conditions", "control_flow_effects"}:
         if not isinstance(condition_delta, Mapping):
             return None
@@ -10338,9 +10347,9 @@ def _dword_zero_test_condition_parts_8616(
 @cython.ccall
 def _dword_zero_test_matched_condition_pair_8616(
     evidence: Sequence[DwordGlobalZeroTestEvidence8616],
-    condition_added: object,
-    condition_removed: object,
-) -> object:
+    condition_added: str | None,
+    condition_removed: str | None,
+) -> tuple[str, str] | None:
     """Match the condition substitution against one piece of binary evidence."""
     compare_op: object
     item: object
@@ -10365,7 +10374,7 @@ def _dword_zero_test_matched_condition_pair_8616(
 
 def _dword_zero_test_control_parts_8616(
     delta: Mapping[str, TailValidationValue],
-) -> object:
+) -> tuple[set[str], TailValidationValue, tuple[TailValidationValue, ...], tuple[TailValidationValue, ...]] | None:
     """Resolve and validate the control-effect tuples for a dword zero-test."""
     control_delta: object
 
@@ -10433,14 +10442,14 @@ def dword_global_zero_test_precision_delta_8616(
     return operator.eq(Counter(control_added), expected_added)
 
 
-def _is_local_stack_body_write_precision_effect_8616(value: object) -> cython.bint:
+def _is_local_stack_body_write_precision_effect_8616(value: str) -> cython.bint:
     locations = _control_flow_loop_body_write_locations_8616(value)
     if not locations:
         return False
     return all(location.startswith(("stack_slot:SS:BP-", "stack:-")) for location in iter(locations))
 
 
-def _suppress_straight_line_local_stack_write_precision_delta_8616(diff: object) -> None:
+def _suppress_straight_line_local_stack_write_precision_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify added straight-line local scratch writes with no observable use."""
     delta: object
     precision: object
@@ -10474,8 +10483,8 @@ def _suppress_straight_line_local_stack_write_precision_delta_8616(diff: object)
 
 @cython.ccall
 def _loop_body_write_precision_inputs_8616(
-    diff: object,
-) -> object:
+    diff: dict[str, TailValidationValue],
+) -> tuple[dict[str, TailValidationValue], dict[str, TailValidationValue], dict[str, TailValidationValue], tuple[str, ...], tuple[str, ...]] | None:
     """Resolve the delta pieces and prove no return/write overlap."""
     control_delta: object
     delta: object
@@ -10512,8 +10521,8 @@ def _loop_body_write_precision_inputs_8616(
 
 
 def _mixed_stack_write_precision_8616(
-    added: object,
-    removed: object,
+    added: tuple[object, ...],
+    removed: tuple[object, ...],
 ) -> tuple[cython.bint, set[str]]:
     """Match added/removed body-write effects onto local-BP supersets."""
     match_idx: object
@@ -10557,8 +10566,8 @@ def _mixed_stack_write_precision_8616(
 
 
 def _stack_writes_delta_gate_8616(
-    delta: object,
-) -> object:
+    delta: dict[str, TailValidationValue],
+) -> tuple[tuple[str, ...], object] | None:
     """Gate the stack_writes delta; returns (added, stack_delta) or None."""
     stack_delta: object
 
@@ -10577,7 +10586,7 @@ def _stack_writes_delta_gate_8616(
     return added_stack_writes, stack_delta
 
 
-def _suppress_loop_body_local_stack_write_precision_delta_8616(diff: object) -> None:
+def _suppress_loop_body_local_stack_write_precision_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     inputs: object
     stack_gate: object
     inputs = _loop_body_write_precision_inputs_8616(diff)
@@ -10614,7 +10623,7 @@ def _suppress_loop_body_local_stack_write_precision_delta_8616(diff: object) -> 
         stack_delta["removed"] = ()
 
 
-def _canonicalize_local_stack_abi_int_width_8616(value: object) -> object:
+def _canonicalize_local_stack_abi_int_width_8616(value: str) -> str:
     def _replace(match: re.Match[str]) -> str:
         return f"stack_slot:SS:BP{match.group('offset').lower()}:size2"
 
@@ -10622,10 +10631,10 @@ def _canonicalize_local_stack_abi_int_width_8616(value: object) -> object:
 
 
 def _local_stack_abi_width_field_delta_8616(
-    field_name: object,
+    field_name: str,
     field_delta: TailValidationValue,
-    allowed_fields: object,
-) -> object:
+    allowed_fields: set[str],
+) -> tuple[dict[str, tuple[str, ...]], bool] | None:
     """Return the suppressed entry + width-token flag for one delta field."""
 
     if not isinstance(field_delta, dict):
@@ -10649,7 +10658,7 @@ def _local_stack_abi_width_field_delta_8616(
 
 
 @cython.ccall
-def _suppress_local_stack_abi_int_width_delta_8616(diff: object) -> None:
+def _suppress_local_stack_abi_int_width_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Suppress source-backed host-int width noise for the same local BP slot.
 
     Source C parsed on the host can spell a DOS ``int`` stack local as size4
@@ -10694,21 +10703,21 @@ def _suppress_local_stack_abi_int_width_delta_8616(diff: object) -> None:
 class _SwitchHelperDeltaParts8616:
     """Typed add/remove tuples for the five switch-helper delta fields."""
 
-    helper_added: object
-    helper_removed: object
-    register_added: object
-    register_removed: object
-    return_added: object
-    return_removed: object
-    condition_added: object
-    condition_removed: object
-    control_added: object
-    control_removed: object
+    helper_added: tuple[TailValidationValue, ...]
+    helper_removed: tuple[TailValidationValue, ...]
+    register_added: tuple[TailValidationValue, ...]
+    register_removed: tuple[TailValidationValue, ...]
+    return_added: tuple[TailValidationValue, ...]
+    return_removed: tuple[TailValidationValue, ...]
+    condition_added: tuple[TailValidationValue, ...]
+    condition_removed: tuple[TailValidationValue, ...]
+    control_added: tuple[TailValidationValue, ...]
+    control_removed: tuple[TailValidationValue, ...]
 
 
 @cython.ccall
 def _switch_helper_delta_parts_8616(
-    delta: object,
+    delta: dict[str, TailValidationValue],
 ) -> _SwitchHelperDeltaParts8616 | None:
     """Extract add/remove tuples when all five delta fields are present."""
     condition_delta: object
@@ -10770,7 +10779,7 @@ def _switch_helper_return_shape_gate_8616(parts: _SwitchHelperDeltaParts8616) ->
     )
 
 
-def _suppress_switch_helper_structuring_precision_delta_8616(diff: object) -> None:
+def _suppress_switch_helper_structuring_precision_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Classify a multi-guard switch decision tree becoming structured cases."""
     delta: object
     field_delta: object
@@ -10811,7 +10820,7 @@ def _suppress_switch_helper_structuring_precision_delta_8616(diff: object) -> No
             field_delta["removed"] = ()
 
 @cython.ccall
-def _const_return_i16_value_8616(value: object) -> int | None:
+def _const_return_i16_value_8616(value: str) -> int | None:
     if not isinstance(value, str) or not value.startswith("const:"):
         return None
     try:
@@ -10821,9 +10830,9 @@ def _const_return_i16_value_8616(value: object) -> int | None:
 
 
 def _signed_i16_return_pair_8616(
-    return_delta: object,
-    control_delta: object,
-) -> object:
+    return_delta: dict[str, TailValidationValue],
+    control_delta: dict[str, TailValidationValue],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None:
     """Return the signed/i16 return + if:else tuples when the shape holds."""
 
     return_added = _boundary_tuple_8616(
@@ -10852,7 +10861,7 @@ def _signed_i16_return_pair_8616(
 
 
 @cython.ccall
-def _suppress_signed_i16_return_else_structuring_delta_8616(diff: object) -> None:
+def _suppress_signed_i16_return_else_structuring_delta_8616(diff: dict[str, TailValidationValue]) -> None:
     """Suppress signed/unsigned 16-bit return spelling drift after structuring."""
     control_delta: object
     delta: object
@@ -10884,14 +10893,14 @@ def _suppress_signed_i16_return_else_structuring_delta_8616(diff: object) -> Non
 
 
 @cython.ccall
-def _switch_helper_structured_return_8616(value: object) -> cython.bint:
+def _switch_helper_structured_return_8616(value: str) -> cython.bint:
     if value.startswith("const:"):
         return True
     return "stack_slot:SS:BP+" in value and value.startswith(("Add(", "Shl(", "Mul("))
 
 
 @cython.ccall
-def _switch_helper_unstructured_return_8616(value: object) -> cython.bint:
+def _switch_helper_unstructured_return_8616(value: str) -> cython.bint:
     if value.startswith("const:"):
         return True
     if "CFakeVariable" in value and "Mul(reg:ss,const:16)" in value:
@@ -10902,7 +10911,7 @@ def _switch_helper_unstructured_return_8616(value: object) -> cython.bint:
 
 
 @cython.ccall
-def _switch_helper_condition_fingerprint_8616(value: object) -> cython.bint:
+def _switch_helper_condition_fingerprint_8616(value: str) -> cython.bint:
     if value.startswith("if:"):
         value = value[len("if:") :]
     if value == "else":
@@ -10916,7 +10925,7 @@ def _switch_helper_condition_fingerprint_8616(value: object) -> cython.bint:
     )
 
 
-def format_x86_16_tail_validation_diff(validation: object) -> object:
+def format_x86_16_tail_validation_diff(validation: dict[str, TailValidationValue]) -> str:
     """Format a tail-validation comparison for diagnostic output."""
     delta: object
     field_delta: object
@@ -10945,8 +10954,8 @@ def format_x86_16_tail_validation_diff(validation: object) -> object:
     return "; ".join(parts) if parts else "observable whole-tail delta present"
 
 
-def _format_x86_16_tail_validation_timing_suffix(validation: Mapping[str, TailValidationValue]) -> object:
-    def _impl() -> object:
+def _format_x86_16_tail_validation_timing_suffix(validation: Mapping[str, TailValidationValue]) -> str:
+    def _impl() -> str:
         collect_after_ms: object
         collect_before_ms: object
         compare_ms: object
@@ -10985,7 +10994,7 @@ def _format_x86_16_tail_validation_timing_suffix(validation: Mapping[str, TailVa
 
 
 @cython.ccall
-def build_x86_16_tail_validation_verdict(stage: object, validation: object) -> str:
+def build_x86_16_tail_validation_verdict(stage: str, validation: dict[str, TailValidationValue]) -> str:
     """Build a stable user-facing verdict for one tail-validation stage."""
     mode: object
     status: object
@@ -11031,17 +11040,17 @@ def describe_x86_16_tail_validation_scope() -> dict[str, TailValidationValue]:
 def build_x86_16_tail_validation_cached_result(
     *,
     owner: TailValidationValue,
-    stage: object,
-    mode: object,
-    before_fingerprint: object,
-    after_fingerprint: object,
+    stage: str,
+    mode: str,
+    before_fingerprint: str,
+    after_fingerprint: str,
     before_summary: X86_16TailValidationSummary,
     after_summary: X86_16TailValidationSummary,
     semantic_failure_scope: TailSemanticFailureScope8616 = TailSemanticFailureScope8616.ALL_AFTER,
-) -> object:
+) -> dict[str, TailValidationValue]:
     """Compare summaries through the validation cache owned by a stage object."""
 
-    def _impl() -> object:
+    def _impl() -> dict[str, TailValidationValue]:
         comparisons: object
         cache = _tail_validation_validation_cache_store(owner)
         comparisons = cache.get("comparisons", {})

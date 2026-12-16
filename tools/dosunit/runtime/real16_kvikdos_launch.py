@@ -12,6 +12,7 @@ import stat
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from inertia.frontend.real16_bios_clock8616 import BIOS_CLOCK_ROLLOVER_ADDRESS
 from inertia.frontend.real16_device_info_response8616 import DeviceInfoPolicy, DeviceInformation
 from inertia.frontend.real16_kvikdos_launch import (
     KVIKDOS_ENV_SEGMENT,
@@ -66,6 +67,7 @@ class KvikdosLaunch:
             fs=registers.fs, gs=registers.gs,
             extra_memory=(
                 InitialMemoryRegion(SegOffset(0, 0), initial_vectors()),
+                InitialMemoryRegion(SegOffset(0, BIOS_CLOCK_ROLLOVER_ADDRESS), b"\0"),
                 # run.c assigns PATH to the DOS executable directory, then
                 # writes a second NUL, one additional string and argv[0].
                 InitialMemoryRegion(

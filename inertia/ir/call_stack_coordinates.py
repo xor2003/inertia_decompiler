@@ -20,8 +20,7 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
-import typing
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import field
@@ -31,9 +30,6 @@ from typing import TYPE_CHECKING
 import cython
 
 from .core import MemSpace
-
-CallStackCoordinateSource8616 = typing.TypeVar("CallStackCoordinateSource8616")
-CalleeStackCallResult8616 = typing.TypeVar("CalleeStackCallResult8616")
 
 if TYPE_CHECKING:
     from inertia.semantics.call_stack_coordinate_source import CallStackCoordinateSource8616
@@ -70,7 +66,7 @@ class IRCallStackCoordinateObservation8616:
     closed: cython.bint
     complete: cython.bint
 
-    def to_dict(self) -> object:
+    def to_dict(self) -> dict[str, object]:
         """Serialize the immediate immutable coordinate view without rechecking."""
         return self.coordinates._observation_payload(
             self.callee_return_sp_delta, self.sp_delta_proven,
@@ -97,7 +93,7 @@ _AMBIENT_OBSERVATION_MEMO_8616: ContextVar[CallStackCoordinateObservationMemo861
 
 @contextmanager
 def call_stack_coordinate_observation_scope_8616(
-) -> Iterator[CallStackCoordinateObservationMemo8616]:
+) -> Generator[CallStackCoordinateObservationMemo8616]:
     """Share one fresh observation per coordinates object inside one synchronous consumer.
 
     A consumer that serializes or compares several projections of the same
@@ -165,7 +161,7 @@ class IRCallArgumentTop8616:
     anchor: CallArgumentAnchorKind8616
     top_offset_bytes: cython.longlong
     extent_bytes: cython.longlong
-    push_instruction_addrs: object
+    push_instruction_addrs: tuple[int, ...]
 
     @property
     def valid(self) -> cython.bint:
@@ -225,7 +221,7 @@ class IRCallStackCoordinates8616:
     argument_top: IRCallArgumentTop8616 | None = None
     callee_sp_proof: CalleeStackCallResult8616 | None = None
     source: CallStackCoordinateSource8616 | None = field(default=None, compare=False, repr=False)
-    refusals: object = field(default=(), compare=True)
+    refusals: tuple[CallStackCoordinateRefusal8616, ...] = field(default=(), compare=True)
     raw_fact_count: cython.longlong = 0
     normalized_fact_count: cython.longlong = 0
     classified_fact_count: cython.longlong = 0
@@ -359,7 +355,7 @@ class IRCallStackCoordinates8616:
             self, delta, self.net_sp_delta if proven else None, proven, closed, complete,
         )
 
-    def to_dict(self) -> object:
+    def to_dict(self) -> dict[str, object]:
         """Serialize this coordinate decomposition for diagnostics."""
         return self.observe().to_dict()
 

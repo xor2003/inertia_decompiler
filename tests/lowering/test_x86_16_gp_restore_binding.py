@@ -322,6 +322,136 @@ def test_prove_untouched_restore_only_from_current_complete_body(mutation):
     assert unchanged_restore(cg, (tree,), fact, 0x1000) == (mutation in ("none", "disjoint", "pair", "pointer", "segment", "pointer_arg", "insert", "other_local"))
 
 
+def _exit_value(codegen, literal, void_return, local_offset=None):
+    """Construct a direct exit value without consuming a register."""
+    if void_return:
+        return None
+    if local_offset is None:
+        return c.CConstant(literal, SimTypeShort(False), codegen=codegen)
+    return c.CVariable(
+        SimStackVariable(local_offset, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen,
+    )
+
+
+@pytest.mark.parametrize(("fault", "void_return", "local_offset"), [
+    pytest.param(None, False, None, id="constants"),
+    pytest.param(None, True, None, id="void"),
+    pytest.param(None, False, -4, id="stack_local"),
+    pytest.param("return_overlap", False, -2, id="return_overlap"),
+    pytest.param("native_overlap", False, -6, id="native_overlap"),
+    *(pytest.param(fault, False, None, id=fault) for fault in (
+        "untagged_return", "overlapping_read", "post_restore_read", "indexed_load",
+        "save_bypass", "return_value_tag", "shared_save", "coordinate_overlap", "register_return",
+    )),
+])
+def test_materialize_si_snapshot_sharing_native_return(fault, void_return, local_offset):
+    """Preserve one SI save and restore it along every proven C return path."""
+    from inertia.ir import IRValue, MemSpace
+    from inertia.lowering.gp_word_assignment import CGPWordAssignment8616
+    from inertia.lowering.gp_word_runtime import GPRegisterRuntimeABI8616, select_gp_runtime_abi_8616
+
+    codegen = _codegen()
+    select_gp_runtime_abi_8616(codegen, GPRegisterRuntimeABI8616.COHERENT_WORD_VIEWS)
+    si = IRValue(MemSpace.REG, name="si", size=2)
+    fact = replace(
+        _artifact().facts[0],
+        saved_instruction_addr=0x1010,
+        restore_instruction_addr=0x1020,
+        block_addr=0x1020,
+        saved_register="si",
+        restore_register="si",
+        stack_offsets=(-6, -5),
+    )
+    restore_instructions = [IRInstr("MOV", si, (), addr=0x1020)]
+    from inertia.ir.core import AddressStatus, IRAddress, SegmentOrigin
+
+    base = "si" if fault == "indexed_load" else "sp"
+    address = IRAddress(MemSpace.SS, (base,), size=1, status=AddressStatus.STABLE,
+                        segment_origin=SegmentOrigin.PROVEN, expr=("segmented_linear", "ss", base))
+    restore_instructions.append(IRInstr("LOAD", None, (address,), addr=0x1021))
+    if fault == "post_restore_read":
+        restore_instructions.append(IRInstr("MOV", None, (si,), addr=0x1021))
+    restore_instructions.append(IRInstr("RET", None, (), addr=0x1022))
+    ir = IRFunctionArtifact(function_addr=0x1000, blocks=(
+        IRBlock(addr=0x1000, successor_addrs=(0x1010, 0x101A) if fault == "save_bypass" else (0x1010,)),
+        IRBlock(addr=0x1010, instrs=(IRInstr("MOV", None, (si,), addr=0x1010),),
+                successor_addrs=(0x1015, 0x101A)),
+        IRBlock(addr=0x1015, instrs=(IRInstr("CALL", None, (), addr=0x1015),),
+                successor_addrs=(0x1020,)),
+        IRBlock(addr=0x101A, successor_addrs=(0x1020,)),
+        IRBlock(addr=0x1020, instrs=tuple(restore_instructions)),
+    ))
+    codegen._inertia_vex_ir_artifact = ir
+    codegen._inertia_stack_register_restore_artifact_8616 = replace(
+        _artifact(), facts=(fact,), source_artifact=ir,
+    )
+
+    return_tags = {"ins_addr": 0x1022}
+    first_value = _exit_value(codegen, 7, void_return)
+    first_return = c.CReturn(first_value, codegen=codegen, tags=return_tags)
+    second_value = _exit_value(codegen, 9, void_return, local_offset)
+    second_return_tags = return_tags
+    if fault == "untagged_return":
+        second_return_tags = {}
+    elif fault == "return_value_tag":
+        assert second_value is not None
+        second_value.tags = return_tags
+        second_return_tags = {"ins_addr": 0x101A}
+    elif fault == "register_return":
+        second_value = runtime_gp_state_expr_8616("si", codegen=codegen, function_addr=0x1000)
+    second_return = c.CReturn(second_value, codegen=codegen, tags=second_return_tags)
+    call = c.CFunctionCall("other", None, [], codegen=codegen, tags={"ins_addr": 0x1015})
+    condition_offset = -6 if fault == "coordinate_overlap" else 2
+    condition = c.CVariable(SimStackVariable(condition_offset, 2, base="bp"),
+                            variable_type=SimTypeShort(False), codegen=codegen)
+    if fault == "coordinate_overlap":
+        from inertia.lowering.stack_variable_coordinates import record_stack_variable_coordinate_projection_8616
+
+        record_stack_variable_coordinate_projection_8616(
+            codegen, variable=condition.variable, cvar=condition, bp_offset=-6, entry_sp_offset=-8, size=2,
+        )
+    first_branch = c.CStatements([call, first_return], codegen=codegen)
+    second_branch = c.CStatements([second_return], codegen=codegen)
+    shared_write = _assignment(codegen, condition, 0x1016)
+    first_branch.statements.insert(0, shared_write)
+    second_branch.statements.insert(0, shared_write)
+    selection = c.CIfElse([(condition, first_branch)], else_node=second_branch, codegen=codegen)
+    statements = [selection]
+    _add_save_pair("pair", codegen, statements)
+    if fault == "shared_save":
+        save_container = c.CStatements(statements[:2], codegen=codegen)
+        statements[:2] = [save_container]
+        first_branch.statements.insert(1, save_container)
+    if fault == "overlapping_read":
+        read = _assignment(codegen, c.CVariable(SimStackVariable(-12, 1, base="bp"),
+                     variable_type=SimTypeChar(False), codegen=codegen), 0x1016)
+        read.rhs = _restore(codegen, -2, 0x1020).rhs.lhs
+        first_branch.statements.insert(1, read)
+    codegen.cfunc.statements = root = c.CStatements(statements, codegen=codegen)
+
+    if fault is not None:
+        original_body = tuple(root.statements), tuple(first_branch.statements), tuple(second_branch.statements)
+        with pytest.raises(PipelineHardError, match="classified but none materialized"):
+            materialize_gp_stack_restores_8616(codegen)
+        assert original_body == (tuple(root.statements), tuple(first_branch.statements), tuple(second_branch.statements))
+        return
+
+    assert materialize_gp_stack_restores_8616(codegen)
+    expected_pair = (0x1010, 0x1020, "si")
+    snapshots = [statement for statement in root.statements if statement.tags
+                 and statement.tags.get("inertia_x86_16_gp_stack_save") == expected_pair]
+    assert len(snapshots) == 1
+    assert root.statements.index(snapshots[0]) < root.statements.index(selection)
+    assert first_branch.statements[0] is second_branch.statements[0] is shared_write
+    assert first_branch.statements[1] is call
+    for branch, return_node in ((first_branch, first_return), (second_branch, second_return)):
+        assert branch.statements[-1] is return_node
+        assert isinstance(branch.statements[-2], CGPWordAssignment8616)
+    assert first_return.retval is first_value
+    assert second_return.retval is second_value
+    assert not materialize_gp_stack_restores_8616(codegen)
+
+
 def _spill_view(cg, word, fault):
     """Retain both read operands after structure projection."""
     from angr.sim_type import SimStruct

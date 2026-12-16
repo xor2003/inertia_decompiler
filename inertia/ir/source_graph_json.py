@@ -36,7 +36,7 @@ _encode_json = _load_encoder_8616()
 
 
 @cython.ccall
-def canonical_json_dumps_8616(payload: object) -> object:
+def canonical_json_dumps_8616(payload: object) -> str:
     """Emit the validated graph exactly as compact, sorted stdlib JSON.
 
     UTF-8 text and DEL have different escaping in the accelerator. Accepted
@@ -68,7 +68,7 @@ if _load_encoder_8616() is not None:
 
 
 @cython.ccall
-def canonical_json_dumps_presorted_8616(payload: object) -> object:
+def canonical_json_dumps_presorted_8616(payload: object) -> str:
     """Emit identical bytes when every contained dict is already sorted.
 
     ``canonical_json_dumps_8616`` re-sorts every record in C on each call;

@@ -9,16 +9,17 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
-from dataclasses import asdict, dataclass
+import operator
+from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, cast
 
+import cython
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeInt, SimTypeLong, SimTypeShort
 from archinfo import Arch
@@ -27,14 +28,12 @@ from .authoritative_function_prototypes import (
     authoritative_function_prototype_8616,
     publish_authoritative_function_prototype_8616,
 )
-import operator
-import builtins
 
 
 class _Memory(Protocol):
     """Current loader memory boundary."""
 
-    def load(self, addr: cython.longlong, size: cython.longlong) -> object:
+    def load(self, addr: cython.longlong, size: cython.longlong) -> bytes:
         """Read current loaded native bytes."""
         ...
 
@@ -42,7 +41,7 @@ class _Memory(Protocol):
 class _Object(Protocol):
     """Original native source identity boundary."""
 
-    binary: object
+    binary: str | None
     mapped_base: cython.longlong
     min_addr: cython.longlong
     max_addr: cython.longlong
@@ -75,7 +74,7 @@ class _Project(Protocol):
     arch: Arch
     loader: _Loader
     kb: _KB
-    _inertia_scalar_interfaces_8616: object
+    _inertia_scalar_interfaces_8616: dict[int, ScalarInterface8616]
 
 
 class _Function(Protocol):
@@ -84,7 +83,7 @@ class _Function(Protocol):
     addr: cython.longlong
     size: cython.longlong
     prototype: object
-    block_addrs_set: object
+    block_addrs_set: set[int]
 
     def get_block_size(self, addr: cython.longlong) -> int | None:
         """Return the retained exact native block size without relifting."""
@@ -112,23 +111,23 @@ class ScalarType8616:
 class ScalarInterface8616:
     """Accepted callee interface; never authorizes effects or termination."""
     target: cython.longlong
-    source_sha256: object
+    source_sha256: str
     mapped_base: cython.longlong
-    arch_name: object
+    arch_name: str
     arch_bits: cython.longlong
     native_size: cython.longlong
-    native_sha256: object
-    payload_sha256: object
-    arguments: object
+    native_sha256: str
+    payload_sha256: str
+    arguments: tuple[ScalarType8616, ...]
     result: ScalarType8616
 
-    def to_record(self) -> object:
+    def to_record(self) -> dict[str, object]:
         """Encode strict scalar records on the existing JSON transport."""
         return asdict(self)
 
 
 @cython.ccall
-def _source(project: _Project) -> object:
+def _source(project: _Project) -> str:
     """Bind the original file bytes, not a mutable filename alone."""
     binary: object
     main_object = project.loader.main_object
@@ -172,7 +171,7 @@ def _native_extent(function: _Function, target: cython.longlong) -> int | None:
 
 
 def scalar_interface_for_result_8616(
-    project: object, target: cython.longlong, payload: object, *, function: object | None = None,
+    project: object, target: cython.longlong, payload: str, *, function: object | None = None,
 ) -> ScalarInterface8616 | None:
     """Export only an already published exact-arity scalar interface."""
     native_size: object
@@ -205,7 +204,7 @@ def scalar_interface_for_result_8616(
     )
 
 
-def _validate_interface_digests(record: object) -> None:
+def _validate_interface_digests(record: dict[str, object]) -> None:
     """Require exact SHA-256 values at the JSON boundary."""
     name: object
     for name in ('source_sha256', 'native_sha256', 'payload_sha256'):
@@ -264,8 +263,9 @@ def attach_scalar_interface_8616(project: object, receipt: ScalarInterface8616) 
         result = constructor(value.signed).with_arch(surface.arch)
         if operator.ne(result.size, value.width * 8):
             raise ValueError("scalar kind/width contradict target ABI")
-        return result
-    prototype = SimTypeFunction(tuple(simtype(item) for item in iter(receipt.arguments)), simtype(receipt.result)).with_arch(surface.arch)
+        return cast(SimTypeInt | SimTypeChar, result)
+    unbound = SimTypeFunction(tuple(simtype(item) for item in iter(receipt.arguments)), simtype(receipt.result))
+    prototype = cast(SimTypeFunction, unbound.with_arch(surface.arch))
     published = publish_authoritative_function_prototype_8616(
         surface, receipt.target, prototype, source=PrototypeSource.CCA_DECOMPILER,
     )

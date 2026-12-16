@@ -14,13 +14,15 @@ Refuse ambiguous facts; never infer calls from rendered C, names, or samples.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+from dataclasses import field
 from functools import partial
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -29,6 +31,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFunctionCall,
     CIfElse,
     CReturn,
+    CStatement,
     CStatements,
     CUnaryOp,
     CVariable,
@@ -83,16 +86,13 @@ from .call_return_store_placement import (
 )
 from .condition_replay import bind_condition_replay_identity_8616
 from .expression_substitution import replace_exact_expression_8616
-import dataclasses
-import operator
-import builtins
 
 
 class _CallReturnFunction8616(Protocol):
     """Exact callee surface required to construct one structured call."""
 
     addr: cython.longlong
-    name: object
+    name: str
 
 
 class _CallReturnFunctionManager8616(Protocol):
@@ -126,10 +126,10 @@ class _CallReturnCodegen8616(Protocol):
 
     cfunc: _CallReturnCFunction8616
     _inertia_typed_conditions: object
-    _inertia_callsite_summary_inventory_8616: object
-    _inertia_callsite_summaries: object
+    _inertia_callsite_summary_inventory_8616: dict[int, CallsiteSummary8616]
+    _inertia_callsite_summaries: dict[int, CallsiteSummary8616]
     _inertia_call_return_condition_stats_8616: CallReturnConditionStats8616
-    _inertia_call_return_store_bridges_8616: object
+    _inertia_call_return_store_bridges_8616: dict[int, CallReturnStoreBridgeRecord8616]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -151,7 +151,7 @@ class CallReturnStoreBridgeRecord8616:
     """Durable typed proof that one callsite was bound through its result store."""
 
     callsite_addr: cython.longlong
-    return_register: object
+    return_register: str
     reused_carrier_count: cython.longlong
 
 
@@ -166,7 +166,7 @@ class _StoredCallReturnConditionResult8616:
 
 
 @cython.ccall
-def structured_condition_key_8616(expression: object) -> object:
+def structured_condition_key_8616(expression: object) -> tuple[int, int] | None:
     """Return one exact typed condition instruction/block identity."""
     block_addr: object
     ins_addr: object
@@ -186,8 +186,8 @@ def structured_condition_key_8616(expression: object) -> object:
 @cython.ccall
 def _condition_from_structured_callsite_identity_8616(
     expression: object,
-    inventory: object,
-    conditions_by_block: object,
+    inventory: dict[int, CallsiteSummary8616],
+    conditions_by_block: dict[int, ConditionIR],
 ) -> ConditionIR | None:
     """Select one condition from exact structured callsite return-block identity."""
     condition: object
@@ -210,12 +210,12 @@ def _condition_from_structured_callsite_identity_8616(
 
 
 @cython.ccall
+@cython.locals(register=object)
 def _return_register_slice_8616(
     project: _CallReturnProject8616,
     summary: CallsiteSummary8616,
-) -> object:
+) -> tuple[int, int] | None:
     """Resolve the summary return register through the active architecture."""
-    register: object
     register_name = summary.return_register
     if not isinstance(register_name, str):
         return None
@@ -234,7 +234,7 @@ def _is_constant_value_8616(value: object) -> cython.bint:
 @cython.ccall
 def _is_return_register_value_8616(
     value: object,
-    register_slice: object,
+    register_slice: tuple[int, int],
 ) -> cython.bint:
     """Return whether one typed IR operand is the exact return register."""
     return (
@@ -248,7 +248,7 @@ def _is_return_register_value_8616(
 @cython.ccall
 def _condition_tests_return_register_8616(
     condition: ConditionIR,
-    register_slice: object,
+    register_slice: tuple[int, int],
 ) -> cython.bint:
     """Prove an equality-family zero test of the exact return register."""
     if condition.op not in {"eq", "ne", "zero", "nonzero"}:
@@ -267,7 +267,7 @@ def _condition_tests_return_register_8616(
 @cython.ccall
 def _expression_return_register_count_8616(
     expression: object,
-    register_slice: object,
+    register_slice: tuple[int, int],
 ) -> cython.longlong:
     """Count exact structured return-register carriers in one condition."""
     node: object
@@ -284,7 +284,7 @@ def _expression_return_register_count_8616(
 @cython.ccall
 def _replace_return_register_8616(
     expression: CExpression,
-    register_slice: object,
+    register_slice: tuple[int, int],
     replacement: CExpression,
 ) -> CExpression:
     """Replace the single exact return-register leaf in a condition."""
@@ -416,7 +416,7 @@ def _resolve_store_assignment_8616(
 ) -> _StoreBinding8616 | None:
     """Resolve the store assignment plus any bridge/adjacent placement."""
     assignment: object
-    store_placement: object
+    store_placement: CallReturnStorePlacement8616 | None
     assignment = _unique_call_assignment_8616(root, call)
     store_placement = None
     bridge_placement: CallReturnStorePlacement8616 | None = None
@@ -450,7 +450,7 @@ def _resolve_store_assignment_8616(
 @cython.ccall
 def _retarget_return_slice_8616(
     root: object,
-    register_slice: object,
+    register_slice: tuple[int, int],
     destination: CVariable,
 ) -> cython.bint:
     """Retarget returns carrying the proven register slice to the local."""
@@ -470,17 +470,17 @@ def _retarget_return_slice_8616(
 
 
 @cython.ccall
+@cython.locals(reused_carrier_count=object)
 def _materialize_stack_destination_8616(
     codegen: object,
     root: object,
     expression: CExpression,
     summary: CallsiteSummary8616,
-    register_slice: object,
-    summary_map: object,
+    register_slice: tuple[int, int],
+    summary_map: dict[int, CallsiteSummary8616],
     binding: _StoreBinding8616,
 ) -> _StoredCallReturnConditionResult8616 | None:
     """Bind a proven stack destination store and retarget return carriers."""
-    reused_carrier_count: object
     assignment = binding.assignment
     destination = assignment.lhs
     if not isinstance(destination, CVariable):
@@ -532,7 +532,7 @@ def _materialize_stack_destination_8616(
 def _register_slice_call_definitions_8616(
     root: object,
     call: CFunctionCall,
-    register_slice: object,
+    register_slice: tuple[int, int],
 ) -> cython.longlong:
     """Count assignments defining the register slice from this call."""
     return sum(
@@ -549,7 +549,7 @@ def _register_slice_call_definitions_8616(
 @cython.ccall
 def _replace_return_slice_node_8616(
     node: object,
-    register_slice: object,
+    register_slice: tuple[int, int],
     destination: CVariable,
 ) -> object:
     """Replace a cloned register carrier in the condition or return branch."""
@@ -564,7 +564,7 @@ def _replace_return_slice_node_8616(
 @cython.ccall
 def _replace_return_statement_node_8616(
     node: object,
-    register_slice: object,
+    register_slice: tuple[int, int],
     destination: CVariable,
 ) -> object:
     """Replace only return statements carrying this proven call result."""
@@ -584,8 +584,8 @@ def _materialize_register_slice_8616(
     root: object,
     expression: CExpression,
     summary: CallsiteSummary8616,
-    register_slice: object,
-    summary_map: object,
+    register_slice: tuple[int, int],
+    summary_map: dict[int, CallsiteSummary8616],
     binding: _StoreBinding8616,
 ) -> _StoredCallReturnConditionResult8616 | None:
     """Rebind a cloned register-slice assignment to a fresh stack local."""
@@ -652,8 +652,8 @@ def _materialize_stored_return_condition_8616(
     expression: CExpression,
     body: object,
     summary: CallsiteSummary8616,
-    register_slice: object,
-    summary_map: object,
+    register_slice: tuple[int, int],
+    summary_map: dict[int, CallsiteSummary8616],
 ) -> _StoredCallReturnConditionResult8616 | None:
     """Bind a value-return store and its branch to one exact stack local."""
     binding: object
@@ -683,7 +683,7 @@ def _materialize_stored_return_condition_8616(
 def _remove_redundant_return_bridge_8616(
     root: object,
     destination: CVariable,
-    register_slice: object,
+    register_slice: tuple[int, int],
     call_assignment: CAssignment,
 ) -> None:
     """Remove a redundant register-to-stack bridge only for a stack destination."""
@@ -692,7 +692,7 @@ def _remove_redundant_return_bridge_8616(
     destination_variable = destination.variable
     if not isinstance(destination_variable, SimStackVariable):
         return
-    for container in (root, ) + tuple(_iter_c_nodes_deep_8616(root)):
+    for container in (root, *tuple(_iter_c_nodes_deep_8616(root))):
         if not isinstance(container, CStatements):
             continue
         statements = list(container.statements or ())
@@ -723,7 +723,7 @@ def _remove_redundant_return_bridge_8616(
 
 @cython.ccall
 def _return_summaries_8616(
-    inventory: object,
+    inventory: dict[int, CallsiteSummary8616],
 ) -> dict[cython.longlong, CallsiteSummary8616]:
     """Index return-used condition/value summaries by return address."""
     return {
@@ -742,11 +742,11 @@ def _return_summaries_8616(
 
 
 @cython.ccall
+@cython.locals(recorded_condition=object)
 def _condition_indexes_8616(
-    conditions: object,
+    conditions: tuple[ConditionIR, ...],
 ) -> tuple[dict[tuple[cython.longlong, cython.longlong], ConditionIR], dict[cython.longlong, ConditionIR]]:
     """Index conditions by (src, block) key and unique block membership."""
-    recorded_condition: object
     condition_by_key = {
         (condition.src_insn, condition.block_addr): condition
         for condition in iter(conditions)
@@ -772,12 +772,12 @@ class _CallReturnConditionRun8616:
     codegen: _CallReturnCodegen8616
     typed_project: _CallReturnProject8616
     root: CStatements
-    inventory: object
-    condition_by_key: object
-    conditions_by_block: object
-    summaries_by_return: object
-    summary_map: object
-    store_bridge_records: object
+    inventory: dict[int, CallsiteSummary8616]
+    condition_by_key: dict[tuple[int, int], ConditionIR]
+    conditions_by_block: dict[int, ConditionIR]
+    summaries_by_return: dict[int, CallsiteSummary8616]
+    summary_map: dict[int, CallsiteSummary8616]
+    store_bridge_records: dict[int, CallReturnStoreBridgeRecord8616]
     raw: cython.longlong = 0
     normalized: cython.longlong = 0
     classified: cython.longlong = 0
@@ -785,7 +785,7 @@ class _CallReturnConditionRun8616:
     failed: cython.longlong = 0
     store_bridges: cython.longlong = 0
     reused_carriers: cython.longlong = 0
-    store_bridge_return_registers: object = field(default_factory=set)
+    store_bridge_return_registers: set[str] = field(default_factory=set)
     changed: cython.bint = False
     register_assignment_index: CallReturnRegisterIndex8616 | None = None
 
@@ -837,9 +837,9 @@ class _CallReturnConditionRun8616:
         self,
         node: CIfElse,
         expression: CExpression,
-        body: object,
+        body: CStatement | None,
         summary: CallsiteSummary8616,
-        register_slice: object,
+        register_slice: tuple[int, int],
     ) -> None:
         """Materialize a value-return callsite store into the condition."""
         bridge_record: object
@@ -885,21 +885,20 @@ class _CallReturnConditionRun8616:
             self.register_assignment_index.invalidate()
         self.register_assignment_index = None
 
+    @cython.locals(existing_call=object, replacement=object)
     def _exact_placement_arm(
         self,
         node: CIfElse,
         expression: CExpression,
-        body: object,
+        body: CStatement | None,
         condition: ConditionIR,
         summary: CallsiteSummary8616,
-        register_slice: object,
+        register_slice: tuple[int, int],
         target_addr: cython.longlong,
         existing_count: cython.longlong,
         placement: CallReturnRegisterPlacement8616,
     ) -> None:
         """Retarget an exact placed register assignment to the callsite call."""
-        existing_call: object
-        replacement: object
         existing_call = placement.call
         if (
             existing_call is None
@@ -949,7 +948,7 @@ class _CallReturnConditionRun8616:
     def _unbound_placement_replacement(
         self,
         expression: CExpression,
-        register_slice: object,
+        register_slice: tuple[int, int],
         target_addr: cython.longlong,
         existing_call: CFunctionCall,
     ) -> CExpression | None:
@@ -973,7 +972,7 @@ class _CallReturnConditionRun8616:
         self,
         node: CIfElse,
         expression: CExpression,
-        body: object,
+        body: CStatement | None,
         condition: ConditionIR,
         summary: CallsiteSummary8616,
         target_addr: cython.longlong,
@@ -998,10 +997,10 @@ class _CallReturnConditionRun8616:
         self,
         node: CIfElse,
         expression: CExpression,
-        body: object,
+        body: CStatement | None,
         condition: ConditionIR,
         summary: CallsiteSummary8616,
-        register_slice: object,
+        register_slice: tuple[int, int],
         target_addr: cython.longlong,
     ) -> None:
         """Introduce the proven callsite into a condition lacking the call."""
@@ -1087,10 +1086,10 @@ class _CallReturnConditionRun8616:
         self,
         node: CIfElse,
         expression: CExpression,
-        body: object,
+        body: CStatement | None,
         condition: ConditionIR,
         summary: CallsiteSummary8616,
-        register_slice: object,
+        register_slice: tuple[int, int],
         target_addr: cython.longlong,
     ) -> None:
         """Materialize a condition-return callsite into the if/else node."""

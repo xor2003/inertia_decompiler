@@ -6,13 +6,12 @@ Responsibility: owns final-output refusal checks for unresolved decompiler text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-import re
-from dataclasses import dataclass
-import dataclasses
 import builtins
+import dataclasses
+import re
+
+import cython
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -20,7 +19,7 @@ class DecompilationQualityAssessment:
     """Final-output quality verdict and the markers that triggered it."""
 
     reject_as_decompiled: cython.bint
-    markers: object
+    markers: tuple[str, ...]
 
 
 _RAW_IR_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -83,7 +82,7 @@ _BP_STACK_LOCAL_DECL_RE = re.compile(
 )
 
 
-def _bp_stack_locals_read_without_assignment(rendered_text: object) -> tuple[str, ...]:
+def _bp_stack_locals_read_without_assignment(rendered_text: str) -> tuple[str, ...]:
     """Return named BP locals that are read but never assigned.
 
     This is a final quality gate, not semantic recovery. A stack local that
@@ -122,7 +121,7 @@ def _bp_stack_locals_read_without_assignment(rendered_text: object) -> tuple[str
 
 
 @cython.ccall
-def _code_only_text(rendered_text: object) -> str:
+def _code_only_text(rendered_text: str) -> str:
     code_lines = [
         line.strip()
         for line in builtins.iter(rendered_text.splitlines())
@@ -132,7 +131,7 @@ def _code_only_text(rendered_text: object) -> str:
 
 
 @cython.ccall
-def _unresolved_virtual_temporaries(code_only_text: object) -> tuple[str, ...]:
+def _unresolved_virtual_temporaries(code_only_text: str) -> tuple[str, ...]:
     """Return virtual-temp names referenced without an emitted C declaration."""
     referenced = set(_VIRTUAL_TEMP_RE.findall(code_only_text))
     declared = {
@@ -143,7 +142,7 @@ def _unresolved_virtual_temporaries(code_only_text: object) -> tuple[str, ...]:
     return tuple(sorted(referenced - declared))
 
 
-def assess_decompiled_c_text(rendered_text: object) -> DecompilationQualityAssessment:
+def assess_decompiled_c_text(rendered_text: str) -> DecompilationQualityAssessment:
     """Classify emitted C text as acceptable or unresolved IR-shaped output."""
 
     def _impl() -> DecompilationQualityAssessment:
@@ -173,7 +172,7 @@ def assess_decompiled_c_text(rendered_text: object) -> DecompilationQualityAsses
 
 
 @cython.ccall
-def assess_final_generated_c_text(rendered_text: object) -> DecompilationQualityAssessment:
+def assess_final_generated_c_text(rendered_text: str) -> DecompilationQualityAssessment:
     """Refuse final generated C that still exposes unresolved recovery state.
 
     The generic quality gate intentionally allows some ugly but honest C during

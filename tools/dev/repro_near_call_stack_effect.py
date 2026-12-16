@@ -1,4 +1,4 @@
-"""Layer: development diagnostics.
+"""Layer: Tooling.
 
 Responsibility: reproduce one native near-call stack-effect proof under a short wall budget.
 """
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 def _call_report(effect: CalleeStackCallResult8616) -> dict[str, object]:
     """Project source-bound evidence and its deepest retained typed failure."""
     body = effect.body
-    failures = [
+    failures: list[dict[str, object]] = [
         {"stage": stage, "reason": reason.value}
         for stage, reason in (
             ("call_stack_effect", effect.failure),
@@ -30,6 +30,9 @@ def _call_report(effect: CalleeStackCallResult8616) -> dict[str, object]:
         )
         if reason is not None
     ]
+    refusals = [row.to_dict() for row in effect.ir_refusals]
+    if refusals and not effect.complete:
+        failures.append({"stage": "callee_ir", "reason": refusals[0]["kind"], "refusals": refusals})
     return {
         "callsite": effect.callsite_addr,
         "continuation": effect.return_addr,
@@ -48,18 +51,27 @@ def _call_report(effect: CalleeStackCallResult8616) -> dict[str, object]:
     }
 
 
-def _probe(binary: Path, declared: Path, calls: list[list[int]]) -> list[dict[str, object]]:
+def _probe(binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None) -> list[dict[str, object]]:
     """Use the production project and proof owners without running the decompiler."""
     from inertia.cli.real16_declared_project import build_declared_project_8616
     from inertia.semantics.call_stack_coordinates import CallsiteMachineFrameKind8616
     from inertia.semantics.callee_stack_effects import prove_direct_callee_stack_effect_8616
     from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
-    boot = read_declared_real16_input_8616(declared, binary.read_bytes()).boot
-    project = build_declared_project_8616(
-        binary, declared, force_blob=False, base_addr=boot.image.load_segment << 4,
-        entry_point=boot.entry.linear(),
-    )
+    if declared is None:
+        from inertia.cli.project_loading import _build_project
+
+        if linear_base is None:
+            raise ValueError("The original image requires a linear load base")
+        project = _build_project(
+            binary, force_blob=False, base_addr=linear_base, entry_point=0, base_addr_is_linear=True,
+        )
+    else:
+        boot = read_declared_real16_input_8616(declared, binary.read_bytes()).boot
+        project = build_declared_project_8616(
+            binary, declared, force_blob=False, base_addr=boot.image.load_segment << 4,
+            entry_point=boot.entry.linear(),
+        )
     return [
         _call_report(prove_direct_callee_stack_effect_8616(
             project, site, continuation, target, CallsiteMachineFrameKind8616.NEAR,
@@ -78,7 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     started = monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--declared", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--declared", type=Path)
+    source.add_argument("--linear-base", type=_coordinate, help="Load the original image without a declared entry")
     parser.add_argument("--call", action="append", nargs=3, type=_coordinate, required=True,
                         metavar=("SITE", "CONTINUATION", "TARGET"))
     parser.add_argument("--out", type=Path, required=True)
@@ -86,12 +100,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     receipt: dict[str, object] = {
         "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
-        "declared_sha256": hashlib.sha256(args.declared.read_bytes()).hexdigest(),
+        "declared_sha256": hashlib.sha256(args.declared.read_bytes()).hexdigest() if args.declared else None,
+        "linear_base": args.linear_base,
         "budget_seconds": args.timeout,
         "requested_calls": args.call,
     }
     try:
-        calls = run_with_timeout_in_fork(lambda: _probe(args.binary, args.declared, args.call), timeout=args.timeout)
+        calls = run_with_timeout_in_fork(
+            lambda: _probe(args.binary, args.declared, args.call, args.linear_base),
+            timeout=args.timeout,
+        )
     except TimeoutError as error:
         receipt.update(status="timeout", detail=str(error))
         summary = "timeout"

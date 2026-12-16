@@ -10,15 +10,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
 import dataclasses
 import operator
+import typing
+from dataclasses import field
 
-LinearGlobalCarrierKey8616 = typing.TypeAliasType("LinearGlobalCarrierKey8616", tuple[str, int | str])
-LinearGlobalDecompositionResult8616 = typing.TypeAliasType("LinearGlobalDecompositionResult8616", tuple[
+import cython
+
+LinearGlobalCarrierKey8616 = typing.TypeAliasType("LinearGlobalCarrierKey8616", tuple[str, int | str])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+LinearGlobalDecompositionResult8616 = typing.TypeAliasType("LinearGlobalDecompositionResult8616", tuple[  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
     str | None,
     int,
     tuple[tuple[int, object], ...],
@@ -54,7 +55,7 @@ class LinearGlobalDecompositionCacheStats8616:
 class LinearGlobalDecompositionCache8616:
     """Request-owned cache keyed by exact generated-carrier identity."""
 
-    _entries: object = field(default_factory=dict)
+    _entries: dict[LinearGlobalCarrierKey8616, LinearGlobalDecompositionResult8616 | None] = field(default_factory=dict)
     _query_count: cython.longlong = 0
     _hit_count: cython.longlong = 0
     _miss_count: cython.longlong = 0

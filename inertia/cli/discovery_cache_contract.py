@@ -7,11 +7,12 @@ Forbidden: discovering functions or deriving call/return semantics from cached t
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass
+
+import cython
 
 from inertia.semantics.caller_return_use_contracts import (
     AxValueView8616,
@@ -23,8 +24,6 @@ from inertia.semantics.callsite_summary import (
     CallerReturnUseVerdict8616,
     CallsiteReturnUseKind8616,
 )
-import dataclasses
-import operator
 
 DISPLAY_CATALOG_CACHE_PAYLOAD_SCHEMA_8616: cython.longlong = 3
 
@@ -37,7 +36,7 @@ def _nonnegative_int_8616(value: object) -> cython.longlong:
     return value
 
 
-def _nonnegative_int_tuple_8616(value: object, *, field_name: object) -> object:
+def _nonnegative_int_tuple_8616(value: object, *, field_name: str) -> tuple[int, ...]:
     """Return a validated JSON integer list as an immutable tuple."""
     if not isinstance(value, list):
         raise ValueError(f"{field_name} must be a list")
@@ -56,7 +55,7 @@ class SourceRegionCatalogEvidence8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    failed_addrs: object
+    failed_addrs: tuple[int, ...]
 
     @property
     def complete(self) -> cython.bint:
@@ -87,8 +86,8 @@ def source_region_catalog_evidence_comment_8616(
 class DisplayCatalogCachePayload8616:
     """Validated display catalog and the exact evidence available when it was built."""
 
-    addrs: object
-    caller_return_use: object
+    addrs: tuple[int, ...]
+    caller_return_use: tuple[tuple[int, CallerReturnUseEvidence8616], ...]
     source_region: SourceRegionCatalogEvidence8616 | None
 
     def caller_return_use_by_addr(self) -> dict[cython.longlong, CallerReturnUseEvidence8616]:
@@ -198,7 +197,7 @@ def caller_return_use_evidence_record_8616(
 
 
 @cython.ccall
-def _assert_unused_verdict_closed_8616(counts: object) -> None:
+def _assert_unused_verdict_closed_8616(counts: dict[str, int]) -> None:
     """An unused verdict requires every classified fact accounted for."""
     if (
         counts["used_callsite_count"] != 0
@@ -212,8 +211,8 @@ def _assert_unused_verdict_closed_8616(counts: object) -> None:
 
 @cython.ccall
 def _assert_caller_return_count_closure_8616(
-    counts: object,
-    callsite_addrs: object,
+    counts: dict[str, int],
+    callsite_addrs: tuple[int, ...],
     verdict: CallerReturnUseVerdict8616,
 ) -> None:
     """Enforce the closed-loop counter invariants for caller-return evidence."""
@@ -330,21 +329,20 @@ def _source_region_from_record_8616(record: object) -> SourceRegionCatalogEviden
     return evidence
 
 
+@cython.locals(evidence=object, function_addr=object)
 def display_catalog_cache_record_8616(
-    addrs: object,
+    addrs: tuple[int, ...],
     caller_return_use_by_addr: Mapping[cython.longlong, CallerReturnUseEvidence8616],
-    source_region: object,
+    source_region: SourceRegionCatalogEvidence8616 | None,
 ) -> dict[str, object]:
     """Build a versioned JSON record preserving the complete discovery evidence state."""
-    evidence: object
-    function_addr: object
     normalized_addrs = tuple(_nonnegative_int_8616(addr) for addr in iter(addrs))
     if not normalized_addrs or operator.ne(len(normalized_addrs), len(set(normalized_addrs))):
         raise ValueError("display catalog addresses must be nonempty and unique")
     if source_region is not None and not source_region.complete:
         raise ValueError("refusing to cache an incomplete source-region catalog")
     caller_records: list[dict[str, object]] = []
-    for function_addr, evidence in sorted(tuple(caller_return_use_by_addr.items())):
+    for function_addr, evidence in sorted(caller_return_use_by_addr.items()):
         validated_addr = _nonnegative_int_8616(function_addr)
         if operator.ne(validated_addr, evidence.target_addr):
             raise ValueError("caller-return cache key and evidence target differ")

@@ -108,6 +108,33 @@ def test_store_verdicts_keep_caller_gap_and_outside_boundary_protection(monkeypa
     assert result is allowed and _bytes(seen[0]) == _bytes(spans)
 
 
+def test_boot_exit_rechecks_prefix_writes_against_newly_protected_callee():
+    """A write into a caller gap conflicts only once a callee owns those bytes."""
+    ctx, _artifact, _block, seed = _world()
+    ctx.manifest.update(((0x1000, 0x20), (0x1060, 0x20)))
+    seed.memory.apply_write(0x1040, 2, b"xy")
+
+    assert owner._boot_exit_write_failure_8616(ctx, seed.memory) is None
+
+    ctx.manifest.add((0x1041, 0x10))
+    assert owner._boot_exit_write_failure_8616(ctx, seed.memory) is (
+        owner.Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    )
+
+
+def test_boot_exit_write_recheck_reports_work_overrun():
+    """Exhaustion during the overlap check retains its typed resource cause."""
+    ctx, _artifact, _block, seed = _world()
+    ctx.manifest.add((0x1000, 0x100))
+    seed.memory.apply_write(0x1040, 1, b"x")
+    ctx.work_limit = ctx.work_units
+
+    assert owner._boot_exit_write_failure_8616(ctx, seed.memory) is (
+        owner.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+    )
+    assert ctx.work_units > ctx.work_limit
+
+
 def test_early_unknown_call_proof_keeps_original_work(monkeypatch):
     spans = (*( (0x1000 + index, 1) for index in range(50)), (0x1000, 100))
     monkeypatch.setattr(owner, "_consume_cross_call_boundary_8616", lambda *args: None)

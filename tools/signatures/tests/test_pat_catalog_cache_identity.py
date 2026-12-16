@@ -1,5 +1,9 @@
 """Catalog pattern caches follow catalog identity, not binary artifact paths."""
+import fcntl
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -86,3 +90,76 @@ def test_pattern_cache_identity_includes_literal_implementation(tmp_path, monkey
             omf_pat._omf_pat_tool_cache_fingerprint()
     finally:
         omf_pat._omf_pat_tool_cache_fingerprint.cache_clear()
+
+def test_concurrent_catalog_scans_build_one_provenance_index(tmp_path, monkeypatch):
+    """Concurrent cold matches must never publish competing pattern indexes."""
+    catalog = tmp_path / "runtime.pat"
+    catalog.write_text("90" * 32 + " 00 0000 0001 :0000 function\n---\n")
+    specs = tmp_path / "specs"
+    started = Event()
+    second_attempt = Event()
+    original_lock = fcntl.flock
+    original_write = omf_pat._write_slim_spec_artifacts
+    builds = []
+
+    def observe_lock(fd, operation):
+        if started.is_set():
+            second_attempt.set()
+        return original_lock(fd, operation)
+
+    def publish(*args, **kwargs):
+        builds.append(1)
+        started.set()
+        assert second_attempt.wait(3), "concurrent match did not join the catalog lock"
+        return original_write(*args, **kwargs)
+
+    monkeypatch.setattr(fcntl, "flock", observe_lock)
+    monkeypatch.setattr(omf_pat, "_write_slim_spec_artifacts", publish)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(signature_catalog._filtered_provenance_index, catalog, specs, ())
+        assert started.wait(3)
+        second = pool.submit(signature_catalog._filtered_provenance_index, catalog, specs, ())
+        assert first.result() == second.result()
+        assert len(first.result()) == 1
+    assert len(builds) == 1
+
+
+def test_pattern_readers_recheck_same_size_edits_in_process_and_on_disk(tmp_path):
+    catalog = tmp_path / "catalog.pat"
+    text = "90" * 32 + " 00 0000 0001 :0000 first ; mod=first | src=/rt.lib\n---\n"
+    catalog.write_text(text)
+    cache_dir = tmp_path / "specs"
+
+    def read():
+        (provenance,) = omf_pat.load_pat_provenance_index(catalog, cache_dir)
+        (slim,), store = omf_pat.load_slim_pat_match_specs(catalog, cache_dir)
+        assert store.record(slim.meta_index)[1] == ()
+        (full,) = omf_pat.load_cached_pat_regex_specs(catalog, cache_dir)
+        return provenance[0], slim.module_name, full.module_name
+
+    old = catalog.stat()
+    assert read() == ("/rt.lib", "first", "first")
+    catalog.write_text(text.replace("first", "other").replace("/rt.lib", "/nt.lib"))
+    os.utime(catalog, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert catalog.stat().st_size == old.st_size
+    assert read() == ("/nt.lib", "other", "other")
+    omf_pat.load_cached_pat_regex_specs.cache_clear()
+    omf_pat.load_slim_pat_match_specs.cache_clear()
+    omf_pat.load_pat_provenance_index.cache_clear()
+    assert read() == ("/nt.lib", "other", "other")
+
+
+@pytest.mark.parametrize("pattern", [
+    (), (None,), (None, None), (None, 0, 255, None, None, 171, None),
+    tuple(range(256)), (None, *range(256), None),
+])
+def test_pat_text_roundtrip_preserves_each_literal_and_wildcard(pattern):
+    expected = "".join(".." if item is None else f"{item:02X}" for item in pattern)
+    assert omf_pat._encode_pat_bytes(pattern) == expected
+    assert tuple(omf_pat._decode_pat_bytes(expected.lower())) == pattern
+
+
+@pytest.mark.parametrize("invalid", [-1, 256])
+def test_catalog_writer_rejects_non_byte_patterns(invalid):
+    with pytest.raises(ValueError):
+        omf_pat._encode_pat_bytes((None, invalid))

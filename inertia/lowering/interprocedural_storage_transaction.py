@@ -11,10 +11,12 @@ Forbidden: partial map updates, C-AST repair, or fallback signature inference.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from typing import Protocol, cast
+
+import cython
 
 from inertia.pipeline.errors import PipelineHardError
 
@@ -32,8 +34,6 @@ from .interprocedural_storage_contracts import (
 )
 from .interprocedural_storage_return_discard import discarded_return_publication_failure_8616
 from .interprocedural_storage_solver import resolve_program_storage_trials_8616
-import operator
-import builtins
 
 __all__ = [
     "accepted_callsite_storage_binding_8616",
@@ -163,7 +163,7 @@ def replace_function_storage_trials_8616(
     previous = program_storage_resolution_8616(project)
     trials_by_addr = {
         item.function_addr: item
-        for item in iter((() if previous is None else previous.function_trials))
+        for item in iter(() if previous is None else previous.function_trials)
     }
     trials_by_addr[trials.function_addr] = trials
     resolution = resolve_program_storage_trials_8616(
@@ -216,7 +216,7 @@ def accepted_callsite_storage_binding_8616(
 def accepted_stack_input_layout_8616(
     project: object,
     function_addr: cython.longlong,
-) -> object:
+) -> tuple[tuple[int, int], ...] | None:
     """Project one accepted contract to exact source-order ``BP+offset`` widths."""
     address: object
     contract: object

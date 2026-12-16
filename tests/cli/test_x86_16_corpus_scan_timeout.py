@@ -39,14 +39,14 @@ def test_scan_alarm_defers_async_timeout_inside_finalizer(
 def test_scan_alarm_raises_and_clears_outside_finalizer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    alarm_clears: list[bool] = []
+    alarm_calls: list[int] = []
     frame = inspect.currentframe()
     assert frame is not None
     monkeypatch.setattr(corpus_scan, "_SCAN_ACTIVE", True)
-    monkeypatch.setattr(corpus_scan, "_clear_alarm", lambda: alarm_clears.append(True))
+    monkeypatch.setattr(signal, "alarm", alarm_calls.append)
 
     with pytest.raises(corpus_scan.ScanTimeout, match="timed out"):
         corpus_scan._alarm_handler(signal.SIGALRM, frame)
 
     assert corpus_scan._SCAN_ACTIVE is False
-    assert alarm_clears == [True]
+    assert alarm_calls == [0]

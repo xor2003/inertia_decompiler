@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import inertia.cli.fork_timeout as fork_timeout
 from tests.cli.test_batch_decompile_scheduler import (
     _assert_dead,
     _assert_descendant_dead,
@@ -52,13 +51,31 @@ def test_complete_frame_nonexiting_child_keeps_deadline_and_sibling_progress(
     assert scheduler is not None
     pid_file = tmp_path / "stopped.pid"
     descendant_file = tmp_path / "descendant.pid"
-    original_write = fork_timeout._write_result
 
-    def stop_after_frame(fd: int, result: fork_timeout._ForkResult) -> None:
-        original_write(fd, result)
-        if result.kind is fork_timeout._ForkResultKind.OK and result.value == "stopped":
-            pid_file.write_text(str(os.getpid()), encoding="utf-8")
-            os.kill(os.getpid(), signal.SIGSTOP)
+    def arm_complete_frame_stop() -> None:
+        """Stop this worker after all bytes of its real result frame reach the pipe."""
+        real_write = os.write
+        remaining: int | None = None
+
+        def stop_after_frame(fd: int, data: bytes) -> int:
+            nonlocal remaining
+            if remaining is None:
+                assert len(data) == 8
+                remaining = int.from_bytes(data, "little")
+                assert remaining > 0
+                written = real_write(fd, data)
+                assert written == len(data)
+                return written
+
+            written = real_write(fd, data)
+            remaining -= written
+            assert remaining >= 0
+            if remaining == 0:
+                pid_file.write_text(str(os.getpid()), encoding="utf-8")
+                os.kill(os.getpid(), signal.SIGSTOP)
+            return written
+
+        monkeypatch.setattr(os, "write", stop_after_frame)
 
     def stopped_work() -> str:
         if with_descendant:
@@ -67,9 +84,9 @@ def test_complete_frame_nonexiting_child_keeps_deadline_and_sibling_progress(
                 time.sleep(30)
                 os._exit(0)
             descendant_file.write_text(str(descendant), encoding="utf-8")
+        arm_complete_frame_stop()
         return "stopped"
 
-    monkeypatch.setattr(fork_timeout, "_write_result", stop_after_frame)
     outcomes: list[tuple[int, JobEnd[str], float]] = []
     started = time.monotonic()
     try:

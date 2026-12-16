@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import hashlib
+import importlib
 import os
 import pickle
 import re
@@ -17,7 +18,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
-from functools import lru_cache
+from functools import lru_cache, update_wrapper
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +27,13 @@ from tools.signatures.pat_literal_filter import required_pat_literal
 from tools.signatures.pickle_cache import read_signature_pickle
 from tools.signatures.signature_matching_policy import signature_matching_disabled
 
+# The optional native backend exposes a dynamic third-party API.
 try:
-    import hyperscan as _hyperscan_module
-except ImportError:
-    # The optional extension exposes a dynamic third-party module API.
-    _hyperscan: Any = None
-else:
-    _hyperscan = _hyperscan_module
+    _hyperscan: Any = importlib.import_module("hyperscan")
+except ModuleNotFoundError as exc:
+    if exc.name != "hyperscan":
+        raise
+    _hyperscan = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class _OMFSegment:
     declared_length: int
     data: bytearray
     max_written_end: int = 0
+    written_ranges: list[tuple[int, int]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -272,6 +274,9 @@ class SlimPatMatchSpec:
 
     linker_references: tuple[PatLinkerReference, ...] = ()
     referenced_names: tuple[PatPublicName, ...] = ()
+
+
+type _PatMatchSpec = PatModule | CachedPatRegexSpec | SlimPatMatchSpec
 
 
 class PatSpecMetaStore:
@@ -795,13 +800,15 @@ class _PatSourceSnapshot:
     """Invocation-local fresh fingerprint and derived authoritative index."""
 
     digest: str
+    blob: bytes
     pattern_keys: frozenset[_PatProvenanceKey] | None = None
+    private_segments: dict[str, list[_PrivateSegment]] | None = None
 
 
-def _pat_provenance_key(module: PatModule | CachedPatRegexSpec) -> _PatProvenanceKey:
+def _pat_provenance_key(module: _PatMatchSpec) -> _PatProvenanceKey:
     """Retain exact owned pattern bytes, extent, publics and relocation facts."""
     regex_source = (
-        module.regex_source if isinstance(module, CachedPatRegexSpec)
+        module.regex_source if isinstance(module, (CachedPatRegexSpec, SlimPatMatchSpec))
         else _build_pat_regex_source(module)[0]
     )
     return (
@@ -817,16 +824,17 @@ def _pat_source_snapshot(
     """Fingerprint each source once in this invocation, retaining unavailable state."""
     if source_identity not in source_snapshots:
         try:
-            digest = hashlib.sha256(Path(source_identity).read_bytes()).hexdigest()
+            blob = Path(source_identity).read_bytes()
+            digest = hashlib.sha256(blob).hexdigest()
         except OSError:
             source_snapshots[source_identity] = None
         else:
-            source_snapshots[source_identity] = _PatSourceSnapshot(digest)
+            source_snapshots[source_identity] = _PatSourceSnapshot(digest, blob)
     return source_snapshots[source_identity]
 
 
 def _pat_module_provenance_valid(
-    module: PatModule | CachedPatRegexSpec,
+    module: _PatMatchSpec,
     source_snapshots: dict[str, _PatSourceSnapshot | None],
 ) -> bool:
     """Refuse projected metadata that disagrees with its source OMF pattern.
@@ -869,15 +877,20 @@ def _pat_module_provenance_valid(
 
 
 def _materialize_pat_match_module(
-    module: PatModule | CachedPatRegexSpec | SlimPatMatchSpec,
+    module: _PatMatchSpec,
     spec_meta_store: PatSpecMetaStore | None,
-) -> PatModule | CachedPatRegexSpec | SlimPatMatchSpec:
+) -> _PatMatchSpec:
     """Return the full cached spec when a slim record carries linker references."""
     if not isinstance(module, SlimPatMatchSpec) or not module.linker_reference_count:
         return module
     if spec_meta_store is None:
         raise ValueError("slim spec carries linker references without a meta store")
     referenced_names, linker_references = spec_meta_store.record(module.meta_index)
+    if len(linker_references) != module.linker_reference_count:
+        raise ValueError(
+            f"{module.module_name} record {module.meta_index}: linker reference count "
+            f"{len(linker_references)} differs from declared {module.linker_reference_count}"
+        )
     return CachedPatRegexSpec(
         source_path=module.source_path,
         compiler_name=module.compiler_name,
@@ -896,13 +909,13 @@ def _materialize_pat_match_module(
 def _collect_pat_hits_by_module(
     image_bytes: bytes,
     modules: (
-        tuple[PatModule | CachedPatRegexSpec | SlimPatMatchSpec, ...]
-        | list[PatModule | CachedPatRegexSpec | SlimPatMatchSpec]
+        tuple[_PatMatchSpec, ...]
+        | list[_PatMatchSpec]
     ),
     backend: str,
     spec_meta_store: PatSpecMetaStore | None,
     source_snapshots: dict[str, _PatSourceSnapshot | None],
-) -> list[tuple[PatModule | CachedPatRegexSpec | SlimPatMatchSpec, list[int]]]:
+) -> list[tuple[_PatMatchSpec, list[int]]]:
     """Scan every spec, then authenticate provenance only for hit-bearing ones.
 
     Zero-hit modules contribute nothing downstream, so deferring provenance
@@ -920,12 +933,116 @@ def _collect_pat_hits_by_module(
     return hits_by_module
 
 
+@dataclass(frozen=True)
+class _PrivateSegment:
+    """Contiguous code from segment origin through a public anchor."""
+
+    offset: int
+    extent: int
+    pattern: bytes
+
+
+def _private_segment(
+    segment: _OMFSegment, index: int, refs: list[_OMFFixupRef], offset: int,
+) -> _PrivateSegment | None:
+    """Require an uninterrupted emission and in-bounds, non-overlapping fixups."""
+    size = 0
+    for start, end in sorted(segment.written_ranges):
+        if start < size or end > segment.declared_length:
+            return None
+        if start > size:
+            break
+        size = end
+    if segment.class_name.upper() != "CODE" or not 0 < offset < size:
+        return None
+    pattern: list[int | None] = list(segment.data[:size])
+    for ref in refs:
+        if ref.seg_index != index or ref.offset >= size:
+            continue
+        start, end = ref.offset, ref.offset + ref.width
+        if not 0 <= start < end <= size or None in pattern[start:end]:
+            return None
+        pattern[start:end] = [None] * ref.width
+    if all(byte is None for byte in pattern[:offset]):
+        return None
+    return _PrivateSegment(offset, size, _pattern_bytes_to_regex(tuple(pattern)))
+
+
+@lru_cache(maxsize=8)
+def _private_segments(source: str, blob: bytes) -> dict[str, list[_PrivateSegment]]:
+    """Index original OMF bytes by their first public anchor for this digest."""
+    path = Path(source)
+    result: dict[str, list[_PrivateSegment]] = {}
+    members = (
+        (OMFModuleBlob(path.stem, blob, 0, 0),)
+        if path.suffix.lower() == ".obj" else _parse_library_bytes(path, blob).modules
+    )
+    for member in members:
+        _, segments, publics, refs = _parse_omf_blob(member.data, module_name_hint=member.module_name)
+        for index, segment in enumerate(segments, 1):
+            names = [pub for pub in publics if pub.seg_index == index]
+            if not names:
+                continue
+            first = min(names, key=lambda pub: pub.offset)
+            candidate = _private_segment(segment, index, refs, first.offset)
+            if candidate is not None:
+                result.setdefault(first.name, []).append(candidate)
+    return result
+
+
+def _private_prefix_start(
+    image: bytes, anchor: int, length: int, name: str, sources: str,
+    snapshots: dict[str, _PatSourceSnapshot | None],
+) -> int | None:
+    """Bind exactly one continuous source extent to this unique public hit."""
+    starts: list[int] = []
+    for source in sources.split(" || "):
+        path = Path(source.strip())
+        if path.suffix.lower() not in {".lib", ".obj"}:
+            continue
+        snapshot = _pat_source_snapshot(str(path), snapshots)
+        if snapshot is None:
+            continue
+        # Catalog order interleaves many libraries. Keep this index with
+        # the exact bytes already authenticated for the current match.
+        if snapshot.private_segments is None:
+            snapshot.private_segments = _private_segments(str(path), snapshot.blob)
+        for segment in snapshot.private_segments.get(name, ()):
+            start = anchor - segment.offset
+            if start < 0 or segment.offset + length > segment.extent:
+                continue
+            pattern = re.compile(segment.pattern, re.DOTALL)
+            hit = pattern.search(image)
+            if hit is not None and hit.start() == start and pattern.search(image, start + 1) is None:
+                starts.append(start)
+    return starts[0] if len(starts) == 1 else None
+
+
+def _record_checked_ranges(
+    image: bytes, base: int, module: _PatMatchSpec,
+    address: int, unique: bool, snapshots: dict[str, _PatSourceSnapshot | None],
+    ranges: dict[int, tuple[int, int]],
+) -> None:
+    """Keep the anonymous source prefix separate from the checked public range."""
+    if not module.public_names or _get_pat_checked_match_length(module) != module.module_length:
+        return
+    first = min(module.public_names, key=lambda pub: pub.offset)
+    start, end = address + first.offset, address + module.module_length
+    if start >= end:
+        return
+    ranges.setdefault(start, (start, end))
+    if unique:
+        prefix = _private_prefix_start(image, start - base, end - start, first.name, module.source_path, snapshots)
+        if prefix is not None:
+            ranges.setdefault(base + prefix, (base + prefix, start))
+
+
 def match_pat_modules(
     image_bytes: bytes,
     base_addr: int,
     modules: (
-        tuple[PatModule | CachedPatRegexSpec | SlimPatMatchSpec, ...]
-        | list[PatModule | CachedPatRegexSpec | SlimPatMatchSpec]
+        tuple[_PatMatchSpec, ...]
+        | list[_PatMatchSpec]
     ),
     *,
     backend: str | None = None,
@@ -952,6 +1069,7 @@ def match_pat_modules(
     )
     anchors = _collect_pat_anchor_publics(hits_by_module, base_addr)
     for module, hits in hits_by_module:
+        unique_public = len(hits) == 1
         if len(hits) > 1:
             hits = _select_anchored_pat_hit(
                 image_bytes, base_addr, module, hits, anchors,
@@ -967,13 +1085,9 @@ def match_pat_modules(
         start_off = hits[0]
         match_addr = base_addr + start_off
         public_names = module.public_names
-        module_length = module.module_length
-        if public_names and _get_pat_checked_match_length(module) == module_length:
-            first_public = min(public_names, key=lambda pub: pub.offset)
-            code_start = match_addr + first_public.offset
-            code_end = match_addr + module_length
-            if code_end > code_start:
-                code_ranges.setdefault(code_start, (code_start, code_end))
+        _record_checked_ranges(
+            image_bytes, base_addr, module, match_addr, unique_public, source_snapshots, code_ranges,
+        )
         for public_name in public_names:
             linear = match_addr + public_name.offset
             code_labels.setdefault(linear, public_name.name.lstrip("_"))
@@ -987,7 +1101,7 @@ def match_pat_modules(
 
 
 def _collect_pat_anchor_publics(
-    hits_by_module: list[tuple[PatModule | CachedPatRegexSpec, list[int]]],
+    hits_by_module: list[tuple[_PatMatchSpec, list[int]]],
     base_addr: int,
 ) -> dict[str, _PatAnchorPublic | None]:
     """Index anchors solely from original unique, fully checked publics.
@@ -1018,7 +1132,7 @@ def _collect_pat_anchor_publics(
 def _select_anchored_pat_hit(
     image_bytes: bytes,
     base_addr: int,
-    module: PatModule | CachedPatRegexSpec,
+    module: _PatMatchSpec,
     hits: list[int],
     anchors: dict[str, _PatAnchorPublic | None],
     *,
@@ -1331,6 +1445,11 @@ def parse_microsoft_lib(lib_path: Path) -> MicrosoftLibMetadata:
         return _empty_microsoft_lib_metadata(0)
 
     blob = lib_path.read_bytes()
+    return _parse_library_bytes(lib_path, blob)
+
+
+def _parse_library_bytes(lib_path: Path, blob: bytes) -> MicrosoftLibMetadata:
+    """Parse the same immutable library snapshot that supplied provenance."""
 
     # Detect and handle unsupported formats gracefully
     lib_format = _detect_lib_format(blob)
@@ -1565,9 +1684,9 @@ def _x87_emulator_variant_bytes(function_bytes: list[int | None]) -> list[int | 
     changed = False
     index = 0
     while index + 1 < len(rewritten):
-        pair = (rewritten[index], rewritten[index + 1])
-        if pair in mapping:
-            repl0, repl1 = mapping[pair]
+        first, second = rewritten[index], rewritten[index + 1]
+        if first is not None and second is not None and (first, second) in mapping:
+            repl0, repl1 = mapping[first, second]
             rewritten[index] = repl0
             rewritten[index + 1] = repl1
             changed = True
@@ -2214,6 +2333,7 @@ def _apply_omf_data_record(
     if end > len(segment.data):
         segment.data.extend(b"\x00" * (end - len(segment.data)))
     segment.data[data_offset:end] = data
+    segment.written_ranges.append((data_offset, end))
     segment.max_written_end = max(segment.max_written_end, end)
     return _OMFDataRecordContext(seg_index=seg_index, data_offset=data_offset, data_length=len(data))
 
@@ -2585,7 +2705,7 @@ def _load_project_image(project: object) -> tuple[int, bytes] | None:
 
 def _find_pat_matches(
     image_bytes: bytes,
-    module: PatModule | CachedPatRegexSpec,
+    module: _PatMatchSpec,
     *,
     backend: str | None = None,
 ) -> list[int]:
@@ -2619,7 +2739,7 @@ def _find_pat_matches(
 
 def _find_pat_matches_hyperscan(
     image_bytes: bytes,
-    module: PatModule | CachedPatRegexSpec,
+    module: _PatMatchSpec,
     checked_match_length: int,
 ) -> list[int] | None:
     if _hyperscan is None or checked_match_length <= 0:
@@ -2657,13 +2777,34 @@ def _default_pat_backend() -> str:
     return "hyperscan" if _hyperscan is not None else "python_regex"
 
 
-@lru_cache(maxsize=16)
-def load_cached_pat_regex_specs(pat_path: Path, cache_dir: Path) -> tuple[CachedPatRegexSpec, ...]:
+class _PatFileCache[Result]:
+    """Key the in-process LRU and the on-disk PAT artifacts by the same file revision."""
+
+    def __init__(self, reader: Callable[[Path, Path, str], Result]) -> None:
+        self._reader = lru_cache(maxsize=16)(reader)
+        update_wrapper(self, reader)
+
+    def __call__(self, pat_path: Path, cache_dir: Path) -> Result:
+        """Resolve aliases before lookup and refuse a concurrent catalog replacement."""
+        path = pat_path.resolve()
+        revision = _cache_key_for_file(path)
+        result = self._reader(path, cache_dir.resolve(), revision)
+        if revision != _cache_key_for_file(path):
+            raise OSError(f"PAT catalog changed while loading {path}")
+        return result
+
+    def cache_clear(self) -> None:
+        """Release loaded spec records without discarding the published disk artifacts."""
+        self._reader.cache_clear()
+
+
+@_PatFileCache
+def load_cached_pat_regex_specs(
+    pat_path: Path, cache_dir: Path, cache_key: str,
+) -> tuple[CachedPatRegexSpec, ...]:
     """Load typed pattern specs, rebuilding pre-literal cache generations."""
     # Both cache identity and embedded source provenance use the same path.
-    pat_path = pat_path.resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = _cache_key_for_file(pat_path)
     cache_path = cache_dir / f"{_sanitize_component(pat_path.stem)}-{cache_key}-literal-v1.patrx.pickle"
     cached = read_signature_pickle(cache_path)
     if isinstance(cached, tuple) and all(isinstance(item, CachedPatRegexSpec) for item in cached):
@@ -2675,10 +2816,11 @@ def load_cached_pat_regex_specs(pat_path: Path, cache_dir: Path) -> tuple[Cached
     return specs
 
 
-@lru_cache(maxsize=16)
+@_PatFileCache
 def load_slim_pat_match_specs(
     pat_path: Path,
     cache_dir: Path,
+    cache_key: str,
 ) -> tuple[tuple[SlimPatMatchSpec, ...], PatSpecMetaStore]:
     """Load scan-time spec subset plus its lazy heavy-record store.
 
@@ -2687,9 +2829,7 @@ def load_slim_pat_match_specs(
     the full ``lru_cache`` entry is evicted once the build returns.
     """
     # Both cache identity and embedded source provenance use the same path.
-    pat_path = pat_path.resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = _cache_key_for_file(pat_path)
     stem = _sanitize_component(pat_path.stem)
     slim_path = cache_dir / f"{stem}-{cache_key}-slim-v1.patrx.pickle"
     meta_path = cache_dir / f"{stem}-{cache_key}-slim-v1.meta.bin"
@@ -2716,19 +2856,18 @@ def load_slim_pat_match_specs(
         gc.collect()
 
 
-@lru_cache(maxsize=16)
+@_PatFileCache
 def load_pat_provenance_index(
     pat_path: Path,
     cache_dir: Path,
+    cache_key: str,
 ) -> tuple[tuple[str, str, int], ...]:
     """Per-spec ``(source_path, compiler_name, linker_reference_count)`` index.
 
     The index is all the match-cache key needs: workers can verify a cached
     match result without materializing the spec set itself.
     """
-    pat_path = pat_path.resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = _cache_key_for_file(pat_path)
     stem = _sanitize_component(pat_path.stem)
     prov_path = cache_dir / f"{stem}-{cache_key}-slim-v1.prov.pickle"
     cached = read_signature_pickle(prov_path)
@@ -2834,7 +2973,7 @@ def _compile_pat_module_to_cached_regex(module: PatModule) -> CachedPatRegexSpec
     )
 
 
-def _get_pat_module_regex(module: PatModule | CachedPatRegexSpec | SlimPatMatchSpec) -> re.Pattern[bytes]:
+def _get_pat_module_regex(module: _PatMatchSpec) -> re.Pattern[bytes]:
     if isinstance(module, (CachedPatRegexSpec, SlimPatMatchSpec)):
         return _compile_regex_bytes(module.regex_source)
     regex_source, _scan_source, _checked_match_length = _build_pat_regex_source(module)
@@ -2857,24 +2996,29 @@ def _build_pat_regex_source(module: PatModule) -> tuple[bytes, bytes, int]:
     return b"(?=(" + b"".join(python_parts) + b"))", scan_source, checked_match_length
 
 
+# The byte alphabet is fixed. A catalog can contain hundreds of millions of
+# literal positions, including repeated tails, but only 256 escape spellings.
+_REGEX_BYTES: dict[int | None, bytes] = {value: re.escape(bytes([value])) for value in range(256)}
+_HYPERSCAN_BYTES: dict[int | None, bytes] = {value: f"\\x{value:02x}".encode("ascii") for value in range(256)}
+_REGEX_BYTES[None] = _HYPERSCAN_BYTES[None] = b"."
+
+
+def _render_pat_regex_bytes(pattern: tuple[int | None, ...], table: dict[int | None, bytes]) -> bytes:
+    """Encode each checked PAT byte and retain every wildcard position."""
+    try:
+        return b"".join(map(table.__getitem__, pattern))
+    except KeyError as exc:
+        raise ValueError(f"PAT byte outside 0..255: {exc.args[0]!r}") from exc
+
+
 def _pattern_bytes_to_regex(pattern: tuple[int | None, ...]) -> bytes:
-    chunks: list[bytes] = []
-    for byte in pattern:
-        if byte is None:
-            chunks.append(b".")
-        else:
-            chunks.append(re.escape(bytes([byte])))
-    return b"".join(chunks)
+    """Escape literal bytes for Python's regular expression engine."""
+    return _render_pat_regex_bytes(pattern, _REGEX_BYTES)
 
 
 def _pattern_bytes_to_hyperscan_regex(pattern: tuple[int | None, ...]) -> bytes:
-    chunks: list[bytes] = []
-    for byte in pattern:
-        if byte is None:
-            chunks.append(b".")
-        else:
-            chunks.append(f"\\x{byte:02x}".encode("ascii"))
-    return b"".join(chunks)
+    """Use explicit hexadecimal literals for the Hyperscan backend."""
+    return _render_pat_regex_bytes(pattern, _HYPERSCAN_BYTES)
 
 
 @lru_cache(maxsize=4096)
@@ -2882,7 +3026,7 @@ def _compile_regex_bytes(regex_source: bytes) -> re.Pattern[bytes]:
     return re.compile(regex_source, re.DOTALL)
 
 
-def _get_pat_checked_match_length(module: PatModule | CachedPatRegexSpec | SlimPatMatchSpec) -> int:
+def _get_pat_checked_match_length(module: _PatMatchSpec) -> int:
     if isinstance(module, (CachedPatRegexSpec, SlimPatMatchSpec)):
         return module.checked_match_length
     _regex_source, _scan_source, checked_match_length = _build_pat_regex_source(module)
@@ -2890,7 +3034,7 @@ def _get_pat_checked_match_length(module: PatModule | CachedPatRegexSpec | SlimP
 
 
 @lru_cache(maxsize=4096)
-def _get_pat_module_hyperscan_db(module: PatModule | CachedPatRegexSpec | SlimPatMatchSpec) -> Any:
+def _get_pat_module_hyperscan_db(module: _PatMatchSpec) -> Any:
     if _hyperscan is None:
         raise RuntimeError("hyperscan unavailable")
     if isinstance(module, (CachedPatRegexSpec, SlimPatMatchSpec)):
@@ -2926,19 +3070,28 @@ def _bytes_match_pattern(image_bytes: bytes, start: int, pattern: tuple[int | No
     return True
 
 
+_PAT_TEXT_BYTES: dict[int | None, str] = {value: f"{value:02X}" for value in range(256)}
+_PAT_TEXT_BYTES[None] = ".."
+
+
 def _decode_pat_bytes(text: str) -> list[int | None]:
+    """Decode runs of hex literals between the already validated wildcard tokens."""
+    if "." not in text:
+        return list(bytes.fromhex(text))
     decoded: list[int | None] = []
-    for idx in range(0, len(text), 2):
-        token = text[idx : idx + 2]
-        decoded.append(None if token == ".." else int(token, 16))
+    for index, run in enumerate(text.split("..")):
+        if index:
+            decoded.append(None)
+        decoded.extend(bytes.fromhex(run))
     return decoded
 
 
 def _encode_pat_bytes(data: bytes | bytearray | tuple[int | None, ...] | list[int | None]) -> str:
-    parts: list[str] = []
-    for byte in data:
-        parts.append(".." if byte is None else f"{byte:02X}")
-    return "".join(parts)
+    """Render one fixed-width field per byte, rejecting invalid catalog entries."""
+    try:
+        return "".join(map(_PAT_TEXT_BYTES.__getitem__, data))
+    except KeyError as exc:
+        raise ValueError(f"PAT byte outside 0..255: {exc.args[0]!r}") from exc
 
 
 def _sanitize_component(text: str) -> str:
@@ -2956,7 +3109,12 @@ def _cache_key_for_file(path: Path) -> str:
     retains its existing path/provenance contract.
     """
     stat = path.stat()
-    raw = f"{path}:{stat.st_mtime_ns}:{stat.st_size}:{_omf_pat_tool_cache_fingerprint()}".encode()
+    # An editor may restore mtime on a same-size rewrite. Also bind the
+    # inode and change stamp to cover both rewrites and atomic replacement.
+    raw = (
+        f"{path}:{stat.st_mtime_ns}:{stat.st_size}:{stat.st_dev}:{stat.st_ino}:"
+        f"{stat.st_ctime_ns}:{_omf_pat_tool_cache_fingerprint()}"
+    ).encode()
     return hashlib.sha1(raw).hexdigest()[:12]
 
 

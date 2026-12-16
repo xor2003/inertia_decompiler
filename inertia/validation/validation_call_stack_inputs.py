@@ -14,6 +14,7 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
+from collections.abc import Sequence
 from copy import copy
 from dataclasses import field
 from enum import StrEnum
@@ -93,7 +94,7 @@ class _CallStackInputObservation8616:
     root: object
     raw_fact_count: cython.longlong
     materialized_count: cython.longlong
-    issues: object
+    issues: tuple[CallStackInputIssue8616, ...]
 
     def issue_tokens(self) -> tuple[str, ...]:
         """Export all failures without filtering a stable observable delta."""
@@ -229,7 +230,7 @@ def _authority_is_current_8616(
 
 @cython.ccall
 def _verify_context(codegen: object, wrapper: c.CMultiStatementExpression, source: IRFunctionArtifact,
-                    capture: object,
+                    capture: EntryStackPointerCaptureObservation8616 | None,
                     value_use: CallStackValueUse8616,
                     scoped_context: ScopedCallStackContext8616 | None = None,
                     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
@@ -258,8 +259,8 @@ def _verify_context(codegen: object, wrapper: c.CMultiStatementExpression, sourc
     return _VerifiedContext8616(wrapper, marker, logical)
 
 
-def _unowned_sp_use(codegen: object, function_addr: cython.longlong, root: object, capture: object,
-                    contexts: object) -> cython.bint:
+def _unowned_sp_use(codegen: object, function_addr: cython.longlong, root: object, capture: EntryStackPointerCaptureObservation8616 | None,
+                    contexts: list[_VerifiedContext8616]) -> cython.bint:
     """Refuse retained/current SP observations with no proved owner.
 
     The capture assignment and every verified context own the observations
@@ -347,7 +348,9 @@ class _SyntacticCallProjection8616:
     logical_call: c.CFunctionCall
 
 
-def _syntactic_call_projection_8616(wrapper: c.CMultiStatementExpression) -> object:
+def _syntactic_call_projection_8616(
+    wrapper: c.CMultiStatementExpression,
+) -> _SyntacticCallProjection8616 | None:
     """Project one unverified owned wrapper to its original call when its layout parses.
 
     ``call_stack_context_layout_8616`` without a value use is syntax
@@ -361,7 +364,9 @@ def _syntactic_call_projection_8616(wrapper: c.CMultiStatementExpression) -> obj
     return _SyntacticCallProjection8616(wrapper, logical)
 
 
-def _logical_view(root: object, contexts: object) -> object:
+def _logical_view(
+    root: object, contexts: Sequence[_VerifiedContext8616 | _SyntacticCallProjection8616],
+) -> object:
     """Copy only the declared C graph, retaining immutable external metadata."""
     replacements = {id(item.wrapper): item.logical_call for item in iter(contexts)}
     copies: dict[cython.longlong, object] = {}
@@ -435,9 +440,9 @@ def _validate_call_inputs_under_request_8616(
     if source is None:
         return _unknown_source_8616(codegen, root)
     calls = [instruction for block in iter(source.blocks) for instruction in iter(block.instrs) if instruction.op == "CALL"]
-    # Calls consumed by the fixed stack-probe owner (typed record) have no
-    # structured call by design — the same evidence the lowering gate uses.
-    consumed_probe = getattr(cast(object, codegen), "_inertia_probe_consumed_callsites_8616", None)
+    # Consumed stack-probe calls have no C node.
+    # The dynamic angr codegen boundary publishes their sites only when present.
+    consumed_probe = getattr(codegen, "_inertia_probe_consumed_callsites_8616", None)
     if isinstance(consumed_probe, frozenset) and consumed_probe:
         calls = [instruction for instruction in iter(calls) if instruction.addr not in consumed_probe]
     function = cast(_ActualCodegenRoot8616, codegen).cfunc
@@ -451,10 +456,10 @@ def _validate_call_inputs_under_request_8616(
         scoped_caller_scope=scoped_caller_scope)
         if wrappers else None)
     contexts: list[_VerifiedContext8616] = []
-    projections: list[object] = []
+    projections: list[_VerifiedContext8616 | _SyntacticCallProjection8616] = []
     issues: list[CallStackInputIssue8616] = []
     value_uses = call_stack_value_uses_8616(root)
-    projection: object
+    projection: _VerifiedContext8616 | _SyntacticCallProjection8616 | None
     for wrapper in wrappers:
         verified = _verify_context(codegen, wrapper, source, capture,
                                    value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN),
@@ -475,7 +480,9 @@ def _validate_call_inputs_under_request_8616(
             for item in iter(contexts))
         if count != 1:
             issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.MISSING, call.addr))
-    if contexts and _unowned_sp_use(codegen, function.addr, root, capture, contexts):
+    if contexts and (
+        function is None or _unowned_sp_use(codegen, function.addr, root, capture, contexts)
+    ):
         issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None))
     # The observed tree names every parseable owned context by its original
     # call, verified or not, so no summary family depends on which side of a

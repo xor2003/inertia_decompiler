@@ -12,17 +12,15 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 from collections import OrderedDict
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
+import cython
 from angr.sim_type import SimStruct, SimType, SimTypeChar, SimTypeShort, SimUnion
 from archinfo import Arch
-import dataclasses
 
 __all__ = [
     "DosInterruptAbiArgumentKind8616",
@@ -52,8 +50,8 @@ class DosInterruptAbiArgumentKind8616(Enum):
 class DosInterruptAbiContract8616:
     """One resolved standard helper ABI in source argument order."""
 
-    canonical_name: object
-    argument_kinds: object
+    canonical_name: str
+    argument_kinds: tuple[DosInterruptAbiArgumentKind8616, ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -100,7 +98,7 @@ _ABI_CONTRACTS_8616: dict[str, DosInterruptAbiContract8616] = {
 
 
 @cython.ccall
-def dos_interrupt_abi_contract_8616(name: object) -> DosInterruptAbiContract8616 | None:
+def dos_interrupt_abi_contract_8616(name: str | None) -> DosInterruptAbiContract8616 | None:
     """Return the standard ABI for one exact resolved external helper name."""
     if not isinstance(name, str):
         return None
@@ -108,7 +106,7 @@ def dos_interrupt_abi_contract_8616(name: object) -> DosInterruptAbiContract8616
 
 
 @cython.ccall
-def dos_interrupt_prototype_declaration_8616(name: object) -> object:
+def dos_interrupt_prototype_declaration_8616(name: str | None) -> str | None:
     """Return the exact C declaration for a resolved DOS interrupt wrapper."""
     contract: object
     contract = dos_interrupt_abi_contract_8616(name)
@@ -128,32 +126,32 @@ def dos_interrupt_aggregate_types_8616(arch: Arch) -> DosInterruptAggregateTypes
     """Build architecture-bound REGS and SREGS layouts for field projection."""
     word: SimType = SimTypeShort(False)
     byte: SimType = SimTypeChar(False)
-    regs_words = SimStruct(
+    regs_words = cast(SimStruct, SimStruct(
         OrderedDict((name, word) for name in iter(("ax", "bx", "cx", "dx", "si", "di", "cflag"))),
         name="REGS_WORDS",
         pack=True,
-    ).with_arch(arch)
-    regs_bytes = SimStruct(
+    ).with_arch(arch))
+    regs_bytes = cast(SimStruct, SimStruct(
         OrderedDict((name, byte) for name in iter(("al", "ah", "bl", "bh", "cl", "ch", "dl", "dh"))),
         name="REGS_BYTES",
         pack=True,
-    ).with_arch(arch)
-    regs = SimUnion({"x": regs_words, "h": regs_bytes}, name="REGS").with_arch(arch)
+    ).with_arch(arch))
+    regs = cast(SimUnion, SimUnion({"x": regs_words, "h": regs_bytes}, name="REGS").with_arch(arch))
     # Third-party boundary: SimUnion._with_arch() drops its name and CStructField
     # expects a ``fields`` mapping even for a union container.
     regs.name = "REGS"
     cast(Any, regs).fields = regs.members
-    sregs = SimStruct(
+    sregs = cast(SimStruct, SimStruct(
         OrderedDict((name, word) for name in iter(("es", "cs", "ss", "ds"))),
         name="SREGS",
         pack=True,
-    ).with_arch(arch)
+    ).with_arch(arch))
     return DosInterruptAggregateTypes8616(regs, regs_words, regs_bytes, sregs)
 
 
 @cython.ccall
 def dos_interrupt_aggregate_type_definitions_8616(
-    kinds: object,
+    kinds: tuple[DosInterruptAbiArgumentKind8616, ...],
 ) -> tuple[str, ...]:
     """Return complete C definitions required by aggregate argument kinds."""
     definitions: list[str] = []

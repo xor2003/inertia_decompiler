@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import capstone
 import pytest
-from angr.analyses.decompiler.structured_codegen.c import CConstant
+from angr.analyses.decompiler.structured_codegen.c import CAssignment, CConstant, CStatements, CVariable
 from angr.sim_type import SimTypeShort
+from angr.sim_variable import SimRegisterVariable
+
 import inertia.postprocess.decompiler_postprocess_typed_conditions as typed
 import inertia.semantics.register_source_block_inventory as inventory_owner
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
@@ -92,7 +94,14 @@ def test_condition_operand_requires_unique_reaching_definition(
         (address, "ax", 2): CConstant(address, SimTypeShort(False), codegen=codegen)
         for address in definitions
     }
-    monkeypatch.setattr(typed, "_register_exprs_by_ins_addr_8616", lambda *_args: expressions)
+    register = CVariable(SimRegisterVariable(project.arch.registers["ax"][0], 2), codegen=codegen)
+    codegen.cfunc.statements = CStatements(
+        [
+            CAssignment(register, expr, tags={"ins_addr": address}, codegen=codegen)
+            for (address, _, _), expr in expressions.items()
+        ],
+        codegen=codegen,
+    )
     operand = IRValue(MemSpace.REG, name="ax", size=2)
     condition = ConditionIR("eq", operand, producer_insn=sink, src_insn=sink)
 

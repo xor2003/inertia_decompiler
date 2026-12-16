@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 
 import angr
 import pytest
@@ -34,7 +34,7 @@ from inertia.frontend.x86_16.frontend_function_boundary import (
 )
 from inertia.ir import entry_domain_call_preservation as owner
 from inertia.ir import real16_invocation_domain as domain
-from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
+from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
 from inertia.ir.real16_boot_entry_link import RawBootEntrySurface8616
 from inertia.ir.real16_invocation_domain import (
     Real16InvocationFailure8616,
@@ -325,6 +325,146 @@ def test_prefix_selection_refuses_unbound_or_ambiguous_callsite() -> None:
     assert not owner._prefix_call_sites_8616(unbound, 0x1999)
 
 
+@pytest.fixture
+def linear_boot_body() -> IRFunctionArtifact:
+    """A whole instruction prefix and one ordinary CALL before the query."""
+    call = IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x2000, size=2),), addr=0x1012)
+    query = IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x2100, size=2),), addr=0x1020)
+    return IRFunctionArtifact(0x1000, (
+        IRBlock(0x1000, (IRInstr("MOV", None, (), addr=0x1000),), successor_addrs=(0x1010,)),
+        IRBlock(0x1010, (IRInstr("MOV", None, (), addr=0x1010), call), successor_addrs=(0x1015,)),
+        IRBlock(0x1015, (IRInstr("MOV", None, (), addr=0x1015),), successor_addrs=(0x1020,)),
+        IRBlock(0x1020, (query,)),
+    ))
+
+
+@pytest.mark.parametrize("suffix_call", [False, True])
+def test_linear_boot_split_binds_the_first_native_call(
+    linear_boot_body: IRFunctionArtifact, suffix_call: bool,
+) -> None:
+    from inertia.ir.real16_boot_return import BootCallCensus8616
+
+    if suffix_call:
+        head, tail, continuation, query = linear_boot_body.blocks
+        call = replace(tail.instrs[-1], addr=0x1015)
+        linear_boot_body = replace(linear_boot_body, blocks=(
+            head, tail, replace(continuation, instrs=(call,)), query,
+        ))
+    scope = frozenset(block.addr for block in linear_boot_body.blocks)
+    census = BootCallCensus8616(0x1020)
+    for block in linear_boot_body.blocks:
+        assert census.bind_block(block) == {row.addr for row in block.instrs}
+    split = census.split(linear_boot_body, scope, 0x1012)
+
+    assert split is not None
+    assert split.prefix == frozenset({0x1000, 0x1010})
+    assert split.tail == 0x1010
+    assert split.continuation == 0x1015
+    assert census.work_units(linear_boot_body) == (14 if suffix_call else 13)
+    with pytest.raises(FrozenInstanceError):
+        split.tail = 0x1015
+
+
+def _bound_boot_call_census(body, scope, target):
+    from inertia.ir.real16_boot_return import BootCallCensus8616
+
+    census = BootCallCensus8616(target)
+    for block in body.blocks:
+        if block.addr in scope:
+            census.bind_block(block)
+    return census
+
+
+@pytest.mark.parametrize("fault", [
+    "reentry", "fork", "missing_target", "wrong_target", "duplicate_site", "another_prior_call",
+    "self_loop", "no_suffix",
+])
+def test_linear_boot_split_refuses_nonunique_or_non_linear_prefix(
+    linear_boot_body: IRFunctionArtifact, fault: str,
+) -> None:
+    head, tail, continuation, query = linear_boot_body.blocks
+    target = 0x1020
+    scope = frozenset(block.addr for block in linear_boot_body.blocks)
+    if fault == "reentry":
+        continuation = replace(continuation, successor_addrs=(0x1020, 0x1010))
+    elif fault == "fork":
+        head = replace(head, successor_addrs=(0x1010, 0x1015))
+    elif fault == "missing_target":
+        target = 0x1021
+    elif fault == "wrong_target":
+        query = replace(query, instrs=(IRInstr("MOV", None, (), addr=0x1020),))
+    elif fault == "duplicate_site":
+        tail = replace(tail, instrs=(*tail.instrs, tail.instrs[-1]))
+    elif fault == "another_prior_call":
+        head = replace(head, instrs=(replace(tail.instrs[-1], addr=0x1000),))
+    elif fault == "self_loop":
+        tail = replace(tail, successor_addrs=(0x1010,))
+    elif fault == "no_suffix":
+        scope = frozenset({0x1000, 0x1010})
+    body = replace(linear_boot_body, blocks=(head, tail, continuation, query))
+    census = _bound_boot_call_census(body, scope, target)
+
+    assert census.split(body, scope, 0x1012) is None
+
+
+def test_boot_call_census_refuses_a_prior_noncall_at_query_address(
+    linear_boot_body: IRFunctionArtifact,
+) -> None:
+    head, *rest = linear_boot_body.blocks
+    head = replace(head, instrs=(*head.instrs, IRInstr("MOV", None, (), addr=0x1020)))
+    body = replace(linear_boot_body, blocks=(head, *rest))
+    scope = frozenset(block.addr for block in body.blocks)
+    census = _bound_boot_call_census(body, scope, 0x1020)
+
+    assert census.split(body, scope, 0x1012) is None
+
+
+@pytest.mark.parametrize("fault", ["unbound", "equal_replacement"])
+def test_boot_call_census_requires_each_exact_scoped_block(
+    linear_boot_body: IRFunctionArtifact, fault: str,
+) -> None:
+    from inertia.ir.real16_boot_return import BootCallCensus8616
+
+    census = BootCallCensus8616(0x1020)
+    head, tail, continuation, query = linear_boot_body.blocks
+    for block in (head, tail, query):
+        census.bind_block(block)
+    if fault == "equal_replacement":
+        census.bind_block(replace(continuation))
+    scope = frozenset(block.addr for block in linear_boot_body.blocks)
+
+    assert census.split(linear_boot_body, scope, 0x1012) is None
+
+
+def test_boot_call_census_scans_rows_once_and_charges_only_retained_rows(
+    linear_boot_body: IRFunctionArtifact,
+) -> None:
+    from inertia.ir.real16_boot_return import BootCallCensus8616
+
+    visits: list[int | None] = []
+
+    class CountedRows(tuple):
+        def __iter__(self):
+            for instruction in super().__iter__():
+                visits.append(instruction.addr)
+                yield instruction
+
+    head, *rest = linear_boot_body.blocks
+    extra_addrs = tuple(range(0x1001, 0x1010))
+    rows = CountedRows((*head.instrs, *(IRInstr("MOV", None, (), addr=addr) for addr in extra_addrs)))
+    body = replace(linear_boot_body, blocks=(replace(head, instrs=rows), *rest))
+    census = BootCallCensus8616(0x1020)
+    assert census.bind_block(body.blocks[0]) == {head.addr, *extra_addrs}
+    for block in rest:
+        census.bind_block(block)
+    assert visits == [head.addr, *extra_addrs]
+
+    scope = frozenset(block.addr for block in body.blocks)
+    assert census.work_units(body) == 13
+    assert census.split(body, scope, 0x1012) is not None
+    assert visits == [head.addr, *extra_addrs]
+
+
 @pytest.mark.parametrize("retry_boot", [False, True])
 @pytest.mark.usefixtures("_intercept_call_spies")
 def test_registered_retry_collects_only_its_cfg_prefix(
@@ -408,6 +548,20 @@ def test_raw_boot_read_pool_refuses_corrupted_peer(monkeypatch: pytest.MonkeyPat
     assert not changed.complete
     assert not same_real16_entry_scope_8616(premise, changed)
 
+
+
+def test_temporary_domain_does_not_escape_into_boot_return() -> None:
+    """Lazy boot imports must retain their canonical class and derivation owners."""
+    from tests.ir.source_module import install_source_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        temporary = install_source_module(patch, domain.__name__)
+        from inertia.ir import real16_boot_return as boot
+
+        assert temporary is not domain
+    assert boot.Real16CallInvocation8616 is domain.Real16CallInvocation8616
+    assert boot.Real16CallChainLink8616 is domain.Real16CallChainLink8616
+    assert boot._derive_invocation_domain_8616 is domain._derive_invocation_domain_8616
 
 
 @pytest.fixture
@@ -579,3 +733,78 @@ def test_fresh_raw_caller_reuses_previous_leaf_after_native_recheck(
         assert current[1].unknown == seed[1].unknown
         assert current[2] == seed[2]
         assert replay.census_work_units > 0
+
+
+def test_boot_prefix_preparation_requires_a_linear_prior_call() -> None:
+    """A branch, cycle or target before the candidate prevents eager work."""
+    from inertia.ir.real16_boot_return import first_linear_call_8616
+
+    prior = IRBlock(0x1020, (IRInstr("CALL", None, (), addr=0x1020),), successor_addrs=(0x1010,))
+    target = IRBlock(0x1010, (IRInstr("CALL", None, (), addr=0x1010),))
+    for successors, expected in (
+        ((0x1020,), 0x1020), ((0x1010,), None), ((0x1020, 0x1010), None), ((0x1000,), None),
+    ):
+        head = IRBlock(0x1000, (), successor_addrs=successors)
+        body = IRFunctionArtifact(0x1000, (head, target, prior))
+        assert first_linear_call_8616(body, 0x1010) == expected
+
+
+@pytest.mark.parametrize(("shape", "expected"), [
+    ("linear", (0x1012, 0x1015)),
+    ("optional", (0x1012,)),
+    ("query_only", (0x1012,)),
+    ("interrupt", (0x1012,)),
+    ("duplicate", (0x1012,)),
+    ("failed_prior", (0x1012,)),
+])
+def test_prepare_boot_prefix_demands_only_proven_preceding_calls(
+    monkeypatch: pytest.MonkeyPatch, linear_boot_body: IRFunctionArtifact,
+    shape: str, expected: tuple[int, ...],
+) -> None:
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+
+    from inertia.frontend.x86_16.interrupt_contract import interrupt_core_addr_8616
+    from inertia.ir import real16_boot_return
+
+    @dataclass(frozen=True)
+    class Receipt:
+        callsite_addr: int
+        failure: Real16InvocationFailure8616 | None = None
+
+    head, tail, continuation, query = linear_boot_body.blocks
+    second = replace(tail.instrs[-1], addr=continuation.addr)
+    if shape == "optional":
+        tail = replace(tail, successor_addrs=(continuation.addr, query.addr))
+    if shape == "interrupt":
+        second = replace(second, args=(IRValue(MemSpace.CONST, const=interrupt_core_addr_8616(0x1A), size=2),))
+    continuations = {
+        "query_only": continuation.instrs,
+        "duplicate": (second, second),
+    }
+    continuation = replace(continuation, instrs=continuations.get(shape, (second,)))
+    body = replace(linear_boot_body, blocks=(head, tail, continuation, query))
+
+    source = SimpleNamespace(boot=object())
+    boundary = object()
+    project = object()
+    environment = object()
+    first_failure = Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN if shape == "failed_prior" else None
+    receipts = {0x1012: Receipt(0x1012, first_failure), 0x1015: Receipt(0x1015)}
+    demands = []
+
+    def request(actual_project, actual_source, actual_body, actual_boundary, site, prior):
+        assert (actual_project, actual_source, actual_body, actual_boundary) == (project, source, body, boundary)
+        demands.append((site, prior))
+        return receipts[site]
+
+    monkeypatch.setattr(real16_boot_return, "_invocation_boot_evidence_8616",
+                        lambda _boot: SimpleNamespace(environment=environment, entry_linear=head.addr))
+    monkeypatch.setattr(real16_boot_return, "startup_policy", lambda outer: object() if outer is environment else None)
+    monkeypatch.setattr(real16_boot_return, "boot_return_record_8616", request)
+
+    prepared = real16_boot_return.prepare_boot_prefix_8616(project, source, body, boundary, query.addr)
+
+    assert demands == [(site, tuple(receipts[earlier] for earlier in expected[:index]))
+                       for index, site in enumerate(expected)]
+    assert prepared == (() if first_failure is not None else tuple(receipts[site] for site in expected))

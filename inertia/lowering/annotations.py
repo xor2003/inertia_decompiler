@@ -14,15 +14,17 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import functools
+import operator
 import re
+import typing
 from collections.abc import Iterator, Mapping, MutableMapping
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.sim_type import SimTypeFunction
 from angr.utils.library import convert_cproto_to_py
 
@@ -30,8 +32,6 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.simos_86_16 import SimCC8616MSCsmall
 
 from .analysis_helpers import seed_calling_conventions
-import operator
-import builtins
 
 ANNOTATION_KEY: str = "x86_16_annotations"
 
@@ -46,7 +46,7 @@ _PROTO_EMIT_TYPEDEFS_8616 = (
 class _AnnotatedFunction(Protocol):
     """angr function record subset used by optional annotations."""
 
-    name: object
+    name: str
     prototype: SimTypeFunction | None
     is_prototype_guessed: cython.bint
     calling_convention: object
@@ -138,7 +138,7 @@ _C_TYPE_KEYWORDS_8616 = {
     "void",
     "volatile",
 }
-AnnotationSpec8616 = typing.TypeAliasType("AnnotationSpec8616", str | dict[str, object])
+AnnotationSpec8616 = typing.TypeAliasType("AnnotationSpec8616", str | dict[str, object])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class StackAnnotationPurpose8616(StrEnum):
@@ -149,7 +149,7 @@ class StackAnnotationPurpose8616(StrEnum):
 
 
 @cython.ccall
-def stack_layout_annotation_specs_8616(annotations: object) -> object:
+def stack_layout_annotation_specs_8616(annotations: object) -> dict[int, AnnotationSpec8616]:
     """Return layout contracts without promoting optional names to semantic facts.
 
     Legacy explicit annotations omit purpose. COD producers must mark their
@@ -181,7 +181,7 @@ _SOURCE_DECL_RE_8616 = re.compile(
 )
 
 
-def _opaque_typedef_headers_for_c_decl_8616(c_decl: object) -> tuple[str, ...]:
+def _opaque_typedef_headers_for_c_decl_8616(c_decl: str) -> tuple[str, ...]:
     match: object
     tokens: object
     chunk: object
@@ -215,15 +215,15 @@ def _opaque_typedef_headers_for_c_decl_8616(c_decl: object) -> tuple[str, ...]:
 
 
 @cython.ccall
-def _converted_c_prototype_or_none_8616(source: object) -> object:
+def _converted_c_prototype_or_none_8616(source: str) -> tuple[str, SimTypeFunction, str] | None:
     converted = convert_cproto_to_py(source)
     if len(converted) >= 2 and converted[1] is not None:
-        return cast(tuple[str, SimTypeFunction, str], converted)
+        return converted
     return None
 
 
 @cython.ccall
-def _c_decl_requires_opaque_typedefs_8616(c_decl: object) -> cython.bint:
+def _c_decl_requires_opaque_typedefs_8616(c_decl: str) -> cython.bint:
     typedef_header: object
     normalized_decl = _normalize_c_decl_text(c_decl)
     try:
@@ -241,7 +241,7 @@ def _c_decl_requires_opaque_typedefs_8616(c_decl: object) -> cython.bint:
 
 
 @cython.ccall
-def _parse_c_prototype_8616(c_decl: object) -> object:
+def _parse_c_prototype_8616(c_decl: str) -> tuple[str, SimTypeFunction, str]:
     converted: object
     typedef_header: object
     normalized_decl = _normalize_c_decl_text(c_decl)
@@ -263,7 +263,7 @@ def _parse_c_prototype_8616(c_decl: object) -> object:
     opaque_headers = _opaque_typedef_headers_for_c_decl_8616(normalized_decl)
     if opaque_headers:
         try:
-            converted = _converted_c_prototype_or_none_8616("\n".join(tuple(opaque_headers) + (normalized_decl,)))
+            converted = _converted_c_prototype_or_none_8616("\n".join((*opaque_headers, normalized_decl)))
             if converted is not None:
                 return converted
         except Exception:
@@ -301,7 +301,7 @@ def _normalize_bp_disp(offset: cython.longlong) -> cython.longlong:
 
 
 @cython.ccall
-def _normalize_arg_names(arg_names: object, count: cython.longlong) -> object:
+def _normalize_arg_names(arg_names: list[str] | tuple[str, ...], count: cython.longlong) -> list[str]:
     normalized: list[str] = []
     used: set[str] = set()
     source = list(arg_names)
@@ -320,7 +320,7 @@ def _normalize_arg_names(arg_names: object, count: cython.longlong) -> object:
 
 
 @cython.ccall
-def _normalize_c_decl_text(c_decl: object) -> object:
+def _normalize_c_decl_text(c_decl: str) -> str:
     pattern: object
     replacement: object
     normalized = c_decl
@@ -345,26 +345,26 @@ def _normalize_c_decl_text(c_decl: object) -> object:
 
 @cython.ccall
 def _source_decl_from_cod_source_lines(
-    _source_lines: object, function_name: object = None
-) -> object:
+    _source_lines: tuple[str, ...], function_name: str | None = None
+) -> str | None:
     return None
 
 
 @functools.lru_cache(maxsize=4096)
 def _source_decl_from_cod_source_lines_cached_8616(
-    _source_lines: object,
-    function_name: object = None,
-) -> object:
+    _source_lines: tuple[str, ...],
+    function_name: str | None = None,
+) -> str | None:
     return None
 
 
 @cython.ccall
-def _source_args_from_cod_source_lines(_source_lines: object, _func_name: object) -> object:
+def _source_args_from_cod_source_lines(_source_lines: tuple[str, ...], _func_name: str | None) -> str | None:
     return None
 
 
 @cython.ccall
-def _source_function_pointer_local_types_8616(_project: object, _source_lines: object) -> dict[str, object]:
+def _source_function_pointer_local_types_8616(_project: object, _source_lines: tuple[str, ...]) -> dict[str, object]:
     return {}
 
 
@@ -372,14 +372,14 @@ def annotate_function(
     project: object,
     func_addr: cython.longlong,
     *,
-    name: object = None,
-    c_decl: object = None,
+    name: str | None = None,
+    c_decl: str | None = None,
     prototype: SimTypeFunction | None = None,
     calling_convention: object | None = None,
-    arg_names: object = None,
-    stack_vars: object = None,
-    bp_stack_vars: object = None,
-    global_vars: object = None,
+    arg_names: list[str] | tuple[str, ...] | None = None,
+    stack_vars: dict[int, AnnotationSpec8616] | None = None,
+    bp_stack_vars: dict[int, AnnotationSpec8616] | None = None,
+    global_vars: dict[int, AnnotationSpec8616] | None = None,
 ) -> object:
     """Attach optional annotation labels, prototypes, and names to a function."""
 
@@ -395,7 +395,7 @@ def annotate_function(
             raise KeyError(func_addr)
         annotations = _annotation_dict(func)
 
-        parsed_name: object = None
+        parsed_name: str | None = None
         parsed_proto: SimTypeFunction | None = None
         if c_decl is not None:
             parsed_name, parsed_proto = _parse_decl_prototype_8616(arch, c_decl)
@@ -429,11 +429,11 @@ def _assign_identity_annotations_8616(
     func: _AnnotatedFunction,
     arch: Arch86_16,
     annotations: MutableMapping[str, object],
-    name: object,
-    parsed_name: object,
-    prototype: object,
+    name: str | None,
+    parsed_name: str | None,
+    prototype: SimTypeFunction | None,
     parsed_proto: SimTypeFunction | None,
-    calling_convention: object,
+    calling_convention: object | None,
 ) -> None:
     final_name: object
     final_proto: object
@@ -451,7 +451,7 @@ def _assign_identity_annotations_8616(
 
 @cython.ccall
 def _parse_decl_prototype_8616(
-    arch: Arch86_16, c_decl: object
+    arch: Arch86_16, c_decl: str
 ) -> tuple[str | None, SimTypeFunction | None]:
     parsed_proto: object
     parsed_name, parsed_proto, _ = _parse_c_prototype_8616(c_decl)
@@ -462,7 +462,7 @@ def _parse_decl_prototype_8616(
 
 @cython.ccall
 def _annotate_arg_names_8616(
-    func: _AnnotatedFunction, arch: Arch86_16, arg_names: object
+    func: _AnnotatedFunction, arch: Arch86_16, arg_names: list[str] | tuple[str, ...]
 ) -> None:
     if func.prototype is None:
         raise ValueError("Cannot assign argument names without a prototype.")
@@ -479,7 +479,7 @@ def _annotate_arg_names_8616(
 
 @cython.ccall
 def _annotate_stack_vars_8616(
-    annotations: MutableMapping[str, object], stack_vars: object
+    annotations: MutableMapping[str, object], stack_vars: dict[int, AnnotationSpec8616]
 ) -> None:
     offset: object
     spec: object
@@ -496,14 +496,14 @@ def _annotate_stack_vars_8616(
 def _annotate_global_vars_8616(
     annotation_project: _AnnotationProject,
     annotations: MutableMapping[str, object],
-    global_vars: object,
+    global_vars: dict[int, AnnotationSpec8616],
 ) -> None:
     candidate_label: object
     addr: object
     spec: object
     global_annotations = cast(MutableMapping[int, dict[str, object]], annotations["global_vars"])
     for addr, spec in global_vars.items():
-        global_entry: object
+        global_entry: dict[str, object]
         if isinstance(spec, str):
             global_entry = {"name": spec}
             label = spec
@@ -521,7 +521,7 @@ def _annotate_global_vars_8616(
 
 @cython.ccall
 def annotate_stack_variable(
-    project: object, func_addr: cython.longlong, offset: cython.longlong, name: object, type_: object | None = None
+    project: object, func_addr: cython.longlong, offset: cython.longlong, name: str, type_: object | None = None
 ) -> object:
     """Attach an optional stack-variable label to a function annotation record."""
     spec: dict[str, object] = {"name": name}
@@ -532,7 +532,7 @@ def annotate_stack_variable(
 
 @cython.ccall
 def annotate_bp_stack_variable(
-    project: object, func_addr: cython.longlong, bp_disp: cython.longlong, name: object, type_: object | None = None
+    project: object, func_addr: cython.longlong, bp_disp: cython.longlong, name: str, type_: object | None = None
 ) -> object:
     """Attach an optional BP-relative stack-variable label to a function record."""
     spec: dict[str, object] = {"name": name}
@@ -542,7 +542,7 @@ def annotate_bp_stack_variable(
 
 
 @cython.ccall
-def annotate_global_variable(project: object, addr: cython.longlong, name: object) -> object:
+def annotate_global_variable(project: object, addr: cython.longlong, name: str) -> str:
     """Attach an optional global label without treating it as recovered semantics."""
     cast(_AnnotationProject, project).kb.labels[addr] = name
     return name
@@ -553,8 +553,8 @@ def _apply_known_helper_signatures(_project: object, _cod_metadata: object | Non
     return False
 
 
-def _split_source_arg_names_8616(source_arg_text: object) -> object:
-    def _impl() -> object:
+def _split_source_arg_names_8616(source_arg_text: str | None) -> list[str]:
+    def _impl() -> list[str]:
         match: object
         part: object
         if not source_arg_text:
@@ -569,7 +569,7 @@ def _split_source_arg_names_8616(source_arg_text: object) -> object:
     return _impl()
 
 
-def _iter_source_arg_parts_8616(source_arg_text: object) -> Iterator[str]:
+def _iter_source_arg_parts_8616(source_arg_text: str) -> Iterator[str]:
     char: object
     current: list[str] = []
     depth_paren = depth_bracket = depth_brace = 0
@@ -592,7 +592,7 @@ def _iter_source_arg_parts_8616(source_arg_text: object) -> Iterator[str]:
 
 @cython.ccall
 def _arg_text_depths_8616(
-    char: object, depth_paren: cython.longlong, depth_bracket: cython.longlong, depth_brace: cython.longlong
+    char: str, depth_paren: cython.longlong, depth_bracket: cython.longlong, depth_brace: cython.longlong
 ) -> tuple[cython.longlong, cython.longlong, cython.longlong]:
     if char == "(":
         depth_paren += 1
@@ -611,7 +611,7 @@ def _arg_text_depths_8616(
 
 @cython.ccall
 def _apply_source_prototype_annotations_8616(
-    project: object, func_addr: cython.longlong, func: object, _source_lines: object
+    project: object, func_addr: cython.longlong, func: object, _source_lines: tuple[str, ...]
 ) -> cython.bint:
     return False
 
@@ -622,7 +622,7 @@ def apply_x86_16_metadata_annotations(
     func_addr: int | None = None,
     cod_metadata: object | None = None,
     lst_metadata: object | None = None,
-    synthetic_globals: object = None,
+    synthetic_globals: dict[int, tuple[str, int]] | None = None,
 ) -> cython.bint:
     """Apply optional source/listing metadata as labels only, never as semantic proof."""
 
@@ -647,7 +647,7 @@ def apply_x86_16_metadata_annotations(
 
 @cython.ccall
 def _apply_lst_metadata_labels_8616(
-    annotation_project: _AnnotationProject, func_addr: object, lst_metadata: object
+    annotation_project: _AnnotationProject, func_addr: int | None, lst_metadata: object
 ) -> cython.bint:
     code_name: object
     func: object
@@ -674,7 +674,7 @@ def _apply_lst_metadata_labels_8616(
 
 @cython.ccall
 def _apply_synthetic_global_labels_8616(
-    annotation_project: _AnnotationProject, synthetic_globals: object
+    annotation_project: _AnnotationProject, synthetic_globals: dict[int, tuple[str, int]]
 ) -> cython.bint:
     _width: object
     addr: object

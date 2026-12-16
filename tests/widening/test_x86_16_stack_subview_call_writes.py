@@ -10,6 +10,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
     CVariable,
 )
+from angr.sim_type import SimTypeNum
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.stack_memory_ssa import (
@@ -71,6 +72,7 @@ def _bp_slot(offset: int, size: int) -> IRAddress:
 def _stack_var(offset: int, size: int, name: str, codegen: _DummyCodegen) -> CVariable:
     return CVariable(
         SimStackVariable(offset, size, base="bp", name=name, region=FUNCTION_ADDR),
+        variable_type=SimTypeNum(size * 8, False) if size in (2, 4) else None,
         codegen=codegen,
     )
 

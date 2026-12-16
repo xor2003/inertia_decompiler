@@ -78,6 +78,7 @@ def test_wide_predicate_not_of_value_renders_explicit_zero_comparison():
     clean) instead of `!(value)`.
     """
     from angr.sim_type import SimTypeShort
+
     from inertia.structuring.wide_stack_predicate_graphs import (
         WidePredicateLeaf8616,
         WidePredicateNot8616,

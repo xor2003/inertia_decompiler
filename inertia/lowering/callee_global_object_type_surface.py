@@ -9,16 +9,15 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Sequence
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CVariable
 from angr.sim_type import SimStruct, SimType, TypeRef
 from angr.sim_variable import SimStackVariable
-import operator
 
 
 class _CFunctionTypeSurface8616(Protocol):
@@ -26,8 +25,8 @@ class _CFunctionTypeSurface8616(Protocol):
 
     body: object
     statements: object
-    variables_in_use: object
-    unified_local_vars: object
+    variables_in_use: dict[object, CVariable]
+    unified_local_vars: dict[object, set[tuple[CVariable, object]]]
 
 
 @cython.ccall
@@ -73,6 +72,7 @@ def cfunc_roots_8616(cfunc_raw: object) -> tuple[object, ...]:
     return tuple(roots)
 
 
+@cython.locals(_variable_type=object, candidates=object)
 def materialize_local_struct_declarations_8616(
     cfunc_raw: object,
     locals_: Sequence[SimStackVariable],
@@ -80,9 +80,8 @@ def materialize_local_struct_declarations_8616(
     struct_type: SimStruct,
 ) -> cython.bint:
     """Apply one proven local object type to all emitted declaration surfaces."""
-    _variable_type: object
-    candidates: object
-    cvar: object
+    # Cython needs lexical declarations for the two generator captures.
+    cvar: CVariable
     variable: object
     cfunc = cast(_CFunctionTypeSurface8616, cfunc_raw)
     changed = False

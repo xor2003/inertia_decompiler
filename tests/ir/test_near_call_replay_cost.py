@@ -72,9 +72,10 @@ def _install_counters(
         ),
     )
     monkeypatch.setattr(
-        ccnt,
-        "prove_conditional_near_call_target_8616",
-        _counted(counts, "prove", ccnt.prove_conditional_near_call_target_8616),
+        # Each full theorem proof runs the canonical operand preflight.
+        # Native-only reauthentication never invokes that producer.
+        ccnt, "prove_direct_near_call_target_binding_at_coordinates_8616",
+        _counted(counts, "prove", ccnt.prove_direct_near_call_target_binding_at_coordinates_8616),
     )
     monkeypatch.setattr(
         ncp,

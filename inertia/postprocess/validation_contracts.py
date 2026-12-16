@@ -10,16 +10,15 @@ flow, or facts from rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 from collections.abc import Iterable, Mapping, MutableMapping
-from dataclasses import dataclass
 from enum import Enum
 from typing import Self
 
+import cython
+
 from inertia.structuring.guard_decisions import VoidTailCallGuardDecision8616
-import dataclasses
 
 __all__ = [
     "CfgReturnExprDeltaRefusal8616",
@@ -201,7 +200,7 @@ class PostprocessFunctionComplexity8616:
 class DirectGlobalSymbolRef8616:
     """Describe one direct global symbol projection used by postprocess."""
 
-    name: object
+    name: str
     relative_disp: cython.longlong
     width: cython.longlong
     max_relative_disp: cython.longlong

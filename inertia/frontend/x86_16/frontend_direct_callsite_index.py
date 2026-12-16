@@ -9,18 +9,19 @@ interpreted only through injected target/address resolvers.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol, cast
+
+import cython
 
 from .frontend_caller_entry_identity import CallerEntryIdentity8616, caller_target_identity_8616
 from .frontend_function_boundary import ExactFunctionRangeBoundary8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "DecodedCallerCensus8616",
@@ -36,8 +37,8 @@ __all__ = [
     "retain_decoded_callsite_index_8616",
 ]
 
-type DirectCallTargetResolver8616 = Callable[[object], int | DecodedFarCallTarget8616 | None]
-InstructionAddressResolver8616 = typing.TypeAliasType("InstructionAddressResolver8616", Callable[[object], int | None])
+DirectCallTargetResolver8616 = typing.TypeAliasType("DirectCallTargetResolver8616", Callable[[object], "int | DecodedFarCallTarget8616 | None"])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+InstructionAddressResolver8616 = typing.TypeAliasType("InstructionAddressResolver8616", Callable[[object], int | None])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class _BoundaryInstruction8616(Protocol):
@@ -51,7 +52,7 @@ class _NativeCallsiteInstruction8616(Protocol):
 
     address: object
     size: object
-    bytes: object
+    bytes: bytes
 
 
 class _BoundaryDisassembly8616(Protocol):
@@ -134,7 +135,7 @@ class DecodedCallerCensus8616:
     entry_addr: cython.longlong
     decode_start: cython.longlong
     decode_end: cython.longlong
-    instructions: object
+    instructions: tuple[object, ...]
 
     def __post_init__(self) -> None:
         """Reject an entry outside its declared decoding interval."""
@@ -147,14 +148,14 @@ class DecodedDirectCallsite8616:
     """Retain one exact direct call coordinate in a decoded caller range."""
 
     caller_start: cython.longlong
-    instructions: object
+    instructions: tuple[object, ...]
     instruction_index: cython.longlong
     callsite_addr: cython.longlong
     target_addr: cython.longlong
     entry_identity: CallerEntryIdentity8616 | None = None
     is_far: cython.bint = False
 
-    def encoded_near_coordinates(self) -> object:
+    def encoded_near_coordinates(self) -> tuple[int, int] | None:
         """Decode continuation and raw E8 target independently of lookup aliases.
 
         These are candidate linear coordinates, not proof of a selector
@@ -186,7 +187,7 @@ class DecodedDirectCallsite8616:
 
     def bound_near_coordinates(
         self, boundary: ExactFunctionRangeBoundary8616,
-    ) -> object:
+    ) -> tuple[int, int] | None:
         """Bind retained CALL bytes to the caller's exact decoded census.
 
         Index membership is only lookup evidence: a self-consistent forged
@@ -250,10 +251,10 @@ class DecodedDirectCallsiteIndexStats8616:
 class DecodedDirectCallsiteIndex8616:
     """Provide deterministic normalized-target lookup over one decoded corpus."""
 
-    _entries_by_normalized_target: object
+    _entries_by_normalized_target: dict[int, tuple[DecodedDirectCallsite8616, ...]]
     stats: DecodedDirectCallsiteIndexStats8616
     entry_identities: tuple[CallerEntryIdentity8616, ...] = ()
-    _entries_by_exact_far_target: object = field(
+    _entries_by_exact_far_target: dict[int, tuple[DecodedDirectCallsite8616, ...]] = field(
         default_factory=dict
     )
     caller_censuses: tuple[DecodedCallerCensus8616, ...] = ()
@@ -282,7 +283,7 @@ class DecodedDirectCallsiteIndex8616:
 @cython.ccall
 def _exact_far_target_identity_8616(
     target_addr: cython.longlong,
-    identities: object,
+    identities: tuple[CallerEntryIdentity8616, ...],
 ) -> cython.longlong:
     """Normalize only a proven full-address NOP prefix, never a low word."""
     candidates = {
@@ -295,7 +296,7 @@ def _exact_far_target_identity_8616(
 
 
 def build_decoded_direct_callsite_index_8616(
-    decoded_ranges: object,
+    decoded_ranges: Mapping[tuple[int, int], tuple[object, ...]] | tuple[DecodedCallerCensus8616, ...],
     *,
     direct_target_resolver: DirectCallTargetResolver8616,
     instruction_address_resolver: InstructionAddressResolver8616,
@@ -313,7 +314,10 @@ def build_decoded_direct_callsite_index_8616(
     raw_fact_count = 0
     failure_count = 0
     identities = {} if entry_identities is None else entry_identities
-    explicit_censuses = decoded_ranges if isinstance(decoded_ranges, tuple) else ()
+    explicit_censuses = (
+        cast(tuple[DecodedCallerCensus8616, ...], decoded_ranges)
+        if isinstance(decoded_ranges, tuple) else ()
+    )
     if explicit_censuses and entry_identities is not None:
         raise ValueError("explicit caller censuses cannot assert NOP entry identities")
     if entry_identities is not None and operator.ne(set(identities), set(decoded_ranges)):
@@ -323,7 +327,7 @@ def build_decoded_direct_callsite_index_8616(
         tuple(((census.decode_start, census.decode_end), census.instructions, census.entry_addr)
               for census in iter(explicit_censuses))
         if isinstance(decoded_ranges, tuple)
-        else tuple((bounds, instructions, bounds[0]) for bounds, instructions in builtins.iter(sorted(tuple(decoded_ranges.items()))))
+        else tuple((bounds, instructions, bounds[0]) for bounds, instructions in builtins.iter(sorted(decoded_ranges.items())))
     )
     for caller_range, instructions, entry_addr in rows:
         identity = identities.get(caller_range)
@@ -364,11 +368,11 @@ def build_decoded_direct_callsite_index_8616(
             destination.setdefault(normalized_target, []).append(entry)
     entries = {
         target_addr: tuple(target_entries)
-        for target_addr, target_entries in builtins.iter(sorted(tuple(mutable_entries.items())))
+        for target_addr, target_entries in builtins.iter(sorted(mutable_entries.items()))
     }
     far_entries = {
         target_addr: tuple(target_entries)
-        for target_addr, target_entries in builtins.iter(sorted(tuple(mutable_far_entries.items())))
+        for target_addr, target_entries in builtins.iter(sorted(mutable_far_entries.items()))
     }
     materialized_count = sum(len(items) for items in iter(tuple(entries.values()) + tuple(far_entries.values())))
     stats = DecodedDirectCallsiteIndexStats8616(
@@ -394,7 +398,7 @@ class _CallsiteFact8616:
     target: cython.longlong
     far: cython.bint
     identity: CallerEntryIdentity8616 | None
-    instructions: object
+    instructions: tuple[tuple[int, int, bytes], ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -402,10 +406,10 @@ class _DecodedCensusSnapshot8616:
     """Immutable native census; decoding bounds remain on the boundary."""
 
     head: cython.longlong
-    blocks: object
-    instructions: object
-    edges: object
-    encodings: object
+    blocks: frozenset[int]
+    instructions: frozenset[int]
+    edges: tuple[tuple[int, int], ...]
+    encodings: tuple[tuple[int, tuple[tuple[int, int, bytes], ...]], ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -413,14 +417,14 @@ class _DecodedIndexSnapshot8616:
     """Immutable resolved index facts, excluding census admission bounds."""
 
     stats: DecodedDirectCallsiteIndexStats8616
-    identities: object
-    near: object
-    far: object
-    censuses: object
+    identities: tuple[CallerEntryIdentity8616, ...]
+    near: tuple[_CallsiteFact8616, ...]
+    far: tuple[_CallsiteFact8616, ...]
+    censuses: tuple[tuple[int, tuple[tuple[int, int, bytes], ...]], ...]
 
 
 @cython.ccall
-def _instruction_snapshot_8616(instructions: Sequence[object]) -> object:
+def _instruction_snapshot_8616(instructions: Sequence[object]) -> tuple[tuple[int, int, bytes], ...] | None:
     """Copy third-party native instruction bytes, or retain legacy absence."""
     instruction: object
     rows: list[tuple[cython.longlong, cython.longlong, bytes]] = []
@@ -463,13 +467,13 @@ def _census_snapshot_8616(boundary: ExactFunctionRangeBoundary8616) -> _DecodedC
                                     boundary.reachable_instruction_addrs, boundary.successor_edges, tuple(rows))
 
 
-_InstructionSnapshotCache8616 = typing.TypeAliasType("_InstructionSnapshotCache8616", dict[int, tuple[Sequence[object], tuple[tuple[int, int, bytes], ...] | None]])
+_InstructionSnapshotCache8616 = typing.TypeAliasType("_InstructionSnapshotCache8616", dict[int, tuple[Sequence[object], tuple[tuple[int, int, bytes], ...] | None]])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @cython.ccall
 def _shared_instruction_snapshot_8616(
     instructions: Sequence[object], cache: _InstructionSnapshotCache8616,
-) -> object:
+) -> tuple[tuple[int, int, bytes], ...] | None:
     """Copy each pinned instruction sequence once within one snapshot operation."""
     key = id(instructions)
     if key not in cache:
@@ -479,15 +483,15 @@ def _shared_instruction_snapshot_8616(
 
 @cython.ccall
 def _callsite_snapshot_8616(
-    entries: object, cache: _InstructionSnapshotCache8616,
-) -> object:
+    entries: dict[int, tuple[DecodedDirectCallsite8616, ...]], cache: _InstructionSnapshotCache8616,
+) -> tuple[_CallsiteFact8616, ...] | None:
     """Freeze lookup keys and call interpretation, not only instruction bytes."""
     instructions: object
     call: object
     calls: object
     target: object
     rows: list[_CallsiteFact8616] = []
-    for target, calls in sorted(tuple(entries.items())):
+    for target, calls in sorted(entries.items()):
         for call in calls:
             instructions = _shared_instruction_snapshot_8616(call.instructions, cache)
             if instructions is None:
@@ -561,13 +565,13 @@ def _require_same_retained_census_8616(
 class _DecodedIndexRegistrySurface8616(Protocol):
     """Project-owned decoded-callsite index retention extension."""
 
-    _inertia_decoded_callsite_indexes_8616: object
+    _inertia_decoded_callsite_indexes_8616: dict[int, RetainedDecodedCallsiteIndex8616]
 
 
 @cython.ccall
 def _existing_index_registry_8616(
     project: object,
-) -> object:
+) -> dict[int, RetainedDecodedCallsiteIndex8616] | None:
     """Return the retained index map without creating it."""
     surface = cast(_DecodedIndexRegistrySurface8616, project)
     try:

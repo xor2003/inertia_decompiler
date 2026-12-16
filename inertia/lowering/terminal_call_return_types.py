@@ -9,14 +9,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimType, SimTypeBottom, SimTypeFunction, SimTypeShort
 from archinfo import Arch
@@ -36,7 +36,6 @@ from inertia.semantics.terminal_return_storage import TerminalReturnStorage8616,
 from .argument_frame_base import msc_calling_convention_for_function_8616
 from .authoritative_function_prototypes import publish_authoritative_function_prototype_8616
 from .return_type_evidence import proven_function_result_observation_8616
-import dataclasses
 
 __all__ = (
     "CalleeResultContract8616",
@@ -116,7 +115,7 @@ class TerminalCallReturnTypeResult8616:
 
 
 @cython.ccall
-def callee_result_contract_8616(callee: object) -> CalleeResultContract8616:
+def callee_result_contract_8616(callee: object | None) -> CalleeResultContract8616:
     """Classify only an explicit, non-guessed callee result type."""
     if callee is None:
         return CalleeResultContract8616.UNKNOWN
@@ -141,7 +140,7 @@ def callee_result_contract_8616(callee: object) -> CalleeResultContract8616:
 
 
 @cython.ccall
-def _dynamic_attr_8616(obj: object, name: object, default: object = None) -> object:
+def _dynamic_attr_8616(obj: object, name: str, default: object = None) -> object:
     """Read one field at the dynamic third-party angr/Capstone boundary."""
     return getattr(obj, name, default)
 
@@ -153,7 +152,7 @@ def _instruction_surface_8616(insn: object) -> object:
 
 
 @cython.ccall
-def _instruction_operands_8616(insn: object) -> object:
+def _instruction_operands_8616(insn: object) -> tuple[object, ...]:
     """Return normalized operands for one third-party instruction."""
     raw_operands = _dynamic_attr_8616(_instruction_surface_8616(insn), "operands", ())
     return tuple(raw_operands) if isinstance(raw_operands, Iterable) else ()
@@ -248,22 +247,19 @@ class _CallReturnCensus8616:
     raw_count: cython.longlong = 0
     normalized_count: cython.longlong = 0
     failure_count: cython.longlong = 0
-    classified: object = field(
+    classified: list[tuple[int, int, SimType, TerminalCallReturnTypeSource8616]] = field(
         default_factory=list
     )
-    inspected_targets: object = field(default_factory=set)
+    inspected_targets: set[int] = field(default_factory=set)
 
     @cython.ccall
+    @cython.locals(block=object, block_addr=object, block_size=object, insn=object)
     def scan(
         self,
         project: object,
         callbacks: TerminalCallPathCallbacks8616,
     ) -> None:
         """Classify every proven terminal call-clobber site in the function."""
-        block: object
-        block_addr: object
-        block_size: object
-        insn: object
         for block_addr, block_size in callbacks.function_block_ranges():
             try:
                 block = callbacks.load_block(int(block_addr), int(block_size))
@@ -379,12 +375,14 @@ def apply_terminal_call_return_type_evidence_8616(
     args = list(existing.args) if isinstance(existing, SimTypeFunction) else []
     arg_names = existing.arg_names if isinstance(existing, SimTypeFunction) else None
     variadic = existing.variadic if isinstance(existing, SimTypeFunction) else False
-    rebuilt = SimTypeFunction(
+    rebound = SimTypeFunction(
         args,
         evidence.return_type,
         arg_names=arg_names,
         variadic=variadic,
     ).with_arch(project_surface.arch)
+    # SimTypeFunction._with_arch preserves the prototype subclass.
+    rebuilt = cast(SimTypeFunction, rebound)
     old_key = (
         _return_type_key_8616(existing.returnty)
         if isinstance(existing, SimTypeFunction) and isinstance(existing.returnty, SimType)

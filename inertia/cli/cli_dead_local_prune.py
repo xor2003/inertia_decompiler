@@ -6,24 +6,23 @@ Forbidden: owning decompiler semantics, source-backed recovery, or postprocess s
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
+from inertia.lowering.outgoing_stack_store_coordinates import REGISTER_SAVE_BYTE_TAG_8616
 from inertia.postprocess.optimization.local_liveness import (
     has_architectural_register_storage_8616,
     local_liveness_key_8616,
     stack_storage_liveness_key_8616,
 )
 from inertia.postprocess.optimization.local_read_keys import collect_local_read_keys_8616
-import dataclasses
-import operator
 
 _PURE_GENERATED_HELPER_CALLEES = frozenset(
     {
@@ -136,11 +135,11 @@ class _DeadLocalPruneRun:
     iter_c_nodes_deep: Callable[[object], Iterable[object]]
     unwrap_c_casts: Callable[[object], object]
     describe_alias_storage: Callable[[object], _AliasStorageLike]
-    reads: object
-    protected_stack_offsets: object
-    direct_stack_move_protected_keys: object
+    reads: set[tuple[object, ...]]
+    protected_stack_offsets: frozenset[cython.longlong]
+    direct_stack_move_protected_keys: set[tuple[object, ...]]
     changed: cython.bint = False
-    seen_prune_nodes: object = field(default_factory=set)
+    seen_prune_nodes: set[int] = field(default_factory=set)
     prune_visit_count: cython.longlong = 0
     max_prune_visits: cython.longlong = 20000
 
@@ -148,8 +147,8 @@ class _DeadLocalPruneRun:
     def collect_storage_read_keys(
         self,
         node: object,
-        keys: object,
-        seen: object = None,
+        keys: set[tuple[object, ...]],
+        seen: set[int] | None = None,
         *,
         allow_variable_read: cython.bint = True,
     ) -> None:
@@ -243,7 +242,7 @@ class _DeadLocalPruneRun:
         return lhs_args == rhs_args
 
     @cython.ccall
-    def collect_stmt_reads(self, stmt: object) -> object:
+    def collect_stmt_reads(self, stmt: object) -> set[tuple[object, ...]]:
         """Return all read keys observed inside one statement."""
         stmt_reads: set[tuple[object, ...]] = set()
         self.collect_storage_read_keys(stmt, stmt_reads)
@@ -252,7 +251,7 @@ class _DeadLocalPruneRun:
     @cython.ccall
     def _local_assignment_lhs_keys(
         self, stmt: structured_c.CAssignment
-    ) -> object:
+    ) -> set[tuple[object, ...]]:
         """Return every identity key owned by one local assignment lhs."""
         lhs_unified: object
         lhs_variable: object
@@ -300,11 +299,11 @@ class _DeadLocalPruneRun:
     def _prune_local_assignment(
         self,
         stmt: structured_c.CAssignment,
-        new_statements: object,
-        pending_assignment_indices: object,
+        new_statements: list[object | None],
+        pending_assignment_indices: dict[tuple[object, ...], cython.longlong],
     ) -> cython.bint:
         """Handle one local-variable assignment; True when fully consumed."""
-        key: object
+        key: tuple[object, ...]
         lhs_keys = self._local_assignment_lhs_keys(stmt)
         rhs_reads: set[tuple[object, ...]] = set()
         if self.structured_codegen_node(stmt.rhs):
@@ -314,6 +313,7 @@ class _DeadLocalPruneRun:
         )
         if protected_direct_stack_move_lhs:
             self._bump_protected_direct_stack_move_count()
+        if protected_direct_stack_move_lhs or (isinstance(stmt.tags, dict) and REGISTER_SAVE_BYTE_TAG_8616 in stmt.tags):
             for key in lhs_keys:
                 pending_assignment_indices.pop(key, None)
             self.prune(stmt)
@@ -327,10 +327,10 @@ class _DeadLocalPruneRun:
     def _drop_or_keep_dead_assignment(
         self,
         stmt: structured_c.CAssignment,
-        lhs_keys: object,
-        rhs_reads: object,
-        new_statements: object,
-        pending_assignment_indices: object,
+        lhs_keys: set[tuple[object, ...]],
+        rhs_reads: set[tuple[object, ...]],
+        new_statements: list[object | None],
+        pending_assignment_indices: dict[tuple[object, ...], cython.longlong],
     ) -> cython.bint:
         """Drop proven local dead stores; retain unproved architectural effects."""
         self_referential_rhs = bool(lhs_keys) and not lhs_keys.isdisjoint(rhs_reads)
@@ -349,12 +349,12 @@ class _DeadLocalPruneRun:
     @cython.ccall
     def _mark_pending_assignment(
         self,
-        lhs_keys: object,
-        new_statements: object,
-        pending_assignment_indices: object,
+        lhs_keys: set[tuple[object, ...]],
+        new_statements: list[object | None],
+        pending_assignment_indices: dict[tuple[object, ...], cython.longlong],
     ) -> None:
         """Record one still-live assignment and drop its shadowed writers."""
-        key: object
+        key: tuple[object, ...]
         for key in lhs_keys:
             if key in pending_assignment_indices:
                 new_statements[pending_assignment_indices[key]] = None
@@ -365,8 +365,8 @@ class _DeadLocalPruneRun:
     def _prune_dirty_assignment(
         self,
         stmt: structured_c.CAssignment,
-        new_statements: object,
-        pending_assignment_indices: object,
+        new_statements: list[object | None],
+        pending_assignment_indices: dict[tuple[object, ...], cython.longlong],
     ) -> cython.bint:
         """Handle one dirty-expression assignment; True when consumed/dropped."""
         dirty: object
@@ -408,7 +408,7 @@ class _DeadLocalPruneRun:
 
     @cython.ccall
     def _call_shadowed_by_return(
-        self, statements: object, index: cython.longlong, stmt: object
+        self, statements: list[object], index: cython.longlong, stmt: object
     ) -> cython.bint:
         """Return whether a bare call repeats the following return's call."""
         # Dynamic codegen boundary: expression statements expose expr in angr structured C.
@@ -426,8 +426,8 @@ class _DeadLocalPruneRun:
     def _prune_statements(self, node: structured_c.CStatements) -> None:
         """Rewrite one statement list, dropping proven-dead assignments."""
         stmt: object
-        index: object
-        key: object
+        index: cython.longlong
+        key: tuple[object, ...]
         new_statements: list[object | None] = []
         pending_assignment_indices: dict[tuple[object, ...], cython.longlong] = {}
         statements = list(node.statements)
@@ -460,7 +460,7 @@ class _DeadLocalPruneRun:
     def _prune_scalar_children(self, node: object) -> None:
         """Recurse into single-child node attributes."""
         value: object
-        attr: object
+        attr: str
         for attr in (
             "lhs",
             "rhs",
@@ -474,30 +474,19 @@ class _DeadLocalPruneRun:
             "else_node",
             "retval",
         ):
-            if not hasattr(node, attr):
-                continue
-            try:
-                # Dynamic codegen boundary: child field names vary across angr C AST nodes.
-                value = getattr(node, attr)
-            except Exception:
-                continue
+            # Dynamic codegen boundary: child fields vary across angr nodes.
+            value = getattr(node, attr, None)
             if self.structured_codegen_node(value):
                 self.prune(value)
 
     @cython.ccall
     def _prune_sequence_children(self, node: object) -> None:
         """Recurse into sequence-valued node attributes."""
-        items: object
-        attr: object
+        attr: str
         item: object
         for attr in ("args", "operands", "statements"):
-            if not hasattr(node, attr):
-                continue
-            try:
-                # Dynamic codegen boundary: child sequence fields vary across angr C AST nodes.
-                items = getattr(node, attr)
-            except Exception:
-                continue
+            # Dynamic codegen boundary: sequence fields depend on the angr node.
+            items = getattr(node, attr, None)
             if not items:
                 continue
             for item in items:
@@ -509,18 +498,14 @@ class _DeadLocalPruneRun:
         """Recurse into CIfElse-like condition/body pairs."""
         body: object
         cond: object
-        if hasattr(node, "condition_and_nodes"):
-            try:
-                # Dynamic codegen boundary: CIfElse-like nodes may expose condition/body pairs.
-                pairs = node.condition_and_nodes
-            except Exception:
-                pairs = None
-            if pairs:
-                for cond, body in pairs:
-                    if self.structured_codegen_node(cond):
-                        self.prune(cond)
-                    if self.structured_codegen_node(body):
-                        self.prune(body)
+        # Dynamic codegen boundary: only conditional nodes expose pairs.
+        pairs = getattr(node, "condition_and_nodes", None)
+        if pairs:
+            for cond, body in pairs:
+                if self.structured_codegen_node(cond):
+                    self.prune(cond)
+                if self.structured_codegen_node(body):
+                    self.prune(body)
 
     @cython.ccall
     def prune(self, node: object) -> None:
@@ -573,12 +558,12 @@ def _direct_stack_move_protected_offsets(codegen: _CodegenLike) -> frozenset[cyt
 @cython.ccall
 def _direct_stack_move_protected_keys(
     root: object,
-    reads: object,
-    protected_stack_offsets: object,
+    reads: set[tuple[object, ...]],
+    protected_stack_offsets: frozenset[cython.longlong],
     *,
     iter_c_nodes_deep: Callable[[object], Iterable[object]],
     describe_alias_storage: Callable[[object], _AliasStorageLike],
-) -> object:
+) -> set[tuple[object, ...]]:
     """Return read-backed keys for variables at protected stack offsets."""
     liveness_key: object
     physical_key: object

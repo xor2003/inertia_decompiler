@@ -102,13 +102,21 @@ Use JSON/JSONL traces only for parsers. Human and agent handoff should use compa
 
 ## Resume Loop
 
-For long autonomous repair sessions:
+For an authorized long run, resume one [bounded repair](agent-execution.md#bounded-repairs)
+at a time. Check the stop request, writer ownership and last verified result
+before starting a new iteration. A repeated refusal requires semantic review
+before another attempt. Follow [worker selection](agent-execution.md#selective-delegation).
+
+This example applies only to the frontend loop that writes this marker.
+Verify the marker belongs to the current run. For compiler coverage use the
+[plan's completion criteria](compiler-coverage-plan.md) instead. Never resume
+a paused goal on the strength of a missing marker.
 
 ```bash
-./.venv/bin/python tools/dev/codex_resume_loop.py \
-  --prompt "go on. fix function by function. Finish only when all functions are fixed." \
-  --goal-cmd 'jq -e ".stop_reason==\"goals_met\"" .cache/frontend/auto_decomp_loop/DONE.marker.json >/dev/null 2>&1' \
-  --status-cmd 'test -f .cache/frontend/auto_decomp_loop/DONE.marker.json' \
+rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 ./.venv/bin/python tools/dev/codex_resume_loop.py \
+  --prompt "Follow AGENTS.md. Verify the next failing contract and record the remaining acceptance checks." \
+  --goal-marker-file .cache/frontend/auto_decomp_loop/DONE.marker.json \
+  --goal-stop-reason goals_met \
   --max-iterations 200 \
   --stagnation-limit 30
 ```

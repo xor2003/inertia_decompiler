@@ -74,6 +74,7 @@ from inertia.semantics.direct_near_call_target_binding import (
     _seal_declared_selector_binding_8616,
     prepare_declared_near_call_target_binding_pending_8616,
 )
+from tests.ir.source_module import install_source_module
 from tools.dosunit.catalog.real16_declared_input import (
     read_declared_real16_input_8616,
 )
@@ -91,10 +92,18 @@ _CORPUS_MARK = pytest.mark.skipif(
 )
 
 
-def _synthetic() -> tuple[
+def _synthetic(monkeypatch: pytest.MonkeyPatch) -> tuple[
     object, DeclaredSegmentInvariant, IRFunctionArtifact, IRBlock, IRInstr,
 ]:
     """Build a typed scope carrying one retained CALL state, never a proof."""
+    source = install_source_module(monkeypatch, invariant.__name__)
+    monkeypatch.setitem(globals(), "invariant", source)
+    for name in (
+        "Cohort", "DeclaredSegmentInvariant", "DeclaredSelectorCallsite8616",
+        "DeclaredSelectorInstructionState8616", "InvariantStatus", "Verdict",
+        "consume_declared_selector_callsite_batch_8616", "selector_callsite_8616",
+    ):
+        monkeypatch.setitem(globals(), name, vars(source)[name])
     project = object()
     row = IRInstr("CALL", None, (), addr=0x1000)
     block = IRBlock(0x1000, (row,))
@@ -152,7 +161,7 @@ def test_batch_consumes_each_projection_under_one_admission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Typed projections admit with one rebound surface and honest charging."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     rebound: list[object] = []
     real_native = invariant._prepare_scoped_native_rebind_8616
@@ -176,7 +185,7 @@ def test_batch_consumes_each_projection_under_one_admission(
 
 def test_batch_refuses_foreign_projection_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     """Foreign types, foreign scope objects, and stale scopes never admit."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     foreign = dataclasses.replace(scope, project=object())
     twin = dataclasses.replace(scope, status=InvariantStatus.REFUSED)
@@ -194,7 +203,7 @@ def test_batch_refuses_foreign_projection_and_scope(monkeypatch: pytest.MonkeyPa
 
 def test_batch_refuses_duplicate_callsite_projection(monkeypatch: pytest.MonkeyPatch) -> None:
     """A callsite claimed twice is ambiguous; neither slot may admit."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     projection = _projection(scope, block, row)
     assert consume_declared_selector_callsite_batch_8616(
@@ -214,7 +223,7 @@ def test_batch_refuses_forged_projection_fields(
     monkeypatch: pytest.MonkeyPatch, field: str, wrong: int,
 ) -> None:
     """Changed CS, target, continuation, or callsite never consumes."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     forged = dataclasses.replace(_projection(scope, block, row), **{field: wrong})
     assert consume_declared_selector_callsite_batch_8616(project, (forged,)) == (False,)
@@ -222,7 +231,7 @@ def test_batch_refuses_forged_projection_fields(
 
 def test_batch_refuses_stale_callsite_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Live bytes that no longer decode the bound E8 target refuse."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     monkeypatch.setattr(
         invariant, "_loaded_bytes_8616", lambda *args: b"\x90\x90\x90")
@@ -234,7 +243,7 @@ def test_batch_refuses_native_callback_mutating_retained_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A rebind callback that mutates the retained graph fails the seal."""
-    project, scope, artifact, block, row = _synthetic()
+    project, scope, artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     original = artifact.blocks
 
@@ -258,7 +267,7 @@ def test_batch_refuses_native_callback_mutating_retained_root(
 
 def test_batch_refuses_authority_read_mutating_ir(monkeypatch: pytest.MonkeyPatch) -> None:
     """The last authority read cannot mutate retained graphs past the seal."""
-    project, scope, artifact, block, row = _synthetic()
+    project, scope, artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     original = artifact.blocks
     reads: list[int] = []
@@ -278,7 +287,7 @@ def test_batch_refuses_authority_read_mutating_ir(monkeypatch: pytest.MonkeyPatc
 
 def test_batch_refuses_final_authority_stale(monkeypatch: pytest.MonkeyPatch) -> None:
     """A module byte that changed after native reads refuses at the last check."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     reads: list[int] = []
 
@@ -293,7 +302,7 @@ def test_batch_refuses_final_authority_stale(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_batch_honors_shared_work_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """An exhausted shared ledger accounts a refusal, never a partial admit."""
-    project, scope, _artifact, block, row = _synthetic()
+    project, scope, _artifact, block, row = _synthetic(monkeypatch)
     _clean_native(monkeypatch, scope)
     with segment_call_dependency_traversal_scope_8616() as traversal:
         traversal.census_work_units = 20000

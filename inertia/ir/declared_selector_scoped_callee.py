@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import builtins
 import operator
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import field
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import cython
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    DecodedDirectCallsite8616,
     DecodedDirectCallsiteIndex8616,
     DirectCallTargetResolver8616,
 )
@@ -35,13 +37,18 @@ from .entry_domain_call_preservation import (
 from .real16_invocation_domain import (
     DeclaredFunctionEntryLink8616,
     Real16CallChainLink8616,
+    Real16CallInvocation8616,
+    Real16InvocationDomain8616,
     _dangerous_block_addrs_8616,
 )
 from .segment_call_preservation import SegmentCallPreservationResult8616
 
+if TYPE_CHECKING:
+    from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBinding8616
+
 
 @cython.ccall
-def _invocation_facts(invocation: object, seen: object) -> object:
+def _invocation_facts(invocation: Real16CallInvocation8616 | None, seen: set[int]) -> object:
     """Detach exact callsite use and its recursively retained premise."""
     if invocation is None or id(invocation) in seen:
         return id(invocation)
@@ -51,7 +58,7 @@ def _invocation_facts(invocation: object, seen: object) -> object:
 
 
 @cython.ccall
-def _binding_facts(binding: object, seen: object) -> object:
+def _binding_facts(binding: DirectNearCallTargetBinding8616 | None, seen: set[int]) -> object:
     """Detach native target theorem fields without invoking its validator."""
     if binding is None or id(binding) in seen:
         return id(binding)
@@ -62,7 +69,7 @@ def _binding_facts(binding: object, seen: object) -> object:
 
 
 @cython.ccall
-def _shared_index_facts(index: DecodedDirectCallsiteIndex8616, seen: object) -> object:
+def _shared_index_facts(index: DecodedDirectCallsiteIndex8616, seen: set[int]) -> object:
     """Snapshot each retained native index once within this fresh proof graph.
 
     Later references retain identity, so replacing an index remains visible.
@@ -78,7 +85,7 @@ def _shared_index_facts(index: DecodedDirectCallsiteIndex8616, seen: object) -> 
 
 
 @cython.ccall
-def _proof_facts(proof: object, seen: object) -> object:
+def _proof_facts(proof: object, seen: set[int]) -> object:
     """Snapshot supported prior proofs; unsupported authority fails closed."""
     from .declared_selector_call_preservation import _callee_facts_8616, _coverage_facts_8616
 
@@ -87,7 +94,7 @@ def _proof_facts(proof: object, seen: object) -> object:
     if type(proof) is EntryDomainCallPreservation8616:
         return _record_facts(proof, seen)
     if type(proof) is SegmentCallPreservationResult8616:
-        prior = cast("SegmentCallPreservationResult8616", proof)
+        prior = proof
         seen.add(id(prior))
         visited = seen
         return (id(prior), _coverage_facts_8616(prior.caller), _callee_facts_8616(prior.callee, seen),
@@ -98,7 +105,7 @@ def _proof_facts(proof: object, seen: object) -> object:
     return object()
 
 
-def _scope_facts(scope: object, seen: object) -> object:
+def _scope_facts(scope: Real16InvocationDomain8616 | None, seen: set[int]) -> object:
     """Detach explicit invocation fields without calling diagnostic/proof methods."""
     if scope is None or id(scope) in seen:
         return id(scope)
@@ -120,15 +127,15 @@ def _scope_facts(scope: object, seen: object) -> object:
             scope.fetched_range_count, scope.checked_store_count, scope.failure,
             scope.raw_fact_count, scope.normalized_fact_count, scope.classified_fact_count,
             scope.materialized_count, scope.failure_count, chain_facts,
-            tuple(_proof_facts(record, seen) for record in iter(scope.call_preservations)),
-            tuple(_proof_facts(record, seen) for record in iter(scope.entry_call_preservations)),
+            tuple(_proof_facts(record, seen) for record in cast(tuple[object, ...], scope.call_preservations)),
+            tuple(_proof_facts(record, seen) for record in cast(tuple[object, ...], scope.entry_call_preservations)),
             deepcopy((scope.assumptions, scope.callsite_call_state, scope.callsite_memory, scope.callsite_direction,
                       scope.declared_services, scope.service_consumptions,
                       scope.refusal_site, scope.infeasible_edges)))
 
 
 @cython.ccall
-def _entry_facts(entry: object) -> object:
+def _entry_facts(entry: DecodedDirectCallsite8616 | None) -> object:
     """Detach a possibly equal but distinct decoded entry without native handles."""
     from .declared_selector_call_preservation import _native_entry_facts_8616
 
@@ -141,23 +148,28 @@ def _entry_facts(entry: object) -> object:
 
 @cython.ccall
 def _record_facts(
-    record: EntryDomainCallPreservation8616, seen: object,
+    record: EntryDomainCallPreservation8616, seen: set[int],
 ) -> object:
     """Detach retained proof fields before callbacks may mutate both aliases."""
-    callee: object
     from .declared_selector_call_preservation import _callee_facts_8616
 
     if id(record) in seen:
         return id(record)
     seen.add(id(record))
     callee = record.callee
+    # The cyclic call-proof owners expose runtime TypeVar placeholders for
+    # these two annotations. Keep graph traversal in field order.
+    binding = record.binding
     return (id(record), id(record.artifact), id(record.block), id(record.instruction),
             id(record.boundary), _entry_facts(record.entry), id(record.selector_binding), _scope_facts(record.required_scope, seen),
             record.callsite_addr, record.target_addr, record.failure,
             record.raw_fact_count, record.normalized_fact_count, record.classified_fact_count,
             record.materialized_count, record.failure_count, _shared_index_facts(record.index, seen),
-            _binding_facts(record.binding, seen),
-            None if callee is None else (_callee_facts_8616(callee, seen), _scope_facts(callee.state.invocation_scope, seen)))
+            _binding_facts(binding, seen),
+            None if callee is None else (
+                _callee_facts_8616(callee, seen),
+                _scope_facts(cast(Real16InvocationDomain8616 | None, callee.state.invocation_scope), seen),
+            ))
 
 
 @cython.ccall
@@ -167,7 +179,7 @@ def scoped_selector_record_facts_8616(record: EntryDomainCallPreservation8616) -
 
 
 def scoped_selector_records_facts_8616(
-    records: object,
+    records: tuple[EntryDomainCallPreservation8616, ...],
 ) -> tuple[object, ...]:
     """Snapshot the entire retained batch with shared-node identity references."""
     seen: set[cython.longlong] = set()
@@ -176,7 +188,7 @@ def scoped_selector_records_facts_8616(
 
 @cython.ccall
 def scoped_selector_records_current_8616(
-    records: object,
+    records: tuple[EntryDomainCallPreservation8616, ...],
     *, before: object = None,
 ) -> cython.bint:
     """Freshly authenticate all closures and compare their detached graph.
@@ -185,7 +197,6 @@ def scoped_selector_records_current_8616(
     a mutation guard: every record still reauthenticates, and the ending graph
     is always read freshly. No admission or snapshot is retained for replay.
     """
-    record: object
     if before is None:
         before = scoped_selector_records_facts_8616(records)
     for record in records:
@@ -196,7 +207,7 @@ def scoped_selector_records_current_8616(
 
 @cython.ccall
 def _prerequisite_callsites_8616(
-    artifact: IRFunctionArtifact, selected: object,
+    artifact: IRFunctionArtifact, selected: frozenset[int],
 ) -> frozenset[cython.longlong]:
     """Include the canonical census prefixes needed to prove selected CALLs.
 
@@ -204,17 +215,14 @@ def _prerequisite_callsites_8616(
     Instruction order bounds the terminal block, so a later CALL in that
     block is not demanded merely because an earlier callee lacks a boundary.
     """
-    block: object
-    instruction: object
-    target: object
-    target_block: object
+    blocks = artifact.blocks
     required = set(selected)
-    for target_block in artifact.blocks:
+    for target_block in blocks:
         for target in target_block.instrs:
             if target.op != "CALL" or target.addr not in selected:
                 continue
             prefix = _dangerous_block_addrs_8616(artifact, target_block)
-            for block in artifact.blocks:
+            for block in blocks:
                 if block.addr not in prefix:
                     continue
                 for instruction in block.instrs:
@@ -223,6 +231,37 @@ def _prerequisite_callsites_8616(
                     if block is target_block and instruction is target:
                         break
     return frozenset(required)
+
+
+def _scoped_call_sites_8616(
+    project: object, source: Real16InvocationSource8616, artifact: IRFunctionArtifact,
+) -> frozenset[int]:
+    """Select every site requiring a scoped proof, sharing only the boundary lookup."""
+    calls = {
+        instruction.addr
+        for block in artifact.blocks
+        for instruction in block.instrs
+        if instruction.op == "CALL" and type(instruction.addr) is int
+    }
+    indexed = cast(
+        Mapping[object, tuple[DecodedDirectCallsite8616, ...]],
+        source.callsite_index._entries_by_normalized_target,
+    )
+    selected: set[int] = set()
+    needs_scope: dict[int, bool] = {}
+    for rows in indexed.values():
+        for row in rows:
+            if row.caller_start != artifact.function_addr or row.callsite_addr not in calls:
+                continue
+            target = row.target_addr
+            if target not in needs_scope:
+                needs_scope[target] = (
+                    _exact_boundary_for_8616(project, target) is None
+                    or _function_entry_for_head_8616(source, target) is not None
+                )
+            if needs_scope[target]:
+                selected.add(row.callsite_addr)
+    return frozenset(selected)
 
 
 @cython.dataclasses.dataclass()
@@ -238,37 +277,11 @@ class ScopedSelectorCollection8616:
 
     def collect(self) -> None:
         """Demand missing boundaries and their CALL prerequisites under shared budgets."""
-        required: object
-        record: object
         if self.attempted or self.root is None:
             return
         self.attempted = True
         root = self.root
-        calls = {row.addr for block in iter(root.artifact.blocks) for row in iter(block.instrs) if row.op == "CALL"}
-        index_rows = [
-            row
-            for rows in builtins.iter(self.source.callsite_index._entries_by_normalized_target.values())
-            for row in iter(rows)
-            if operator.eq(row.caller_start, root.artifact.function_addr)
-        ]
-        # Selection keeps two families: targets with no closed boundary (the
-        # byte-probe helpers) and declared entries. A declared callee's only
-        # honest preservation evidence is invocation-scoped — a scope-free
-        # universal closure cannot prove entry provenance — so its callsite
-        # must be collected here for the caller-scoped record to exist. The
-        # preserved-selector summary is a property of the callee, not of the
-        # callsite, so one representative callsite per distinct target is
-        # collected and sibling callsites consume the shared summary.
-        selected_by_target: dict[cython.longlong, cython.longlong] = {}
-        for row in iter(index_rows):
-            if row.callsite_addr not in calls:
-                continue
-            if (_exact_boundary_for_8616(self.project, row.target_addr) is None
-                    or _function_entry_for_head_8616(self.source, row.target_addr) is not None):
-                current = selected_by_target.get(row.target_addr)
-                if current is None or row.callsite_addr < current:
-                    selected_by_target[row.target_addr] = row.callsite_addr
-        selected = frozenset(selected_by_target.values())
+        selected = _scoped_call_sites_8616(self.project, self.source, root.artifact)
         if not selected:
             return
         selected = _prerequisite_callsites_8616(root.artifact, selected)
@@ -277,8 +290,8 @@ class ScopedSelectorCollection8616:
             direct_target_resolver=cast(DirectCallTargetResolver8616, _premise_target_resolver_8616(self.project)),
             selected_callsites=selected,
         )
-        accepted = []
-        for record in records:
+        accepted: list[EntryDomainCallPreservation8616] = []
+        for record in cast(tuple[EntryDomainCallPreservation8616, ...], records):
             required = record.required_scope
             if record.artifact is not root.artifact:
                 continue

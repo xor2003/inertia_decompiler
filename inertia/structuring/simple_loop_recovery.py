@@ -9,14 +9,15 @@ rewrite cleanup, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol, cast
 
+import cython
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
 
 from inertia.frontend.x86_16.decoded_memory_width import decoded_memory_operand_width_8616
@@ -24,19 +25,17 @@ from inertia.semantics.function_evidence_inventory import (
     FunctionEvidenceKind8616,
     collect_function_binary_evidence_8616,
 )
-import dataclasses
-import builtins
 
 
 @dataclasses.dataclass(frozen=True, )
 class InsnSummary8616:
     """Decoded instruction summary used by the counted-loop recognizer."""
 
-    mnemonic: object
-    op0_kind: object = None
-    op0_value: object = None
-    op1_kind: object = None
-    op1_value: object = None
+    mnemonic: str
+    op0_kind: str | None = None
+    op0_value: int | str | None = None
+    op1_kind: str | None = None
+    op1_value: int | str | None = None
     op0_size: int | None = None
     op1_size: int | None = None
     address: int | None = None
@@ -55,7 +54,7 @@ class CountedStackLoop8616:
 class _CapstoneInsnLike8616(Protocol):
     """Structural view of dynamic Capstone instruction APIs used by this recognizer."""
 
-    def reg_name(self, reg_id: cython.longlong) -> object:
+    def reg_name(self, reg_id: cython.longlong) -> str | None:
         """Return a register name for a Capstone register id."""
         ...
 
@@ -65,7 +64,7 @@ class _CapstoneEngineLike8616(Protocol):
 
     detail: cython.bint
 
-    def disasm(self, code: object, addr: cython.longlong) -> object:
+    def disasm(self, code: bytes, addr: cython.longlong) -> object:
         """Disassemble bytes at an address."""
         ...
 
@@ -73,7 +72,7 @@ class _CapstoneEngineLike8616(Protocol):
 class _MemoryLike8616(Protocol):
     """Structural view of project loader memory needed for byte reads."""
 
-    def load(self, addr: cython.longlong, size: cython.longlong) -> object:
+    def load(self, addr: cython.longlong, size: cython.longlong) -> bytes:
         """Read bytes from loader memory."""
         ...
 
@@ -91,13 +90,13 @@ class _ProjectLoaderLike8616(Protocol):
 
 
 @cython.ccall
-def _dynamic_attr_8616(obj: object, name: object, default: object = None) -> object:
+def _dynamic_attr_8616(obj: object, name: str, default: object = None) -> object:
     """Dynamic third-party boundary: read optional Capstone/project/function attributes."""
     return getattr(obj, name, default)
 
 
 @cython.ccall
-def _dynamic_sequence_8616(obj: object) -> object:
+def _dynamic_sequence_8616(obj: object) -> tuple[object, ...]:
     """Return a tuple from a dynamic Capstone sequence-like object."""
     if isinstance(obj, tuple):
         return obj
@@ -122,13 +121,13 @@ def _dynamic_int_8616(obj: object, default: cython.longlong = 0) -> cython.longl
 
 
 @cython.ccall
-def _summary_int_8616(value: object, default: cython.longlong = 0) -> cython.longlong:
+def _summary_int_8616(value: int | str | None, default: cython.longlong = 0) -> cython.longlong:
     """Return an integer from an owned instruction summary operand value."""
     return _dynamic_int_8616(value, default)
 
 
 @cython.ccall
-def _capstone_reg_name_8616(insn: object, reg_id: cython.longlong) -> object:
+def _capstone_reg_name_8616(insn: object, reg_id: cython.longlong) -> str:
     """Return a lowercase register name from the dynamic Capstone boundary."""
     typed_insn = cast(_CapstoneInsnLike8616, insn)
     return str(typed_insn.reg_name(reg_id) or "").lower()
@@ -143,7 +142,7 @@ def _capstone_engine_8616(project: object) -> _CapstoneEngineLike8616 | None:
     return cast(_CapstoneEngineLike8616, capstone) if capstone is not None else None
 
 
-def _sanitize_c_identifier_8616(name: object) -> object:
+def _sanitize_c_identifier_8616(name: str) -> str:
     cleaned = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in builtins.iter(str(name or "")))
     if not cleaned or cleaned[0].isdigit():
         cleaned = f"sub_{cleaned}" if cleaned else "sub_func"
@@ -159,7 +158,7 @@ def _local_name_8616(disp: cython.longlong) -> str:
 
 @cython.ccall
 def recover_counted_stack_loop_from_summaries_8616(
-    summaries: object,
+    summaries: list[InsnSummary8616],
 ) -> CountedStackLoop8616 | None:
     """Recover a simple MS C counted stack-local loop from binary operands.
 
@@ -178,13 +177,13 @@ def recover_counted_stack_loop_from_summaries_8616(
 class _LoopCensus8616:
     """Mutable per-instruction census for the counted-stack-loop recognizer."""
 
-    zero_inits: object = field(default_factory=set)
-    inc_slots: object = field(default_factory=set)
-    cmp_pairs: object = field(default_factory=list)
-    test_pairs: object = field(default_factory=list)
-    add_pairs: object = field(default_factory=list)
-    dec_slots: object = field(default_factory=set)
-    ax_loads: object = field(default_factory=list)
+    zero_inits: set[int] = field(default_factory=set)
+    inc_slots: set[int] = field(default_factory=set)
+    cmp_pairs: list[tuple[int, int]] = field(default_factory=list)
+    test_pairs: list[tuple[int, int]] = field(default_factory=list)
+    add_pairs: list[tuple[int, int]] = field(default_factory=list)
+    dec_slots: set[int] = field(default_factory=set)
+    ax_loads: list[int] = field(default_factory=list)
     previous_ax_load: int | None = None
 
     @cython.ccall
@@ -209,7 +208,7 @@ class _LoopCensus8616:
             self.previous_ax_load = None
 
     @cython.ccall
-    def _zero_init(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _zero_init(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record a `mov word [bp+disp], 0` slot initialization."""
         if (
             mnemonic == "mov"
@@ -223,7 +222,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _inc_slot(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _inc_slot(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record an `inc word [bp+disp]` induction step."""
         if mnemonic == "inc" and insn.op0_kind == "bp_mem" and (insn.op0_size in {None, 2}):
             self.inc_slots.add(_summary_int_8616(insn.op0_value))
@@ -231,7 +230,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _ax_load(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _ax_load(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record a `mov ax, [bp+disp]` induction-source load."""
         if mnemonic == "mov" and insn.op0_kind == "reg" and insn.op0_value == "ax" and insn.op1_kind == "bp_mem":
             self.previous_ax_load = _summary_int_8616(insn.op1_value)
@@ -240,7 +239,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _cmp_pair(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _cmp_pair(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record a `cmp [bp+disp], ax` induction-limit comparison."""
         if (
             mnemonic == "cmp"
@@ -254,7 +253,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _test_pair(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _test_pair(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record a `test [bp+disp], mask` parity check."""
         if mnemonic == "test" and insn.op0_kind == "bp_mem" and insn.op1_kind == "imm":
             self.test_pairs.append((_summary_int_8616(insn.op0_value), _summary_int_8616(insn.op1_value)))
@@ -262,7 +261,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _add_pair(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _add_pair(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record an `add [bp+disp], ax` accumulator step."""
         if (
             mnemonic == "add"
@@ -276,7 +275,7 @@ class _LoopCensus8616:
         return False
 
     @cython.ccall
-    def _dec_slot(self, insn: InsnSummary8616, mnemonic: object) -> cython.bint:
+    def _dec_slot(self, insn: InsnSummary8616, mnemonic: str) -> cython.bint:
         """Record a `dec word [bp+disp]` accumulator drain."""
         if mnemonic == "dec" and insn.op0_kind == "bp_mem" and (insn.op0_size in {None, 2}):
             self.dec_slots.add(_summary_int_8616(insn.op0_value))
@@ -313,7 +312,7 @@ def _match_accumulator_8616(
     census: _LoopCensus8616,
     induction_disp: cython.longlong,
     limit_disp: cython.longlong,
-    parity_masks: object,
+    parity_masks: list[int],
 ) -> CountedStackLoop8616 | None:
     """Match the accumulator step for one induction/limit candidate."""
     accumulator_disp: object
@@ -405,7 +404,7 @@ def _function_instruction_summaries_8616(project: object, function: object) -> l
 
 @cython.ccall
 def _capstone_instruction_summaries_from_bytes_8616(
-    project: object, addr: cython.longlong, code: object
+    project: object, addr: cython.longlong, code: bytes
 ) -> list[InsnSummary8616]:
     capstone: object
     if not code:
@@ -425,7 +424,7 @@ def _capstone_instruction_summaries_from_bytes_8616(
 @cython.ccall
 def _linear_instruction_summaries_8616(
     project: object, function: object, *, max_size: cython.longlong = 0x180
-) -> object:
+) -> list[InsnSummary8616]:
     addr = _dynamic_attr_8616(function, "addr", None)
     if not isinstance(addr, int):
         return []
@@ -442,7 +441,7 @@ def _linear_instruction_summaries_8616(
 
 
 @cython.ccall
-def recover_counted_stack_loop_c_8616(project: object, function: object) -> object:
+def recover_counted_stack_loop_c_8616(project: object, function: object) -> str | None:
     """Recover a source-shaped counted stack loop from a project function."""
     evidence: object
     summaries = _function_instruction_summaries_8616(project, function)

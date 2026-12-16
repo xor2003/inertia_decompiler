@@ -35,7 +35,9 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
+
+import operator
+
 import cython
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
@@ -72,7 +74,6 @@ from .call_target_ssa_contracts import (
     _BoundProducer8616,
     _refuse_8616,
 )
-import operator
 
 __all__ = [
     "CallTargetBindResult8616",
@@ -88,7 +89,7 @@ def _decoded_entry_candidates_8616(
     project: object,
     caller_addr: cython.longlong,
     callsite_addr: cython.longlong,
-    accepted_target_addrs: object,
+    accepted_target_addrs: tuple[int, ...],
 ) -> tuple[DecodedDirectCallsite8616, ...]:
     """Collect unique admitted near entries for the exact caller callsite."""
     accepted_addr: object
@@ -132,7 +133,7 @@ def _decoded_entry_candidates_8616(
 def _target_admitted_8616(
     project: object,
     target_addr: cython.longlong,
-    accepted_target_addrs: object,
+    accepted_target_addrs: tuple[int, ...],
 ) -> cython.bint:
     """Require the proven target inside the admitted exact/alias relation."""
     accepted = frozenset(
@@ -153,9 +154,9 @@ def bind_ssa_call_target_8616(
     artifact: SSAFunctionArtifact,
     caller_addr: cython.longlong,
     callsite_addr: cython.longlong,
-    accepted_target_addrs: object,
+    accepted_target_addrs: tuple[int, ...],
     *,
-    project: object,
+    project: object | None,
     callsite_index: DecodedDirectCallsiteIndex8616 | None,
     projection: CallSemanticProjection8616 | None = None,
 ) -> CallTargetBindResult8616:
@@ -253,7 +254,7 @@ def _prove_admitted_8616(
     callsite_index: DecodedDirectCallsiteIndex8616 | None,
     caller_addr: cython.longlong,
     callsite_addr: cython.longlong,
-    accepted_target_addrs: object,
+    accepted_target_addrs: tuple[int, ...],
     ssa_block_addr: cython.longlong,
     ssa_instr_index: cython.longlong,
 ) -> CallTargetBindResult8616:
@@ -341,7 +342,7 @@ def _admit_proven_8616(
     producer: _BoundProducer8616,
     binding: DirectNearCallTargetBinding8616,
     callsite_addr: cython.longlong,
-    accepted_target_addrs: object,
+    accepted_target_addrs: tuple[int, ...],
     ssa_block_addr: cython.longlong,
     ssa_instr_index: cython.longlong,
 ) -> CallTargetBindResult8616:

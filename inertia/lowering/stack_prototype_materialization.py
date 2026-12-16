@@ -9,18 +9,20 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import itertools
+import operator
 import os
 import re
 import sys
 import typing
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from typing import Protocol, TypeGuard, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import (
@@ -61,9 +63,6 @@ from .wide_stack_argument_views import (
     WideStackArgumentOwner8616,
     materialize_wide_stack_argument_subviews_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "FunctionParameterWidthFact8616",
@@ -77,10 +76,10 @@ __all__ = [
 
 @cython.ccall
 def align_pointer_flags_to_stack_argument_widths_8616(
-    source_pointer_flags: object,
-    argument_offsets: object,
+    source_pointer_flags: tuple[bool, ...],
+    argument_offsets: tuple[int, ...],
     argument_widths: Mapping[cython.longlong, cython.longlong],
-) -> object:
+) -> tuple[bool, ...]:
     """Align physical stack-word classes with logical typed arguments."""
     offset: object
     if operator.eq(len(source_pointer_flags), len(argument_offsets)):
@@ -153,7 +152,7 @@ class _StackPrototypeCodegen8616(Protocol):
     _inertia_callsite_summaries: object
     _inertia_callee_argument_width_evidence_8616: CalleeArgumentWidthEvidence8616
     _inertia_codegen_decl_refresh_required_8616: cython.bint
-    _inertia_function_parameter_width_facts_8616: object
+    _inertia_function_parameter_width_facts_8616: tuple[FunctionParameterWidthFact8616, ...]
     _inertia_stack_prototype_width_stats_8616: StackPrototypeWidthStats8616
     _inertia_wide_stack_argument_width_evidence_8616: WideStackArgumentWidthEvidence8616
 
@@ -162,7 +161,7 @@ class _StackPrototypeCFunction8616(Protocol):
     """C-function fields consumed after the dynamic codegen entry boundary."""
 
     addr: cython.longlong
-    arg_list: object
+    arg_list: list[structured_c.CVariable]
     functy: object
     unified_local_vars: object
     variables_in_use: object
@@ -212,8 +211,8 @@ class _ArchBindableType8616(Protocol):
 class _CallsiteSummary8616(Protocol):
     """Typed callsite fields consumed from the semantics layer."""
 
-    arg_widths: object
-    push_arg_sources: object
+    arg_widths: tuple[int, ...]
+    push_arg_sources: tuple[tuple[str, int] | None, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -237,8 +236,8 @@ class FunctionParameterWidthFact8616:
 
 @cython.ccall
 def _debug_parameter_width_facts_8616(
-    phase: object,
-    facts: object,
+    phase: str,
+    facts: tuple[FunctionParameterWidthFact8616, ...],
 ) -> None:
     """Log parameter-width fact lifecycle when prototype diagnostics are enabled."""
     if os.environ.get("INERTIA_DEBUG_X87_PROTO") != "1":
@@ -265,11 +264,9 @@ def _function_for_codegen_8616(project: object, codegen: object) -> object | Non
     return None
 
 
+@cython.locals(raw_offset=object, spec=object, spec_name=object)
 def positive_stack_specs_8616(func: object) -> tuple[tuple[cython.longlong, str | None], ...]:
     """Return positive stack annotations in canonical machine-BP coordinates."""
-    spec: object
-    spec_name: object
-    raw_offset: object
     info = cast(_PrototypeFunction8616, func).info
     annotations = info.get(ANNOTATION_KEY) if isinstance(info, Mapping) else None
     if not isinstance(annotations, Mapping):
@@ -282,7 +279,7 @@ def positive_stack_specs_8616(func: object) -> tuple[tuple[cython.longlong, str 
     entries: list[tuple[cython.longlong, str | None]] = []
     for raw_offset in positive_offsets:
         spec = stack_specs.get(raw_offset)
-        name: object = None
+        name: str | None = None
         if isinstance(spec, str):
             name = spec
         elif isinstance(spec, Mapping):
@@ -296,7 +293,7 @@ def positive_stack_specs_8616(func: object) -> tuple[tuple[cython.longlong, str 
 
 
 @cython.ccall
-def _existing_stack_cvars_by_offset_8616(codegen: object) -> object:
+def _existing_stack_cvars_by_offset_8616(codegen: object) -> dict[int, structured_c.CVariable]:
     """Read stack C variables through the dynamic third-party angr codegen boundary."""
     cfunc: object
     cvar: object
@@ -318,7 +315,7 @@ def _existing_stack_cvars_by_offset_8616(codegen: object) -> object:
 def _collect_stack_cvar_by_offset_8616(
     codegen: object,
     cvar: object,
-    cvars: object,
+    cvars: dict[int, structured_c.CVariable],
 ) -> None:
     """Record one stack C variable under its machine BP offset."""
     if not isinstance(cvar, structured_c.CVariable):
@@ -368,9 +365,9 @@ def _iter_existing_stack_cvars_at_offset_8616(codegen: object, offset: cython.lo
 
 
 @cython.ccall
-def _apply_arg_cvar_surface_8616(cvar: structured_c.CVariable, *, name: object, variable_type: object) -> cython.bint:
+@cython.locals(unified_variable=object)
+def _apply_arg_cvar_surface_8616(cvar: structured_c.CVariable, *, name: str, variable_type: object) -> cython.bint:
     """Apply argument surface updates across the dynamic third-party angr C AST boundary."""
-    unified_variable: object
     changed = False
     variable = cvar.variable
     if isinstance(variable, SimStackVariable) and operator.ne(variable.name, name):
@@ -397,9 +394,9 @@ def _is_generated_argument_name_8616(name: object) -> cython.bint:
 @cython.ccall
 def _reconciled_positive_arg_name_8616(
     variable: SimStackVariable,
-    prototype_name: object,
+    prototype_name: str | None,
     bp_offset: cython.longlong,
-) -> object:
+) -> str:
     """Replace provisional local names once a positive BP slot is proven an argument."""
     candidate: object
     variable_name = variable.name
@@ -423,11 +420,11 @@ def _is_usable_arg_name_8616(candidate: object) -> TypeGuard[str]:
 
 
 def _exact_incoming_argument_selection_8616(
-    arg_cvars: object,
+    arg_cvars: tuple[structured_c.CVariable, ...],
     incoming_layout: Mapping[cython.longlong, cython.longlong],
     body_access_widths: Mapping[cython.longlong, cython.longlong],
     codegen: object,
-) -> object:
+) -> tuple[int, ...] | None:
     """Select codegen arguments matching one closed incoming stack layout.
 
     Surplus codegen parameters are removable only when every accepted input
@@ -437,7 +434,7 @@ def _exact_incoming_argument_selection_8616(
     """
     _width: object
     offset: object
-    layout = tuple(sorted(tuple(incoming_layout.items())))
+    layout = tuple(sorted(incoming_layout.items()))
     if not layout or any(offset < 4 or width <= 0 for offset, width in iter(layout)):
         return None
     if any(right_offset < left_offset + left_width for (left_offset, left_width), (right_offset, _) in builtins.iter(itertools.pairwise(layout))):
@@ -552,12 +549,12 @@ def _exact_typed_cvar_width_8616(cvar: structured_c.CVariable, arch: object) -> 
 
 
 @cython.ccall
+@cython.locals(width=object)
 def _parameter_width_fact_8616(
     codegen: object, cvar: structured_c.CVariable, arg_type: SimType, arch: object,
     body_widths: Mapping[cython.longlong, cython.longlong], incoming_widths: Mapping[cython.longlong, cython.longlong], callsite_widths: Mapping[cython.longlong, cython.longlong],
 ) -> FunctionParameterWidthFact8616 | None:
     """Resolve one proposed argument range without changing its storage or type."""
-    width: object
     if not isinstance(arg_type, SimType):
         return None
     variable = cvar.variable
@@ -573,9 +570,9 @@ def _parameter_width_fact_8616(
 
 
 @cython.ccall
-def _arg_stack_object_widths_8616(cfunc: object) -> object:
+@cython.locals(cvar=object)
+def _arg_stack_object_widths_8616(cfunc: object) -> dict[int, int]:
     """Positive-BP arg_list object extents for grouped-width reconciliation."""
-    cvar: object
     widths: dict[cython.longlong, cython.longlong] = {}
     for cvar in tuple(cast(_StackPrototypeCFunction8616, cfunc).arg_list or ()):
         variable = cvar.variable
@@ -605,9 +602,9 @@ def _bp_source_width_8616(source: object, width: object) -> cython.bint:
 
 def _collect_summary_source_widths_8616(
     summary: _CallsiteSummary8616,
-    stack_object_widths: object,
-    widths_by_offset: object,
-    grouped_widths_by_offset: object,
+    stack_object_widths: dict[int, int],
+    widths_by_offset: dict[int, set[int]],
+    grouped_widths_by_offset: dict[int, set[int]],
 ) -> None:
     """Accumulate per-offset and fully-tiled object widths from one summary."""
     source: object
@@ -637,7 +634,7 @@ def _collect_summary_source_widths_8616(
 
 
 @cython.ccall
-def _callsite_stack_arg_widths_8616(codegen: object) -> object:
+def _callsite_stack_arg_widths_8616(codegen: object) -> dict[int, int]:
     """Return unambiguous BP-source widths from typed callsite summaries."""
     cfunc: object
     summary_value: object
@@ -675,16 +672,14 @@ def _callsite_stack_arg_widths_8616(codegen: object) -> object:
 
 
 @cython.ccall
+@cython.locals(_name=object, cvar=object, expected_offset=object)
 def _normalized_header_arg_widths_8616(
     codegen: object,
-    entries: object,
+    entries: tuple[tuple[int, str | None], ...],
     *,
     arch: object,
 ) -> tuple[cython.longlong, ...]:
     """Return widths when the entire angr header omits the return-address word."""
-    _name: object
-    cvar: object
-    expected_offset: object
     cfunc = cast(_StackPrototypeCFunction8616, cast(_StackPrototypeCodegen8616, codegen).cfunc)
     arg_list = tuple(cfunc.arg_list or ())
     if operator.ne(len(arg_list), len(entries)):
@@ -706,8 +701,8 @@ def _normalized_header_arg_widths_8616(
 
 @cython.ccall
 def _annotated_stack_object_widths_8616(
-    entries: object,
-) -> object:
+    entries: tuple[tuple[int, str | None], ...],
+) -> dict[int, int]:
     """Derive exact 2/4-byte object widths from adjacent structured BP starts."""
     _name: object
     index: object
@@ -725,7 +720,7 @@ def _annotated_stack_object_widths_8616(
 def _constrain_scalar_arg_type_to_stack_slot_8616(
     arg_type: SimType,
     *,
-    slot_width: object,
+    slot_width: int | None,
     arch: object,
 ) -> tuple[SimType, cython.bint, cython.bint]:
     """Materialize a scalar type from exact non-overlapping stack storage."""
@@ -748,17 +743,16 @@ def _constrain_scalar_arg_type_to_stack_slot_8616(
 
 
 @cython.ccall
+@cython.locals(cfunc=object, cvar=object)
 def _ensure_arg_cvar_8616(
     *,
     codegen: object,
     offset: cython.longlong,
-    name: object,
+    name: str,
     variable_type: object,
     width: cython.longlong,
 ) -> tuple[structured_c.CVariable | None, cython.bint]:
     """Materialize a BP argument variable through the dynamic third-party angr codegen boundary."""
-    cfunc: object
-    cvar: object
     typed_codegen = cast(_StackPrototypeCodegen8616, codegen)
     cfunc = typed_codegen.cfunc
     if cfunc is None:
@@ -816,8 +810,8 @@ def _ensure_arg_cvar_8616(
 def _prune_stack_slots_covered_by_wide_args_8616(
     codegen: object,
     owned_ranges: Mapping[cython.longlong, cython.longlong],
-    owner_variables: object,
-    retained_variables: object = frozenset(),
+    owner_variables: set[SimStackVariable],
+    retained_variables: frozenset[SimStackVariable] = frozenset(),
 ) -> cython.bint:
     """Prune stack slots through the dynamic third-party angr codegen boundary."""
     cfunc: object
@@ -854,9 +848,9 @@ def _prune_stack_slots_covered_by_wide_args_8616(
 def _prune_covered_stack_variables_8616(
     codegen: object,
     variables: object,
-    owner_variables: object,
-    retained_variables: object,
-    covered_offsets: object,
+    owner_variables: set[SimStackVariable],
+    retained_variables: frozenset[SimStackVariable],
+    covered_offsets: set[int],
 ) -> cython.bint:
     """Drop non-owned stack variables covered by proven wide-argument ranges."""
     variable: object
@@ -936,21 +930,20 @@ def materialize_exact_trailing_stack_argument_8616(
         typed_cfunc,
         prototype,
         argument_type,
-        tuple(arg_names) + (name,),
+        (*arg_names, name),
     )
     return candidate
 
 
 @cython.ccall
+@cython.locals(cfunc=object, existing=object)
 def _trailing_stack_arg_gate_8616(
     typed_codegen: _StackPrototypeCodegen8616,
     candidate: structured_c.CVariable,
     stack_offset: cython.longlong,
     width: cython.longlong,
-) -> object:
+) -> tuple[_StackPrototypeCFunction8616, SimTypeFunction, tuple[SimType, ...], tuple[structured_c.CVariable, ...], SimStackVariable] | None:
     """Validate the contiguous trailing-slot contract; return context or refuse."""
-    cfunc: object
-    existing: object
     cfunc = typed_codegen.cfunc
     if cfunc is None:
         return None
@@ -992,12 +985,12 @@ def _trailing_stack_arg_gate_8616(
 
 
 @cython.ccall
+@cython.locals(existing=object)
 def _trailing_arg_names_8616(
     prototype: SimTypeFunction,
-    existing_args: object,
-) -> object:
+    existing_args: tuple[structured_c.CVariable, ...],
+) -> tuple[str, ...] | None:
     """Prototype arg names, recovered from variable names when the arity drifts."""
-    existing: object
     arg_names = tuple(prototype.arg_names or ())
     if operator.eq(len(arg_names), len(existing_args)):
         return arg_names
@@ -1017,13 +1010,13 @@ def _publish_trailing_arg_prototype_8616(
     typed_cfunc: _StackPrototypeCFunction8616,
     prototype: SimTypeFunction,
     argument_type: SimType,
-    arg_names: object,
+    arg_names: tuple[str, ...],
 ) -> None:
     """Publish the extended prototype to the cfunc and owning angr function."""
     func: object
     arch = cast(_ProjectArch8616, project).arch
     new_prototype = SimTypeFunction(
-        list(tuple(prototype.args or ())) + [argument_type],
+        [*(prototype.args or ()), argument_type],
         prototype.returnty,
         arg_names=arg_names,
         variadic=prototype.variadic,
@@ -1077,23 +1070,23 @@ def _materialize_annotated_zero_arg_prototype_8616(
 class _ReconcileEvidence8616:
     """Typed width evidence collected before per-argument reconciliation."""
 
-    callsite_widths: object
-    incoming_widths: object
-    body_widths: object
+    callsite_widths: dict[int, int]
+    incoming_widths: dict[int, int]
+    body_widths: dict[int, int]
     body_access_widths: Mapping[cython.longlong, cython.longlong]
     wide_evidence: WideStackArgumentWidthEvidence8616
     incoming_width_evidence: CalleeArgumentWidthEvidence8616
 
 
 @cython.ccall
+@cython.locals(accepted_layout=object)
 def _reconcile_width_evidence_8616(
     project: object,
     codegen: object,
     typed_cfunc: _StackPrototypeCFunction8616,
-    func: object,
+    func: object | None,
 ) -> _ReconcileEvidence8616:
     """Collect callsite, incoming, wide, and body width evidence once."""
-    accepted_layout: object
     callsite_widths = _callsite_stack_arg_widths_8616(codegen)
     incoming_width_evidence = (
         CalleeArgumentWidthEvidence8616(-1, CalleeArgumentWidthVerdict8616.UNKNOWN)
@@ -1147,11 +1140,11 @@ class _ReconcileArgResult8616:
     """Per-argument reconciliation outcome shared back to the caller."""
 
     reconciled: SimType
-    name: object
+    name: str
     failed: cython.bint
     wide_offset: int | None
     changed: cython.bint
-    debug_row: object
+    debug_row: tuple[object, ...]
 
 
 @cython.ccall
@@ -1160,7 +1153,7 @@ def _reconcile_one_arg_8616(
     arg_type: SimType,
     cvar: structured_c.CVariable,
     fact: FunctionParameterWidthFact8616,
-    prototype_name: object,
+    prototype_name: str | None,
     body_widths: Mapping[cython.longlong, cython.longlong],
     arch: object,
 ) -> _ReconcileArgResult8616:
@@ -1222,12 +1215,12 @@ def _reconcile_one_arg_8616(
 def _select_incoming_args_8616(
     typed_codegen: _StackPrototypeCodegen8616,
     codegen: object,
-    args: object,
-    arg_cvars: object,
-    prototype_names: object,
+    args: tuple[SimType, ...],
+    arg_cvars: tuple[structured_c.CVariable, ...],
+    prototype_names: tuple[str | None, ...],
     evidence: _ReconcileEvidence8616,
     original_arg_count: cython.longlong,
-) -> object:
+) -> tuple[tuple[SimType, ...], tuple[structured_c.CVariable, ...], tuple[str | None, ...], int] | None:
     """Prune args to the closed incoming layout; refuse ambiguous selections."""
     selection: object
     if not evidence.incoming_widths:
@@ -1261,11 +1254,11 @@ def _select_incoming_args_8616(
 def _reconcile_width_facts_8616(
     codegen: object,
     typed_codegen: _StackPrototypeCodegen8616,
-    args: object,
-    arg_cvars: object,
+    args: tuple[SimType, ...],
+    arg_cvars: tuple[structured_c.CVariable, ...],
     arch: object,
     evidence: _ReconcileEvidence8616,
-) -> object:
+) -> list[FunctionParameterWidthFact8616] | None:
     """Compute per-argument width facts; refuse conflicting layouts."""
     fact: object
     arg_type: object
@@ -1301,10 +1294,10 @@ def _reconcile_width_facts_8616(
 class _ReconciledArgs8616:
     """Accumulated per-argument reconciliation results."""
 
-    reconciled_args: object
-    reconciled_names: object
-    debug_rows: object
-    materialized_wide_offsets: object
+    reconciled_args: list[SimType]
+    reconciled_names: list[str]
+    debug_rows: list[tuple[object, ...]]
+    materialized_wide_offsets: set[int]
     classified_count: cython.longlong
     failure_count: cython.longlong
     changed: cython.bint
@@ -1313,10 +1306,10 @@ class _ReconciledArgs8616:
 @cython.ccall
 def _reconcile_args_8616(
     codegen: object,
-    args: object,
-    arg_cvars: object,
-    width_facts: object,
-    prototype_names: object,
+    args: tuple[SimType, ...],
+    arg_cvars: tuple[structured_c.CVariable, ...],
+    width_facts: list[FunctionParameterWidthFact8616],
+    prototype_names: tuple[str | None, ...],
     body_widths: Mapping[cython.longlong, cython.longlong],
     arch: object,
 ) -> _ReconciledArgs8616:
@@ -1348,6 +1341,7 @@ def _reconcile_args_8616(
 
 
 @cython.ccall
+@cython.locals(cfunc=object, selected=object, storage_resolution=object, width_facts=object)
 def reconcile_exact_stack_argument_prototype_8616(project: object, codegen: object) -> cython.bint:
     """Reconcile a prototype with exact typed argument C variables.
 
@@ -1355,10 +1349,6 @@ def reconcile_exact_stack_argument_prototype_8616(project: object, codegen: obje
     Only constrain numeric types when every argument has one exact,
     non-overlapping stack slot; unresolved or unsupported shapes are refused.
     """
-    cfunc: object
-    selected: object
-    storage_resolution: object
-    width_facts: object
     typed_codegen = cast(_StackPrototypeCodegen8616, codegen)
     cfunc = typed_codegen.cfunc
     if cfunc is None:
@@ -1451,12 +1441,12 @@ def reconcile_exact_stack_argument_prototype_8616(project: object, codegen: obje
 def _publish_reconciled_prototype_8616(
     typed_codegen: _StackPrototypeCodegen8616,
     typed_cfunc: _StackPrototypeCFunction8616,
-    func: object,
+    func: object | None,
     prototype: SimTypeFunction,
-    arg_cvars: object,
-    width_facts: object,
-    reconciled_args: object,
-    reconciled_names: object,
+    arg_cvars: tuple[structured_c.CVariable, ...],
+    width_facts: list[FunctionParameterWidthFact8616],
+    reconciled_args: list[SimType],
+    reconciled_names: list[str],
     arch: object,
     pruned_arg_count: cython.longlong,
     changed: cython.bint,
@@ -1604,7 +1594,7 @@ def _current_prototype_surface_8616(
     current_proto: object,
 ) -> tuple[list[SimType], tuple[str | None, ...], SimType, cython.bint]:
     """Decompose the current prototype surface, defaulting when absent."""
-    return_type: object
+    return_type: SimType | None
     if isinstance(current_proto, SimTypeFunction):
         current_args = list(current_proto.args or ())
         current_arg_names = tuple(current_proto.arg_names or ())
@@ -1624,21 +1614,21 @@ def _current_prototype_surface_8616(
 class _AnnotatedMaterialization8616:
     """Accumulated annotated-entry materialization results."""
 
-    arg_cvars: object
-    arg_types: object
-    arg_names: object
-    owned_ranges: object
-    owner_variables: object
-    wide_argument_owners: object
+    arg_cvars: list[structured_c.CVariable]
+    arg_types: list[SimType]
+    arg_names: list[str]
+    owned_ranges: dict[int, int]
+    owner_variables: set[SimStackVariable]
+    wide_argument_owners: list[WideStackArgumentOwner8616]
     width_stats: StackPrototypeWidthStats8616
-    width_facts: object
+    width_facts: list[FunctionParameterWidthFact8616]
     changed: cython.bint
 
 
 @cython.ccall
 def _materialize_annotated_entries_8616(
     ctx: _AnnotatedEntryCtx8616,
-    entries: object,
+    entries: tuple[tuple[int, str | None], ...],
 ) -> _AnnotatedMaterialization8616:
     """Materialize all annotated entries, accumulating stats and evidence."""
     index: object
@@ -1694,7 +1684,7 @@ def _commit_annotated_materialization_8616(
     typed_func: _PrototypeFunction8616,
     codegen: object,
     outcome: _AnnotatedMaterialization8616,
-    return_type: object,
+    return_type: SimType,
     variadic: cython.bint,
     arch: object,
 ) -> cython.bint:
@@ -1732,15 +1722,14 @@ def _commit_annotated_materialization_8616(
 
 
 @cython.ccall
+@cython.locals(current_cvar=object, physical_index=object)
 def _current_arg_surfaces_8616(
     codegen: object,
     typed_cfunc: _StackPrototypeCFunction8616,
-    current_args: object,
-    current_arg_names: object,
-) -> object:
+    current_args: list[SimType],
+    current_arg_names: tuple[str | None, ...],
+) -> dict[int, tuple[SimType, str | None]]:
     """Map existing positive-BP args to their current type/name surfaces."""
-    current_cvar: object
-    physical_index: object
     surfaces: dict[cython.longlong, tuple[SimType, str | None]] = {}
     for physical_index, current_cvar in enumerate(typed_cfunc.arg_list):
         if physical_index >= len(current_args):
@@ -1764,10 +1753,10 @@ class _AnnotatedEntryCtx8616:
     codegen: _StackPrototypeCodegen8616
     arch: _ArchBytes8616 | None
     current_surfaces_by_offset: Mapping[cython.longlong, tuple[SimType, str | None]]
-    current_args: object
-    current_arg_names: object
-    annotated_names: object
-    normalized_header_widths: object
+    current_args: tuple[SimType, ...]
+    current_arg_names: tuple[str | None, ...]
+    annotated_names: tuple[str | None, ...]
+    normalized_header_widths: tuple[int, ...]
     annotated_object_widths: Mapping[cython.longlong, cython.longlong]
 
 
@@ -1778,7 +1767,7 @@ class _AnnotatedEntryResult8616:
     cvar: structured_c.CVariable | None
     variable: SimVariable | None
     arg_type: SimType
-    name: object
+    name: str
     width: cython.longlong
     changed: cython.bint
     raw_width_fact: cython.longlong
@@ -1794,8 +1783,8 @@ def _annotated_entry_name_8616(
     index: cython.longlong,
     offset: cython.longlong,
     maybe_name: object,
-    current_surface: object,
-) -> object:
+    current_surface: tuple[SimType, str | None] | None,
+) -> str:
     """Pick the proven prototype, annotated, or generated argument name."""
     prototype_name = (
         current_surface[1]
@@ -1829,7 +1818,7 @@ def _annotated_entry_arg_type_8616(
     index: cython.longlong,
     offset: cython.longlong,
     slot_width: int | None,
-    current_surface: object,
+    current_surface: tuple[SimType, str | None] | None,
 ) -> SimType:
     """Resolve the annotated entry type, honoring exact existing surfaces."""
     arg_type = (
@@ -1867,7 +1856,7 @@ def _materialize_annotated_entry_8616(
     index: cython.longlong,
     offset: cython.longlong,
     maybe_name: object,
-    arg_names: object,
+    arg_names: list[str],
 ) -> _AnnotatedEntryResult8616:
     """Materialize one annotated entry's name, type, width fact, and cvar."""
     current_surface: object
@@ -1949,10 +1938,10 @@ def _publish_annotated_prototype_8616(
     typed_codegen: _StackPrototypeCodegen8616,
     typed_cfunc: _StackPrototypeCFunction8616,
     typed_func: _PrototypeFunction8616,
-    arg_cvars: object,
-    arg_types: object,
-    arg_names: object,
-    return_type: object,
+    arg_cvars: list[structured_c.CVariable],
+    arg_types: list[SimType],
+    arg_names: list[str],
+    return_type: SimType,
     variadic: cython.bint,
     arch: object,
     changed: cython.bint,

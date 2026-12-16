@@ -46,6 +46,7 @@ from .gp_stack_restore_identity import (
     has_materialized_gp_stack_bytes_8616,
     matches_gp_restore_stack_bytes_8616,
 )
+from .gp_terminal_restore import publish_terminal_restore
 from .gp_unchanged_restore import unchanged_restore
 from .segment_access_policy import instruction_addrs_from_node_8616
 
@@ -518,6 +519,15 @@ def _materialize_fact_8616(
 
     _replace_restore_leaves(containers, fact, replacer)
     if replacer.replacement_count < 1:
+        cfunc = cast(_CFunction8616, cast(_CodegenBoundary8616, codegen).cfunc)
+        if isinstance(cfunc.statements, structured_c.CStatements) and publish_terminal_restore(
+            codegen, cfunc.statements, containers, fact,
+            _snapshot_save_assignment_8616(fact, snapshot, source, codegen=codegen),
+            snapshot, function_addr,
+        ):
+            cfunc.unified_local_vars[snapshot.variable] = {(snapshot, snapshot.type)}
+            cfunc.variables_in_use[snapshot.variable] = snapshot
+            return True
         _log_no_replacement_refusal_8616(fact, containers, replacer.replacement_count)
         return False
     target, index = insertion

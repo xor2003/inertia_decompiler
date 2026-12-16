@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import pyvex
 from pytest import MonkeyPatch
 
 from inertia.cli.project_loading import _build_project
@@ -108,13 +109,15 @@ def test_exact_relift_preserves_mixed_condition_failure(monkeypatch: MonkeyPatch
     )
     lifts = []
 
-    def lift(data, address, arch):
+    def lift(data: bytes, address: int, arch: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
         lifts.append(address)
         Instruction_ANY._inertia_module_condition_cache[address] = [
             ConditionIR("ne", "ax", 0, block_addr=address), ConditionFailure("unsupported"),
         ]
 
-    monkeypatch.setattr(relift, "_direct_lift_8616", lift)
+    monkeypatch.setattr(pyvex, "lift", lift)
     for _ in range(2):
         artifact = relift.relift_function_condition_cache_8616(
             project, (relift.ConditionReliftBlock8616(0x3000, 2),), frozenset({0x3000}),

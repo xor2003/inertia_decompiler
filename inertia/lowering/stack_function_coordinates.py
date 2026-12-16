@@ -10,17 +10,15 @@ source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Protocol, cast
-
-from angr.analyses.decompiler.structured_codegen.c import CVariable
-from angr.sim_variable import SimStackVariable
 import dataclasses
 import operator
+from collections.abc import Sequence
+from typing import Protocol, cast
+
+import cython
+from angr.analyses.decompiler.structured_codegen.c import CVariable
+from angr.sim_variable import SimStackVariable
 
 
 class _SizedTypeBoundary8616(Protocol):
@@ -63,7 +61,7 @@ class FunctionStackCoordinateProjection8616:
     """A coherent function-wide stack coordinate translation."""
 
     entry_sp_to_bp_delta: cython.longlong
-    arguments: object
+    arguments: tuple[FunctionStackArgumentCoordinate8616, ...]
 
     def machine_bp_offset(self, entry_sp_offset: cython.longlong) -> cython.longlong:
         """Translate one entry-SP offset through the proven function delta."""

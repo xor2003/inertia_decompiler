@@ -9,11 +9,13 @@ structured control flow.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from typing import Protocol, cast
+
+import cython
 
 from .frontend_capstone_block import DirectCapstoneBlock8616
 from .frontend_instruction_reachability import (
@@ -25,8 +27,6 @@ from .frontend_near_return_continuation import (
     NearReturnContinuationArtifact8616,
     prove_near_return_continuations_8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "ExactFunctionRangeBoundary8616",
@@ -47,11 +47,11 @@ class ExactFunctionRangeBoundary8616:
     project: object = field(compare=False, repr=False)
     addr: cython.longlong
     size: cython.longlong
-    block_addrs_set: object
-    reachable_instruction_addrs: object
-    successor_edges: object
-    blocks: object = field(default=(), compare=False, repr=False)
-    info: object = field(default_factory=dict, compare=False, repr=False)
+    block_addrs_set: frozenset[int]
+    reachable_instruction_addrs: frozenset[int]
+    successor_edges: tuple[tuple[int, int], ...]
+    blocks: tuple[object, ...] = field(default=(), compare=False, repr=False)
+    info: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
     near_return_continuations: NearReturnContinuationArtifact8616 | None = field(
         default=None, compare=False, repr=False
     )
@@ -87,7 +87,7 @@ def exact_function_range_boundary_8616(
     end: cython.longlong,
     *,
     premise: NearCallFramePremise8616 | None = None,
-    conditional_edges: object = (),
+    conditional_edges: tuple[ConditionalIndirectEdge8616, ...] = (),
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Materialize a range only when every reachable block is classified.
 
@@ -144,7 +144,7 @@ def _bounded_entry_function_boundary_8616(
     lower: cython.longlong,
     end: cython.longlong,
     premise: NearCallFramePremise8616 | None,
-    conditional_edges: object = (),
+    conditional_edges: tuple[ConditionalIndirectEdge8616, ...] = (),
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Close the entry census within independently supplied decoding bounds.
 
@@ -202,7 +202,7 @@ class _MappedImage8616(Protocol):
 class _MappedMemory8616(Protocol):
     """Live loader bytes required to authenticate a native boundary census."""
 
-    def load(self, address: cython.longlong, size: cython.longlong) -> object:
+    def load(self, address: cython.longlong, size: cython.longlong) -> bytes:
         """Read the requested mapped span or raise KeyError for a missing span."""
         ...
 
@@ -225,10 +225,10 @@ class _MappedProject8616(Protocol):
 
 @cython.ccall
 def _mapped_native_bytes_current_8616(
-    project: object, blocks: object,
+    project: object, blocks: tuple[DirectCapstoneBlock8616, ...],
 ) -> cython.bint:
     """Reject stale decoded-block inventory entries using current loader bytes."""
-    block: object
+    block: DirectCapstoneBlock8616
     memory = cast(_MappedProject8616, project).loader.memory
     for block in blocks:
         try:
@@ -243,7 +243,7 @@ def _mapped_native_bytes_current_8616(
 @cython.ccall
 def _mapped_native_blocks_8616(
     boundary: ExactFunctionRangeBoundary8616,
-) -> object:
+) -> tuple[DirectCapstoneBlock8616, ...] | None:
     """Select exact owned native blocks; foreign backend surfaces keep their range."""
     block: object
     blocks: list[DirectCapstoneBlock8616] = []
@@ -257,7 +257,7 @@ def _mapped_native_blocks_8616(
 def _tight_mapped_boundary_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616, lower: cython.longlong,
     premise: NearCallFramePremise8616 | None,
-    conditional_edges: object,
+    conditional_edges: tuple[ConditionalIndirectEdge8616, ...],
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Reprove closure at the discovered instruction extent, retaining backward reach.
 
@@ -266,9 +266,9 @@ def _tight_mapped_boundary_8616(
     republished. Changed bytes, open paths and failed conditional premises may
     therefore refuse instead of inheriting the discovery's completeness.
     """
-    blocks: object
-    current_blocks: object
-    refined: object
+    blocks: tuple[DirectCapstoneBlock8616, ...] | None
+    current_blocks: tuple[DirectCapstoneBlock8616, ...] | None
+    refined: ExactFunctionRangeBoundary8616 | None
     blocks = _mapped_native_blocks_8616(boundary)
     if blocks is None:
         return boundary
@@ -294,7 +294,7 @@ def mapped_entry_function_boundary_8616(
     entry: cython.longlong,
     *,
     premise: NearCallFramePremise8616 | None = None,
-    conditional_edges: object = (),
+    conditional_edges: tuple[ConditionalIndirectEdge8616, ...] = (),
 ) -> ExactFunctionRangeBoundary8616 | None:
     """Close reachable binary instructions without optional function catalogs.
 

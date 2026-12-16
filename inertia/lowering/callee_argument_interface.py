@@ -9,24 +9,23 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CVariable
 from angr.sim_type import SimType, SimTypeFunction, SimTypeShort
 from angr.sim_variable import SimStackVariable
+from archinfo import Arch
 
 from .callee_argument_count_evidence import CalleeArgumentCountEvidence8616, CalleeArgumentCountVerdict8616
 from .callee_argument_width_evidence import collect_callee_argument_width_evidence_8616
 from .near_pointer_type import near_pointer_type_8616
 from .stack_prototype_materialization import materialize_exact_trailing_stack_argument_8616
-import dataclasses
-import operator
 
 
 class CalleeArgumentInterfaceDecision8616(StrEnum):
@@ -91,7 +90,7 @@ class _KnowledgeBaseSurface8616(Protocol):
 class _ProjectSurface8616(Protocol):
     """angr project fields consumed by typed interface lowering."""
 
-    arch: object
+    arch: Arch
     kb: _KnowledgeBaseSurface8616
 
 
@@ -131,12 +130,12 @@ class _PointerEvidenceSurface8616(Protocol):
         ...
 
     @property
-    def pointer_stack_offsets(self) -> object:
+    def pointer_stack_offsets(self) -> tuple[int, ...]:
         """Return proven pointer-bearing callee stack offsets."""
         ...
 
     @property
-    def pointer_argument_indices(self) -> object:
+    def pointer_argument_indices(self) -> tuple[int, ...]:
         """Return proven pointer argument indices."""
         ...
 
@@ -244,7 +243,7 @@ def materialize_callee_pointer_prefix_prototype_8616(
     """
     index: object
     indices = tuple(pointer_argument_indices)
-    if not indices or operator.ne(indices, tuple(sorted(tuple(set(indices))))):
+    if not indices or operator.ne(indices, tuple(sorted(set(indices)))):
         return 0
     typed_function = cast(_FunctionSurface8616, function)
     prototype = typed_function.prototype

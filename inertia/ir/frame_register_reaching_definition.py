@@ -14,10 +14,13 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+from dataclasses import field
+
+import cython
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 
@@ -31,12 +34,9 @@ from .scalar_affine_contracts import (
 from .scalar_definitions import ScalarDefinition8616, scalar_definition_key_8616
 from .ssa import SSABlock
 from .ssa_function import SSAFunctionArtifact
-import dataclasses
-import operator
-import builtins
 
 _FRAME_FAMILIES = {
-    name: frozenset({register.name, } | set((view for view, _offset, _size in iter(register.subregisters))))
+    name: frozenset({register.name, *(view for view, _offset, _size in iter(register.subregisters))})
     for name in iter(("bp", "sp")) for register in iter(Arch86_16.register_list)
     if name in {register.name, *(view for view, _offset, _size in iter(register.subregisters))}
 }
@@ -44,7 +44,7 @@ _BP_FAMILY = _FRAME_FAMILIES["bp"]
 
 
 @cython.ccall
-def frame_register_family_8616(register: object) -> object:
+def frame_register_family_8616(register: object) -> frozenset[str]:
     """Derive frame-register overlap names from the authoritative architecture."""
     return _FRAME_FAMILIES.get(register, frozenset())
 
@@ -54,7 +54,7 @@ class FrameRegisterDefinitionTrace8616:
     """Exact reaching BP definition, entry leaf, or closed atomic refusal."""
 
     definition: ScalarDefinition8616 | None
-    preservation_sites: object
+    preservation_sites: tuple[IndexedAddressDefinitionSite8616, ...]
     failure: ScalarAffineFailure8616 | None
     stats: ScalarAffineTraceStats8616
     entry_register: ScalarAffineEntryRegister8616 | None = None
@@ -76,8 +76,8 @@ class FrameRegisterDefinitionTrace8616:
 class _ReachingEvidence8616:
     """Finite graph-walk state retaining every observed source and CALL."""
 
-    definitions: object = field(default_factory=dict)
-    calls: object = field(default_factory=dict)
+    definitions: dict[tuple[int, int], ScalarDefinition8616] = field(default_factory=dict)
+    calls: dict[tuple[int, int], IndexedAddressDefinitionSite8616] = field(default_factory=dict)
     entry_leaf: cython.bint = False
 
 
@@ -128,7 +128,7 @@ def _scan_prefix_8616(
 
 
 def _walk_predecessors_8616(
-    artifact: SSAFunctionArtifact, blocks: object,
+    artifact: SSAFunctionArtifact, blocks: dict[int, SSABlock],
     block_addr: cython.longlong, before_index: cython.longlong, evidence: _ReachingEvidence8616,
 ) -> ScalarAffineFailure8616 | None:
     """Close the finite backward slice, including preserving loop edges."""
@@ -158,7 +158,7 @@ def _walk_predecessors_8616(
     return None
 
 
-def _graph_blocks_8616(artifact: SSAFunctionArtifact, block_addr: cython.longlong) -> object:
+def _graph_blocks_8616(artifact: SSAFunctionArtifact, block_addr: cython.longlong) -> dict[int, SSABlock] | None:
     """Validate supplied predecessor identities and refuse incomplete blocks."""
     blocks = {block.addr: block for block in iter(artifact.blocks)}
     if (operator.ne(len(blocks), len(artifact.blocks)) or artifact.function_addr not in blocks
@@ -173,7 +173,7 @@ def _graph_blocks_8616(artifact: SSAFunctionArtifact, block_addr: cython.longlon
 
 def _local_definition_trace_8616(
     block: SSABlock, value: IRValue, before_index: cython.longlong,
-    entry_register: object,
+    entry_register: ScalarAffineEntryRegister8616 | None,
 ) -> FrameRegisterDefinitionTrace8616 | None:
     """Retain local definitions without inventing a whole-function CFG claim."""
     failure: object
@@ -229,7 +229,7 @@ def resolve_bp_reaching_definition_8616(
     absent. Cycles close only when the whole slice reaches a unique definition;
     an entry-register leaf is admitted solely in the actual entry block.
     """
-    blocks: object
+    blocks: dict[int, SSABlock] | None
     failure: object
     local: object
     if not is_bare_word_bp_read_8616(value):

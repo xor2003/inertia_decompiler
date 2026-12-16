@@ -13,11 +13,12 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.core import IRBlock, IRInstr
 from inertia.semantics.call_stack_effect_contracts import (
@@ -26,8 +27,6 @@ from inertia.semantics.call_stack_effect_contracts import (
 from inertia.semantics.direct_near_call_target_binding import (
     DirectNearCallTargetBinding8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "CallTargetBindResult8616",

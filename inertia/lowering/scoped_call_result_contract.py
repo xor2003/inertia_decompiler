@@ -37,7 +37,7 @@ def scoped_call_result_contract_8616(
     return_block, _delta = body.return_transfers[0]
     callbacks = angr_terminal_call_path_callbacks_8616(effect.project, coverage.boundary)
     for proof in body.call_preservations:
-        if proof.caller is not coverage or proof.register_target is None or not proof.complete_for(scope):
+        if proof.caller is not coverage or proof.indirect_target is None or not proof.complete_for(scope):
             continue
         terminal = prove_terminal_call_path_8616(proof.callsite_addr, callbacks)
         if terminal.status is not TerminalCallPathStatus8616.PROVEN or terminal.path_block_addrs[-1:] != (return_block,):

@@ -13,8 +13,8 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import cython
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CIndexedVariable,
@@ -27,7 +27,7 @@ from angr.sim_type import SimTypeChar, SimTypePointer
 
 
 @cython.ccall
-def indexed_scalar_byte_view_8616(node: object) -> object:
+def indexed_scalar_byte_view_8616(node: object) -> tuple[CVariable | CVariableField, int] | None:
     """Return a scalar owner and exact byte index, refusing indirect pointers."""
     if not isinstance(node, CIndexedVariable) or not isinstance(node.type, SimTypeChar):
         return None

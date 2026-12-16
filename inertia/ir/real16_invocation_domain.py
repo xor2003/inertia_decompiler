@@ -218,6 +218,7 @@ from .real16_census_fact_ownership import (
     new_census_fact_sets_8616,
 )
 from .real16_declared_interrupt8616 import (
+    KVIKDOS_CLOCK_PRESERVED_LANES_8616,
     DeclaredClockConsumption8616,
     DeclaredDeviceInfoConsumption8616,
     DeclaredInterruptRefusal8616,
@@ -227,6 +228,7 @@ from .real16_declared_interrupt8616 import (
     DeclaredServiceConsumption8616,
     DeclaredVectorConsumption8616,
     DeclaredVectorSurface8616,
+    KvikdosClockConsumption8616,
     declared_clock_consumption_8616,
     declared_device_info_consumption_8616,
     declared_device_info_expectation_8616,
@@ -237,6 +239,7 @@ from .real16_declared_interrupt8616 import (
     declared_service_consumption_8616,
     declared_vector_consumption_8616,
     interrupt_call_vector_8616,
+    kvikdos_clock_consumption_8616,
     service_relation_for_8616,
 )
 from .real16_dosbox_resize_effects import (
@@ -305,16 +308,12 @@ from .segment_effect_closure import SegmentEffectClosureResult8616
 from .segment_state_transfer import bound_call_preservation_at_instruction_8616
 from .ssa_function import build_x86_16_ir_predecessor_map
 
-DeclaredFunctionEntryAdmission8616 = typing.TypeVar("DeclaredFunctionEntryAdmission8616")
-DeclaredSegmentInvariant = typing.TypeVar("DeclaredSegmentInvariant")
-DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding8616")
-NativeCensusSourceBinding8616 = typing.TypeVar("NativeCensusSourceBinding8616")
-
 if TYPE_CHECKING:
     from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
     from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBinding8616
 
     from .declared_selector_invariant import DeclaredSegmentInvariant
+    from .real16_boot_return import BootCallCensus8616
     from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 
 
@@ -1519,7 +1518,7 @@ class _PathCensusContext8616:
     environment: object | None
     #: Declared allocation ``[start, end)`` for program-owned-handler checks.
     arena: object
-    service_consumptions: object
+    service_consumptions: list[object]
     stop_block_addr: int | None
     callsite_addr: int | None
     callsite_call_state: object
@@ -1745,7 +1744,9 @@ def _native_effect_blocks_8616(
                 allow_conditional_source=ctx.prefix_capture_requested,
                 retain_cold_projection=not (
                     terminal is not None and isinstance(ctx, _PathCensusContext8616)
-                    and isinstance(ctx.chain, Real16CallChainLink8616)
+                    # A terminal boot or chained proof already owns a detached
+                    # copy. A cold second copy cannot authenticate a later path.
+                    and isinstance(ctx.chain, (RawBootEntrySurface8616, Real16CallChainLink8616))
                 ),
             )
         except _DECODE_REFUSAL_TYPES_8616:
@@ -2542,6 +2543,7 @@ def _census_block_bytes_8616(
     *,
     stop_after: object,
     boundary: ExactFunctionRangeBoundary8616 | None = None,
+    boot_calls: BootCallCensus8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Census current block bytes before adding distinct protected spans.
 
@@ -2566,11 +2568,10 @@ def _census_block_bytes_8616(
         machine_addrs = _partition_machine_census_8616(machine_addrs, boundary, block.addr)
         if isinstance(machine_addrs, Real16InvocationFailure8616):
             return machine_addrs
-    artifact_addrs = {
-        instruction.addr
-        for instruction in iter(block.instrs)
-        if type(instruction.addr) is int
-    }
+    artifact_addrs = (
+        boot_calls.bind_block(block) if boot_calls is not None
+        else {instruction.addr for instruction in iter(block.instrs) if type(instruction.addr) is int}
+    )
     if stop_after is None:
         in_scope = set(machine_addrs)
         expected = artifact_addrs
@@ -3151,7 +3152,7 @@ def _store_span_8616(
 
 
 @cython.ccall
-def _meet_registers_8616(states: Iterable[dict[str, cython.longlong]]) -> object:
+def _meet_registers_8616(states: Iterable[dict[str, cython.longlong]]) -> dict[str, int]:
     """Join predecessor exit states: a value is kept iff all paths agree."""
     name: object
     state: object
@@ -3179,7 +3180,7 @@ class _PathState8616:
     ``PathMemory8616`` overlay from ``real16_path_memory8616``.
     """
 
-    registers: object
+    registers: dict[str, int]
     memory: PathMemory8616
     #: Proven DF only, independent of the unknown remainder of FLAGS.
     direction: bool | None = None
@@ -4201,6 +4202,42 @@ def _cross_authenticated_declared_service_8616(
 
 
 @cython.ccall
+def _kvikdos_clock_apply_8616(
+    ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616, registers: object,
+    artifact: IRFunctionArtifact, memory: PathMemory8616, frame_linear: cython.longlong,
+) -> Real16InvocationFailure8616 | None:
+    """Return the live rollover byte unchanged and invalidate independent host tick samples."""
+    address = BIOS_CLOCK_ROLLOVER_ADDRESS
+    if address in cast(set[int], memory.unknown):
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    initial = declared_memory_span_8616(ctx.environment, address, 1)
+    if not isinstance(initial, bytes) or len(initial) != 1:
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    rollover = memory.known.get(address, initial[0])
+    failure = _apply_service_byte_write_8616(
+        ctx, artifact, BIOS_CLOCK_BDA_ADDRESS, None, memory, address - BIOS_CLOCK_BDA_ADDRESS,
+    )
+    if failure is not None:
+        return failure
+    memory.apply_write(frame_linear, bound.frame_bytes, None)
+    ctx.checked_stores += 1
+    ctx.service_consumptions.append(kvikdos_clock_consumption_8616(bound, frame_linear, rollover))
+    dirty: set[str] = set()
+    eax = _register_read_8616("eax", registers)
+    if eax is None:
+        _apply_register_write_8616("ax", 2, rollover, registers, dirty)
+    else:
+        _apply_register_write_8616("eax", 4, (eax & 0xffff0000) | rollover, registers, dirty)
+    _apply_register_write_8616("cx", 2, None, registers, dirty)
+    _apply_register_write_8616("dx", 2, None, registers, dirty)
+    # The interrupt restores IF but does not guarantee the entire flags word.
+    # Direction is tracked separately by the authenticated service receipt.
+    _apply_register_write_8616("flags", 2, None, registers, dirty)
+    _apply_register_write_8616("eflags", 4, None, registers, dirty)
+    return None
+
+
+@cython.ccall
 def _apply_bound_declared_service_8616(
     ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616,
     artifact: IRFunctionArtifact, registers: object, memory: PathMemory8616, al: object,
@@ -4239,10 +4276,12 @@ def _declared_clock_service_apply_8616(
     ctx: _PathCensusContext8616, bound: DeclaredInterruptService8616, registers: object,
     artifact: IRFunctionArtifact, memory: PathMemory8616, frame_linear: cython.longlong,
 ) -> Real16InvocationFailure8616 | None:
-    """Consume authenticated clock bytes and record the native rollover clear."""
+    """Apply live memory and register effects for the authenticated clock provider."""
     bda_end = BIOS_CLOCK_BDA_ADDRESS + BIOS_CLOCK_BDA_BYTES
     if memory.tainted or (frame_linear < bda_end and frame_linear + bound.frame_bytes > BIOS_CLOCK_BDA_ADDRESS):
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
+    if bound.preserved == KVIKDOS_CLOCK_PRESERVED_LANES_8616:
+        return _kvikdos_clock_apply_8616(ctx, bound, registers, artifact, memory, frame_linear)
     initial = declared_memory_span_8616(ctx.environment, BIOS_CLOCK_BDA_ADDRESS, BIOS_CLOCK_BDA_BYTES)
     if not isinstance(initial, bytes):
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
@@ -4411,21 +4450,19 @@ def _apply_service_byte_write_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
     slot_linear: cython.longlong,
-    slot_after: object,
+    slot_after: bytes | None,
     memory: PathMemory8616,
+    unknown_size: cython.longlong = 0,
 ) -> Real16InvocationFailure8616 | None:
-    """Serialize a canonical service write into the path memory overlay.
-
-    The exact four-byte span must be disjoint from every fetched byte and
-    the module manifest, then commits with its proven bytes so a later
-    AH=35h query on this path reads them rather than the declared initial
-    image.
-    """
+    """Protect manifest and fetched bytes before writing concrete or unknown service data."""
+    size = unknown_size if slot_after is None else len(slot_after)
+    if size <= 0:
+        return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     block: object
     extent: object
     fetched: object
     start: object
-    write_end = slot_linear + len(slot_after)
+    write_end = slot_linear + size
     for start, extent in ctx.manifest:
         if slot_linear < start + extent and start < write_end:
             return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
@@ -4439,7 +4476,7 @@ def _apply_service_byte_write_8616(
                 and fetched.addr < write_end
             ):
                 return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
-    memory.apply_write(slot_linear, len(slot_after), slot_after)
+    memory.apply_write(slot_linear, size, slot_after)
     ctx.checked_stores += 1
     return None
 
@@ -5041,6 +5078,16 @@ def _callee_scope_crossing_8616(
         return cross_scoped_nested_call_8616(
             ctx, ctx.nested_return_scope, artifact, block, instruction, registers, memory, direction, returned_state,
         )
+    if ctx.crossing_row is not None:
+        crossing = ctx.crossing_row[2]
+        callee = crossing.callee
+        if (type(callee) is SegmentEffectClosureResult8616 and callee.coverage.artifact is artifact
+                and instruction.addr in callee.state.probe_call_retentions):
+            from .real16_nested_return import cross_chained_probe_8616
+
+            return cross_chained_probe_8616(
+                ctx, callee.coverage.boundary, artifact, block, instruction, registers, memory, direction, returned_state,
+            )
     if _entry_nested_call_8616(artifact, block, instruction):
         _record_unsimulable_callee_8616(artifact, block, instruction)
     return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
@@ -5142,9 +5189,13 @@ def _cross_call_8616(
         return _finish_queried_call_8616(ctx, artifact, block, instruction, registers, memory)
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None:
-        # No near-call boundary proof binds this row: either it lifts to an
-        # interrupt vector — where exactly one declared service relation may
-        # carry it — or it keeps the unchanged unproven-call verdict.
+        if (type(ctx.chain) is Real16CallChainLink8616 and ctx.chain.callee_artifact is artifact
+                and interrupt_call_vector_8616(instruction) is None):
+            from .real16_nested_return import cross_chained_probe_8616
+
+            return cross_chained_probe_8616(
+                ctx, ctx.chain.callee_boundary, artifact, block, instruction, registers, memory, direction, returned_state,
+            )
         return _unbound_call_failure_8616(
             ctx, artifact, instruction, registers, memory
         )
@@ -5253,8 +5304,6 @@ def _reconcile_call_exit_8616(
     returned_state: _PathState8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Reauthenticate after simulation before transporting any callee effects."""
-    width: object
-    name: object
     if selector_scope is not None:
         from .entry_domain_call_preservation import EntryDomainCallPreservation8616
 
@@ -5264,6 +5313,18 @@ def _reconcile_call_exit_8616(
         preserved = set(selector_record.preserved_registers_for_selector(selector_scope))
     else:
         preserved = set(proof.preserved_registers_for(scope))
+    return _transport_callee_exits_8616(
+        preserved, return_block_addrs, callee_exits, registers, memory, returned_state,
+    )
+
+
+def _transport_callee_exits_8616(
+    preserved: set[str], return_block_addrs: object, callee_exits: object,
+    registers: dict[str, int], memory: PathMemory8616, returned_state: _PathState8616 | None,
+) -> Real16InvocationFailure8616 | None:
+    """Transport the reconciled register lanes, stack writes and direction flag."""
+    width: object
+    name: str
     if "cs" not in preserved:
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     for name in tuple(registers):
@@ -5562,14 +5623,24 @@ def _census_helper_callee_bytes_8616(
     premise-derived surface supplies the fetched rows; the template
     certificate never substitutes native bytes.
     """
-    failure: object
-    block: object
     surface = _helper_callee_surface_8616(ctx, proof)
     if isinstance(surface, Real16InvocationFailure8616):
         return surface
     artifact, boundary, _scope = surface
+    return _census_helper_surface_8616(ctx, artifact, boundary)
+
+
+def _census_helper_surface_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+) -> Real16InvocationFailure8616 | None:
+    """Bind all helper instruction bytes before permitting any caller-visible effects."""
     callee_addr = artifact.function_addr
     if callee_addr in ctx.censused_callees:
+        # A new near frame can mint an equal boundary for the same bytes.
+        # Keep the first native rows and require the same project and partition.
+        retained = ctx.native_block_boundaries.get(callee_addr)
+        if boundary.project is not ctx.project or operator.ne(retained, boundary):
+            return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
         return None
     native = _native_effect_blocks_8616(ctx, boundary)
     if isinstance(native, Real16InvocationFailure8616):
@@ -5603,18 +5674,22 @@ def _helper_callee_exits_8616(
     Returns ``(return_block_addrs, exits)`` on success, a typed refusal
     otherwise.
     """
-    artifact: object
-    boundary: object
-    block: object
-    terminal: object
-    from inertia.frontend.x86_16.frontend_near_return_continuation import (
-        NearReturnContinuationArtifact8616,
-    )
-
     surface = _helper_callee_surface_8616(ctx, proof)
     if isinstance(surface, Real16InvocationFailure8616):
         return surface
     artifact, boundary, _callee_scope = surface
+    return _simulate_helper_surface_8616(ctx, artifact, boundary, seed)
+
+
+def _simulate_helper_surface_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+    seed: _PathState8616,
+) -> tuple[frozenset[int], dict[int, _PathState8616]] | Real16InvocationFailure8616:
+    """Simulate an authenticated helper through its proven continuation rows."""
+    from inertia.frontend.x86_16.frontend_near_return_continuation import (
+        NearReturnContinuationArtifact8616,
+    )
+
     callee_addr = artifact.function_addr
     window_base = ctx.selector << _SEGMENT_SHIFT_8616
     if not window_base <= callee_addr <= window_base + _WORD_LIMIT_8616:
@@ -5666,7 +5741,7 @@ def _callee_effects_8616(
     ctx: _PathCensusContext8616,
     proof: _BoundaryProof8616,
     seed: _PathState8616,
-) -> object:
+) -> tuple[frozenset[int], dict[int, _PathState8616]] | Real16InvocationFailure8616:
     """Return ``(return_block_addrs, exits)`` for the bound callee, or refuse.
 
     Helper-certificate records (``callee=None``) derive their effects from
@@ -5676,11 +5751,12 @@ def _callee_effects_8616(
     """
     callee: object
     if type(proof) is SegmentCallPreservationResult8616:
-        target = proof.register_target
+        target = proof.indirect_target
+        register = proof.register_target
         if target is not None and (
             seed.registers.get("cs") != target.selector
             or seed.registers.get("ip") != target.offset
-            or seed.registers.get(target.register) != target.offset
+            or (register is not None and seed.registers.get(register.register) != register.offset)
         ):
             return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee = proof.callee
@@ -6572,7 +6648,7 @@ def _service_preserves_direction_8616(receipt: object) -> bool:
     """Declared BIOS and DOS summaries preserve DF."""
     return type(receipt) in (
         DeclaredClockConsumption8616, DeclaredDeviceInfoConsumption8616, DeclaredServiceConsumption8616,
-        DeclaredVectorConsumption8616, DeclaredResizeConsumption8616,
+        DeclaredVectorConsumption8616, DeclaredResizeConsumption8616, KvikdosClockConsumption8616,
     )
 
 
@@ -7000,6 +7076,9 @@ def _feasibility_call_effect_8616(
         return False
     if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
         return False
+    # Bind this detached replay to its own authenticated caller row.
+    # A parent crossing cannot authorize the scoped return partition.
+    ctx.crossing_row = (block, instruction, proof)
     derived = _callee_effects_8616(ctx, proof, state)
     if isinstance(derived, Real16InvocationFailure8616):
         return False
@@ -7688,6 +7767,75 @@ def _execute_prefix_extension_8616(
     return failure if failure is not None else True
 
 
+@dataclasses.dataclass(frozen=True)
+class _LinearBootExit8616:
+    """Post-return state from the ordinary census and its already executed rows."""
+
+    prefix: frozenset[int]
+    continuation: int
+    state: _PathState8616
+
+
+def _boot_exit_write_failure_8616(
+    ctx: _PathCensusContext8616, memory: PathMemory8616,
+) -> Real16InvocationFailure8616 | None:
+    """Recheck the prefix against every fetched span admitted by the suffix."""
+    if _feasibility_code_unmodified_8616(ctx, memory):
+        return None
+    failure = _census_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
+    if memory.tainted:
+        return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+
+
+def _boot_call_census_8616(
+    ctx: _PathCensusContext8616, target: int,
+) -> tuple[BootCallCensus8616, int] | None:
+    """Request call rows only when a pinned boot supplied its first return."""
+    from inertia.frontend.real16_kvikdos_startup import startup_policy
+
+    from .entry_domain_call_preservation import EntryDomainCallPreservation8616
+    from .real16_boot_return import BootCallCensus8616
+
+    records = ctx.entry_call_preservations
+    if type(ctx.chain) is not RawBootEntrySurface8616 or type(records) is not tuple or not records:
+        return None
+    if startup_policy(ctx.environment) is None:
+        return None
+    first = records[0]
+    if type(first) is not EntryDomainCallPreservation8616 or first.failure is not None:
+        return None
+    return BootCallCensus8616(target), first.callsite_addr
+
+
+def _linear_boot_exit_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, blocks: dict[int, IRBlock],
+    scope: frozenset[int], request: tuple[BootCallCensus8616, int], seed: _PathState8616,
+) -> _LinearBootExit8616 | Real16InvocationFailure8616 | None:
+    """Authenticate mandatory callees before executing a linear boot prefix once."""
+    boot_calls, site = request
+    target = boot_calls.target
+    ctx.work_units += boot_calls.work_units(artifact)
+    failure = _census_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
+    split = boot_calls.split(artifact, scope, site)
+    if split is None:
+        return None
+    failure = _census_path_callees_8616(ctx, artifact, blocks, split.prefix, target)
+    if failure is not None:
+        return failure
+    exits = _simulate_scope_8616(
+        ctx, artifact, split.prefix, artifact.function_addr, seed,
+        stop_after=target, callsite_addr=target,
+    )
+    if isinstance(exits, Real16InvocationFailure8616):
+        return exits
+    return _LinearBootExit8616(split.prefix, split.continuation, cast(dict[int, _PathState8616], exits)[split.tail])
+
+
 @cython.ccall
 def _complete_prefix_extension_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
@@ -7698,11 +7846,32 @@ def _complete_prefix_extension_8616(
     return False if prefix is None else _try_prefix_extension_8616(ctx, artifact, boundary, seed, prefix)
 
 
+def _bind_invocation_blocks_8616(
+    ctx: _PathCensusContext8616, boundary: ExactFunctionRangeBoundary8616,
+    blocks_by_addr: dict[int, IRBlock], dangerous: frozenset[int],
+    call_block: IRBlock, callsite_addr: int, boot_calls: BootCallCensus8616 | None,
+) -> Real16InvocationFailure8616 | None:
+    """Bind every syntactic ancestor before any feasibility or path transfer."""
+    for addr in sorted(dangerous):
+        if time.monotonic() > ctx.deadline:
+            return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
+        block = blocks_by_addr[addr]
+        failure = _census_block_bytes_8616(
+            ctx, block, stop_after=callsite_addr if block is call_block else None,
+            boundary=boundary, boot_calls=boot_calls,
+        )
+        if failure is not None:
+            return failure
+    # Invocation-local edge feasibility: a proven-infeasible branch edge
+    # removes its unreachable tail from the call/effect obligations below.
+    return None
+
+
 def _census_invocation_8616(
     ctx: _PathCensusContext8616,
     artifact: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616,
-    dangerous: object,
+    dangerous: frozenset[int],
     call_block: IRBlock,
     callsite_addr: cython.longlong,
     seed: _PathState8616,
@@ -7725,7 +7894,6 @@ def _census_invocation_8616(
     failure: object
     omission: object
     repeat_consult_noop: object
-    addr: object
     prefix = _select_prefix_extension_8616(ctx, artifact, boundary, seed, callsite_addr)
     native = _native_effect_blocks_8616(
         ctx, boundary, selected_blocks=dangerous,
@@ -7737,19 +7905,26 @@ def _census_invocation_8616(
         return native
     ctx.native_blocks[artifact.function_addr] = native
     ctx.native_block_boundaries[artifact.function_addr] = boundary
-    blocks_by_addr = {block.addr: block for block in iter(artifact.blocks)}
-    for addr in sorted(dangerous):
-        if time.monotonic() > ctx.deadline:
-            return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
-        block = blocks_by_addr[addr]
-        failure = _census_block_bytes_8616(
-            ctx, block, stop_after=callsite_addr if block is call_block else None,
-            boundary=boundary,
-        )
-        if failure is not None:
-            return failure
-    # Invocation-local edge feasibility: a proven-infeasible branch edge
-    # removes its unreachable tail from the call/effect obligations below.
+    blocks_by_addr = {block.addr: block for block in cast(tuple[IRBlock, ...], artifact.blocks)}
+    boot_request = _boot_call_census_8616(ctx, callsite_addr) if prefix is None else None
+    failure = _bind_invocation_blocks_8616(
+        ctx, boundary, blocks_by_addr, dangerous, call_block, callsite_addr,
+        None if boot_request is None else boot_request[0],
+    )
+    if failure is not None:
+        return failure
+    linear = None if boot_request is None else _linear_boot_exit_8616(
+        ctx, artifact, blocks_by_addr, dangerous, boot_request, seed,
+    )
+    if isinstance(linear, Real16InvocationFailure8616):
+        return linear
+    head = artifact.function_addr
+    if linear is not None:
+        # A split run is not a reusable whole-prefix capture.
+        ctx.prefix_capture_requested = False
+        seed = linear.state
+        head = linear.continuation
+        dangerous = dangerous - linear.prefix
     # Byte binding above stays over the full syntactic cone, and the row
     # ledger in the simulation phases keeps every still-live row closed —
     # pruning only skips obligations for blocks no converged must-state
@@ -7827,7 +8002,7 @@ def _census_invocation_8616(
         artifact=artifact,
         dangerous=dangerous,
         predecessor_map=build_x86_16_ir_predecessor_map(artifact),
-        head_addr=artifact.function_addr,
+        head_addr=head,
         call_block_addr=call_block.addr,
         callsite_addr=callsite_addr,
         seed=seed.registers,
@@ -7857,12 +8032,16 @@ def _census_invocation_8616(
         work_limit=max(0, ctx.work_limit - ctx.work_units),
         call_cut=call_cut,
     )
+    if linear is not None:
+        ctx.edge_feasibility = replace(
+            ctx.edge_feasibility, live_blocks=cast(frozenset[int], ctx.edge_feasibility.live_blocks) | linear.prefix,
+        )
     failure = _census_feasible_path_callees_8616(
         ctx, artifact, blocks_by_addr, ctx.edge_feasibility, callsite_addr,
     )
     if failure is not None:
         return failure
-    return _finish_invocation_scope_8616(ctx, artifact, boundary, seed, callsite_addr, prefix)
+    return _finish_invocation_scope_8616(ctx, artifact, boundary, seed, callsite_addr, prefix, linear)
 
 
 @cython.ccall
@@ -7870,12 +8049,17 @@ def _finish_invocation_scope_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616, seed: _PathState8616,
     callsite_addr: cython.longlong, prefix: _OwnedPrefixCensus8616 | None,
+    linear: _LinearBootExit8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Use admitted continuation or retain the ordinary full scope walk."""
     feasible: object
     feasible = ctx.edge_feasibility
     if feasible is None:
         return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
+    if linear is not None:
+        failure = _boot_exit_write_failure_8616(ctx, linear.state.memory)
+        if failure is not None:
+            return failure
     extended = _complete_prefix_extension_8616(ctx, artifact, boundary, seed, prefix)
     if isinstance(extended, Real16InvocationFailure8616):
         return extended
@@ -7885,8 +8069,8 @@ def _finish_invocation_scope_8616(
     exits = _simulate_scope_8616(
         ctx,
         artifact,
-        feasible.live_blocks,
-        artifact.function_addr,
+        feasible.live_blocks if linear is None else cast(frozenset[int], feasible.live_blocks) - linear.prefix,
+        artifact.function_addr if linear is None else linear.continuation,
         seed,
         stop_after=callsite_addr,
         callsite_addr=callsite_addr,
@@ -9687,10 +9871,17 @@ def _service_consumption_dict_8616(
         | DeclaredResizeConsumption8616
         | DeclaredDeviceInfoConsumption8616
         | DeclaredVectorConsumption8616
+        | KvikdosClockConsumption8616
         | DeclaredClockConsumption8616
     ),
 ) -> object:
     """Serialize one consumed declared-service record with its kind tag."""
+    if isinstance(consumption, KvikdosClockConsumption8616):
+        return {
+            "kind": "kvikdos_clock", "callsite_addr": consumption.callsite_addr,
+            "frame_linear": consumption.frame_linear, "frame_bytes": consumption.frame_bytes,
+            "rollover_before": consumption.rollover_before, "relation_sha256": consumption.relation_sha256,
+        }
     if isinstance(consumption, DeclaredClockConsumption8616):
         return {
             "kind": "bios_clock", "callsite_addr": consumption.callsite_addr,
@@ -9826,6 +10017,7 @@ class Real16InvocationDomain8616:
         | DeclaredResizeConsumption8616
         | DeclaredDeviceInfoConsumption8616
         | DeclaredVectorConsumption8616
+        | KvikdosClockConsumption8616
         | DeclaredClockConsumption8616,
         ...,
     ] = ()

@@ -13,9 +13,10 @@ parameters proven to be 16-bit near pointers.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+from typing import cast
+
+import cython
 from angr.sim_type import SimType, SimTypeFunction, SimTypePointer
 from archinfo import Arch
 
@@ -32,7 +33,7 @@ class SimTypeNearPointer16_8616(SimTypePointer):  # type: ignore[misc]
         self,
         arch: Arch,
         *,
-        memo: object,
+        memo: dict[str, SimType],
     ) -> SimTypeNearPointer16_8616:
         """Bind this near pointer through angr's recursive type memo contract."""
         out = SimTypeNearPointer16_8616(
@@ -96,12 +97,14 @@ def with_near_pointer_parameter_8616(
     if parameter_index < 0 or parameter_index >= len(arguments):
         return None
     arguments[parameter_index] = pointer_type
-    return SimTypeFunction(
+    rebound = SimTypeFunction(
         arguments,
         prototype.returnty,
         arg_names=tuple(prototype.arg_names or ()),
         variadic=prototype.variadic,
     ).with_arch(arch)
+    # SimTypeFunction._with_arch preserves the prototype subclass.
+    return cast(SimTypeFunction, rebound)
 
 
 __all__ = [

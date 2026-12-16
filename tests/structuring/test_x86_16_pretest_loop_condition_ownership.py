@@ -310,9 +310,10 @@ def test_cfg_selects_fresh_body_key_over_stale_rebuilt_header_key() -> None:
         codegen=codegen,
         tags={"ins_addr": 0x10226, "vex_block_addr": 0x10220},
     )
-    exact_header = CConstant(
-        1,
-        value_type,
+    exact_header = CBinaryOp(
+        "CmpLT",
+        CConstant(1, value_type, codegen=codegen),
+        CConstant(4, value_type, codegen=codegen),
         codegen=codegen,
         tags={"ins_addr": 0x10126, "vex_block_addr": 0x10120},
     )

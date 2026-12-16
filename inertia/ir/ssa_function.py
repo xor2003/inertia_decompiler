@@ -9,10 +9,13 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+from collections.abc import Mapping
+from dataclasses import field
+
+import cython
 
 from .core import IRRefusal, IRValue, MemSpace
 from .function_artifact import IRFunctionArtifact
@@ -24,7 +27,7 @@ from .function_readiness_contracts import (
     function_artifact_body_digest_8616,
 )
 from .logical_memory_contracts import IRLogicalMemoryArtifact8616
-from .ssa import SSABlock, _version_key, build_x86_16_block_local_ssa
+from .ssa import SSABlock, _version_key, _VersionKey, build_x86_16_block_local_ssa
 from .ssa_memory import build_x86_16_function_memory_ssa
 from .ssa_memory_contracts import (
     SSACallStackEffectSite8616,
@@ -34,8 +37,6 @@ from .ssa_memory_contracts import (
     SSAMemoryPhiNode8616,
     SSAMemoryStats8616,
 )
-import dataclasses
-import builtins
 
 _MIN_PHI_INPUTS_8616 = 2
 
@@ -74,9 +75,9 @@ class SSAPhiNode:
     """Phi node for a typed IR value with multiple predecessor definitions."""
 
     block_addr: cython.longlong
-    key: object
+    key: _VersionKey
     target: IRValue
-    incoming: object
+    incoming: tuple[SSAIncomingValue, ...]
 
     def to_dict(self) -> dict[str, object]:
         """Return a deterministic JSON-friendly representation."""
@@ -93,7 +94,7 @@ class SSAFunctionArtifact:
     """Function SSA projection sharing the raw IR owner's lifecycle and refusal state."""
 
     function_addr: cython.longlong
-    blocks: object
+    blocks: tuple[SSABlock, ...]
     phi_nodes: tuple[SSAPhiNode, ...] = ()
     memory_bindings: tuple[SSAMemoryBinding8616, ...] = ()
     memory_accesses: tuple[SSAMemoryAccess8616, ...] = ()
@@ -102,8 +103,8 @@ class SSAFunctionArtifact:
     memory_call_effects: tuple[SSACallStackEffectSite8616, ...] = ()
     memory_refusals: tuple[IRRefusal, ...] = ()
     memory_stats: SSAMemoryStats8616 = SSAMemoryStats8616()  # noqa: RUF009
-    predecessor_map: object = field(default_factory=dict)
-    summary: object = field(default_factory=dict)
+    predecessor_map: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    summary: Mapping[str, object] = field(default_factory=dict)
     logical_memory: IRLogicalMemoryArtifact8616 | None = None
     condition_evidence: IRFunctionConditionArtifact8616 | None = None
     source_revision: FunctionSourceRevision8616 | None = None
@@ -168,7 +169,7 @@ class SSAFunctionArtifact:
                 "failure_count": self.memory_stats.failure_count,
             },
             "predecessor_map": {
-                hex(addr): [hex(pred) for pred in iter(preds)] for addr, preds in builtins.iter(sorted(tuple(self.predecessor_map.items())))
+                hex(addr): [hex(pred) for pred in iter(preds)] for addr, preds in builtins.iter(sorted(self.predecessor_map.items()))
             },
             "summary": dict(self.summary),
             "logical_memory": (
@@ -189,7 +190,7 @@ class SSAFunctionArtifact:
 
 
 @cython.ccall
-def _value_key(value: IRValue) -> object:
+def _value_key(value: IRValue) -> _VersionKey | None:
     """Use the same storage identity for block definitions and function joins."""
     if value.space in {MemSpace.CONST, MemSpace.UNKNOWN}:
         return None
@@ -197,8 +198,8 @@ def _value_key(value: IRValue) -> object:
 
 
 @cython.ccall
-def _block_exit_versions(block: SSABlock) -> object:
-    key: object
+def _block_exit_versions(block: SSABlock) -> dict[_VersionKey, IRValue]:
+    key: _VersionKey | None
     binding: object
     exit_versions: dict[tuple[str, str | None, cython.longlong], IRValue] = {}
     for binding in block.bindings:
@@ -220,11 +221,11 @@ def build_x86_16_ir_predecessor_map(artifact: IRFunctionArtifact) -> dict[cython
         for succ in block.successor_addrs:
             if succ in block_addrs:
                 pred_map.setdefault(succ, set()).add(block.addr)
-    return {addr: tuple(sorted(preds)) for addr, preds in builtins.iter(sorted(tuple(pred_map.items())))}
+    return {addr: tuple(sorted(preds)) for addr, preds in builtins.iter(sorted(pred_map.items()))}
 
 
 @cython.ccall
-def _distinct_incoming_values(values: object) -> cython.bint:
+def _distinct_incoming_values(values: tuple[SSAIncomingValue, ...]) -> cython.bint:
     seen = {
         (
             item.source_block_addr,
@@ -240,7 +241,7 @@ def _distinct_incoming_values(values: object) -> cython.bint:
 
 
 def _make_phi_target(
-    block_addr: cython.longlong, key: object, incoming: object
+    block_addr: cython.longlong, key: _VersionKey, incoming: tuple[SSAIncomingValue, ...]
 ) -> IRValue:
     max_version = max((item.value.version or 0) for item in iter(incoming))
     return IRValue(
@@ -257,9 +258,9 @@ def build_x86_16_function_ssa(artifact: IRFunctionArtifact) -> SSAFunctionArtifa
     """Build function-level SSA and phi-node facts from typed IR CFG edges."""
 
     def _impl() -> SSAFunctionArtifact:
-        block_addr: object
-        key: object
-        preds: object
+        block_addr: int
+        key: _VersionKey
+        preds: tuple[int, ...]
         local_blocks = tuple(build_x86_16_block_local_ssa(block) for block in iter(artifact.blocks))
         pred_map = build_x86_16_ir_predecessor_map(artifact)
         memory_ssa = build_x86_16_function_memory_ssa(
@@ -307,7 +308,7 @@ def build_x86_16_function_ssa(artifact: IRFunctionArtifact) -> SSAFunctionArtifa
         }
         return SSAFunctionArtifact(
             function_addr=artifact.function_addr,
-            blocks=tuple(sorted(tuple(local_by_addr.values()), key=lambda block: block.addr)),
+            blocks=tuple(sorted(local_by_addr.values(), key=lambda block: block.addr)),
             phi_nodes=tuple(sorted(phi_nodes, key=lambda node: (node.block_addr, node.key))),
             memory_bindings=memory_ssa.bindings,
             memory_accesses=memory_ssa.accesses,

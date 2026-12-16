@@ -14,17 +14,19 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import itertools
 import logging
+import operator
 import os
+import typing
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBreak,
@@ -57,9 +59,6 @@ from .validation_goto_target_identity import (
     GotoTargetIdentityReason8616,
     goto_target_identity_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 log: logging.Logger = logging.getLogger(__name__)
 
@@ -147,7 +146,7 @@ class GotoTargetIdentityIssue8616:
 
     kind: GotoTargetIdentityIssueKind8616
     node_index: cython.longlong
-    reasons: object
+    reasons: tuple[GotoTargetIdentityReason8616, ...]
 
     def token(self) -> str:
         """Return a deterministic AST-location and reason fingerprint."""
@@ -158,7 +157,7 @@ class GotoTargetIdentityIssue8616:
         )
 
 
-ControlFlowValidationIssue8616 = typing.TypeAliasType("ControlFlowValidationIssue8616", (
+ControlFlowValidationIssue8616 = typing.TypeAliasType("ControlFlowValidationIssue8616", (  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
     BranchConditionIssue8616
     | ControlFlowIssue8616
     | GotoTargetIdentityIssue8616
@@ -288,9 +287,9 @@ def _break_guard_condition_8616(node: object) -> object | None:
 def _loop_guards_for_fact_8616(
     ast_index: ControlFlowAstIndex8616,
     fact: LoopBranchGuardFact8616,
-) -> object:
+) -> tuple[CForLoop | CWhileLoop | CDoWhileLoop, ...]:
     """Select tagged loop headers by exact target evidence when available."""
-    tagged: object = (
+    tagged: tuple[CForLoop | CWhileLoop | CDoWhileLoop, ...] = (
         ast_index.loop_guards(fact.jcc_addr)
     )
     target_matched = tuple(
@@ -314,9 +313,9 @@ def _loop_guards_for_fact_8616(
 
 
 @cython.ccall
+@cython.locals(inverted=object)
 def _loop_branch_fact_is_valid_8616(fact: LoopBranchGuardFact8616) -> cython.bint:
     """Return whether one Structuring fact has exact representable identities."""
-    inverted: object
     if not (
         fact.jcc_addr >= 0
         and fact.block_addr >= 0
@@ -343,7 +342,7 @@ def _loop_branch_fact_is_valid_8616(fact: LoopBranchGuardFact8616) -> cython.bin
 
 
 @cython.ccall
-def _normalize_condition_fingerprint_8616(value: object) -> str:
+def _normalize_condition_fingerprint_8616(value: str) -> str:
     """Return the IR-canonical condition fingerprint used for exact joins."""
     return str(
         normalize_condition_fingerprint_algebraic_8616(
@@ -357,9 +356,9 @@ def _normalize_condition_fingerprint_8616(value: object) -> str:
 @cython.ccall
 def _condition_fingerprint_matches_8616(
     condition: object,
-    expected_fingerprint: object,
+    expected_fingerprint: str,
     condition_fingerprint: Callable[[object], str],
-    condition_fingerprint_normalizer: object,
+    condition_fingerprint_normalizer: Callable[[str], str] | None,
 ) -> cython.bint:
     """Match one AST condition, including C scalar truth-value shorthand."""
     actual = _normalize_condition_fingerprint_8616(
@@ -409,8 +408,8 @@ def _loop_matches_branch_region_8616(
 @cython.ccall
 def _semantic_fingerprint_pair_8616(
     fact: LoopBranchGuardFact8616,
-    condition_ir_fingerprint: object,
-) -> object:
+    condition_ir_fingerprint: Callable[[ConditionIR], str | None] | None,
+) -> tuple[str, str] | None:
     """Prefer inverted typed-IR fingerprints when the fact carries condition IR."""
     inverted: object
     materialized: object
@@ -431,11 +430,11 @@ def _semantic_fingerprint_pair_8616(
 @cython.ccall
 def _semantic_guard_matches_8616(
     candidate: object,
-    expected: object,
+    expected: str,
     fact: LoopBranchGuardFact8616,
     condition_fingerprint: Callable[[object], str],
     condition_fingerprint_normalizer: Callable[[str], str] | None,
-    condition_storage_matcher: object,
+    condition_storage_matcher: Callable[[ConditionIR, object, bool], bool] | None,
     *,
     inverted: cython.bint,
 ) -> cython.bint:
@@ -471,7 +470,7 @@ def _semantic_loop_branch_guards_8616(
     guards: list[object] = []
     seen: set[cython.longlong] = set()
 
-    def matches(candidate: object, expected: object, *, inverted: cython.bint) -> cython.bint:
+    def matches(candidate: object, expected: str, *, inverted: cython.bint) -> cython.bint:
         """Dispatch to fingerprint or typed-storage equivalence."""
         return _semantic_guard_matches_8616(
             candidate,
@@ -502,15 +501,11 @@ def _semantic_loop_branch_guards_8616(
     return tuple(guards)
 
 
+@cython.locals(first=object, second=object, sequence=object, sequence_index=object, statement_index=object)
 def _adjacent_guard_sequence_issues_8616(
     ast_index: ControlFlowAstIndex8616,
 ) -> tuple[cython.longlong, cython.longlong, cython.longlong, cython.longlong, list[ControlFlowValidationIssue8616]]:
     """Count and report adjacent ``if/break`` + ``if`` duplicate-guard pairs."""
-    first: object
-    second: object
-    sequence: object
-    sequence_index: object
-    statement_index: object
     raw_fact_count = 0
     normalized_fact_count = 0
     classified_fact_count = 0
@@ -636,7 +631,7 @@ def _loop_branch_issue_8616(
 def _untagged_loop_branch_verdict_8616(
     ast_index: ControlFlowAstIndex8616,
     fact: LoopBranchGuardFact8616,
-    condition_fingerprint: object,
+    condition_fingerprint: Callable[[object], str] | None,
     condition_ir_fingerprint: Callable[[ConditionIR], str | None] | None,
     condition_fingerprint_normalizer: Callable[[str], str] | None,
     condition_storage_matcher: Callable[[ConditionIR, object, bool], bool] | None,
@@ -671,10 +666,10 @@ def _untagged_loop_branch_verdict_8616(
 def _tagged_loop_branch_verdict_8616(
     ast_index: ControlFlowAstIndex8616,
     fact: LoopBranchGuardFact8616,
-    tagged_conditions: object,
-    break_guards: object,
-    loop_guards: object,
-    loop_bodies: object,
+    tagged_conditions: tuple[object, ...],
+    break_guards: tuple[object, ...],
+    loop_guards: tuple[object, ...],
+    loop_bodies: tuple[object, ...],
 ) -> tuple[cython.longlong, LoopBranchGuardIssue8616 | None]:
     """Require exactly one tagged in-loop guard for a tagged loop-branch fact."""
     associated_guards = tuple(
@@ -712,7 +707,7 @@ def _tagged_loop_branch_verdict_8616(
 
 @cython.ccall
 def _conflicted_fact_keys_8616(
-    facts_by_key: object,
+    facts_by_key: dict[int, list[LoopBranchGuardFact8616]],
 ) -> tuple[set[cython.longlong], cython.longlong, list[LoopBranchGuardIssue8616]]:
     """Mark jcc keys with conflicting facts and count them as classified."""
     facts: object
@@ -720,7 +715,7 @@ def _conflicted_fact_keys_8616(
     conflicted_keys: set[cython.longlong] = set()
     classified_count = 0
     issues: list[LoopBranchGuardIssue8616] = []
-    for key, facts in sorted(tuple(facts_by_key.items())):
+    for key, facts in sorted(facts_by_key.items()):
         if len(facts) <= 1:
             continue
         conflicted_keys.add(key)
@@ -737,9 +732,9 @@ def _conflicted_fact_keys_8616(
 
 def _debug_log_control_flow_8616(
     ast_index: ControlFlowAstIndex8616,
-    normalized_loop_branch_facts: object,
-    issues: object,
-    condition_fingerprint: object,
+    normalized_loop_branch_facts: tuple[LoopBranchGuardFact8616, ...],
+    issues: list[ControlFlowValidationIssue8616],
+    condition_fingerprint: Callable[[object], str] | None,
     condition_ir_fingerprint: Callable[[ConditionIR], str | None] | None,
     condition_fingerprint_normalizer: Callable[[str], str] | None,
     condition_storage_matcher: Callable[[ConditionIR, object, bool], bool] | None,
@@ -815,11 +810,12 @@ def _debug_log_control_flow_8616(
     )
 
 
+@cython.locals(fact=object, issue=object)
 def validate_structured_control_flow_8616(
     root: object,
     *,
     query_index: StructuredAstQueryIndex8616 | None = None,
-    loop_branch_facts: object = (),
+    loop_branch_facts: tuple[LoopBranchGuardFact8616, ...] = (),
     condition_fingerprint: Callable[[object], str] | None = None,
     condition_ir_fingerprint: Callable[[ConditionIR], str | None] | None = None,
     condition_fingerprint_normalizer: Callable[[str], str] | None = None,
@@ -843,8 +839,6 @@ def validate_structured_control_flow_8616(
     the materialized count so it can never certify equality — including
     equality with itself across before/after snapshots.
     """
-    issue: object
-    fact: object
     ast_index = ControlFlowAstIndex8616.build(root, root_index=query_index)
     (
         raw_fact_count,
@@ -867,7 +861,7 @@ def validate_structured_control_flow_8616(
     materialized_count += goto_materialized_count
     issues.extend(goto_issues)
 
-    normalized_loop_branch_facts = tuple(sorted(tuple(set(loop_branch_facts))))
+    normalized_loop_branch_facts = tuple(sorted(set(loop_branch_facts)))
     raw_fact_count += len(loop_branch_facts)
     normalized_fact_count += len(normalized_loop_branch_facts)
     facts_by_key: dict[cython.longlong, list[LoopBranchGuardFact8616]] = {}

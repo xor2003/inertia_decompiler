@@ -20,11 +20,11 @@ import logging
 import operator
 import os
 import typing
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from dataclasses import asdict, field, replace
 from enum import Enum, StrEnum
 from types import SimpleNamespace
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import cython
 from angr.knowledge_plugins.functions.function import PrototypeSource
@@ -50,6 +50,7 @@ from inertia.frontend.x86_16.frontend_block_inventory import (
     decoded_function_instructions_8616,
 )
 from inertia.frontend.x86_16.frontend_caller_return_use_program import (
+    CallerReturnUseProgramEvidence8616,
     build_caller_return_use_program_evidence_8616,
     current_caller_return_use_program_evidence_8616,
     use_caller_return_use_program_evidence_8616,
@@ -111,6 +112,9 @@ from .helper_abi import (
     known_helper_logical_argument_widths_8616,
 )
 
+if TYPE_CHECKING:
+    from inertia.alias.partial_register_address_break import PartialRegisterAddressBreakEvidence8616
+
 __all__ = [
     "CallerReturnUseEvidence8616",
     "CallerReturnUseFact8616",
@@ -141,32 +145,32 @@ __all__ = [
 ]
 
 log: logging.Logger = logging.getLogger(__name__)
-_DynamicCallsiteValue8616 = typing.TypeAliasType("_DynamicCallsiteValue8616", Any)
-_CallsiteTuple8616 = typing.TypeAliasType("_CallsiteTuple8616", tuple[object, ...])
+_DynamicCallsiteValue8616 = typing.TypeAliasType("_DynamicCallsiteValue8616", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+_CallsiteTuple8616 = typing.TypeAliasType("_CallsiteTuple8616", tuple[object, ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
-def known_helper_abi_widths_8616(symbol_name: object) -> object:
+@cython.locals(widths=object)
+def known_helper_abi_widths_8616(symbol_name: str | None) -> tuple[int, ...] | None:
     """Return explicit logical ABI widths for a known runtime helper."""
-    widths: object
     normalized = normalize_callee_name_8616(symbol_name)
     widths = known_helper_logical_argument_widths_8616(normalized)
     return None if widths is None else tuple(int(width) for width in iter(widths))
 
 
 @cython.ccall
-def known_helper_is_variadic_8616(symbol_name: object) -> cython.bint:
+def known_helper_is_variadic_8616(symbol_name: str | None) -> cython.bint:
     """Return whether a known runtime helper has an open-ended argument list."""
     normalized = normalize_callee_name_8616(symbol_name)
     return bool(_catalog_helper_is_variadic_8616(normalized))
 
 
 @cython.ccall
-def _dynamic_callsite_getattr_8616(obj: object, name: object, default: object = None) -> Any:  # noqa: ANN401
+def _dynamic_callsite_getattr_8616(obj: object, name: str, default: object = None) -> Any:  # noqa: ANN401
     """Read an attribute across the dynamic third-party angr/Capstone callsite boundary."""
     return builtins.getattr(obj, name, default)
 
 
 @cython.ccall
-def _dynamic_callsite_setattr_8616(obj: object, name: object, value: object) -> None:
+def _dynamic_callsite_setattr_8616(obj: object, name: str, value: object) -> None:
     """Write an attribute across the dynamic third-party angr/Capstone callsite boundary."""
     builtins.setattr(obj, name, value)
 
@@ -177,15 +181,15 @@ class _CapstoneInstructionSurface8616(Protocol):
     address: cython.longlong
     id: cython.longlong
     size: cython.longlong
-    mnemonic: object
-    op_str: object
-    operands: object
+    mnemonic: str
+    op_str: str
+    operands: tuple[object, ...]
 
-    def reg_name(self, reg_id: cython.longlong) -> object:
+    def reg_name(self, reg_id: cython.longlong) -> str:
         """Return the backend register name for an operand register id."""
         ...
 
-    def regs_access(self) -> object:
+    def regs_access(self) -> tuple[list[int], list[int]]:
         """Return the registers read and written by this instruction."""
         ...
 
@@ -265,13 +269,13 @@ def structured_call_kind_8616(call: object) -> StructuredCallKind8616:
 class _CallerReturnUseEvidenceOwner8616(Protocol):
     """Typed Inertia evidence field carried by a third-party project object."""
 
-    _inertia_caller_return_use_evidence_by_addr_8616: object
+    _inertia_caller_return_use_evidence_by_addr_8616: dict[int, CallerReturnUseEvidence8616]
 
 
 @cython.ccall
 def caller_return_use_evidence_by_addr_8616(
-    owner: object,
-) -> object:
+    owner: object | None,
+) -> dict[int, CallerReturnUseEvidence8616]:
     """Read the owned caller-use evidence contract from a project carrier."""
     if owner is None:
         return {}
@@ -357,31 +361,31 @@ class CallsiteSummary8616:
     callsite_addr: cython.longlong
     target_addr: int | None
     return_addr: int | None
-    kind: object
+    kind: str | None
     arg_count: int | None
-    arg_widths: object
+    arg_widths: tuple[int, ...]
     stack_cleanup: int | None
-    return_register: object
+    return_register: str | None
     return_used: bool | None
     stack_probe_helper: cython.bint = False
     stack_probe_allocation_size: int | None = None
     helper_return_state: str = "none"
-    helper_return_space: object = None
+    helper_return_space: str | None = None
     helper_return_width: int | None = None
     helper_return_address_kind: str = "none"
-    return_shape: object = None
-    push_arg_sources: object = field(default=(), compare=False)
-    push_arg_instruction_addrs: object = field(default=(), compare=False)
-    return_store_destination: object = None
+    return_shape: str | None = None
+    push_arg_sources: tuple[_CallsiteTuple8616 | None, ...] = field(default=(), compare=False)
+    push_arg_instruction_addrs: tuple[int, ...] = field(default=(), compare=False)
+    return_store_destination: tuple[str, int] | None = None
     return_store_width: int | None = None
     target_source: _CallsiteTuple8616 | None = None
     return_use_kind: CallsiteReturnUseKind8616 | None = None
-    logical_arg_widths: object = field(default=(), compare=False)
-    logical_arg_classes: object = field(default=(), compare=False)
+    logical_arg_widths: tuple[int, ...] = field(default=(), compare=False)
+    logical_arg_classes: tuple[CallsiteArgumentClass8616, ...] = field(default=(), compare=False)
     stack_cleanup_instruction_addr: int | None = None
     predecessor_stack_merge: CallsitePredecessorStackMerge8616 | None = field(default=None, compare=False)
     return_store_instruction_addr: int | None = None
-    push_arg_address_break_evidence: object = field(default=(), compare=False)
+    push_arg_address_break_evidence: tuple[PartialRegisterAddressBreakEvidence8616 | None, ...] = field(default=(), compare=False)
 
     def brief(self) -> str:
         """Return a compact diagnostic rendering of the callsite summary."""
@@ -397,7 +401,7 @@ class CallsiteSummary8616:
             f"helper_addr_kind={self.helper_return_address_kind}"
         )
 
-    def to_dict(self) -> object:
+    def to_dict(self) -> dict[str, object]:
         """Return a JSON-friendly representation of the summary contract."""
         return asdict(self)
 
@@ -428,13 +432,13 @@ class _StructuredCallsiteTagMap8616(Protocol):
 class _StructuredCallsiteTagCarrier8616(Protocol):
     """Third-party structured-call tag field carrying exact recovery metadata."""
 
-    tags: object
+    tags: _StructuredCallsiteTagMap8616 | dict[str, object]
 
 
 @cython.ccall
 def _structured_callsite_tags_8616(
     call: _StructuredCallsiteTagCarrier8616,
-) -> object:
+) -> dict[str, object] | None:
     """Copy Python or Rust-backed AIL tags into an owned dictionary."""
     try:
         return dict(call.tags.items())
@@ -556,11 +560,11 @@ def rebind_cloned_structured_callsite_identity_8616(
 class _CallsiteSummaryInventoryOwner8616(Protocol):
     """Typed Inertia callsite inventory carried by an angr codegen object."""
 
-    _inertia_callsite_summary_inventory_8616: object
+    _inertia_callsite_summary_inventory_8616: dict[int, CallsiteSummary8616]
 
 
 @cython.ccall
-def callsite_summary_inventory_8616(owner: object) -> object:
+def callsite_summary_inventory_8616(owner: object | None) -> dict[int, CallsiteSummary8616]:
     """Return the authoritative owned callsite inventory or fail its contract."""
     callsite_addr: object
     summary: object
@@ -587,12 +591,12 @@ def callsite_summary_inventory_8616(owner: object) -> object:
 def build_callsite_summary_inventory_8616(
     function: object,
     callsite_addrs: Iterable[cython.longlong],
-) -> object:
+) -> dict[int, CallsiteSummary8616]:
     """Build the authoritative typed summary inventory for exact callsites."""
     summary: object
     callsite_addr: object
     typed_function = cast(SimpleNamespace, function)
-    callsite_addrs = tuple(sorted(tuple(set(callsite_addrs))))
+    callsite_addrs = tuple(sorted(set(callsite_addrs)))
     target_inventory = CallsiteTargetInventory8616.collect(function, callsite_addrs)
     inventory: dict[cython.longlong, CallsiteSummary8616] = {}
     for callsite_addr in callsite_addrs:
@@ -609,10 +613,10 @@ def build_callsite_summary_inventory_8616(
 
 
 def logical_argument_widths_from_callsite_8616(
-    summary: object,
+    summary: CallsiteSummary8616 | None,
     *,
     expected_arg_count: int | None,
-) -> object:
+) -> tuple[int, ...] | None:
     """Return logical argument widths when each argument has one proven push.
 
     Callsite widths and sources are stored in execution push order. The result
@@ -677,7 +681,7 @@ def _logical_arg_interface_for_target_8616(
 
 
 @cython.ccall
-def _prototype_candidate_addrs_8616(project: object, target_addr: cython.longlong) -> object:
+def _prototype_candidate_addrs_8616(project: object, target_addr: cython.longlong) -> list[int]:
     """Return the target plus any original-delta rebased addresses."""
     candidate_addrs: list[cython.longlong] = [target_addr]
     original_delta = _dynamic_callsite_getattr_8616(
@@ -689,7 +693,7 @@ def _prototype_candidate_addrs_8616(project: object, target_addr: cython.longlon
 
 
 @cython.ccall
-def _prototype_candidate_projects_8616(project: object) -> object:
+def _prototype_candidate_projects_8616(project: object) -> list[object]:
     """Return the active project plus the pre-rebase project when present."""
     original_project: object
     candidate_projects: list[object] = [project]
@@ -706,7 +710,7 @@ def _prototype_widths_for_addr_8616(
     candidate_project: object,
     candidate_addr: cython.longlong,
     candidate_order: cython.longlong,
-) -> object:
+) -> tuple[bool, int, tuple[int, ...]] | None:
     """Return (is_guessed, order, widths) for one candidate callee prototype."""
     callee: object
     try:
@@ -733,9 +737,9 @@ def _prototype_widths_for_addr_8616(
 
 
 @cython.ccall
+@cython.locals(arg_type=object)
 def _prototype_arg_widths_8616(prototype: SimTypeFunction) -> tuple[cython.longlong, ...]:
     """Convert prototype argument bit sizes into at least 2-byte widths."""
-    arg_type: object
     widths: list[cython.longlong] = []
     for arg_type in tuple(prototype.args or ()):
         if isinstance(arg_type, SimTypeBottom):
@@ -751,31 +755,30 @@ def _prototype_arg_widths_8616(prototype: SimTypeFunction) -> tuple[cython.longl
 
 
 @cython.ccall
-def _logical_arg_widths_for_target_8616(function: object, target_addr: int | None) -> object:
+def _logical_arg_widths_for_target_8616(function: object, target_addr: int | None) -> tuple[int, ...]:
     """Return logical ABI widths from a binary-seeded target prototype."""
     widths, _classes = _logical_arg_interface_for_target_8616(function, target_addr)
     return widths
 
 
 @cython.ccall
-def _is_stack_probe_target_name_8616(name: object) -> cython.bint:
+def _is_stack_probe_target_name_8616(name: str | None) -> cython.bint:
     return bool(is_x86_16_stack_probe_name_8616(name))
 
 
 @cython.ccall
-def _evidence_name_8616(evidence: object) -> object:
+def _evidence_name_8616(evidence: object) -> str | None:
     """Read a typed helper-evidence name from the dynamic compiler-helper boundary."""
     name = _dynamic_callsite_getattr_8616(evidence, "name", None)
     return name if isinstance(name, str) else None
 
 
 @cython.ccall
+@cython.locals(label=object, labels=object)
 def _lookup_label_at_addr_8616(
     candidate_project: object, candidate_addr: cython.longlong, evidence: object
-) -> object:
+) -> str | None:
     """Return a label-backed target name for one project/address, or None."""
-    label: object
-    labels: object
     for labels in (
         _dynamic_callsite_getattr_8616(_dynamic_callsite_getattr_8616(candidate_project, "kb", None), "labels", None),
         _dynamic_callsite_getattr_8616(_dynamic_callsite_getattr_8616(candidate_project, "_inertia_lst_metadata", None), "code_labels", None),
@@ -806,10 +809,10 @@ def _lookup_label_at_addr_8616(
 @cython.ccall
 def _lookup_name_at_addr_8616(
     candidate_project: object, lookup: object, candidate_addr: cython.longlong
-) -> object:
+) -> str | None:
     """Resolve a target name for one project/address, or None to keep looking."""
     evidence: object
-    generic_name: object
+    generic_name: str | None
     label: object
     evidence = identify_x86_16_compiler_helper_at_8616(candidate_project, candidate_addr)
     generic_name = None
@@ -845,7 +848,7 @@ def _lookup_name_at_addr_8616(
 
 
 @cython.ccall
-def _lookup_target_name_8616(function: object, target_addr: int | None) -> object:
+def _lookup_target_name_8616(function: object, target_addr: int | None) -> str | None:
     name: object
     addr: object
     candidate_addr: object
@@ -876,13 +879,13 @@ def _lookup_target_name_8616(function: object, target_addr: int | None) -> objec
 
 
 @cython.ccall
-def callsite_target_name_for_project_8616(project: object, target_addr: int | None) -> object:
+def callsite_target_name_for_project_8616(project: object, target_addr: int | None) -> str | None:
     """Resolve a call target name from the project metadata and address evidence."""
     return _lookup_target_name_8616(SimpleNamespace(project=project), target_addr)
 
 
 @cython.ccall
-def _mnemonic(insn: object) -> object:
+def _mnemonic(insn: object) -> str:
     """Return a normalized mnemonic from the typed Capstone boundary."""
 
     try:
@@ -903,7 +906,7 @@ def _capstone_insn(insn: object) -> _CapstoneInstructionSurface8616:
 
 
 @cython.ccall
-def _operand_reg_name(insn: object, operand: object) -> object:
+def _operand_reg_name(insn: object, operand: object) -> str | None:
     memory: object
     operand_type: object
     surface = cast(_CapstoneOperandSurface8616, operand)
@@ -989,7 +992,7 @@ def _instruction_operands(insn: object) -> tuple[object, ...]:
 
 @cython.ccall
 def _fixed_stack_probe_allocation_before_call_8616(
-    insns: object,
+    insns: tuple[object, ...],
     call_index: cython.longlong,
 ) -> int | None:
     """Return a bounded immediate AX allocation immediately preceding a probe."""
@@ -1041,7 +1044,7 @@ def _instruction_op_str_8616(insn: object) -> str:
 
 
 @cython.ccall
-def _find_call_index(insns: object, callsite_addr: cython.longlong) -> int | None:
+def _find_call_index(insns: tuple[object, ...], callsite_addr: cython.longlong) -> int | None:
     idx: object
     insn: object
     for idx, insn in enumerate(insns):
@@ -1061,7 +1064,7 @@ def _find_call_index(insns: object, callsite_addr: cython.longlong) -> int | Non
 
 
 def _callsite_debug_insns_8616(
-    debug: cython.bint, callsite_addr: cython.longlong, label: object, insns: object
+    debug: cython.bint, callsite_addr: cython.longlong, label: str, insns: tuple[object, ...]
 ) -> None:
     """Emit the callsite-window debug line when the env flag is enabled."""
     if not debug:
@@ -1074,13 +1077,11 @@ def _callsite_debug_insns_8616(
 
 
 @cython.ccall
+@cython.locals(block=object, capstone_engine=object, memory=object)
 def _decode_linear_window_8616(
     project: object, callsite_addr: cython.longlong, start_addr: cython.longlong, debug: cython.bint
-) -> object:
+) -> tuple[object, ...]:
     """Decode a linear instruction window ending after the callsite."""
-    block: object
-    capstone_engine: object
-    memory: object
     if not isinstance(start_addr, int) or start_addr > callsite_addr:
         return ()
     size = max(callsite_addr - start_addr + 16, 16)
@@ -1118,7 +1119,7 @@ def _decode_linear_window_8616(
 
 
 @cython.ccall
-def _block_insns_for_callsite(function: object, callsite_addr: cython.longlong) -> object:
+def _block_insns_for_callsite(function: object, callsite_addr: cython.longlong) -> tuple[object, ...]:
     call_idx: object
     project: object
     window: object
@@ -1151,14 +1152,14 @@ def _block_insns_for_callsite(function: object, callsite_addr: cython.longlong) 
 
 
 @cython.ccall
-def _callsite_candidate_block_addrs_8616(function: object, callsite_addr: cython.longlong) -> object:
+@cython.locals(block_addr=object)
+def _callsite_candidate_block_addrs_8616(function: object, callsite_addr: cython.longlong) -> list[int]:
     """Return block-start candidates at or before the callsite, ascending."""
-    block_addr: object
     candidate_addrs = [callsite_addr]
     func_addr = _dynamic_callsite_getattr_8616(function, "addr", None)
     if isinstance(func_addr, int) and func_addr <= callsite_addr:
         candidate_addrs.append(func_addr)
-    for block_addr in tuple(sorted(tuple(_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ()))):
+    for block_addr in tuple(sorted(_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ())):
         if block_addr == callsite_addr:
             continue
         if block_addr > callsite_addr:
@@ -1170,10 +1171,10 @@ def _callsite_candidate_block_addrs_8616(function: object, callsite_addr: cython
 @cython.ccall
 def _linear_window_for_callsite_8616(
     project: object,
-    candidate_addrs: object,
+    candidate_addrs: list[int],
     callsite_addr: cython.longlong,
     debug: cython.bint,
-) -> object:
+) -> tuple[object, ...] | None:
     """Return the first linear window containing a preceded callsite."""
     window_idx: object
     start_addr: object
@@ -1185,7 +1186,7 @@ def _linear_window_for_callsite_8616(
     return None
 
 
-def _next_linear_block_insns(function: object, callsite_addr: cython.longlong) -> object:
+def _next_linear_block_insns(function: object, callsite_addr: cython.longlong) -> tuple[object, ...]:
     project: object
     block_addr: object
     project = _dynamic_callsite_getattr_8616(function, "project", None)
@@ -1219,12 +1220,12 @@ def _call_return_addr_from_insn_8616(insn: object) -> int | None:
     return None
 
 
-def _decode_linear_insns_at_8616(function: object, addr: cython.longlong, *, limit: cython.longlong) -> object:
+@cython.locals(project=object)
+def _decode_linear_insns_at_8616(function: object, addr: cython.longlong, *, limit: cython.longlong) -> tuple[object, ...]:
     """Decode a bounded instruction window starting at a linear address.
 
     Dynamic boundary: angr project/block objects expose Capstone instruction wrappers.
     """
-    project: object
 
     project = _dynamic_callsite_getattr_8616(function, "project", None)
     if project is None or not isinstance(addr, int) or limit <= 0:
@@ -1263,12 +1264,12 @@ def _decode_linear_insns_at_8616(function: object, addr: cython.longlong, *, lim
 
 def _follow_insns_after_call_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     callsite_addr: cython.longlong,
     *,
     limit: cython.longlong,
-) -> object:
+) -> list[object]:
     """Collect the bounded instruction window that immediately follows a call.
 
     Dynamic boundary: third-party Capstone instruction wrappers expose addresses.
@@ -1422,7 +1423,7 @@ def _is_segment_register_push_8616(insn: object) -> cython.bint:
 
 
 @cython.ccall
-def _dest_reg_not_frame_8616(insn: object, operands: object) -> cython.bint:
+def _dest_reg_not_frame_8616(insn: object, operands: tuple[object, ...]) -> cython.bint:
     """Return whether the destination operand is a non-frame register."""
     dest_name: object
     dest_name = _operand_reg_name(insn, operands[0])
@@ -1430,7 +1431,7 @@ def _dest_reg_not_frame_8616(insn: object, operands: object) -> cython.bint:
 
 
 @cython.ccall
-def _destination_reg_8616(insn: object, operands: object) -> object:
+def _destination_reg_8616(insn: object, operands: tuple[object, ...]) -> str | None:
     """Return the register an instruction writes, or ``None`` for any other destination."""
     if not operands:
         return None
@@ -1438,9 +1439,9 @@ def _destination_reg_8616(insn: object, operands: object) -> object:
 
 
 @cython.ccall
-def _writes_byte_half_8616(insn: object, operands: object, reg_name: object) -> cython.bint:
+def _writes_byte_half_8616(insn: object, operands: tuple[object, ...], reg_name: str) -> cython.bint:
     """Return whether an instruction rewrites one byte half of a word register."""
-    destination: object
+    destination: str | None
     parents = {
         "al": "ax", "ah": "ax", "bl": "bx", "bh": "bx",
         "cl": "cx", "ch": "cx", "dl": "dx", "dh": "dx",
@@ -1480,7 +1481,7 @@ def _nested_argument_rewind_barrier_8616(insn: object) -> cython.bint:
 
 
 def _word_replacement_call_window_8616(
-    function: object, insns: object, pop_idx: cython.longlong, sink_idx: cython.longlong,
+    function: object, insns: tuple[object, ...], pop_idx: cython.longlong, sink_idx: cython.longlong,
 ) -> tuple[int, int] | None:
     """Find the exact call and one input word retired at the replacement POP."""
     if pop_idx == 0:
@@ -1498,11 +1499,11 @@ def _word_replacement_call_window_8616(
 
 
 def _nested_call_argument_window_8616(
-    function: object, insns: object, call_idx: cython.longlong, sink_idx: cython.longlong,
-) -> object:
+    function: object, insns: tuple[object, ...], call_idx: cython.longlong, sink_idx: cython.longlong,
+) -> tuple[int, int] | None:
     """Prove which call and byte count an argument-scan barrier consumes."""
     call_addr: object
-    caller_cleanup: object
+    caller_cleanup: int | None
     cleanup: object
     helper_widths: object
     if _mnemonic(insns[call_idx]) == "pop":
@@ -1537,7 +1538,7 @@ def _nested_call_argument_window_8616(
 
 @cython.ccall
 def _rewind_nested_call_args_8616(
-    function: object, insns: object, call_idx: cython.longlong, sink_idx: cython.longlong,
+    function: object, insns: tuple[object, ...], call_idx: cython.longlong, sink_idx: cython.longlong,
 ) -> int | None:
     """Pass the nested call using exact cleanup or a proven word replacement."""
     window: object
@@ -1588,14 +1589,13 @@ def _rewind_nested_call_args_8616(
     return None
 
 
-def _linear_window_insns_for_callsite_8616(function: object, callsite_addr: cython.longlong) -> object:
-    call_idx: object
-    project: object
+@cython.locals(call_idx=object, project=object)
+def _linear_window_insns_for_callsite_8616(function: object, callsite_addr: cython.longlong) -> tuple[object, ...]:
     project = _dynamic_callsite_getattr_8616(function, "project", None)
     if project is None:
         return ()
     start = _dynamic_callsite_getattr_8616(function, "addr", None)
-    block_addrs = tuple(sorted(tuple(_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ())))
+    block_addrs = tuple(sorted(_dynamic_callsite_getattr_8616(function, "block_addrs_set", ()) or ()))
     if not isinstance(start, int) or start > callsite_addr:
         starts = [addr for addr in iter(block_addrs) if isinstance(addr, int) and addr <= callsite_addr]
         start = starts[0] if starts else None
@@ -1641,7 +1641,7 @@ def _function_cfg_instruction_inventory_8616(function: object) -> tuple[object, 
     return tuple(decoded_function_instructions_8616(function))
 
 
-def _callee_saved_frame_push_addresses_8616(function: object) -> object:
+def _callee_saved_frame_push_addresses_8616(function: object) -> frozenset[int]:
     """Return exact prologue PUSH addresses restored by every decoded epilogue."""
     insn: object
     ret_index: object
@@ -1673,8 +1673,8 @@ def _callee_saved_frame_push_addresses_8616(function: object) -> object:
 
 @cython.ccall
 def _restored_registers_before_ret_8616(
-    insns: object, ret_index: cython.longlong, callee_saved: object
-) -> object:
+    insns: tuple[object, ...], ret_index: cython.longlong, callee_saved: frozenset[str] | set[str]
+) -> set[str]:
     """Census callee-saved registers restored immediately before one RET."""
     reg_name: object
     restored: set[str] = set()
@@ -1710,7 +1710,7 @@ def _restored_registers_before_ret_8616(
 
 @cython.ccall
 def _restored_push_addresses_8616(
-    insns: object, restored_on_all_paths: object
+    insns: tuple[object, ...], restored_on_all_paths: set[str]
 ) -> frozenset[cython.longlong]:
     """Return the first PUSH address per register restored on every path."""
     reg_name: object
@@ -1732,7 +1732,7 @@ def _restored_push_addresses_8616(
 def _cross_call_saved_push_addresses_8616(
     function: object,
     callsite_addr: cython.longlong,
-    candidate_push_addrs: object,
+    candidate_push_addrs: frozenset[int],
     request_cache: CallsiteSummaryRequestCache8616 | None,
 ) -> frozenset[cython.longlong]:
     """Return register pushes restored after a second proven returning call."""
@@ -1798,7 +1798,7 @@ def _cross_call_saved_push_addresses_8616(
 @cython.ccall
 def _nested_far_call_crossed_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     scan: cython.longlong,
     request_cache: CallsiteSummaryRequestCache8616 | None,
 ) -> cython.bint:
@@ -1820,9 +1820,9 @@ def _nested_far_call_crossed_8616(
 @cython.ccall
 def _push_crossed_call_restored_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
-    register: object,
+    register: str,
     request_cache: CallsiteSummaryRequestCache8616 | None,
 ) -> cython.bint:
     """Return whether a pushed register is restored after a proven nested call."""
@@ -1874,10 +1874,10 @@ def _push_crossed_call_restored_8616(
 def _filter_callee_saved_frame_pushes_8616(
     function: object,
     callsite_addr: cython.longlong,
-    widths: object,
-    sources: object,
-    instruction_addrs: object,
-    request_cache: object,
+    widths: tuple[int, ...],
+    sources: tuple[_CallsiteTuple8616 | None, ...],
+    instruction_addrs: tuple[int, ...],
+    request_cache: CallsiteSummaryRequestCache8616 | None,
 ) -> tuple[tuple[cython.longlong, ...], tuple[_CallsiteTuple8616 | None, ...], tuple[cython.longlong, ...]]:
     """Remove only push/pop-proven frame saves from physical call arguments."""
     if not widths or operator.ne(len(widths), len(sources)) or operator.ne(len(widths), len(instruction_addrs)):
@@ -1909,10 +1909,10 @@ def _filter_callee_saved_frame_pushes_8616(
 
 def _collect_push_args_before_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     cleanup: int | None = None,
-) -> object:
+) -> tuple[int, ...]:
     def _impl() -> tuple[cython.longlong, ...]:
         rewound: object
         target_total: object
@@ -2071,7 +2071,7 @@ def _source_from_mov_operand(insn: object, operand: object) -> _CallsiteTuple861
 
 
 @cython.ccall
-def _ax_immediate_before_one_operand_mul_8616(insns: object, mul_idx: cython.longlong) -> int | None:
+def _ax_immediate_before_one_operand_mul_8616(insns: tuple[object, ...], mul_idx: cython.longlong) -> int | None:
     scan = mul_idx - 1
     skipped = 0
     while scan >= 0 and skipped < 4:
@@ -2095,7 +2095,7 @@ def _source_from_lea_operand_8616(insn: object, operand: object) -> _CallsiteTup
 
 
 @cython.ccall
-def _indexed_global_source_from_mov_operand_8616(insns: object, mov_idx: cython.longlong, insn: object, operand: object) -> _CallsiteTuple8616 | None:
+def _indexed_global_source_from_mov_operand_8616(insns: tuple[object, ...], mov_idx: cython.longlong, insn: object, operand: object) -> _CallsiteTuple8616 | None:
     mem: object
     mem = _operand_mem_value_8616(operand)
     if mem is None:
@@ -2113,10 +2113,10 @@ def _indexed_global_source_from_mov_operand_8616(insns: object, mov_idx: cython.
 
 @cython.ccall
 def _indexed_global_base_scan_8616(
-    insns: object,
+    insns: tuple[object, ...],
     mov_idx: cython.longlong,
     operand: object,
-    base_name: object,
+    base_name: str,
     disp: cython.longlong,
 ) -> _CallsiteTuple8616 | None:
     """Scan backward for the base-register MOV while collecting index ops."""
@@ -2174,7 +2174,7 @@ def _indexed_global_base_scan_8616(
 
 @cython.ccall
 def _segmented_indirect_source_from_operand_8616(
-    insns: object,
+    insns: tuple[object, ...],
     operand_idx: cython.longlong,
     insn: object,
     operand: object,
@@ -2246,13 +2246,13 @@ _PUSH_ARG_SOURCE_SCAN_MAX_SKIPS: cython.longlong = 6
 class _RegisterSourceScan8616:
     """Backward scan state for decoded register-source tracing."""
 
-    insns: object
-    reg_name: object
+    insns: tuple[object, ...]
+    reg_name: str
     depth: cython.longlong
     scan: cython.longlong
     skipped: cython.longlong = 0
-    ops: object = field(default_factory=list)
-    source_regs: object = field(init=False)
+    ops: list[tuple[str, object]] = field(default_factory=list)
+    source_regs: set[str] = field(init=False)
 
     def __post_init__(self) -> None:
         self.source_regs = {self.reg_name}
@@ -2275,7 +2275,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _cwd_high_word_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: object,
     ) -> _RegisterScanStep8616 | None:
         ax_source: object
         del insn, operands
@@ -2295,7 +2295,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _cbw_low_byte_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: object,
     ) -> _RegisterScanStep8616 | None:
         del insn, operands
         if self.reg_name != "ax" or mnemonic not in {"cbw", "cwde"}:
@@ -2305,7 +2305,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _mov_dest_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         base_source: object
         if (
@@ -2339,7 +2339,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _accumulating_op_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         if (
             len(operands) != 2
@@ -2370,7 +2370,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _arith_op_step(
-        self, insn: object, mnemonic: object, rhs: object,
+        self, insn: object, mnemonic: str, rhs: object,
     ) -> _RegisterScanStep8616:
         rhs_source: object
         value = _operand_imm_value(rhs)
@@ -2399,7 +2399,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _imm_op_step(
-        self, mnemonic: object, rhs: object, op_map: object,
+        self, mnemonic: str, rhs: object, op_map: dict[str, CallsitePushExprOp8616],
     ) -> _RegisterScanStep8616:
         value = _operand_imm_value(rhs)
         if not isinstance(value, int):
@@ -2409,7 +2409,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _neg_not_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         if (
             mnemonic not in {"neg", "not"} or len(operands) != 1
@@ -2443,7 +2443,7 @@ class _RegisterSourceScan8616:
 
     @cython.ccall
     def _fallback_step(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616:
         """Resolve a scan step for instructions matched by no arm."""
         if _writes_byte_half_8616(insn, operands, self.reg_name):
@@ -2496,7 +2496,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         return _PUSH_ARG_SOURCE_SCAN_MAX_SKIPS
 
     def _mov_dest_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         base_source: object
         if (
@@ -2526,7 +2526,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         return self._folded(base_source)
 
     def _lea_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         base_source: object
         index_source: object
@@ -2552,7 +2552,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         return self._folded(base_source)
 
     def _accumulating_op_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         step: object
         step = super()._accumulating_op_arm(insn, mnemonic, operands)
@@ -2563,7 +2563,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         return None
 
     def _inc_dec_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         if (
             mnemonic not in {"inc", "dec"} or len(operands) != 1
@@ -2580,7 +2580,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         return _RegisterScanStep8616(advance=True)
 
     def _mul_arm(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616 | None:
         source: object
         if mnemonic not in {"mul", "imul"}:
@@ -2622,7 +2622,7 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
         )
 
     def _fallback_step(
-        self, insn: object, mnemonic: object, operands: object,
+        self, insn: object, mnemonic: str, operands: tuple[object, ...],
     ) -> _RegisterScanStep8616:
         if _writes_byte_half_8616(insn, operands, self.reg_name):
             return _RegisterScanStep8616(advance=False)
@@ -2650,11 +2650,11 @@ class _PushArgSourceScan8616(_RegisterSourceScan8616):
 
 @cython.ccall
 def _mov_rhs_source_8616(
-    insns: object,
+    insns: tuple[object, ...],
     scan: cython.longlong,
     insn: object,
     rhs: object,
-    source_regs: object,
+    source_regs: set[str],
     depth: cython.longlong,
 ) -> _CallsiteTuple8616 | None:
     """Resolve a non-immediate MOV/arith right operand to a push source."""
@@ -2669,7 +2669,7 @@ def _mov_rhs_source_8616(
 
 
 @cython.ccall
-def _register_source_from_context_8616(insns: object, idx: cython.longlong, reg_name: object, *, depth: cython.longlong = 0) -> _CallsiteTuple8616 | None:
+def _register_source_from_context_8616(insns: tuple[object, ...], idx: cython.longlong, reg_name: str, *, depth: cython.longlong = 0) -> _CallsiteTuple8616 | None:
     """Trace a decoded register value through supported width-aware operations."""
     if depth > 4 or reg_name in {"sp", "bp", "ss", "ds", "es", "cs"}:
         return None
@@ -2679,7 +2679,7 @@ def _register_source_from_context_8616(insns: object, idx: cython.longlong, reg_
 
 
 @cython.ccall
-def _zeroing_register_source_8616(insn: object, source_regs: object) -> _CallsiteTuple8616 | None:
+def _zeroing_register_source_8616(insn: object, source_regs: set[str]) -> _CallsiteTuple8616 | None:
     lhs: object
     operands = _instruction_operands(insn)
     if len(operands) != 2:
@@ -2697,7 +2697,7 @@ def _zeroing_register_source_8616(insn: object, source_regs: object) -> _Callsit
 
 
 @cython.ccall
-def _instruction_preserves_return_carrier_8616(insn: object, reg_name: object) -> cython.bint:
+def _instruction_preserves_return_carrier_8616(insn: object, reg_name: str) -> cython.bint:
     """Prove that one instruction does not overwrite a return-value carrier."""
     mnemonic = _mnemonic(insn)
     if is_x86_16_call_mnemonic_8616(mnemonic) or mnemonic.startswith(("ret", "int")) or mnemonic in {
@@ -2796,10 +2796,10 @@ def _unique_cfg_predecessor_chain_8616(function: object, source_addr: cython.lon
 @cython.ccall
 def _return_carrier_path_is_proven_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     push_idx: cython.longlong,
-    pushed_reg: object,
+    pushed_reg: str,
 ) -> cython.bint:
     """Prove a no-clobber, unique-CFG path from a call return to a push."""
     insn: object
@@ -2835,11 +2835,11 @@ def _return_carrier_path_is_proven_8616(
 @cython.ccall
 def _stable_stack_return_store_source_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     push_idx: cython.longlong,
     callsite_addr: cython.longlong,
-) -> object:
+) -> tuple[str, int, int] | None:
     """Resolve unchanged AX provenance through its exact BP-local return store."""
     return_store: object
     insn: object
@@ -2862,7 +2862,7 @@ def _stable_stack_return_store_source_8616(
 
 @cython.ccall
 def _preceding_proven_call_idx_8616(
-    insns: object, idx: cython.longlong, pushed_reg: object
+    insns: tuple[object, ...], idx: cython.longlong, pushed_reg: str
 ) -> int | None:
     """Scan backward for the call whose return feeds the pushed register."""
     call_idx = idx - 1
@@ -2889,8 +2889,8 @@ def _preceding_proven_call_idx_8616(
 
 @cython.ccall
 def _observed_ax_dx_push_regs_8616(
-    insns: object, call_idx: cython.longlong, idx: cython.longlong
-) -> object:
+    insns: tuple[object, ...], call_idx: cython.longlong, idx: cython.longlong
+) -> set[str]:
     """Census AX/DX pushes between the proven call and the push index."""
     observed_regs: set[str] = set()
     scan = call_idx + 1
@@ -2912,7 +2912,7 @@ def _observed_ax_dx_push_regs_8616(
 
 
 @cython.ccall
-def _return_register_push_source_from_context_8616(function: object, insns: object, idx: cython.longlong, pushed_reg: object) -> _CallsiteTuple8616 | None:
+def _return_register_push_source_from_context_8616(function: object, insns: tuple[object, ...], idx: cython.longlong, pushed_reg: str) -> _CallsiteTuple8616 | None:
     call_idx: object
     stack_source: object
     if pushed_reg not in {"ax", "dx"}:
@@ -2943,8 +2943,8 @@ def _return_register_push_source_from_context_8616(function: object, insns: obje
 
 @cython.ccall
 def _low_byte_mov_source_8616(
-    insns: object, scan: cython.longlong, insn: object, operands: object
-) -> object:
+    insns: tuple[object, ...], scan: cython.longlong, insn: object, operands: tuple[object, ...]
+) -> tuple[object, ...] | None:
     """Resolve a byte MOV right operand, widening BP sources to byte width."""
     low_source: object
     if _mnemonic(insn) != "mov" or len(operands) != 2:
@@ -2966,8 +2966,8 @@ def _low_byte_mov_source_8616(
 
 @cython.ccall
 def _word_definition_source_8616(
-    insn: object, operands: object, register: object, low_source: object,
-) -> object:
+    insn: object, operands: tuple[object, ...], register: str, low_source: _CallsiteTuple8616 | None,
+) -> _CallsiteTuple8616 | None:
     """Join the word an instruction provably loads into ``register`` with a later low-byte write.
 
     Without a low-byte write this is an ordinary word push: it stays with the
@@ -2983,9 +2983,9 @@ def _word_definition_source_8616(
         and _mnemonic(insn) == "mov"
         and len(operands) == 2
         and _operand_reg_name(insn, operands[0]) == register
-        and isinstance(_operand_imm_value(operands[1]), int)
+        and isinstance(immediate := _operand_imm_value(operands[1]), int)
     ):
-        word_immediate = _operand_imm_value(operands[1]) & 0xFFFF
+        word_immediate = immediate & 0xFFFF
     if word_immediate is None:
         return None
     if (
@@ -2998,16 +2998,17 @@ def _word_definition_source_8616(
             (word_immediate & 0xFF00) | (low_source[1] & 0xFF),
         )
     high_part = word_immediate & 0xFF00
-    operations = ((CallsitePushExprOp8616.AND.value, 0xFF),)
+    operations: tuple[tuple[str, int], ...] = ((CallsitePushExprOp8616.AND.value, 0xFF),)
     if high_part:
         operations = (*operations, (CallsitePushExprOp8616.OR.value, high_part))
     return (CallsitePushSourceKind8616.EXPR.value, low_source, operations)
 
 
 @cython.ccall
+@cython.locals(byte_parts=object)
 def _zero_extended_byte_push_source_8616(
-    insns: object, idx: cython.longlong, pushed_reg: object
-) -> object:
+    insns: tuple[object, ...], idx: cython.longlong, pushed_reg: str
+) -> tuple[object, ...] | None:
     """Recover a word PUSH whose low byte was rewritten after a proven word definition.
 
     The high byte comes from the last definition of the word register: a
@@ -3015,7 +3016,6 @@ def _zero_extended_byte_push_source_8616(
     is whatever the earlier word load left there), or an explicit zeroing of
     the high byte. Any other definition leaves the high byte unproven.
     """
-    byte_parts: object
     byte_parts = {
         "ax": ("al", "ah"),
         "bx": ("bl", "bh"),
@@ -3030,10 +3030,10 @@ def _zero_extended_byte_push_source_8616(
 
 @cython.ccall
 def _scan_byte_composed_push_8616(
-    insns: object, idx: cython.longlong, pushed_reg: object, low_reg: object, high_reg: object,
-) -> object:
+    insns: tuple[object, ...], idx: cython.longlong, pushed_reg: str, low_reg: str, high_reg: str,
+) -> _CallsiteTuple8616 | None:
     """Scan backward over the byte writes of one pushed word; refuse on any unproven byte."""
-    low_source: object
+    low_source: _CallsiteTuple8616 | None
     high_zeroed = False
     low_source = None
     scan = idx - 1
@@ -3072,7 +3072,7 @@ def _scan_byte_composed_push_8616(
 
 @cython.ccall
 def _local_push_arg_source_8616(
-    function: object, insns: object, idx: cython.longlong
+    function: object, insns: tuple[object, ...], idx: cython.longlong
 ) -> _CallsiteTuple8616 | None:
     """Recover a PUSH value from same-block decoded provenance."""
     byte_source: object
@@ -3111,7 +3111,7 @@ def _local_push_arg_source_8616(
 
 @cython.ccall
 def _push_arg_source_from_context(
-    function: object, insns: object, idx: cython.longlong
+    function: object, insns: tuple[object, ...], idx: cython.longlong
 ) -> _CallsiteTuple8616 | None:
     """Recover a PUSH value from decoded local and cross-block provenance."""
     local_source: object
@@ -3141,10 +3141,10 @@ def _push_arg_source_from_context(
 
 def _collect_push_arg_sources_before_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     cleanup: int | None = None,
-) -> object:
+) -> tuple[_CallsiteTuple8616 | None, ...]:
     def _impl() -> tuple[_CallsiteTuple8616 | None, ...]:
         rewound: object
         target_total: object
@@ -3195,7 +3195,7 @@ def _collect_push_arg_sources_before_call(
 @cython.ccall
 def _collect_push_arg_instruction_addrs_before_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     cleanup: int | None = None,
 ) -> tuple[cython.longlong, ...]:
@@ -3248,9 +3248,9 @@ def _collect_push_arg_instruction_addrs_before_call(
 
 
 def _push_scan_reaches_block_entry_8616(
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
-    push_instruction_addrs: object,
+    push_instruction_addrs: tuple[int, ...],
 ) -> cython.bint:
     """Return whether backward argument scanning reaches this block's entry."""
     first_push_idx: object
@@ -3267,10 +3267,10 @@ def _push_scan_reaches_block_entry_8616(
 
 
 def _unresolved_entry_push_register_8616(
-    insns: object,
-    sources: object,
-    instruction_addrs: object,
-) -> object:
+    insns: tuple[object, ...],
+    sources: tuple[_CallsiteTuple8616 | None, ...],
+    instruction_addrs: tuple[int, ...],
+) -> tuple[str, int] | None:
     """Return a block-entry register PUSH whose source needs CFG joining."""
     push: object
     register: object
@@ -3303,7 +3303,7 @@ def _predecessor_traces_8616(
     project: object,
     predecessor: object,
     sink_addr: cython.longlong,
-    join_register: object,
+    join_register: str | None,
     debug: cython.bint,
 ) -> _PredecessorTraces8616 | None:
     """Decode one predecessor block and collect its push/register traces."""
@@ -3378,7 +3378,7 @@ def _predecessor_traces_8616(
 @cython.ccall
 def _callsite_sink_predecessors_8616(
     graph: _DirectedGraphSurface8616, callsite_addr: cython.longlong
-) -> object:
+) -> tuple[int, tuple[object, ...]] | None:
     """Resolve the callsite sink block and its direct CFG predecessors."""
     sink: object
     sink = _cfg_node_for_instruction_8616(graph, callsite_addr)
@@ -3398,7 +3398,7 @@ def _predecessor_stack_merge_8616(
     function: object,
     callsite_addr: cython.longlong,
     *,
-    join_register: object = None,
+    join_register: str | None = None,
     join_push_addr: int | None = None,
 ) -> CallsitePredecessorStackMerge8616 | None:
     """Collect and merge physical pushes from every direct predecessor block."""
@@ -3460,7 +3460,7 @@ def _predecessor_stack_merge_8616(
 
 
 @cython.ccall
-def _trim_push_args_to_stack_cleanup(arg_widths: object, cleanup: int | None) -> object:
+def _trim_push_args_to_stack_cleanup(arg_widths: tuple[int, ...], cleanup: int | None) -> tuple[int, ...]:
     width: object
     if not isinstance(cleanup, int) or cleanup <= 0 or not arg_widths:
         return arg_widths
@@ -3478,10 +3478,10 @@ def _trim_push_args_to_stack_cleanup(arg_widths: object, cleanup: int | None) ->
 
 @cython.ccall
 def _trim_push_arg_sources_to_stack_cleanup(
-    arg_widths: object,
-    arg_sources: object,
+    arg_widths: tuple[int, ...],
+    arg_sources: tuple[_CallsiteTuple8616 | None, ...],
     cleanup: int | None,
-) -> object:
+) -> tuple[_CallsiteTuple8616 | None, ...]:
     source: object
     width: object
     if not isinstance(cleanup, int) or cleanup <= 0 or not arg_widths or not arg_sources:
@@ -3502,10 +3502,10 @@ def _trim_push_arg_sources_to_stack_cleanup(
 
 @cython.ccall
 def _trim_push_arg_instruction_addrs_to_stack_cleanup(
-    arg_widths: object,
-    instruction_addrs: object,
+    arg_widths: tuple[int, ...],
+    instruction_addrs: tuple[int, ...],
     cleanup: int | None,
-) -> object:
+) -> tuple[int, ...]:
     """Trim physical push addresses with the same ABI cleanup proof as sources."""
     address: object
     width: object
@@ -3525,18 +3525,18 @@ def _trim_push_arg_instruction_addrs_to_stack_cleanup(
     return instruction_addrs
 
 
-def _push_arg_source_known_count_8616(arg_sources: object) -> cython.longlong:
+def _push_arg_source_known_count_8616(arg_sources: tuple[_CallsiteTuple8616 | None, ...]) -> cython.longlong:
     return sum(1 for source in iter(arg_sources) if source is not None)
 
 
-def _push_arg_sources_have_unknown_8616(arg_sources: object) -> cython.bint:
+def _push_arg_sources_have_unknown_8616(arg_sources: tuple[_CallsiteTuple8616 | None, ...]) -> cython.bint:
     return any(source is None for source in iter(arg_sources))
 
 
 @cython.ccall
 def _stack_cleanup_after_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     callsite_addr: cython.longlong,
 ) -> CallsiteStackCleanupEvidence8616 | None:
@@ -3591,7 +3591,7 @@ def _instruction_writes_return_reg(insn: object, reg_names: Collection[str]) -> 
 
 
 @cython.ccall
-def _wide_return_condition_use_8616(follow_insns: object, index: cython.longlong) -> cython.bint:
+def _wide_return_condition_use_8616(follow_insns: tuple[object, ...] | list[object], index: cython.longlong) -> cython.bint:
     """Recognize a guarded DX-high then AX-low comparison of one wide return value."""
 
     if index < 0 or index >= len(follow_insns):
@@ -3606,7 +3606,7 @@ def _wide_return_condition_use_8616(follow_insns: object, index: cython.longlong
 
 @cython.ccall
 def _wide_low_compare_with_branch_8616(
-    follow_insns: object, index: cython.longlong
+    follow_insns: tuple[object, ...] | list[object], index: cython.longlong
 ) -> cython.bint:
     """Scan forward for a guarded AX-low compare after the DX-high compare."""
     candidate: object
@@ -3656,7 +3656,7 @@ def _transparent_return_epilogue_insn_8616(insn: object) -> cython.bint:
         return True
     if mnemonic.startswith("j"):
         return True
-    return decoded_instruction_leaves_register_untouched_8616(insn, "ax")
+    return bool(decoded_instruction_leaves_register_untouched_8616(insn, "ax"))
 
 
 @cython.ccall
@@ -3707,8 +3707,8 @@ def _direct_jump_target_8616(insn: object) -> int | None:
 
 @cython.ccall
 def _extend_follow_insns_through_direct_jumps_8616(
-    function: object, follow_insns: object, *, limit: cython.longlong = 16
-) -> object:
+    function: object, follow_insns: list[object], *, limit: cython.longlong = 16
+) -> list[object]:
     """Append bounded direct-jump target instructions for return-use scans.
 
     Dynamic boundary: angr project/block objects expose Capstone instruction wrappers.
@@ -3768,10 +3768,10 @@ def _operand_mem_base_disp(insn: object, operand: object) -> tuple[str | None, i
 @cython.ccall
 def _return_store_after_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     callsite_addr: cython.longlong,
-) -> object:
+) -> tuple[str, int, int, int | None] | None:
     """Recover a direct stack/global store of AX/AL/AH immediately after a call."""
     base: object
     insn: object
@@ -3805,7 +3805,7 @@ def _return_store_after_call(
 
 
 @cython.ccall
-def _global_dx_high_store_follows_8616(follow_insns: object, low_idx: cython.longlong, low_disp: cython.longlong) -> cython.bint:
+def _global_dx_high_store_follows_8616(follow_insns: tuple[object, ...], low_idx: cython.longlong, low_disp: cython.longlong) -> cython.bint:
     """Return whether a direct global AX store is paired with a following DX high-word store."""
     base: object
     insn: object
@@ -3826,7 +3826,7 @@ def _global_dx_high_store_follows_8616(follow_insns: object, low_idx: cython.lon
     return False
 
 
-def _return_value_divide_witness_8616(insns: object) -> int | None:
+def _return_value_divide_witness_8616(insns: tuple[object, ...]) -> int | None:
     """Return the exact CWD/CDQ witness for a bounded return-value divide use."""
     index: object
     insn: object
@@ -3855,7 +3855,7 @@ def _return_value_divide_witness_8616(insns: object) -> int | None:
 
 
 @cython.ccall
-def _return_value_feeds_divide_8616(insns: object) -> cython.bint:
+def _return_value_feeds_divide_8616(insns: tuple[object, ...]) -> cython.bint:
     """Recognize a bounded AX-to-CWD-to-DIV value-use chain."""
     return _return_value_divide_witness_8616(insns) is not None
 
@@ -3876,10 +3876,10 @@ def _caller_has_explicit_void_return_8616(function: object) -> cython.bint:
 
 def _return_use_after_call(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     idx: cython.longlong,
     callsite_addr: cython.longlong,
-) -> object:
+) -> tuple[str | None, bool | None, CallsiteReturnUseKind8616 | None]:
     """Classify the first bounded AX-family use after a call."""
     verdict: object
     follow_index: object
@@ -3907,10 +3907,10 @@ def _return_use_after_call(
 @cython.ccall
 def _return_use_insn_verdict_8616(
     insn: object,
-    bounded_follow_insns: object,
+    bounded_follow_insns: list[object],
     follow_index: cython.longlong,
     caller_returns_explicit_void: cython.bint,
-) -> object:
+) -> tuple[str | None, bool | None, CallsiteReturnUseKind8616 | None] | None:
     """Classify one post-call instruction, or None to keep scanning.
 
     The caller's return instruction proves a pass-through of the callee's value
@@ -3998,7 +3998,7 @@ class _LinearReturnUseScan8616:
     of one scan are joined; a read on any of them is a use.
     """
 
-    insns: object
+    insns: tuple[object, ...]
     caller_addr: cython.longlong
     callsite_addr: cython.longlong
     addr_to_index: dict[int, int]
@@ -4231,7 +4231,7 @@ class _LinearReturnUseScan8616:
 
 @cython.ccall
 def _linear_return_use_after_call_8616(
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     caller_addr: cython.longlong,
     callsite_addr: cython.longlong,
@@ -4274,8 +4274,8 @@ def _linear_return_use_after_call_8616(
 @contextlib.contextmanager
 def caller_return_use_program_scope_8616(
     project: object,
-    function_ranges: object,
-) -> Iterator[None]:
+    function_ranges: tuple[tuple[int, int], ...],
+) -> Generator[None]:
     """Decode one exact caller corpus for repeated semantic target queries."""
     evidence = build_caller_return_use_program_evidence_8616(
         project,
@@ -4292,20 +4292,19 @@ class _CallerReturnUseResolver8616:
     """Cached resolver for direct and transitive caller return-use verdicts."""
 
     direct_callsite_index: DecodedDirectCallsiteIndex8616
-    callsite_cache: object = field(
+    callsite_cache: dict[int, dict[int, CallerReturnUseFact8616]] = field(
         default_factory=dict
     )
-    transitive_cache: object = field(
+    transitive_cache: dict[int, CallerReturnUseVerdict8616] = field(
         default_factory=dict
     )
 
     @cython.ccall
+    @cython.locals(cached=object, callsite=object)
     def callsites_for_target(
         self, candidate_target: cython.longlong
-    ) -> object:
+    ) -> dict[int, CallerReturnUseFact8616]:
         """Return decoded direct-call use facts keyed by callsite address."""
-        cached: object
-        callsite: object
         normalized_target = self.direct_callsite_index.target_identity(candidate_target)
         cached = self.callsite_cache.get(normalized_target)
         if cached is not None:
@@ -4321,14 +4320,13 @@ class _CallerReturnUseResolver8616:
         self.callsite_cache[normalized_target] = facts
         return facts
 
+    @cython.locals(cached=object, fact=object)
     def return_observed_transitively(
         self,
         candidate_target: cython.longlong,
-        active_targets: object,
+        active_targets: frozenset[int],
     ) -> CallerReturnUseVerdict8616:
         """Resolve terminal return pass-throughs only through independent callers."""
-        cached: object
-        fact: object
         normalized_target = self.direct_callsite_index.target_identity(candidate_target)
         cached = self.transitive_cache.get(normalized_target)
         if cached is not None:
@@ -4366,21 +4364,20 @@ class _CallerReturnUseResolver8616:
         return result
 
 
+@cython.locals(fact=object)
 def collect_caller_return_use_evidence_8616(
     project: object,
     target_addr: cython.longlong,
-    function_ranges: object,
+    function_ranges: tuple[tuple[int, int], ...],
     *,
-    target_aliases: object = (),
+    target_aliases: tuple[int, ...] = (),
 ) -> CallerReturnUseEvidence8616:
     """Collect binary caller-use facts from independently proven function ranges.
 
     Proven target aliases form one call-target census and identify recursive
     terminal pass-throughs whose caller entry differs from the direct target.
     """
-    program: object
-    fact: object
-    program = current_caller_return_use_program_evidence_8616(
+    program: CallerReturnUseProgramEvidence8616 | None = current_caller_return_use_program_evidence_8616(
         project,
         function_ranges,
     )
@@ -4466,7 +4463,7 @@ def collect_caller_return_use_evidence_8616(
     )
 
 
-def _has_adjacent_word_pair_8616(ax_offsets: object, dx_offsets: object) -> cython.bint:
+def _has_adjacent_word_pair_8616(ax_offsets: set[int], dx_offsets: set[int]) -> cython.bint:
     """Return whether AX/DX stores form an adjacent word pair."""
     offset: object
     for offset in dx_offsets:
@@ -4479,9 +4476,9 @@ def _has_adjacent_word_pair_8616(ax_offsets: object, dx_offsets: object) -> cyth
 class _ReturnShapeScan8616:
     """Forward scan state for DX:AX return-shape classification."""
 
-    store_dx_offsets: object = field(default_factory=set)
-    store_ax_offsets: object = field(default_factory=set)
-    forwarded_return_regs: object = field(default_factory=set)
+    store_dx_offsets: set[int] = field(default_factory=set)
+    store_ax_offsets: set[int] = field(default_factory=set)
+    forwarded_return_regs: set[str] = field(default_factory=set)
     forwarding_window_open: cython.bint = True
     saw_ax: cython.bint = False
     done: cython.bint = False
@@ -4521,7 +4518,7 @@ class _ReturnShapeScan8616:
 
     @cython.ccall
     def _step(
-        self, insn: object, bounded_follow_insns: object, follow_index: cython.longlong
+        self, insn: object, bounded_follow_insns: list[object], follow_index: cython.longlong
     ) -> CallsiteReturnShape8616 | None:
         """Process one post-call insn; DX_AX ends the scan, done ends the loop."""
         forwarded: object
@@ -4549,7 +4546,7 @@ class _ReturnShapeScan8616:
 
         return None
 
-    def run(self, bounded_follow_insns: object) -> CallsiteReturnShape8616 | None:
+    def run(self, bounded_follow_insns: list[object]) -> CallsiteReturnShape8616 | None:
         """Scan until a proven DX_AX shape, a barrier, or the tail census."""
         shape: object
         follow_index: object
@@ -4570,7 +4567,7 @@ class _ReturnShapeScan8616:
 
 
 def _return_shape_after_call(
-    function: object, insns: object, idx: cython.longlong, callsite_addr: cython.longlong
+    function: object, insns: tuple[object, ...], idx: cython.longlong, callsite_addr: cython.longlong
 ) -> CallsiteReturnShape8616 | None:
     follow_insns = _follow_insns_after_call_8616(function, insns, idx, callsite_addr, limit=8)
     if any(_wide_return_condition_use_8616(follow_insns, follow_index) for follow_index in range(len(follow_insns))):
@@ -4579,13 +4576,13 @@ def _return_shape_after_call(
     return _ReturnShapeScan8616().run(follow_insns[:16])
 
 
+@cython.locals(seed=object)
 def _callsite_seed_8616(
     function: object,
     callsite_addr: cython.longlong,
-    target_inventory: object,
+    target_inventory: CallsiteTargetInventory8616 | None,
 ) -> CallTargetSeed | None:
     """Resolve the callsite seed from inventory, neighbors, or a fresh census."""
-    seed: object
     seed = (
         target_inventory.seed_for_callsite(callsite_addr)
         if target_inventory is not None
@@ -4611,7 +4608,7 @@ def _helper_only_summary_8616(
     callsite_addr: cython.longlong,
     target_addr: int | None,
     return_addr: int | None,
-    kind: object,
+    kind: str | None,
     stack_probe_helper: cython.bint,
 ) -> CallsiteSummary8616:
     """Build the evidence-free summary for helper-only or undecodable callsites."""
@@ -4634,7 +4631,7 @@ def _helper_only_summary_8616(
 
 
 @cython.ccall
-def _linear_fallthrough_return_addr_8616(insns: object, call_idx: cython.longlong) -> int | None:
+def _linear_fallthrough_return_addr_8616(insns: tuple[object, ...], call_idx: cython.longlong) -> int | None:
     """Return the linear fall-through address of the call instruction."""
     call_insn = insns[call_idx]
     insn_addr = _instruction_address_8616(call_insn)
@@ -4649,7 +4646,7 @@ def _linear_fallthrough_return_addr_8616(insns: object, call_idx: cython.longlon
 @cython.ccall
 def _callsite_cleanup_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     callsite_addr: cython.longlong,
     request_cache: CallsiteSummaryRequestCache8616 | None,
@@ -4682,9 +4679,9 @@ def _callsite_cleanup_8616(
 class _RawPushArgEvidence8616:
     """Pre-trim push evidence plus any proven predecessor-stack merge."""
 
-    widths: object
-    sources: object
-    instruction_addrs: object
+    widths: tuple[int, ...]
+    sources: tuple[_CallsiteTuple8616 | None, ...]
+    instruction_addrs: tuple[int, ...]
     predecessor_stack_merge: CallsitePredecessorStackMerge8616 | None
 
 
@@ -4693,9 +4690,9 @@ def _better_window_arg_evidence_8616(
     function: object,
     callsite_addr: cython.longlong,
     argument_byte_limit: int | None,
-    raw_arg_widths: object,
-    raw_arg_sources: object,
-) -> object:
+    raw_arg_widths: tuple[int, ...],
+    raw_arg_sources: tuple[_CallsiteTuple8616 | None, ...],
+) -> tuple[tuple[int, ...], tuple[_CallsiteTuple8616 | None, ...], tuple[int, ...]] | None:
     """Retry the push scan across a linear window when block evidence is weaker."""
     window_idx: object
     window_insns = _linear_window_insns_for_callsite_8616(function, callsite_addr)
@@ -4729,7 +4726,7 @@ def _better_window_arg_evidence_8616(
 @cython.ccall
 def _raw_push_arg_evidence_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     callsite_addr: cython.longlong,
     argument_byte_limit: int | None,
@@ -4806,13 +4803,13 @@ def _raw_push_arg_evidence_8616(
 class _TrimmedArgEvidence8616:
     """Cleanup-bounded argument evidence with address-break fallback."""
 
-    arg_widths: object
-    push_arg_sources: object
-    push_arg_instruction_addrs: object
-    push_arg_address_break_evidence: object
+    arg_widths: tuple[int, ...]
+    push_arg_sources: tuple[_CallsiteTuple8616 | None, ...]
+    push_arg_instruction_addrs: tuple[int, ...]
+    push_arg_address_break_evidence: tuple[PartialRegisterAddressBreakEvidence8616 | None, ...]
 
 
-def _near_stack_word_replacement_8616(follow: object) -> cython.bint:
+def _near_stack_word_replacement_8616(follow: Sequence[object]) -> cython.bint:
     """Recognize a contiguous POP/PUSH pair that replaces one stack word."""
     if len(follow) != 2:
         return False
@@ -4832,7 +4829,7 @@ def _near_stack_word_replacement_8616(follow: object) -> cython.bint:
 
 
 def _proven_word_replacement_after_call_8616(
-    function: object, call: object, follow: object, target_addr: int | None = None,
+    function: object, call: object, follow: Sequence[object], target_addr: int | None = None,
 ) -> cython.bint:
     """Prove a direct near call reads only the word replaced by its continuation."""
     operands = _instruction_operands(call)
@@ -4850,12 +4847,12 @@ def _proven_word_replacement_after_call_8616(
         return False
     from inertia.semantics.callee_stack_effects import callee_stack_word_replacement_proven_8616
 
-    return callee_stack_word_replacement_proven_8616(project, resolved_target)
+    return bool(callee_stack_word_replacement_proven_8616(project, resolved_target))
 
 
 def _callee_confirmed_argument_limit_8616(
     function: object,
-    insns: object,
+    insns: tuple[object, ...],
     call_idx: cython.longlong,
     callsite_addr: cython.longlong,
     target_addr: int | None,
@@ -4873,7 +4870,7 @@ def _callee_confirmed_argument_limit_8616(
 
 def _trimmed_arg_evidence_8616(
     raw: _RawPushArgEvidence8616,
-    insns: object,
+    insns: tuple[object, ...],
     argument_byte_limit: int | None,
 ) -> _TrimmedArgEvidence8616:
     """Trim raw push evidence to the proven cleanup byte budget."""
@@ -4912,8 +4909,8 @@ def _trimmed_arg_evidence_8616(
 def _logical_arg_interface_evidence_8616(
     function: object,
     target_addr: int | None,
-    helper_abi_widths: object,
-    arg_widths: object,
+    helper_abi_widths: tuple[int, ...] | None,
+    arg_widths: tuple[int, ...],
 ) -> tuple[tuple[cython.longlong, ...], tuple[CallsiteArgumentClass8616, ...]]:
     """Return logical widths/classes only when they match observed evidence."""
     if helper_abi_widths is not None:
@@ -4932,7 +4929,7 @@ def _logical_arg_interface_evidence_8616(
 @cython.ccall
 def _helper_return_fields_8616(
     stack_probe_helper: cython.bint,
-    return_register: object,
+    return_register: str | None,
     return_used: bool | None,
     has_followup_insns: cython.bint,
 ) -> tuple[str, str | None, int | None, str]:
@@ -4964,7 +4961,7 @@ def _summarize_callsite_impl_8616(
     call_idx: object
     helper_abi_widths: object
     project: object
-    return_addr: object
+    return_addr: int | None
     return_store: object
     seed: object
     project = _dynamic_callsite_getattr_8616(function, "project", None)
@@ -4974,7 +4971,7 @@ def _summarize_callsite_impl_8616(
     seed = _callsite_seed_8616(function, callsite_addr, target_inventory)
     target_addr: int | None = None
     return_addr = None
-    kind: object = None
+    kind: str | None = None
     if seed is not None:
         target_addr = seed.target_addr
         return_addr = seed.return_addr

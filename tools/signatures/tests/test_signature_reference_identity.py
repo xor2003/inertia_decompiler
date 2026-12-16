@@ -37,17 +37,17 @@ def _name(text: str) -> bytes:
     return bytes([len(data)]) + data
 
 
-def _modules(tmp_path: Path):
+def _modules(tmp_path: Path, *, private: bool = False, gap: int = 0):
     """Produce arbitrary catalog identities from a real minimal OMF library."""
     body = bytes.fromhex('b80200e90000') + bytes(range(0x30, 0x3f))
     obj = b''.join((
         _record(0x80, _name('identity.obj')),
         _record(0x96, _name('CODE') + _name('CODE')),
         _record(0x98, b'\x00' + len(body).to_bytes(2, 'little') + b'\x01\x02\x00'),
-        _record(0x90, b'\x00\x01' + _name('_stubx') + b'\x00\x00\x00'
+        _record(0x90, b'\x00\x01' + (b'' if private else _name('_stubx') + bytes(3))
                 + _name('ANCHORX') + b'\x06\x00\x00'),
         _record(0x8c, _name('ANCHORX') + b'\x00'),
-        _record(0xa0, b'\x01\x00\x00' + body),
+        _record(0xa0, bytes((1, gap, 0)) + body[gap:]),
         _record(0x9c, bytes.fromhex('8404060101')),
         _record(0x8a, b''),
     ))
@@ -61,8 +61,10 @@ def _modules(tmp_path: Path):
     lib = tmp_path / 'identity.lib'
     lib.write_bytes(bytes(header) + padded + bytes(page))
     catalog = tmp_path / 'identity.pat'
-    assert generate_pat_from_omf_lib(lib, catalog) == 2
+    assert generate_pat_from_omf_lib(lib, catalog) == (1 if private else 2)
     modules = parse_pat_file(catalog)
+    if private:
+        return modules
     return next(m for m in modules if m.module_name == '_stubx'), next(m for m in modules if m.module_name == 'ANCHORX')
 
 
@@ -247,3 +249,65 @@ def test_authentic_cmp16_private_regeneration(tmp_path):
     assert result.code_ranges[0x104a5] == (0x104a5, 0x104b4)
     assert result.code_ranges[0x10644] == (0x10644, 0x1064a)
     assert 0x1004e not in result.code_labels and 0x10208 not in result.code_labels
+
+
+def test_private_prefix_requires_complete_original_segment(tmp_path: Path) -> None:
+    modules = _modules(tmp_path, private=True)
+    image = bytes.fromhex('b80200e93412') + bytes(range(0x30, 0x3f))
+    result = _match(image, modules)
+    assert result.code_labels == {0x10006: 'ANCHORX'}
+    assert result.code_ranges[0x10006] == (0x10006, 0x10015)
+    assert result.code_ranges[0x10000] == (0x10000, 0x10006)
+    assert 0x10000 not in _match(b'X' + image[1:], modules).code_ranges
+    assert not _match(image * 2, modules).code_ranges
+    (tmp_path / 'identity.lib').unlink()
+    assert 0x10000 not in _match(image, modules).code_ranges
+
+
+def test_private_prefix_rechecks_source_and_rejects_unwritten_zero(tmp_path: Path) -> None:
+    modules = _modules(tmp_path, private=True)
+    image = bytes.fromhex('b80200e93412') + bytes(range(0x30, 0x3f))
+    assert 0x10000 in _match(image, modules).code_ranges
+    _modules(tmp_path, private=True, gap=1)
+    for first in (image[:1], bytes(1)):
+        result = _match(first + image[1:], modules)
+        assert 0x10000 not in result.code_ranges
+        assert result.code_labels == {0x10006: 'ANCHORX'}
+
+
+@pytest.mark.parametrize("gap_start", [5, 12, 21])
+def test_object_prefix_stops_before_unwritten_bytes(tmp_path: Path, gap_start: int) -> None:
+    modules = _modules(tmp_path, private=True)
+    assert len(modules) == 1
+    anchor = modules[0]
+    image = bytes.fromhex('b80200e93412') + bytes(range(0x30, 0x3f))
+    obj = tmp_path / 'startup.obj'
+    obj.write_bytes(b''.join((
+        _record(0x80, _name('startup.obj')),
+        _record(0x96, _name('CODE') + _name('CODE')),
+        _record(0x98, bytes((0, 25, 0, 1, 2, 0))),
+        _record(0x90, bytes((0, 1)) + _name('ANCHORX') + bytes((6, 0, 0))),
+        _record(0xa0, bytes((1, 0, 0)) + image[:gap_start]),
+        _record(0xa0, bytes((1, 23, 0, 1, 2))),
+        _record(0x8a, b''),
+    )))
+    result = _match(image, (replace(anchor, source_path=str(obj)),))
+    assert result.code_labels == {0x10006: 'ANCHORX'}
+    assert (0x10000 in result.code_ranges) == (gap_start == len(image))
+    assert all(end <= 0x10015 for _, end in result.code_ranges.values())
+
+def test_private_prefix_index_is_built_once_per_source_snapshot(tmp_path: Path) -> None:
+    """Interleaved hits must not reparse archives evicted by the process LRU."""
+    from tools.signatures import omf_pat
+
+    modules = []
+    for index in range(12):
+        folder = tmp_path / str(index)
+        folder.mkdir()
+        modules.extend(_modules(folder, private=True))
+    image = bytes.fromhex("b80200e93412") + bytes(range(0x30, 0x3f))
+    before = omf_pat._private_segments.cache_info().misses
+    result = _match(image, tuple(modules * 3))
+    assert result.code_ranges[0x10000] == (0x10000, 0x10006)
+    assert result.code_labels == {0x10006: "ANCHORX"}
+    assert omf_pat._private_segments.cache_info().misses - before == len(modules)

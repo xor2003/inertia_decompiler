@@ -7,16 +7,17 @@ changing decompiler semantics.
 """
 
 from __future__ import annotations
-import cython
 
 import re
 from pathlib import Path
 
+import cython
+
 
 @cython.ccall
 def generated_function_definition_span(
-    source: object,
-    function_name: object,
+    source: str,
+    function_name: str,
 ) -> tuple[cython.longlong, cython.longlong]:
     """Return the exact span of one balanced generated C definition."""
     signature: object
@@ -42,10 +43,10 @@ def generated_function_definition_span(
 
 @cython.ccall
 def relabel_generated_function_definition(
-    source: object,
-    old_name: object,
-    new_name: object,
-) -> object:
+    source: str,
+    old_name: str,
+    new_name: str,
+) -> str:
     """Relabel one exact generated definition without changing its body or calls."""
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new_name) is None:
         raise ValueError(f"invalid generated function label {new_name!r}")
@@ -77,13 +78,13 @@ def relabel_generated_function_definition(
 @cython.ccall
 def load_generated_function_artifacts(
     directory: Path,
-    addresses: object,
-) -> object:
+    addresses: tuple[int, ...],
+) -> dict[int, str]:
     """Load one exact generated C artifact for every requested address."""
     address: object
     sources: dict[cython.longlong, str] = {}
     for address in addresses:
-        matches = tuple(sorted(tuple(directory.glob(f"{address:08x}-*.c"))))
+        matches = tuple(sorted(directory.glob(f"{address:08x}-*.c")))
         if len(matches) != 1:
             raise ValueError(
                 f"expected one generated artifact for {address:#x}, found {len(matches)}"

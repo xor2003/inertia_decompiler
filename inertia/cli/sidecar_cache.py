@@ -6,15 +6,18 @@ Responsibility: persist optional sidecar metadata without turning debug evidence
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import hashlib
 import json
 import sys
-from dataclasses import dataclass, replace
+import typing
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
+
+import cython
 
 from inertia.cli.cache import (
     _cache_file_fingerprint,
@@ -30,8 +33,6 @@ from inertia.cli.lst_extract import (
     DebugTypeReferenceEvidence,
     LSTMetadata,
 )
-import dataclasses
-import builtins
 
 _SOURCE_FORMAT_RENAMES = {
     "flair_pat": "startup_flair_pat",
@@ -43,15 +44,15 @@ _SOURCE_FORMAT_DROP_TOKENS = {
 }
 _SIDECAR_METADATA_PARSER_CACHE_VERSION = 13
 
-PayloadSequence = typing.TypeAliasType("PayloadSequence", tuple[object, ...])
-PayloadPairs = typing.TypeAliasType("PayloadPairs", tuple[tuple[object, object], ...])
-PayloadTriples = typing.TypeAliasType("PayloadTriples", tuple[tuple[object, object, object], ...])
+PayloadSequence = typing.TypeAliasType("PayloadSequence", tuple[object, ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+PayloadPairs = typing.TypeAliasType("PayloadPairs", tuple[tuple[object, object], ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+PayloadTriples = typing.TypeAliasType("PayloadTriples", tuple[tuple[object, object, object], ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class _KnowledgeBaseLike(Protocol):
     """Project knowledge-base surface used to attach sidecar labels."""
 
-    labels: object
+    labels: dict[int, str]
 
 
 class _ProjectLike(Protocol):
@@ -59,24 +60,24 @@ class _ProjectLike(Protocol):
 
     kb: _KnowledgeBaseLike
     _inertia_lst_metadata: LSTMetadata
-    _inertia_debug_source_files: object
-    _inertia_debug_type_names: object
-    _inertia_debug_type_descriptors: object
-    _inertia_debug_type_references: object
-    _inertia_debug_symbols: object
-    _inertia_debug_type_members: object
-    _inertia_debug_enum_members: object
-    _inertia_debug_identifiers: object
-    _inertia_debug_line_map: object
+    _inertia_debug_source_files: tuple[str, ...]
+    _inertia_debug_type_names: tuple[str, ...]
+    _inertia_debug_type_descriptors: tuple[DebugTypeDescriptorEvidence, ...]
+    _inertia_debug_type_references: tuple[DebugTypeReferenceEvidence, ...]
+    _inertia_debug_symbols: tuple[DebugSymbolEvidence, ...]
+    _inertia_debug_type_members: tuple[DebugTypeMemberEvidence, ...]
+    _inertia_debug_enum_members: tuple[DebugEnumMemberEvidence, ...]
+    _inertia_debug_identifiers: tuple[str, ...]
+    _inertia_debug_line_map: dict[int, tuple[int, int]]
 
 
 @cython.ccall
-def _visible_source_format(source_format: object) -> object:
+def _visible_source_format(source_format: str | None) -> str:
     return _normalize_source_format(source_format)
 
 
 @cython.ccall
-def _normalize_source_format(source_format: object) -> object:
+def _normalize_source_format(source_format: str | None) -> str:
     token: object
     part: object
     raw = source_format or ""
@@ -108,7 +109,7 @@ class CachedSidecarMetadata:
     """Cached sidecar metadata plus optional project-scoped signature attributes."""
 
     metadata: LSTMetadata
-    project_attrs: object
+    project_attrs: dict[str, tuple[str, ...]]
 
 
 def _maybe_rebase_stale_absolute_metadata(metadata: LSTMetadata, project: _ProjectLike) -> LSTMetadata:
@@ -172,9 +173,9 @@ def _maybe_rebase_stale_absolute_metadata(metadata: LSTMetadata, project: _Proje
 def sidecar_metadata_cache_key(
     *,
     binary_path: Path | None,
-    pat_backend: object,
+    pat_backend: str | None,
     signature_catalog: Path | None,
-) -> object:
+) -> dict[str, object] | None:
     """Build the cache key for sidecar metadata inputs."""
     signature_fingerprint: object
     extra: dict[str, object] = {
@@ -191,7 +192,7 @@ def sidecar_metadata_cache_key(
 def load_cached_sidecar_metadata(
     *,
     binary_path: Path | None,
-    pat_backend: object,
+    pat_backend: str | None,
     signature_catalog: Path | None,
 ) -> tuple[CachedSidecarMetadata | None, dict[str, object] | None]:
     """Load cached sidecar metadata and its cache key when available."""
@@ -221,14 +222,14 @@ def load_cached_sidecar_metadata(
 @cython.ccall
 def store_cached_sidecar_metadata(
     *,
-    cache_key: object,
+    cache_key: dict[str, object] | None,
     metadata: LSTMetadata,
     project: _ProjectLike,
 ) -> None:
     """Store parsed sidecar metadata in the optional evidence cache."""
     if cache_key is None:
         return
-    payload = {
+    payload: dict[str, object] = {
         "metadata": _serialize_lst_metadata(metadata),
         "project_attrs": _serialize_project_attrs(project),
     }
@@ -315,8 +316,8 @@ def emit_sidecar_metadata_debug(project: _ProjectLike, metadata: LSTMetadata) ->
 def _serialize_lst_metadata(metadata: LSTMetadata) -> dict[str, object]:
     """Persist optional bounds and verified signature extents independently."""
     return {
-        "data_labels": sorted(tuple(metadata.data_labels.items())),
-        "code_labels": sorted(tuple(metadata.code_labels.items())),
+        "data_labels": sorted(metadata.data_labels.items()),
+        "code_labels": sorted(metadata.code_labels.items()),
         "code_ranges": sorted((addr, start, end) for addr, (start, end) in builtins.iter(metadata.code_ranges.items())),
         "function_entry_addrs": sorted(metadata.function_entry_addrs),
         "signature_code_addrs": sorted(metadata.signature_code_addrs),
@@ -394,12 +395,12 @@ def _serialize_lst_metadata(metadata: LSTMetadata) -> dict[str, object]:
         "debug_identifiers": list(metadata.debug_identifiers),
         "debug_line_map": sorted((addr, line, col) for addr, (line, col) in builtins.iter(metadata.debug_line_map.items())),
         "cod_path": metadata.cod_path,
-        "cod_proc_kinds": sorted(tuple(metadata.cod_proc_kinds.items())),
+        "cod_proc_kinds": sorted(metadata.cod_proc_kinds.items()),
     }
 
 
 @cython.ccall
-def lst_metadata_content_digest_8616(metadata: LSTMetadata) -> object:
+def lst_metadata_content_digest_8616(metadata: LSTMetadata) -> str:
     """Return deterministic identity for all attached sidecar evidence fields."""
     encoded = json.dumps(
         _serialize_lst_metadata(metadata),
@@ -410,7 +411,7 @@ def lst_metadata_content_digest_8616(metadata: LSTMetadata) -> object:
 
 
 @cython.ccall
-def _payload_sequence(payload: object, key: object) -> PayloadSequence:
+def _payload_sequence(payload: dict[str, object], key: str) -> PayloadSequence:
     value: object
     value = payload.get(key, ())
     if isinstance(value, (list, tuple)):
@@ -419,7 +420,7 @@ def _payload_sequence(payload: object, key: object) -> PayloadSequence:
 
 
 @cython.ccall
-def _payload_pairs(payload: object, key: object) -> PayloadPairs:
+def _payload_pairs(payload: dict[str, object], key: str) -> PayloadPairs:
     item: object
     pairs: list[tuple[object, object]] = []
     for item in _payload_sequence(payload, key):
@@ -429,7 +430,7 @@ def _payload_pairs(payload: object, key: object) -> PayloadPairs:
 
 
 @cython.ccall
-def _payload_triples(payload: object, key: object) -> PayloadTriples:
+def _payload_triples(payload: dict[str, object], key: str) -> PayloadTriples:
     item: object
     triples: list[tuple[object, object, object]] = []
     for item in _payload_sequence(payload, key):
@@ -439,7 +440,7 @@ def _payload_triples(payload: object, key: object) -> PayloadTriples:
 
 
 @cython.ccall
-def _payload_ints(payload: object, key: object) -> tuple[cython.longlong, ...]:
+def _payload_ints(payload: dict[str, object], key: str) -> tuple[cython.longlong, ...]:
     value: object
     item: object
     values: list[cython.longlong] = []
@@ -459,7 +460,7 @@ def _coerce_cache_int(value: object) -> cython.longlong:
     return int(str(value))
 
 
-def _deserialize_lst_metadata(payload: object) -> LSTMetadata | None:
+def _deserialize_lst_metadata(payload: dict[str, object]) -> LSTMetadata | None:
     """Restore typed evidence; older caches cannot invent verified extents."""
     cod_path: object
     try:
@@ -687,7 +688,7 @@ def _optional_int(value: object) -> int | None:
 
 
 @cython.ccall
-def _serialize_project_attrs(project: _ProjectLike) -> object:
+def _serialize_project_attrs(project: _ProjectLike) -> dict[str, list[str]]:
     values: object
     key: object
     payload: dict[str, list[str]] = {}
@@ -700,7 +701,7 @@ def _serialize_project_attrs(project: _ProjectLike) -> object:
     return payload
 
 
-def _deserialize_project_attrs(payload: object) -> object:
+def _deserialize_project_attrs(payload: object) -> dict[str, tuple[str, ...]]:
     values: object
     key: object
     if not isinstance(payload, dict):

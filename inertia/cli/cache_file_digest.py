@@ -10,16 +10,15 @@ cache keys continue to contain the content digest, never metadata alone.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import hashlib
 import os
-from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
-import dataclasses
+
+import cython
 
 _CACHE_FILE_DIGEST_MEMO_SIZE_8616: cython.longlong = 128
 _CACHE_FILE_DIGEST_READ_ATTEMPTS_8616: cython.longlong = 3
@@ -53,14 +52,14 @@ class CacheFileDigest8616:
 
     resolved_path: Path
     stat_identity: CacheFileStatIdentity8616
-    sha256: object
+    sha256: str
 
 
 class CacheFileChangedDuringDigest8616(OSError):
     """Raised when no stable file generation can be hashed within the retry bound."""
 
 
-def _stream_sha256_8616(stream: BinaryIO) -> object:
+def _stream_sha256_8616(stream: BinaryIO) -> str:
     """Hash one already-open binary stream without retaining its contents."""
     chunk: object
     digest = hashlib.sha256()
@@ -73,7 +72,7 @@ def _stream_sha256_8616(stream: BinaryIO) -> object:
 def _sha256_for_stat_identity_8616(
     resolved_path: Path,
     expected: CacheFileStatIdentity8616,
-) -> object:
+) -> str:
     """Hash one file generation, refusing a mutation while the stream is open."""
     with resolved_path.open("rb") as stream:
         opened_before = CacheFileStatIdentity8616.from_stat(os.fstat(stream.fileno()))
@@ -113,7 +112,7 @@ def clear_cache_file_digest_memo_8616() -> None:
 
 
 @cython.ccall
-def cache_file_fingerprint_8616(path: object) -> object:
+def cache_file_fingerprint_8616(path: Path | None) -> dict[str, object] | None:
     """Return path-qualified exact content identity for one cache input."""
     if path is None:
         return None
@@ -130,7 +129,7 @@ def cache_file_fingerprint_8616(path: object) -> object:
 
 
 @cython.ccall
-def cache_content_fingerprint_8616(path: Path | None) -> object:
+def cache_content_fingerprint_8616(path: Path | None) -> dict[str, object] | None:
     """Return path-independent exact content identity for one cache input."""
     fingerprint: object
     fingerprint = cache_file_fingerprint_8616(path)

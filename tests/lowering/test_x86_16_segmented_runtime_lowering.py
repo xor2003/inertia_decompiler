@@ -795,9 +795,18 @@ def test_materialize_direct_stack_mov_reload_preserves_stack_slot_identity():
     assert stats["reload_failure_count"] == 0
 
 
-def test_register_read_classification_reuses_memoized_subtree(monkeypatch):
+def test_register_read_classification_reuses_memoized_subtree():
     project, codegen = _project()
-    ax_cvar = _reg(project, "ax", codegen)
+    classifications = 0
+
+    class CountingRegister(CVariable):
+        def __getattribute__(self, name):
+            nonlocal classifications
+            if name == "variable":
+                classifications += 1
+            return super().__getattribute__(name)
+
+    ax_cvar = CountingRegister(_reg(project, "ax", codegen).variable, codegen=codegen)
     expr = CBinaryOp(
         "Add",
         ax_cvar,
@@ -805,14 +814,6 @@ def test_register_read_classification_reuses_memoized_subtree(monkeypatch):
         codegen=codegen,
     )
     classifications = 0
-    original = real_mode_linear._same_register_cvar_name_8616
-
-    def count_classification(node, reg_name):
-        nonlocal classifications
-        classifications += 1
-        return original(node, reg_name)
-
-    patch_real_mode_linear(monkeypatch, "_same_register_cvar_name_8616", count_classification)
     memo: dict[int, bool] = {}
 
     assert real_mode_linear._node_reads_register_name_8616(expr, "ax", memo=memo) is True
@@ -3182,19 +3183,23 @@ def test_materialize_direct_stack_add_stack_slot_replaces_tagged_assignment():
     assert stmt.rhs.rhs.variable is i_var
 
 
-def test_direct_stack_update_blocks_append_linear_block_when_existing_block_has_partial_insns(monkeypatch):
-    project = object()
-    first_insn = SimpleNamespace(address=0x1000)
-    later_insn = SimpleNamespace(address=0x1010)
-    partial = SimpleNamespace(addr=0x1000, size=0x300, capstone=SimpleNamespace(insns=(first_insn,)))
-    linear = SimpleNamespace(addr=0x1000, size=0x40, capstone=SimpleNamespace(insns=(first_insn, later_insn)))
-    function = SimpleNamespace(addr=0x1000, blocks=(partial,))
+def test_direct_stack_update_blocks_append_linear_block_when_existing_block_has_partial_insns():
+    code = b"\x90" * 16 + b"\xc3"
 
-    patch_real_mode_linear(monkeypatch, "_linear_capstone_function_block_8616", lambda _project, _function: (linear,))
+    def load(address, size):
+        assert (address, size) == (0x1000, len(code))
+        return code
+
+    project = SimpleNamespace(arch=Arch86_16(), loader=SimpleNamespace(memory=SimpleNamespace(load=load)))
+    first_insn = SimpleNamespace(address=0x1000)
+    partial = SimpleNamespace(addr=0x1000, size=0x300, capstone=SimpleNamespace(insns=(first_insn,)))
+    function = SimpleNamespace(addr=0x1000, size=len(code), blocks=(partial,))
 
     blocks = real_mode_linear._direct_global_update_blocks_8616(project, function)
 
-    assert blocks == (partial, linear)
+    assert len(blocks) == 2
+    assert blocks[0] is partial
+    assert [insn.address for insn in blocks[1].capstone.insns] == list(range(0x1000, 0x1011))
 
 
 def test_direct_stack_update_facts_recompute_empty_cache_when_instruction_evidence_appears():
@@ -12040,15 +12045,15 @@ def test_recompile_check_msc51_uses_strict_kvikdos_drive_mounts(monkeypatch, tmp
     kvikdos = tmp_path / "kvikdos"
     kvikdos.write_text("", encoding="utf-8")
     msc_root = tmp_path / "Microsoft C v5.1"
-    (msc_root / "BIN").mkdir(parents=True)
+    (msc_root / "bin").mkdir(parents=True)
     captured = {}
 
     def _fake_run(command, **_kwargs):
         captured["command"] = command
         return SimpleNamespace(returncode=0, stdout="c:\\GEN.C\n", stderr="Microsoft C\n")
 
-    monkeypatch.setattr(recompile_check, "_resolve_kvikdos_path", lambda: kvikdos)
-    monkeypatch.setattr(recompile_check, "_resolve_msc51_root", lambda: msc_root)
+    monkeypatch.setenv("INERTIA_KVIKDOS_PATH", str(kvikdos))
+    monkeypatch.setenv("INERTIA_MSC51_ROOT", str(msc_root))
     monkeypatch.setattr(recompile_check.subprocess, "run", _fake_run)
 
     result = check_c_recompiles_8616("int main(void) { return 0; }\n", target="msc-dos")

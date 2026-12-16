@@ -6,8 +6,8 @@ Responsibility: report collected tail-validation evidence without changing seman
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import hashlib
 import json
 import os
@@ -17,6 +17,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import cast
+
+import cython
 
 from inertia.cli.generated_c_artifacts import conditional_tail_snapshot_8616
 from inertia.cli.milestone_report import (
@@ -35,7 +37,6 @@ from inertia.validation.tail_validation import (
 from inertia.validation.tail_validation import (
     x86_16_tail_validation_snapshot_passed,
 )
-import builtins
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 TAIL_VALIDATION_STDERR_PREFIX: str = "[tail-validation] "
@@ -83,7 +84,7 @@ _TAIL_VALIDATION_STABLE_STATUSES = frozenset({"stable", "passed"})
 
 
 @cython.ccall
-def _dynamic_cli_attr(obj: object, name: object, default: object = None) -> object:
+def _dynamic_cli_attr(obj: object, name: str, default: object = None) -> object:
     # Dynamic CLI/angr compatibility boundary: work items, projects, and results are heterogeneous.
     return getattr(obj, name, default)
 
@@ -134,7 +135,7 @@ def _has_acceptance_validation_failure(results: Iterable[object]) -> cython.bint
 
 
 @cython.ccall
-def parse_env_bool(value: object) -> bool | None:
+def parse_env_bool(value: str | None) -> bool | None:
     """Parse common environment boolean spellings."""
     if value is None:
         return None
@@ -165,7 +166,7 @@ def inherit_tail_validation_runtime_policy(project: object, source_project: obje
 
 
 @cython.ccall
-def tail_validation_enabled_for_run(binary_path: Path | None, *, proc: object = None) -> cython.bint:
+def tail_validation_enabled_for_run(binary_path: Path | None, *, proc: str | None = None) -> cython.bint:
     """Enable semantic validation by default for executable and COD runs."""
     forced: object
     forced = parse_env_bool(os.environ.get(TAIL_VALIDATION_ENABLE_ENV))
@@ -179,20 +180,20 @@ def tail_validation_enabled_for_run(binary_path: Path | None, *, proc: object = 
     return bool(proc is not None or suffix in {".cod", ".exe"})
 
 
-def _compute_cfg_hash_from_result(result: object, item: object) -> object:
+def _compute_cfg_hash_from_result(result: object, item: object) -> str | None:
     """Compute a lightweight CFG hash from function block addresses."""
     function = _dynamic_cli_attr(result, "function", None) or _dynamic_cli_attr(item, "function", None)
     block_addrs = _dynamic_cli_attr(function, "block_addrs_set", None)
     if not block_addrs:
         return None
-    payload = ",".join(str(addr) for addr in builtins.iter(sorted(tuple(_as_iterable(block_addrs)), key=str)))
+    payload = ",".join(str(addr) for addr in builtins.iter(sorted(_as_iterable(block_addrs), key=str)))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def tail_validation_record_for_result(item: object, result: object) -> object:
+def tail_validation_record_for_result(item: object, result: object) -> dict[str, object] | None:
     """Convert one function work result into a tail-validation record."""
 
-    def _impl() -> object:
+    def _impl() -> dict[str, object]:
         snapshot = _dynamic_cli_attr(result, "tail_validation", None)
         identity = _tail_record_identity_8616(item, result)
         block_count = _dynamic_cli_attr(result, "block_count", None)
@@ -238,7 +239,7 @@ def _tail_record_identity_8616(item: object, result: object) -> dict[str, object
 
 @cython.ccall
 def _attach_tail_record_counts_8616(
-    record: object,
+    record: dict[str, object],
     block_count: object,
     byte_count: object,
     cfg_hash: object,
@@ -252,7 +253,7 @@ def _attach_tail_record_counts_8616(
 
 
 @cython.ccall
-def _missing_snapshot_tail_record_8616(identity: object, result: object) -> dict[str, object]:
+def _missing_snapshot_tail_record_8616(identity: dict[str, object], result: object) -> dict[str, object]:
     exit_detail: object
     candidate: object
     status = _dynamic_cli_attr(result, "status", None)
@@ -278,7 +279,7 @@ def _missing_snapshot_tail_record_8616(identity: object, result: object) -> dict
 def collect_tail_validation_records(
     function_tasks: Sequence[object],
     result_map: Mapping[cython.longlong, object],
-) -> object:
+) -> list[dict[str, object]]:
     """Collect tail-validation records for all selected function tasks."""
     record: object
     result: object
@@ -366,7 +367,7 @@ def emit_tail_validation_surface_summary(
     return _impl()
 
 
-def tail_validation_snapshot_for_function_run(project: object, function: object) -> object:
+def tail_validation_snapshot_for_function_run(project: object, function: object) -> dict[str, object]:
     """Return the latest tail-validation snapshot for a function run."""
     merged: dict[str, object] = {}
     fallback_snapshot = _dynamic_cli_attr(project, "_inertia_last_tail_validation_snapshot", None)
@@ -386,7 +387,7 @@ def tail_validation_snapshot_for_fallback(
     function: object,
     *,
     allow_project_fallback: cython.bint,
-) -> object:
+) -> dict[str, object]:
     """Return the snapshot available to a fallback emission lane."""
     forced_snapshot = _dynamic_cli_attr(project, "_inertia_forced_tail_validation_snapshot", None)
     if isinstance(forced_snapshot, dict):
@@ -415,7 +416,7 @@ def tail_validation_snapshot_for_fallback(
 
 
 @cython.ccall
-def tail_validation_fallback_allows_project_snapshot(kind: object) -> cython.bint:
+def tail_validation_fallback_allows_project_snapshot(kind: str) -> cython.bint:
     """Return whether a fallback lane may consult project-level snapshots."""
     return kind in TAIL_VALIDATION_FALLBACK_PROJECT_SNAPSHOT_KINDS
 
@@ -481,11 +482,11 @@ def tail_validation_cache_label(
     binary_path: Path | None,
     function_tasks: Sequence[object],
     *,
-    cache_salt: object = None,
-) -> object:
+    cache_salt: str | None = None,
+) -> str | None:
     """Build a deterministic cache label for a tail-validation summary."""
 
-    def _impl() -> object:
+    def _impl() -> str | None:
         item: object
         if binary_path is None:
             return None
@@ -521,7 +522,7 @@ def tail_validation_console_cache_path(
     binary_path: Path | None,
     function_tasks: Sequence[object],
     *,
-    cache_salt: object = None,
+    cache_salt: str | None = None,
 ) -> Path | None:
     """Return the cache path for the rendered console summary."""
     label: object
@@ -536,7 +537,7 @@ def tail_validation_detail_cache_path(
     binary_path: Path | None,
     function_tasks: Sequence[object],
     *,
-    cache_salt: object = None,
+    cache_salt: str | None = None,
 ) -> Path | None:
     """Return the cache path for the detailed summary artifact."""
     label: object
@@ -550,11 +551,11 @@ def tail_validation_display_status(
     snapshot: Mapping[str, object] | None,
     *,
     expected_stages: Sequence[str] = ("structuring", "postprocess"),
-    fallback_kind: object = None,
-) -> object:
+    fallback_kind: str | None = None,
+) -> str:
     """Return a compact validation status string for attempt reporting."""
 
-    def _impl() -> object:
+    def _impl() -> str:
         if fallback_kind is not None:
             return TailValidationDisplayStatus.FAILED.value
         if not isinstance(snapshot, Mapping) or not snapshot:
@@ -575,7 +576,7 @@ def tail_validation_display_status(
 
 
 @cython.ccall
-def _collect_failed_stages_8616(snapshot: Mapping[str, object], expected_stages: Sequence[str]) -> object:
+def _collect_failed_stages_8616(snapshot: Mapping[str, object], expected_stages: Sequence[str]) -> list[str]:
     entry: object
     status: object
     stage_name: object
@@ -602,20 +603,20 @@ def format_tail_validation_diagnostic(
     snapshot: Mapping[str, object] | None,
     *,
     function_addr: cython.longlong = 0,
-    function_name: object = "sub",
+    function_name: str = "sub",
     block_count: int | None = None,
     byte_count: int | None = None,
-    cfg_hash: object = None,
-    exit_kind: object = None,
-    exit_detail: object = None,
-) -> object:
+    cfg_hash: str | None = None,
+    exit_kind: str | None = None,
+    exit_detail: str | None = None,
+) -> list[str]:
     """Format a tail validation snapshot as human-readable diagnostic lines.
 
     Returns lines suitable for printing as stdout comments (/* ... */).
     When the snapshot is missing or uncollected, reports the exit kind/detail.
     """
 
-    def _impl() -> object:
+    def _impl() -> list[str]:
         stage_key: object
         lines: list[str] = []
         header = f"/* tail validation: {function_name} ({function_addr:#x}) */"
@@ -653,7 +654,7 @@ def format_tail_validation_diagnostic(
 
 @cython.ccall
 def _append_stage_diagnostic_lines_8616(
-    lines: object, snapshot: Mapping[str, object], stage_key: object
+    lines: list[str], snapshot: Mapping[str, object], stage_key: str
 ) -> None:
     entry: object
     mode: object

@@ -10,15 +10,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CReturn
 from angr.sim_type import SimType, SimTypeBottom, SimTypeChar, SimTypeFunction, SimTypeInt, SimTypeLong, SimTypeShort
 from archinfo import Arch
@@ -40,9 +41,6 @@ from .unused_void_return_types import (
     UnusedVoidReturnTypeResult8616,
     materialize_unused_caller_void_codegen_type_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "TerminalRegisterReturnTypeResult8616",
@@ -119,7 +117,7 @@ class _FunctionSurface8616(Protocol):
     """Third-party function metadata and blocks consumed as evidence."""
 
     addr: cython.longlong
-    block_addrs_set: object
+    block_addrs_set: set[int]
     calling_convention: object | None
     info: object
     is_prototype_guessed: cython.bint
@@ -165,12 +163,11 @@ def _refinable_generated_word_return_8616(type_: object) -> cython.bint:
 
 
 @cython.ccall
+@cython.locals(evidence=object, stats=object)
 def _terminal_result_from_byte_8616(
     byte_result: CallerObservedByteReturnTypeResult8616,
 ) -> TerminalRegisterReturnTypeResult8616:
     """Project byte evidence counters into the terminal-register result."""
-    evidence: object
-    stats: object
     evidence = byte_result.evidence
     stats = evidence.stats if evidence is not None else None
     return TerminalRegisterReturnTypeResult8616(
@@ -274,7 +271,7 @@ def _record_result_8616(
 @cython.ccall
 def _debug_return_type_candidate_8616(
     cfunc: _CFunctionSurface8616,
-    function: object,
+    function: _FunctionSurface8616 | None,
     prototype: object,
 ) -> None:
     """Emit the opt-in terminal AX return-type candidate dump."""
@@ -293,15 +290,12 @@ def _debug_return_type_candidate_8616(
 
 
 @cython.ccall
+@cython.locals(delegated=object, function=object, resolved=object, storage=object)
 def materialize_terminal_register_return_type_8616(
     project: object,
     codegen: object,
 ) -> TerminalRegisterReturnTypeResult8616:
     """Replace a guessed byte header with an unsigned word from AX evidence."""
-    delegated: object
-    function: object
-    resolved: object
-    storage: object
     project_surface = cast(_ProjectSurface8616, project)
     codegen_surface = cast(_CodegenSurface8616, codegen)
     try:

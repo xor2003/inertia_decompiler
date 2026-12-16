@@ -59,9 +59,11 @@ code and let validation report the missing fact.
 
 ## Gate Tiers
 
-Run the fast tier while editing and before handing off ordinary decompiler
-changes. The fast tier is unit-focused only; external compiler/decompiler smoke
-lanes belong to the default and expanded tiers:
+During an edit, follow the [bounded repair loop](agent-execution.md#bounded-repairs)
+and [linter cadence](agent-execution.md#linter-cadence). Run the focused
+regression before broader checks. Once the change is ready for integration,
+run the fast tier before handoff. It includes budgeted proof checks.
+External compiler/decompiler smoke lanes belong to the default and expanded tiers.
 
 ```bash
 make check-files PYTHON=./.venv/bin/python FILES="path/to/file.py path/to/test.py"

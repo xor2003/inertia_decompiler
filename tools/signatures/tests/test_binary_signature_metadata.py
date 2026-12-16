@@ -20,7 +20,7 @@ def test_signature_loader_keeps_debug_fields_empty(tmp_path, monkeypatch, matche
     project = angr.load_shellcode(b"\xc3", arch="x86")
     project._inertia_lst_metadata = "stale"
     labels = {0x10100: "runtime"} if matched else {}
-    ranges = {0x10100: (0x10100, 0x10120)} if matched else {}
+    ranges = {0x100F0: (0x100F0, 0x10100), 0x10100: (0x10100, 0x10120)} if matched else {}
     detect = Mock(return_value=(labels, ranges, ("signature_catalog",) if matched else ()))
     monkeypatch.setattr(signatures, "_detect_flair_metadata", detect)
     catalog = tmp_path / "catalog.pat"
@@ -33,7 +33,8 @@ def test_signature_loader_keeps_debug_fields_empty(tmp_path, monkeypatch, matche
     if not matched:
         assert metadata is None
         return
-    assert metadata.signature_code_addrs == frozenset(labels)
+    assert metadata.signature_code_addrs == frozenset(ranges)
+    assert 0x100F0 not in metadata.code_labels
     assert metadata.code_ranges == ranges
     assert metadata.signature_code_ranges == ranges
     assert metadata.cod_path is None

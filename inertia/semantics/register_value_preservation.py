@@ -12,20 +12,19 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol, cast
 
+import cython
 from capstone import CsError
 from capstone.x86_const import X86_OP_REG
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
-import operator
-import builtins
 
 __all__ = (
     "AxValueView8616",
@@ -53,11 +52,11 @@ class _DecodedInstruction8616(Protocol):
 
     operands: Sequence[_Operand8616]
 
-    def reg_name(self, reg_id: cython.longlong) -> object:
+    def reg_name(self, reg_id: cython.longlong) -> str:
         """Return the backend register name for ``reg_id``."""
         ...
 
-    def regs_access(self) -> object:
+    def regs_access(self) -> tuple[Sequence[int], Sequence[int]]:
         """Return exact registers read and written by this instruction."""
         ...
 
@@ -65,7 +64,7 @@ class _DecodedInstruction8616(Protocol):
 class _Instruction8616(Protocol):
     """Decoded instruction wrapper consumed at the frontend boundary."""
 
-    mnemonic: object
+    mnemonic: str
     insn: _DecodedInstruction8616
 
 
@@ -87,7 +86,7 @@ class ByteReturnExtensionKind8616(StrEnum):
 _REGISTER_VALUE_VIEWS_8616: dict[str, tuple[str, cython.longlong, cython.longlong]] = {
     name: (register.name, offset, size)
     for register in iter(Arch86_16.register_list)
-    for name, offset, size in iter(((register.name, 0, register.size), ) + tuple(register.subregisters))
+    for name, offset, size in iter(((register.name, 0, register.size), *tuple(register.subregisters)))
 }
 _REGISTER_VALUE_FAMILIES_8616: dict[str, frozenset[str]] = {
     parent: frozenset(name for name, view in builtins.iter(_REGISTER_VALUE_VIEWS_8616.items()) if operator.eq(view[0], parent))
@@ -108,7 +107,7 @@ _UNSEEN_CONTINUATION_MNEMONICS_8616: frozenset[str] = frozenset({
 
 
 @cython.ccall
-def register_value_family_8616(register: object) -> object:
+def register_value_family_8616(register: str) -> frozenset[str]:
     """Return names sharing architectural storage, including 80386 parents."""
     view: object
     normalized = register.lower()
@@ -117,7 +116,7 @@ def register_value_family_8616(register: object) -> object:
 
 
 @cython.ccall
-def register_value_projection_8616(writer: object, reader: object) -> object:
+def register_value_projection_8616(writer: str, reader: str) -> tuple[int, int] | None:
     """Return bit shift and width when a writer completely covers a reader.
 
     Storage-family membership alone is not coverage: AL excludes AH, and AX
@@ -137,7 +136,7 @@ def register_value_projection_8616(writer: object, reader: object) -> object:
 
 
 @cython.ccall
-def _register_overlap_mask_8616(tracked: object, other: object) -> int | None:
+def _register_overlap_mask_8616(tracked: str, other: str) -> int | None:
     """Return overlapping bits relative to the tracked architectural view."""
     left: object
     right: object
@@ -153,7 +152,7 @@ def _register_overlap_mask_8616(tracked: object, other: object) -> int | None:
 
 
 @cython.ccall
-def decoded_register_bit_effects_8616(instruction: object, register: object) -> object:
+def decoded_register_bit_effects_8616(instruction: object, register: str) -> tuple[int, int] | None:
     """Return incoming read and written bit masks, or refuse missing detail.
 
     Masks are relative to the requested view. Zero idioms consume no incoming
@@ -191,7 +190,7 @@ def _decoded_instruction_surface_8616(
     """Normalize wrapped test instructions and direct Capstone instructions."""
     decoded: object
     wrapped = cast(_Instruction8616, instruction)
-    candidates: object
+    candidates: tuple[_DecodedInstruction8616, ...]
     try:
         candidates = (wrapped.insn, cast(_DecodedInstruction8616, instruction))
     except (AttributeError, CsError):
@@ -206,7 +205,7 @@ def _decoded_instruction_surface_8616(
     return None
 
 
-def _same_decoded_register_pair_8616(instruction: object) -> object:
+def _same_decoded_register_pair_8616(instruction: object) -> str | None:
     """Return the normalized register repeated by a two-register instruction."""
     decoded: object
     decoded = _decoded_instruction_surface_8616(instruction)
@@ -272,7 +271,7 @@ def decoded_byte_return_extension_8616(
 @cython.ccall
 def decoded_instruction_preserves_register_value_8616(
     instruction: object,
-    register: object,
+    register: str,
 ) -> cython.bint:
     """Prove an exact same-register identity operation preserves ``register``.
 
@@ -291,7 +290,7 @@ def decoded_instruction_preserves_register_value_8616(
 @cython.ccall
 def decoded_instruction_leaves_register_untouched_8616(
     instruction: object,
-    register: object,
+    register: str,
 ) -> cython.bint:
     """Prove one decoded instruction neither reads nor writes any bit of ``register``.
 
@@ -312,14 +311,14 @@ def decoded_instruction_leaves_register_untouched_8616(
         or is_x86_16_call_mnemonic_8616(mnemonic)
     ):
         return False
-    effects = cast("tuple[int, int] | None", decoded_register_bit_effects_8616(instruction, register))
+    effects = decoded_register_bit_effects_8616(instruction, register)
     return effects is not None and effects[0] == 0 and effects[1] == 0
 
 
 @cython.ccall
 def decoded_instruction_self_clears_register_8616(
     instruction: object,
-    register: object,
+    register: str,
 ) -> cython.bint:
     """Prove a zero idiom clears every bit of the requested register view.
 

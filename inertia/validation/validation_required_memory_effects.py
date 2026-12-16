@@ -23,15 +23,16 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable
 from archinfo import Arch
@@ -42,9 +43,6 @@ from inertia.lowering.segmented_global_loads import DirectSegmentedGlobalStoreEv
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
 
 from .validation_aggregate_storage import aggregate_field_storage_8616
-import dataclasses
-import operator
-import builtins
 
 _CHILD_ATTRIBUTES_8616 = (
     "statements",
@@ -219,9 +217,9 @@ def _instruction_address_8616(node: object) -> int | None:
 
 
 @cython.ccall
+@cython.locals(callee=object)
 def _helper_width_8616(call: structured_c.CFunctionCall) -> int | None:
     """Return the byte width of one supported segmented runtime helper."""
-    callee: object
     target = call.callee_target
     if not isinstance(target, str):
         callee = call.callee_func
@@ -232,10 +230,9 @@ def _helper_width_8616(call: structured_c.CFunctionCall) -> int | None:
 
 
 @cython.ccall
+@cython.locals(constant=object, identity=object)
 def _segment_source_identity_8616(node: object) -> IRAddress | int | None:
     """Return an exact nested segment value used by a runtime helper."""
-    constant: object
-    identity: object
     constant = _constant_int_8616(node)
     if constant is not None:
         return constant & 0xFFFF
@@ -277,12 +274,12 @@ def _call_lvalue_location_8616(
 
 
 @cython.ccall
+@cython.locals(variable_type=object)
 def _memory_variable_location_8616(
     project: object,
     node: structured_c.CVariable,
 ) -> _LvalueLocation8616 | None:
     """Classify one direct global variable lvalue in the DS space."""
-    variable_type: object
     variable = node.variable
     if not isinstance(variable, SimMemoryVariable):
         return None
@@ -325,14 +322,13 @@ def _indexed_lvalue_location_8616(
 
 
 @cython.ccall
+@cython.locals(aggregate_storage=object, identity=object)
 def _segmented_lvalue_location_8616(
     project: object,
     codegen: object,
     lvalue: object,
 ) -> _LvalueLocation8616 | None:
     """Classify one final assignment lvalue without parsing rendered text."""
-    aggregate_storage: object
-    identity: object
     node = _strip_casts_8616(lvalue)
     aggregate_storage = aggregate_field_storage_8616(node)
     if aggregate_storage is not None:
@@ -395,16 +391,17 @@ def _effect_is_well_formed_8616(effect: DirectSegmentedGlobalStoreEvidence8616) 
     )
 
 
+@cython.locals(matching=object)
 def validate_required_memory_effects_8616(
     project: object,
     codegen: object,
     root: object,
 ) -> RequiredMemoryEffectValidationReport8616:
     """Verify final C covers every typed binary-proven direct segmented store."""
-    matching: object
-    required_source: object
-    effect: object
-    write: object
+    # Cython requires lexical declarations for generator captures.
+    effect: DirectSegmentedGlobalStoreEvidence8616
+    write: _FinalSegmentedWrite8616
+    required_source: IRAddress | int | None
     raw_values = _boundary_tuple_8616(
         getattr(
             codegen,

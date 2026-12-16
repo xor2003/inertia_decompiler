@@ -12,7 +12,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnaryOp,
     CVariable,
 )
-from angr.sim_type import SimTypeShort
+from angr.sim_type import SimTypeNum, SimTypeShort
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.stack_memory_ssa import (
@@ -36,6 +36,7 @@ from inertia.widening.stack_memory_objects import (
     build_x86_16_stack_memory_object_widening_artifact,
 )
 from inertia.widening.stack_subview_projection import (
+    StackSubviewProjectionStats8616,
     materialize_contained_stack_subviews_8616,
 )
 
@@ -43,6 +44,8 @@ FUNCTION_ADDR = 0x4010
 
 
 class _DummyCodegen:
+    _inertia_stack_subview_last_stats_8616: StackSubviewProjectionStats8616
+
     def __init__(self) -> None:
         self._idx = 0
         self.cfunc: SimpleNamespace | None = None
@@ -72,6 +75,7 @@ def _stack_var(
 ) -> CVariable:
     return CVariable(
         SimStackVariable(offset, size, base="bp", name=name, region=region),
+        variable_type=SimTypeNum(size * 8, False) if size in (2, 4) else None,
         codegen=codegen,
     )
 
@@ -220,6 +224,30 @@ def test_stack_subview_projection_refuses_wrong_region_and_scale() -> None:
     assert stats.failure_count == 2
     assert stats.normalized_fact_count == 1
     assert stats.classified_fact_count == stats.materialized_count == 1
+
+
+@pytest.mark.parametrize("owner_type", [None, SimTypeNum(32, False)], ids=["missing", "wrong-width"])
+def test_stack_subview_projection_refuses_invalid_owner_type(owner_type: SimTypeNum | None) -> None:
+    codegen = _DummyCodegen()
+    word = CVariable(
+        SimStackVariable(-4, 2, base="bp", name="local_4", region=FUNCTION_ADDR),
+        variable_type=owner_type,
+        codegen=codegen,
+    )
+    high_byte = _stack_var(-3, 1, "local_3", codegen)
+    assignment = CAssignment(word, high_byte, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(
+        addr=FUNCTION_ADDR,
+        statements=CStatements([assignment], codegen=codegen),
+        variables_in_use={word.variable: word, high_byte.variable: high_byte},
+    )
+    _attach_word_proof(codegen, -4)
+
+    assert materialize_contained_stack_subviews_8616(codegen) is False
+    assert assignment.rhs is high_byte
+    stats = codegen._inertia_stack_subview_last_stats_8616
+    assert stats.raw_fact_count == stats.failure_count == 1
+    assert stats.normalized_fact_count == stats.classified_fact_count == stats.materialized_count == 0
 
 
 def test_stack_subview_projection_refuses_syntax_without_widening_proof() -> None:

@@ -2539,7 +2539,14 @@ def test_real_mode_linear_global_dereference_folds_materialized_address_labels()
     assert leaked_refs == []
 
 
-def test_structuring_stage_does_not_relower_ds_globals_after_validation_boundary(monkeypatch):
+def test_structuring_stage_does_not_relower_ds_globals_after_validation_boundary():
+    from inertia.alias.indexed_address_projection import apply_x86_16_indexed_address_aliases_8616
+    from inertia.ir import IRBlock, IRFunctionArtifact
+    from inertia.ir.indexed_address_copy_evidence import collect_indexed_address_copy_evidence_8616
+    from inertia.ir.indexed_address_evidence import collect_indexed_address_evidence_8616
+    from inertia.ir.indexed_address_range_evidence import collect_indexed_loop_range_evidence_8616
+    from inertia.ir.ssa_function import build_x86_16_function_ssa
+
     project, codegen = _codegen([])
     project._inertia_structuring_enabled = True
     project._inertia_tail_validation_enabled = True
@@ -2559,8 +2566,13 @@ def test_structuring_stage_does_not_relower_ds_globals_after_validation_boundary
     codegen.cfunc.body = codegen.cfunc.statements
     before_summary = collect_x86_16_tail_validation_summary(project, codegen, mode="live_out")
 
-    monkeypatch.setattr(_structuring_stage, "_assert_alias_complete_8616", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(_structuring_stage, "_decompiler_structuring_passes_for_function", lambda *_args, **_kwargs: ())
+    addr = codegen.cfunc.addr
+    ssa = build_x86_16_function_ssa(IRFunctionArtifact(function_addr=addr, blocks=(IRBlock(addr=addr),)))
+    evidence = collect_indexed_address_evidence_8616(ssa)
+    codegen._inertia_indexed_address_evidence_8616 = evidence
+    codegen._inertia_indexed_address_copy_evidence_8616 = collect_indexed_address_copy_evidence_8616(ssa, evidence)
+    codegen._inertia_indexed_loop_range_evidence_8616 = collect_indexed_loop_range_evidence_8616(addr, ())
+    apply_x86_16_indexed_address_aliases_8616(project, codegen)
 
     changed = _structuring_stage._structuring_codegen_8616(project, codegen)
 

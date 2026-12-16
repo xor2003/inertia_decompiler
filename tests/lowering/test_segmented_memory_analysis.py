@@ -59,14 +59,15 @@ def test_missing_function_publishes_nothing():
     assert vars(codegen) == {}
 
 
-def test_analysis_preserves_full_pass_error_and_initial_counters(monkeypatch):
+def test_analysis_preserves_full_pass_error_and_initial_counters():
     _project, original = _codegen([])
+
+    class InvalidSegmentEvidence:
+        def __bool__(self):
+            raise ValueError("invalid segment evidence")
+
+    original._inertia_segment_assignments = InvalidSegmentEvidence()
     analysis = deepcopy(original)
-
-    def fail(_codegen):
-        raise ValueError("invalid segment evidence")
-
-    monkeypatch.setattr(memory, "_segment_assignments_or_empty_8616", fail)
     assert memory.apply_x86_16_segmented_memory_reasoning(original) is False
     assert memory.analyze_x86_16_segmented_memory(analysis) is False
     assert _metadata(analysis) == _metadata(original)

@@ -71,24 +71,23 @@ def test_seal_recaptures_graph_once_after_final_context_replay(
     surface = _surface()
     order = []
     consume = owner.consume_native_near_call_entry_8616
-    graph_equal = owner._graph_facts_equal_8616
+    capture = owner.capture_immutable_source_graph_facts_8616
 
     def seen_consume(*args: object, **kwargs: object) -> bool:
         order.append("consume")
         return consume(*args, **kwargs)
 
-    def seen_graph(*args: object, **kwargs: object) -> bool:
+    def seen_graph(*args, **kwargs):
         order.append("graph")
-        return graph_equal(*args, **kwargs)
+        return capture(*args, **kwargs)
 
     monkeypatch.setattr(
         owner, "consume_native_near_call_entry_8616", seen_consume)
-    monkeypatch.setattr(owner, "_graph_facts_equal_8616", seen_graph)
+    monkeypatch.setattr(owner, "capture_immutable_source_graph_facts_8616", seen_graph)
     theorem = _prove(surface)
     assert theorem.verdict is owner.ConditionalNearCallTargetVerdict8616.CONDITIONAL
-    assert order.count("graph") == 1
-    assert order[-1] == "graph"
-    assert order.index("graph") > len(order) - order[::-1].index("consume") - 1
+    # The initial snapshot and the post-replay seal each capture once.
+    assert order == ["consume", "graph", "consume", "graph"]
 
 
 @pytest.mark.parametrize("mutation", [
@@ -182,7 +181,8 @@ def test_native_snapshot_read_cannot_bypass_final_owned_seal(
 ) -> None:
     """Native freshness reads precede the last owned graph/context seal."""
     surface = _surface()
-    original = owner._capture_native_facts_8616
+    # The incoming encoding is the final live read in each native snapshot.
+    original = owner._live_call_encoding_8616
     calls = 0
 
     def mutate(*args: object, **kwargs: object) -> object:
@@ -196,7 +196,7 @@ def test_native_snapshot_read_cannot_bypass_final_owned_seal(
                 object.__setattr__(surface.context, "selector_high", 0)
         return result
 
-    monkeypatch.setattr(owner, "_capture_native_facts_8616", mutate)
+    monkeypatch.setattr(owner, "_live_call_encoding_8616", mutate)
     result = _prove(surface)
     assert calls == 2
     assert result.verdict is owner.ConditionalNearCallTargetVerdict8616.REFUSED

@@ -11,24 +11,22 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping, MutableMapping
-from dataclasses import dataclass
 from enum import StrEnum
 from types import SimpleNamespace
 from typing import Protocol, cast
 
+import cython
 from angr.sim_type import SimType, SimTypeBottom, SimTypeFunction, SimTypeLong, SimTypeShort
 from archinfo import Arch
 
 from inertia.semantics.callsite_summary import CallsiteSummary8616, summarize_x86_16_callsite
 
 from .argument_frame_base import msc_calling_convention_for_function_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "CallsitePrototypeSeedDecision8616",
@@ -70,7 +68,7 @@ class PhysicalCallsitePrototypeSeed8616:
 
     callsite_addr: cython.longlong
     target_addr: int | None
-    physical_widths: object
+    physical_widths: tuple[int, ...]
     return_width_bits: cython.longlong
 
     def matches(self, summary: CallsiteSummary8616, current: object) -> cython.bint:
@@ -165,13 +163,13 @@ def _physical_return_type_8616(project: _ProjectSurface8616, summary: CallsiteSu
     return SimTypeShort(signed=False).with_arch(project.arch)
 
 
+@cython.locals(return_width_bits=object)
 def materialize_physical_callsite_prototype_8616(
     project: object,
     callee: object,
     summary: CallsiteSummary8616,
 ) -> CallsitePrototypeSeedResult8616:
     """Materialize a physical call interface without guessing logical types."""
-    return_width_bits: object
     typed_project = cast(_ProjectSurface8616, project)
     typed_callee = cast(_CalleeSurface8616, callee)
     existing = typed_callee.prototype

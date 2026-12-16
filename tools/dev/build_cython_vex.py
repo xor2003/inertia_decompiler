@@ -20,6 +20,7 @@ import subprocess
 import sys
 import sysconfig
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +43,9 @@ def _compiler_command() -> str:
     return os.environ.get("CC", sysconfig.get_config_var("CC") or "cc")
 
 
+@lru_cache(maxsize=8)
 def _pipe_supported(command: str) -> bool:
-    """Probe ``-pipe`` on the selected compiler with an empty translation unit.
+    """Probe ``-pipe`` once per compiler command in this build process.
 
     A compiler that rejects the flag, fails to run, or times out degrades to
     the base args; portability is verified, never assumed.
@@ -65,6 +67,19 @@ def _compile_args(command: str) -> tuple[list[str], bool]:
     if supported:
         args.append(PIPE_FLAG)
     return args, supported
+
+
+def _build_flag_identity() -> dict[str, str]:
+    """Bind nondefault compiler and linker flags without retaining their raw values."""
+    flags = {
+        name: os.environ[name]
+        for name in ("CFLAGS", "CPPFLAGS", "LDFLAGS", "LDSHARED", "CCSHARED")
+        if name in os.environ
+    }
+    if not flags:
+        return {}
+    digest = hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest()
+    return {"build_flags_sha256": digest}
 
 
 def _recorded_inside_cohort_8616(cohort: Path, recorded: Path | None) -> bool:
@@ -89,7 +104,7 @@ def _drop_unverified_outputs_8616(cohort: Path, recorded: Path | None) -> None:
     honest relink. Deletion is limited to files inside this cohort only —
     a receipt-supplied path outside it is never touched.
     """
-    if _recorded_inside_cohort_8616(cohort, recorded) and recorded.is_file():
+    if recorded is not None and _recorded_inside_cohort_8616(cohort, recorded) and recorded.is_file():
         recorded.unlink()
     for candidate in cohort.glob("lib/**/*.so"):
         candidate.unlink()
@@ -148,10 +163,11 @@ def build(
     subclass acceptance, None handling, and dynamic Gymrat method binding.
     """
     from Cython import __version__ as cython_version
-    from Cython.Build import cythonize
-    from setuptools import Distribution, Extension
 
     if annotate_only:
+        from Cython.Build import cythonize
+        from setuptools import Extension
+
         annotated = cythonize(
             [Extension(module, [str(source)])],
             build_dir=str(cache / "annotation"), compiler_directives=DIRECTIVES,
@@ -170,6 +186,7 @@ def build(
         "extra_compile_args": compile_args,
         "pipe_supported": pipe_ok,
         "directives": DIRECTIVES,
+        **_build_flag_identity(),
     }
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
     cohort = cache / key
@@ -185,6 +202,10 @@ def build(
             _publish_active_manifest_8616(cache, identity)
             return hit
         _drop_unverified_outputs_8616(cohort, recorded)
+    # Keep setuptools and the Cython compiler off the verified-hit path.
+    from Cython.Build import cythonize
+    from setuptools import Distribution, Extension
+
     cohort.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(cohort)
     # Python tracebacks and annotation HTML retain source diagnostics. Emitting
@@ -194,8 +215,13 @@ def build(
     for generated in (cohort / "cgen").rglob(source.with_suffix(".c").name):
         if _recorded_inside_cohort_8616(cohort, generated):
             generated.unlink()
+    # Cython memoizes mkdir for each generated file's parent. A previous
+    # installation may have pruned cgen in this same Python process.
+    generated_root = cohort / "cgen"
+    source_directory = source.resolve().parent
+    (generated_root / source_directory.relative_to(source_directory.anchor)).mkdir(parents=True, exist_ok=True)
     # Only a verified receipt can authorize reuse after an interrupted build.
-    modules = cythonize([extension], build_dir=str(cohort / "cgen"), compiler_directives=DIRECTIVES, force=True)
+    modules = cythonize([extension], build_dir=str(generated_root), compiler_directives=DIRECTIVES, force=True)
     distribution = Distribution({"ext_modules": modules})
     command: Any = distribution.get_command_obj("build_ext")  # setuptools' dynamic command API
     command.build_lib = str(cohort / "lib")

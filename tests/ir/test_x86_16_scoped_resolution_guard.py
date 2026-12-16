@@ -8,7 +8,7 @@ and that parent-record work is performed only when its retry consumes it.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import cast
 
 import pytest
@@ -16,14 +16,23 @@ import pytest
 import inertia.ir.direct_evidence_deadline as deadline_owner
 import inertia.ir.entry_domain_call_preservation as resolver
 import inertia.ir.real16_invocation_domain as domain
+from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
+from tests.ir.source_module import load_source_module
+
+
+@pytest.fixture
+def source_resolver() -> ModuleType:
+    """Keep same-owner resolver mocks visible to the calls under test."""
+    return load_source_module("inertia.ir.entry_domain_call_preservation")
 
 
 @pytest.mark.parametrize("raise_during_effects", [False, True])
 def test_scoped_resolution_guard_spans_effect_construction(
-    monkeypatch: pytest.MonkeyPatch, raise_during_effects: bool,
+    monkeypatch: pytest.MonkeyPatch, raise_during_effects: bool, source_resolver: ModuleType,
 ) -> None:
     """Guard both reentry during construction and restoration after exceptions."""
+    resolver = source_resolver
     project = SimpleNamespace()
     scope = SimpleNamespace(coverage=None)
     head = 0x10200
@@ -134,16 +143,26 @@ def test_expired_deadline_returns_typed_callsite_budget_refusal(
 @pytest.mark.parametrize("boot_complete,has_parent", [(True, False), (True, True), (False, False), (False, True)])
 def test_records_only_for_parent_retry(
     monkeypatch: pytest.MonkeyPatch, boot_complete: bool, has_parent: bool,
+    source_resolver: ModuleType,
 ) -> None:
     """Skip irrelevant record work; keep fallback records and guard semantics."""
+    resolver = source_resolver
     events: list[str] = []
     head = 0x10000
     artifact = object()
     project = object()
     boundary = SimpleNamespace(addr=head, project=project)
-    coverage = SimpleNamespace(complete=True)
+    coverage = SimpleNamespace(complete=True, failure=None)
     boot = SimpleNamespace(failure=None if boot_complete else object(), complete=boot_complete)
-    row, record, chained = object(), object(), object()
+    parent_address = head + 16
+    row = DecodedDirectCallsite8616(
+        parent_address,
+        (SimpleNamespace(address=parent_address, size=3, bytes=bytes.fromhex("e8 ed ff")),),
+        0,
+        parent_address,
+        head,
+    )
+    record, chained = object(), object()
     session = resolver._PremiseResolution8616()
     source = SimpleNamespace(
         boot=object(),

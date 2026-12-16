@@ -1,15 +1,22 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CFunctionCall, CTypeCast, CVariable
 from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimRegisterVariable
 
 import inertia.lowering.stack_variable_display_names as stack_variable_display_names
 import inertia.postprocess.decompiler_postprocess_stage as decompiler_postprocess_stage
-from inertia.cli import cli_decompilation
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from tests.ir.source_module import load_source_module
+
+
+@pytest.fixture
+def cli_decompilation() -> ModuleType:
+    """Expose each regeneration spy through its owning module's Python call path."""
+    return load_source_module("inertia.cli.cli_decompilation")
 
 
 class _DummyCodegen:
@@ -83,7 +90,9 @@ def _call_with_unfolded_long_constant(codegen):
     )
 
 
-def test_regenerate_codegen_text_simplifies_replayed_callsite_arguments(monkeypatch):
+def test_regenerate_codegen_text_simplifies_replayed_callsite_arguments(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     codegen = _DummyCodegen()
     replay_count = 0
 
@@ -105,7 +114,9 @@ def test_regenerate_codegen_text_simplifies_replayed_callsite_arguments(monkeypa
     assert "18 << 16" not in text
 
 
-def test_regenerate_codegen_text_replays_call_arguments_after_broad_simplification(monkeypatch):
+def test_regenerate_codegen_text_replays_call_arguments_after_broad_simplification(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     stale_text = "void f(void) { consume(stale); }\n"
     correct_text = "void f(void) { consume(iDown); }\n"
     simplified_wrong_text = "void f(void) { consume(vvar_1215); }\n"
@@ -189,7 +200,9 @@ def test_regenerate_codegen_text_replays_call_arguments_after_broad_simplificati
     assert text == correct_text
 
 
-def test_render_restore_replays_call_arguments_without_pruning_stack_setup(monkeypatch):
+def test_render_restore_replays_call_arguments_without_pruning_stack_setup(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     stale_text = "void f(void) { stack[-2] = 21; ScaleRotate(vvar_324); }\n"
     candidate_text = "void f(void) { ScaleRotate(21); }\n"
     restored_text = "void f(void) { stack[-2] = 21; ScaleRotate(21); }\n"
@@ -280,7 +293,9 @@ def test_render_restore_replays_call_arguments_without_pruning_stack_setup(monke
     assert events == ["restore-call-arguments"]
 
 
-def test_callsite_finalize_enforces_structuring_identity_after_call_replay(monkeypatch):
+def test_callsite_finalize_enforces_structuring_identity_after_call_replay(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     codegen = SimpleNamespace(project=object())
     events: list[str] = []
 
@@ -311,7 +326,9 @@ def test_callsite_finalize_enforces_structuring_identity_after_call_replay(monke
     assert events == ["stack", "calls", "interfaces", "occurrences"]
 
 
-def test_regeneration_finalizes_types_after_stack_name_normalization(monkeypatch) -> None:
+def test_regeneration_finalizes_types_after_stack_name_normalization(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     """Cleanup cannot overwrite a proven return type immediately before C rendering."""
     events: list[str] = []
     cfunc = SimpleNamespace(functy=SimTypeFunction([], SimTypeChar(signed=True)))
@@ -359,7 +376,9 @@ def test_regeneration_finalizes_types_after_stack_name_normalization(monkeypatch
     assert events[-2:] == ["normalize", "finalize"]
 
 
-def test_typed_interface_finalize_replays_stack_widths_before_specialized_parameters(monkeypatch):
+def test_typed_interface_finalize_replays_stack_widths_before_specialized_parameters(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     codegen = SimpleNamespace(project=object(), cfunc=SimpleNamespace(functy=None))
     events: list[str] = []
 
@@ -390,7 +409,9 @@ def test_typed_interface_finalize_replays_stack_widths_before_specialized_parame
     assert events == ["aggregates", "stack-widths", "function-pointers", "declarations"]
 
 
-def test_regenerated_callsite_arguments_replay_through_the_bound_context_owner(monkeypatch) -> None:
+def test_regenerated_callsite_arguments_replay_through_the_bound_context_owner(
+    monkeypatch: pytest.MonkeyPatch, cli_decompilation: ModuleType,
+) -> None:
     """A bound Structuring consumer owns the replay of regenerated call arguments.
 
     Owned call-context wrappers carry capture temporaries as call arguments;

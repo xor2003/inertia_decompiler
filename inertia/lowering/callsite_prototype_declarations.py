@@ -11,15 +11,18 @@ call-argument repair, or call-body mutation.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 import re
 from collections.abc import Mapping, Sequence
 from enum import Enum
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CConstant, CFunctionCall, CUnaryOp
 from angr.knowledge_plugins.functions import Function
 from angr.sim_type import (
@@ -85,9 +88,13 @@ from .return_type_evidence import (
     collect_unobserved_callee_void_evidence_8616,
 )
 from .scalar_interface_transport import current_scalar_interface_8616
-import dataclasses
-import operator
-import builtins
+
+if TYPE_CHECKING:
+    from .interprocedural_storage_contracts import (
+        CallsiteStorageBinding8616,
+        FunctionStorageContract8616,
+        FunctionStorageResolution8616,
+    )
 
 __all__ = [
     "CallTargetIdentityStats8616",
@@ -112,7 +119,7 @@ class _CodegenSurface8616(Protocol):
 
     cfunc: object
     _inertia_callsite_summaries: object
-    _inertia_callsite_c_result_contracts_8616: object
+    _inertia_callsite_c_result_contracts_8616: dict[int, CallsiteCResultContract8616]
     _inertia_call_target_identity_stats_8616: CallTargetIdentityStats8616
 
 
@@ -166,7 +173,7 @@ class _PrototypeFunctionSurface8616(Protocol):
 class _TargetProjectSurface8616(Protocol):
     """Minimal owned project policy used to select the generated-C ABI."""
 
-    _inertia_c_target: object
+    _inertia_c_target: str
 
 
 class _TypedExpressionSurface8616(Protocol):
@@ -180,7 +187,7 @@ class _CallsiteDeclarationInterface8616:
     """Typed callsite fields that determine one generated C declaration."""
 
     target_addr: int | None
-    argument_widths: object
+    argument_widths: tuple[int, ...]
     stack_probe_helper: cython.bint
 
 
@@ -324,7 +331,7 @@ class CallsiteCResultContract8616:
     """Final C result contract for one exactly resolved structured call."""
 
     kind: CallsiteCResultKind8616
-    c_type: object
+    c_type: str
 
 
 @cython.ccall
@@ -347,7 +354,7 @@ def _structured_root_8616(cfunc: object) -> object | None:
 
 
 @cython.ccall
-def _call_name_8616(node: CFunctionCall) -> object:
+def _call_name_8616(node: CFunctionCall) -> str | None:
     """Return a valid direct-call name from typed structured-call identity."""
     callee: object
     target = node.callee_target
@@ -387,7 +394,7 @@ def _summary_for_call_8616(
     if exact is not None:
         return exact
     callsite_addr = _call_tag_addr_8616(node)
-    matches: object = (
+    matches: tuple[CallsiteSummary8616, ...] = (
         ()
         if not isinstance(callsite_addr, int)
         else tuple(summary for summary in builtins.iter(summaries.values()) if operator.eq(summary.callsite_addr, callsite_addr))
@@ -512,7 +519,7 @@ def _indirect_register_call_reg_name_8616(
     target: object,
     target_source: object,
     target_value: object,
-) -> object:
+) -> str | None:
     """Return the proven near-register name, or None when unproven."""
     if (
         summary.target_addr is not None
@@ -537,11 +544,11 @@ def _indirect_register_call_reg_name_8616(
 
 
 @cython.ccall
+@cython.locals(storage_resolution=object)
 def _storage_contract_return_decision_8616(
     project: object, target_addr: cython.longlong
 ) -> tuple[cython.bint, str | None]:
     """Resolve the storage-contract return lane: (decided, c_type)."""
-    storage_resolution: object
     storage_resolution = function_storage_resolution_8616(
         project,
         target_addr,
@@ -675,11 +682,11 @@ def canonicalize_callsite_target_identities_8616(
 @cython.ccall
 def _canonicalize_call_identity_8616(
     project: object,
-    functions: object,
+    functions: _FunctionManagerSurface8616,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
     stats: CallTargetIdentityStats8616,
-    decisions: object,
+    decisions: list[tuple[int | None, int | None, str]],
 ) -> cython.bint:
     """Rebind one call to its authoritative target identity; True when changed."""
     constant_target_addr: object
@@ -741,13 +748,13 @@ def _canonicalize_call_identity_8616(
 
 @cython.ccall
 def _canonical_target_identity_8616(
-    functions: Any,  # noqa: ANN401
+    functions: _FunctionManagerSurface8616,
     node: CFunctionCall,
     current_addr: int | None,
     authoritative_target_addr: cython.longlong,
-) -> tuple[object, object, str]:
+) -> tuple[Function | None, object, str]:
     """Resolve the canonical function object and name for a proven target."""
-    canonical_function: object
+    canonical_function: Function | None
     try:
         canonical_function = functions.function(
             addr=authoritative_target_addr,
@@ -769,7 +776,7 @@ def _canonical_target_identity_8616(
     return canonical_function, canonical_name, "materialized-function"
 
 
-def _summary_arg_widths_8616(summary: CallsiteSummary8616) -> object:
+def _summary_arg_widths_8616(summary: CallsiteSummary8616) -> tuple[int, ...] | None:
     """Return exact logical argument widths or refuse an incomplete summary."""
     if not isinstance(summary.arg_count, int) or summary.arg_count < 0:
         return None
@@ -789,7 +796,7 @@ def _summary_arg_widths_8616(summary: CallsiteSummary8616) -> object:
 @cython.ccall
 def _scalar_decl_for_width_8616(
     width: cython.longlong,
-    name: object,
+    name: str,
     signedness: StorageTrialSignedness8616 = StorageTrialSignedness8616.UNSIGNED,
 ) -> str:
     """Render a target-width scalar argument declaration."""
@@ -915,7 +922,7 @@ def _joined_return_type_8616(
     project: object,
     summary: CallsiteSummary8616,
     summaries: Sequence[CallsiteSummary8616],
-) -> object:
+) -> str | None:
     """Join caller-use evidence for one exact target or refuse ABI conflict."""
     evidence: object
     if isinstance(summary.target_addr, int):
@@ -997,25 +1004,22 @@ def _compatible_summary_8616(
 
 
 @cython.ccall
+@cython.locals(call_name=object, declaration=object, probe_declaration=object, probe_name=object)
 def _process_callsite_declaration_8616(
     project: object,
     codegen: object,
     node: CFunctionCall,
-    summary: object,
-    all_summaries: object,
-    result_contracts: object,
-    desired_by_name: object,
-    proofs_by_name: object,
-    fallback_declarations_by_name: object,
-    required_forward_decls: object,
-    ambiguous_names: object,
+    summary: CallsiteSummary8616 | None,
+    all_summaries: tuple[CallsiteSummary8616, ...],
+    result_contracts: dict[int, CallsiteCResultContract8616],
+    desired_by_name: dict[str, str],
+    proofs_by_name: dict[str, CallsiteDeclarationProof8616],
+    fallback_declarations_by_name: dict[str, set[str]],
+    required_forward_decls: set[str],
+    ambiguous_names: set[str],
 ) -> cython.longlong:
     """Process one resolved call; returns 1 when a summary was consumed."""
-    call_name: object
-    declaration: object
-    proof: object
-    probe_declaration: object
-    probe_name: object
+    proof: CallsiteDeclarationProof8616 | None
     if summary is not None and summary.stack_probe_helper:
         probe_name = _call_name_8616(node)
         probe_declaration = (
@@ -1115,10 +1119,10 @@ def _debug_callsite_declaration_refused_8616(node: CFunctionCall, summary: Calls
 def _call_return_contract_8616(
     project: object,
     summary: CallsiteSummary8616,
-    call_name: object,
-    all_summaries: object,
-    result_contracts: object,
-) -> object:
+    call_name: str | None,
+    all_summaries: tuple[CallsiteSummary8616, ...],
+    result_contracts: dict[int, CallsiteCResultContract8616],
+) -> str | None:
     """Join the call's return type and record the result contract."""
     return_type: object
     inferred_return_type = _joined_return_type_8616(project, summary, all_summaries)
@@ -1144,8 +1148,8 @@ def _debug_callsite_no_declarations_8616(
     call_count: cython.longlong,
     summaries: Mapping[cython.longlong, CallsiteSummary8616],
     matched_count: cython.longlong,
-    existing: object,
-    ambiguous_names: object,
+    existing: tuple[str, ...],
+    ambiguous_names: set[str],
 ) -> None:
     """Emit the no-declarations diagnostic when enabled."""
     if os.environ.get("INERTIA_DEBUG_CALLSITE_PROTOTYPE_DECLS") == "1":
@@ -1161,22 +1165,21 @@ def _debug_callsite_no_declarations_8616(
 
 
 @cython.ccall
+@cython.locals(declaration=object, inferred_declaration=object)
 def _select_call_declaration_8616(
     project: object,
     codegen: object,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
-    call_name: object,
-    return_type: object,
-) -> tuple[object, object, object]:
+    call_name: str | None,
+    return_type: str | None,
+) -> tuple[str | None, str | None, CallsiteDeclarationProof8616 | None]:
     """Choose the declaration for one call; also returns the runtime decl and proof.
 
     The proof is the call site's typed declaration and is ``None`` unless the
     chosen declaration is exactly its rendering.
     """
-    declaration: object
-    inferred_declaration: object
-    proof: object
+    proof: CallsiteDeclarationProof8616 | None
     runtime_declaration = (
         runtime_helper_declaration_8616(call_name, _project_c_target_8616(project))
         if call_name is not None
@@ -1193,7 +1196,7 @@ def _select_call_declaration_8616(
         if return_type is not None
         else None
     )
-    inferred_declaration = None if proof is None else cast(CallsiteDeclarationProof8616, proof).declaration
+    inferred_declaration = None if proof is None else proof.declaration
     declaration = (
         inferred_declaration
         if inferred_declaration is not None and _has_typed_aggregate_pointer_argument_8616(node)
@@ -1228,19 +1231,20 @@ def _select_call_declaration_8616(
 
 
 @cython.ccall
+@cython.locals(argument=object, name=object, previous=object)
 def _record_call_declaration_8616(
     codegen: object,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
-    declaration: object,
-    runtime_declaration: object,
-    return_type: object,
-    proof: object,
-    desired_by_name: object,
-    proofs_by_name: object,
-    fallback_declarations_by_name: object,
-    required_forward_decls: object,
-    ambiguous_names: object,
+    declaration: str,
+    runtime_declaration: str | None,
+    return_type: str | None,
+    proof: CallsiteDeclarationProof8616 | None,
+    desired_by_name: dict[str, str],
+    proofs_by_name: dict[str, CallsiteDeclarationProof8616],
+    fallback_declarations_by_name: dict[str, set[str]],
+    required_forward_decls: set[str],
+    ambiguous_names: set[str],
 ) -> None:
     """Record one call's declaration, forward decls, and conflicts.
 
@@ -1248,10 +1252,7 @@ def _record_call_declaration_8616(
     known-helper and probe declarations). Two call sites of one name whose
     renderings differ keep one declaration only while their proofs join.
     """
-    name: object
-    previous: object
-    argument: object
-    joined: object
+    joined: CallsiteDeclarationProof8616 | None
     for argument in tuple(cast(Sequence[object], node.args or ())):
         required_forward_decls.update(_argument_forward_declarations_8616(codegen, argument))
     name = _declaration_name_8616(declaration)
@@ -1269,10 +1270,10 @@ def _record_call_declaration_8616(
                     name,
                     previous,
                     declaration,
-                    cast(CallsiteDeclarationProof8616, joined).declaration,
+                    joined.declaration,
                     summary.callsite_addr,
                 )
-            desired_by_name[name] = cast(CallsiteDeclarationProof8616, joined).declaration
+            desired_by_name[name] = joined.declaration
             proofs_by_name[name] = joined
             return
         if os.environ.get("INERTIA_DEBUG_CALLSITE_PROTOTYPE_DECLS") == "1":
@@ -1292,13 +1293,13 @@ def _record_call_declaration_8616(
 
 
 @cython.ccall
-def _joined_declaration_proof_8616(previous: object, current: object) -> object:
+def _joined_declaration_proof_8616(
+    previous: CallsiteDeclarationProof8616 | None, current: CallsiteDeclarationProof8616 | None,
+) -> CallsiteDeclarationProof8616 | None:
     """Join two call sites' proofs of one name; ``None`` when either is unproven."""
     if previous is None or current is None:
         return None
-    return cast(CallsiteDeclarationProof8616, previous).joined_with(
-        cast(CallsiteDeclarationProof8616, current)
-    )
+    return previous.joined_with(current)
 
 
 @cython.ccall
@@ -1322,7 +1323,7 @@ def _resolved_call_summary_pairs_8616(
     root: object,
     summaries: Mapping[cython.longlong, CallsiteSummary8616],
     inventory: Mapping[cython.longlong, CallsiteSummary8616],
-) -> object:
+) -> list[tuple[CFunctionCall, CallsiteSummary8616 | None]]:
     """Resolve every structured call to its summary when provable."""
     summary: object
     node: object
@@ -1337,7 +1338,7 @@ def _resolved_call_summary_pairs_8616(
 
 
 def _call_name_sets_8616(
-    resolved_calls: object,
+    resolved_calls: list[tuple[CFunctionCall, CallsiteSummary8616 | None]],
 ) -> tuple[frozenset[str], frozenset[str]]:
     """Return (active call names, obsolete numeric sub_ names)."""
     active_call_names = frozenset(
@@ -1355,9 +1356,9 @@ def _call_name_sets_8616(
 
 @cython.ccall
 def _resolve_ambiguous_declarations_8616(
-    desired_by_name: object,
-    fallback_declarations_by_name: object,
-    ambiguous_names: object,
+    desired_by_name: dict[str, str],
+    fallback_declarations_by_name: dict[str, set[str]],
+    ambiguous_names: set[str],
 ) -> None:
     """Re-admit ambiguous names only when one fallback spelling survives."""
     fallback_declarations: object
@@ -1369,10 +1370,10 @@ def _resolve_ambiguous_declarations_8616(
 
 
 def _merge_prototype_declarations_8616(
-    existing: object,
-    desired_by_name: object,
-    obsolete_numeric_names: object,
-    required_forward_decls: object,
+    existing: tuple[str, ...],
+    desired_by_name: dict[str, str],
+    obsolete_numeric_names: frozenset[str],
+    required_forward_decls: set[str],
 ) -> tuple[str, ...]:
     """Merge desired declarations into the existing surface deterministically."""
     desired: object
@@ -1402,7 +1403,7 @@ def _merge_prototype_declarations_8616(
     )
 
 
-def _scalar_storage_compatible_8616(contract: object) -> cython.bint:
+def _scalar_storage_compatible_8616(contract: FunctionStorageContract8616 | None) -> cython.bint:
     """Permit C scalar interpretation only for independently proven value storage."""
     return contract is None or all(
         slot.value_class is StorageTrialValueClass8616.VALUE
@@ -1410,7 +1411,7 @@ def _scalar_storage_compatible_8616(contract: object) -> cython.bint:
     )
 
 
-def _scalar_return_width_8616(contract: object) -> int | None:
+def _scalar_return_width_8616(contract: FunctionStorageContract8616 | None) -> int | None:
     """Retain the physical width of an already proven scalar return slot."""
     if contract is None:
         return None
@@ -1418,12 +1419,11 @@ def _scalar_return_width_8616(contract: object) -> int | None:
     return returns[0].width if len(returns) == 1 else None
 
 
+@cython.locals(prototype=object, transported=object)
 def _scalar_declaration_types_8616(
-    project: object, target: int | None, widths: object, return_type: object, name: object, return_width: object,
-) -> object:
+    project: object, target: int | None, widths: tuple[int, ...], return_type: str, name: str, return_width: int | None,
+) -> tuple[tuple[StorageTrialSignedness8616, ...], str, tuple[str, ...] | None] | None:
     """Consume exact-arity scalar snapshots without overriding pointer storage."""
-    prototype: object
-    transported: object
     scalar_signedness = tuple(StorageTrialSignedness8616.UNSIGNED for _ in iter(widths))
     spellings = None
     if type(target) is int:
@@ -1448,7 +1448,9 @@ def _scalar_declaration_types_8616(
                 return None
             spellings = tuple(item.c_repr() for item in iter(prototype.args))
             scalar_signedness = tuple(
-                StorageTrialSignedness8616.SIGNED if item.signed else StorageTrialSignedness8616.UNSIGNED
+                StorageTrialSignedness8616.SIGNED
+                if cast(SimTypeInt | SimTypeChar, item).signed
+                else StorageTrialSignedness8616.UNSIGNED
                 for item in iter(prototype.args)
             )
     return scalar_signedness, return_type, spellings
@@ -1459,16 +1461,16 @@ def _declaration_proof_8616(
     codegen: object,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
-    return_type: object,
+    return_type: str,
 ) -> CallsiteDeclarationProof8616 | None:
     """Prove one call site's declaration when name, arity, widths, and arguments agree."""
-    binding: object
-    name: object
-    scalar_spellings: object
-    scalar_types: object
-    storage_contract: object
-    storage_resolution: object
-    widths: object
+    binding: CallsiteStorageBinding8616 | None
+    name: str | None
+    scalar_spellings: tuple[str, ...] | None
+    scalar_types: tuple[tuple[StorageTrialSignedness8616, ...], str, tuple[str, ...] | None] | None
+    storage_contract: FunctionStorageContract8616 | None
+    storage_resolution: FunctionStorageResolution8616 | None
+    widths: tuple[int, ...] | None
     name = _call_name_8616(node)
     widths = _summary_arg_widths_8616(summary)
     storage_contract = None
@@ -1532,9 +1534,9 @@ def _call_argument_proof_8616(
     width: cython.longlong,
     index: cython.longlong,
     name: str,
-    storage_contract: object,
-    scalar_signedness: object,
-    scalar_spellings: object,
+    storage_contract: FunctionStorageContract8616 | None,
+    scalar_signedness: tuple[StorageTrialSignedness8616, ...],
+    scalar_spellings: tuple[str, ...] | None,
 ) -> CallsiteArgumentProof8616:
     """Prove one call argument from an authoritative scalar spelling or the typed AST."""
     spelling: str
@@ -1571,8 +1573,8 @@ def _prototype_decl_8616(
     codegen: object,
     node: CFunctionCall,
     summary: CallsiteSummary8616,
-    return_type: object,
-) -> object:
+    return_type: str,
+) -> str | None:
     """Build one declaration when name, arity, widths, and arguments agree."""
     proof = _declaration_proof_8616(project, codegen, node, summary, return_type)
     return None if proof is None else proof.declaration
@@ -1598,9 +1600,9 @@ def _has_typed_aggregate_pointer_argument_8616(node: CFunctionCall) -> cython.bi
 def _program_arity_fallback_decl_8616(
     project: object,
     summary: CallsiteSummary8616,
-    name: object,
-    return_type: object,
-) -> object:
+    name: str,
+    return_type: str,
+) -> str | None:
     """Return an unprototyped declaration for a discovered but open arity census."""
     if not isinstance(summary.target_addr, int):
         return None
@@ -1615,7 +1617,7 @@ def _program_arity_fallback_decl_8616(
 
 
 @cython.ccall
-def _declaration_name_8616(declaration: object) -> object:
+def _declaration_name_8616(declaration: str) -> str | None:
     """Return the outer function name from a generated C declaration."""
     match: object
     match = _DECLARATION_NAME_RE_8616.match(declaration)
@@ -1623,7 +1625,7 @@ def _declaration_name_8616(declaration: object) -> object:
 
 
 @cython.ccall
-def _declaration_with_call_name_8616(declaration: object, call_name: object) -> object:
+def _declaration_with_call_name_8616(declaration: str, call_name: str) -> str:
     """Spell a known helper declaration with the emitted call identifier."""
     match: object
     match = _DECLARATION_NAME_RE_8616.match(declaration)
@@ -1637,7 +1639,7 @@ def _declaration_with_call_name_8616(declaration: object, call_name: object) -> 
 
 
 @cython.ccall
-def _project_c_target_8616(project: object) -> object:
+def _project_c_target_8616(project: object) -> str | None:
     """Return the configured generated-C target from the project policy."""
     try:
         target = cast(_TargetProjectSurface8616, project)._inertia_c_target

@@ -14,7 +14,10 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
+
+import builtins
+import operator
+
 import cython
 
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue
@@ -36,15 +39,13 @@ from .call_target_ssa_contracts import (
     CallTargetBindVerdict8616,
     _refuse_8616,
 )
-import operator
-import builtins
 
 
 def _unique_ssa_call_8616(
     artifact: SSAFunctionArtifact,
     caller_addr: cython.longlong,
     callsite_addr: cython.longlong,
-) -> object:
+) -> tuple[int, int, IRInstr] | CallTargetBindResult8616:
     """Return the unique well-formed SSA CALL candidate at the callsite."""
     if operator.ne(artifact.function_addr, caller_addr):
         return _refuse_8616(

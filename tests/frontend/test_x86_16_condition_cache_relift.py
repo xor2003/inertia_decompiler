@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pyvex
 from pytest import MonkeyPatch
 
 from inertia.cli.project_loading import _build_project
@@ -41,7 +42,6 @@ SLEEP_CONDITION_BLOCKS = frozenset({0x10F55, 0x10F5D, 0x10F62})
 
 def test_exact_relift_cache_requires_same_bytes_and_architecture(monkeypatch: MonkeyPatch) -> None:
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-    from inertia.ir import condition_cache_relift as relift
 
     block_addr = 0x2200
     payload = bytearray(b"\x90\x90")
@@ -59,14 +59,16 @@ def test_exact_relift_cache_requires_same_bytes_and_architecture(monkeypatch: Mo
     def load(_address: int, size: int) -> bytes:
         return bytes(payload[:size])
 
-    def direct_lift(data: bytes, address: int, architecture: object) -> None:
+    def direct_lift(data: bytes, address: int, architecture: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
         lifts.append((data, architecture))
         Instruction_ANY._inertia_module_condition_cache[address] = [condition]
 
     project = SimpleNamespace(arch=arch, loader=SimpleNamespace(memory=SimpleNamespace(load=load)))
     blocks = (ConditionReliftBlock8616(block_addr, 2),)
     expected = frozenset({block_addr})
-    monkeypatch.setattr(relift, "_direct_lift_8616", direct_lift)
+    monkeypatch.setattr(pyvex, "lift", direct_lift)
 
     first = relift_function_condition_cache_8616(project, blocks, expected)
     second = relift_function_condition_cache_8616(project, blocks, expected)
@@ -83,7 +85,6 @@ def test_exact_relift_cache_requires_same_bytes_and_architecture(monkeypatch: Mo
 
 
 def test_exact_relift_cache_reuses_typed_missing_condition_refusals(monkeypatch: MonkeyPatch) -> None:
-    from inertia.ir import condition_cache_relift as relift
 
     lifts: list[int] = []
     project = SimpleNamespace(
@@ -91,7 +92,12 @@ def test_exact_relift_cache_reuses_typed_missing_condition_refusals(monkeypatch:
         loader=SimpleNamespace(memory=SimpleNamespace(load=lambda _address, size: bytes(size))),
     )
     blocks = (ConditionReliftBlock8616(0x2300, 2),)
-    monkeypatch.setattr(relift, "_direct_lift_8616", lambda _data, address, _arch: lifts.append(address))
+    def direct_lift(data: bytes, address: int, _arch: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
+        lifts.append(address)
+
+    monkeypatch.setattr(pyvex, "lift", direct_lift)
 
     first = relift_function_condition_cache_8616(project, blocks, frozenset({0x2300}))
     second = relift_function_condition_cache_8616(project, blocks, frozenset({0x2300}))
@@ -103,7 +109,6 @@ def test_exact_relift_cache_reuses_typed_missing_condition_refusals(monkeypatch:
 
 
 def test_exact_relift_cache_refuses_vex_lift_failures(monkeypatch: MonkeyPatch) -> None:
-    from inertia.ir import condition_cache_relift as relift
 
     lifts: list[int] = []
     project = SimpleNamespace(
@@ -112,12 +117,14 @@ def test_exact_relift_cache_refuses_vex_lift_failures(monkeypatch: MonkeyPatch) 
     )
     blocks = (ConditionReliftBlock8616(0x2400, 2),)
 
-    def fail_lift(_data: bytes, address: int, _arch: object) -> None:
+    def fail_lift(data: bytes, address: int, _arch: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
         lifts.append(address)
         msg = "synthetic lift failure"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(relift, "_direct_lift_8616", fail_lift)
+    monkeypatch.setattr(pyvex, "lift", fail_lift)
 
     first = relift_function_condition_cache_8616(project, blocks, frozenset({0x2400}))
     second = relift_function_condition_cache_8616(project, blocks, frozenset({0x2400}))
@@ -147,7 +154,6 @@ def test_exact_relift_cache_evicts_oldest_entry() -> None:
 
 def test_exact_relift_refuses_missing_expected_condition_and_restores_lifter_state(monkeypatch) -> None:
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-    from inertia.ir import condition_cache_relift as relift
 
     condition_cache: dict[int, list[ConditionIR]] = {0x2000: []}
     pending_sources: dict[int, object] = {}
@@ -161,7 +167,11 @@ def test_exact_relift_refuses_missing_expected_condition_and_restores_lifter_sta
     monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_affine_state_snapshots_8616", affine_snapshots)
     monkeypatch.setattr(Instruction_ANY, "_inertia_condition_index_reg_state_8616", index_state)
     monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_value_state_8616", value_state)
-    monkeypatch.setattr(relift, "_direct_lift_8616", lambda *_args: None)
+    def direct_lift(data: bytes, _address: int, _arch: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
+
+    monkeypatch.setattr(pyvex, "lift", direct_lift)
     project = SimpleNamespace(
         arch=object(),
         loader=SimpleNamespace(memory=SimpleNamespace(load=lambda _addr, size: bytes(size))),
@@ -278,7 +288,6 @@ def test_transfer_refreshes_empty_condition_owner_cache_without_pending_evidence
 
 def test_transfer_rejects_complete_ambient_cache_from_rebased_sibling(monkeypatch: MonkeyPatch) -> None:
     from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-    from inertia.ir import condition_cache_relift as relift
 
     def condition(lhs: str) -> ConditionIR:
         return ConditionIR(
@@ -312,12 +321,14 @@ def test_transfer_rejects_complete_ambient_cache_from_rebased_sibling(monkeypatc
         kb=SimpleNamespace(functions=SimpleNamespace(function=lambda **_kwargs: function)),
     )
 
-    def direct_lift(_data: bytes, address: int, _arch: object) -> None:
+    def direct_lift(data: bytes, address: int, _arch: object, *, max_bytes: int, opt_level: int) -> None:
+        assert max_bytes == len(data)
+        assert opt_level == 0
         Instruction_ANY._inertia_module_condition_cache[address] = [current]
 
     monkeypatch.setattr(Instruction_ANY, "_inertia_module_condition_cache", {0x4010: [stale]})
     monkeypatch.setattr(Instruction_ANY, "_inertia_pending_condition_sources_by_addr", {})
-    monkeypatch.setattr(relift, "_direct_lift_8616", direct_lift)
+    monkeypatch.setattr(pyvex, "lift", direct_lift)
 
     codegen = SimpleNamespace()
     transferred = transfer_typed_conditions_to_codegen_8616(project, 0x4010, codegen)

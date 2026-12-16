@@ -36,6 +36,11 @@ def test_refresh_before_import(tmp_path):
     assert first.returncode == 0, first.stderr
     assert first.stdout.startswith("1 ") and ".so" in first.stdout
     extension = Path(first.stdout.strip().split(" ", 1)[1])
+    installed = extension.stat()
+    repeat = run("-m", "tools.dev.build_cython_module", "inertia.sample", "inertia")
+    assert repeat.returncode == 0, repeat.stderr
+    assert sum(line.startswith("REUSED ") for line in repeat.stdout.splitlines()) == 2
+    assert os.path.samestat(installed, extension.stat())
     os.removexattr(extension, "user.inertia.source_sha256")
     legacy = run("-c", check)
     assert legacy.stdout == first.stdout and "INSTALLED" not in legacy.stderr

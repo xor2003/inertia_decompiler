@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Layer: development diagnostics.
+"""Layer: Tooling.
 
 Responsibility: run one direct-lane decompilation in this process with typed
 tracing wrappers on the declared-entry, readiness and branch-condition owners,

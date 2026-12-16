@@ -7,13 +7,12 @@ contract; do not infer call semantics from library names or source listings.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 from pathlib import Path
 from typing import Any, cast
 
 import angr
+import cython
 
 from inertia.cli.lst_extract import LSTMetadata
 from inertia.cli.sidecar_parsers import _detect_flair_metadata
@@ -35,7 +34,7 @@ def load_binary_signature_metadata(
         metadata = LSTMetadata(
             data_labels={}, code_labels=labels, code_ranges=ranges,
             signature_code_ranges=dict(ranges),
-            signature_code_addrs=frozenset(labels), absolute_addrs=True,
+            signature_code_addrs=frozenset(labels).union(ranges), absolute_addrs=True,
             source_format="+".join(dict.fromkeys(formats)),
         )
         for addr, name in labels.items():

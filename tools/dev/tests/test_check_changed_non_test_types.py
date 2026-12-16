@@ -410,6 +410,32 @@ def test_changed_explicit_type_alias_assignment_is_allowed(monkeypatch, tmp_path
     assert diagnostics == []
 
 
+def test_only_simple_named_typevar_declarations_supply_their_own_type(monkeypatch, tmp_path):
+    """Preserve mypyc-compatible TypeVar declarations and reject lookalike values."""
+    module = _write_module(
+        tmp_path / "module.py",
+        "import typing\n"
+        'Item = typing.TypeVar("Item", bound=int)\n'
+        'Wrong = typing.TypeVar("Other")\n'
+        'Value = factory.TypeVar("Value")\n'
+        'First = Second = typing.TypeVar("First")\n'
+        "class Contract:\n"
+        '    Field = typing.TypeVar("Field")\n',
+    )
+    monkeypatch.setattr(check_changed_non_test_types, "_tracked_by_git", lambda _path: True)
+    monkeypatch.setattr(check_changed_non_test_types, "_changed_lines", lambda _path: set(range(1, 8)))
+
+    diagnostics = check_changed_non_test_types._changed_public_assignments_missing_annotations(module)
+
+    assert diagnostics == [
+        f"{module}:3: Wrong missing annotation",
+        f"{module}:4: Value missing annotation",
+        f"{module}:5: First missing annotation",
+        f"{module}:5: Second missing annotation",
+        f"{module}:7: Contract.Field missing annotation",
+    ]
+
+
 def test_changed_public_class_assignment_without_annotation_is_rejected(monkeypatch, tmp_path):
     module = _write_module(
         tmp_path / "module.py",

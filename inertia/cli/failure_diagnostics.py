@@ -264,6 +264,36 @@ def _status_text_8616(status: object) -> str:
     return str(status)
 
 
+@dataclasses.dataclass(frozen=True)
+class _TailFailureDiagnostic8616:
+    """Snapshot evidence for reporting only, independent of retry policy."""
+
+    message: str
+    layer: str
+    function_addr: object
+    details: dict[str, object]
+
+
+def _tail_failure_diagnostic_8616(
+    snapshot: object, function_addr: object,
+) -> _TailFailureDiagnostic8616 | None:
+    """Retain the first changed stage and its original structured failures."""
+    if not isinstance(snapshot, Mapping):
+        return None
+    for layer in ("structuring", "postprocess"):
+        stage = snapshot.get(layer)
+        if not isinstance(stage, Mapping) or stage.get("status") != "changed":
+            continue
+        message = stage.get("summary_text") or stage.get("verdict")
+        if not isinstance(message, str) or not message:
+            continue
+        return _TailFailureDiagnostic8616(
+            message, layer, function_addr,
+            {key: stage[key] for key in ("status", "mode", "semantic_failures", "delta", "verdict") if key in stage},
+        )
+    return None
+
+
 @cython.ccall
 def record_function_diagnostic_8616(
     *,
@@ -281,6 +311,7 @@ def record_function_diagnostic_8616(
     tail_validation_status: object = None,
     tail_validation_modes: object = (),
     terminal_failure: object = None,
+    tail_validation_snapshot: object = None,
 ) -> object:
     """Retain one work-item outcome and its terminal failure evidence.
 
@@ -297,6 +328,8 @@ def record_function_diagnostic_8616(
     encoded: object
     if not _STATE_8616.enabled:
         return None
+    if terminal_failure is None and _status_text_8616(status) == "validation_failed":
+        terminal_failure = _tail_failure_diagnostic_8616(tail_validation_snapshot, function_addr)
     details = terminal_failure.details if terminal_failure is not None else None
     status_text = _status_text_8616(status)
     record = FunctionDiagnosticRecord8616(

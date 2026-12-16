@@ -9,16 +9,16 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-import threading
-from collections import OrderedDict
-from dataclasses import dataclass, replace
-
-from .core import IRAddress, IRAtom, IRBinaryValue, IRBlock, IRCondition, IRInstr, IRValue, MemSpace
 import dataclasses
 import operator
+import threading
+from collections import OrderedDict
+from dataclasses import replace
+
+import cython
+
+from .core import IRAddress, IRAtom, IRBinaryValue, IRBlock, IRCondition, IRInstr, IRValue, MemSpace
 
 __all__ = ["SSABinding", "SSABlock", "build_x86_16_block_local_ssa"]
 
@@ -53,8 +53,8 @@ class SSABlock:
     """Block-local SSA view of typed IR instructions and definitions."""
 
     addr: cython.longlong
-    instrs: object
-    bindings: object
+    instrs: tuple[IRInstr, ...]
+    bindings: tuple[SSABinding, ...]
     refusals: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
@@ -127,7 +127,7 @@ def _versioned(value: IRValue, version: cython.longlong) -> IRValue:
 @cython.ccall
 def _rewrite_binary_value(
     value: IRBinaryValue,
-    versions: object,
+    versions: dict[_VersionKey, cython.longlong],
     snapshots: _TemporarySnapshots,
     definitions: _CurrentDefinitions,
 ) -> IRBinaryValue:
@@ -142,7 +142,7 @@ def _rewrite_binary_value(
 @cython.ccall
 def _rewrite_value_expression(
     value: IRValue | IRBinaryValue,
-    versions: object,
+    versions: dict[_VersionKey, cython.longlong],
     snapshots: _TemporarySnapshots,
     definitions: _CurrentDefinitions,
 ) -> IRValue | IRBinaryValue:
@@ -155,7 +155,7 @@ def _rewrite_value_expression(
 @cython.ccall
 def _rewrite_value(
     value: IRValue,
-    versions: object,
+    versions: dict[_VersionKey, cython.longlong],
     snapshots: _TemporarySnapshots,
     definitions: _CurrentDefinitions,
 ) -> IRValue:
@@ -195,7 +195,7 @@ def _rewrite_value(
 
 def _rewrite_atom(
     atom: IRAtom,
-    versions: object,
+    versions: dict[_VersionKey, cython.longlong],
     snapshots: _TemporarySnapshots,
     definitions: _CurrentDefinitions,
 ) -> IRAtom:
@@ -227,8 +227,8 @@ def _rewrite_atom(
 @cython.ccall
 def _record_temporary_snapshot(
     instruction: IRInstr,
-    destination: object,
-    arguments: object,
+    destination: IRValue | None,
+    arguments: tuple[IRAtom, ...],
     snapshots: _TemporarySnapshots,
 ) -> None:
     """Record the exact scalar version captured by one VEX temporary MOV."""
@@ -267,7 +267,7 @@ def _build_x86_16_block_local_ssa_uncached(block: IRBlock) -> SSABlock:
     Callee output and preservation evidence is separate; this builder does not
     infer either by manufacturing a definition of the target.
     """
-    rewritten_dst: object
+    rewritten_dst: IRValue | None
     arg: object
     index: object
     instr: object

@@ -161,19 +161,23 @@ def test_nested_direct_call_closes_through_the_verified_return() -> None:
 
 def test_revoked_parent_after_nested_replay_is_a_refusal(monkeypatch):
     """Do not submit a newly invalid invocation to the segment-state solver."""
+    from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
+
     world = _nested_world()
-    original = owner._nested_callsite_proof_8616
+    original = SegmentCallPreservationResult8616.complete_for
     revoked = False
 
-    def revoke(*args, **kwargs):
+    def revoke(proof, scope):
         nonlocal revoked
-        proof = original(*args, **kwargs)
-        if proof is not None:
+        complete = original(proof, scope)
+        # This method dispatch is shared by source and compiled callers. Revoke
+        # only after the actual nested 1060h CALL proof has authenticated.
+        if complete and proof.callsite_addr == 0x1060 and not revoked:
             world[0].loader.memory.store(0x1050, bytes.fromhex('5affe2'))
             revoked = True
-        return proof
+        return complete
 
-    monkeypatch.setattr(owner, '_nested_callsite_proof_8616', revoke)
+    monkeypatch.setattr(SegmentCallPreservationResult8616, "complete_for", revoke)
     records = _collect(world)
     assert revoked
     assert records[1].failure is not None

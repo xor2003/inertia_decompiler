@@ -1978,7 +1978,9 @@ def _repair_x86_16_function_graph_8616(
     block_addrs, seed_max_byte = gates
 
     bounds = _graph_repair_scan_bounds_8616(entry_addr, exact_region, block_addrs, seed_max_byte)
-    discovery = _discover_graph_repair_region_8616(project, entry_addr, bounds, debug_indirect)
+    discovery = _recover_repair_region_8616(
+        project, entry_addr, bounds, debug_indirect, allow_retry=exact_region is None,
+    )
 
     if discovery.indirect_artifact is not None:
         function_info = _dynamic_attr(function, "info", None)
@@ -2041,8 +2043,8 @@ class _GraphRepairScanBounds8616:
 class _GraphRepairDiscovery8616:
     """Discovered blocks, edges, and indirect-jump evidence for graph repair."""
 
-    blocks: object
-    edges: object
+    blocks: dict[int, _AngrBlock]
+    edges: set[tuple[int, int]]
     indirect_artifact: object | None
     clip_ends: object = field(default_factory=dict)
 
@@ -2157,6 +2159,46 @@ def _graph_repair_block_addrs_8616(
     return block_addrs, seed_max_byte
 
 
+_MAX_GRAPH_REPAIR_BYTES = 0x2000
+
+
+def _recover_repair_region_8616(
+    project: angr.Project,
+    entry_addr: int,
+    bounds: _GraphRepairScanBounds8616,
+    debug_indirect: bool,
+    *,
+    allow_retry: bool,
+) -> _GraphRepairDiscovery8616:
+    """Retry a bounded lift when a reached successor failed to fit the scan.
+
+    A short seed may leave too few bytes to decode the next CALL. Recompute
+    the whole graph so indirect evidence belongs to the same scan. Keep a
+    retry only if it resolves an existing edge without losing earlier blocks.
+    """
+    discovery = _discover_graph_repair_region_8616(project, entry_addr, bounds, debug_indirect)
+    while allow_retry and bounds.scan_limit < _MAX_GRAPH_REPAIR_BYTES:
+        missing = {
+            target for _, target in discovery.edges
+            if bounds.contains(target) and target not in discovery.blocks
+        }
+        if not missing:
+            break
+        limit = min(_MAX_GRAPH_REPAIR_BYTES, bounds.scan_limit * 2)
+        bounds = _GraphRepairScanBounds8616(
+            bounds.start_bound, bounds.end_bound + limit - bounds.scan_limit, limit,
+        )
+        candidate = _discover_graph_repair_region_8616(project, entry_addr, bounds, debug_indirect)
+        if (
+            missing.isdisjoint(candidate.blocks)
+            or not discovery.blocks.keys() <= candidate.blocks.keys()
+            or not discovery.edges.issubset(candidate.edges)
+        ):
+            break
+        discovery = candidate
+    return discovery
+
+
 @cython.ccall
 def _graph_repair_scan_bounds_8616(
     entry_addr: cython.longlong,
@@ -2168,10 +2210,10 @@ def _graph_repair_scan_bounds_8616(
     if exact_region is not None and exact_region[0] <= entry_addr < exact_region[1]:
         start_bound = exact_region[0]
         exact_size = max(1, exact_region[1] - exact_region[0])
-        scan_limit = max(0x200, min(0x2000, exact_size * 4))
+        scan_limit = max(0x200, min(_MAX_GRAPH_REPAIR_BYTES, exact_size * 4))
         end_bound = start_bound + scan_limit
     else:
-        scan_limit = max(0x200, min(0x2000, max(0x200, seed_max_byte * 4)))
+        scan_limit = max(0x200, min(_MAX_GRAPH_REPAIR_BYTES, max(0x200, seed_max_byte * 4)))
         start_bound = max(min(block_addrs), entry_addr - 0x100)
         end_bound = max(block_addrs) + scan_limit
     return _GraphRepairScanBounds8616(start_bound, end_bound, scan_limit)

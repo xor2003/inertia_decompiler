@@ -20,7 +20,7 @@ import dataclasses
 import operator
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
@@ -81,6 +81,9 @@ from .validation_call_stack_inputs import (
     CallStackInputValidation8616,
     validate_call_stack_inputs_8616,
 )
+
+if TYPE_CHECKING:
+    from inertia.lowering.stack_function_coordinates import FunctionStackArgumentCoordinate8616
 
 __all__ = [
     "CallArgumentClassIssue8616",
@@ -235,7 +238,7 @@ class FunctionParameterIssue8616:
     expected_class: CallsiteArgumentClass8616 | None = None
     actual_class: CallsiteArgumentClass8616 | None = None
 
-    def token(self) -> object:
+    def token(self) -> str:
         """Return a deterministic failure token for tail-validation reports."""
         prefix = (
             f"function-parameter:{self.kind}:function={self.function_addr:#x}:"
@@ -386,8 +389,8 @@ class CallInterfaceIssue8616:
     actual_argument_count: int | None
     physical_argument_widths: tuple[cython.longlong, ...] = ()
     logical_argument_widths: tuple[cython.longlong, ...] = ()
-    actual_argument_widths: object = None
-    prototype_argument_widths: object = None
+    actual_argument_widths: tuple[int, ...] | None = None
+    prototype_argument_widths: tuple[int, ...] | None = None
     prototype_variadic: bool | None = None
 
     def token(self) -> str:
@@ -432,7 +435,7 @@ class CallInterfaceValidationReport8616:
         """Return whether every classified final call has the proven arity."""
         return self.failure_count == 0 and operator.eq(self.classified_fact_count, self.materialized_count)
 
-    def issue_tokens(self) -> object:
+    def issue_tokens(self) -> tuple[str, ...]:
         """Return deterministic issue tokens for canonical tail snapshots."""
         return (tuple(issue.token() for issue in iter(self.issues))
                 + tuple(issue.token() for issue in iter(self.architectural_stack_issues)))
@@ -447,7 +450,7 @@ class RequiredCallsiteValidationReport8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    missing_calls: object
+    missing_calls: tuple[str, ...]
 
     @property
     def passed(self) -> cython.bint:
@@ -469,7 +472,7 @@ class RequiredCallValidationSurface8616:
     """Canonical required-call matches shared by one validation request."""
 
     raw_summary_count: cython.longlong
-    matches: object
+    matches: tuple[RequiredCallMatch8616, ...]
 
 
 @cython.ccall
@@ -551,14 +554,11 @@ def _parameter_evidence_8616(
 
 
 @cython.ccall
+@cython.locals(arg_type=object, cvar=object, function_projection=object, index=object)
 def _final_function_parameters_8616(
     codegen: object,
 ) -> tuple[int | None, dict[int, _FinalFunctionParameter8616] | None]:
     """Map final parameter types and ABI storage by exact positive BP offset."""
-    function_projection: object
-    arg_type: object
-    cvar: object
-    index: object
     try:
         cfunc = cast(_CodegenFunctionSurface8616, codegen).cfunc
         surface = cast(_CFunctionParameterSurface8616, cfunc)
@@ -637,7 +637,7 @@ def _normalized_arg_list_8616(surface: _CFunctionParameterSurface8616) -> tuple[
 def _parameter_bp_offset_8616(
     codegen: object,
     variable: object,
-    projected_argument: object,
+    projected_argument: FunctionStackArgumentCoordinate8616 | None,
 ) -> int | None:
     """Return a proven machine-BP coordinate across the skipped-import boundary."""
     if not isinstance(variable, SimStackVariable):
@@ -661,7 +661,7 @@ def _parameter_entry_refused_8616(
     bp_offset: int | None,
     first_argument_bp_offset: cython.longlong,
     arg_type: object,
-    by_offset: object,
+    by_offset: dict[int, _FinalFunctionParameter8616],
 ) -> cython.bint:
     return (
         not isinstance(variable, SimStackVariable)
@@ -758,7 +758,7 @@ def validate_function_parameters_8616(
     issues: list[FunctionParameterIssue8616] = []
     classified_count = 0
     materialized_count = 0
-    for stack_offset, widths in sorted(tuple(widths_by_offset.items())):
+    for stack_offset, widths in sorted(widths_by_offset.items()):
         if len(widths) != 1:
             issues.append(
                 FunctionParameterIssue8616(
@@ -942,8 +942,8 @@ def _required_summary_token_8616(summary: CallsiteSummary8616) -> str:
 
 
 def _canonical_required_summary_items_8616(
-    required: object,
-    calls: object,
+    required: tuple[tuple[int, CallsiteSummary8616], ...],
+    calls: tuple[CFunctionCall, ...],
 ) -> tuple[tuple[cython.longlong, CallsiteSummary8616], ...]:
     """Collapse identical clone metadata while preferring surviving node identity."""
     duplicate_index: object
@@ -979,6 +979,7 @@ def _canonical_required_summary_items_8616(
 
 
 @cython.ccall
+@cython.locals(node_callsite=object, node_target=object)
 def _call_matches_summary_identity_8616(
     node: CFunctionCall,
     summary_key: cython.longlong,
@@ -986,14 +987,12 @@ def _call_matches_summary_identity_8616(
     project: object,
 ) -> cython.bint:
     """Accept an object-ID match only with corroborating callsite evidence."""
-    node_callsite: object
-    node_target: object
     if operator.ne(id(node), summary_key):
         return False
     node_callsite = _callsite_addr_8616(node)
     if node_callsite is not None:
         summary_callsite = summary.callsite_addr
-        return isinstance(summary_callsite, int) and operator.eq(node_callsite, summary_callsite)
+        return bool(isinstance(summary_callsite, int) and operator.eq(node_callsite, summary_callsite))
     node_target = _callee_addr_8616(node)
     if node_target is None:
         return False
@@ -1018,7 +1017,7 @@ def _call_matches_resolved_target_name_8616(
     """Match a detached call node only through resolved target name and arity."""
     node_name: object
     original_project: object
-    target_name: object
+    target_name: str | None
     candidate_project: object
     target_addr = summary.target_addr
     if not isinstance(target_addr, int):
@@ -1041,7 +1040,7 @@ def _call_matches_resolved_target_name_8616(
                 addr=normalized_target,
                 create=False,
             )
-            candidate_name = cast(Any, function).name
+            candidate_name = function.name
         except (AttributeError, TypeError):
             continue
         if isinstance(candidate_name, str):
@@ -1240,7 +1239,7 @@ def _type_width_bytes_8616(type_surface: object, project: object) -> int | None:
 def _materialized_argument_widths_8616(
     call: CFunctionCall,
     project: object,
-) -> object:
+) -> tuple[int, ...] | None:
     """Return exact byte widths for every final structured-C argument."""
     arguments: object
     width: object
@@ -1266,7 +1265,7 @@ def _target_prototype_argument_shape_8616(
     call: CFunctionCall,
     project: object,
     target_addr: int | None = None,
-) -> object:
+) -> tuple[tuple[int, ...], bool] | None:
     """Return fixed byte widths and variadic status from the target prototype."""
     callee: object
     width: object
@@ -1274,7 +1273,7 @@ def _target_prototype_argument_shape_8616(
     callee = call.callee_func
     if callee is None and isinstance(target_addr, int):
         try:
-            functions = cast(Any, cast(Any, project).kb).functions
+            functions = cast(Any, project).kb.functions
             callee = functions.function(addr=target_addr, create=False)
         except (AttributeError, TypeError):
             callee = None
@@ -1302,7 +1301,7 @@ def _target_prototype_argument_shape_8616(
 
 
 @cython.ccall
-def _materialized_arguments_8616(call: CFunctionCall) -> object:
+def _materialized_arguments_8616(call: CFunctionCall) -> tuple[object, ...] | None:
     """Return final arguments from the third-party structured-C call surface."""
     args: object
     args = call.args
@@ -1370,9 +1369,9 @@ def validate_call_argument_classes_8616(
 def _resolve_required_call_match_8616(
     summary_key: cython.longlong,
     summary: CallsiteSummary8616,
-    required: object,
-    available: object,
-    matches: object,
+    required: tuple[tuple[int, CallsiteSummary8616], ...],
+    available: list[CFunctionCall],
+    matches: list[RequiredCallMatch8616],
     project: object | None,
 ) -> int | None:
     match_index: object
@@ -1440,9 +1439,9 @@ def _resolve_required_call_match_8616(
 @cython.ccall
 def _disambiguate_named_call_match_8616(
     summary: CallsiteSummary8616,
-    required: object,
-    available: object,
-    named_matches: object,
+    required: tuple[tuple[int, CallsiteSummary8616], ...],
+    available: list[CFunctionCall],
+    named_matches: list[int],
 ) -> int | None:
     same_target_callsites = {
         other_summary.callsite_addr
@@ -1467,14 +1466,14 @@ def _disambiguate_named_call_match_8616(
 
 
 @cython.ccall
+@cython.locals(callee=object)
 def _expected_call_callee_8616(
-    summary: CallsiteSummary8616, call: CFunctionCall, project: object
+    summary: CallsiteSummary8616, call: CFunctionCall, project: object | None
 ) -> object | None:
-    callee: object
     callee = call.callee_func
     if callee is None and project is not None and isinstance(summary.target_addr, int):
         try:
-            functions = cast(Any, cast(Any, project).kb).functions
+            functions = cast(Any, project).kb.functions
             callee = functions.function(addr=summary.target_addr, create=False)
         except (AttributeError, TypeError):
             callee = None
@@ -1482,12 +1481,12 @@ def _expected_call_callee_8616(
 
 
 @cython.ccall
+@cython.locals(helper_widths=object)
 def _logical_helper_widths_8616(
-    summary: CallsiteSummary8616, project: object, helper_name: object
+    summary: CallsiteSummary8616, project: object | None, helper_name: str | None
 ) -> tuple[tuple[int, ...] | None, str | None]:
-    helper_widths: object
     helper_widths = known_helper_logical_argument_widths_8616(helper_name)
-    metadata_name: object = None
+    metadata_name: str | None = None
     if helper_widths is None and project is not None and isinstance(summary.target_addr, int):
         metadata_name = callsite_target_name_for_project_8616(project, summary.target_addr)
         helper_widths = known_helper_logical_argument_widths_8616(metadata_name)
@@ -1495,7 +1494,7 @@ def _logical_helper_widths_8616(
 
 
 @cython.ccall
-def _prototype_arg_count_8616(callee: object) -> int | None:
+def _prototype_arg_count_8616(callee: object | None) -> int | None:
     if callee is None:
         return None
     try:
@@ -1513,8 +1512,8 @@ def _prototype_arg_count_8616(callee: object) -> int | None:
 
 
 def _classified_argument_entries_8616(
-    proven_matches: object,
-) -> object:
+    proven_matches: tuple[RequiredCallMatch8616, ...],
+) -> list[tuple[RequiredCallMatch8616, int, CallsiteArgumentClass8616, object]]:
     arguments: object
     match: object
     classified: list[tuple[RequiredCallMatch8616, cython.longlong, CallsiteArgumentClass8616, object]] = []
@@ -1531,12 +1530,11 @@ def _classified_argument_entries_8616(
     return classified
 
 
+@cython.locals(arguments=object, dependencies=object)
 def _collect_source_facts_8616(
-    codegen: object, root: object, matches: object
+    codegen: object, root: object, matches: tuple[RequiredCallMatch8616, ...]
 ) -> tuple[list[tuple[RequiredCallMatch8616, CallArgumentSourceDependencyFact8616]], cython.longlong, cython.longlong]:
-    arguments: object
-    dependencies: object
-    match: object
+    match: RequiredCallMatch8616
     source_facts: list[tuple[RequiredCallMatch8616, CallArgumentSourceDependencyFact8616]] = []
     raw_source_fact_count = 0
     normalized_source_fact_count = 0
@@ -1558,7 +1556,7 @@ def _collect_source_facts_8616(
 
 @cython.ccall
 def _call_argument_class_issues_8616(
-    classified: object,
+    classified: list[tuple[RequiredCallMatch8616, int, CallsiteArgumentClass8616, object]],
 ) -> tuple[list[CallArgumentClassIssue8616 | CallArgumentSourceIssue8616], cython.longlong]:
     actual_class: object
     argument: object
@@ -1601,11 +1599,10 @@ def _call_argument_class_issues_8616(
 
 
 @cython.ccall
+@cython.locals(match=object, source_fact=object)
 def _call_argument_source_issues_8616(
-    source_facts: object,
+    source_facts: list[tuple[RequiredCallMatch8616, CallArgumentSourceDependencyFact8616]],
 ) -> tuple[list[CallArgumentClassIssue8616 | CallArgumentSourceIssue8616], cython.longlong]:
-    match: object
-    source_fact: object
     issues: list[CallArgumentClassIssue8616 | CallArgumentSourceIssue8616] = []
     materialized_count = 0
     for match, source_fact in source_facts:
@@ -1630,8 +1627,8 @@ def _call_argument_source_issues_8616(
 
 @cython.ccall
 def _interface_classified_matches_8616(
-    matched: object, project: object | None
-) -> object:
+    matched: tuple[RequiredCallMatch8616, ...], project: object | None
+) -> list[tuple[RequiredCallMatch8616, int]]:
     expected_count: object
     match: object
     classified: list[tuple[RequiredCallMatch8616, cython.longlong]] = []
@@ -1648,7 +1645,7 @@ def _interface_classified_matches_8616(
 
 @cython.ccall
 def _interface_match_issues_8616(
-    classified: object, project: object | None
+    classified: list[tuple[RequiredCallMatch8616, int]], project: object | None
 ) -> tuple[list[CallInterfaceIssue8616], cython.longlong]:
     actual_count: object
     issue: object

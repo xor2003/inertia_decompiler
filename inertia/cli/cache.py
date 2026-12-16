@@ -6,16 +6,18 @@ Responsibility: derive cache keys from binary, sidecar, and implementation finge
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import hashlib
 import json
+import operator
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager as contextmanager
 from functools import lru_cache as lru_cache
 from pathlib import Path
+
+import cython
 
 import inertia as inertia
 from inertia.cli.cache_file_digest import (
@@ -50,8 +52,6 @@ from inertia.cli.cache_source_manifest import (
     RecoveryCacheSourceScope8616,
 )
 from inertia.cli.external_unpacker_cache import deark_cache_identity as deark_cache_identity
-import operator
-import builtins
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -185,7 +185,7 @@ def _production_decompiler_source_files() -> tuple[Path, ...]:
     return tuple(sorted(discovered))
 
 
-_PRODUCTION_DECOMPILER_SOURCE_FILES: object = _production_decompiler_source_files()
+_PRODUCTION_DECOMPILER_SOURCE_FILES: tuple[Path, ...] = _production_decompiler_source_files()
 RECOVERY_CACHE_SOURCE_FILES: tuple[Path, ...] = tuple(
     sorted(set(BASE_RECOVERY_CACHE_SOURCE_FILES) | set(_PRODUCTION_DECOMPILER_SOURCE_FILES))
 )
@@ -195,36 +195,36 @@ DECOMPILATION_CACHE_SOURCE_FILES: tuple[Path, ...] = tuple(
 
 
 @cython.ccall
-def _cache_sha256_file(path: Path) -> object:
+def _cache_sha256_file(path: Path) -> str:
     """Return an exact content digest with bounded process-local reuse."""
     return cache_file_digest_8616(path).sha256
 
 
 @cython.ccall
-def _cache_file_fingerprint(path: Path | None) -> object:
+def _cache_file_fingerprint(path: Path | None) -> dict[str, object] | None:
     """Preserve the cache module's path-qualified fingerprint contract."""
     return cache_file_fingerprint_8616(path)
 
 
 @cython.ccall
-def _cache_content_fingerprint(path: Path | None) -> object:
+def _cache_content_fingerprint(path: Path | None) -> dict[str, object] | None:
     """Preserve the cache module's path-independent fingerprint contract."""
     return cache_content_fingerprint_8616(path)
 
 
 @cython.ccall
-def is_non_semantic_cache_environment_name(name: object) -> cython.bint:
+def is_non_semantic_cache_environment_name(name: str) -> cython.bint:
     """Return whether an Inertia variable controls transport or diagnostics only."""
     return name in _CACHE_NON_SEMANTIC_ENVIRONMENT_NAMES or name.startswith(_CACHE_NON_SEMANTIC_ENVIRONMENT_PREFIXES)
 
 
 @cython.ccall
-def _cache_runtime_environment() -> object:
+def _cache_runtime_environment() -> dict[str, str]:
     """Capture runtime switches that can change recovery or emitted diagnostics."""
     decoder_digest: object
     environment = {
         name: value
-        for name, value in builtins.iter(sorted(tuple(os.environ.items())))
+        for name, value in builtins.iter(sorted(os.environ.items()))
         if name.startswith("INERTIA_") and not is_non_semantic_cache_environment_name(name)
     }
     decoder_digest = deark_cache_identity()
@@ -234,12 +234,12 @@ def _cache_runtime_environment() -> object:
 
 
 @cython.ccall
-def _cache_sha256_bytes(data: object) -> object:
+def _cache_sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 @lru_cache(maxsize=8)
-def _cache_source_digest(paths: object) -> object:
+def _cache_source_digest(paths: tuple[Path, ...]) -> str:
     path: object
     digest = hashlib.sha256()
     for path in paths:
@@ -255,14 +255,14 @@ def _cache_source_digest(paths: object) -> object:
     return digest.hexdigest()
 
 
-def _case_insensitive_sibling_path(binary_path: Path, suffix: object) -> Path | None:
+def _case_insensitive_sibling_path(binary_path: Path, suffix: str) -> Path | None:
     sibling: object
     direct = binary_path.with_suffix(suffix)
     if direct.exists():
         return direct
     parent = binary_path.parent
     try:
-        siblings = sorted(tuple(parent.iterdir()), key=lambda path: path.name.lower())
+        siblings = sorted(parent.iterdir(), key=lambda path: path.name.lower())
     except OSError:
         return None
     wanted_stem = binary_path.stem.lower()
@@ -274,7 +274,7 @@ def _case_insensitive_sibling_path(binary_path: Path, suffix: object) -> Path | 
 
 
 @cython.ccall
-def _cache_sidecar_fingerprints(binary_path: object) -> object:
+def _cache_sidecar_fingerprints(binary_path: Path | None) -> dict[str, dict[str, object]]:
     fingerprint: object
     suffix: object
     if binary_path is None:
@@ -289,24 +289,24 @@ def _cache_sidecar_fingerprints(binary_path: object) -> object:
 
 
 @cython.ccall
-def _cache_json_path(namespace: object, key: object) -> Path:
+def _cache_json_path(namespace: str, key: dict[str, object]) -> Path:
     encoded = json.dumps(key, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return DECOMPILATION_CACHE_DIR / namespace / f"{_cache_sha256_bytes(encoded)}.json"
 
 
 @cython.ccall
-def _load_cache_json(namespace: object, key: object) -> object:
+def _load_cache_json(namespace: str, key: dict[str, object]) -> dict[str, object] | None:
     """Load one cache record through the checked JSON I/O owner."""
     return load_cache_json_path(namespace, _cache_json_path(namespace, key), key_context=key)
 
 
 @contextmanager
 def _cache_key_lock(
-    namespace: object,
-    key: object,
+    namespace: str,
+    key: dict[str, object],
     *,
     timeout_seconds: cython.double = 600.0,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Serialize producers for one cache key while allowing readers to retry."""
     lock_path = _cache_json_path(namespace, key).with_suffix(".lock")
     with cache_path_lock(lock_path, timeout_seconds=timeout_seconds):
@@ -314,7 +314,7 @@ def _cache_key_lock(
 
 
 @cython.ccall
-def _store_cache_json(namespace: object, key: object, payload: object) -> object:
+def _store_cache_json(namespace: str, key: dict[str, object], payload: dict[str, object]) -> dict[str, object] | None:
     """Store one cache record with an atomic final-path replacement."""
     store_cache_json_path(namespace, _cache_json_path(namespace, key), payload, key_context=key)
     return None
@@ -327,16 +327,16 @@ def _function_decompilation_cache_key(
     function_addr: cython.longlong,
     active_function_addr: cython.longlong,
     recovery_addr: int | None,
-    function_name: object,
-    api_style: object,
-    c_target: object,
-    sidecar_metadata_digest: object,
-    recovery_shape_digest: object,
-    annotation_evidence_digest: object,
-    project_evidence_digest: object,
+    function_name: str | None,
+    api_style: str,
+    c_target: str,
+    sidecar_metadata_digest: str | None,
+    recovery_shape_digest: str,
+    annotation_evidence_digest: str,
+    project_evidence_digest: str,
     enable_structured_simplify: cython.bint,
     enable_postprocess: cython.bint,
-) -> object:
+) -> dict[str, object] | None:
     binary_fingerprint: object
     if not cache_runtime_contract_8616().allows_semantic_cache:
         return None
@@ -373,10 +373,10 @@ def _function_decompilation_cache_key(
 def _recovery_cache_key(
     *,
     binary_path: Path | None,
-    kind: object,
-    extra: object = None,
+    kind: str,
+    extra: dict[str, object] | None = None,
     source_scope: RecoveryCacheSourceScope8616 = RecoveryCacheSourceScope8616.FULL_DECOMPILATION,
-) -> object:
+) -> dict[str, object] | None:
     """Build recovery identity, excluding sidecar policy when no sidecar exists."""
     binary_fingerprint: object
     source_files: object
@@ -415,9 +415,9 @@ def _recovery_cache_key(
 def _sidecar_metadata_cache_key(
     *,
     binary_path: Path | None,
-    kind: object,
-    extra: object = None,
-) -> object:
+    kind: str,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object] | None:
     binary_fingerprint: object
     binary_fingerprint = _cache_file_fingerprint(binary_path)
     if binary_fingerprint is None:

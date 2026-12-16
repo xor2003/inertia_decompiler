@@ -253,6 +253,7 @@ def test_x86_retry_falls_back_to_pure_binary_clean_worker(
     )
     args = SimpleNamespace(
         binary=binary,
+        addr=function.addr,
         timeout=60,
         api_style="default",
         alternate_source_c=True,

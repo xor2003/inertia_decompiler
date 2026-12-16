@@ -1,5 +1,6 @@
 """Automatic runtime catalogs must not hide application functions."""
 
+from pathlib import Path
 
 from inertia.cli.default_signature_catalog import default_signature_catalog_path
 from tools.signatures.omf_pat import format_pat_module_line, parse_pat_file, parse_pat_line
@@ -46,17 +47,24 @@ def test_catalog_discovery_does_not_reimport_generated_cache(tmp_path):
     assert discover_signature_inputs((tmp_path,)) == (original,)
 
 
-def test_default_catalog_rebuilds_when_builder_policy_changes(tmp_path, monkeypatch):
-    import inertia.cli.default_signature_catalog as owner
-
+def test_default_catalog_rebuilds_when_builder_policy_changes(tmp_path: Path) -> None:
     root = tmp_path / "signature_catalogs"
     root.mkdir()
     (root / "runtime.pat").write_text(_pattern("runtime", "/runtime.lib"))
-    owner.default_signature_catalog_path.cache_clear()
-    output = owner.default_signature_catalog_path(tmp_path)
+    builder_policy = tmp_path / "tools" / "signatures" / "omf_pat.py"
+    builder_policy.parent.mkdir(parents=True)
+    builder_policy.write_text("# Initial builder policy\n", encoding="utf-8")
+    default_signature_catalog_path.cache_clear()
+    output = default_signature_catalog_path(tmp_path)
     assert output is not None
     output.write_text(_pattern("obsolete", "/sample.obj"))
-    monkeypatch.setattr(owner, "_catalog_tool_lines", lambda root: ("new-builder-policy",))
-    owner.default_signature_catalog_path.cache_clear()
-    assert owner.default_signature_catalog_path(tmp_path) == output
+    builder_policy.write_text("# Updated builder policy with different file size\n", encoding="utf-8")
+    default_signature_catalog_path.cache_clear()
+    assert default_signature_catalog_path(tmp_path) == output
     assert {module.module_name for module in parse_pat_file(output)} == {"runtime"}
+
+    rebuilt = output.stat()
+    default_signature_catalog_path.cache_clear()
+    assert default_signature_catalog_path(tmp_path) == output
+    warm = output.stat()
+    assert (warm.st_ino, warm.st_mtime_ns) == (rebuilt.st_ino, rebuilt.st_mtime_ns)

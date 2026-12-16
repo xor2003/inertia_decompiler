@@ -8,20 +8,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from inertia.cli import cli_core
 from inertia.cli.work_items import FunctionWorkItem
+from tests.ir.source_module import load_source_module
 
 
 def test_limited_ranked_queue_keeps_existing_and_placeholder_tasks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    cli_core = load_source_module("inertia.cli.cli_core")
     """Rebuilding a limited ranked queue must not silently discard its tasks."""
     function = SimpleNamespace(addr=0x1000, name="existing")
     existing = FunctionWorkItem(7, object(), function, recovery_addr=0x1000)
     original_tasks = [existing]
     placeholder = SimpleNamespace(addr=0x2000, name="placeholder")
     run = cli_core._MainCliRun8616(
-        args=SimpleNamespace(max_functions=1), function_tasks=original_tasks,
+        args=SimpleNamespace(addr=None, max_functions=1), function_tasks=original_tasks,
         ranked_binary_offsets=[0x1000, 0x2000],
     )
     monkeypatch.setattr(cli_core, "_library_ranked_task_gate_8616", lambda *args: True)

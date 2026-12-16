@@ -8,6 +8,7 @@ must be probed against the selected compiler rather than assumed.
 import hashlib
 import json
 import os
+import shutil
 
 import pytest
 
@@ -62,12 +63,19 @@ def test_verified_receipt_returns_early_without_cythonize(tmp_path, monkeypatch)
     source = _source(tmp_path, "mod_hit")
     first = build(source=source, module="mod_hit", cache=cache)
 
+    class TranslationRequested(Exception):
+        """A cache miss reached the Cython compiler."""
+
     def _boom(*args, **kwargs):
-        raise AssertionError("cythonize invoked on a verified cache hit")
+        raise TranslationRequested
 
     monkeypatch.setattr("Cython.Build.cythonize", _boom)
     second = build(source=source, module="mod_hit", cache=cache)
     assert second == first
+
+    monkeypatch.setenv("CFLAGS", os.environ.get("CFLAGS", "") + " -DINERTIA_CACHE_VARIANT=1")
+    with pytest.raises(TranslationRequested):
+        build(source=source, module="mod_hit", cache=cache)
 
 
 def test_force_bypasses_verified_receipt(tmp_path):
@@ -76,6 +84,8 @@ def test_force_bypasses_verified_receipt(tmp_path):
     first = build(source=source, module="mod_force", cache=cache)
     receipt = _receipts(cache)[0]
     before = json.loads(receipt.read_text())["built_epoch_s"]
+    # The installer prunes generated C after activation, even within one process.
+    shutil.rmtree(receipt.parent / "cgen")
     second = build(source=source, module="mod_force", cache=cache, force=True)
     assert second == first
     assert json.loads(receipt.read_text())["built_epoch_s"] >= before

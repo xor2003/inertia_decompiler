@@ -127,12 +127,6 @@ def test_fast_catalog_prefers_complete_pre_entry_source_evidence(monkeypatch):
         "_fallback_entry_function",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("runtime entry should stay hidden")),
     )
-    monkeypatch.setattr(
-        function_discovery,
-        "_rank_function_cfg_pairs_for_display",
-        lambda _project, pairs: pairs,
-    )
-
     recovered = function_discovery._recover_fast_exe_catalog(
         project,
         timeout=30,
@@ -141,7 +135,11 @@ def test_fast_catalog_prefers_complete_pre_entry_source_evidence(monkeypatch):
         limit=None,
     )
 
-    assert recovered == source_pairs
+    assert len(recovered) == len(source_pairs)
+    assert {function.addr: (cfg, function) for cfg, function in recovered} == {
+        function.addr: (cfg, function) for cfg, function in source_pairs
+    }
+    assert project._inertia_source_region_catalog_evidence is evidence
     assert function_discovery._source_region_catalog_evidence_8616(project) == evidence
 
 
@@ -306,7 +304,11 @@ def test_binary_padding_entry_aliases_clamp_scan_to_mapped_image_start():
 
 
 def test_direct_target_records_caller_use_from_framed_source_catalog(monkeypatch):
-    project = SimpleNamespace()
+    image = b"\xc3" + b"\x90" * 3 + b"\x55\x8b\xec\xc3" + b"\xc3" * 0xF8
+    project = SimpleNamespace(loader=SimpleNamespace(
+        memory=_Memory(image, 0x1000),
+        main_object=SimpleNamespace(linked_base=0x1000),
+    ))
     evidence = function_discovery.CallerReturnUseEvidence8616(
         target_addr=0x1001,
         verdict=function_discovery.CallerReturnUseVerdict8616.UNUSED,
@@ -322,19 +324,10 @@ def test_direct_target_records_caller_use_from_framed_source_catalog(monkeypatch
     collect_calls: list[
         tuple[tuple[int, ...], tuple[tuple[int, int], ...]]
     ] = []
-    aliases_by_seed = {
-        0x1004: (0x1001, 0x1002, 0x1003, 0x1004),
-        0x1050: (0x1050,),
-    }
     monkeypatch.setattr(
         function_discovery,
         "_rank_pre_entry_source_function_seeds_8616",
         lambda _project: [0x1004, 0x1050],
-    )
-    monkeypatch.setattr(
-        function_discovery,
-        "_binary_padding_entry_aliases_8616",
-        lambda _project, seed: aliases_by_seed[seed],
     )
     monkeypatch.setattr(
         function_discovery,
@@ -496,7 +489,6 @@ def test_source_catalog_records_padding_alias_caller_return_evidence(monkeypatch
     )
     observed_aliases: list[tuple[int, ...]] = []
     observed_ranges: list[tuple[tuple[int, int], ...]] = []
-    recorded: list[tuple[int, object]] = []
     monkeypatch.setattr(
         function_discovery,
         "_recover_candidate_with_timeout",
@@ -513,11 +505,6 @@ def test_source_catalog_records_padding_alias_caller_return_evidence(monkeypatch
         "_collect_caller_return_use_for_entry_aliases_8616",
         collect,
     )
-    monkeypatch.setattr(
-        function_discovery,
-        "_record_caller_return_use_evidence_8616",
-        lambda _project, addr, item: recorded.append((addr, item)),
-    )
 
     function_discovery._recover_pre_entry_source_catalog_8616(
         project,
@@ -527,8 +514,8 @@ def test_source_catalog_records_padding_alias_caller_return_evidence(monkeypatch
 
     assert observed_aliases == [(0x1001, 0x1002, 0x1003, 0x1004)]
     assert observed_ranges == [((0x1001, 0x1010),)]
-    assert recorded[0][0] == 0x1004
-    assert recorded[0][1].target_addr == 0x1004
+    recorded = function_discovery.caller_return_use_evidence_by_addr_8616(project)
+    assert recorded == {0x1004: replace(evidence, target_addr=0x1004)}
 
 
 def test_derive_lst_exact_region_skips_leading_x86_16_padding_to_prologue():
@@ -727,17 +714,12 @@ def test_ranked_seeds_consume_only_verified_signature_extents(monkeypatch, evide
     ctx = function_discovery._ExeSeedCtx8616(
         binary_path=None, max_addr=0x1000 + len(image) - 1, linked_base=0x1000,
         code=image, seed_windows=[(0x1000, 0x1000 + len(image))],
-        entry_window_targets=set(), source_region_start=None, metadata=metadata,
+        entry_window_targets=candidates, source_region_start=None, metadata=metadata,
         recovery_labels={}, signature_matched_addrs=frozenset(labels),
         allow_signature_seed=include_libraries, lib_functions=include_libraries,
         cache_key=None, cached_addrs=None,
     )
 
-    def feed_candidates(project, context, bounds, consider):
-        for candidate in sorted(candidates):
-            consider(candidate, 1)
-
-    monkeypatch.setattr(function_discovery, "_consider_metadata_and_tracer_seeds_8616", feed_candidates)
     monkeypatch.setattr(function_discovery, "trace_16bit_seed_candidates", lambda *args, **kwargs:
                         function_discovery._SeedTrace16(frozenset(), frozenset()))
     monkeypatch.setattr(function_discovery, "_scan_opcode_seed_targets_8616", lambda *args, **kwargs:
@@ -795,7 +777,15 @@ def test_extended_cfg_retains_independent_function_manager(monkeypatch, far):
 
     from inertia.lowering import analysis_helpers
 
-    project = angr.load_shellcode(b"\xe8\x01\x00\x00\x00\xc3\xc3", arch="x86", load_address=0x1000)
+    if far:
+        from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
+        from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+
+        apply_x86_16_bootstrap()
+        # CALL FAR 0100:0006, RET, RETF.
+        project = _project_from_bytes(b"\x9a\x06\x00\x00\x01\xc3\xcb")
+    else:
+        project = angr.load_shellcode(b"\xe8\x01\x00\x00\x00\xc3\xc3", arch="x86", load_address=0x1000)
     project_manager = project.kb.functions
     original_cfg, function = function_discovery._pick_function_lean(
         project, 0x1000, regions=[(0x1000, 0x1007)],
@@ -804,8 +794,6 @@ def test_extended_cfg_retains_independent_function_manager(monkeypatch, far):
     monkeypatch.setattr(analysis_helpers, "seed_calling_conventions", lambda cfg: None)
     monkeypatch.setattr(analysis_helpers, "patch_far_call_sites", lambda *args: None)
     if far:
-        targets = [analysis_helpers.FarCallTarget(0x1000, 0x1006, 0x1005)]
-        monkeypatch.setattr(analysis_helpers, "collect_direct_far_call_targets", lambda fn: targets)
         extend = analysis_helpers.extend_cfg_for_far_calls
     else:
         monkeypatch.setattr(analysis_helpers, "collect_direct_far_call_targets", lambda fn: [])

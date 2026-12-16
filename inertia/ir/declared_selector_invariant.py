@@ -28,17 +28,20 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 import time
 from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from types import MappingProxyType
 from typing import Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.control_transfer_geometry import (
     ControlCheck8616,
@@ -134,9 +137,6 @@ from inertia.ir.segment_effect_closure import (
 )
 from inertia.ir.segment_state_transfer import SEGMENT_REGISTERS
 from inertia.ir.vex_import import IRImportRefusalReason8616
-import dataclasses
-import operator
-import builtins
 
 _SHARED_WORK_LIMIT_8616 = 20000
 
@@ -337,62 +337,6 @@ class DeclaredSegmentInvariant:
             object.__setattr__(self, "_identity_index", _build_selector_identity_index_8616(self))
         object.__setattr__(self, "work_units", self.work_units + units)
         object.__setattr__(self, "shared_work_units", budget.shared_units())
-
-
-@dataclasses.dataclass(frozen=True, )
-class DeclaredSeedSelectorWindow8616:
-    """Declared-entry seed certificate discharging one near call's CS window.
-
-    The admission's byte-verified runtime entry selectors (its spec carries
-    the captured ``entry_segment``) are the authority: for one exact caller
-    block, instruction, and callsite/target/continuation triple, the seed
-    names the incoming CS whose 64K window must contain the whole call
-    extent. This is a selector-window discharge only — it proves no scope,
-    no invocation domain, and no callee effect, and the binding producer
-    still authenticates identity and coordinates against the live surface.
-    """
-
-    admission: DeclaredFunctionEntryAdmission8616
-    block: IRBlock
-    instruction: IRInstr
-    callsite_addr: cython.longlong
-    target_addr: cython.longlong
-    next_addr: cython.longlong
-    incoming_cs: cython.longlong
-
-
-@cython.ccall
-def declared_seed_selector_window_8616(
-    admission: DeclaredFunctionEntryAdmission8616,
-    block: IRBlock, instruction: IRInstr,
-    callsite_addr: cython.longlong, target_addr: cython.longlong,
-    next_addr: cython.longlong,
-) -> DeclaredSeedSelectorWindow8616 | None:
-    """Build one seed window from the admission's runtime entry selectors.
-
-    The incoming CS is the declared entry segment; the certificate exists
-    only when the entry head binds to the exact block/instruction pair and
-    the CS window covers the callsite, continuation, and target extent.
-    Anything else refuses with ``None`` — never a partial certificate.
-    """
-    if (
-        type(callsite_addr) is not int or type(target_addr) is not int
-        or type(next_addr) is not int
-    ):
-        return None
-    spec = admission.spec
-    incoming_cs = spec.entry_segment
-    base = incoming_cs << _SHIFT
-    if (
-        not base <= callsite_addr
-        or not min(next_addr, target_addr) >= base
-        or not max(next_addr, target_addr) <= base + _WORD_LIMIT
-    ):
-        return None
-    return DeclaredSeedSelectorWindow8616(
-        admission, block, instruction, callsite_addr, target_addr, next_addr,
-        incoming_cs,
-    )
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -904,7 +848,7 @@ def _partition_extent(
         addr: row for addr, row in builtins.iter(machine.items()) if block_addr <= addr < end
     }
     cursor = block_addr
-    for addr, (size, _encoded) in sorted(tuple(selected.items())):
+    for addr, (size, _encoded) in sorted(selected.items()):
         if addr != cursor:
             return Obligation(ObligationKind.DECODE_MISMATCH, head, block_addr)
         cursor = addr + size
@@ -923,7 +867,7 @@ def _bind_bytes(
     addr: object
     encoded: object
     size: object
-    for addr, (size, encoded) in sorted(tuple(selected.items())):
+    for addr, (size, encoded) in sorted(selected.items()):
         if not any(r.contains(addr, size) for r in iter(image.code_ranges)):
             return Obligation(ObligationKind.DECODE_MISMATCH, head, addr, "outside code ranges")
         if operator.ne(_image_slice_8616(image, addr, size), encoded):
@@ -1141,11 +1085,8 @@ def _prepare_machine(
         for addr, (_size, encoded) in builtins.iter(machine.items())
     }
     resolved: dict[cython.longlong, tuple[cython.longlong, frozenset[str]]] = {}
-    # Per-callee preserved-selector summaries shared inside this one caller
-    # state's preparation: universal effects by construction, and scoped
-    # summaries revalidated through their owning record. This table dies with
-    # this preparation; the final native seal retains each first consumed
-    # surface even if a later callback changes it.
+    # Only universal closures are independent of the call row. Scoped
+    # proofs stay bound to their own entry state and return continuation.
     universal: dict[cython.longlong, frozenset[str]] = {}
     for block in artifact.blocks:
         if active_blocks is not None and block.addr not in active_blocks:
@@ -1534,7 +1475,7 @@ def _record_incoming_instruction_state(
     prior: object
     if instruction.op != "CALL":
         return True
-    incoming = tuple(sorted(tuple(incoming_state.items())))
+    incoming = tuple(sorted(incoming_state.items()))
     key = (id(artifact), id(block), id(instruction))
     prior = states.get(key)
     if prior is not None and operator.ne(prior.selectors, incoming):
@@ -1734,15 +1675,15 @@ def _resolve_callsite(
     project: object,
     head: cython.longlong,
     instr: IRInstr,
-    encoded: object,
+    encoded: bytes | None,
     budget: _Budget,
-    obligations: object,
-    consumed: object,
+    obligations: list[Obligation],
+    consumed: dict[tuple[int, int], tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact]],
     *, scoped_calls: ScopedSelectorCollection8616 | None = None,
     active_blocks: object = None,
-    universal: object = None,
-    snapshots: object = None,
-) -> object:
+    universal: dict[int, frozenset[str]] | None = None,
+    snapshots: dict[tuple[int, int], ScopedNativeSurfaceSnapshot8616] | None = None,
+) -> tuple[int, frozenset[str]]:
     """Phase-A callsite resolution: E8 decode plus complete leaf closure.
 
     Returns ``(target, preserved_segments)``; an empty preserved set marks
@@ -1750,8 +1691,6 @@ def _resolve_callsite(
     The consumed callee premise surface is retained for the post-callback
     rebind because closure evidence is only as fresh as its artifact.
     """
-    record: object
-    surface: object
     callsite = instr.addr if type(instr.addr) is int else -1
     if encoded is None or len(encoded) != 3 or encoded[0] != 0xE8:
         obligations.append(Obligation(
@@ -1766,87 +1705,85 @@ def _resolve_callsite(
             return target, frozenset()
         if universal is not None and snapshots is not None and target in universal:
             return target, universal[target]
-        if scoped_calls is not None and scoped_calls.declares_target(target):
-            # A declared callee's only honest preservation evidence is
-            # invocation-scoped — a scope-free universal closure cannot prove
-            # entry provenance — so its caller-scoped record is consulted
-            # before the universal surface. Non-declared targets keep the
-            # original surface-first ordering exactly.
-            resolved = _consume_scoped_record_8616(
-                project, head, target, callsite, scoped_calls, universal, snapshots,
-                consumed, budget)
-            if resolved is not None:
-                return resolved
-        surface = _caller_premise_surface_8616(project, target)
-        if not budget.charge(0, head):
-            return target, frozenset()
-        if surface is None and scoped_calls is not None:
-            resolved = _consume_scoped_record_8616(
-                project, head, target, callsite, scoped_calls, universal, snapshots,
-                consumed, budget)
-            if resolved is not None:
-                return resolved
-        if surface is None:
-            obligations.append(Obligation(
-                ObligationKind.CALLEE_MISSING, head, callsite, hex(target)))
-            return (target, frozenset())
-        resolved_pair = _resolve_universal_callee_8616(
-            project, head, callsite, target, surface, budget, obligations,
-            consumed, universal, snapshots)
-        if not resolved_pair[1] and scoped_calls is not None:
-            # A universal closure with an empty preserved set cannot carry the
-            # induction past this call; the caller-scoped record, when one can
-            # be collected, is the strictly stronger evidence for it.
-            resolved = _consume_scoped_record_8616(
-                project, head, target, callsite, scoped_calls, universal, snapshots,
-                consumed, budget)
-            if resolved is not None and resolved[1]:
-                return resolved
-        return resolved_pair
+        return _resolve_uncached_call_8616(
+            project, head, target, callsite, budget, obligations, consumed, scoped_calls, universal, snapshots,
+        )
+
+
+def _resolve_uncached_call_8616(
+    project: object, head: int, target: int, callsite: int, budget: _Budget,
+    obligations: list[Obligation],
+    consumed: dict[tuple[int, int], tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact]],
+    scoped_calls: ScopedSelectorCollection8616 | None,
+    universal: dict[int, frozenset[str]] | None,
+    snapshots: dict[tuple[int, int], ScopedNativeSurfaceSnapshot8616] | None,
+) -> tuple[int, frozenset[str]]:
+    """Prefer a declared invocation's own record and otherwise try a universal proof."""
+    if scoped_calls is not None and scoped_calls.declares_target(target):
+        # A declared callee's only honest preservation evidence is
+        # invocation-scoped — a scope-free universal closure cannot prove
+        # entry provenance — so its caller-scoped record is consulted
+        # before the universal surface. Non-declared targets keep the
+        # original surface-first ordering exactly.
+        resolved = _consume_scoped_record_8616(
+            head, target, callsite, scoped_calls, snapshots, consumed, budget)
+        if resolved is not None:
+            return resolved
+    surface = _caller_premise_surface_8616(project, target)
+    if not budget.charge(0, head):
+        return target, frozenset()
+    if surface is None and scoped_calls is not None:
+        resolved = _consume_scoped_record_8616(
+            head, target, callsite, scoped_calls, snapshots, consumed, budget)
+        if resolved is not None:
+            return resolved
+    if surface is None:
+        obligations.append(Obligation(
+            ObligationKind.CALLEE_MISSING, head, callsite, hex(target)))
+        return (target, frozenset())
+    resolved_pair = _resolve_universal_callee_8616(
+        project, head, callsite, target, surface, budget, obligations,
+        consumed, universal, snapshots)
+    if not resolved_pair[1] and scoped_calls is not None:
+        # A universal closure with an empty preserved set cannot carry the
+        # induction past this call; the caller-scoped record, when one can
+        # be collected, is the strictly stronger evidence for it.
+        resolved = _consume_scoped_record_8616(
+            head, target, callsite, scoped_calls, snapshots, consumed, budget)
+        if resolved is not None and resolved[1]:
+            return resolved
+    return resolved_pair
 
 
 def _consume_scoped_record_8616(
-    project: object, head: cython.longlong, target: cython.longlong,
-    callsite: cython.longlong, scoped_calls: ScopedSelectorCollection8616,
-    universal: object, snapshots: object, consumed: object, budget: _Budget,
-) -> tuple[cython.longlong, frozenset[str]] | None:
-    """Resolve one callsite from its caller-scoped preservation record.
+    head: int, target: int, callsite: int, scoped_calls: ScopedSelectorCollection8616,
+    snapshots: dict[tuple[int, int], ScopedNativeSurfaceSnapshot8616] | None,
+    consumed: dict[tuple[int, int], tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact]],
+    budget: _Budget,
+) -> tuple[int, frozenset[str]] | None:
+    """Consume only the record for this exact caller, callsite and target.
 
-    Returns ``None`` when no complete record covers this exact target. The
-    callee's preserved-selector summary is a property of the callee, so it is
-    computed once from the first complete record and shared with the sibling
-    callsites of this same caller state through the per-proof table (which
-    dies with this preparation). A byte-proven stack-probe helper record has
-    no RET-based closure by construction (its returning tail is ``jmp cx``);
-    its template identity certifies segment preservation on the only
-    returning path, discharging the callsite's selector obligation without a
-    callee surface — the caller-visible stack effect stays owned by the
-    call-stack position proof, and nothing here transports GP or SP state.
+    Two calls to the same callee can have different input states and return
+    words. A scoped closure cannot populate the target-only summary cache.
+    Byte-proven stack probes carry helper evidence without a RET closure.
     """
     scoped_calls.collect()
     if not budget.charge(0, head):
         return target, frozenset()
-    if universal is not None and snapshots is not None and target not in universal:
-        for collected in iter(scoped_calls.records):
-            if (operator.eq(collected.artifact.function_addr, head)
-                    and collected.target_addr is not None
-                    and collected.target_addr not in universal):
-                shared = frozenset(collected.preserved_registers_for(collected.required_scope))
-                if shared:
-                    universal[collected.target_addr] = shared
-    if universal is not None and snapshots is not None and target in universal:
-        return target, universal[target]
     record = scoped_calls.record(head, callsite)
     if record is None or not operator.eq(record.target_addr, target):
         return None
     if record.callee is not None:
-        callee = record.callee
-        consumed[id(callee.coverage.boundary), id(callee.coverage.artifact)] = (
-            callee.coverage.boundary, callee.coverage.artifact)
-        return target, frozenset(record.preserved_registers_for(record.required_scope))
-    if record.helper_evidence is not None:
-        return target, frozenset(record.preserved_registers_for(record.required_scope))
-    return None
+        coverage = record.callee.coverage
+        pair = coverage.boundary, coverage.artifact
+        key = id(pair[0]), id(pair[1])
+        consumed[key] = pair
+        if snapshots is not None and key not in snapshots:
+            snapshots[key] = _capture_scoped_native_surface_8616(coverage.boundary, coverage.artifact)
+    elif record.helper_evidence is None:
+        return None
+    preserved = cast(tuple[str, ...], record.preserved_registers_for(record.required_scope))
+    return target, frozenset(preserved)
 
 
 def _fresh_universal_closure_complete_8616(
@@ -2734,7 +2671,7 @@ def _selector_certificate_facts_8616(
     )
     return (id(scope.project), scope.status, root_facts, id(scope.admission),
             _selector_source_facts_8616(scope.source), scope.declared_entry,
-            tuple(sorted(tuple(scope.bound_entry_selectors.items()))),
+            tuple(sorted(scope.bound_entry_selectors.items())),
             deepcopy((scope.stores, scope.controls, scope.surfaces, scope.obligations,
                       scope.store_rows, scope.call_edges, scope.terminal_edges,
                       scope.control_geometry, scope.geometry_rows)),

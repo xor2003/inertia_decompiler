@@ -6,19 +6,18 @@ Responsibility: summarize generated-output quality markers without deciding sema
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+
+import cython
 
 from inertia.cli.work_items import (
     TailValidationDisplayOutcome,
     normalize_tail_validation_status,
 )
-import dataclasses
 
 __all__ = [
     "AcceptanceScorecard",
@@ -48,7 +47,7 @@ class X86_16QualityMetrics:
     def __init__(
         self,
         *,
-        function_name: object = "unknown",
+        function_name: str = "unknown",
         function_addr: cython.longlong = 0,
         tmp_condition_count: cython.longlong = 0,
         raw_flag_condition_count: cython.longlong = 0,
@@ -109,7 +108,7 @@ _CMP_EQ_RE = re.compile(r"CmpEQ\(", re.IGNORECASE)
 
 
 @cython.ccall
-def _int_field(aggregate: Mapping[str, object], name: object) -> cython.longlong:
+def _int_field(aggregate: Mapping[str, object], name: str) -> cython.longlong:
     """Return one integer aggregate field or a reporting-safe zero."""
     value: object
     value = aggregate.get(name, 0)
@@ -117,7 +116,7 @@ def _int_field(aggregate: Mapping[str, object], name: object) -> cython.longlong
 
 
 @cython.ccall
-def _float_field(aggregate: Mapping[str, object], name: object) -> cython.double:
+def _float_field(aggregate: Mapping[str, object], name: str) -> cython.double:
     """Return one float aggregate field or a reporting-safe zero."""
     value: object
     value = aggregate.get(name, 0.0)
@@ -126,9 +125,9 @@ def _float_field(aggregate: Mapping[str, object], name: object) -> cython.double
 
 @cython.ccall
 def measure_x86_16_codegen_quality_8616(
-    c_text: object,
+    c_text: str,
     *,
-    function_name: object = "unknown",
+    function_name: str = "unknown",
     function_addr: cython.longlong = 0,
     asm_fallback: cython.bint = False,
     validation_uncollected: cython.bint = False,
@@ -148,7 +147,7 @@ def measure_x86_16_codegen_quality_8616(
 
 
 def measure_x86_16_function_quality_8616(
-    metrics_list: object,
+    metrics_list: list[X86_16QualityMetrics],
 ) -> dict[str, object]:
     """Aggregate reporting-only quality metrics across multiple functions."""
     if not metrics_list:
@@ -212,14 +211,14 @@ _SS_LINEAR_RE = re.compile(r"\bss\s*\*\s*16\b")
 class AcceptanceScorecard:
     """Generated-output quality counters for one recovered function."""
 
-    function_name: object
+    function_name: str
     raw_flags_count: cython.longlong
     raw_ss_linear_count: cython.longlong
     raw_ds_linear_count: cython.longlong
     vvar_count: cython.longlong
     anonymous_sub_count: cython.longlong
-    recovery_mode: object
-    validation_verdict: object
+    recovery_mode: str
+    validation_verdict: str
     source_present: cython.bint
 
     def to_row(self) -> dict[str, object]:
@@ -238,7 +237,7 @@ class AcceptanceScorecard:
 
 
 @cython.ccall
-def _recovery_mode_from_output(output: object) -> str:
+def _recovery_mode_from_output(output: str) -> str:
     lowered = output.lower()
     if "/* == asm fallback == */" in lowered:
         return "asm_fallback"
@@ -250,7 +249,7 @@ def _recovery_mode_from_output(output: object) -> str:
 
 
 @cython.ccall
-def _metadata_validation_verdict(output: object) -> object:
+def _metadata_validation_verdict(output: str) -> str | None:
     """Decode the legacy structured report without treating arbitrary JSON as evidence."""
     match: object
     match = _TAIL_VALIDATION_METADATA_RE.search(output)
@@ -270,7 +269,7 @@ def _metadata_validation_verdict(output: object) -> object:
 
 
 @cython.ccall
-def _validation_verdict_from_output(output: object) -> object:
+def _validation_verdict_from_output(output: str) -> str:
     """Prefer published validation reports over diagnostics of rejected attempts."""
     metadata: object
     reports: object
@@ -296,10 +295,10 @@ def _validation_verdict_from_output(output: object) -> object:
 
 @cython.ccall
 def build_acceptance_scorecard(
-    function_name: object,
-    recovered_output: object,
+    function_name: str,
+    recovered_output: str,
     *,
-    source_text: object = None,
+    source_text: str | None = None,
 ) -> AcceptanceScorecard:
     """Build reporting-only quality counters for one recovered output."""
     recovery_mode = _recovery_mode_from_output(recovered_output)

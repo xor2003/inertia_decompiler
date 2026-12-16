@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -63,15 +65,32 @@ def test_hard_exit_timeout_emits_structured_record_before_exit(monkeypatch, caps
     assert read_terminal_status(capsys.readouterr().err) is CliTerminalStatus.TIMEOUT
 
 
-def test_direct_terminal_timeout_emits_record(monkeypatch, capsys):
+def test_direct_terminal_timeout_emits_record(capsys: pytest.CaptureFixture[str]) -> None:
     import inertia.cli.cli_core as cli_core
 
-    monkeypatch.setattr(cli_core, "_emit_tail_validation_snapshot_or_uncollected", lambda *a, **kw: None)
-    state = SimpleNamespace(
-        direct_result=SimpleNamespace(status="timeout", tail_validation=None, payload="budget exhausted"),
-        cfg=None, func=None, args=SimpleNamespace(binary="TEST.EXE", timeout=60),
+    context = cli_core._DirectAddrCliContext8616(
+        args=cast(cli_core.CliArguments, SimpleNamespace(binary=Path("TEST.EXE"), timeout=60)),
+        project=cast("cli_core.angr.Project", None),
+        function_label=None,
+        cod_metadata=None,
+        synthetic_globals=cast(cli_core._SyntheticGlobals8616, None),
+        lst_metadata=None,
+        prefer_fast_recovery=False,
+        proc_resolved_to_linked_binary=False,
+        low_memory_path=False,
+        interactive_stdout=False,
+        precise_sidecar_regions=False,
+        timeout_was_explicit=True,
+        request_cache_inputs=cast(cli_core.DirectRequestCacheInputs8616, None),
     )
-    assert cli_core._DirectAddrCliRun8616._phase_direct_serial_gate_8616(state) == 3
+    run = cli_core._DirectAddrCliRun8616(context=context)
+    run.args = context.args
+    run.direct_result = cli_core.FunctionWorkResult(
+        0, "timeout", "budget exhausted", "", None, None, failure_stage="structuring",
+    )
+    run.direct_display_addr = 0x1000
+    run.direct_decompile_timeout = 30
+    assert run._phase_direct_serial_gate_8616() == 3
     assert read_terminal_status(capsys.readouterr().err) is CliTerminalStatus.TIMEOUT
 
 

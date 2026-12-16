@@ -57,8 +57,8 @@ class CallArgumentSourceDependencyFact8616:
     """One exact binary-to-C stack dependency comparison."""
 
     argument_index: cython.longlong
-    expected_stack_offsets: object
-    actual_stack_offsets: object
+    expected_stack_offsets: tuple[int, ...]
+    actual_stack_offsets: tuple[int, ...]
 
     @property
     def materialized(self) -> cython.bint:
@@ -74,8 +74,8 @@ class CallArgumentSourceIssue8616:
     callsite_addr: cython.longlong
     target_addr: cython.longlong
     argument_index: cython.longlong
-    expected_stack_offsets: object
-    actual_stack_offsets: object
+    expected_stack_offsets: tuple[int, ...]
+    actual_stack_offsets: tuple[int, ...]
 
     def token(self) -> str:
         """Return a deterministic failure token for tail-validation reports."""
@@ -88,7 +88,7 @@ class CallArgumentSourceIssue8616:
         )
 
 
-def _stack_offsets_token_8616(offsets: object) -> object:
+def _stack_offsets_token_8616(offsets: tuple[int, ...]) -> str:
     """Render sorted BP-relative offsets for a stable issue token."""
     return ",".join(f"{offset:+#x}" for offset in iter(offsets)) if offsets else "none"
 
@@ -173,6 +173,7 @@ def _stack_offsets_from_c_argument_8616(
         if field_offset is None:
             continue
         offsets.add(field_offset)
+        assert isinstance(node, CVariableField)
         field_bases.add(id(node.variable))
     for node in _iter_c_nodes_deep_8616(argument):
         if not isinstance(node, CVariable) or id(node) in field_bases:
@@ -204,9 +205,11 @@ def _node_classes_8616(argument: object) -> tuple[str, ...]:
 
 
 @cython.ccall
-def _debug_argument_sources_8616(facts: object, arguments: object) -> None:
+def _debug_argument_sources_8616(
+    facts: tuple[CallArgumentSourceDependencyFact8616, ...], arguments: tuple[object, ...],
+) -> None:
     """Log the nodes of every argument that lost a proven stack dependency (env-gated)."""
-    fact: object
+    fact: CallArgumentSourceDependencyFact8616
     if not os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_SOURCES"):
         return
     for fact in iter(facts):
@@ -262,7 +265,7 @@ def _stack_byte_projection_offset_8616(
 
 def call_argument_source_stack_dependencies_8616(
     summary: CallsiteSummary8616,
-) -> object:
+) -> tuple[tuple[int, ...], ...] | None:
     """Return C-order stack dependencies for an exact one-push interface."""
     sources = summary.push_arg_sources
     widths = summary.arg_widths
@@ -311,7 +314,7 @@ def _argument_dependencies_8616(
 def call_argument_source_dependency_facts_8616(
     codegen: object,
     summary: CallsiteSummary8616,
-    arguments: object,
+    arguments: tuple[object, ...],
     call: CFunctionCall | None = None,
     root: object = None,
 ) -> tuple[CallArgumentSourceDependencyFact8616, ...]:

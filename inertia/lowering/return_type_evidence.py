@@ -11,12 +11,14 @@ Do not inspect function names or postprocess output.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from enum import StrEnum
 from typing import Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary_index import exact_function_entry_boundary_8616
 from inertia.semantics.call_target_identity import resolve_x86_16_canonical_call_target_function_8616
@@ -29,9 +31,6 @@ from inertia.semantics.terminal_return_storage import (
     TerminalReturnStorage8616,
     terminal_return_storage_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "FunctionReturnClass8616",
@@ -65,7 +64,7 @@ class _FunctionBlocksSurface8616(Protocol):
 class _ProjectFunctionRangesSurface8616(Protocol):
     """Owned Frontend range inventory carried by the project boundary."""
 
-    _inertia_caller_function_ranges_8616: object
+    _inertia_caller_function_ranges_8616: tuple[tuple[int, int], ...]
 
 
 class FunctionReturnClass8616(StrEnum):

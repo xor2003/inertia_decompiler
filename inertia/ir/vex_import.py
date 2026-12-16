@@ -9,17 +9,20 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_boundary_transport import (
     capture_function_boundary_8616,
@@ -44,7 +47,6 @@ from .core import (
     AddressStatus,
     IRActiveUnary8616,
     IRAddress,
-    IRAtom,
     IRBinaryValue,
     IRBlock,
     IRCondition,
@@ -89,7 +91,6 @@ from .function_readiness_contracts import (
 )
 from .instruction_origin import vex_instruction_origin_8616
 from .logical_memory_capture import (
-    IRLogicalMemoryCaptureRecord8616,
     collect_accesses_for_block,
     collect_accesses_for_function,
 )
@@ -141,17 +142,15 @@ from .vex_terminal_jump import (
     terminal_direct_jump_evidence_8616,
 )
 from .vex_types import vex_expr_size_bytes
-import operator
-import builtins
-DeclaredEntryInput8616 = typing.TypeVar("DeclaredEntryInput8616")
-ImmutableSourceGraphFacts8616 = typing.TypeVar("ImmutableSourceGraphFacts8616")
-NativeNearCallPipeline8616 = typing.TypeVar("NativeNearCallPipeline8616")
-Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
-ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
-ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
+
+if not TYPE_CHECKING:
+    ImmutableSourceGraphFacts8616 = typing.TypeVar("ImmutableSourceGraphFacts8616")
+    NativeNearCallPipeline8616 = typing.TypeVar("NativeNearCallPipeline8616")
+    Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
+    ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
+    ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
 
 if TYPE_CHECKING:
-    from .declared_entry_pipeline import DeclaredEntryInput8616
     from .near_call_entry_pipeline import NativeNearCallPipeline8616
     from .near_return_continuation_view import (
         ScopedNearReturnContinuationView8616,
@@ -596,7 +595,7 @@ def _function_graph_successors(
                 exact_successors[source].add(target)
         return {
             address: tuple(sorted(targets))
-            for address, targets in builtins.iter(sorted(tuple(exact_successors.items())))
+            for address, targets in builtins.iter(sorted(exact_successors.items()))
         }
     try:
         graph = cast(_FunctionBoundary, function).graph
@@ -617,7 +616,7 @@ def _function_graph_successors(
             successors[addresses[0]].add(addresses[1])
     return {
         address: tuple(sorted(targets))
-        for address, targets in builtins.iter(sorted(tuple(successors.items())))
+        for address, targets in builtins.iter(sorted(successors.items()))
     }
 
 
@@ -1352,10 +1351,11 @@ def _block_successor_addrs_8616(
         successor_addrs.append(int(next_const))
     if terminal_target is not None:
         successor_addrs.append(int(terminal_target))
-    return tuple(sorted(tuple(dict.fromkeys(successor_addrs))))
+    return tuple(sorted(dict.fromkeys(successor_addrs)))
 
 
-@cython.ccall
+# This callable is part of the native census cache key. Resolve the same
+# module binding when executing it, including in Cython builds.
 def _block_to_ir(
     block: object,
     *,
@@ -1561,8 +1561,8 @@ class _X86_16ImportedSurface8616:
     """
 
     function_addr: cython.longlong
-    blocks: object
-    refusals: object
+    blocks: tuple[IRBlock, ...]
+    refusals: tuple[IRRefusal, ...]
     terminal_evidence: Mapping[cython.longlong, TerminalJumpEvidence8616]
     transport_reports: object
     condition_blocks: object
@@ -2420,7 +2420,7 @@ def _deadline_refused_ir_import_8616(surface: _X86_16ImportedSurface8616) -> IRF
     return IRFunctionArtifact(
         function_addr=surface.function_addr,
         blocks=surface.blocks,
-        refusals=tuple(surface.refusals) + (IRRefusal(
+        refusals=(*surface.refusals, IRRefusal(
             IRImportRefusalReason8616.DIRECT_EVIDENCE_DEADLINE_EXPIRED.value,
             "direct-evidence deadline elapsed before IR normalization completed",
             surface.function_addr,
@@ -2473,9 +2473,12 @@ def build_x86_16_ir_function_artifact_identity_stable_8616(
         _project, retained, image_bytes, _start = cached
         try:
             size = retained.byte_count
-            if isinstance(size, int) and size > 0:
-                if bytes(project.loader.memory.load(function_addr, size)) == image_bytes:
-                    return retained
+            if (
+                isinstance(size, int)
+                and size > 0
+                and bytes(project.loader.memory.load(function_addr, size)) == image_bytes
+            ):
+                return retained
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
     artifact = build_x86_16_ir_function_artifact(project, function)
@@ -2569,7 +2572,7 @@ def _bind_import_source_revision_8616(
     if operator.ne(before, after):
         return replace(
             artifact,
-            refusals=tuple(artifact.refusals) + (IRRefusal(
+            refusals=(*artifact.refusals, IRRefusal(
                     "source_revision_changed",
                     "function source generation changed during IR import",
                 ),),
@@ -2723,18 +2726,18 @@ def _build_x86_16_ir_function_artifact_8616(project: object, function: object) -
 class _ArtifactSummaryTally8616:
     """Mutable census state for one IR artifact summary pass."""
 
-    space_counts: object = field(default_factory=lambda: {space.value: 0 for space in iter(MemSpace)})
-    address_space_counts: object = field(default_factory=lambda: {space.value: 0 for space in iter(MemSpace)})
-    stable_address_space_counts: object = field(
+    space_counts: dict[str, int] = field(default_factory=lambda: {space.value: 0 for space in iter(MemSpace)})
+    address_space_counts: dict[str, int] = field(default_factory=lambda: {space.value: 0 for space in iter(MemSpace)})
+    stable_address_space_counts: dict[str, int] = field(
         default_factory=lambda: {space.value: 0 for space in iter(MemSpace)}
     )
-    address_status_counts: object = field(
+    address_status_counts: dict[str, int] = field(
         default_factory=lambda: {status.value: 0 for status in iter(AddressStatus)}
     )
-    segment_origin_counts: object = field(
+    segment_origin_counts: dict[str, int] = field(
         default_factory=lambda: {origin.value: 0 for origin in iter(SegmentOrigin)}
     )
-    condition_counts: object = field(default_factory=dict)
+    condition_counts: dict[str, int] = field(default_factory=dict)
     ssa_binding_count: cython.longlong = 0
     aliasable_values: cython.longlong = 0
 
@@ -2782,7 +2785,9 @@ def build_x86_16_ir_function_artifact_summary(artifact: IRFunctionArtifact) -> d
     for block in artifact.blocks:
         tally.ssa_binding_count += _block_local_ssa_binding_count_8616(block)
         for instr in block.instrs:
-            atoms: object = instr.args + (tuple(()) if instr.dst is None else tuple((instr.dst,)))
+            atoms = instr.args
+            if instr.dst is not None:
+                atoms = (*atoms, instr.dst)
             for atom in atoms:
                 if isinstance(atom, IRCondition):
                     tally.record_condition_atom(atom)
@@ -2793,12 +2798,12 @@ def build_x86_16_ir_function_artifact_summary(artifact: IRFunctionArtifact) -> d
         "block_count": len(artifact.blocks),
         "instruction_count": sum(len(block.instrs) for block in iter(artifact.blocks)),
         "refusal_count": len(artifact.refusals),
-        "space_counts": dict(sorted(tuple(tally.space_counts.items()))),
-        "address_space_counts": dict(sorted(tuple(tally.address_space_counts.items()))),
-        "stable_address_space_counts": dict(sorted(tuple(tally.stable_address_space_counts.items()))),
-        "address_status_counts": dict(sorted(tuple(tally.address_status_counts.items()))),
-        "segment_origin_counts": dict(sorted(tuple(tally.segment_origin_counts.items()))),
-        "condition_counts": dict(sorted(tuple(tally.condition_counts.items()))),
+        "space_counts": dict(sorted(tally.space_counts.items())),
+        "address_space_counts": dict(sorted(tally.address_space_counts.items())),
+        "stable_address_space_counts": dict(sorted(tally.stable_address_space_counts.items())),
+        "address_status_counts": dict(sorted(tally.address_status_counts.items())),
+        "segment_origin_counts": dict(sorted(tally.segment_origin_counts.items())),
+        "condition_counts": dict(sorted(tally.condition_counts.items())),
         "aliasable_value_count": tally.aliasable_values,
         "ssa_binding_count": tally.ssa_binding_count,
         "frame_slot_count": len(frame.slots),
@@ -2822,7 +2827,7 @@ def _retained_codegen_function_8616(function: object, project: object, func_addr
 
 
 @cython.ccall
-def codegen_function_8616(project: object, codegen: object) -> object:
+def codegen_function_8616(project: object, codegen: object) -> tuple[object, int] | None:
     """Resolve codegen's retained function for coherent IR and semantic consumers.
 
     Real angr codegen retains the exact function and its analysis owner. Only

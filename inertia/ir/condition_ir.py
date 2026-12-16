@@ -16,7 +16,7 @@ import dataclasses
 import operator
 import re
 import typing
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import cython
@@ -24,8 +24,6 @@ import cython
 from .condition_fingerprint_masks import normalize_condition_full_width_masks_8616
 from .condition_fingerprint_syntax import split_condition_fingerprint_arguments_8616
 from .core import IRBinaryValue, IRCondition, IRValue, MemSpace
-
-DecodedRelativeEdge = typing.TypeVar("DecodedRelativeEdge")
 
 if TYPE_CHECKING:
     from inertia.frontend.x86_16.relative_control_edge import DecodedRelativeEdge
@@ -77,7 +75,7 @@ _STACK_ARG_STORAGE_FINGERPRINT_RE_8616 = re.compile(
     r"(?::size(?P<size>\d+))?:bp(?P<offset>[+-]0x[0-9a-fA-F]+)"
 )
 
-ConditionOp = typing.TypeAliasType("ConditionOp", Literal[
+ConditionOp = typing.TypeAliasType("ConditionOp", Literal[  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
     "and",
     "carry_compare",
     "compare",
@@ -125,7 +123,7 @@ JCC_SGT_MNEMONICS_8616: frozenset[str] = frozenset({"jg", "jnle"})
 
 _JCC_COMPARISON_MNEMONICS_8616: frozenset[str] = frozenset({"jo", "jno", "js", "jns", "jp", "jpe", "jpo", "jnp"})
 
-JCC_TO_COND_8616: object = dict.fromkeys(JCC_EQ_MNEMONICS_8616, "eq")
+JCC_TO_COND_8616: dict[str, ConditionOp] = dict.fromkeys(JCC_EQ_MNEMONICS_8616, "eq")
 JCC_TO_COND_8616.update(dict.fromkeys(JCC_NE_MNEMONICS_8616, "ne"))
 JCC_TO_COND_8616.update(dict.fromkeys(JCC_ULT_MNEMONICS_8616, "ult"))
 JCC_TO_COND_8616.update(dict.fromkeys(JCC_UGE_MNEMONICS_8616, "uge"))
@@ -176,8 +174,8 @@ class ConditionRegisterUpdateIR:
     """Describe one exact full-register update feeding a condition view."""
 
     instruction_addr: cython.longlong
-    target_register: object
-    op: object
+    target_register: str
+    op: str
     rhs: IRValue | IRBinaryValue
 
 
@@ -185,7 +183,7 @@ class ConditionRegisterUpdateIR:
 class ConditionRegisterBindingIR:
     """Bind one register to an exact typed value at a condition producer."""
 
-    register_name: object
+    register_name: str
     value: IRValue | IRBinaryValue
     update: ConditionRegisterUpdateIR | None = None
 
@@ -211,7 +209,7 @@ class ConditionIR:
     taken_target: int | None = None
     fallthrough_target: int | None = None
     operand_bind_insn: int | None = None
-    producer_semantics: object = None
+    producer_semantics: tuple[Any, ...] | None = None
     register_bindings: tuple[ConditionRegisterBindingIR, ...] = ()
     relative_edge: DecodedRelativeEdge | None = None
 
@@ -251,7 +249,7 @@ class ConditionIR:
 class ConditionFailure:
     """Typed refusal for unsupported condition recovery in the IR layer."""
 
-    reason: object
+    reason: str
     source: tuple[str, ...] = ()
     detail: str = ""
 
@@ -262,14 +260,14 @@ class ConditionFailure:
 
 
 # Type alias for condition-or-failure returns
-ConditionResult = typing.TypeAliasType("ConditionResult", ConditionIR | ConditionFailure)
+ConditionResult = typing.TypeAliasType("ConditionResult", ConditionIR | ConditionFailure)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @cython.ccall
 def build_condition_from_cmp_8616(
     lhs: Any,
     rhs: Any,
-    jcc: object,
+    jcc: str,
     *,
     width_bits: cython.longlong = 16,
     src_insn: int | None = None,
@@ -278,8 +276,8 @@ def build_condition_from_cmp_8616(
     taken_target: int | None = None,
     fallthrough_target: int | None = None,
     operand_bind_insn: int | None = None,
-    producer_semantics: object = None,
-    register_bindings: object = (),
+    producer_semantics: tuple[Any, ...] | None = None,
+    register_bindings: tuple[ConditionRegisterBindingIR, ...] = (),
     relative_edge: DecodedRelativeEdge | None = None,
 ) -> ConditionResult:
     """Build a ConditionIR from CMP operands + JCC mnemonic.
@@ -323,7 +321,7 @@ def build_condition_from_cmp_8616(
 @cython.ccall
 def build_condition_from_test_8616(
     value: Any,
-    jcc: object,
+    jcc: str,
     *,
     width_bits: cython.longlong = 16,
     src_insn: int | None = None,
@@ -332,8 +330,8 @@ def build_condition_from_test_8616(
     taken_target: int | None = None,
     fallthrough_target: int | None = None,
     operand_bind_insn: int | None = None,
-    producer_semantics: object = None,
-    register_bindings: object = (),
+    producer_semantics: tuple[Any, ...] | None = None,
+    register_bindings: tuple[ConditionRegisterBindingIR, ...] = (),
     relative_edge: DecodedRelativeEdge | None = None,
     compare_with_zero: cython.bint = False,
 ) -> ConditionResult:
@@ -439,15 +437,15 @@ def build_condition_from_compare_8616(
     rhs: Any,
     *,
     width_bits: cython.longlong = 16,
-    source: object = (),
+    source: tuple[str, ...] = (),
     src_insn: int | None = None,
     block_addr: int | None = None,
     producer_insn: int | None = None,
     taken_target: int | None = None,
     fallthrough_target: int | None = None,
     operand_bind_insn: int | None = None,
-    producer_semantics: object = None,
-    register_bindings: object = (),
+    producer_semantics: tuple[Any, ...] | None = None,
+    register_bindings: tuple[ConditionRegisterBindingIR, ...] = (),
     relative_edge: DecodedRelativeEdge | None = None,
 ) -> ConditionIR:
     """Direct ConditionIR constructor from known op and operands."""
@@ -477,13 +475,13 @@ def build_condition_from_compare_8616(
 class ConditionSource:
     """Lightweight record of last CMP/TEST for JCC consumption."""
 
-    kind: object  # "cmp" or "test"
+    kind: str  # "cmp" or "test"
     lhs: Any | None = None
     rhs: Any | None = None
     normalized_lhs: Any | None = None
     normalized_rhs: Any | None = None
     semantics: object = None
-    fallthrough_from_jcc: object = None
+    fallthrough_from_jcc: str | None = None
     width_bits: cython.longlong = 16
     addr: int | None = None
     block_addr: int | None = None
@@ -497,10 +495,10 @@ class ConditionEdgeEvidence:
 
     edge_block_addr: cython.longlong
     condition: ConditionIR
-    edge_kind: object
-    source_jcc: object
+    edge_kind: str
+    source_jcc: str
     producer_insn: int | None = None
-    producer_semantics: object = None
+    producer_semantics: tuple[Any, ...] | None = None
 
 
 # ── Condition sorting/deduplication ──
@@ -535,7 +533,7 @@ def condition_sort_key_8616(
 
 
 @cython.ccall
-def deduplicate_conditions_8616(conditions: object) -> object:
+def deduplicate_conditions_8616(conditions: list[ConditionIR]) -> list[ConditionIR]:
     """Return deduplicated, deterministically sorted conditions."""
     cond: object
     seen: set[
@@ -556,7 +554,7 @@ def deduplicate_conditions_8616(conditions: object) -> object:
 def build_condition_ir_8616(
     op: ConditionOp,
     *args: IRValue,
-    expr: object = None,
+    expr: tuple[str, ...] | None = None,
     width_bits: int | None = None,
 ) -> IRCondition:
     """Build an IRCondition from typed op and value args.
@@ -588,10 +586,10 @@ def harmonize_condition_args_8616(*args: IRValue, size: cython.longlong = 0) -> 
 
 
 @cython.ccall
-def normalize_condition_op_8616(op: object) -> ConditionOp:
+def normalize_condition_op_8616(op: str) -> ConditionOp:
     """Normalize condition spellings into the IR condition operator vocabulary."""
     if op in {"and", "or", "not"}:
-        return op  # type: ignore[return-value]
+        return op
     if op in {"masked_nonzero", "nonzero"}:
         return "nonzero"
     if op in {"masked_zero", "zero"}:
@@ -609,22 +607,22 @@ def normalize_condition_op_8616(op: object) -> ConditionOp:
         "uge",
         "compare",
     }:
-        return op  # type: ignore[return-value]
+        return op
     if op in {"lt", "le", "gt", "ge"}:
-        return f"s{op}"  # type: ignore[return-value]
+        return typing.cast(ConditionOp, f"s{op}")
     if op in {"lt_u", "le_u", "gt_u", "ge_u"}:
-        return f"u{op[:-2]}"  # type: ignore[return-value]
+        return typing.cast(ConditionOp, f"u{op[:-2]}")
     return "compare"
 
 
 @cython.ccall
-def is_condition_truth_test_8616(op: object) -> cython.bint:
+def is_condition_truth_test_8616(op: str) -> cython.bint:
     """Return whether an operator is a truth/zero-style condition test."""
     return normalize_condition_op_8616(op) in {"zero", "nonzero", "and", "or", "not"}
 
 
 @cython.ccall
-def is_condition_compare_family_8616(op: object) -> cython.bint:
+def is_condition_compare_family_8616(op: str) -> cython.bint:
     """Return whether an operator belongs to the explicit comparison family."""
     return normalize_condition_op_8616(op) in {
         "compare",
@@ -642,19 +640,19 @@ def is_condition_compare_family_8616(op: object) -> cython.bint:
 
 
 @cython.ccall
-def condition_compare_symbol_8616(op: object) -> object:
+def condition_compare_symbol_8616(op: str) -> str | None:
     """Return the C comparison symbol for normalized compare operators."""
     return _COMPARE_SYMBOLS_8616.get(normalize_condition_op_8616(op))
 
 
 @cython.ccall
-def is_signed_condition_8616(op: object) -> cython.bint:
+def is_signed_condition_8616(op: str) -> cython.bint:
     """Return whether an operator represents signed ordering."""
     return normalize_condition_op_8616(op) in {"slt", "sle", "sgt", "sge"}
 
 
 @cython.ccall
-def is_unsigned_condition_8616(op: object) -> cython.bint:
+def is_unsigned_condition_8616(op: str) -> cython.bint:
     """Return whether an operator represents unsigned ordering."""
     return normalize_condition_op_8616(op) in {"ult", "ule", "ugt", "uge"}
 
@@ -670,7 +668,7 @@ _INVERTED_COMPARISON_OPS_8616: dict[str, str] = {
 
 
 @cython.ccall
-def inverted_comparison_op_8616(op: object) -> object:
+def inverted_comparison_op_8616(op: str) -> str | None:
     """Return the inverted comparison op name, e.g. ``CmpEQ`` → ``CmpNE``.
 
     This lives in the IR layer because condition-op inversion is a semantic
@@ -680,7 +678,7 @@ def inverted_comparison_op_8616(op: object) -> object:
     return _INVERTED_COMPARISON_OPS_8616.get(op)
 
 
-def canonicalize_condition_storage_fingerprint_8616(value: object) -> object:
+def canonicalize_condition_storage_fingerprint_8616(value: str) -> str:
     """Canonicalize explicitly proven BP and DS storage identities.
 
     Input tokens already carry exact BP offsets or a DS-relative linear
@@ -706,10 +704,10 @@ def canonicalize_condition_storage_fingerprint_8616(value: object) -> object:
 
 @cython.ccall
 def _canonicalize_ds_storage_fingerprint_8616(
-    value: object,
+    value: str,
     *,
     preserve_global_address: cython.bint = False,
-) -> object:
+) -> str:
     """Project exact DS-relative values onto one segmented storage token."""
     call: object
     parsed: object
@@ -742,10 +740,10 @@ def _canonicalize_ds_storage_fingerprint_8616(
 
 @cython.ccall
 def normalize_condition_fingerprint_string_8616(
-    value: object,
+    value: str,
     *,
-    control_flow_prefixes: object = None,
-) -> object:
+    control_flow_prefixes: tuple[str, ...] | None = None,
+) -> str:
     """Canonicalize a condition fingerprint string by inverting ``Not(CmpEQ(...))`` → ``CmpNE(...)``.
 
     This operates on fingerprint-string representations of conditions.
@@ -792,7 +790,7 @@ def normalize_condition_fingerprint_string_8616(
 
 
 @cython.ccall
-def invert_condition_fingerprint_string_8616(value: object) -> object:
+def invert_condition_fingerprint_string_8616(value: str) -> str | None:
     """Invert a comparison fingerprint while preserving its arguments."""
     call: object
     inverted: object
@@ -809,7 +807,7 @@ def invert_condition_fingerprint_string_8616(value: object) -> object:
 
 
 @cython.ccall
-def _split_fingerprint_call_8616(value: object) -> object:
+def _split_fingerprint_call_8616(value: str) -> tuple[str, str] | None:
     """Split ``CmpEQ(reg:ax,#0x0)`` into (``CmpEQ``, ``reg:ax,#0x0``)."""
     if not isinstance(value, str) or not value.endswith(")"):
         return None
@@ -820,13 +818,13 @@ def _split_fingerprint_call_8616(value: object) -> object:
 
 
 @cython.ccall
-def _split_fingerprint_args_8616(args_str: object) -> object:
+def _split_fingerprint_args_8616(args_str: str) -> list[str]:
     """Keep the condition parser's keyword contract over the shared syntax owner."""
     return split_condition_fingerprint_arguments_8616(args_str)
 
 
 @cython.ccall
-def _normalize_segmented_index_duplicate_displacement_8616(value: object) -> object:
+def _normalize_segmented_index_duplicate_displacement_8616(value: str) -> str:
     call: object
     merged: object
     arg: object
@@ -853,11 +851,11 @@ def _normalize_segmented_index_duplicate_displacement_8616(value: object) -> obj
 
 @cython.ccall
 def _merged_duplicate_displacement_args_8616(
-    args: object,
-    const_positions: object,
+    args: list[str],
+    const_positions: dict[str, int],
     idx: cython.longlong,
-    arg: object,
-) -> object:
+    arg: str,
+) -> list[str] | None:
     """Merge one inner Add's duplicated const displacement into the outer args."""
     duplicate_idx: object
     inner: object
@@ -888,7 +886,7 @@ def _merged_duplicate_displacement_args_8616(
 
 
 @cython.ccall
-def normalize_condition_fingerprint_algebraic_8616(value: object) -> object:
+def normalize_condition_fingerprint_algebraic_8616(value: str) -> str:
     """Apply deterministic algebraic normalization to a condition fingerprint string.
 
     Rules (validation-only, deterministic, side-effect-free):
@@ -912,7 +910,7 @@ def normalize_condition_fingerprint_algebraic_8616(value: object) -> object:
 
 
 @cython.ccall
-def _algebraic_zero_cancellation_8616(op: object, args: object) -> object:
+def _algebraic_zero_cancellation_8616(op: str, args: list[str]) -> str | None:
     """Fold ``x - x`` and ``x + (-x)`` to the exact zero constant."""
     negated_call: object
     negated_arg: object
@@ -931,10 +929,10 @@ def _algebraic_zero_cancellation_8616(op: object, args: object) -> object:
 
 @cython.ccall
 def _cmp_sub_zero_rewrite_8616(
-    op: object,
-    args: object,
-    normalized_value: object,
-) -> object:
+    op: str,
+    args: list[str],
+    normalized_value: str,
+) -> str | None:
     """Rewrite ``Cmp(Sub(x, y), const:0)`` to a direct operand comparison."""
     inner_call: object
     lhs_call: object
@@ -980,7 +978,7 @@ def _cmp_sub_zero_rewrite_8616(
 
 
 @cython.ccall
-def _normalize_algebraic_impl_8616(value: object) -> object:
+def _normalize_algebraic_impl_8616(value: str) -> str:
     """Apply the algebraic fingerprint rules to one normalized value string."""
     call: object
     canonical: object
@@ -1026,7 +1024,7 @@ def _normalize_algebraic_impl_8616(value: object) -> object:
 
 
 @cython.ccall
-def _normalize_arg_fingerprint_8616(arg: object) -> object:
+def _normalize_arg_fingerprint_8616(arg: str) -> str:
     """Recursively normalize a fingerprint arg, handling nested calls."""
     call: object
     canonical: object
@@ -1048,9 +1046,9 @@ def _normalize_arg_fingerprint_8616(arg: object) -> object:
 
 @cython.ccall
 def _canonicalize_add_neg_fingerprint_8616(
-    op: object,
-    args: object,
-) -> object:
+    op: str,
+    args: list[str],
+) -> str | None:
     """Return canonical subtraction for one exact addition of a negation."""
     negated_call: object
     negated: object
@@ -1071,7 +1069,7 @@ def _canonicalize_add_neg_fingerprint_8616(
 
 
 @cython.ccall
-def _normalize_global_word_pair_arg_fingerprint_8616(arg: object) -> object:
+def _normalize_global_word_pair_arg_fingerprint_8616(arg: str) -> str | None:
     call: object
     call = _split_fingerprint_call_8616(arg)
     if call is None or call[0] != "Or":
@@ -1092,7 +1090,7 @@ def _normalize_global_word_pair_arg_fingerprint_8616(arg: object) -> object:
 
 
 @cython.ccall
-def _global_offset_fingerprint_8616(value: object) -> int | None:
+def _global_offset_fingerprint_8616(value: str) -> int | None:
     if not isinstance(value, str) or not value.startswith("global:"):
         return None
     try:
@@ -1102,7 +1100,7 @@ def _global_offset_fingerprint_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _shifted_ds_byte_offset_fingerprint_8616(value: object) -> int | None:
+def _shifted_ds_byte_offset_fingerprint_8616(value: str) -> int | None:
     call: object
     call = _split_fingerprint_call_8616(value)
     if call is None:
@@ -1120,7 +1118,7 @@ def _shifted_ds_byte_offset_fingerprint_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _ds_byte_deref_offset_fingerprint_8616(value: object) -> int | None:
+def _ds_byte_deref_offset_fingerprint_8616(value: str) -> int | None:
     call: object
     parsed: object
     call = _split_fingerprint_call_8616(value)
@@ -1134,7 +1132,7 @@ def _ds_byte_deref_offset_fingerprint_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _linear_ds_offset_fingerprint_8616(value: object) -> object:
+def _linear_ds_offset_fingerprint_8616(value: str) -> tuple[bool, int] | None:
     call: object
     if value.startswith("const:"):
         try:
@@ -1158,7 +1156,7 @@ def _linear_ds_offset_fingerprint_8616(value: object) -> object:
 
 
 @cython.ccall
-def _fold_linear_ds_args_8616(op: object, args: object) -> object:
+def _fold_linear_ds_args_8616(op: str, args: list[str]) -> tuple[bool, int] | None:
     """Fold Add/Sub argument offsets into one linear ds+offset result."""
     parsed: object
     arg: object

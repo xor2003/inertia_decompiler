@@ -82,3 +82,27 @@ def classify(width: int, values: list[int]) -> list[int]:
     return output
 '''
     assert not _ruff_codes(source)
+
+
+@pytest.mark.parametrize("extra", [(), ("--unsafe-fixes",)])
+def test_ruff_preserves_cython_imports_and_aliases(extra: tuple[str, ...]) -> None:
+    """Constrain automatic edits while retaining review diagnostics in the native tree."""
+    source = '''"""Cython lint policy fixture."""
+import typing
+import cython
+import os, sys
+
+Counts = typing.TypeAliasType("Counts", list[int])
+RESULT = iter((os.name or ())), sys.version
+'''
+    expected = source.replace("import os, sys", "import os\nimport sys").replace(
+        "iter((os.name or ()))", "iter(os.name or ())"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--fix", *extra,
+         "--stdin-filename", "inertia/cli/policy_probe.py", "-"],
+        input=source, cwd=REPO_ROOT, capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert result.stdout == expected, result.stderr
+    assert result.returncode == 1
+    assert {"F401", "I001", "UP040"} <= _ruff_codes(result.stdout)

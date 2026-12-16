@@ -19,7 +19,7 @@ import builtins
 import dataclasses
 import operator
 import typing
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Reversible
 from dataclasses import field
 from enum import Enum
 from typing import NoReturn, TypeVar
@@ -253,7 +253,7 @@ class _SourceGraphEncoder8616:
         self._pinned = []
         self._visiting = set()
 
-    def prepare(self, roots: object) -> None:
+    def prepare(self, roots: Reversible[object]) -> None:
         """Encode children before parents without consuming Python stack depth."""
         node: object
         pending = cython.declare(list, [(node, False) for node in builtins.iter(reversed(roots))])
@@ -304,7 +304,7 @@ class _SourceGraphEncoder8616:
             _fail("source graph", "node", node, "owned IR node")
 
     @cython.ccall
-    def _atom_children(self, node: object) -> object:
+    def _atom_children(self, node: object) -> tuple[object, ...]:
         """Retain the record builder's canonical child-field traversal order."""
         if type(node) is IRValue:
             value: IRValue = node
@@ -323,7 +323,7 @@ class _SourceGraphEncoder8616:
         _fail("source graph", "atom", node, "owned IR atom")
 
     @cython.ccall
-    def _children(self, node: object) -> object:
+    def _children(self, node: object) -> tuple[object, ...]:
         """Select only typed graph edges; scalar validation stays in records."""
         if type(node) in (IRValue, IRBinaryValue, IRAddress, IRCondition):
             return self._atom_children(node)
@@ -354,7 +354,7 @@ class _SourceGraphEncoder8616:
         _fail("source graph", "node", node, "owned IR node")
 
     @cython.ccall
-    def _child_tuple(self, owner: object, field_name: object, value: object) -> object:
+    def _child_tuple(self, owner: object, field_name: object, value: object) -> tuple[object, ...]:
         """Reject malformed child containers before traversal can expand them."""
         if type(value) is not tuple:
             _fail(owner, field_name, value, "tuple of owned IR nodes")
@@ -503,7 +503,7 @@ class _SourceGraphEncoder8616:
     # --- owned node dispatch ------------------------------------------------
 
     @cython.ccall
-    def _atom(self, node: IRAtom) -> cython.longlong:
+    def _atom(self, node: object) -> cython.longlong:
         """Dispatch one typed atom by exact type; subclasses refuse."""
         if type(node) is IRValue:
             return self._value(node)
@@ -1104,7 +1104,7 @@ def source_graphs_equal_8616(
 
 
 @cython.ccall
-def canonical_call_stack_effect_8616(effect: IRCallStackEffect8616) -> object:
+def canonical_call_stack_effect_8616(effect: IRCallStackEffect8616) -> str:
     """Encode a call effect's finite fields and live source-proof readiness.
 
     Reuse the exact effect projection used by full source graphs. Retained
@@ -1123,18 +1123,10 @@ def canonical_call_stack_effect_8616(effect: IRCallStackEffect8616) -> object:
     return canonical_json_dumps_presorted_8616(payload)
 
 
-#: Pinned-identity memo for canonical source-graph encodings. IR block
-#: tuples are immutable; a retained tuple object yields the identical
-#: canonical JSON, and pinning the tuple keeps its id unique while cached.
-_CANONICAL_SOURCE_GRAPH_MEMO_8616: dict[
-    cython.longlong, tuple[object, cython.longlong, object]
-] = {}
-
-
 @cython.ccall
 def canonical_source_graph_8616(
     function_addr: cython.longlong, blocks: object,
-) -> object:
+) -> str:
     """Serialize the exact artifact surface a domain proof consumes.
 
     The encoding is a deterministic interned node table: every owned node is
@@ -1156,14 +1148,8 @@ def canonical_source_graph_8616(
             "canonical_source_graph_8616", "blocks", blocks,
             "tuple[IRBlock, ...]",
         )
-    _memo_key = id(blocks)
-    _memo_entry = _CANONICAL_SOURCE_GRAPH_MEMO_8616.get(_memo_key)
-    if (
-        _memo_entry is not None
-        and _memo_entry[0] is blocks
-        and operator.eq(_memo_entry[1], function_addr)
-    ):
-        return _memo_entry[2]
+    # Keep interning local to this capture. Block identity cannot attest to
+    # nested instruction fields or a callee's current stack-effect evidence.
     encoder = cython.declare(_SourceGraphEncoder8616, _SourceGraphEncoder8616())
     encoder.prepare(blocks)
     payload = {
@@ -1172,18 +1158,12 @@ def canonical_source_graph_8616(
         "nodes": encoder.records,
         "roots": [encoder.block(block) for block in builtins.iter(blocks)],
     }
-    _canonical = canonical_json_dumps_presorted_8616(payload)
-    if len(_CANONICAL_SOURCE_GRAPH_MEMO_8616) > 16:
-        _CANONICAL_SOURCE_GRAPH_MEMO_8616.clear()
-    _CANONICAL_SOURCE_GRAPH_MEMO_8616[_memo_key] = (
-        blocks, function_addr, _canonical,
-    )
-    return _canonical
+    return canonical_json_dumps_presorted_8616(payload)
 
 
 def canonical_ir_instruction_graph_8616(
     instruction_groups: object, values: object,
-) -> object:
+) -> str:
     """Encode ordered instruction groups and SSA definition targets in one finite DAG.
 
     Group boundaries and value-root order are significant. The existing owned
@@ -1195,11 +1175,12 @@ def canonical_ir_instruction_graph_8616(
     if type(values) is not tuple or any(type(value) is not IRValue for value in builtins.iter(values)):
         _fail("canonical_ir_instruction_graph_8616", "values", values, "tuple[IRValue, ...]")
     encoder = cython.declare(_SourceGraphEncoder8616, _SourceGraphEncoder8616())
-    roots = tuple(instruction for group in builtins.iter(instruction_groups) for instruction in builtins.iter(group)) + values
+    groups = typing.cast("tuple[tuple[IRInstr, ...], ...]", instruction_groups)
+    roots = tuple(instruction for group in builtins.iter(groups) for instruction in builtins.iter(group)) + values
     encoder.prepare(roots)
     return canonical_json_dumps_presorted_8616({
         "format": "owned-ir-instruction-graph-v1",
-        "instruction_groups": [[encoder._instr(instruction) for instruction in builtins.iter(group)] for group in builtins.iter(instruction_groups)],
+        "instruction_groups": [[encoder._instr(instruction) for instruction in builtins.iter(group)] for group in builtins.iter(groups)],
         "nodes": encoder.records,
         "values": [encoder._atom(value) for value in builtins.iter(values)],
     })

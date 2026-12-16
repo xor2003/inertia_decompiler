@@ -1,5 +1,6 @@
 """Runtime register result reads must not execute their producer a second time."""
 
+from copy import copy
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CExpressionStatement,
     CFunctionCall,
     CIfElse,
+    CReturn,
     CStatements,
     CVariable,
 )
@@ -54,20 +56,25 @@ def _runtime_producer():
     return project, codegen, producer, assignment
 
 
-@pytest.mark.parametrize("captured", [False, True])
+@pytest.mark.parametrize("captured", [False, True, pytest.param(None, id="sibling_sequences")])
 def test_call_argument_reuses_masked_runtime_result_without_duplicate_execution(captured):
-    project, codegen, producer, assignment = _runtime_producer()
-    prefix = list(_captured_publication(codegen, producer)) if captured else [assignment]
-    consumer = CFunctionCall(
-        "sub_3000",
-        SimpleNamespace(addr=0x3000, name="sub_3000", block_addrs_set={0x3000}),
-        [], codegen=codegen, tags={"ins_addr": 0x1008},
-    )
-    codegen.cfunc.statements = CStatements(
-        [*prefix, CExpressionStatement(consumer, codegen=codegen)],
-        addr=0x4010, codegen=codegen,
-    )
-    codegen.cfunc.body = codegen.cfunc.statements
+    if captured is None:
+        project, codegen, producer, capture, consumer, root = _sibling_call_result_fixture()
+        prefix = list(root.statements[:-1])
+    else:
+        project, codegen, producer, assignment = _runtime_producer()
+        prefix = list(_captured_publication(codegen, producer)) if captured else [assignment]
+        consumer = CFunctionCall(
+            "sub_3000",
+            SimpleNamespace(addr=0x3000, name="sub_3000", block_addrs_set={0x3000}),
+            [], codegen=codegen, tags={"ins_addr": 0x1008},
+        )
+        codegen.cfunc.statements = CStatements(
+            [*prefix, CExpressionStatement(consumer, codegen=codegen)],
+            addr=0x4010, codegen=codegen,
+        )
+        codegen.cfunc.body = codegen.cfunc.statements
+    producer_arg, = producer.args
     codegen._inertia_callsite_return_exprs_8616 = {0x1001: producer}
     codegen._inertia_callsite_summaries = {
         id(producer): CallsiteSummary8616(
@@ -87,12 +94,25 @@ def test_call_argument_reuses_masked_runtime_result_without_duplicate_execution(
 
     calls = [node for node in _iter_c_nodes_deep_8616(codegen.cfunc.statements)
              if isinstance(node, CFunctionCall)]
-    assert sum(call.tags.get("ins_addr") == _PRODUCER_CALLSITE for call in calls) == 1
+    live_producer, = [call for call in calls if call.tags.get("ins_addr") == _PRODUCER_CALLSITE]
+    assert live_producer is producer
+    live_producer_arg, = producer.args
+    assert live_producer_arg is producer_arg
+    assert sum(call is consumer for call in calls) == 1
     assert len(consumer.args) == 1
     assert not any(isinstance(node, CFunctionCall)
                    for node in _iter_c_nodes_deep_8616(consumer.args[0]))
     assert codegen.cfunc.statements.statements[:len(prefix)] == prefix
-    assert runtime_gp_expression_view_8616(consumer.args[0]) == RuntimeGPExpressionView8616("ax", "eax", 0, 2)
+    if captured is None:
+        argument = consumer.args[0]
+        assert isinstance(argument, CVariable)
+        assert argument.variable is capture.lhs.variable
+        assert isinstance(argument.variable, SimRegisterVariable)
+        assert argument.variable.size == 2
+        assert argument.type == capture.lhs.type
+        assert argument.type.size == 16
+    else:
+        assert runtime_gp_expression_view_8616(consumer.args[0]) == RuntimeGPExpressionView8616("ax", "eax", 0, 2)
 
 
 @pytest.mark.parametrize("masked", [False, True])
@@ -241,6 +261,60 @@ def test_runtime_result_read_across_transparent_sibling_sequences(barrier):
     )
     expected = RuntimeCallResultVerdict8616.PROVEN if barrier == "none" else RuntimeCallResultVerdict8616.UNKNOWN_REFUSE
     assert result.verdict is expected
+    assert capture.rhs is producer
+
+
+def _sibling_call_result_fixture():
+    project, codegen, producer, _assignment = _runtime_producer()
+    target = CVariable(
+        SimRegisterVariable(project.arch.registers["ax"][0], 2),
+        variable_type=SimTypeShort(False).with_arch(project.arch), codegen=codegen,
+    )
+    capture = CAssignment(target, producer, codegen=codegen)
+    value = CConstant(2, SimTypeShort(False), codegen=codegen)
+    sp_write = runtime_gp_state_assignment_8616("sp", value, codegen=codegen, function_addr=0x4010)
+    stack = CVariable(SimStackVariable(-4, 2, base="bp"), variable_type=target.type, codegen=codegen)
+    stack_write = CAssignment(stack, value, codegen=codegen)
+    consumer = CFunctionCall(
+        "sub_3000", SimpleNamespace(addr=0x3000, name="sub_3000", block_addrs_set={0x3000}),
+        [], codegen=codegen, tags={"ins_addr": 0x1008},
+    )
+    root = CStatements([
+        CStatements([capture], codegen=codegen),
+        CStatements([sp_write, stack_write], codegen=codegen),
+        CStatements([CReturn(consumer, codegen=codegen)], codegen=codegen),
+    ], addr=0x4010, codegen=codegen)
+    codegen.cfunc.statements = codegen.cfunc.body = root
+    return project, codegen, producer, capture, consumer, root
+
+
+@pytest.mark.parametrize("obstruction", ["none", "distinct", "no_consumer", "branch", "ax", "duplicate"])
+def test_empty_local_prefix_requires_the_exact_live_consumer(obstruction):
+    _project, codegen, producer, capture, consumer, root = _sibling_call_result_fixture()
+    keyword = {"consumer": consumer}
+    if obstruction == "distinct":
+        keyword["consumer"] = copy(consumer)
+    elif obstruction == "no_consumer":
+        keyword.clear()
+    elif obstruction == "branch":
+        condition = CConstant(1, SimTypeShort(False), codegen=codegen)
+        root.statements.insert(1, CIfElse([(condition, CStatements([], codegen=codegen))], codegen=codegen))
+    elif obstruction == "ax":
+        value = CConstant(3, SimTypeShort(False), codegen=codegen)
+        root.statements[1].statements.append(CAssignment(capture.lhs, value, codegen=codegen))
+    elif obstruction == "duplicate":
+        root.statements.append(CReturn(consumer, codegen=codegen))
+
+    result = materialize_runtime_call_result_read_8616(
+        root, (), _PRODUCER_CALLSITE, "ax", codegen=codegen, function_addr=0x4010, **keyword,
+    )
+
+    if obstruction == "none":
+        assert result.verdict is RuntimeCallResultVerdict8616.PROVEN
+        assert result.expression is capture.lhs
+    else:
+        assert result.verdict is RuntimeCallResultVerdict8616.UNKNOWN_REFUSE
+        assert result.expression is None
     assert capture.rhs is producer
 
 

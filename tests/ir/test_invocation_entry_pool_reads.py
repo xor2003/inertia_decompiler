@@ -12,6 +12,7 @@ import pytest
 from inertia.ir import real16_invocation_domain as owner
 from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_scope_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
+from tests.ir.source_module import install_source_module
 from tests.ir.test_declared_function_entry_domain import _recompute
 from tests.ir.test_raw_callee_scoped_call_chain import _collect
 from tests.ir.test_raw_callee_scoped_call_chain import calls_with_pending_helper as calls_with_pending_helper
@@ -112,6 +113,7 @@ def test_scratch_consultation_survives_every_exit(
     scratch_kind: str, raises: bool,
 ) -> None:
     """Both scratch consumers preserve consultation on rejection and loud errors."""
+    monkeypatch.setitem(globals(), 'owner', install_source_module(monkeypatch, owner.__name__))
     captured = []
     census = owner._census_invocation_8616
 
@@ -130,8 +132,11 @@ def test_scratch_consultation_survives_every_exit(
         (blk, row) for blk in artifact.blocks for row in blk.instrs if row.addr == 0x1046
     )
 
+    consulted: list[owner._PathCensusContext8616] = []
+
     def consult(scratch: owner._PathCensusContext8616, *args: object) -> object:
         assert scratch is not ctx
+        consulted.append(scratch)
         scratch.entry_call_pool_consulted = True
         if raises:
             raise ValueError('scratch boundary failed after consultation')
@@ -151,5 +156,6 @@ def test_scratch_consultation_survives_every_exit(
         with pytest.raises(ValueError, match='scratch boundary failed after consultation'):
             run()
     else:
-        assert not run()
+        assert run() is False
+    assert len(consulted) == 1
     assert ctx.entry_call_pool_consulted

@@ -133,11 +133,20 @@ def test_shift_by_seven_refused() -> None:
 def test_unknown_shift_count_refused() -> None:
     """A non-constant shift count is not composition evidence."""
     instrs = _word_instrs()
+    instrs[5] = _binop("Iop_Shl16", 5, _use(4, expr=("Iop_8Uto16",)), _use(1, 1))
+    proof = _prove(instrs, 7)
+    assert proof.verdict is Verdict.REFUSED
+    assert _kinds(proof) == [Refusal.UNSUPPORTED_PRODUCER_OP]
+
+
+def test_shift_count_with_undefined_multiply_inputs_refused() -> None:
+    """Require a producer site before classifying the multiplication."""
+    instrs = _word_instrs()
     instrs.insert(5, _binop("Iop_Mul16", 9, _reg("ax"), _reg("bx")))
     instrs[6] = _binop("Iop_Shl16", 5, _use(4, expr=("Iop_8Uto16",)), _use(9))
     proof = _prove(instrs, 8)
     assert proof.verdict is Verdict.REFUSED
-    assert _kinds(proof) == [Refusal.UNSUPPORTED_PRODUCER_OP]
+    assert _kinds(proof) == [Refusal.NO_PRODUCER_SITE]
 
 
 def test_reversed_byte_order_refused() -> None:

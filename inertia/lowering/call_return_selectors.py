@@ -18,12 +18,13 @@ Owned callsite summaries and result contracts use typed dot access.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimRegisterVariable
 
@@ -32,9 +33,6 @@ from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.callsite_summary import CallsiteReturnShape8616, CallsiteSummary8616
 
 from .register_local_declarations import register_typed_register_local_8616
-import dataclasses
-import operator
-import builtins
 
 _WORD_RETURN_BYTES: cython.longlong = 2
 
@@ -73,7 +71,7 @@ class _RegisterView8616:
 
 
 @cython.ccall
-def is_scalar_ax_call_return_8616(summary: object) -> cython.bint:
+def is_scalar_ax_call_return_8616(summary: CallsiteSummary8616 | None) -> cython.bint:
     """Require a used, proven scalar AX result; never narrow DX:AX or unknown returns."""
     return bool(
         summary is not None and summary.return_register == "ax"
@@ -120,7 +118,7 @@ def _register_view_8616(node: object) -> _RegisterView8616 | None:
 @cython.ccall
 def _same_register_view_8616(left: _RegisterView8616, right: _RegisterView8616) -> cython.bint:
     """Return whether two C variables are the same physical register view."""
-    return operator.eq(left.offset, right.offset) and operator.eq(left.size, right.size)
+    return bool(operator.eq(left.offset, right.offset) and operator.eq(left.size, right.size))
 
 
 @cython.ccall
@@ -159,10 +157,10 @@ def _statement_contains_call_8616(statement: object) -> cython.bint:
 
 @cython.ccall
 def _selector_after_call_8616(
-    statements: object,
+    statements: tuple[object, ...],
     call_index: cython.longlong,
     register: _RegisterView8616,
-) -> object:
+) -> tuple[structured_c.CSwitchCase, _RegisterView8616] | None:
     """Find the first uninterrupted switch read of one call-return register."""
     selector: object
     statement: object

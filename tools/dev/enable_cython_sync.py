@@ -1,4 +1,4 @@
-"""Layer: Development tooling.
+"""Layer: Tooling.
 
 Responsibility: enable automatic Cython synchronization in the checkout's virtualenv.
 """

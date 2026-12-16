@@ -1,8 +1,28 @@
 # Ruff Policy
 
 The shared `pyproject.toml` is authoritative for direct Ruff and Make checks.
-This September 19, 2026 review prioritizes correctness, durable contracts and
-readability rather than making the repository appear green.
+
+## Automatic edits in Cython modules
+
+Run `ruff check --fix inertia/path/to/module.py` from the checkout, or use
+`make lint-iteration FILES="inertia/path/to/module.py"`. Ruff discovers
+[`inertia/ruff.toml`](../inertia/ruff.toml), inherits the shared diagnostics
+and limits edits to splitting multiple imports on one line (`E401`) and
+removing redundant parentheses (`UP034`). Findings outside that list still
+fail the check. Keep the full rule selection. Passing `--config pyproject.toml`
+directly bypasses the nested policy, as can overriding `--fixable`.
+Tests and tooling outside `inertia/` retain the root policy.
+
+Review import order, re-exports, Cython decorators and type aliases manually.
+Ruff's Python safety classification cannot establish native compatibility.
+Avoid `--unsafe-fixes` and `--select RUF100 --fix`. Narrowing the rule set can
+make a suppression look unused even when a full check still needs it.
+
+Before extending the list, test both a permitted edit and a prohibited edit
+with `tools/dev/tests/test_make_linter_inputs.py`. Compare the affected
+modules' syntax trees (normalizing split imports), translate the candidates
+with the directives in `tools/dev/build_cython_vex.py`, then build and run
+the affected native regressions before accepting production changes.
 
 ## Retained
 

@@ -1,10 +1,11 @@
 """Recorded return replay must not consume an unrelated following argument."""
 
 import ast
-import inspect
+import operator
 from pathlib import Path
 from types import SimpleNamespace
 
+import cython
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
@@ -14,6 +15,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 from angr.sim_type import SimTypeShort
 
+from inertia.postprocess import decompiler_postprocess_calls
 from inertia.postprocess.decompiler_postprocess_calls import (
     _materialize_callsite_stack_arguments_8616,
 )
@@ -72,21 +74,22 @@ def test_exact_stack_argument_sanitizer_preserves_unproven_identity(base, actual
     from angr.sim_variable import SimStackVariable
 
     # Exercise the nested compatibility guard without exporting it as a public API.
-    source = Path(inspect.getfile(_materialize_callsite_stack_arguments_8616)).read_text()
-    node = next(
-        node for node in ast.walk(ast.parse(source))
+    source_path = Path(decompiler_postprocess_calls.__file__).with_name("decompiler_postprocess_calls.py")
+    (node,) = (
+        node for node in ast.walk(ast.parse(source_path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef)
         and node.name == "_sanitize_exact_negative_bp_call_arg_cvar_8616"
     )
     module = ast.Module(body=[node], type_ignores=[])
-    namespace = {
+    namespace: dict[str, object] = {
         "StructuredAstValue": object,
+        "cython": cython,
+        "operator": operator,
         "structured_c": structured_codegen.c,
         "SimStackVariable": SimStackVariable,
-        "codegen": None,
         "call_argument_stack_variable_offset_8616": lambda _codegen, _expr: actual_offset,
     }
-    exec(compile(module, "<stack-argument-guard>", "exec"), namespace)
+    exec(compile(module, str(source_path), "exec"), namespace)
     codegen = _empty_codegen(_project())
     variable = SimStackVariable(actual_offset, 2, base=base)
     unified = SimStackVariable(4, 2, base="bp")
@@ -95,5 +98,7 @@ def test_exact_stack_argument_sanitizer_preserves_unproven_identity(base, actual
     )
 
     sanitizer_self = SimpleNamespace(codegen=codegen)
-    assert namespace[node.name](sanitizer_self, expr, -4) is expr
+    sanitizer = namespace[node.name]
+    assert callable(sanitizer)
+    assert sanitizer(sanitizer_self, expr, -4) is expr
     assert expr.unified_variable is (None if expected_clear else unified)

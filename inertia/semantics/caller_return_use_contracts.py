@@ -15,18 +15,17 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
 from enum import StrEnum
+
+import cython
 
 from inertia.semantics.register_value_preservation import (
     AxValueView8616,
     ByteReturnExtensionKind8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "AxValueView8616",
@@ -107,7 +106,7 @@ class CallerReturnUseEvidence8616:
     failure_count: cython.longlong
     used_callsite_count: cython.longlong
     unused_callsite_count: cython.longlong
-    callsite_addrs: object
+    callsite_addrs: tuple[int, ...]
     excluded_callsite_count: cython.longlong = 0
     facts: tuple[CallerReturnUseFact8616, ...] = ()
 

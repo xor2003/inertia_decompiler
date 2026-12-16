@@ -17,6 +17,7 @@ from inertia.ir.function_ssa_registry import (
     FunctionSSAArtifactStage8616,
     FunctionSSAArtifactVerdict8616,
 )
+from inertia.ir.ssa_function import SSAFunctionArtifact, build_x86_16_function_ssa
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 from inertia.lowering.call_target_ssa_binder import CallTargetBindStage8616, bind_ssa_call_target_8616
 from inertia.pipeline.errors import PipelineHardError
@@ -136,25 +137,51 @@ def test_semantic_publication_propagates_raw_registry_conflict() -> None:
     assert 0x1000 not in vars(fixture.project)["_inertia_function_ssa_artifacts_8616"]
 
 
-def test_fresh_resolution_keeps_raw_source_binding_required() -> None:
-    """Keep native source binding mandatory after a fresh accessor result."""
-    fixture, foreign = _fixture(), _fixture(bytes.fromhex("6a05 e80b00 c3"))
-    assert fixture.evidence.ssa_artifact is not None
-    positive = bind_ssa_call_target_8616(fixture.evidence.ssa_artifact, 0x1000, 0x1000, (0x1010,), project=fixture.project, callsite_index=fixture.evidence.callsite_index, projection=fixture.evidence.projection)
-    assert positive.complete
-    # Exercise the raw route explicitly, preserving the real SSA and decoded index.
-    from inertia.ir.ssa_function import build_x86_16_function_ssa
+def _publish_raw_stage_ssa(fixture: _Fixture) -> SSAFunctionArtifact:
+    """Make the registered caller use the binder's raw SSA route."""
     assert fixture.evidence.source_ir is not None
     raw_ssa = build_x86_16_function_ssa(fixture.evidence.source_ir)
     vars(fixture.project)["_inertia_function_ssa_artifacts_8616"][0x1000] = raw_ssa
     vars(fixture.project)["_inertia_function_ssa_stages_8616"][0x1000] = FunctionSSAArtifactStage8616.IR
     vars(fixture.project)["_inertia_call_target_projections_8616"].pop(0x1000)
-    vars(fixture.project)["_inertia_function_ir_artifacts_8616"][0x1000] = foreign.evidence.source_ir
+    return raw_ssa
+
+
+def test_fresh_resolution_keeps_raw_source_binding_required() -> None:
+    """Reject foreign raw SSA even when fresh evidence still resolves the caller."""
+    fixture = _fixture(bytes.fromhex("6a05 e80b00 c3"))
+    foreign = _fixture(bytes.fromhex("b005 e80b00 c3"))
+    raw_ssa = _publish_raw_stage_ssa(fixture)
     fresh = resolve_call_target_evidence_8616(fixture.project, 0x1000, boundary=fixture.boundary)
     assert fresh.complete
-    rejected = bind_ssa_call_target_8616(raw_ssa, 0x1000, 0x1000, (0x1010,), project=fixture.project, callsite_index=fresh.callsite_index, projection=fresh.projection)
+    matched = bind_ssa_call_target_8616(
+        raw_ssa, 0x1000, 0x1002, (0x1010,), project=fixture.project, callsite_index=fresh.callsite_index,
+    )
+    assert matched.complete, matched
+
+    assert foreign.evidence.source_ir is not None
+    foreign_ssa = build_x86_16_function_ssa(foreign.evidence.source_ir)
+    vars(fixture.project)["_inertia_function_ssa_artifacts_8616"][0x1000] = foreign_ssa
+    fresh = resolve_call_target_evidence_8616(fixture.project, 0x1000, boundary=fixture.boundary)
+    assert fresh.complete
+    rejected = bind_ssa_call_target_8616(
+        foreign_ssa, 0x1000, 0x1002, (0x1010,), project=fixture.project, callsite_index=fresh.callsite_index,
+    )
     assert not rejected.complete
     assert rejected.stage is CallTargetBindStage8616.SSA_RAW_INDEX_MISMATCH
+
+
+def test_fresh_resolution_refuses_foreign_raw_ir_registration() -> None:
+    """Reject a corrupt raw IR registration before trying to bind an SSA call."""
+    fixture, foreign = _fixture(), _fixture(bytes.fromhex("6a05 e80b00 c3"))
+    _publish_raw_stage_ssa(fixture)
+    assert foreign.evidence.source_ir is not None
+    vars(fixture.project)["_inertia_function_ir_artifacts_8616"][0x1000] = foreign.evidence.source_ir
+
+    rejected = resolve_call_target_evidence_8616(fixture.project, 0x1000, boundary=fixture.boundary)
+    assert not rejected.complete
+    assert rejected.verdict is CallTargetEvidenceVerdict8616.UNKNOWN_REFUSE
+    assert rejected.failure is CallTargetEvidenceFailure8616.RAW_IR_NOT_REGISTERED
 
 
 @pytest.mark.parametrize("registry", ["raw", "projection"])

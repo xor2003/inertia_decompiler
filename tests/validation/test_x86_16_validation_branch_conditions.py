@@ -317,18 +317,17 @@ def test_branch_validation_builds_one_logical_reload_context(monkeypatch) -> Non
         ],
         codegen=codegen,
     )
-    context_builds: list[object] = []
+    # Each context reads the function SSA once, including in compiled builds.
+    lookups: list[tuple[object, int]] = []
+    resolve = validation_branch_conditions.registered_function_ssa_artifact_8616
 
-    def _build_context(active_codegen: object):
-        context_builds.append(active_codegen)
-        return validation_branch_conditions._empty_logical_reload_validation_context_8616()
+    def _record_lookup(project: object, addr: int):
+        lookups.append((project, addr))
+        return resolve(project, addr)
 
     monkeypatch.setattr(
-        validation_branch_conditions,
-        "_build_logical_reload_validation_context_8616",
-        _build_context,
+        validation_branch_conditions, "registered_function_ssa_artifact_8616", _record_lookup,
     )
-
     report = validate_materialized_branch_conditions_8616(
         codegen,
         root,
@@ -337,7 +336,7 @@ def test_branch_validation_builds_one_logical_reload_context(monkeypatch) -> Non
     )
 
     assert report.passed
-    assert context_builds == [codegen]
+    assert lookups == [(codegen.project, codegen.cfunc.addr)]
 
 
 def test_materialized_branch_condition_refuses_dropped_additive_operand() -> None:

@@ -6,17 +6,24 @@ Responsibility: construct registered evidence and measure bounded validation.
 
 from __future__ import annotations
 
+import io
 from dataclasses import replace
 from types import SimpleNamespace
 
+import angr
+
 import inertia.ir.segment_call_preservation as call_preservation
 import inertia.ir.segment_effect_closure as effect_closure
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.frontend_caller_return_use_program import (
+    current_caller_return_use_program_evidence_8616,
+)
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
     DecodedDirectCallsiteIndex8616,
     DecodedDirectCallsiteIndexStats8616,
 )
-from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir import (
     IRBlock,
     IRFunctionArtifact,
@@ -31,6 +38,8 @@ from inertia.ir.segment_call_preservation import SegmentCallPreservationResult86
 from inertia.ir.segment_effect_closure import SegmentEffectClosureFailure8616
 from inertia.ir.segment_effect_closure import SegmentEffectClosureResult8616 as ClosureResult
 from inertia.ir.segment_state import SegmentStateArtifact
+from inertia.ir.vex_import import build_x86_16_ir_function_artifact
+from inertia.semantics.callsite_summary import caller_return_use_program_scope_8616
 
 
 def _mov_seg(register: str, const: int, addr: int) -> IRInstr:
@@ -58,20 +67,17 @@ def _single_block_artifact(addr: int, instrs: tuple[IRInstr, ...]) -> IRFunction
     return IRFunctionArtifact(addr, (IRBlock(addr, instrs=instrs),))
 
 
-def _coverage(
-    project: SimpleNamespace, artifact: IRFunctionArtifact,
+def _decoded_coverage(
+    project: angr.Project, start: int, end: int,
 ) -> IRBoundaryCoverageResult8616:
-    """Publish and prove boundary coverage for one artifact."""
+    """Import, publish, and cover the exact function decoded from this image."""
+    boundary = exact_function_range_boundary_8616(project, start, end)
+    assert boundary is not None
+    artifact = build_x86_16_ir_function_artifact(project, boundary)
     publish_function_ir_artifact_8616(project, artifact)
-    boundary = ExactFunctionRangeBoundary8616(
-        project,
-        artifact.function_addr,
-        0x10,
-        frozenset(block.addr for block in artifact.blocks),
-        frozenset(instr.addr for block in artifact.blocks for instr in block.instrs),
-        (),
-    )
-    return prove_ir_boundary_coverage_8616(project, boundary, artifact)
+    coverage = prove_ir_boundary_coverage_8616(project, boundary, artifact)
+    assert coverage.complete, coverage.failure
+    return coverage
 
 
 def _index(*entries: tuple[int, int, int]) -> DecodedDirectCallsiteIndex8616:
@@ -105,24 +111,37 @@ def _as_complete(proof: PreservationResult) -> PreservationResult:
 class _Chain:
     """Bottom-up proved caller -> mid -> leaf fixture for the typed module."""
 
-    def __init__(
-        self, leaf_writes: tuple[IRInstr, ...] = (_mov_seg("es", 0xB800, 0x3000),),
-    ) -> None:
-        """Build caller/mid/leaf artifacts and prove the mid -> leaf edge."""
-        self.project = SimpleNamespace()
-        self.leaf = _single_block_artifact(0x3000, (*leaf_writes, _ret(0x3008)))
-        self.mid = _single_block_artifact(0x2000, (_call(0x3000, 0x2000), _ret(0x2003)))
-        self.root = _single_block_artifact(0x1000, (_call(0x2000, 0x1000), _ret(0x1003)))
-        self.cov_leaf = _coverage(self.project, self.leaf)
-        self.cov_mid = _coverage(self.project, self.mid)
-        self.cov_root = _coverage(self.project, self.root)
-        self.index = _index((0x1000, 0x1000, 0x2000), (0x2000, 0x2000, 0x3000))
+    def __init__(self) -> None:
+        """Decode the three functions and prove the mid -> leaf edge."""
+        image = bytearray(0x2006)
+        call_next_and_return = bytes.fromhex("E8 FD 0F C3")
+        image[0:4] = call_next_and_return
+        image[0x1000:0x1004] = call_next_and_return
+        image[0x2000:] = bytes.fromhex("B8 00 B8 8E C0 C3")  # mov ax, 0xb800; mov es, ax; ret
+        self.project = angr.Project(
+            io.BytesIO(image),
+            main_opts={"backend": "blob", "arch": Arch86_16(), "base_addr": 0x1000, "entry_point": 0x1000},
+            auto_load_libs=False,
+            simos="DOS",
+        )
+        self.cov_leaf = _decoded_coverage(self.project, 0x3000, 0x3006)
+        self.cov_mid = _decoded_coverage(self.project, 0x2000, 0x2004)
+        self.cov_root = _decoded_coverage(self.project, 0x1000, 0x1004)
+        self.root = self.cov_root.artifact
+        self.mid = self.cov_mid.artifact
+        self.leaf = self.cov_leaf.artifact
+        ranges = ((0x1000, 0x1004), (0x2000, 0x2004))
+        with caller_return_use_program_scope_8616(self.project, ranges):
+            evidence = current_caller_return_use_program_evidence_8616(self.project, ranges)
+        assert evidence is not None and evidence.callsites.stats.closed
+        self.index = evidence.callsites
         self.leaf_closure = effect_closure.prove_segment_effect_closure_8616(
             self.cov_leaf, build_x86_16_segment_state_artifact(self.leaf),
         )
         self.mid_leaf_proof = call_preservation.prove_segment_call_preservation_8616(
             self.cov_mid, self.leaf_closure, self.index, 0x2000,
         )
+        assert self.mid_leaf_proof.complete, self.mid_leaf_proof.failure
 
     def mid_closure(
         self, proofs: tuple[PreservationResult, ...] | None = None,

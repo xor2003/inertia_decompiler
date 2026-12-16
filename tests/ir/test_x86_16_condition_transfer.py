@@ -12,6 +12,7 @@ from inertia.lowering.condition_transfer import (
     collect_typed_conditions_from_emulator_8616,
     transfer_typed_conditions_to_codegen_8616,
 )
+from tests.fixtures.x86_16_instruction_stream import decode_instruction_with_successors
 
 
 class _Emu:
@@ -71,35 +72,21 @@ def test_dec_reg_chain_counts_same_register_predecessors():
 
 
 def test_sub_flags_are_suppressed_when_cmp_overwrites_them_after_mov() -> None:
-    from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-
-    instruction = Instruction_ANY.__new__(Instruction_ANY)
-    instruction._future_instructions = (
-        SimpleNamespace(cs=SimpleNamespace(mnemonic="mov")),
-        SimpleNamespace(cs=SimpleNamespace(mnemonic="cmp")),
-    )
+    instruction = decode_instruction_with_successors(bytes.fromhex("29 d8 89 d1 39 c8"))
 
     assert instruction._flags_fully_overwritten_before_use_8616()
     assert not instruction._should_update_binop_flags_8616("sub", logical_condition_recorded=False)
 
 
 def test_sub_flags_survive_transparent_instruction_before_jcc() -> None:
-    from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-
-    instruction = Instruction_ANY.__new__(Instruction_ANY)
-    instruction._future_instructions = (
-        SimpleNamespace(cs=SimpleNamespace(mnemonic="mov")),
-        SimpleNamespace(cs=SimpleNamespace(mnemonic="jl")),
-    )
+    instruction = decode_instruction_with_successors(bytes.fromhex("29 d8 89 d1 7c fa"))
 
     assert not instruction._flags_fully_overwritten_before_use_8616()
     assert instruction._should_update_binop_flags_8616("sub", logical_condition_recorded=False)
 
 
 def test_sub_flag_suppression_refuses_unknown_future_instruction() -> None:
-    from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
-
-    instruction = Instruction_ANY.__new__(Instruction_ANY)
+    instruction = decode_instruction_with_successors(bytes.fromhex("29 d8"))
     instruction._future_instructions = (SimpleNamespace(cs=SimpleNamespace(mnemonic="mystery")),)
 
     assert not instruction._flags_fully_overwritten_before_use_8616()

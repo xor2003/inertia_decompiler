@@ -151,39 +151,37 @@ def _project(code: bytes):
     return _build_project_from_bytes(code, base_addr=0x1000, entry_point=0x1000)
 
 
-def test_reaching_source_crosses_multi_block_callee() -> None:
-    """Complete no-write evidence in a real multi-block callee preserves SI."""
+def _assert_callee_effect(*, writes_si: bool) -> None:
+    """Check both cold and repeated reads of an independent image at the same VA."""
     caller = bytes.fromhex("56 be 92 00 e8 09 00 56 c3")
     pad = b"\x90" * (0x1010 - 0x1000 - len(caller))
-    callee = bytes.fromhex("85 c0 74 01 90 c3")  # test ax,ax; jz; nop; ret
+    # test ax,ax; jz ...; one path writes SI or runs a NOP before returning.
+    callee = bytes.fromhex("85 c0 74 03 be 01 00 c3 c3" if writes_si else "85 c0 74 01 90 c3")
     project = _project(caller + pad + callee)
     cfg = project.analyses.CFGFast(normalize=True, force_complete_scan=False)
     function = cfg.kb.functions[0x1000]
+    for _ in range(2):
+        result = recover_register_source_before_instruction_8616(
+            function, instruction_addr=0x1007, register="si",
+        )
+        if writes_si:
+            assert result.verdict is RegisterReachingSourceVerdict8616.UNKNOWN_REFUSE
+            assert result.source is None
+        else:
+            assert result.verdict is RegisterReachingSourceVerdict8616.PROVEN
+            assert result.source == ("imm", 146)
 
-    result = recover_register_source_before_instruction_8616(
-        function, instruction_addr=0x1007, register="si",
-    )
 
-    assert result.verdict is RegisterReachingSourceVerdict8616.PROVEN
-    assert result.source == ("imm", 146)
+def test_reaching_source_crosses_multi_block_callee() -> None:
+    """An earlier clobber in a different image cannot invalidate a proven source."""
+    _assert_callee_effect(writes_si=True)
+    _assert_callee_effect(writes_si=False)
 
 
 def test_reaching_source_killed_by_multi_block_callee_write() -> None:
-    """A write on one callee branch spoils the register on every path."""
-    caller = bytes.fromhex("56 be 92 00 e8 09 00 56 c3")
-    pad = b"\x90" * (0x1010 - 0x1000 - len(caller))
-    # callee: test ax,ax; jz 0x1017; mov si,1; ret; ret
-    callee = bytes.fromhex("85 c0 74 03 be 01 00 c3 c3")
-    project = _project(caller + pad + callee)
-    cfg = project.analyses.CFGFast(normalize=True, force_complete_scan=False)
-    function = cfg.kb.functions[0x1000]
-
-    result = recover_register_source_before_instruction_8616(
-        function, instruction_addr=0x1007, register="si",
-    )
-
-    assert result.verdict is RegisterReachingSourceVerdict8616.UNKNOWN_REFUSE
-    assert result.source is None
+    """A positive proof in another image cannot hide a write on one branch."""
+    _assert_callee_effect(writes_si=False)
+    _assert_callee_effect(writes_si=True)
 
 
 def test_al_write_spoils_ax_and_al_but_preserves_ah() -> None:

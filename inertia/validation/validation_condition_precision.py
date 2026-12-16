@@ -15,15 +15,16 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections import Counter
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CExpression
 
 from inertia.ir.condition_ir import (
@@ -37,9 +38,6 @@ from .validation_control_condition_delta import control_condition_delta_matches_
 from .validation_observable_compaction import (
     compact_normalized_validation_observable_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "ConditionPrecisionEvidence8616",
@@ -56,7 +54,7 @@ __all__ = [
 class _ConditionPrecisionCodegen8616(Protocol):
     """Owned validation metadata attached at the dynamic codegen boundary."""
 
-    _inertia_condition_precision_evidence_8616: object
+    _inertia_condition_precision_evidence_8616: tuple[ConditionPrecisionEvidence8616, ...]
     _inertia_condition_precision_validation_result_8616: ConditionPrecisionValidationResult8616
 
 
@@ -64,10 +62,10 @@ class _ConditionPrecisionCodegen8616(Protocol):
 class ConditionPrecisionEvidence8616:
     """One immutable condition fingerprint replacement proven by Structuring."""
 
-    before: object
-    after: object
+    before: str
+    after: str
     jcc_addr: int | None = None
-    after_integer_view: object = None
+    after_integer_view: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -143,7 +141,7 @@ def condition_precision_evidence_8616(
 
 @cython.ccall
 def matches_recorded_condition_precision_8616(
-    codegen: object, jcc_addr: cython.longlong, fingerprint: object,
+    codegen: object, jcc_addr: cython.longlong, fingerprint: str,
 ) -> cython.bint:
     """Require the current predicate to match one unambiguous proven branch view.
 
@@ -158,7 +156,7 @@ def matches_recorded_condition_precision_8616(
     return candidates == {condition_precision_token_8616(fingerprint)}
 
 
-def _delta_tokens_8616(field: object) -> object:
+def _delta_tokens_8616(field: object) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """Read one validation field as immutable added and removed token tuples."""
     added_value: object
     removed_value: object
@@ -174,7 +172,7 @@ def _delta_tokens_8616(field: object) -> object:
 
 
 @cython.ccall
-def condition_precision_token_8616(token: object) -> object:
+def condition_precision_token_8616(token: str) -> str:
     """Normalize and compact a raw condition fingerprint for precision matching.
 
     Stored evidence already contains these tokens. Consumers must tokenize the
@@ -194,11 +192,11 @@ def condition_precision_token_8616(token: object) -> object:
 
 
 def _evidence_covers_delta_8616(
-    evidence: object,
-    removed: object,
-    added: object,
-    control_removed: object,
-    control_added: object,
+    evidence: tuple[ConditionPrecisionEvidence8616, ...],
+    removed: tuple[str, ...],
+    added: tuple[str, ...],
+    control_removed: tuple[str, ...],
+    control_added: tuple[str, ...],
 ) -> cython.bint:
     """Return whether evidence provides a complete one-to-one delta matching."""
     if not removed or operator.ne(len(removed), len(added)):
@@ -238,7 +236,7 @@ def _evidence_covers_delta_8616(
 
 def condition_precision_validation_delta_8616(
     codegen: object,
-    validation: object,
+    validation: dict[str, object],
 ) -> ConditionPrecisionValidationResult8616:
     """Accept only exact condition and control deltas covered by typed evidence."""
     condition_tokens: object

@@ -6,8 +6,6 @@ Responsibility: compile emitted C as validation evidence without repairing gener
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import fcntl
 import hashlib
@@ -16,9 +14,11 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+
+import cython
 
 from inertia.cli.recompile_check_contract import RecompileCacheIdentity
 from inertia.cli.recompile_check_contract import (
@@ -36,10 +36,10 @@ from tools.compiler_toolchain.compiler_profile import (
 )
 
 
-def _sanitize_nested_block_comments(text: object) -> object:
+def _sanitize_nested_block_comments(text: str) -> str:
     """Replace /* inside /* */ block comments to prevent -Werror=comment failures."""
 
-    def _fix_inner(match: re.Match[str]) -> object:
+    def _fix_inner(match: re.Match[str]) -> str:
         content = match.group(1)
         content = content.replace("/*", "/ *")
         return "/*" + content + "*/"
@@ -48,7 +48,7 @@ def _sanitize_nested_block_comments(text: object) -> object:
 
 
 @cython.ccall
-def _c89_line_comment_start_8616(line: object) -> int | None:
+def _c89_line_comment_start_8616(line: str) -> int | None:
     char: object
     index: object
     in_string = False
@@ -75,7 +75,7 @@ def _c89_line_comment_start_8616(line: object) -> int | None:
 
 
 @cython.ccall
-def _sanitize_c99_line_comments_for_msc_8616(text: object) -> str:
+def _sanitize_c99_line_comments_for_msc_8616(text: str) -> str:
     comment_start: object
     line: object
     lines: list[str] = []
@@ -99,7 +99,7 @@ def _sanitize_c99_line_comments_for_msc_8616(text: object) -> str:
 
 
 @cython.ccall
-def _dedupe_msc_runtime_typedefs_8616(text: object) -> str:
+def _dedupe_msc_runtime_typedefs_8616(text: str) -> str:
     match: object
     line: object
     typedef_re = re.compile(
@@ -121,7 +121,7 @@ def _dedupe_msc_runtime_typedefs_8616(text: object) -> str:
     return "".join(kept)
 
 
-def _strip_msc_dos_header_aggregate_typedefs_8616(text: object) -> object:
+def _strip_msc_dos_header_aggregate_typedefs_8616(text: str) -> str:
     """Remove emitted DOS aggregate definitions already supplied by DOS.H.
 
     This is target compile hygiene only. The checked emitted payload retains
@@ -153,7 +153,7 @@ _MSC51_COMPILER_LOCK_PATH = Path(tempfile.gettempdir()) / "inertia-msc51-kvikdos
 
 
 @contextmanager
-def _msc51_compiler_lock_8616() -> Iterator[None]:
+def _msc51_compiler_lock_8616() -> Generator[None]:
     """Serialize KvikDOS/MS C invocations shared by parallel test workers.
 
     KvikDOS and the DOS compiler use shared emulator state, so concurrent
@@ -170,7 +170,7 @@ def _msc51_compiler_lock_8616() -> Iterator[None]:
 
 
 @cython.ccall
-def _timeout_stream_text(value: object) -> object:
+def _timeout_stream_text(value: str | bytes | None) -> str:
     """Normalize subprocess timeout stream payloads to text."""
     if value is None:
         return ""
@@ -180,7 +180,7 @@ def _timeout_stream_text(value: object) -> object:
 
 
 @cython.ccall
-def _compile_input_payload_8616(c_text: object, *, target: object) -> object:
+def _compile_input_payload_8616(c_text: str, *, target: str) -> str:
     header_payload = _with_runtime_header_8616(c_text, target=target)
     if target == "msc-dos":
         header_payload = _strip_msc_dos_header_aggregate_typedefs_8616(header_payload)
@@ -191,7 +191,7 @@ def _compile_input_payload_8616(c_text: object, *, target: object) -> object:
 
 
 @cython.ccall
-def _checked_payload_identity_8616(c_text: object) -> tuple[str, str]:
+def _checked_payload_identity_8616(c_text: str) -> tuple[str, str]:
     checked_payload = str(c_text or "")
     return checked_payload, _sha256_text_8616(checked_payload)
 
@@ -207,7 +207,7 @@ def _recompile_timeout_sec() -> cython.longlong:
 
 
 @cython.ccall
-def _msc51_transient_emulator_failure_8616(stdout_text: object, stderr_text: object, exit_code: cython.longlong) -> cython.bint:
+def _msc51_transient_emulator_failure_8616(stdout_text: str, stderr_text: str, exit_code: cython.longlong) -> cython.bint:
     if int(exit_code) == 0:
         return False
     combined_text = f"{stderr_text}\n{stdout_text}".lower()
@@ -222,7 +222,7 @@ def _msc51_transient_emulator_failure_8616(stdout_text: object, stderr_text: obj
 
 
 @cython.ccall
-def _sanitize_empty_control_bodies_for_compile_8616(text: object) -> object:
+def _sanitize_empty_control_bodies_for_compile_8616(text: str) -> str:
     normalized = str(text or "")
     # Compile-hygiene only: preserve condition expression while making malformed
     # empty control bodies syntactically explicit.
@@ -235,7 +235,7 @@ def _sanitize_empty_control_bodies_for_compile_8616(text: object) -> object:
 
 
 @cython.ccall
-def _with_runtime_header_8616(c_text: object, *, target: object) -> object:
+def _with_runtime_header_8616(c_text: str, *, target: str) -> str:
     text = _sanitize_empty_control_bodies_for_compile_8616(c_text)
     if target == "portable-flat":
         if "extern uint8_t inertia_memory[];" in text and "#define SEG_U8(seg, off)" in text:
@@ -276,7 +276,7 @@ def _resolve_msc51_root() -> Path | None:
 
 
 @cython.ccall
-def _resolve_msc51_dir_8616(source_root: Path, lower: object, upper: object) -> Path:
+def _resolve_msc51_dir_8616(source_root: Path, lower: str, upper: str) -> Path:
     """Resolve a case-variant tool directory under the MSC51 source root."""
     candidate = source_root / lower
     if not candidate.exists():
@@ -342,7 +342,7 @@ def _prepare_msc51_mirror_tree(source_root: Path) -> Path:
 
 @cython.ccall
 def _probe_kvikdos_execution_8616(
-    kvikdos: Path, c_text: object, *, target: object
+    kvikdos: Path, c_text: str, *, target: str
 ) -> RecompileCheckResult | None:
     """Refuse compilation when the emulator cannot execute in this environment.
 
@@ -381,7 +381,7 @@ def _probe_kvikdos_execution_8616(
     )
 
 
-def _check_c_recompiles_msc51_8616(c_text: object, *, target: object) -> RecompileCheckResult:
+def _check_c_recompiles_msc51_8616(c_text: str, *, target: str) -> RecompileCheckResult:
     """Require an executable DOS toolchain before checking the emitted C."""
     def _impl() -> RecompileCheckResult:
         """Keep compiler intermediate files on the case's writable DOS drive."""
@@ -518,7 +518,7 @@ def _check_c_recompiles_msc51_8616(c_text: object, *, target: object) -> Recompi
 
 
 @cython.ccall
-def _check_selected_profile_8616(c_text: object, *, target: object, context: object) -> RecompileCheckResult:
+def _check_selected_profile_8616(c_text: str, *, target: str, context: str) -> RecompileCheckResult:
     """Use frozen original compiler evidence without running a default KVM preflight."""
     checked_payload, checked_hash = _checked_payload_identity_8616(c_text)
     try:
@@ -562,7 +562,7 @@ def tail_compiler_cache_identity_8616() -> RecompileCacheIdentity:
     return RecompileCacheIdentity(context, RecompileCheckOutcome.PASSED)
 
 
-def check_c_recompiles_8616(c_text: object, *, target: object = "portable-flat") -> RecompileCheckResult:
+def check_c_recompiles_8616(c_text: str, *, target: str = "portable-flat") -> RecompileCheckResult:
     """Compile without linking; syntax-only GCC omits return-flow diagnostics."""
 
     def _impl() -> RecompileCheckResult:
@@ -653,5 +653,5 @@ def check_c_recompiles_8616(c_text: object, *, target: object = "portable-flat")
 
 
 @cython.ccall
-def _sha256_text_8616(text: object) -> object:
+def _sha256_text_8616(text: str) -> str:
     return hashlib.sha256(str(text or "").encode("utf-8", errors="ignore")).hexdigest()

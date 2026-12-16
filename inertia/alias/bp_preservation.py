@@ -1,5 +1,5 @@
 # cython: language_level=3, infer_types=True
-"""Prove incoming BP survives every return of a closed leaf body.
+"""Prove incoming BP survives every return, including proven stack probes.
 
 Layer: Alias.
 Responsibility: consume binary-owned IR coverage and exact saved-stack-byte
@@ -11,25 +11,27 @@ work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections import Counter
-from dataclasses import dataclass
 from enum import StrEnum
+from typing import cast
+
+import cython
 
 from inertia.ir.core import IRBlock, IRFunctionArtifact, MemSpace
 from inertia.ir.frame_register_reaching_definition import frame_register_family_8616
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
+from inertia.semantics.callsite_summary import CallsiteSummary8616, build_callsite_summary_inventory_8616
 
 from .saved_stack_store_window import unproved_cross_selector_store_on_restore_path_8616
 from .segment_stack_restore import (
     SegmentStackRestoreFact8616,
     SegmentStackRestoreVerdict8616,
+    authenticated_call_evidence_delta_8616,
     build_x86_16_stack_register_restore_artifact_8616,
 )
-import dataclasses
-import operator
 
 
 class BPPreservationFailure8616(StrEnum):
@@ -49,7 +51,7 @@ class BPPreservationResult8616:
 
     coverage: IRBoundaryCoverageResult8616
     failure: BPPreservationFailure8616 | None
-    return_block_addrs: object
+    return_block_addrs: tuple[int, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -70,9 +72,9 @@ class BPPreservationResult8616:
         return failure is None and operator.eq(returns, self.return_block_addrs)
 
 
-def _return_blocks_8616(artifact: IRFunctionArtifact) -> object:
+def _return_blocks_8616(artifact: IRFunctionArtifact) -> tuple[IRBlock, ...] | None:
     """Require every terminal block to end with exactly one final RET."""
-    block: object
+    block: IRBlock
     exits = tuple(block for block in iter(artifact.blocks) if not block.successor_addrs)
     if not exits or any(not block.instrs or block.instrs[-1].op != "RET" for block in iter(exits)):
         return None
@@ -86,7 +88,7 @@ def _return_blocks_8616(artifact: IRFunctionArtifact) -> object:
 
 @cython.ccall
 def _block_preserves_8616(
-    block: IRBlock, incoming: cython.bint, restores: object,
+    block: IRBlock, incoming: cython.bint, restores: frozenset[tuple[int, int]],
 ) -> cython.bint:
     """Transfer exact whole/partial BP writes, consuming proved entry restores."""
     destination: object
@@ -99,6 +101,7 @@ def _block_preserves_8616(
             continue
         preserved = bool(
             destination.name == "bp" and destination.size == instruction.size == 2
+            and instruction.addr is not None
             and (block.addr, instruction.addr) in restores
         )
     return preserved
@@ -136,19 +139,72 @@ def _cross_segment_store_reaches_restore_8616(
     )
 
 
+def authenticated_stack_probe_body_8616(
+    coverage: IRBoundaryCoverageResult8616,
+    sites: frozenset[int],
+) -> IRFunctionArtifact | None:
+    """Rebind every requested probe to the current CALL and helper bytes.
+
+    The detached projection is local to the solve. Only probe summaries can
+    enter materialization, so proving BP cannot recurse into ordinary calls.
+    Other sites still need their own callsite proofs in a scoped solve.
+    """
+    if not sites:
+        return coverage.artifact
+    boundary = coverage.boundary
+    if boundary is None:
+        return None
+    summaries = cast(
+        dict[int, CallsiteSummary8616],
+        build_callsite_summary_inventory_8616(boundary, sorted(sites)),
+    )
+    if set(summaries) != sites or any(not summary.stack_probe_helper for summary in summaries.values()):
+        return None
+    # This producer also requests BP proofs for ordinary direct calls.
+    from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
+
+    effects = materialize_call_stack_effects_8616(coverage.artifact, summaries, project=boundary.project)
+    verified: set[int] = set()
+    for block in effects.function.blocks:
+        for instruction in block.instrs:
+            if instruction.op != "CALL" or instruction.addr not in sites:
+                continue
+            effect = instruction.call_stack_effect
+            if effect is None or not effect.complete or not effect.bp_preserved or effect.escaped_ranges:
+                return None
+            if authenticated_call_evidence_delta_8616(instruction, effect) is None:
+                return None
+            verified.add(instruction.addr)
+    return effects.function if verified == sites else None
+
+
+def _closed_bp_body_8616(coverage: IRBoundaryCoverageResult8616) -> IRFunctionArtifact | None:
+    """Reject external effects other than uniquely addressed, authenticated probes."""
+    sites: set[int] = set()
+    for block in coverage.artifact.blocks:
+        for row in block.instrs:
+            if row.op in {"INT", "INTERRUPT", "SYSCALL", "IRET"}:
+                return None
+            if row.op == "CALL":
+                if type(row.addr) is not int or row.addr in sites:
+                    return None
+                sites.add(row.addr)
+    return authenticated_stack_probe_body_8616(coverage, frozenset(sites))
+
+
 def _preservation_evidence_8616(
     coverage: IRBoundaryCoverageResult8616,
 ) -> tuple[BPPreservationFailure8616 | None, tuple[cython.longlong, ...]]:
     """Close all reachable leaf paths using Alias-owned restore identity."""
-    exits: object
-    block: object
+    exits: tuple[IRBlock, ...] | None
+    block: IRBlock
     if not coverage.complete:
         return BPPreservationFailure8616.COVERAGE_INCOMPLETE, ()
     artifact = coverage.artifact
     if any(artifact.function_addr in block.successor_addrs for block in iter(artifact.blocks)):
         return BPPreservationFailure8616.ENTRY_REENTERED, ()
-    if any(item.op in {"CALL", "INT", "INTERRUPT", "SYSCALL", "IRET"}
-           for block in iter(artifact.blocks) for item in iter(block.instrs)):
+    artifact = _closed_bp_body_8616(coverage)
+    if artifact is None:
         return BPPreservationFailure8616.EXTERNAL_EFFECT, ()
     exits = _return_blocks_8616(artifact)
     if exits is None:
@@ -164,6 +220,7 @@ def _preservation_evidence_8616(
     candidates = tuple(
         fact for fact in iter(alias.facts)
         if fact.verdict is SegmentStackRestoreVerdict8616.PROVEN
+        and fact.restore_instruction_addr is not None
         and fact.saved_register == fact.restore_register == "bp"
         and fact.saved_instruction_addr in incoming_save_sites
         and fact.constant_value is None

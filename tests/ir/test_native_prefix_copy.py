@@ -265,20 +265,33 @@ def test_full_selection_clears_old_prefix_metadata(monkeypatch, cached):
     assert calls == {}, "the full native map must reject changed suffix effects"
 
 
+def _repeated_store_context(prefix):
+    """Build the native cutoff and resource surfaces consumed by the real importer."""
+    project = object()
+    boundary = SimpleNamespace(project=project, addr=prefix.addr)
+    ctx = SimpleNamespace(
+        project=project, deadline=time.monotonic() + 5, work_units=0,
+        accounted_work_units=0, work_limit=20000, prefix_capture_requested=False,
+        native_blocks={prefix.addr: {prefix.addr: prefix}},
+        prefix_native_entries={(prefix.addr, prefix.addr): (boundary, prefix.addr)},
+    )
+    return ctx, boundary
+
+
 def test_prefix_upgrade_repeated_store_requires_whole_block(monkeypatch):
     """A REP consumer upgrades to a detached full block before binding."""
     row = IRInstr("STORE", None, (), addr=10)
     suffix = IRInstr("CALL", None, (), addr=11)
     full = IRBlock(10, (row, suffix))
     artifact = IRFunctionArtifact(10, (full,))
-    boundary = SimpleNamespace(addr=10)
-    ctx = SimpleNamespace(native_blocks={10: {10: IRBlock(10, (row,))}},
-        prefix_native_entries={(10, 10): (boundary, 10)})
-    def select(current, bound, *, selected_blocks):
-        assert current is ctx and bound is boundary and selected_blocks == frozenset({10})
-        domain._record_native_prefix_selection_8616(ctx, boundary, {10: full}, ())
-        return {10: deepcopy(full)}
-    monkeypatch.setattr(domain, "_native_effect_blocks_8616", select)
+    ctx, boundary = _repeated_store_context(IRBlock(10, (row,)))
+
+    def select(project, bound, _builder, *, selected_blocks, terminal, **_kwargs):
+        assert project is ctx.project and bound is boundary
+        assert selected_blocks == frozenset({10}) and terminal is None
+        return cache.NativeCensusBlockSelection8616({10: deepcopy(full)}, 0)
+
+    monkeypatch.setattr(cache, "_request_native_census_blocks_8616", select)
     result, failure = domain._repeated_store_native_8616(ctx, artifact, full)
     assert failure is None and domain._native_block_bound_8616(result, full)
     assert result is not full
@@ -292,14 +305,21 @@ def test_repeated_store_upgrade_cannot_authorize_missing_or_refused_rows(monkeyp
     prefix = IRBlock(10, (IRInstr("STORE", None, (), addr=10),))
     full = replace(prefix, instrs=(*prefix.instrs, IRInstr("CALL", None, (), addr=11)))
     artifact = IRFunctionArtifact(10, (full,))
-    ctx = SimpleNamespace(native_blocks={10: {10: prefix}},
-        prefix_native_entries={(10, 10): (SimpleNamespace(addr=10), 10)})
-    outcome = {} if missing else domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
-    monkeypatch.setattr(domain, "_native_effect_blocks_8616", lambda *_a, **_k: outcome)
+    ctx, boundary = _repeated_store_context(prefix)
+
+    def select(project, bound, _builder, *, selected_blocks, terminal, **_kwargs):
+        assert project is ctx.project and bound is boundary
+        assert selected_blocks == frozenset({10}) and terminal is None
+        if missing:
+            return cache.NativeCensusBlockSelection8616({}, 0)
+        raise ValueError("full native block unavailable")
+
+    monkeypatch.setattr(cache, "_request_native_census_blocks_8616", select)
     result, failure = domain._repeated_store_native_8616(ctx, artifact, full)
     assert result is None
-    assert failure is None if missing else failure is outcome
+    assert failure is None if missing else failure is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     assert not domain._native_block_bound_8616(result, full)
+    assert ctx.native_blocks[10][10] is prefix
 
 
 def test_cutoff_metadata_retains_unselected_and_other_function_entries():

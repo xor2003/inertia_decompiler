@@ -14,15 +14,16 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
-from enum import Enum
-from typing import Protocol, cast
 import dataclasses
 import operator
+import typing
+from collections.abc import Callable, Iterable, Sequence
+from enum import Enum
+from typing import Protocol, cast
+
+import cython
+
 EvidenceT8616 = typing.TypeVar("EvidenceT8616")
 
 
@@ -57,9 +58,9 @@ class FunctionBinarySurface8616:
 
     identity: FunctionBinaryIdentity8616
     size: cython.longlong
-    blocks: object
-    callsites: object
-    content_identity: object
+    blocks: tuple[tuple[int, int], ...]
+    callsites: tuple[tuple[int, int | None, int | None], ...]
+    content_identity: bytes | None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -67,7 +68,7 @@ class FunctionEvidenceInventory8616:
     """One immutable binary evidence projection for a function surface."""
 
     surface: FunctionBinarySurface8616
-    evidence: object
+    evidence: tuple[object, ...]
     fallback_owner: object | None
 
 
@@ -101,7 +102,7 @@ class _FunctionBoundary8616(Protocol):
 class _ProjectInventoryBoundary8616(Protocol):
     """Dynamic project field retaining request-owned evidence inventories."""
 
-    _inertia_function_evidence_inventories_8616: object
+    _inertia_function_evidence_inventories_8616: dict[tuple[FunctionEvidenceKind8616, FunctionBinaryIdentity8616], FunctionEvidenceInventory8616]
 
 
 @cython.ccall
@@ -136,7 +137,7 @@ def _callsite_surface_8616(
 def _function_binary_surface_8616(
     function: object,
     *,
-    content_identity: object,
+    content_identity: bytes | None,
     include_callsites: cython.bint,
 ) -> FunctionBinarySurface8616:
     """Snapshot stable binary coordinates and the decoded block surface."""
@@ -181,14 +182,14 @@ def _function_binary_surface_8616(
 
 
 @cython.ccall
-def collect_function_binary_evidence_8616(
+def collect_function_binary_evidence_8616(  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     project: object,
     function: object,
     *,
     kind: FunctionEvidenceKind8616,
     builder: Callable[[object | None, object], Iterable[EvidenceT8616]],
-    content_identity: object = None,
-) -> object:
+    content_identity: bytes | None = None,
+) -> tuple[EvidenceT8616, ...]:
     """Return cached immutable evidence or collect it for the current surface."""
     cached: object
     if project is None:

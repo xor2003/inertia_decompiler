@@ -39,17 +39,18 @@ rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import logging
 import operator
 import os
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Any, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -84,8 +85,6 @@ from inertia.postprocess.flags_cleanup import _bool_cite_values_8616
 from inertia.semantics.alias_query import _storage_domain_for_expr
 from inertia.widening.register_widening import join_adjacent_register_slices
 from inertia.widening.widening_model import prove_adjacent_storage_slices
-import dataclasses
-import builtins
 
 _log = logging.getLogger(__name__)
 
@@ -425,7 +424,15 @@ class _VirtualInlineRun8616:
                     _debug_c_repr_8616(node.lhs),
                     _debug_c_repr_8616(rhs),
                 )
-            if not _pure_virtual_inline_rhs_8616(rhs) or any(_expr_contains_virtual_key_8616(rhs, key) for key in iter(keys)):
+            # Each capture narrows the arithmetic result to the register width.
+            # Expanding successive updates also overflows legacy C parser stacks.
+            captured_update = (
+                node.tags.get("inertia_gp_version_capture_8616") is True
+                and isinstance(rhs, CBinaryOp) and rhs.op in ("Add", "Sub")
+            )
+            if captured_update or not _pure_virtual_inline_rhs_8616(rhs) or any(
+                _expr_contains_virtual_key_8616(rhs, key) for key in iter(keys)
+            ):
                 for key in keys:
                     self.definitions[key] = None
                 self.refused_count += 1
@@ -1779,7 +1786,7 @@ class _SimplifyExpressionRun8616:
     def _debug_aliases_8616(self, aliases: object) -> list[str]:
         if not os.environ.get("INERTIA_DEBUG_WORD_OR_UPDATE"):
             return []
-        return [f"{key}={_debug_c_repr_8616(value)}" for key, value in builtins.iter(sorted(tuple(aliases.items()), key=str))]
+        return [f"{key}={_debug_c_repr_8616(value)}" for key, value in builtins.iter(sorted(aliases.items(), key=str))]
 
     def _resolve_copy_alias_expr_8616(self,
         expr: object, aliases: object, used: object

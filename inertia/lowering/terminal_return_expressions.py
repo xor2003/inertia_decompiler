@@ -11,13 +11,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import logging
+import operator
 import os
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeInt, SimTypeNum, SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimStackVariable, SimTemporaryVariable
@@ -34,8 +35,6 @@ from .physical_registers import physical_register_offset_8616, physical_register
 from .runtime_memory_helpers import memory_pointer_helper_8616, segmented_memory_read_helper_8616
 from .stack_storage_evidence import alias_proves_stack_range_8616
 from .stack_variable_coordinates import stack_variable_coordinate_registry_8616
-import operator
-import builtins
 
 __all__ = [
     "contains_effectful_call_8616",
@@ -70,7 +69,7 @@ def contains_effectful_call_8616(node: object) -> cython.bint:
 @cython.ccall
 def _first_unsafe_scalar_node_8616(
     expression: object,
-    seen: object = frozenset(),
+    seen: frozenset[int] = frozenset(),
 ) -> object | None:
     """Return the first unsupported node on the current recursion path."""
     marker = id(expression)
@@ -106,7 +105,7 @@ def _unsafe_variable_8616(expression: structured_c.CVariable) -> object | None:
 @cython.ccall
 def _unsafe_call_node_8616(
     expression: structured_c.CFunctionCall,
-    child_path: object,
+    child_path: frozenset[int],
 ) -> object | None:
     """Reject effectful calls; recurse into pure call arguments."""
     unsafe_argument: object
@@ -133,18 +132,16 @@ def uncollapse_safe_scalar_expression_8616(expression: object) -> cython.bint:
     if not _safe_scalar_expression_8616(expression):
         return False
     changed = False
-    for node in (expression, ) + tuple(_iter_c_nodes_deep_8616(expression)):
+    for node in (expression, *tuple(_iter_c_nodes_deep_8616(expression))):
         if isinstance(node, structured_c.CExpression) and node.collapsed:
             node.collapsed = False
             changed = True
     return changed
 
 
+@cython.locals(helper=object, identity=object, register_view=object)
 def _diagnostic_expression_shape_8616(expression: object) -> object:
     """Describe typed AST structure for opt-in lowering diagnostics."""
-    helper: object
-    identity: object
-    register_view: object
     identity = describe_virtual_value_identity_8616(expression)
     if isinstance(expression, structured_c.CConstant):
         return (type(expression).__name__, expression.value)
@@ -189,7 +186,7 @@ def _diagnostic_expression_shape_8616(expression: object) -> object:
 
 def _resolve_virtual_expression_8616(
     expression: object,
-    definitions: object,
+    definitions: dict[VirtualValueIdentity8616, object],
 ) -> object:
     """Clone once and substitute exact, already-resolved prior definitions."""
     identity: object
@@ -221,12 +218,11 @@ def _assignment_writes_observable_storage_8616(lhs: object) -> cython.bint:
 
 
 @cython.ccall
+@cython.locals(identity=object, statement=object)
 def _linear_virtual_definitions_8616(
-    statements: object,
-) -> object:
+    statements: tuple[object, ...],
+) -> dict[VirtualValueIdentity8616, object]:
     """Collect reusable generated definitions without crossing barriers."""
-    identity: object
-    statement: object
     definitions: dict[VirtualValueIdentity8616, object] = {}
     for statement in statements:
         if not isinstance(statement, structured_c.CAssignment):
@@ -269,7 +265,7 @@ def _contains_unresolved_virtual_value_8616(expression: object) -> cython.bint:
 def _uncollapse_materialized_expression_8616(expression: object) -> object:
     """Clear inherited display collapse state on a newly materialized expression."""
     node: object
-    for node in (expression, ) + tuple(_iter_c_nodes_deep_8616(expression)):
+    for node in (expression, *tuple(_iter_c_nodes_deep_8616(expression))):
         if isinstance(node, structured_c.CExpression):
             node.collapsed = False
     return expression
@@ -298,8 +294,8 @@ def return_expression_contains_dereference_8616(expression: object | None) -> cy
 
 
 def return_expression_requires_materialization_8616(
-    statements_before_return,
-    expression: object,
+    statements_before_return: tuple[object, ...],
+    expression: object | None,
 ) -> cython.bint:
     """Return whether a generated return expression must be made renderable."""
     if expression is None:
@@ -314,18 +310,17 @@ def return_expression_requires_materialization_8616(
     ) or _contains_unresolved_virtual_value_8616(expression)
 
 
+@cython.locals(identity=object, unsafe_node=object)
 def resolve_linear_virtual_return_expression_8616(
-    statements_before_definition: object,
+    statements_before_definition: tuple[object, ...],
     expression: object,
 ) -> object | None:
     """Resolve one candidate terminal value or refuse incomplete evidence."""
-    identity: object
-    unsafe_node: object
     definitions = _linear_virtual_definitions_8616(statements_before_definition)
     resolved = _resolve_virtual_expression_8616(expression, definitions)
     unresolved = tuple(
         node
-        for node in iter((resolved, ) + tuple(_iter_c_nodes_deep_8616(resolved)))
+        for node in iter((resolved, *tuple(_iter_c_nodes_deep_8616(resolved))))
         if isinstance(node, structured_c.CDirtyExpression)
         or (isinstance(node, structured_c.CVariable) and isinstance(node.variable, SimTemporaryVariable))
     )
@@ -346,7 +341,7 @@ def resolve_linear_virtual_return_expression_8616(
                 for node in iter(unresolved)
             ),
             type(unsafe_node).__name__ if unsafe_node is not None else None,
-            tuple(type(node).__name__ for node in iter((resolved, ) + tuple(_iter_c_nodes_deep_8616(resolved)))),
+            tuple(type(node).__name__ for node in iter((resolved, *tuple(_iter_c_nodes_deep_8616(resolved))))),
         )
     if unresolved or unsafe_node is not None:
         return None
@@ -368,7 +363,7 @@ class _CopyReturnCodegen8616(Protocol):
     _inertia_vex_ir_function_ssa: SSAFunctionArtifact
 
 
-def _grouped_linear_statements_8616(root: object) -> object:
+def _grouped_linear_statements_8616(root: object) -> tuple[object, ...] | None:
     """Flatten statement grouping without entering any control-flow body."""
     depth: object
     node: object
@@ -416,7 +411,8 @@ def _current_copy_definition_8616(
                      and any(body is true_body for _condition, body in iter(node.condition_and_nodes)))
     if len(controls) != 1:
         return None
-    definitions = _bounded_copy_definitions_8616(root, expression.vvar_id)
+    # The caller has checked an exact int before any alias or definition lookup.
+    definitions = _bounded_copy_definitions_8616(root, cast(int, expression.vvar_id))
     if definitions is None:
         return None
     if len(definitions) != 1:
@@ -436,7 +432,7 @@ def _current_copy_definition_8616(
 
 
 @cython.ccall
-def _bounded_copy_definitions_8616(root: object, varid: cython.longlong) -> object:
+def _bounded_copy_definitions_8616(root: object, varid: cython.longlong) -> tuple[structured_c.CAssignment, ...] | None:
     """Inventory definitions only, refusing oversized current trees."""
     index: object
     node: object
@@ -469,9 +465,9 @@ def _safe_intervening_copy_assignment_8616(statement: object, carrier: structure
 
 
 @cython.ccall
+@cython.locals(projection=object)
 def _alias_owned_stack_copy_leaf_8616(codegen: object, leaf: structured_c.CVariable) -> cython.bint:
     """Require the exact current stack variable's Alias coordinate projection."""
-    projection: object
     if not isinstance(leaf.variable, SimStackVariable):
         return False
     projection = stack_variable_coordinate_registry_8616(codegen).for_variable(leaf.variable)

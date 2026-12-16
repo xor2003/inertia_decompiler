@@ -11,15 +11,9 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CStatements,
 )
 from angr.sim_type import SimTypeShort
-from angr.sim_variable import SimRegisterVariable, SimStackVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.postprocess.callsite_stack_metadata import _generic_stack_carrier_name_8616
-from inertia.semantics.callsite_summary import CallsiteSummary8616
-from inertia.postprocess.decompiler_postprocess_calls import (
-    _bind_call_argument_setup_liveness_classifier_8616,
-    _materialize_callsite_stack_arguments_8616,
-)
-from inertia.postprocess.decompiler_postprocess_utils import _same_c_expression_8616
 from inertia.lowering.call_argument_carrier_liveness import (
     call_argument_setup_is_proven_dead_8616,
 )
@@ -28,6 +22,13 @@ from inertia.lowering.stack_probe_return_facts import (
     TypedStackProbeReturnFact8616,
     build_typed_stack_probe_return_facts_8616,
 )
+from inertia.postprocess.callsite_stack_metadata import _generic_stack_carrier_name_8616
+from inertia.postprocess.decompiler_postprocess_calls import (
+    _bind_call_argument_setup_liveness_classifier_8616,
+    _materialize_callsite_stack_arguments_8616,
+)
+from inertia.postprocess.decompiler_postprocess_utils import _same_c_expression_8616
+from inertia.semantics.callsite_summary import CallsiteSummary8616
 from inertia.semantics.stack_probe_fact_trace import (
     callsite_stack_probe_evidence_8616,
     format_stack_probe_fact_stats_8616,
@@ -372,32 +373,30 @@ def test_stack_probe_materialized_arg_prunes_adjacent_segment_metadata_stores():
         CFunctionCall("aNchkstk", SimpleNamespace(name="aNchkstk"), [], codegen=codegen), codegen=codegen
     )
     call = CFunctionCall("clearscreen", SimpleNamespace(name="clearscreen"), [], codegen=codegen)
-    codegen.cfunc.statements = CStatements(
-        [
-            probe,
-            CAssignment(_ss_store(stack_carrier), zero_arg, codegen=codegen),
-            CAssignment(_ss_store(stack_carrier), cs_reg, codegen=codegen),
-            CAssignment(
-                structured_c.CUnaryOp(
-                    "Dereference",
-                    structured_c.CBinaryOp(
-                        "Add",
-                        stack_carrier,
-                        structured_c.CConstant(1, SimTypeShort(False), codegen=codegen),
-                        codegen=codegen,
-                    ),
-                    codegen=codegen,
-                ),
-                structured_c.CBinaryOp(
-                    "Shr",
-                    cs_reg,
-                    structured_c.CConstant(8, SimTypeShort(False), codegen=codegen),
-                    codegen=codegen,
-                ),
+    call_stmt = CExpressionStatement(call, codegen=codegen)
+    arg_store = CAssignment(_ss_store(stack_carrier), zero_arg, codegen=codegen)
+    segment_metadata = CAssignment(_ss_store(stack_carrier), cs_reg, codegen=codegen)
+    high_byte_metadata = CAssignment(
+        structured_c.CUnaryOp(
+            "Dereference",
+            structured_c.CBinaryOp(
+                "Add",
+                stack_carrier,
+                structured_c.CConstant(1, SimTypeShort(False), codegen=codegen),
                 codegen=codegen,
             ),
-            CExpressionStatement(call, codegen=codegen),
-        ],
+            codegen=codegen,
+        ),
+        structured_c.CBinaryOp(
+            "Shr",
+            cs_reg,
+            structured_c.CConstant(8, SimTypeShort(False), codegen=codegen),
+            codegen=codegen,
+        ),
+        codegen=codegen,
+    )
+    codegen.cfunc.statements = CStatements(
+        [probe, arg_store, segment_metadata, high_byte_metadata, call_stmt],
         addr=0x4010,
         codegen=codegen,
     )
@@ -436,8 +435,7 @@ def test_stack_probe_materialized_arg_prunes_adjacent_segment_metadata_stores():
 
     assert changed is True
     assert _args_match(call.args, [zero_arg])
-    assert len(codegen.cfunc.statements.statements) == 2
-    assert isinstance(codegen.cfunc.statements.statements[1], CExpressionStatement)
+    assert codegen.cfunc.statements.statements == [probe, arg_store, call_stmt]
 
 
 def test_stack_probe_prunes_typed_seg_u8_return_byte_pair():
@@ -701,16 +699,13 @@ def test_stack_probe_materialized_arg_prunes_only_current_call_metadata():
     )
     call_a = CFunctionCall("clearscreen", SimpleNamespace(name="clearscreen"), [], codegen=codegen)
     call_b = CFunctionCall("displaycursor", SimpleNamespace(name="displaycursor"), [one_arg], codegen=codegen)
+    call_a_stmt = CExpressionStatement(call_a, codegen=codegen)
+    call_b_stmt = CExpressionStatement(call_b, codegen=codegen)
+    arg_store = CAssignment(_ss_store(carrier_a), zero_arg, codegen=codegen)
+    segment_metadata = CAssignment(_ss_store(carrier_a), cs_reg, codegen=codegen)
     stray_metadata = CAssignment(_ss_store(carrier_b), cs_reg, codegen=codegen)
     codegen.cfunc.statements = CStatements(
-        [
-            probe,
-            CAssignment(_ss_store(carrier_a), zero_arg, codegen=codegen),
-            CAssignment(_ss_store(carrier_a), cs_reg, codegen=codegen),
-            CExpressionStatement(call_a, codegen=codegen),
-            stray_metadata,
-            CExpressionStatement(call_b, codegen=codegen),
-        ],
+        [probe, arg_store, segment_metadata, call_a_stmt, stray_metadata, call_b_stmt],
         addr=0x4010,
         codegen=codegen,
     )
@@ -760,8 +755,8 @@ def test_stack_probe_materialized_arg_prunes_only_current_call_metadata():
 
     assert changed is True
     assert _args_match(call_a.args, [zero_arg])
-    assert codegen.cfunc.statements.statements[2] is stray_metadata
-    assert codegen.cfunc.statements.statements[3].expr is call_b
+    assert codegen.cfunc.statements.statements == [probe, arg_store, call_a_stmt, stray_metadata, call_b_stmt]
+    assert _args_match(call_b.args, [one_arg])
 
 
 def test_stack_probe_materialize_refuses_segment_metadata_without_matching_typed_fact():
@@ -1470,6 +1465,68 @@ def test_stack_probe_dead_carrier_pruning_keeps_later_reads():
 
     assert codegen.cfunc.statements.statements[1].lhs is carrier
     assert codegen.cfunc.statements.statements[-1] is live_read
+
+
+def test_stack_probe_keeps_nested_capture_read_by_following_conditional():
+    project = _project()
+    codegen = _empty_codegen(project)
+    structured_c = _scg.c
+    word = SimTypeShort(False)
+    source, captured, decremented = [
+        structured_c.CVariable(SimTemporaryVariable(index, 2), variable_type=word, codegen=codegen)
+        for index in (22, 23, 24)
+    ]
+    probe = CFunctionCall("aNchkstk", SimpleNamespace(name="aNchkstk"), [], codegen=codegen)
+    capture = CAssignment(
+        captured,
+        structured_c.CBinaryOp(
+            "Add", source, structured_c.CConstant(4, word, codegen=codegen), codegen=codegen
+        ),
+        tags={"inertia_gp_version_capture_8616": True, "ins_addr": 0x4013},
+        codegen=codegen,
+    )
+    nested = CStatements([capture], addr=0x4012, codegen=codegen)
+    push_address = CAssignment(
+        decremented,
+        structured_c.CBinaryOp(
+            "Sub", captured, structured_c.CConstant(2, word, codegen=codegen), codegen=codegen
+        ),
+        codegen=codegen,
+    )
+    branch_body = CStatements([push_address], addr=0x4016, codegen=codegen)
+    condition = structured_c.CVariable(
+        SimRegisterVariable(project.arch.registers["ax"][0], 2),
+        variable_type=word,
+        codegen=codegen,
+    )
+    branch = structured_c.CIfElse([(condition, branch_body)], None, codegen=codegen)
+    root = CStatements(
+        [CExpressionStatement(probe, codegen=codegen), nested, branch], addr=0x4010, codegen=codegen
+    )
+    codegen.cfunc.statements = root
+    codegen.cfunc.body = root
+    codegen._inertia_callsite_summaries = {
+        id(probe): CallsiteSummary8616(
+            callsite_addr=0x4010,
+            target_addr=0x1001,
+            return_addr=0x4012,
+            kind="direct_near",
+            arg_count=0,
+            arg_widths=(),
+            stack_cleanup=0,
+            return_register="ax",
+            return_used=True,
+            helper_return_state="stack_address",
+            helper_return_space="ss",
+            helper_return_width=2,
+            helper_return_address_kind="stack",
+        ),
+    }
+
+    _materialize_callsite_stack_arguments_8616(project, codegen)
+
+    assert capture in nested.statements
+    assert push_address in branch_body.statements
 
 
 def test_stack_probe_prunes_dead_register_identity_stack_carriers_without_temp_names():

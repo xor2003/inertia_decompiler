@@ -12,14 +12,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 import re
 
+import cython
+
 from .condition_fingerprint_syntax import split_condition_fingerprint_arguments_8616
-import operator
-import builtins
 
 __all__ = (
     "is_proven_full_width_mask_8616",
@@ -51,7 +51,7 @@ def is_proven_full_width_mask_8616(mask: cython.longlong, width_bytes: int | Non
     return operator.eq(mask, (1 << (width_bytes * 8)) - 1)
 
 
-def normalize_condition_full_width_masks_8616(value: object) -> object:
+def normalize_condition_full_width_masks_8616(value: str) -> str:
     """Remove proven full-width masks or an exact repeated constant mask.
 
     Fingerprints are an internal IR/validation transport contract. An atom such
@@ -87,7 +87,7 @@ def normalize_condition_full_width_masks_8616(value: object) -> object:
 
 
 @cython.ccall
-def _cast_operand_without_identity_mask_8616(conversion: object, operand: object) -> object:
+def _cast_operand_without_identity_mask_8616(conversion: str, operand: str) -> str:
     """Drop only an exact destination mask inside a proven integer narrowing.
 
     The cast itself is retained, including signedness and both widths. This
@@ -121,7 +121,7 @@ def _cast_operand_without_identity_mask_8616(conversion: object, operand: object
     return operand
 
 
-def _has_identical_mask_8616(operand: object, mask: cython.longlong) -> cython.bint:
+def _has_identical_mask_8616(operand: str, mask: cython.longlong) -> cython.bint:
     """Prove an immediately nested mask without crossing any conversion."""
     call: object
     call = _split_call_8616(operand)
@@ -131,7 +131,7 @@ def _has_identical_mask_8616(operand: object, mask: cython.longlong) -> cython.b
     return operator.eq(len(args), _BINARY_ARITY) and any(operator.eq(_constant_value_8616(arg), mask) for arg in iter(args))
 
 
-def _explicit_atom_width_bytes_8616(value: object) -> int | None:
+def _explicit_atom_width_bytes_8616(value: str) -> int | None:
     if _split_call_8616(value) is not None:
         return None
     sizes = tuple(int(match.group("size"), 10) for match in builtins.iter(_EXPLICIT_SIZE_RE_8616.finditer(value)))
@@ -141,7 +141,7 @@ def _explicit_atom_width_bytes_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _constant_value_8616(value: object) -> int | None:
+def _constant_value_8616(value: str) -> int | None:
     if not value.startswith("const:"):
         return None
     try:
@@ -151,7 +151,7 @@ def _constant_value_8616(value: object) -> int | None:
 
 
 @cython.ccall
-def _split_call_8616(value: object) -> object:
+def _split_call_8616(value: str) -> tuple[str, str] | None:
     if not value.endswith(")"):
         return None
     open_index = value.find("(")
@@ -161,6 +161,6 @@ def _split_call_8616(value: object) -> object:
 
 
 @cython.ccall
-def _split_args_8616(value: object) -> tuple[str, ...]:
+def _split_args_8616(value: str) -> tuple[str, ...]:
     """Project the shared fingerprint parser into the immutable mask contract."""
     return tuple(split_condition_fingerprint_arguments_8616(value))

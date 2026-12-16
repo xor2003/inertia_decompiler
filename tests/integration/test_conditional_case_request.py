@@ -61,7 +61,7 @@ def test_environment_only_request_preserves_ordinary_route(request_args):
     assert _request(request_args).status is owner.ConditionalCaseRequestStatus.NO_FUNCTION_ENTRY
 
 
-def test_multiple_explicit_roots_are_refused(request_args, loaded_entry):
+def test_multiple_explicit_roots_refuse_incomplete_closure(request_args, loaded_entry):
     project, _ = loaded_entry
     path = request_args['declaration_path']
     doc = json.loads(path.read_bytes())
@@ -72,7 +72,31 @@ def test_multiple_explicit_roots_are_refused(request_args, loaded_entry):
         second['range_start'], second['range_end']-second['range_start']))).hexdigest()
     doc['function_entries'].append(second)
     path.write_text(json.dumps(doc))
-    assert _request(request_args).status is owner.ConditionalCaseRequestStatus.MULTIPLE_ROOTS
+    result = _request(request_args)
+    assert result.status is owner.ConditionalCaseRequestStatus.CLOSURE_REFUSED
+    assert result.prepared is None
+    assert 'pending_heads=[0x1021]' in result.detail
+
+
+def test_multiple_explicit_roots_are_prepared_when_closure_is_complete(request_args, loaded_entry):
+    project, _ = loaded_entry
+    path = request_args['declaration_path']
+    doc = json.loads(path.read_bytes())
+    second = dict(doc['function_entries'][0])
+    second['range_start'] = 0x1070
+    second['range_end'] = 0x1071
+    second['entry_offset'] = second['range_start'] - (second['entry_segment'] << 4)
+    native = bytes(project.loader.memory.load(second['range_start'], 1))
+    assert native == b'\xc3'
+    second['native_sha256'] = hashlib.sha256(native).hexdigest()
+    doc['function_entries'].append(second)
+    path.write_text(json.dumps(doc))
+
+    result = _request(request_args)
+    assert result.status is owner.ConditionalCaseRequestStatus.READY
+    prepared = result.prepared
+    assert prepared is not None and prepared.inputs_current()
+    assert tuple(target.address for target in prepared.contract.selected) == (0x1020, 0x1070)
 
 
 def test_changed_declaration_during_project_load_refuses(request_args, monkeypatch):

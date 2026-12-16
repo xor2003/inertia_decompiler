@@ -83,12 +83,13 @@ def test_invalid_selector_batch_budget_is_rejected(invalid: object) -> None:
         pytest.fail('invalid local budget admitted')
 
 
-def test_batch_consumer_exposes_local_budget_obligation() -> None:
+def test_batch_consumer_exposes_local_budget_obligation(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise the real admission charge before any claim can be trusted."""
-    from inertia.ir import declared_selector_invariant as selector
     from tests.ir.test_declared_selector_batch import _synthetic
 
-    project, scope, _, block, row = _synthetic()
+    project, scope, _, block, row = _synthetic(monkeypatch)
+    from inertia.ir import declared_selector_invariant as selector
+
     limit = 25000
     # Unique claimed sites count toward admission even before authentication.
     claims = tuple(
@@ -104,7 +105,7 @@ def test_batch_consumer_exposes_local_budget_obligation() -> None:
         )
         assert verdicts == (False,) * len(claims)
         assert ledger.census_work_units == len(claims)
-    assert [item.kind for item in obligations] == [ObligationKind.BUDGET_EXCEEDED]
+    assert [item.kind for item in obligations] == [selector.ObligationKind.BUDGET_EXCEEDED]
 
 
 @pytest.mark.parametrize('ambient', [False, True])

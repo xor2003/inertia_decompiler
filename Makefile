@@ -1253,6 +1253,10 @@ QA_TYPED_FILES := \
 	inertia/validation/validation_pointer_parameter_output_contracts.py \
 	inertia/validation/validation_pointer_parameter_outputs.py \
 	inertia/lowering/gp_stack_restore.py \
+	inertia/lowering/gp_terminal_restore.py \
+	inertia/alias/outgoing_stack_stores.py \
+	inertia/ir/flag_store_origins.py \
+	inertia/lowering/outgoing_stack_store_coordinates.py \
 	inertia/lowering/gp_stack_restore_identity.py \
 	inertia/lowering/gp_stack_addressed_byte.py \
 	inertia/lowering/stack_value_projection.py \
@@ -2655,6 +2659,10 @@ QA_RUFF_TARGETS := \
 	inertia/validation/validation_pointer_parameter_output_contracts.py \
 	inertia/validation/validation_pointer_parameter_outputs.py \
 	inertia/lowering/gp_stack_restore.py \
+	inertia/lowering/gp_terminal_restore.py \
+	inertia/alias/outgoing_stack_stores.py \
+	inertia/ir/flag_store_origins.py \
+	inertia/lowering/outgoing_stack_store_coordinates.py \
 	inertia/lowering/gp_stack_restore_identity.py \
 	inertia/lowering/gp_stack_addressed_byte.py \
 	inertia/lowering/stack_value_projection.py \
@@ -5332,3 +5340,24 @@ QA_PYTEST_TARGETS += tests/semantics/test_x86_16_pointer_parameter_access_spans.
 .PHONY: cython-auto
 cython-auto:
 	$(PYTHON) -m tools.dev.enable_cython_sync
+
+# Real-mode control, startup and register evidence under both routine checks.
+REAL16_EVIDENCE_FILES := inertia/frontend/real16_bios_clock8616.py \
+	inertia/frontend/real16_dosbox_arena_release.py \
+	inertia/frontend/real16_dosbox_parent_return.py \
+	inertia/frontend/real16_kvikdos_launch.py \
+	inertia/frontend/real16_kvikdos_startup.py \
+	inertia/frontend/x86_16/frontend_switch_inventory.py \
+	inertia/frontend/x86_16/near_register_call.py \
+	inertia/ir/declared_entry_boundary.py \
+	inertia/ir/real16_boot_return.py \
+	inertia/ir/real16_repeated_compare8616.py \
+	inertia/lowering/gp_adjusted_restore.py \
+	inertia/lowering/gp_embedded_reload.py \
+	inertia/lowering/gp_unchanged_restore.py \
+	inertia/lowering/native_stack_gp_outputs.py \
+	inertia/structuring/condition_transfer_failure.py \
+	inertia/structuring/scoped_terminal_call_result.py \
+	inertia/validation/call_argument_copy_dependencies.py
+QA_TYPED_FILES += $(REAL16_EVIDENCE_FILES)
+QA_RUFF_TARGETS += $(REAL16_EVIDENCE_FILES)

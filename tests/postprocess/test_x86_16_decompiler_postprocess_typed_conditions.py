@@ -35,6 +35,7 @@ from inertia.postprocess.decompiler_postprocess_typed_conditions import (
 )
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
 from tests.fixtures.x86_16_condition_definition_fixtures import install_condition_definition_block
+from tests.ir.source_module import load_source_module
 
 
 class _DummyCodegen:
@@ -116,11 +117,10 @@ def test_indexed_condition_resolves_register_index_at_producer(
     codegen = _codegen([])
     install_condition_definition_block(monkeypatch, project, address=0x4000, data=b"\xbe\x07\x00\x3a\x04")
     index_value = _const(7, codegen)
-    monkeypatch.setattr(
-        typed_condition_postprocess,
-        "_register_exprs_by_ins_addr_8616",
-        lambda _codegen, _project: {(0x4000, "si", 2): index_value},
+    definition = CAssignment(
+        _reg(project, "si", codegen), index_value, tags={"ins_addr": 0x4000}, codegen=codegen,
     )
+    codegen.cfunc.statements.statements.append(definition)
     operand = IRValue(
         MemSpace.DS,
         offset=0x2594,
@@ -412,13 +412,10 @@ def test_apply_typed_condition_stack_arg_signedness_refuses_unowned_condition_dr
             {1: ("CmpGE(stack_slot:SS:BP-0x2:size2,const:1)", frozenset())},
         )
     )
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_typed_conditions."
-        "_comparison_fingerprints_by_node_8616",
-        lambda *_args: next(fingerprints),
-    )
+    source = load_source_module(typed_condition_postprocess.__name__)
+    monkeypatch.setattr(source, "_comparison_fingerprints_by_node_8616", lambda *_args: next(fingerprints))
 
-    changed = _apply_typed_condition_stack_arg_signedness_8616(project, codegen)
+    changed = source._apply_typed_condition_stack_arg_signedness_8616(project, codegen)
 
     assert changed is False
     assert signed_arg.variable_type.signed is False

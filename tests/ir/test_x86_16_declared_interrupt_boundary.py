@@ -812,6 +812,64 @@ def test_bios_clock_consumes_live_bda_and_reaches_native_call_boundary() -> None
     assert dict(result.callsite_memory.known)[0x470] == 0
 
 
+def test_kvikdos_clock_keeps_live_rollover_and_invalidates_tick_samples(tmp_path: Path) -> None:
+    import hashlib
+
+    from inertia.frontend.real16_kvikdos_launch import KVIKDOS_RUNNER_SHA256
+    from inertia.ir.real16_declared_interrupt8616 import (
+        declared_environment_digest_8616,
+        kvikdos_clock_consumption_8616,
+        service_relation_for_8616,
+    )
+    from tests.ir import test_x86_16_declared_resize_boundary as native
+    from tools.dosunit.runtime.real16_kvikdos_launch import KvikdosLaunch
+
+    setup = bytes.fromhex(
+        "31c0 8ec0 "  # ES=0 for the BDA stores.
+        "26c7066c043412 26c7066e047856 26c60670047b "
+        "66b8a500adde 66b978563412 66baefcdab89 fd"
+    )
+    code = setup + bytes.fromhex("cd1a e80100 c3")
+    header_and_image = bytearray(native._mz(code + native.CALLEE_CODE, ss_field=0x10))
+    header_and_image[6:8] = b"\0\0"  # This image has no relocations.
+    data = bytes(header_and_image)
+    exe = tmp_path / "TEST.EXE"
+    exe.write_bytes(data)
+    guest = "c:\\TEST.EXE"
+    launch = KvikdosLaunch(
+        KVIKDOS_RUNNER_SHA256, hashlib.sha256(data).hexdigest(),
+        ("kvikdos", f"--mount=c:{tmp_path}/", "--drive=c", "--cwd-dos=c:\\", f"--prog={guest}", guest),
+        (None, 0, 0),
+    )
+    boot = launch.program_boot(exe)
+    assert boot is not None
+    project, _, coverage = native._world(boot, len(code))
+    head = native.MODULE_BASE
+    clock_site = head + len(setup)
+    relation = service_relation_for_8616(
+        (), caller_addr=head, callsite_addr=clock_site, vector=0x1A, function=0, selector=0xA5,
+        environment_sha256=declared_environment_digest_8616(boot.environment), environment=boot.environment,
+    )
+    assert isinstance(relation, DeclaredInterruptService8616)
+
+    result = prove_real16_invocation_domain_8616(
+        project, coverage, clock_site + 2, boot=boot, boot_recompute=lambda _boot: launch.program_boot(exe),
+    )
+
+    assert result.complete, result.failure
+    assert result.service_consumptions == (kvikdos_clock_consumption_8616(relation, 0x12FA, 0x7B),)
+    lanes = dict(result.callsite_call_state)
+    assert (lanes["eax"], lanes["ax"], lanes["ah"], lanes["al"]) == (0xDEAD007B, 0x7B, 0, 0x7B)
+    assert {"cx", "ecx", "dx", "edx", "flags", "eflags"}.isdisjoint(lanes)
+    assert result.callsite_direction is True
+    assert result.callsite_memory is not None
+    known = dict(result.callsite_memory.known)
+    tick_bytes = set(range(0x46C, 0x470))
+    assert tick_bytes.isdisjoint(known)
+    assert tick_bytes <= set(result.callsite_memory.unknown)
+    assert known[0x470] == 0x7B
+
+
 def test_device_info_ax_effect_reaches_native_call_boundary() -> None:
     from inertia.frontend.real16_device_info_response8616 import DeviceInfoAxEffect, DeviceInfoPolicy, DeviceInformation
     from tests.ir import test_x86_16_declared_resize_boundary as native

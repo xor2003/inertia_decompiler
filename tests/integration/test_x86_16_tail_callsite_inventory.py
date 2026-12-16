@@ -7,6 +7,9 @@ Responsibility: preserve every frontend-proven callsite in validation inventory.
 from types import SimpleNamespace
 
 import pytest
+from angr.block import CapstoneInsn
+from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+
 import inertia.lowering.analysis_helpers as analysis_helpers
 import inertia.postprocess.decompiler_postprocess_calls as calls
 
@@ -44,42 +47,55 @@ def test_tail_jump_target_requires_sidecar_function_entry_evidence() -> None:
     analysis_helpers.CallTargetKind8616.STORED_NEAR_TAIL_JUMP,
 ])
 @pytest.mark.parametrize("proven_entry", [True, False])
-def test_neighbor_inventory_preserves_tail_kind_after_cfg_patching(monkeypatch, tail_kind, proven_entry) -> None:
+def test_neighbor_inventory_preserves_tail_kind_after_cfg_patching(
+    tail_kind: analysis_helpers.CallTargetKind8616, proven_entry: bool,
+) -> None:
     """Keep decoded tail origin when CFG exposes the jump as a callsite."""
-    project = SimpleNamespace()
-    function = SimpleNamespace(addr=0x1000, block_addrs_set=(0x1010,))
-    monkeypatch.setattr(analysis_helpers, "_x86_16_project_for_function_8616", lambda _function: project)
-    monkeypatch.setattr(analysis_helpers, "patch_direct_call_sites", lambda _function: False)
-    monkeypatch.setattr(analysis_helpers, "_neighbor_image_bounds", lambda _project: (0x1000, 0x9000))
-    monkeypatch.setattr(analysis_helpers, "_analysis_function_call_sites_8616", lambda _function: (0x1010,))
-    monkeypatch.setattr(
-        analysis_helpers,
-        "_analysis_function_call_target_8616",
-        lambda _function, _callsite: 0x5000,
+    kinds = analysis_helpers.CallTargetKind8616
+    jump_bytes = {
+        kinds.DIRECT_NEAR_TAIL_JUMP: "e9 ed 3f",
+        kinds.DIRECT_FAR_TAIL_JUMP: "ea 00 00 00 05",
+        kinds.STORED_NEAR_TAIL_JUMP: "ff 26 00 02",
+    }
+    block_bytes = {0x1010: jump_bytes[tail_kind]}
+    if tail_kind is kinds.STORED_NEAR_TAIL_JUMP:
+        block_bytes[0x1000] = "c7 06 00 02 00 40"
+
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    decoded: dict[int, SimpleNamespace] = {}
+    for address, data in block_bytes.items():
+        instructions = tuple(decoder.disasm(bytes.fromhex(data), address))
+        assert len(instructions) == 1
+        decoded[address] = SimpleNamespace(
+            capstone=SimpleNamespace(insns=tuple(CapstoneInsn(insn) for insn in instructions)),
+        )
+
+    def block(address: int, *, opt_level: int = 0) -> SimpleNamespace:
+        assert opt_level == 0
+        return decoded[address]
+
+    project = SimpleNamespace(
+        arch=SimpleNamespace(name="86_16"),
+        loader=SimpleNamespace(main_object=SimpleNamespace(
+            linked_base=0x1000,
+            min_addr=0x1000,
+            max_addr=0x7FFF,
+            initial_register_values={"cs": 0x100},
+        )),
+        factory=SimpleNamespace(block=block),
+        _inertia_lst_metadata=SimpleNamespace(
+            function_entry_addrs={0x5000} if proven_entry else {0x6000},
+        ),
     )
-    monkeypatch.setattr(analysis_helpers, "resolve_direct_call_target_from_block", lambda *_args: None)
-    monkeypatch.setattr(analysis_helpers, "_direct_call_target_kind_8616", lambda *_args: None)
-    monkeypatch.setattr(
-        analysis_helpers,
-        "resolve_direct_jump_target_from_block",
-        lambda *_args: None if tail_kind is analysis_helpers.CallTargetKind8616.STORED_NEAR_TAIL_JUMP else 0x5000,
+    function = SimpleNamespace(
+        addr=0x1000,
+        project=project,
+        block_addrs_set=tuple(sorted(decoded)),
+        get_call_sites=lambda: (0x1010,),
+        get_call_target=lambda _address: 0x5000,
+        get_call_return=lambda _address: 0x1013,
     )
-    monkeypatch.setattr(
-        analysis_helpers,
-        "resolve_stored_near_jump_target_from_function",
-        lambda *_args: 0x5000,
-    )
-    monkeypatch.setattr(
-        analysis_helpers,
-        "_direct_tail_jump_kind_8616",
-        lambda *_args: tail_kind,
-    )
-    monkeypatch.setattr(
-        analysis_helpers,
-        "_tail_jump_target_is_function_entry_8616",
-        lambda _project, target: proven_entry and target == 0x5000,
-    )
-    monkeypatch.setattr(analysis_helpers, "_analysis_function_call_return_8616", lambda *_args: 0x1013)
 
     targets = analysis_helpers.collect_neighbor_call_targets(function)
 

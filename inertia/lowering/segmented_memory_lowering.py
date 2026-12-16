@@ -59,6 +59,7 @@ from .near_pointer_argument import (
 )
 from .near_pointer_index_binding import bind_byte_pointer_index_8616
 from .near_pointer_type import SimTypeNearPointer16_8616, near_pointer_type_8616, with_near_pointer_parameter_8616
+from .outgoing_stack_store_coordinates import lower_outgoing_stores_8616
 from .packed_flags_state import lower_packed_flags_live_in_8616
 from .physical_registers import physical_register_name_8616
 from .pointer_store_consumption import (
@@ -105,7 +106,7 @@ from .stack_variable_coordinates import machine_bp_offset_for_stack_variable_861
 DirectSegmentedGlobalLoadEvidence8616 = typing.TypeVar("DirectSegmentedGlobalLoadEvidence8616")
 DirectSegmentedGlobalStoreEvidence8616 = typing.TypeVar("DirectSegmentedGlobalStoreEvidence8616")
 
-_CarrierKey8616 = typing.TypeAliasType("_CarrierKey8616", tuple[str, int | str])
+_CarrierKey8616 = typing.TypeAliasType("_CarrierKey8616", tuple[str, int | str])  # noqa: UP040 - Cython rejects the PEP 695 type statement
 
 
 class _AngrFunctionTypeBoundary8616(Protocol):
@@ -2244,7 +2245,7 @@ def _snapshot_adjusted_helper_8616(
             structured_c.CFunctionCall(
                 expr.callee_target,
                 expr.callee_func,
-                [expr.args[0], adjusted_offset, ] + list(expr.args[2:]),
+                [expr.args[0], adjusted_offset, *expr.args[2:]],
                 show_demangled_name=expr.show_demangled_name,
                 show_disambiguated_name=expr.show_disambiguated_name,
                 tags=dict(expr.tags),
@@ -2620,7 +2621,7 @@ def _collect_segment_carrier_proofs_8616(
     carrier_proofs: dict[_CarrierKey8616, str] = {}
     ambiguous: set[_CarrierKey8616] = set()
     candidate_count = 0
-    for node in (root, ) + tuple(_iter_c_nodes_deep_8616(root)):
+    for node in (root, *_iter_c_nodes_deep_8616(root)):
         node = _strip_casts_8616(node)
         helper_name = _runtime_segment_helper_name_8616(node)
         width = _runtime_segment_helper_width_8616(helper_name)
@@ -2988,6 +2989,9 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
     exists; do not infer new semantics at this orchestration boundary.
     """
     flags_changed = bool(lower_packed_flags_live_in_8616(codegen))
+    outgoing_changed = bool(lower_outgoing_stores_8616(codegen))
+    if outgoing_changed:
+        cast(_AngrCodegenBoundary8616, codegen)._inertia_assignment_maps = None
     frame_objects_changed = bool(lower_call_addressed_frame_objects_8616(codegen))
     scalar_values_changed = normalize_pointer_scalar_temporaries_8616(codegen)
     gp_state_changed = bool(lower_architectural_gp_register_state_8616(codegen))
@@ -3005,6 +3009,7 @@ def replay_final_codegen_projections_8616(codegen: object) -> cython.bint:
     )
     return (
         flags_changed
+        or outgoing_changed
         or frame_objects_changed
         or scalar_values_changed
         or gp_state_changed
@@ -3131,6 +3136,10 @@ def _runtime_lowering_late_passes_b_8616(
         typed_codegen._inertia_assignment_maps = None
     if normalize_scalar_assignment_lvalues_8616(codegen):
         changed = True
+    # Bind PUSH destinations before local aggregation can merge a stale slot.
+    if lower_outgoing_stores_8616(codegen):
+        changed = True
+        typed_codegen._inertia_assignment_maps = None
     # GP binding consumes stack variables, including whole-word local reloads.
     # Validate only after the SS access and lvalue projections exist.
     changed = materialize_gp_stack_restores_8616(codegen) or changed

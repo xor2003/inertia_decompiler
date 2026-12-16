@@ -26,7 +26,8 @@ from tools.dosunit.runtime.real16_replay_model import LinearRange
 pytestmark = pytest.mark.decompiler
 
 
-def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument=True, helper_bytes=None, caller_bytes=None, leaf_bytes=b"\xc3"):
+def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument=True, helper_bytes=None,
+                   caller_bytes=None, leaf_bytes=b"\xc3", probe_bytes=None):
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
     argument_setup = b'\xb8' + argument.to_bytes(2,'little') if known_argument else bytes.fromhex('a10080')
@@ -38,8 +39,14 @@ def _forward_world(argument=0x1234, declared=True, guarded=False, known_argument
     source[0x60:0x60+len(caller)] = caller
     source[0x70:0x70+len(helper)] = helper
     source[0x90:0x90+len(leaf_bytes)] = leaf_bytes
+    probe_ranges = ()
+    if probe_bytes is not None:
+        assert 0 < len(probe_bytes) <= 0x18
+        assert not any(source[0x28:0x28+len(probe_bytes)])
+        source[0x28:0x28+len(probe_bytes)] = probe_bytes
+        probe_ranges = (LinearRange(0x1008, len(probe_bytes)),)
     boot = program_from_mz_bytes(bytes(source),original.environment,code_ranges=(
-        LinearRange(0x1000,2),LinearRange(0x1040,len(caller)),LinearRange(0x1050,len(helper)),LinearRange(0x1070,len(leaf_bytes)),
+        LinearRange(0x1000,2),*probe_ranges,LinearRange(0x1040,len(caller)),LinearRange(0x1050,len(helper)),LinearRange(0x1070,len(leaf_bytes)),
     ))
     module = boot.image.chunks[0][1]
     project = angr.Project(io.BytesIO(module),main_opts={
@@ -258,6 +265,20 @@ def test_indirect_call_reads_target_before_writing_its_return_word(offset):
         assert memory[address] | (memory[address + 1] << 8) == 0x4a
         registers["ip"] = 0x4a
         assert not replace(domain, callsite_call_state=tuple(sorted(registers.items()))).complete
+        from inertia.semantics.scoped_near_memory_target import (
+            ScopedNearMemoryTarget8616,
+            prove_scoped_near_memory_target_8616,
+        )
+
+        target = prove_scoped_near_memory_target_8616(domain)
+        assert isinstance(target, ScopedNearMemoryTarget8616)
+        assert (target.callsite_addr, target.selector, target.offset, target.target_addr, target.encoded) == (
+            0x1047, 0x100, offset, 0x1000 + offset, bytes.fromhex("ff56fe"),
+        )
+        assert target.complete_for(domain)
+        project.loader.memory.store(0x1049, b"\xfc")
+        assert not target.complete_for(domain)
+        assert not isinstance(prove_scoped_near_memory_target_8616(domain), ScopedNearMemoryTarget8616)
 
 
 def test_unknown_callback_destination_does_not_inherit_previous_call_ip():
@@ -325,6 +346,120 @@ def test_nested_register_calls_close_through_the_verified_return() -> None:
         )
         assert bare.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
         assert bare.refusal_site == Real16InvocationRefusalSite8616(0x1040, 0x1040, 0x1043)
+
+
+@pytest.mark.parametrize("stale_byte", [0x1058, 0x1076], ids=["callback", "leaf"])
+def test_nested_memory_word_calls_close_through_the_verified_return(stale_byte: int) -> None:
+    """Bind both BP-relative callbacks and replay the changing argument through RET."""
+    from inertia.ir.real16_invocation_domain import (
+        DeclaredFunctionEntryLink8616,
+        prove_real16_declared_function_entry_domain_8616,
+    )
+
+    caller = bytes.fromhex("b80500 50 b87000 50 e80500 e82200 c3")
+    helper = bytes.fromhex("55 89e5 ff7606 ff5604 83c402 894606 ff7606 ff5604 83c402 5d c3")
+    leaf = bytes.fromhex("55 89e5 8b4604 40 5d c3")
+    project, boot, artifact, boundary, resolver, admission = _forward_world(
+        caller_bytes=caller, helper_bytes=helper, leaf_bytes=leaf,
+    )
+    with native_import_request_8616():
+        record, = owner.collect_entry_domain_call_preservations_8616(
+            project, artifact, boundary, direct_target_resolver=resolver, selected_callsites={0x1048},
+        )
+        assert record.failure is None
+        assert record.callsite_addr == 0x1048
+        assert record.complete_for(record.required_scope)
+        callee = record.callee
+        assert callee is not None
+        terminal = callee.state.invocation_scope
+        assert terminal is not None and terminal.callsite_addr == 0x1069
+        following = prove_real16_declared_function_entry_domain_8616(
+            project, DeclaredFunctionEntryLink8616(admission, artifact, boundary), 0x104B,
+            boot=boot, boot_recompute=_recompute, entry_call_preservations=(record,),
+        )
+        assert following.complete, (following.failure, following.refusal_site)
+        assert dict(following.callsite_call_state)["ax"] == 7
+
+        from inertia.semantics.scoped_near_memory_target import ScopedNearMemoryTarget8616
+
+        callbacks = {proof.callsite_addr: proof for proof in callee.state.call_preservations}
+        assert set(callbacks) == {0x1056, 0x1062}
+        for site, argument in ((0x1056, 5), (0x1062, 6)):
+            target = callbacks[site].indirect_target
+            assert isinstance(target, ScopedNearMemoryTarget8616)
+            scope = target.scope
+            assert target.complete_for(scope)
+            assert (target.callsite_addr, target.selector, target.offset, target.target_addr, target.encoded) == (
+                site, 0x100, 0x70, 0x1070, bytes.fromhex("ff5604"),
+            )
+            assert scope.callsite_memory is not None
+            lanes = dict(scope.callsite_call_state)
+            address = (lanes["ss"] << 4) + ((lanes["sp"] + 2) & 0xffff)
+            memory = dict(scope.callsite_memory.known)
+            assert (memory[address], memory[address + 1]) == (argument, 0)
+
+        project.loader.memory.store(stale_byte, b"\x90")
+        assert not record.complete_for(record.required_scope)
+
+
+def _assert_probe_census_integrity(proof: object) -> None:
+    """A repeated site, a missing boundary or a partial retention cannot prove a callback."""
+    from inertia.ir.real16_nested_return import probe_dependencies_current_8616
+    from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
+
+    assert isinstance(proof, SegmentCallPreservationResult8616)
+    assert proof.indirect_target is not None
+    selector = proof.indirect_target.selector
+    closure = proof.callee
+    assert closure.callsite_addrs == (0x1076,)
+    assert probe_dependencies_current_8616(closure, selector)
+    duplicate = replace(closure, callsite_addrs=(0x1076, 0x1076))
+    assert not probe_dependencies_current_8616(duplicate, selector)
+    unbound = replace(closure, coverage=replace(closure.coverage, boundary=None))
+    assert not probe_dependencies_current_8616(unbound, selector)
+    partial = replace(closure.state, probe_call_retentions={0x1076: frozenset({"cs"})})
+    assert not probe_dependencies_current_8616(replace(closure, state=partial), selector)
+
+
+def test_scoped_nested_callback_return_sp_includes_zero_allocation_probes() -> None:
+    """Bind return SP to the two indirect callees and their actual probe bytes."""
+    from inertia.alias.scoped_callee_stack_pointer import prove_scoped_callee_stack_pointer_8616
+
+    caller = bytes.fromhex("b80500 50 b87000 50 e80500 83c404 c3")
+    helper = bytes.fromhex("55 89e5 b80000 e8afff ff7606 ff5604 83c402 ff7606 ff5604 83c402 89ec5dc3")
+    leaf = bytes.fromhex("55 89e5 b80000 e88fff 8b4604 89ec5dc3")
+    probe = bytes.fromhex("59 8bdc 2bd8 720a 3b1e c202 7204 8be3 ffe1 ebfe 909090")
+    project, _boot, artifact, boundary, resolver, _admission = _forward_world(
+        caller_bytes=caller, helper_bytes=helper, leaf_bytes=leaf, probe_bytes=probe,
+    )
+    with native_import_request_8616():
+        record, = owner.collect_entry_domain_call_preservations_8616(
+            project, artifact, boundary, direct_target_resolver=resolver, selected_callsites={0x1048},
+        )
+        assert record.failure is None
+        callee = record.callee
+        assert callee is not None
+        scope = callee.state.invocation_scope
+        assert scope is not None
+        proofs = callee.state.call_preservations
+        assert {proof.callsite_addr for proof in proofs} == {0x105C, 0x1065}
+        _assert_probe_census_integrity(proofs[0])
+
+        result = prove_scoped_callee_stack_pointer_8616(callee.coverage, scope, proofs)
+        assert result.return_sp_delta_for(scope) == 2, result.failure
+        incomplete = prove_scoped_callee_stack_pointer_8616(callee.coverage, scope, proofs[:-1])
+        assert incomplete.return_sp_delta_for(scope) is None
+
+        assert record.complete_for(record.required_scope)
+        # Revoke the caller edge, the leaf edge, and the common helper independently.
+        image = project.loader.memory
+        for address in (0x1057, 0x1077, 0x1008):
+            original = image.load(address, 1)
+            image.store(address, bytes([original[0] ^ 1]))
+            assert result.return_sp_delta_for(scope) is None, hex(address)
+            assert not record.complete_for(record.required_scope), hex(address)
+            image.store(address, original)
+            assert result.return_sp_delta_for(scope) == 2, hex(address)
 
 
 @pytest.mark.parametrize("caller, stop", [

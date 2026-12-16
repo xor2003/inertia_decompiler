@@ -11,6 +11,7 @@ copied binding refused before any effect.
 from dataclasses import replace
 from types import SimpleNamespace
 
+import angr
 import networkx as nx
 import pytest
 from angr.codenode import BlockNode
@@ -21,28 +22,39 @@ from inertia.frontend.x86_16.clinic_scoped_control import (
     handoff_clinic_declared_entry_8616,
     prepare_clinic_scoped_partition_8616,
 )
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryPipeline8616,
     prepare_declared_entry_pipeline_8616,
     retain_declared_entry_pipeline_8616,
 )
-from inertia.ir.entry_domain_call_preservation import install_real16_invocation_source_8616
-from inertia.ir.near_call_entry_pipeline import prepare_near_call_entry_pipeline_8616
+from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616, install_real16_invocation_source_8616
+from inertia.ir.near_call_entry_pipeline import (
+    NativeNearCallPipeline8616,
+    NearCallEntryPipelineResult8616,
+    prepare_near_call_entry_pipeline_8616,
+)
+from inertia.ir.vex_import import RawIRFunctionImportBundle8616
 from inertia.pipeline.errors import PipelineHardError
 from tests.frontend.test_x86_16_clinic_terminal_control import _clinic_stub
 from tests.ir.test_declared_entry_pipeline_attach import installed_leaf  # noqa: F401
 from tests.ir.test_near_call_entry_pipeline import _installed
+from tests.ir.test_near_call_preservation import _Surface
 
 pytestmark = pytest.mark.decompiler
 
 
-def _partitioned_clinic(project, entry):
+def _partitioned_clinic(
+    project: angr.Project, entry: NativeNearCallPipeline8616 | DeclaredEntryPipeline8616,
+) -> SimpleNamespace:
     """Retain a real source-bound Clinic partition before handoff."""
     boundary = entry.view.boundary
-    nodes = {b.addr: BlockNode(b.addr, b.size) for b in boundary.blocks}
+    blocks, edges = boundary.blocks, boundary.successor_edges
+    assert isinstance(blocks, tuple) and isinstance(edges, tuple)
+    nodes = {b.addr: BlockNode(b.addr, b.size) for b in blocks}
     graph = nx.DiGraph()
     graph.add_nodes_from(nodes.values())
-    graph.add_edges_from((nodes[a], nodes[b]) for a, b in boundary.successor_edges)
+    graph.add_edges_from((nodes[a], nodes[b]) for a, b in edges)
     clinic = _clinic_stub(project)
     clinic.function = SimpleNamespace(addr=boundary.addr, graph=graph)
     clinic._func_graph = graph
@@ -50,7 +62,9 @@ def _partitioned_clinic(project, entry):
     return clinic
 
 
-def _consumed_clinic() -> tuple[object, object, object, object, object]:
+def _consumed_clinic() -> tuple[
+    _Surface, Real16InvocationSource8616, NativeNearCallPipeline8616, SimpleNamespace, SimpleNamespace,
+]:
     """Build one Clinic that consumed and retained a native conditional entry."""
     surface, source = _installed()
     entry = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary).entry
@@ -64,12 +78,15 @@ def _consumed_clinic() -> tuple[object, object, object, object, object]:
 def test_fresh_codegen_without_handoff_reproves_native_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     """Measured regression: a bare ``_clinic`` attach loses the consumed entry."""
     surface, _source, entry, _clinic, codegen = _consumed_clinic()
-    calls = []
+    calls: list[ExactFunctionRangeBoundary8616] = []
     real = near_call_entry_pipeline.prepare_near_call_entry_pipeline_8616
 
-    def counting(*args: object, **kwargs: object) -> object:
-        calls.append(args)
-        return real(*args, **kwargs)
+    def counting(
+        project: object, boundary: ExactFunctionRangeBoundary8616, *,
+        bundle: RawIRFunctionImportBundle8616 | None = None,
+    ) -> NearCallEntryPipelineResult8616:
+        calls.append(boundary)
+        return real(project, boundary, bundle=bundle)
 
     monkeypatch.setattr(
         near_call_entry_pipeline, "prepare_near_call_entry_pipeline_8616", counting
@@ -155,22 +172,25 @@ def test_handoff_without_clinic_entry_preserves_ordinary_route() -> None:
     assert not hasattr(codegen, "_inertia_declared_entry_pipeline_8616")
 
 
-def test_structuring_hands_off_before_validation_baseline(monkeypatch):
+def test_structuring_hands_off_before_validation_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise the real structuring entry hook without running angr's core."""
     from inertia.structuring import decompiler_structuring_stage as stage
 
     surface, _, entry, clinic, codegen = _consumed_clinic()
+    del codegen._clinic
     driver = SimpleNamespace(project=surface.project, clinic=clinic, codegen=codegen)
-    monkeypatch.setattr(stage, "_run_angr_core_decompile_8616", lambda _: 0.0)
-    monkeypatch.setattr(stage, "install_materialized_return_chain_integrity_guard_8616", lambda _: None)
-    monkeypatch.setattr(stage, "_bind_structuring_callsite_consumers_8616", lambda _: None)
+    monkeypatch.setattr(stage._decompile_structuring_8616, "_orig_decompiler_decompile", lambda _: None, raising=False)
+    monkeypatch.setattr(surface.project, "_inertia_tail_validation_enabled", True, raising=False)
+    span = stage.span
 
-    def baseline(*args):
-        assert codegen._inertia_declared_entry_pipeline_8616 is entry
-        assert codegen._clinic is clinic
-        raise RuntimeError("baseline reached after handoff")
+    def observe_span(name: str, **kwargs: object):
+        if name == "x86_16.structuring.validation_prime":
+            assert codegen._inertia_declared_entry_pipeline_8616 is entry
+            assert codegen._clinic is clinic
+            raise RuntimeError("baseline reached after handoff")
+        return span(name, **kwargs)
 
-    monkeypatch.setattr(stage, "_structuring_validation_baseline_8616", baseline)
+    monkeypatch.setattr(stage, "span", observe_span)
     with pytest.raises(RuntimeError, match="baseline reached after handoff"):
         stage._decompile_structuring_8616(driver)
 
@@ -233,7 +253,8 @@ def test_handoff_refuses_conflicting_codegen_entry() -> None:
 
 
 def test_declared_entry_handoff_reuses_clinic_consumption(
-    installed_leaf: object, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    installed_leaf: tuple[angr.Project, SimpleNamespace, Real16InvocationSource8616],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A proven declared leaf also transports without a fresh entry proof."""
     project, codegen, _installed_source = installed_leaf
@@ -251,7 +272,9 @@ def test_declared_entry_handoff_reuses_clinic_consumption(
     assert prepare_declared_entry_pipeline_8616(project, codegen, 0x1020) is entry
 
 
-def test_declared_handoff_refuses_copied_scope(installed_leaf: object) -> None:  # noqa: F811
+def test_declared_handoff_refuses_copied_scope(
+    installed_leaf: tuple[angr.Project, SimpleNamespace, Real16InvocationSource8616],  # noqa: F811
+) -> None:
     """A copied invocation scope breaks the retained view's scope identity."""
     project, codegen, _installed_source = installed_leaf
     clinic = SimpleNamespace(project=project, function=SimpleNamespace(addr=0x1020))

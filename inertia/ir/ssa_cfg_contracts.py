@@ -9,16 +9,16 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
-from enum import StrEnum
 import dataclasses
 import operator
+import typing
+from enum import StrEnum
 
-SSACFGEdge8616 = typing.TypeAliasType("SSACFGEdge8616", tuple[int, int])
-SSACFGAdjacency8616 = typing.TypeAliasType("SSACFGAdjacency8616", tuple[tuple[int, tuple[int, ...]], ...])
+import cython
+
+SSACFGEdge8616 = typing.TypeAliasType("SSACFGEdge8616", tuple[int, int])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+SSACFGAdjacency8616 = typing.TypeAliasType("SSACFGAdjacency8616", tuple[tuple[int, tuple[int, ...]], ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class SSACFGFailureKind8616(StrEnum):
@@ -78,7 +78,7 @@ class SSACFGEvidenceStats8616:
 def ssa_cfg_neighbors_8616(
     adjacency: SSACFGAdjacency8616,
     node: cython.longlong,
-) -> object:
+) -> tuple[int, ...] | None:
     """Look up one immutable adjacency entry without manufacturing emptiness."""
     return next(
         (neighbors for address, neighbors in iter(adjacency) if address == node),
@@ -91,10 +91,10 @@ class SSACFGSnapshot8616:
     """Immutable closed SSA CFG, or an empty typed refusal."""
 
     function_addr: cython.longlong
-    block_addrs: object
+    block_addrs: tuple[int, ...]
     predecessor_map: SSACFGAdjacency8616
     successor_map: SSACFGAdjacency8616
-    edges: object
+    edges: tuple[SSACFGEdge8616, ...]
     stats: SSACFGEvidenceStats8616
     failure: SSACFGFailureKind8616 | None = None
     refusal_nodes: tuple[cython.longlong, ...] = ()
@@ -106,18 +106,18 @@ class SSACFGSnapshot8616:
             self.failure is None
             and self.stats.closed
             and self.stats.materialized_count == 1
-            and operator.eq(self.block_addrs, tuple(sorted(tuple(set(self.block_addrs)))))
+            and operator.eq(self.block_addrs, tuple(sorted(set(self.block_addrs))))
             and self.function_addr in self.block_addrs
             and operator.eq(tuple(node for node, _items in iter(self.predecessor_map)), self.block_addrs)
             and operator.eq(tuple(node for node, _items in iter(self.successor_map)), self.block_addrs)
             and self.refusal_nodes == ()
         )
 
-    def predecessors(self, node: cython.longlong) -> object:
+    def predecessors(self, node: cython.longlong) -> tuple[int, ...] | None:
         """Return exact predecessors, or ``None`` when no CFG was proven."""
         return ssa_cfg_neighbors_8616(self.predecessor_map, node) if self.complete else None
 
-    def successors(self, node: cython.longlong) -> object:
+    def successors(self, node: cython.longlong) -> tuple[int, ...] | None:
         """Return exact successors, or ``None`` when no CFG was proven."""
         return ssa_cfg_neighbors_8616(self.successor_map, node) if self.complete else None
 
@@ -127,8 +127,8 @@ class SSADominators8616:
     """Exact dominator sets tied to one immutable CFG edge relation."""
 
     function_addr: cython.longlong
-    block_addrs: object
-    cfg_edges: object
+    block_addrs: tuple[int, ...]
+    cfg_edges: tuple[SSACFGEdge8616, ...]
     dominator_sets: SSACFGAdjacency8616
     stats: SSACFGEvidenceStats8616
     failure: SSACFGFailureKind8616 | None = None
@@ -143,7 +143,7 @@ class SSADominators8616:
             and operator.eq(tuple(node for node, _items in iter(self.dominator_sets)), self.block_addrs)
         )
 
-    def dominators(self, node: cython.longlong) -> object:
+    def dominators(self, node: cython.longlong) -> tuple[int, ...] | None:
         """Return the node's exact dominators, or ``None`` when unproven."""
         return ssa_cfg_neighbors_8616(self.dominator_sets, node) if self.complete else None
 
@@ -160,10 +160,10 @@ class SSANaturalLoop8616:
 
     header: cython.longlong
     latch: cython.longlong
-    blocks: object
-    entry_edges: object
-    backedges: object
-    exit_edges: object
+    blocks: tuple[int, ...]
+    entry_edges: tuple[SSACFGEdge8616, ...]
+    backedges: tuple[SSACFGEdge8616, ...]
+    exit_edges: tuple[SSACFGEdge8616, ...]
     stats: SSACFGEvidenceStats8616
     failure: SSACFGFailureKind8616 | None = None
 
@@ -174,7 +174,7 @@ class SSANaturalLoop8616:
             self.failure is None
             and self.stats.closed
             and self.stats.materialized_count == 1
-            and operator.eq(self.blocks, tuple(sorted(tuple(set(self.blocks)))))
+            and operator.eq(self.blocks, tuple(sorted(set(self.blocks))))
             and self.header in self.blocks
             and self.latch in self.blocks
             and operator.eq(self.backedges, ((self.latch, self.header),))

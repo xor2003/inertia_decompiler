@@ -13,19 +13,17 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
 
+import cython
 from angr.sim_type import SimTypeFunction
 from angr.utils.library import convert_cproto_to_py
 from archinfo import Arch
-import dataclasses
-import operator
-import builtins
 
 __all__ = (
     "KNOWN_HELPER_ABIS_8616",
@@ -43,9 +41,9 @@ __all__ = (
 class KnownHelperAbi8616:
     """Typed, optional ABI facts for one externally known helper label."""
 
-    declaration: object = None
+    declaration: str | None = None
     variadic: cython.bint = False
-    logical_argument_widths: object = None
+    logical_argument_widths: tuple[int, ...] | None = None
 
 
 KNOWN_HELPER_ABIS_8616: Mapping[str, KnownHelperAbi8616] = MappingProxyType(
@@ -173,7 +171,7 @@ KNOWN_HELPER_ABIS_8616: Mapping[str, KnownHelperAbi8616] = MappingProxyType(
 
 
 @cython.ccall
-def known_helper_abi_8616(name: object) -> KnownHelperAbi8616 | None:
+def known_helper_abi_8616(name: str | None) -> KnownHelperAbi8616 | None:
     """Return ABI metadata only for an exact helper label."""
     if not isinstance(name, str) or not name:
         return None
@@ -181,7 +179,7 @@ def known_helper_abi_8616(name: object) -> KnownHelperAbi8616 | None:
 
 
 @cython.ccall
-def preferred_known_helper_abi_8616(name: object) -> KnownHelperAbi8616 | None:
+def preferred_known_helper_abi_8616(name: str | None) -> KnownHelperAbi8616 | None:
     """Resolve a helper label while preserving canonical underscore preference."""
     abi: object
     candidate: object
@@ -203,8 +201,8 @@ def preferred_known_helper_abi_8616(name: object) -> KnownHelperAbi8616 | None:
 
 @cython.ccall
 def known_helper_logical_argument_widths_8616(
-    name: object,
-) -> object:
+    name: str | None,
+) -> tuple[int, ...] | None:
     """Return helper ABI widths without treating them as callsite evidence."""
     abi: object
     abi = preferred_known_helper_abi_8616(name)
@@ -212,7 +210,7 @@ def known_helper_logical_argument_widths_8616(
 
 
 @cython.ccall
-def known_helper_is_variadic_8616(name: object) -> cython.bint:
+def known_helper_is_variadic_8616(name: str | None) -> cython.bint:
     """Return whether the helper declaration permits trailing arguments."""
     abi: object
     abi = preferred_known_helper_abi_8616(name)
@@ -221,7 +219,7 @@ def known_helper_is_variadic_8616(name: object) -> cython.bint:
 
 @cython.ccall
 def known_helper_prototype_8616(
-    name: object,
+    name: str | None,
     arch: Arch,
 ) -> SimTypeFunction | None:
     """Project one owned helper declaration into an architecture-bound type."""

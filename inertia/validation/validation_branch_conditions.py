@@ -17,7 +17,7 @@ import dataclasses
 import operator
 from collections.abc import Callable, Mapping
 from enum import StrEnum
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen.c import (
@@ -76,6 +76,9 @@ from .validation_condition_identity import (
 from .validation_condition_precision import condition_precision_evidence_8616, condition_precision_token_8616
 from .validation_terminal_wide_conditions import TerminalWideValidation8616, validate_terminal_wide_condition_8616
 
+if TYPE_CHECKING:
+    from inertia.ir.condition_zero_input import RegisterZeroInput8616
+
 __all__ = [
     "BranchConditionIssue8616",
     "BranchConditionIssueKind8616",
@@ -127,14 +130,14 @@ class BranchConditionIssue8616:
     kind: BranchConditionIssueKind8616
     jcc_addr: cython.longlong
     match_count: cython.longlong = 0
-    expected: object = None
-    actual: object = None
+    expected: str | None = None
+    actual: str | None = None
     precision_candidates: tuple[str, ...] = ()
     block_addr: int | None = None
     #: Typed refusal cause when the typed fact itself cannot be fingerprinted.
     cause: CallReturnProofGate8616 | None = None
 
-    def token(self) -> object:
+    def token(self) -> str:
         """Return a deterministic validation issue token."""
         token = (
             f"branch-condition:{self.kind.value}:jcc={self.jcc_addr:#x}:"
@@ -178,8 +181,8 @@ class _TypedConditionCodegen8616(Protocol):
     """Dynamic codegen metadata consumed at the Validation boundary."""
 
     _inertia_typed_conditions: object
-    _inertia_callsite_summaries: object
-    _inertia_callsite_summary_inventory_8616: object
+    _inertia_callsite_summaries: dict[int, CallsiteSummary8616]
+    _inertia_callsite_summary_inventory_8616: dict[int, CallsiteSummary8616]
     project: _ConditionProject8616
     cfunc: _ConditionCFunction8616
 
@@ -388,7 +391,8 @@ def _bound_call_summary_8616(
 
 
 def _tested_storage_matches_8616(
-    fact: ConditionIR, register: object, projection: object, constant: object,
+    fact: ConditionIR, register: tuple[int, int],
+    projection: RegisterZeroInput8616 | None, constant: object,
 ) -> CallReturnProofGate8616:
     """Check the tested storage against the return register and the compared constant."""
     values = (fact.lhs, fact.rhs)
@@ -489,9 +493,9 @@ def _proven_stored_call_return_condition_8616(
 
 @cython.ccall
 def _normalized_fingerprint_8616(
-    fingerprint: object,
-    normalizer: object,
-) -> object:
+    fingerprint: str,
+    normalizer: Callable[[str], str] | None,
+) -> str:
     """Canonicalize one semantic condition fingerprint."""
     normalized = str(
         normalize_condition_fingerprint_algebraic_8616(
@@ -513,7 +517,7 @@ def _normalized_fingerprint_8616(
 
 def _logical_reload_address_fingerprint_8616(
     transfer: LogicalMemoryRegisterTransfer8616,
-) -> object:
+) -> str | None:
     """Serialize one proven segmented logical reload using validation grammar."""
     address = transfer.access.address
     if address.space not in {MemSpace.DS, MemSpace.ES, MemSpace.SS}:
@@ -607,10 +611,10 @@ def _build_logical_reload_validation_context_8616(
 def _proven_logical_reload_condition_fingerprints_8616(
     codegen: object,
     fact: ConditionIR,
-    expected: object,
+    expected: str,
     normalizer: Callable[[str], str] | None,
     context: _LogicalReloadValidationContext8616 | None = None,
-) -> object:
+) -> frozenset[str]:
     """Project exact versioned register operands through proven logical reloads."""
     address_fingerprint: object
     condition_block: object
@@ -660,7 +664,7 @@ def _proven_logical_reload_condition_fingerprints_8616(
 
 def _nearest_reload_transfer_8616(
     dominators: SSADominators8616,
-    candidates: object,
+    candidates: tuple[LogicalMemoryRegisterTransfer8616, ...],
 ) -> LogicalMemoryRegisterTransfer8616:
     """Return the deepest dominating transfer, tie-broken by latest instruction."""
     depths = {
@@ -683,7 +687,7 @@ def _reload_path_blocks_8616(
     snapshot: SSACFGSnapshot8616,
     source_block: cython.longlong,
     target_block: cython.longlong,
-) -> object:
+) -> set[int]:
     """Return blocks lying on forward paths from the transfer site to the condition."""
     block_addr: object
     predecessor: object
@@ -714,11 +718,11 @@ def _reload_path_blocks_8616(
 @cython.ccall
 def _reload_path_stable_8616(
     context: _LogicalReloadValidationContext8616,
-    path_blocks: object,
+    path_blocks: set[int],
     candidate: LogicalMemoryRegisterTransfer8616,
     condition_block: cython.longlong,
     condition_insn: cython.longlong,
-    covered_names: object,
+    covered_names: set[str],
 ) -> cython.bint:
     """Check no path instruction rewrites the register or its address bases."""
     block: object
@@ -758,10 +762,10 @@ def _operand_reload_fingerprint_8616(
     snapshot: SSACFGSnapshot8616,
     dominators: SSADominators8616,
     operand: IRValue,
-    register_name: object,
+    register_name: str,
     condition_block: cython.longlong,
     condition_insn: cython.longlong,
-) -> object:
+) -> str | None:
     """Return the proven reload fingerprint for one register operand."""
     candidates = tuple(
         transfer
@@ -802,8 +806,8 @@ def _operand_reload_fingerprint_8616(
 
 
 def _projected_reload_fingerprints_8616(
-    expected: object,
-    replacements: object,
+    expected: str,
+    replacements: dict[str, str],
     normalizer: Callable[[str], str] | None,
 ) -> frozenset[str]:
     """Apply register-token replacements and return normalized fingerprints."""
@@ -848,7 +852,7 @@ def _post_body_do_while_fingerprint_8616(
     root: object,
     candidate: object,
     condition_fingerprint: Callable[[object], str],
-) -> object:
+) -> str | None:
     """Return the guard fingerprint after one proven terminal induction update.
 
     Dynamic boundary: loop bodies are third-party angr C-AST nodes whose
@@ -873,7 +877,7 @@ def _post_body_do_while_fingerprint_8616(
     replacement = condition_fingerprint(iterator.rhs)
     occurrence_count = 0
 
-    def _fingerprint(node: object) -> object:
+    def _fingerprint(node: object) -> str:
         nonlocal occurrence_count
         if isinstance(node, CVariable) and operator.eq(condition_fingerprint(node), target):
             occurrence_count += 1
@@ -888,8 +892,8 @@ def _post_body_do_while_fingerprint_8616(
 
 @cython.ccall
 def _jcc_surface_groups_8616(
-    surfaces: object,
-) -> object:
+    surfaces: tuple[tuple[int, object], ...],
+) -> dict[int, list[object]]:
     """Group materialized condition surfaces by their Jcc address."""
     condition: object
     jcc_addr: object
@@ -901,8 +905,8 @@ def _jcc_surface_groups_8616(
 
 @cython.ccall
 def _condition_fact_index_8616(
-    typed_conditions: object,
-) -> object:
+    typed_conditions: tuple[ConditionIR, ...],
+) -> dict[int, dict[tuple[object, ...], ConditionIR]]:
     """Index typed condition facts by their Jcc instruction address."""
     fact: object
     facts_by_jcc: dict[cython.longlong, dict[tuple[object, ...], ConditionIR]] = {}
@@ -938,12 +942,12 @@ def _precision_evidence_maps_8616(
 class _JccFingerprintViews8616:
     """All normalized fingerprint projections for one condition surface."""
 
-    expected: object
-    actual: object
-    actual_precision: object
-    semantic_view: object
-    post_body: object
-    inverted: object
+    expected: str
+    actual: str
+    actual_precision: str
+    semantic_view: str | None
+    post_body: str | None
+    inverted: str | None
     inverted_actual: object = None
 
 
@@ -956,9 +960,9 @@ class _BranchValidationContext8616:
     condition_fingerprint: Callable[[object], str]
     condition_ir_fingerprint: Callable[[ConditionIR], str | None]
     condition_fingerprint_normalizer: Callable[[str], str] | None
-    facts_by_jcc: object
-    precision_after_by_jcc: object
-    precision_views_by_jcc: object
+    facts_by_jcc: dict[int, dict[tuple[object, ...], ConditionIR]]
+    precision_after_by_jcc: dict[int, set[str]]
+    precision_views_by_jcc: dict[int, set[str]]
     logical_reload_context: _LogicalReloadValidationContext8616 | None = None
 
 
@@ -967,7 +971,7 @@ def _jcc_fingerprint_views_8616(
     vctx: _BranchValidationContext8616,
     fact: ConditionIR,
     candidate: object,
-    expected_raw: object,
+    expected_raw: str,
 ) -> _JccFingerprintViews8616:
     """Compute every normalized fingerprint projection for one surface."""
     inverted_raw: object
@@ -1032,7 +1036,7 @@ def _jcc_evidence_matches_8616(
     fact: ConditionIR,
     candidate: object,
     views: _JccFingerprintViews8616,
-    reload_fingerprints: object,
+    reload_fingerprints: frozenset[str],
     chain_proven: cython.bint,
 ) -> cython.bint:
     """Decide whether any proven evidence class matches the surface."""
@@ -1073,8 +1077,8 @@ def _jcc_evidence_matches_8616(
 def _validate_jcc_surface_8616(
     vctx: _BranchValidationContext8616,
     jcc_addr: cython.longlong,
-    candidates: object,
-    facts: object,
+    candidates: list[object],
+    facts: tuple[ConditionIR, ...],
 ) -> BranchConditionIssue8616 | None:
     """Validate one materialized surface; return its issue or ``None``."""
     expected_raw: object

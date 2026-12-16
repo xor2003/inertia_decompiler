@@ -1234,15 +1234,17 @@ def test_recover_expected_calls_ignores_cod_call_names_over_rebased_target_guess
         get_call_sites=lambda: [0x1006, 0x1052, 0x105E],
         get_call_target=lambda callsite: {0x1006: 0x11222, 0x1052: 0x10794, 0x105E: 0x1075B}[callsite],
     )
-    wrong_names = {
+    names_by_target = {
         0x11222: "aNchkstk",
         0x10794: "flsbuf",
         0x1075B: "flsbuf",
     }
-
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_calls._lookup_callee_function_8616",
-        lambda _project, target, **_kwargs: SimpleNamespace(name=wrong_names[target]),
+    callees = {
+        addr: SimpleNamespace(addr=addr, name=name)
+        for addr, name in names_by_target.items()
+    }
+    project.kb = SimpleNamespace(
+        functions=SimpleNamespace(function=lambda *, addr, create: callees.get(addr)),
     )
     summaries = {
         callsite: CallsiteSummary8616(

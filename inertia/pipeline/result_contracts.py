@@ -10,10 +10,13 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
+
 import typing
+
 import cython
 
 from .errors import PipelineHardError
+
 T = typing.TypeVar("T")
 
 __all__ = [
@@ -22,7 +25,7 @@ __all__ = [
 ]
 
 @cython.ccall
-def require_result_type_8616(value: object, expected_type: type[T], *, owner: object) -> T:
+def require_result_type_8616(value: object, expected_type: type[T], *, owner: str) -> T:  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     """Return ``value`` after enforcing its owner's declared runtime type."""
     if not isinstance(value, expected_type):
         raise PipelineHardError(
@@ -33,11 +36,11 @@ def require_result_type_8616(value: object, expected_type: type[T], *, owner: ob
 
 
 @cython.ccall
-def require_optional_result_type_8616(
+def require_optional_result_type_8616(  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     value: object,
     expected_type: type[T],
     *,
-    owner: object,
+    owner: str,
 ) -> T | None:
     """Return an optional result after enforcing its non-None runtime type."""
     if value is None:

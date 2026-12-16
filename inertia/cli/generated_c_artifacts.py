@@ -30,8 +30,8 @@ def write_generated_function_c(
     output_dir: Path,
     *,
     address: cython.longlong,
-    name: object,
-    payload: object,
+    name: str,
+    payload: str,
 ) -> Path:
     """Atomically write one validated function payload without transforming it."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -47,7 +47,7 @@ def write_generated_function_c(
 def write_generated_translation_unit_c(
     output_dir: Path,
     *,
-    payload: object,
+    payload: str,
     complete: cython.bint,
 ) -> Path:
     """Atomically persist deterministic complete or honest partial batch C."""
@@ -106,9 +106,9 @@ def conditional_tail_snapshot_8616(
 
 @cython.ccall
 def write_conditional_function_c_8616(
-    output_dir: Path, *, address: cython.longlong, name: object, payload: object,
-    snapshot: Mapping[str, object], validated_payload_hash: object,
-    gcc_checked_payload_hash: object,
+    output_dir: Path, *, address: cython.longlong, name: str, payload: str,
+    snapshot: Mapping[str, object], validated_payload_hash: str | None,
+    gcc_checked_payload_hash: str | None,
 ) -> tuple[Path, Path]:
     """Write checked conditional C with its exact payload hash and premise receipts."""
     integrity = verify_accepted_payload_integrity_8616(

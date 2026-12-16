@@ -8,12 +8,14 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, replace
+import builtins
+import dataclasses
+import operator
+from dataclasses import replace
 from enum import StrEnum
-from typing import cast
+
+import cython
 
 from inertia.lowering.analysis_helpers import CallTargetKind8616
 from inertia.semantics.callsite_summary import (
@@ -32,9 +34,6 @@ from .function_pointer_parameter_evidence import (
     FunctionPointerParameterFact8616,
     collect_function_pointer_parameter_evidence_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "CallerStackObject8616",
@@ -80,7 +79,7 @@ class CallerStackObject8616:
 class LogicalArgumentShapeEvidence8616:
     """A logical argument grouping proven before C-AST reconciliation."""
 
-    widths: object
+    widths: tuple[int, ...]
     source: LogicalArgumentShapeEvidenceSource8616
     return_argument_indices: tuple[cython.longlong, ...] = ()
 
@@ -110,7 +109,7 @@ class CallsiteArgumentShapeReconciliation8616:
     failure_count: cython.longlong
 
 
-def _valid_widths_8616(widths: object) -> cython.bint:
+def _valid_widths_8616(widths: tuple[int, ...]) -> cython.bint:
     """Return whether every supplied width is a positive integer."""
     return all(isinstance(width, int) and not isinstance(width, bool) and width > 0 for width in iter(widths))
 
@@ -176,8 +175,8 @@ def carry_forward_logical_call_argument_shape_8616(
 
 def accounted_target_prototype_shape_evidence_8616(
     summary: CallsiteSummary8616,
-    live_widths: object,
-    prototype_widths: object,
+    live_widths: tuple[int, ...],
+    prototype_widths: tuple[int, ...] | None,
 ) -> LogicalArgumentShapeEvidence8616 | None:
     """Prove a grouped live shape from complete PUSH facts and its target prototype."""
     if prototype_widths is None or not _valid_widths_8616(live_widths):
@@ -210,8 +209,8 @@ def accounted_target_prototype_shape_evidence_8616(
 
 def accounted_variadic_target_shape_evidence_8616(
     summary: CallsiteSummary8616,
-    live_widths: object,
-    fixed_prototype_widths: object,
+    live_widths: tuple[int, ...],
+    fixed_prototype_widths: tuple[int, ...],
 ) -> LogicalArgumentShapeEvidence8616 | None:
     """Prove a variadic live shape from its fixed prefix and complete PUSH extent."""
     if not _valid_widths_8616(live_widths) or not _valid_widths_8616(fixed_prototype_widths):
@@ -283,13 +282,10 @@ def exact_call_return_pair_shape_evidence_8616(
             and high_source[2:3] == ("ax",)
         )
         if is_return_pair:
+            # Narrow the two optional sources together for mypyc.
+            assert low_source is not None and high_source is not None
             push_order_widths.append(4)
-            push_order_sources.append(
-                (
-                    cast(tuple[object, ...], low_source),
-                    cast(tuple[object, ...], high_source),
-                )
-            )
+            push_order_sources.append((low_source, high_source))
             grouped = True
             index += 2
             continue
@@ -320,8 +316,8 @@ def exact_call_return_pair_shape_evidence_8616(
 
 
 def _ordered_non_overlapping_objects_8616(
-    stack_objects: object,
-) -> object:
+    stack_objects: tuple[CallerStackObject8616, ...],
+) -> tuple[CallerStackObject8616, ...] | None:
     """Return offset-sorted stack objects when none overlap and all are valid."""
     ordered_objects = tuple(sorted(stack_objects, key=lambda item: item.offset))
     if any(
@@ -338,10 +334,10 @@ def _ordered_non_overlapping_objects_8616(
 
 
 def _object_owned_slices_8616(
-    sources: object,
-    physical_widths: object,
-    ordered_objects: object,
-) -> object:
+    sources: tuple[object, ...],
+    physical_widths: tuple[int, ...],
+    ordered_objects: tuple[CallerStackObject8616, ...],
+) -> list[CallerStackObject8616 | None]:
     """Resolve the unique containing stack object for each BP-sourced slice."""
     source: object
     width: object
@@ -362,10 +358,10 @@ def _object_owned_slices_8616(
 
 @cython.ccall
 def _grouped_push_widths_8616(
-    physical_widths: object,
-    sources: object,
-    owned_slices: object,
-) -> object:
+    physical_widths: tuple[int, ...],
+    sources: tuple[object, ...],
+    owned_slices: list[CallerStackObject8616 | None],
+) -> tuple[list[int], bool] | None:
     """Merge contiguous slices that exactly cover one stack object."""
     owner: object
     slice_offset: object
@@ -406,7 +402,7 @@ def _grouped_push_widths_8616(
 @cython.ccall
 def exact_caller_stack_object_shape_evidence_8616(
     summary: CallsiteSummary8616,
-    stack_objects: object,
+    stack_objects: tuple[CallerStackObject8616, ...],
 ) -> LogicalArgumentShapeEvidence8616 | None:
     """Group physical PUSH slices that exactly cover one caller stack object."""
     grouped_result: object
@@ -438,7 +434,7 @@ def exact_caller_stack_object_shape_evidence_8616(
 def exact_caller_stack_object_for_word_pair_8616(
     low_source: object,
     high_source: object,
-    stack_objects: object,
+    stack_objects: tuple[CallerStackObject8616, ...],
 ) -> CallerStackObject8616 | None:
     """Return the unique four-byte caller object exactly covered by two BP words."""
     if not (
@@ -482,7 +478,7 @@ def exact_far_callback_call_shape_evidence_8616(
     *,
     callee_addr: cython.longlong,
     callee_fact: FunctionPointerParameterFact8616,
-    callee_indirect_calls: object,
+    callee_indirect_calls: tuple[CallsiteSummary8616, ...],
 ) -> LogicalArgumentShapeEvidence8616 | None:
     """Prove a far callback plus scalar from exact caller and callee ABI facts.
 
@@ -527,8 +523,8 @@ def exact_far_callback_call_shape_evidence_8616(
 @cython.ccall
 def _materialized_far_pointer_logical_widths_8616(
     summary: CallsiteSummary8616,
-    live_widths: object,
-) -> object:
+    live_widths: tuple[int, ...],
+) -> tuple[int, ...]:
     """Classify one far pointer from exact segment-and-offset PUSH facts."""
     source: object
     if len(live_widths) != 1 or summary.arg_widths != (2, 2):
@@ -555,12 +551,12 @@ def _materialized_far_pointer_logical_widths_8616(
             address_count += 1
         else:
             return ()
-    return tuple((4,)) if segment_count == 1 and address_count == 1 else tuple(())
+    return (4,) if segment_count == 1 and address_count == 1 else ()
 
 
 def reconcile_materialized_call_argument_shape_8616(
     summary: CallsiteSummary8616,
-    argument_widths: object,
+    argument_widths: tuple[int, ...],
     *,
     logical_evidence: LogicalArgumentShapeEvidence8616 | None = None,
 ) -> CallsiteArgumentShapeReconciliation8616:

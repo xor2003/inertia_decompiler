@@ -93,7 +93,7 @@ def direct_call_target_8616(codegen: object, call: c.CFunctionCall) -> int | Non
     return target if type(target) is int and project is cast(_CodegenCallSource8616, codegen).project else None
 
 
-CallStackInputAuthority8616 = typing.TypeAliasType("CallStackInputAuthority8616", (
+CallStackInputAuthority8616 = typing.TypeAliasType("CallStackInputAuthority8616", (  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
     CallStackPosition8616 | ScopedCallPositionAuthority8616
 ))
 
@@ -131,7 +131,7 @@ class CallStackInputBinding8616:
 
     authority: CallStackInputAuthority8616
     entry_tmp_id: cython.longlong
-    argument_tmp_ids: object
+    argument_tmp_ids: tuple[int, ...]
     result_tmp_id: int | None
 
     @property
@@ -266,7 +266,7 @@ class CallStackContextLayout8616:
 
     marker: CallStackInputBinding8616
     call: c.CFunctionCall
-    original_arguments: object
+    original_arguments: tuple[c.CExpression, ...]
     pre_write: c.CAssignment
     post_write: c.CAssignment
 
@@ -296,8 +296,8 @@ def _layout_call(wrapper: c.CMultiStatementExpression, marker: CallStackInputBin
 
 
 @cython.ccall
-def _layout_arguments(marker: CallStackInputBinding8616, statements: object,
-                      call: c.CFunctionCall) -> object:
+def _layout_arguments(marker: CallStackInputBinding8616, statements: list[object],
+                      call: c.CFunctionCall) -> tuple[c.CExpression, ...] | None:
     """Require each transparent argument to be evaluated once before SP setup."""
     converted: object
     identity: object

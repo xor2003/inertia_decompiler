@@ -949,11 +949,11 @@ from .indexed_alias_program_context import (
 )
 
 print: Callable[..., object] = _timestamped_print
-_AngrFunction = typing.TypeAliasType("_AngrFunction", Any)
-_StructuredCNode8616 = typing.TypeAliasType("_StructuredCNode8616", Any)
-_SyntheticGlobals8616 = typing.TypeAliasType("_SyntheticGlobals8616", Any)
-_FunctionCfgPair8616 = typing.TypeAliasType("_FunctionCfgPair8616", tuple[object, _AngrFunction])
-_DirectDecompileJobResult8616 = typing.TypeAliasType("_DirectDecompileJobResult8616", tuple[
+_AngrFunction = typing.TypeAliasType("_AngrFunction", Any)  # noqa: UP040 - Cython rejects PEP 695 type statements
+_StructuredCNode8616 = typing.TypeAliasType("_StructuredCNode8616", Any)  # noqa: UP040 - Cython rejects PEP 695 type statements
+_SyntheticGlobals8616 = typing.TypeAliasType("_SyntheticGlobals8616", Any)  # noqa: UP040 - Cython rejects PEP 695 type statements
+_FunctionCfgPair8616 = typing.TypeAliasType("_FunctionCfgPair8616", tuple[object, _AngrFunction])  # noqa: UP040 - Cython rejects PEP 695 type statements
+_DirectDecompileJobResult8616 = typing.TypeAliasType("_DirectDecompileJobResult8616", tuple[  # noqa: UP040 - Cython rejects PEP 695 type statements
     str,
     str,
     str | None,
@@ -1131,7 +1131,7 @@ def _analysis_timeout_use_fork_8616() -> cython.bint:
 
 
 @cython.ccall
-def _direct_addr_use_fork_lane_8616(*, tail_validation_enabled) -> cython.bint:
+def _direct_addr_use_fork_lane_8616(*, tail_validation_enabled: bool) -> cython.bint:
     del tail_validation_enabled
     if _env_truthy_8616(_DIRECT_ADDR_FORCE_THREAD_LANE_ENV_8616):
         return False
@@ -1503,7 +1503,7 @@ def _direct_addr_wall_clock_budget(
 
 
 @cython.ccall
-def _direct_addr_validation_retry_count_8616(*, timeout_was_explicit, args_timeout) -> cython.longlong:
+def _direct_addr_validation_retry_count_8616(*, timeout_was_explicit: bool, args_timeout: int | None) -> cython.longlong:
     # A retry must construct a fresh project/function/codegen graph. The direct
     # worker currently closes over one mutable angr graph, so retrying after a
     # validation failure can reuse a partially rewritten AST and lose calls.
@@ -2531,6 +2531,7 @@ def _finalize_work_result_8616(
         fallback_family_labels=result.fallback_family_labels,
         execution_origin=result.execution_origin,
         tail_validation_modes=_tail_validation_modes_8616(result.tail_validation),
+        tail_validation_snapshot=_tail_validation_snapshot_from_result_8616(result.tail_validation),
         terminal_failure=terminal_failure,
     )
     if isinstance(encoded_record, dict):
@@ -3860,7 +3861,7 @@ def _normalize_not_of_shift_text_8616(payload: object) -> str:
     pattern = _re.compile(
         r"!\(((?:[^()]|\([^()]*(?:\([^()]*\))?[^()]*)*)<<([^()]+)\)")
     rewritten, _count = pattern.subn(
-        lambda match: "((((%s) << %s)) == 0)" % (match.group(1), match.group(2)),
+        lambda match: f"(((({match.group(1)}) << {match.group(2)})) == 0)",
         text,
     )
     return rewritten
@@ -3932,6 +3933,14 @@ _RECOMPILE_RESULT_CACHE_8616: dict[tuple[str, str, str | None], RecompileCheckRe
 _RECOMPILE_RESULT_CACHE_LOCK_8616 = threading.Lock()
 
 
+def _log_recompile_time_8616(start: float, target: str, passed: bool) -> None:
+    """Append the measured target check when pass tracing is enabled."""
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        with open(path, "a") as stream:
+            stream.write(f"[pass] RECOMPILE elapsed={time.perf_counter() - start:.2f} target={target} passed={passed}\n")
+
+
 def _collect_recompilation_payloads_8616(accepted_payload: object) -> object:
     """Require every target while keeping unavailable-tool evidence retryable."""
     def _impl() -> tuple[list[tuple[str, str]], str | None]:
@@ -3950,10 +3959,7 @@ def _collect_recompilation_payloads_8616(accepted_payload: object) -> object:
             if recompilation is None:
                 _rc_t0 = time.perf_counter()
                 recompilation = check_c_recompiles_8616(accepted_payload, target=recomp_target)
-                if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-                    with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rc_f:
-                        _rc_f.write("[pass] RECOMPILE elapsed=%.2f target=%s passed=%s\n" % (
-                            time.perf_counter() - _rc_t0, recomp_target, recompilation.passed))
+                _log_recompile_time_8616(_rc_t0, recomp_target, recompilation.passed)
                 current_identity = tail_compiler_cache_identity_8616()
                 if not recompilation.toolchain_unavailable and current_identity.reusable and current_identity == identity:
                     with _RECOMPILE_RESULT_CACHE_LOCK_8616:
@@ -4415,7 +4421,7 @@ def _accept_generated_c_for_emission_8616(
     """Apply the canonical final contract to one generated-C emission candidate."""
     tail_validation_enabled = _tail_validation_runtime_enabled(project)
     expected_stages: object = (
-        tuple(("structuring", "postprocess")) if tail_validation_enabled else tuple(())
+        ("structuring", "postprocess") if tail_validation_enabled else ()
     )
     return _validated_generated_c_acceptance_8616(
         status=WorkItemStatus.OK.value,
@@ -6598,7 +6604,7 @@ def _linked_proc_addr_from_metadata_8616(
     if not isinstance(cod_proc_kinds, Mapping):
         cod_proc_kinds = {}
     candidates: list[tuple[cython.longlong, cython.longlong, cython.longlong, cython.longlong]] = []
-    for addr, label in sorted(tuple(_visible_code_labels(metadata).items())):
+    for addr, label in sorted(_visible_code_labels(metadata).items()):
         if not isinstance(addr, int) or not isinstance(label, str):
             continue
         if operator.ne(label.lstrip("_"), wanted_name):

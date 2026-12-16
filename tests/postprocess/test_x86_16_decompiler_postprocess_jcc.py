@@ -1961,13 +1961,11 @@ def test_rewrite_decoded_jcc_conditions_uses_target_body_polarity_for_inverted_c
             op="CmpNE",
         ),
     )
+    # JNE +0x2e branches from 0x4020 to the first statement at 0x4050.
+    branch = next(project.arch.capstone.disasm(b"\x75\x2e", 0x4020))
     monkeypatch.setattr(
         "inertia.postprocess.decompiler_postprocess_jcc._decode_block_and_jcc_index_8616",
-        lambda *_args, **_kwargs: ((object(),), 0),
-    )
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_jcc._branch_target_imm_8616",
-        lambda _insn: 0x4050,
+        lambda *_args, **_kwargs: ((branch,), 0),
     )
 
     changed = _rewrite_decoded_jcc_conditions_8616(project, codegen)
@@ -2016,13 +2014,11 @@ def test_rewrite_decoded_jcc_conditions_uses_following_target_as_early_guard_pol
             op="CmpNE",
         ),
     )
+    # JNE +0x2e branches from 0x4020 to the first statement at 0x4050.
+    branch = next(project.arch.capstone.disasm(b"\x75\x2e", 0x4020))
     monkeypatch.setattr(
         "inertia.postprocess.decompiler_postprocess_jcc._decode_block_and_jcc_index_8616",
-        lambda *_args, **_kwargs: ((object(),), 0),
-    )
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_jcc._branch_target_imm_8616",
-        lambda _insn: 0x4050,
+        lambda *_args, **_kwargs: ((branch,), 0),
     )
 
     changed = _rewrite_decoded_jcc_conditions_8616(project, codegen)

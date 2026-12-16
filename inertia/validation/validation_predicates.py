@@ -13,16 +13,17 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import typing
 from typing import cast
+
+import cython
 
 from inertia.ir.condition_ir import inverted_comparison_op_8616
 
 __all__ = ["PredicateToken8616", "invert_predicate_token_8616"]
 
-PredicateToken8616 = typing.TypeAliasType("PredicateToken8616", tuple[object, ...])
+PredicateToken8616 = typing.TypeAliasType("PredicateToken8616", tuple[object, ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @cython.ccall

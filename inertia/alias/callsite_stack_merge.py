@@ -10,13 +10,13 @@ Do not perform lowering, structuring, rewrite, postprocess, or CLI/reporting wor
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
 import dataclasses
 import operator
-import builtins
+import typing
+
+import cython
 
 __all__ = [
     "CallsitePredecessorStackMerge8616",
@@ -28,16 +28,16 @@ __all__ = [
     "merge_callsite_register_join_traces_8616",
 ]
 
-CallsiteSource8616 = typing.TypeAliasType("CallsiteSource8616", tuple[object, ...])
+CallsiteSource8616 = typing.TypeAliasType("CallsiteSource8616", tuple[object, ...])  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @dataclasses.dataclass(frozen=True, )
 class CallsitePushTrace8616:
     """One predecessor path's physical pushes in execution order."""
 
-    widths: object
-    sources: object
-    instruction_addrs: object
+    widths: tuple[int, ...]
+    sources: tuple[CallsiteSource8616 | None, ...]
+    instruction_addrs: tuple[int, ...]
     predecessor_addr: int | None = None
 
     def is_well_formed(self) -> cython.bint:
@@ -50,7 +50,7 @@ class CallsiteRegisterJoinTrace8616:
     """One predecessor's exact source for a register pushed at the join."""
 
     predecessor_addr: cython.longlong
-    register: object
+    register: str
     source: CallsiteSource8616 | None
 
 
@@ -58,9 +58,9 @@ class CallsiteRegisterJoinTrace8616:
 class CallsiteRegisterJoin8616:
     """Path-indexed sources for one register value consumed after a CFG join."""
 
-    register: object
+    register: str
     push_instruction_addr: cython.longlong
-    traces: object
+    traces: tuple[CallsiteRegisterJoinTrace8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -72,10 +72,10 @@ class CallsiteRegisterJoin8616:
 class CallsitePredecessorStackMerge8616:
     """Closed evidence loop for one predecessor stack-trace merge."""
 
-    widths: object
-    sources: object
-    representative_instruction_addrs: object
-    alternative_instruction_addrs: object
+    widths: tuple[int, ...]
+    sources: tuple[CallsiteSource8616 | None, ...]
+    representative_instruction_addrs: tuple[int, ...]
+    alternative_instruction_addrs: tuple[tuple[int, ...], ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -86,7 +86,7 @@ class CallsitePredecessorStackMerge8616:
 
 
 def merge_callsite_register_join_traces_8616(
-    traces: object,
+    traces: tuple[CallsiteRegisterJoinTrace8616, ...],
     *,
     push_instruction_addr: cython.longlong,
 ) -> CallsiteRegisterJoin8616 | None:
@@ -112,7 +112,7 @@ def merge_callsite_register_join_traces_8616(
 
 
 def merge_callsite_predecessor_stack_traces_8616(
-    traces: object,
+    traces: tuple[CallsitePushTrace8616, ...],
     *,
     register_join: CallsiteRegisterJoin8616 | None = None,
 ) -> CallsitePredecessorStackMerge8616 | None:
@@ -133,7 +133,7 @@ def merge_callsite_predecessor_stack_traces_8616(
         widths=widths,
         sources=merged_sources,
         representative_instruction_addrs=tuple(min(lane) for lane in iter(address_lanes)),
-        alternative_instruction_addrs=tuple(tuple(sorted(tuple(set(lane)))) for lane in iter(address_lanes)),
+        alternative_instruction_addrs=tuple(tuple(sorted(set(lane))) for lane in iter(address_lanes)),
         raw_fact_count=raw_count,
         normalized_fact_count=len(normalized),
         classified_fact_count=1,

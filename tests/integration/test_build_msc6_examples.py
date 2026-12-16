@@ -1526,14 +1526,19 @@ def test_declared_sweep_rebuilds_exact_conditional_payload_without_passing(
 
     import angr
 
-    from tools.compiler_toolchain.conditional_case_request import PreparedConditionalCaseRequest
+    from tools.compiler_toolchain.conditional_case_request import (
+        ConditionalCaseRequest,
+        ConditionalCaseRequestStatus,
+        PreparedConditionalCaseRequest,
+    )
 
-    def prepare(*_args: object) -> PreparedConditionalCaseRequest:
+    def prepare(*_args: object) -> ConditionalCaseRequest:
         order.append("freeze")
         # The production contract of a prepared request: the project stays unused here.
-        return PreparedConditionalCaseRequest(
+        prepared = PreparedConditionalCaseRequest(
             cast("angr.Project", None), contract, tmp_path / "INPUT.EXE", tmp_path / "entry.json", "f" * 64,
         )
+        return ConditionalCaseRequest(ConditionalCaseRequestStatus.READY, prepared)
 
     def decompile(*_args: object, **_kwargs: object) -> tuple:
         assert order == ["freeze"]
@@ -1590,14 +1595,21 @@ def test_declared_request_refusal_cannot_fall_back_to_ordinary_acceptance(
         pytest.fail("refused request must not start an ordinary accepted sweep")
 
     monkeypatch.setattr(example_builder, "_decompile", forbidden)
-    with pytest.raises(ValueError, match=r"closure_refused.*pending native target"):
-        _decompile_and_validate(
-            tmp_path / "INPUT.EXE", tmp_path, kvikdos=tmp_path / "kvikdos",
-            msc6_root=tmp_path / "compiler", decompile_py=tmp_path / "decompile.py",
-            decompile_timeout=60, decompile_run_timeout=600, decompile_mode="functions",
-            decompile_cod_path=None, decompile_max_functions=0, expected_exit_code=255,
-            decompile_declared_input=tmp_path / "entry.json",
-        )
+    result = _decompile_and_validate(
+        tmp_path / "INPUT.EXE", tmp_path, kvikdos=tmp_path / "kvikdos",
+        msc6_root=tmp_path / "compiler", decompile_py=tmp_path / "decompile.py",
+        decompile_timeout=60, decompile_run_timeout=600, decompile_mode="functions",
+        decompile_cod_path=None, decompile_max_functions=0, expected_exit_code=255,
+        decompile_declared_input=tmp_path / "entry.json",
+    )
+
+    assert result[0] is False
+    assert result[3:6] == (False, False, None)
+    assert result[1].read_text() == ""
+    assert "pending native target" in result[2].read_text()
+    detail = json.loads(result[-1])
+    assert detail["declared_preflight_status"] == ConditionalCaseRequestStatus.CLOSURE_REFUSED.value
+    assert detail["declared_preflight_detail"] == "pending native target"
 
 
 def _focused_conditional_kwargs(tmp_path: Path, **overrides: object) -> dict[str, object]:

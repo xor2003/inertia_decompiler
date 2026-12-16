@@ -154,6 +154,75 @@ def test_missing_producer_fields_listed_honestly() -> None:
     assert timeout_record["missing_diagnostics"]
 
 
+@pytest.fixture
+def changed_tail_validation() -> dict[str, dict[str, object]]:
+    summary = (
+        "destructive rejected postprocess delta in unknown: "
+        "call_interfaces: call stack input positions unproven"
+    )
+    return {
+        "structuring": {
+            "status": "stable",
+            "mode": "live_out",
+            "summary_text": "no observable whole-tail changes",
+        },
+        "postprocess": {
+            "status": "changed",
+            "mode": "live_out",
+            "summary_text": summary,
+            "verdict": "postprocess whole-tail validation [live_out] changed: " + summary,
+            "semantic_failures": {
+                "call_interfaces": ["call_stack_input_missing@0x1011", "call_stack_input_missing@0x1020"],
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("skip_heavy_fallbacks", [False, True])
+def test_validation_failure_reports_changed_postprocess_snapshot(
+    changed_tail_validation: dict[str, dict[str, object]], skip_heavy_fallbacks: bool,
+) -> None:
+    _record(1, status="validation_failed", skip_heavy_fallbacks=skip_heavy_fallbacks,
+            tail_validation_snapshot=changed_tail_validation)
+    report = build_failure_diagnostics_report_8616()
+    first = report["first_unresolved"]
+    postprocess = changed_tail_validation["postprocess"]
+
+    assert first["terminal"] == {
+        "layer": "postprocess", "message": postprocess["summary_text"], "function_addr": 0x1010,
+    }
+    assert first["details"]["semantic_failures"] == postprocess["semantic_failures"]
+    assert first["skip_heavy_fallbacks"] is skip_heavy_fallbacks
+    assert "terminal_failure" not in first["missing_diagnostics"]
+    assert "terminal_failure" not in report["missing_diagnostics"]
+
+
+def test_explicit_terminal_failure_takes_precedence_over_validation_snapshot(
+    changed_tail_validation: dict[str, dict[str, object]],
+) -> None:
+    failure = _terminal({"failure": "scope_unbound"})
+    _record(1, status="validation_failed", terminal_failure=failure,
+            tail_validation_snapshot=changed_tail_validation)
+
+    first = build_failure_diagnostics_report_8616()["first_unresolved"]
+    assert first["terminal"] == {
+        "layer": failure.layer, "message": failure.message, "function_addr": failure.function_addr,
+    }
+    assert first["details"] == failure.details
+
+
+def test_stable_validation_snapshot_does_not_invent_terminal_failure(
+    changed_tail_validation: dict[str, dict[str, object]],
+) -> None:
+    _record(1, status="validation_failed",
+            tail_validation_snapshot={"structuring": changed_tail_validation["structuring"]})
+
+    first = build_failure_diagnostics_report_8616()["first_unresolved"]
+    assert first["terminal"] == {"layer": None, "message": None, "function_addr": None}
+    assert first["details"] is None
+    assert "terminal_failure" in first["missing_diagnostics"]
+
+
 def test_json_roundtrip_preserves_typed_detail() -> None:
     _record(
         1,

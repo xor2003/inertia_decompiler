@@ -1,6 +1,7 @@
 """Fresh complete call records feed later conditional prefix obligations."""
 import hashlib
 import io
+import json
 import time
 from dataclasses import replace
 
@@ -17,6 +18,7 @@ from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_scope_8
 from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.real16_invocation_domain import real16_native_census_import_8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+from tests.ir.source_module import install_call_spies
 from tests.ir.test_declared_function_entry_domain import _recompute, _world
 from tools.dosunit.runtime.real16_program_boot import program_from_mz_bytes
 from tools.dosunit.runtime.real16_replay_model import LinearRange
@@ -25,11 +27,17 @@ pytestmark = pytest.mark.decompiler
 
 
 @pytest.fixture
-def two_calls():
+def two_calls(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
+    """Observe record collection even when the installed owner uses Cython ccall."""
+    install_call_spies(monkeypatch, request.module)
+    return _call_pair(bytes.fromhex("e8e7ff"))
+
+
+def _call_pair(second_call: bytes):
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
     # Backward CALLs cross a paragraph, requiring the declared CS premise.
-    body = bytes.fromhex('b83412e8eaffe8e7ffc3')
+    body = bytes.fromhex("b83412e8eaff") + second_call + b"\xc3"
     source = bytearray(original.source)
     source[0x40:0x40+len(body)] = body
     source[0x30] = 0xc3
@@ -93,16 +101,40 @@ def test_later_call_consumes_fresh_exact_earlier_record(two_calls,monkeypatch):
     assert len(records) == 2 and len(refreshed) == 1
     assert observed == [refreshed[0]] and observed[0] is refreshed[0]
     assert all(record.failure is None and record.materialized_count == 1 for record in records)
+    later = records[1]
+    assert later.required_scope is not None
+    assert not later.complete
+    assert later.complete_for(later.required_scope)
 
 
 @pytest.mark.parametrize('mutation',['incomplete','foreign'])
 def test_unproved_earlier_record_cannot_admit_later_call(two_calls,monkeypatch,mutation):
-    records,_refreshed,_observed = _collect(two_calls,monkeypatch,mutation)
-    assert records[1].failure is not None
-    assert records[1].materialized_count == 0
+    records, refreshed, observed = _collect(two_calls, monkeypatch, mutation)
+    assert len(observed) == len(refreshed) == 1 and observed[0] is refreshed[0]
+    from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBindingFailure8616
+
+    later = records[1]
+    assert later.failure is owner.EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
+    assert later.binding is not None
+    reason = DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
+    assert later.binding.failure is reason
+    assert not later.complete and later.materialized_count == 0 and later.failure_count == 1
+    evidence = json.loads(json.dumps(later.to_dict()))["binding_refusal"]
+    assert evidence["failure"] == reason.value
+    assert evidence["callsite_addr"] == 0x1026 and evidence["target_addr"] == 0x1010
 
 
 def test_expired_budget_keeps_later_call_refused(two_calls,monkeypatch):
     records,_refreshed,_observed = _collect(two_calls,monkeypatch,'deadline')
     assert records[1].failure is owner.EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
     assert records[1].materialized_count == 0
+
+
+def test_independent_window_needs_no_earlier_record(monkeypatch: pytest.MonkeyPatch):
+    """Every selector fetching 1026h also reaches this forward target at 1070h."""
+    world = _call_pair(bytes.fromhex("e84700"))
+    records, _, _ = _collect(world, monkeypatch)
+    later = records[1]
+    assert later.binding is not None and later.binding.target_addr == 0x1070
+    assert later.complete and later.required_scope is None
+    assert later.failure is None and later.materialized_count == 1

@@ -12,13 +12,16 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CBreak,
     CDoWhileLoop,
@@ -30,11 +33,8 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 
 from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616
-import dataclasses
-import operator
-import builtins
 
-StructuredLoop8616 = typing.TypeAliasType("StructuredLoop8616", CForLoop | CWhileLoop | CDoWhileLoop)
+StructuredLoop8616 = typing.TypeAliasType("StructuredLoop8616", CForLoop | CWhileLoop | CDoWhileLoop)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class _TaggedAstNode8616(Protocol):
@@ -92,7 +92,7 @@ class ControlFlowAstIndexStats8616:
     @property
     def is_closed(self) -> cython.bint:
         """Return whether every subtree query has exactly one outcome."""
-        return operator.eq(self.subtree_query_count, self.subtree_hit_count + self.subtree_materialized_count)
+        return bool(operator.eq(self.subtree_query_count, self.subtree_hit_count + self.subtree_materialized_count))
 
 
 @cython.dataclasses.dataclass()
@@ -100,12 +100,12 @@ class ControlFlowAstIndex8616:
     """Request-owned lookup surface for final control-flow validation."""
 
     root_index: StructuredAstQueryIndex8616
-    loops: object
-    _conditions_by_jcc: object
-    _break_guards_by_jcc: object
-    _loops_by_jcc: object
-    _subtree_indexes: object = field(default_factory=dict)
-    _subtree_addresses: object = field(default_factory=dict)
+    loops: tuple[StructuredLoop8616, ...]
+    _conditions_by_jcc: dict[int, tuple[object, ...]]
+    _break_guards_by_jcc: dict[int, tuple[object, ...]]
+    _loops_by_jcc: dict[int, tuple[StructuredLoop8616, ...]]
+    _subtree_indexes: dict[int, StructuredAstQueryIndex8616] = field(default_factory=dict)
+    _subtree_addresses: dict[int, frozenset[int]] = field(default_factory=dict)
     _subtree_query_count: cython.longlong = 0
     _subtree_hit_count: cython.longlong = 0
     _subtree_materialized_count: cython.longlong = 0
@@ -166,27 +166,27 @@ class ControlFlowAstIndex8616:
         )
 
     @property
-    def nodes(self) -> object:
+    def nodes(self) -> tuple[object, ...]:
         """Return root nodes in deterministic walker order."""
         return self.root_index.nodes
 
     @cython.ccall
-    def tagged_conditions(self, jcc_addr: cython.longlong) -> object:
+    def tagged_conditions(self, jcc_addr: cython.longlong) -> tuple[object, ...]:
         """Return conditions carrying ``jcc_addr``."""
         return self._conditions_by_jcc.get(jcc_addr, ())
 
     @cython.ccall
-    def break_guards(self, jcc_addr: cython.longlong) -> object:
+    def break_guards(self, jcc_addr: cython.longlong) -> tuple[object, ...]:
         """Return break guards carrying ``jcc_addr``."""
         return self._break_guards_by_jcc.get(jcc_addr, ())
 
     @cython.ccall
-    def loop_guards(self, jcc_addr: cython.longlong) -> object:
+    def loop_guards(self, jcc_addr: cython.longlong) -> tuple[StructuredLoop8616, ...]:
         """Return loop headers carrying ``jcc_addr``."""
         return self._loops_by_jcc.get(jcc_addr, ())
 
     @cython.ccall
-    def subtree_nodes(self, root: object) -> object:
+    def subtree_nodes(self, root: object) -> tuple[object, ...]:
         """Return one lazily indexed subtree's nodes."""
         return self._subtree_index(root).nodes
 

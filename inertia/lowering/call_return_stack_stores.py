@@ -11,17 +11,16 @@ inspection.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass
+
+import cython
 
 from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "CallReturnStackStoreEvidence8616",
@@ -40,7 +39,7 @@ class CallReturnStackStoreEvidence8616:
     return_addr: cython.longlong
     dst_offset: cython.longlong
     width: cython.longlong
-    source_register_name: object
+    source_register_name: str
     store_ins_addr: int | None
 
 
@@ -53,7 +52,7 @@ class ZeroArgCallReturnStackStoreEvidence8616:
     store_ins_addr: cython.longlong
     dst_offset: cython.longlong
     width: cython.longlong
-    source_register_name: object
+    source_register_name: str
 
 
 @cython.ccall
@@ -112,12 +111,12 @@ def classify_call_return_stack_store_8616(
 
 
 def recover_zero_arg_call_return_stack_store_8616(
-    inventory: object,
+    inventory: Mapping[int, CallsiteSummary8616] | None,
     *,
     store_ins_addr: cython.longlong,
     dst_offset: cython.longlong,
     width: cython.longlong,
-    source_register_name: object,
+    source_register_name: str | None,
 ) -> ZeroArgCallReturnStackStoreEvidence8616 | None:
     """Return unique typed evidence for an exact zero-argument return store.
 

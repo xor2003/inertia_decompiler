@@ -22,10 +22,11 @@ import operator
 from collections.abc import Mapping
 from dataclasses import field
 from enum import StrEnum
+from typing import cast
 
 import cython
 
-from inertia.ir.core import IRBlock
+from inertia.ir.core import IRBlock, IRCallStackEffect8616
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
 from inertia.ir.near_return_continuation_view import ScopedNearReturnContinuationView8616
 from inertia.ir.real16_invocation_domain import (
@@ -39,11 +40,12 @@ from inertia.ir.scoped_function_ir_view import (
     ScopedFunctionIRView8616,
 )
 from inertia.ir.scoped_indirect_target_view import ScopedIndirectTargetView8616
+from inertia.ir.scoped_return_reachability import ScopedNativeReturnView8616
 from inertia.ir.segment_call_preservation import SegmentCallPreservationResult8616
 from inertia.semantics.callsite_summary import CallsiteMachineFrameKind8616
 from inertia.semantics.register_value_preservation import register_value_family_8616
 
-from .bp_preservation import prove_bp_preservation_8616
+from .bp_preservation import authenticated_stack_probe_body_8616, prove_bp_preservation_8616
 from .callee_stack_pointer import _word_delta_8616, prove_callee_stack_pointer_8616
 from .segment_stack_restore import _solve_stack_states
 from .stack_pointer_snapshots import _GENERAL_WORD_REGISTERS
@@ -54,12 +56,13 @@ _SCOPED_BODY_VIEWS_8616: tuple[type, ...] = (
     ScopedNearReturnContinuationView8616,
     ScopedFunctionIRView8616,
     ScopedIndirectTargetView8616,
+    ScopedNativeReturnView8616,
 )
 _EXTERNAL_OPS_8616 = frozenset({"INT", "INTERRUPT", "SYSCALL", "IRET"})
 _SEEDABLE_REGISTERS_8616 = frozenset(
     member
     for register in builtins.iter(sorted(_GENERAL_WORD_REGISTERS))
-    for member in builtins.iter(register_value_family_8616(register))
+    for member in builtins.iter(cast(frozenset[str], register_value_family_8616(register)))
 )
 
 
@@ -186,10 +189,10 @@ def _seed_registers_8616(
         if not link.admission.complete:
             return None, ScopedCalleeStackPointerFailure8616.ENTRY_STATE_UNPROVEN, "admission_incomplete"
         pairs = link.admission.spec.registers
-    if pairs is None:
+    if type(pairs) is not tuple:
         return None, ScopedCalleeStackPointerFailure8616.ENTRY_STATE_UNPROVEN, "chain_kind"
     seed: dict[str, cython.longlong] = {}
-    for name, word in pairs:
+    for name, word in cast(tuple[tuple[str, int], ...], pairs):
         if type(name) is not str or type(word) is not int:
             return None, ScopedCalleeStackPointerFailure8616.ENTRY_SEED_CONFLICT, "pair_shape"
         key = name.lower()
@@ -211,9 +214,11 @@ def _live_scoped_blocks_8616(
     refusal on a live block, or an edge leaving the live set, means the
     conditioned surface is not closed and the transfer refuses.
     """
-    block: object
     unreachable = projection.unreachable_block_addrs
-    live = tuple(block for block in iter(projection.blocks) if block.addr not in unreachable)
+    blocks = projection.blocks
+    if type(blocks) is not tuple:
+        return None, {}, ScopedCalleeStackPointerFailure8616.PROJECTION_REFUSED
+    live = tuple(block for block in iter(cast(tuple[IRBlock, ...], blocks)) if block.addr not in unreachable)
     live_addrs = frozenset(block.addr for block in iter(live))
     if not live or projection.function_addr not in live_addrs:
         return None, {}, ScopedCalleeStackPointerFailure8616.PROJECTION_REFUSED
@@ -231,7 +236,7 @@ def _live_scoped_blocks_8616(
 
 
 def _scoped_exit_blocks_8616(
-    live: object,
+    live: tuple[IRBlock, ...],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
 ) -> tuple[tuple[IRBlock, ...] | None, ScopedCalleeStackPointerFailure8616 | None]:
     """Require every scoped exit to be exactly one final RET."""
@@ -288,7 +293,10 @@ def _stack_body_surface_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
     call_preservations: tuple[SegmentCallPreservationResult8616, ...],
-) -> tuple[object, object, ScopedCalleeStackPointerFailure8616 | None]:
+) -> tuple[
+    tuple[IRBlock, ...] | None, Mapping[int, tuple[int, ...]] | None,
+    ScopedCalleeStackPointerFailure8616 | None,
+]:
     """Select a projected body or the exact closed body of the chained scope."""
     if coverage.scoped_view is not None or not call_preservations:
         projection, failure = _scoped_projection_8616(coverage, scope)
@@ -305,46 +313,84 @@ def _stack_body_surface_8616(
     return blocks, {block.addr: block.successor_addrs for block in blocks}, None
 
 
-def _scoped_register_call_transfers_8616(
+def _probe_effects_8616(
+    coverage: IRBoundaryCoverageResult8616, sites: frozenset[int],
+) -> dict[int, IRCallStackEffect8616] | None:
+    """Expose only complete, individually bound probes to the detached solver."""
+    if not sites:
+        return {}
+    body = authenticated_stack_probe_body_8616(coverage, sites)
+    if body is None:
+        return None
+    return {
+        row.addr: row.call_stack_effect
+        for block in body.blocks for row in block.instrs
+        if row.op == "CALL" and row.addr is not None and row.addr in sites and row.call_stack_effect is not None
+    }
+
+
+def _indirect_callee_transfer_8616(
+    proof: SegmentCallPreservationResult8616, scope: Real16InvocationDomain8616,
+) -> tuple[int, bool] | None:
+    """Require the callback's measured near return and independent BP proof."""
+    if proof.indirect_target is None or not proof.complete_for(scope):
+        return None
+    callee = proof.callee
+    effects = _probe_effects_8616(callee.coverage, frozenset(callee.state.probe_call_retentions))
+    if effects is None:
+        return None
+    delta = prove_callee_stack_pointer_8616(callee.coverage, call_evidence=effects).return_sp_delta
+    if delta is None:
+        return None
+    return (
+        _word_delta_8616(delta - CallsiteMachineFrameKind8616.NEAR.return_frame_width),
+        prove_bp_preservation_8616(callee.coverage).complete,
+    )
+
+
+def _scoped_indirect_call_transfers_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
     live: tuple[IRBlock, ...],
     proofs: tuple[SegmentCallPreservationResult8616, ...],
 ) -> tuple[dict[int, int], frozenset[int]] | None:
-    """Compose authenticated near-word register calls as detached stack transfers."""
+    """Compose authenticated near-word indirect calls as detached stack transfers."""
     rows = tuple(row for block in live for row in block.instrs)
     if any(row.op in _EXTERNAL_OPS_8616 for row in rows):
         return None
-    sites = [row.addr for row in rows if row.op == "CALL"]
-    if len(sites) != len(proofs) or len(sites) != len(set(sites)):
+    calls = [row.addr for row in rows if row.op == "CALL"]
+    sites = frozenset(site for site in calls if type(site) is int)
+    if len(sites) != len(calls):
         return None
     deltas: dict[int, int] = {}
     preserves_bp: set[int] = set()
     for proof in proofs:
-        if type(proof) is not SegmentCallPreservationResult8616 or proof.caller is not coverage:
+        if (type(proof) is not SegmentCallPreservationResult8616 or proof.caller is not coverage
+                or proof.callsite_addr not in sites or proof.callsite_addr in deltas):
             return None
-        if (proof.callsite_addr not in sites
-                or proof.callsite_addr in deltas or proof.register_target is None
-                or not proof.complete_for(scope)):
+        transfer = _indirect_callee_transfer_8616(proof, scope)
+        if transfer is None:
             return None
-        callee_coverage = proof.callee.coverage
-        delta = prove_callee_stack_pointer_8616(callee_coverage).return_sp_delta
-        if delta is None:
-            return None
-        deltas[proof.callsite_addr] = _word_delta_8616(
-            delta - CallsiteMachineFrameKind8616.NEAR.return_frame_width,
-        )
-        if prove_bp_preservation_8616(callee_coverage).complete:
+        deltas[proof.callsite_addr] = transfer[0]
+        if transfer[1]:
             preserves_bp.add(proof.callsite_addr)
+    effects = _probe_effects_8616(coverage, sites.difference(deltas))
+    if effects is None or effects.keys() != sites.difference(deltas):
+        return None
+    for site, effect in effects.items():
+        if effect.net_stack_delta is None:
+            return None
+        deltas[site] = effect.net_stack_delta
+        preserves_bp.add(site)
     return deltas, frozenset(preserves_bp)
 
 
 def _exit_transfers_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
-    live: object,
+    live: tuple[IRBlock, ...],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
-    exits: object,
+    exits: tuple[IRBlock, ...],
     call_deltas: dict[int, int],
     bp_preserving: frozenset[int],
 ) -> tuple[ScopedCalleeStackPointerFailure8616 | None, tuple[tuple[cython.longlong, cython.longlong], ...], str]:
@@ -380,19 +426,17 @@ def _scoped_return_transfers_8616(
     coverage: IRBoundaryCoverageResult8616,
     scope: Real16InvocationDomain8616,
     call_preservations: tuple[SegmentCallPreservationResult8616, ...],
-) -> object:
+) -> tuple[ScopedCalleeStackPointerFailure8616 | None, tuple[tuple[int, int], ...], str]:
     """Solve the scope's live surface and collect a common returning delta."""
-    exits: object
-    failure: object
-    live: object
+    live: tuple[IRBlock, ...] | None
     live, successors, failure = _stack_body_surface_8616(coverage, scope, call_preservations)
-    if live is None or failure is not None:
+    if live is None or successors is None or failure is not None:
         return failure, (), ""
     if any(
         coverage.artifact.function_addr in outgoing for outgoing in builtins.iter(successors.values())
     ):
         return ScopedCalleeStackPointerFailure8616.ENTRY_REENTERED, (), ""
-    call_transfers = _scoped_register_call_transfers_8616(coverage, scope, live, call_preservations)
+    call_transfers = _scoped_indirect_call_transfers_8616(coverage, scope, live, call_preservations)
     if call_transfers is None:
         return ScopedCalleeStackPointerFailure8616.EXTERNAL_EFFECT, (), ""
     exits, failure = _scoped_exit_blocks_8616(live, successors)
@@ -412,7 +456,7 @@ def prove_scoped_callee_stack_pointer_8616(
 
     The invocation domain supplies authenticated entry registers. Coverage
     supplies either its scope-authenticated CFG projection or the exact
-    closed body bound by the invocation chain. Each live register CALL
+    closed body bound by the invocation chain. Each live indirect CALL
     needs a scope-bound proof before its SP transfer participates in the
     solve. The solver retains the supplied proofs for revalidation.
     """

@@ -9,10 +9,10 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 from collections.abc import Sequence
+
+import cython
 
 from inertia.frontend.x86_16.simos_86_16 import get_interrupt_handler_class
 from inertia.lowering.analysis_helpers import (
@@ -105,7 +105,7 @@ _RUNTIME_SEGMENT_STATE_DECLARATIONS_8616: tuple[str, ...] = (
 
 
 @cython.ccall
-def runtime_helper_declaration_8616(name: object, target: object) -> object:
+def runtime_helper_declaration_8616(name: str, target: str | None) -> str | None:
     """Return an exact external declaration owned by the selected C ABI."""
     declaration: object
     target_declarations: object
@@ -123,8 +123,8 @@ def runtime_helper_declaration_8616(name: object, target: object) -> object:
 @cython.ccall
 def interrupt_helper_declarations_8616(
     calls: Sequence[InterruptCall],
-    api_style: object,
-) -> object:
+    api_style: str,
+) -> list[str]:
     """Lower typed interrupt calls to declarations for their emitted helpers."""
     call: object
     service_calls = [
@@ -153,13 +153,13 @@ def interrupt_helper_declarations_8616(
 
 
 @cython.ccall
-def is_lowered_runtime_macro_8616(name: object) -> cython.bint:
+def is_lowered_runtime_macro_8616(name: str) -> cython.bint:
     """Return whether lowering owns ``name`` as a C macro rather than a callable."""
     return name in LOWERED_RUNTIME_MACROS_8616
 
 
 @cython.ccall
-def render_pointer_storage_macros_8616(target: object) -> str:
+def render_pointer_storage_macros_8616(target: str) -> str:
     """Render target pointer-to-storage casts for headers and rebuild harnesses."""
     if target not in {"msc-dos", "portable-flat"}:
         raise ValueError(f"Unsupported pointer-storage target: {target!r}")
@@ -171,7 +171,7 @@ def render_pointer_storage_macros_8616(target: object) -> str:
 
 
 @cython.ccall
-def render_near_pointer_arithmetic_macros_8616(target: object) -> object:
+def render_near_pointer_arithmetic_macros_8616(target: str) -> str:
     """Render explicit guest-offset arithmetic, not native element arithmetic.
 
     Consumers must prove the source and result segment bindings and provide
@@ -206,10 +206,10 @@ def render_near_pointer_arithmetic_macros_8616(target: object) -> object:
 
 @cython.ccall
 def render_c_runtime_header_8616(
-    target: object,
+    target: str | None,
     *,
     gp_runtime_abi: GPRegisterRuntimeABI8616 = GPRegisterRuntimeABI8616.SCALAR,
-) -> object:
+) -> str:
     """Return the C helper header for the requested generated-C target."""
     normalized = str(target or "").strip().lower()
     gp_header = (

@@ -5,10 +5,12 @@ Responsibility: retain the original tree and refusal when cleanup cannot supply
 missing Alias evidence, while preserving retries for other existing cases.
 """
 
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from angr.analyses.decompiler.structured_codegen import c
 
 from inertia.pipeline import call_stack_input_outcome as contracts
 from inertia.postprocess import decompiler_postprocess_stage as owner
@@ -16,14 +18,14 @@ from inertia.postprocess import decompiler_postprocess_stage as owner
 pytestmark = pytest.mark.decompiler
 
 _RETRIES = (
-    "_salvage_direct_stack_update_after_discard_8616",
-    "_salvage_direct_global_update_after_discard_8616",
-    "_salvage_segmented_global_materialization_after_discard_8616",
-    "_salvage_signed_idiv_stack_move_after_discard_8616",
-    "_salvage_direct_stack_move_after_discard_8616",
-    "_salvage_callsite_stack_args_after_discard_8616",
-    "_salvage_flag_cleanup_after_discard_8616",
-    "_salvage_dce_after_discard_8616",
+    "Direct stack update",
+    "Direct global update",
+    "Segmented global materialization",
+    "Signed-idiv stack move",
+    "Direct stack move",
+    "Callsite stack-argument",
+    "Flag cleanup",
+    "DCE",
 )
 
 
@@ -40,24 +42,40 @@ def _outcome(failure: contracts.CallStackInputFailure8616 | None) -> contracts.C
 
 def _collect(monkeypatch: pytest.MonkeyPatch, outcome: object) -> tuple[list[str], object, object]:
     """Observe real retry selection without executing unrelated cleanup passes."""
-    called: list[str] = []
-    for name in _RETRIES:
-        def retry(*args: object, _name: str = name, **kwargs: object) -> int:
-            called.append(_name)
-            return 0
-        monkeypatch.setattr(owner, name, retry)
-    tree = object()
+    failure = RuntimeError("retry reached validation fingerprint")
+
+    indices = count()
     codegen = SimpleNamespace(
         _inertia_structuring_validation_failed=False,
         _inertia_call_stack_input_lowering_8616=outcome,
-        cfunc=SimpleNamespace(statements=tree),
+        next_ident=lambda name: name, next_node_idx=indices.__next__,
     )
+    tree = c.CStatements([], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=tree, body=tree, codegen=codegen)
+    lengths: list[int] = []
+
+    def stop_at_fingerprint(*args: object, **kwargs: object) -> None:
+        statements = codegen.cfunc.statements.statements
+        lengths.append(len(statements))
+        statements.append(c.CStatements([], codegen=codegen))
+        raise failure
+
+    monkeypatch.setattr(owner, "fingerprint_x86_16_tail_validation_boundary", stop_at_fingerprint)
+    log = Mock()
     owner._collect_discard_salvages_8616(
-        SimpleNamespace(codegen=codegen), validation_mode="live_out", snapshot_function_info={},
-        destructive_discard_delta=False, destructive_salvage_family=None, function=None, log=Mock(),
+        SimpleNamespace(codegen=codegen, project=object()), validation_mode="live_out", snapshot_function_info={},
+        destructive_discard_delta=False, destructive_salvage_family=None, function=None, log=log,
     )
-    assert codegen.cfunc.statements is tree
+    if not lengths:
+        assert codegen.cfunc.statements is tree
+    assert codegen.cfunc.statements.statements == []
+    assert codegen.cfunc.body is codegen.cfunc.statements
+    assert codegen.cfunc.codegen is codegen
     assert codegen._inertia_call_stack_input_lowering_8616 is outcome
+    called = [
+        call.args[0] for call in log.debug.call_args_list if call.args[1:] == (failure,)
+    ]
+    assert lengths == [0] * len(called)
     return called, tree, codegen
 
 
@@ -74,7 +92,7 @@ def test_unknown_call_position_skips_cleanup_retries(monkeypatch: pytest.MonkeyP
 def test_other_retry_selection_is_preserved(monkeypatch: pytest.MonkeyPatch, outcome: object) -> None:
     """Missing publication and other outcomes preserve the existing retry path."""
     called, _tree, _codegen = _collect(monkeypatch, outcome)
-    assert called == list(_RETRIES)
+    assert called == [f"{family} salvage after postprocess discard failed: %s" for family in _RETRIES]
 
 
 def test_missing_codegen_publication_is_a_typed_nonresult() -> None:

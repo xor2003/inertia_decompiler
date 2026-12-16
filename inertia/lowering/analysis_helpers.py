@@ -11,23 +11,25 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 import sys
 import time
+import typing
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
-import dataclasses
-import operator
-CallingConventionSeedRevision8616 = typing.TypeVar("CallingConventionSeedRevision8616")
+
+import cython
+
+if not TYPE_CHECKING:
+    CallingConventionSeedRevision8616 = typing.TypeVar("CallingConventionSeedRevision8616")
 
 if TYPE_CHECKING:
     from .calling_convention_seed_cache import CallingConventionSeedRevision8616
@@ -126,13 +128,13 @@ __all__ = (
 
 
 @cython.ccall
-def _dynamic_analysis_getattr_8616(obj: object, name: object, default: object = None) -> Any:  # noqa: ANN401
+def _dynamic_analysis_getattr_8616(obj: object, name: str, default: object = None) -> Any:  # noqa: ANN401
     """Read an attribute across the dynamic angr/project/Capstone boundary."""
     return builtins.getattr(obj, name, default)
 
 
 @cython.ccall
-def _dynamic_analysis_tuple_attr_8616(obj: object, name: object) -> tuple[object, ...]:
+def _dynamic_analysis_tuple_attr_8616(obj: object, name: str) -> tuple[object, ...]:
     """Read tuple-like metadata from the dynamic angr/project/Capstone boundary."""
     value: object
     value = _dynamic_analysis_getattr_8616(obj, name, ())
@@ -145,7 +147,7 @@ def _dynamic_analysis_tuple_attr_8616(obj: object, name: object) -> tuple[object
 
 
 @cython.ccall
-def _dynamic_analysis_int_attr_8616(obj: object, name: object) -> int | None:
+def _dynamic_analysis_int_attr_8616(obj: object, name: str) -> int | None:
     """Read an integer attribute from the dynamic angr/project/Capstone boundary."""
     value = _dynamic_analysis_getattr_8616(obj, name, None)
     return value if isinstance(value, int) else None
@@ -393,7 +395,7 @@ def _analysis_function_call_return_8616(function: object, callsite_addr: cython.
     return None
 
 
-KNOWN_HELPER_SIGNATURE_DECLS: object = known_helper_signature_declarations_8616()
+KNOWN_HELPER_SIGNATURE_DECLS: dict[str, str] = known_helper_signature_declarations_8616()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -468,28 +470,28 @@ class InterruptCall:
     es: int | None = None
     ss: int | None = None
     cs: int | None = None
-    ah_expr: object = None
-    al_expr: object = None
-    ax_expr: object = None
-    bx_expr: object = None
-    cx_expr: object = None
-    dx_expr: object = None
-    si_expr: object = None
-    di_expr: object = None
-    bh_expr: object = None
-    bl_expr: object = None
-    ch_expr: object = None
-    cl_expr: object = None
-    dh_expr: object = None
-    dl_expr: object = None
-    ds_expr: object = None
-    es_expr: object = None
-    ss_expr: object = None
-    cs_expr: object = None
-    string_literal: object = None
+    ah_expr: str | None = None
+    al_expr: str | None = None
+    ax_expr: str | None = None
+    bx_expr: str | None = None
+    cx_expr: str | None = None
+    dx_expr: str | None = None
+    si_expr: str | None = None
+    di_expr: str | None = None
+    bh_expr: str | None = None
+    bl_expr: str | None = None
+    ch_expr: str | None = None
+    cl_expr: str | None = None
+    dh_expr: str | None = None
+    dl_expr: str | None = None
+    ds_expr: str | None = None
+    es_expr: str | None = None
+    ss_expr: str | None = None
+    cs_expr: str | None = None
+    string_literal: str | None = None
 
 
-DOSInt21Call = typing.TypeAliasType("DOSInt21Call", InterruptCall)
+DOSInt21Call = typing.TypeAliasType("DOSInt21Call", InterruptCall)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class InterruptServiceResultKind8616(StrEnum):
@@ -504,14 +506,14 @@ class InterruptServiceSpec:
     """Stable naming and rendering metadata for a DOS or BIOS interrupt service."""
 
     vector: cython.longlong
-    pseudo_name: object
-    dos_name: object
-    modern_name: object
+    pseudo_name: str
+    dos_name: str
+    modern_name: str
     render_kind: str = "generic"
     default_output: str = "return"
-    pseudo_decl: object = None
-    dos_decl: object = None
-    modern_decl: object = None
+    pseudo_decl: str | None = None
+    dos_decl: str | None = None
+    modern_decl: str | None = None
     result_kind: InterruptServiceResultKind8616 = InterruptServiceResultKind8616.VALUE
     no_return: cython.bint = False
 
@@ -826,7 +828,7 @@ _VECTOR_SERVICE_NAMES_8616: dict[cython.longlong, tuple[str, str]] = {
 
 
 @cython.ccall
-def _spec_service_name_8616(spec: InterruptServiceSpec, api_style: object) -> object:
+def _spec_service_name_8616(spec: InterruptServiceSpec, api_style: str) -> str:
     """Pick the pseudo/dos/modern name for a service spec."""
     if api_style == "pseudo":
         return spec.pseudo_name
@@ -836,7 +838,7 @@ def _spec_service_name_8616(spec: InterruptServiceSpec, api_style: object) -> ob
 
 
 @cython.ccall
-def interrupt_service_name(call: InterruptCall, api_style: object = "pseudo") -> object:
+def interrupt_service_name(call: InterruptCall, api_style: str = "pseudo") -> str:
     """Return the service helper name for the selected API style."""
     names: object
     spec: object
@@ -851,18 +853,18 @@ def interrupt_service_name(call: InterruptCall, api_style: object = "pseudo") ->
     names = _VECTOR_SERVICE_NAMES_8616.get(call.vector)
     if names is not None:
         return names[0] if api_style == "pseudo" else names[1]
-    name: object = get_interrupt_handler_class(call.vector).INT_NAME
+    name: str = get_interrupt_handler_class(call.vector).INT_NAME
     return name
 
 
 @cython.ccall
-def dos_service_name(call: InterruptCall) -> object:
+def dos_service_name(call: InterruptCall) -> str:
     """Return the pseudo DOS service helper name for a DOS interrupt call."""
     return interrupt_service_name(call, "pseudo")
 
 
 @cython.ccall
-def _interrupt_service_name_for_helper(call: InterruptCall, api_style: object) -> object:
+def _interrupt_service_name_for_helper(call: InterruptCall, api_style: str) -> str:
     if api_style in {"dos", "msc", "compiler"}:
         return interrupt_service_name(call, "dos")
     return interrupt_service_name(call, "pseudo")
@@ -938,21 +940,19 @@ def ensure_interrupt_service_hook(project: object, call: InterruptCall) -> tuple
 
 
 @cython.ccall
-def ensure_dos_service_hook(project: object, call: InterruptCall) -> object:
+def ensure_dos_service_hook(project: object, call: InterruptCall) -> tuple[int, str]:
     """Install the pseudo DOS service hook for a recovered DOS call."""
     return ensure_interrupt_service_hook(project, call)
 
 
+@cython.locals(graph=object, source=object, target=object)
 def _remove_proven_no_return_fallthrough_8616(
     function: object,
     *,
     insn_addr: cython.longlong,
-    return_addr: object,
+    return_addr: int | None,
 ) -> cython.bint:
     """Remove the exact CFG fallthrough edge for a proven no-return service."""
-    graph: object
-    source: object
-    target: object
     if return_addr is None:
         return False
     graph = _dynamic_analysis_getattr_8616(function, "transition_graph", None)
@@ -980,11 +980,12 @@ def _remove_proven_no_return_fallthrough_8616(
 
 
 @cython.ccall
+@cython.locals(call=object, callee=object, old=object, project=object, spec=object)
 def patch_interrupt_service_call_sites(
     function: object,
-    binary_path: object = None,
+    binary_path: Path | str | None = None,
     *,
-    vectors: object = None,
+    vectors: set[int] | None = None,
 ) -> cython.bint:
     """Rewrite Function._call_sites for recoverable DOS and BIOS interrupt services.
 
@@ -992,11 +993,6 @@ def patch_interrupt_service_call_sites(
     be rendered with the service-specific helper names recovered from the
     interrupt vector and register state.
     """
-    callee: object
-    old: object
-    project: object
-    spec: object
-    call: object
     project = _dynamic_analysis_getattr_8616(function, "project", None)
     if project is None:
         return False
@@ -1041,7 +1037,7 @@ def patch_interrupt_service_call_sites(
 
 
 @cython.ccall
-def normalize_api_style(api_style: object) -> object:
+def normalize_api_style(api_style: str) -> str:
     """Normalize user-facing API style aliases to renderer modes."""
     if api_style in {"pseudo", "service"}:
         return "pseudo"
@@ -1116,17 +1112,17 @@ def describe_x86_16_interrupt_lowering_boundary() -> dict[str, object]:
 
 
 @cython.ccall
-def known_helper_signature_decl(name: object) -> object:
+@cython.locals(abi=object)
+def known_helper_signature_decl(name: str) -> str | None:
     """Return a known helper declaration by exact helper name."""
-    abi: object
     abi = known_helper_abi_8616(name)
     return None if abi is None else abi.declaration
 
 
 @cython.ccall
-def preferred_known_helper_signature_decl(name: object) -> object:
+@cython.locals(abi=object)
+def preferred_known_helper_signature_decl(name: str) -> str | None:
     """Return the preferred declaration for a helper name or underscore variant."""
-    abi: object
     abi = preferred_known_helper_abi_8616(name)
     return None if abi is None else abi.declaration
 
@@ -1137,12 +1133,12 @@ def describe_x86_16_known_helper_signatures() -> dict[str, object]:
     return {
         "signature_count": len(KNOWN_HELPER_SIGNATURE_DECLS),
         "helper_names": tuple(sorted(KNOWN_HELPER_SIGNATURE_DECLS)),
-        "declarations": tuple(sorted(tuple(KNOWN_HELPER_SIGNATURE_DECLS.values()))),
+        "declarations": tuple(sorted(KNOWN_HELPER_SIGNATURE_DECLS.values())),
     }
 
 
 @cython.ccall
-def _track_com_ah_8616(text: object, ah: int | None) -> int | None:
+def _track_com_ah_8616(text: str, ah: int | None) -> int | None:
     """Track the current AH value through mov ah/ax immediates."""
     if text.startswith("mov ah, "):
         return int(text.split(", ", 1)[1], 0)
@@ -1191,8 +1187,8 @@ def infer_com_region(path: Path, *, base_addr: cython.longlong, window: cython.l
     return base_addr, base_addr + max(current, 1)
 
 
-def _decode_com_ascii_string(binary_path: Path | None, dx: int | None, *, terminator: cython.longlong) -> object:
-    def _impl() -> object:
+def _decode_com_ascii_string(binary_path: Path | None, dx: int | None, *, terminator: cython.longlong) -> str | None:
+    def _impl() -> str | None:
         if binary_path is None or binary_path.suffix.lower() != ".com" or dx is None or dx < 0x100:
             return None
         try:
@@ -1218,21 +1214,21 @@ def _decode_com_ascii_string(binary_path: Path | None, dx: int | None, *, termin
 
 
 @cython.ccall
-def _coerce_path(binary_path: object) -> Path | None:
+def _coerce_path(binary_path: Path | str | None) -> Path | None:
     if binary_path is None or isinstance(binary_path, Path):
         return binary_path
     return Path(binary_path)
 
 
 @cython.ccall
-def decode_com_dollar_string(binary_path: object, dx: int | None) -> object:
+def decode_com_dollar_string(binary_path: Path | str | None, dx: int | None) -> str | None:
     """Decode a DOS dollar-terminated string from a COM binary image."""
     binary_path = _coerce_path(binary_path)
     return _decode_com_ascii_string(binary_path, dx, terminator=ord("$"))
 
 
 @cython.ccall
-def decode_com_c_string(binary_path: object, dx: int | None) -> object:
+def decode_com_c_string(binary_path: Path | str | None, dx: int | None) -> str | None:
     """Decode a NUL-terminated string from a COM binary image."""
     binary_path = _coerce_path(binary_path)
     return _decode_com_ascii_string(binary_path, dx, terminator=0)
@@ -1304,7 +1300,7 @@ def _operand_expr(ins: object, operand: object) -> tuple[int | None, str | None]
     return None, None
 
 
-CsOperandAny8616 = typing.TypeAliasType("CsOperandAny8616", Any)
+CsOperandAny8616 = typing.TypeAliasType("CsOperandAny8616", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -1312,8 +1308,8 @@ class _InterruptSymbolicStackWord8616:
     """One exactly decoded PUSH value retained for interrupt-input recovery."""
 
     value: int | None
-    expr: object
-    source_register: object
+    expr: str | None
+    source_register: str | None
     fallthrough_addr: int | None
 
 
@@ -1367,15 +1363,15 @@ class _InterruptCallScan8616:
 
     project: object
     binary_path: Path | None
-    vectors: object
+    vectors: set[int] | None
     debug: cython.bint
-    calls: object
-    symbolic_stack: object
+    calls: list[InterruptCall]
+    symbolic_stack: list[_InterruptSymbolicStackWord8616]
     expected_next_block: int | None
-    regs: object
+    regs: dict[str, tuple[int | None, str | None]]
 
     @classmethod
-    def create(cls, project: object, binary_path: Path | None, vectors: object) -> _InterruptCallScan8616:
+    def create(cls, project: object, binary_path: Path | None, vectors: set[int] | None) -> _InterruptCallScan8616:
         """Build a scan state with cleared registers and an empty stack."""
         return cls(
             project=project,
@@ -1389,12 +1385,12 @@ class _InterruptCallScan8616:
         )
 
     @cython.ccall
-    def _dbg(self, text: object) -> None:
+    def _dbg(self, text: str) -> None:
         if self.debug:
             print(text, file=sys.stderr)
 
     @cython.ccall
-    def set_reg(self, reg_name: object, value: object, expr: object) -> None:
+    def set_reg(self, reg_name: str, value: int | None, expr: str | None) -> None:
         """Set a tracked register, keeping GP word/half pairs coherent."""
         high_byte: object
         low_byte: object
@@ -1580,7 +1576,7 @@ class _InterruptCallScan8616:
             return None
 
     @cython.ccall
-    def _interrupt_call(self, ins: CsInsn, vector: cython.longlong, path_literal: object) -> InterruptCall:
+    def _interrupt_call(self, ins: CsInsn, vector: cython.longlong, path_literal: str | None) -> InterruptCall:
         """Build the recovered call record from the tracked register table."""
         r = self.regs
         return InterruptCall(
@@ -1675,7 +1671,7 @@ class _InterruptCallScan8616:
         if ins.mnemonic.startswith("j") or ins.mnemonic.startswith("loop") or ins.mnemonic.startswith("ret"):
             self.expected_next_block = None
 
-    def scan(self, function: object) -> object:
+    def scan(self, function: object) -> list[InterruptCall]:
         """Walk the function's blocks in order and collect interrupt calls."""
         block_size: object
         graph: object
@@ -1720,10 +1716,10 @@ class _InterruptCallScan8616:
 @cython.ccall
 def collect_interrupt_calls(
     function: object,
-    binary_path: object = None,
+    binary_path: Path | str | None = None,
     *,
-    vectors: object = None,
-) -> object:
+    vectors: set[int] | None = None,
+) -> list[InterruptCall]:
     """Collect recoverable interrupt calls from a dynamic angr Function boundary."""
     project: object
     project = _dynamic_analysis_getattr_8616(function, "project", None)
@@ -1734,7 +1730,7 @@ def collect_interrupt_calls(
 
 
 @cython.ccall
-def collect_dos_int21_calls(function: object, binary_path: object = None) -> list[DOSInt21Call]:
+def collect_dos_int21_calls(function: object, binary_path: Path | str | None = None) -> list[DOSInt21Call]:
     """Collect recovered DOS int 21h service calls from an angr Function."""
     return [call for call in builtins.iter(collect_interrupt_calls(function, binary_path, vectors={0x21})) if call.vector == 0x21]
 
@@ -1742,16 +1738,16 @@ def collect_dos_int21_calls(function: object, binary_path: object = None) -> lis
 @cython.ccall
 def collect_interrupt_service_calls(
     function: object,
-    binary_path: object = None,
+    binary_path: Path | str | None = None,
     *,
-    vectors: object = None,
-) -> object:
+    vectors: set[int] | None = None,
+) -> list[InterruptCall]:
     """Collect recovered DOS/BIOS interrupt service calls from an angr Function."""
     return collect_interrupt_calls(function, binary_path, vectors=vectors)
 
 
 @cython.ccall
-def _dos_path_arg(call: DOSInt21Call, *, far_ptr: cython.bint) -> object:
+def _dos_path_arg(call: DOSInt21Call, *, far_ptr: cython.bint) -> str | None:
     if call.string_literal is not None:
         return f'"{call.string_literal}"'
     if call.dx is not None:
@@ -1764,14 +1760,14 @@ def _dos_path_arg(call: DOSInt21Call, *, far_ptr: cython.bint) -> object:
 
 
 @cython.ccall
-def _dos_arg(value: object, expr: object) -> object:
+def _dos_arg(value: int | None, expr: str | None) -> str | None:
     if value is not None:
         return _format_imm(value)
     return expr
 
 
 @cython.ccall
-def _dos_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cython.bint) -> object:
+def _dos_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cython.bint) -> str | None:
     cast = (
         "const void far *" if far_ptr and const else "void far *" if far_ptr else "const void *" if const else "void *"
     )
@@ -1783,7 +1779,7 @@ def _dos_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cython.b
 
 
 @cython.ccall
-def _dos_si_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cython.bint) -> object:
+def _dos_si_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cython.bint) -> str | None:
     cast = (
         "const char far *" if far_ptr and const else "char far *" if far_ptr else "const char *" if const else "char *"
     )
@@ -1795,14 +1791,14 @@ def _dos_si_buffer_arg(call: DOSInt21Call, *, far_ptr: cython.bint, const: cytho
 
 
 @cython.ccall
-def _dos_drive_arg(call: DOSInt21Call) -> object:
+def _dos_drive_arg(call: DOSInt21Call) -> str | None:
     if call.dl is not None:
         return _format_imm(call.dl)
     return call.dl_expr
 
 
 @cython.ccall
-def _dos_seek_offset_arg(call: DOSInt21Call) -> object:
+def _dos_seek_offset_arg(call: DOSInt21Call) -> str:
     high: object
     low: object
     if call.cx is not None and call.dx is not None:
@@ -1817,14 +1813,14 @@ def _dos_seek_offset_arg(call: DOSInt21Call) -> object:
 
 
 @cython.ccall
-def _dos_vector_arg(call: DOSInt21Call) -> object:
+def _dos_vector_arg(call: DOSInt21Call) -> str | None:
     if call.al is not None:
         return _format_imm(call.al)
     return call.al_expr
 
 
 @cython.ccall
-def _dos_far_pointer_arg(call: DOSInt21Call) -> object:
+def _dos_far_pointer_arg(call: DOSInt21Call) -> str | None:
     offset: object
     segment: object
     segment = _dos_arg(call.ds, call.ds_expr)
@@ -1837,7 +1833,7 @@ def _dos_far_pointer_arg(call: DOSInt21Call) -> object:
 
 
 @cython.ccall
-def _interrupt_service_decl(spec: InterruptServiceSpec, api_style: object) -> object:
+def _interrupt_service_decl(spec: InterruptServiceSpec, api_style: str) -> str:
     api_style = normalize_api_style(api_style)
     if api_style == "pseudo" and spec.pseudo_decl is not None:
         return spec.pseudo_decl
@@ -1855,7 +1851,7 @@ def _interrupt_service_decl(spec: InterruptServiceSpec, api_style: object) -> ob
 
 
 @cython.ccall
-def _render_string_dollar_call_8616(call: DOSInt21Call, api_style: object, name: object) -> object:
+def _render_string_dollar_call_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     argument: object
     helper_name = (
         "_dos_print_dollar_string" if api_style == "dos" else name if api_style == "pseudo" else "print_dos_string"
@@ -1867,7 +1863,7 @@ def _render_string_dollar_call_8616(call: DOSInt21Call, api_style: object, name:
 
 
 @cython.ccall
-def _render_setvect_call_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _render_setvect_call_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     vector = _dos_vector_arg(call) or "0"
     handler = _dos_far_pointer_arg(call) or "NULL"
     if api_style == "dos":
@@ -1878,7 +1874,7 @@ def _render_setvect_call_8616(call: DOSInt21Call, api_style: object, name: objec
 
 
 @cython.ccall
-def _render_getvect_call_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _render_getvect_call_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     vector = _dos_vector_arg(call) or "0"
     if api_style == "dos":
         return f"_dos_getvect({vector})"
@@ -1888,19 +1884,19 @@ def _render_getvect_call_8616(call: DOSInt21Call, api_style: object, name: objec
 
 
 @cython.ccall
-def _rk_drive_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_drive_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a drive-number int21 service call."""
     return f"{name}({_dos_drive_arg(call) or '0'})"
 
 
 @cython.ccall
-def _rk_path_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_path_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a single-path int21 service call."""
     return f"{name}({_dos_path_arg(call, far_ptr=api_style == 'dos') or 'NULL'})"
 
 
 @cython.ccall
-def _rk_path_reg_8616(call: DOSInt21Call, api_style: object, name: object, value: int | None, expr: object) -> str:
+def _rk_path_reg_8616(call: DOSInt21Call, api_style: str, name: str, value: int | None, expr: str | None) -> str:
     """Render a ``(path, reg-arg)`` int21 service call."""
     path = _dos_path_arg(call, far_ptr=api_style == "dos") or "NULL"
     arg = _dos_arg(value, expr) or "0"
@@ -1908,23 +1904,23 @@ def _rk_path_reg_8616(call: DOSInt21Call, api_style: object, name: object, value
 
 
 @cython.ccall
-def _rk_path_mode_8616(call: DOSInt21Call, api_style: object, name: object) -> object:
+def _rk_path_mode_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     return _rk_path_reg_8616(call, api_style, name, call.al, call.al_expr)
 
 
 @cython.ccall
-def _rk_path_attrs_8616(call: DOSInt21Call, api_style: object, name: object) -> object:
+def _rk_path_attrs_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     return _rk_path_reg_8616(call, api_style, name, call.cx, call.cx_expr)
 
 
 @cython.ccall
-def _rk_handle_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_handle_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a single-handle int21 service call."""
     return f"{name}({_dos_arg(call.bx, call.bx_expr) or '0'})"
 
 
 @cython.ccall
-def _rk_handle_buffer_count_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_handle_buffer_count_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a ``(handle, buffer, count)`` read/write int21 call."""
     handle = _dos_arg(call.bx, call.bx_expr) or "0"
     buffer = _dos_buffer_arg(call, far_ptr=api_style == "dos", const=call.ah == 0x40) or "NULL"
@@ -1933,7 +1929,7 @@ def _rk_handle_buffer_count_8616(call: DOSInt21Call, api_style: object, name: ob
 
 
 @cython.ccall
-def _rk_handle_seek_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_handle_seek_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a ``(handle, offset, origin)`` seek int21 call."""
     handle = _dos_arg(call.bx, call.bx_expr) or "0"
     offset = _dos_seek_offset_arg(call)
@@ -1942,7 +1938,7 @@ def _rk_handle_seek_8616(call: DOSInt21Call, api_style: object, name: object) ->
 
 
 @cython.ccall
-def _rk_drive_buffer_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_drive_buffer_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a ``(drive, buffer)`` int21 service call."""
     drive = _dos_drive_arg(call) or "0"
     buffer = _dos_si_buffer_arg(call, far_ptr=api_style == "dos", const=False) or "NULL"
@@ -1950,7 +1946,7 @@ def _rk_drive_buffer_8616(call: DOSInt21Call, api_style: object, name: object) -
 
 
 @cython.ccall
-def _rk_exit_8616(call: DOSInt21Call, api_style: object, name: object) -> str:
+def _rk_exit_8616(call: DOSInt21Call, api_style: str, name: str) -> str:
     """Render a process-exit int21 call with the low-byte exit code."""
     exit_code = call.ax & 0xFF if call.ax is not None else 0
     return f"{name}({exit_code})"
@@ -1973,7 +1969,7 @@ _DOS_RENDER_HANDLERS_8616: dict[str, Callable[[DOSInt21Call, str, str], str]] = 
 
 
 @cython.ccall
-def _render_dos_int21_by_kind_8616(call: DOSInt21Call, api_style: object, name: object, render_kind: object) -> object:
+def _render_dos_int21_by_kind_8616(call: DOSInt21Call, api_style: str, name: str, render_kind: str) -> str:
     handler: object
     handler = _DOS_RENDER_HANDLERS_8616.get(render_kind)
     if handler is not None:
@@ -1982,7 +1978,7 @@ def _render_dos_int21_by_kind_8616(call: DOSInt21Call, api_style: object, name: 
 
 
 @cython.ccall
-def render_dos_int21_call(call: DOSInt21Call, api_style: object) -> object:
+def render_dos_int21_call(call: DOSInt21Call, api_style: str) -> str:
     """Render a recovered DOS int 21h call as a helper call expression."""
     spec: object
     api_style = normalize_api_style(api_style)
@@ -1998,7 +1994,7 @@ def render_dos_int21_call(call: DOSInt21Call, api_style: object) -> object:
     return _render_dos_int21_by_kind_8616(call, api_style, name, spec.render_kind)
 
 
-def _render_int10_wrapper_8616(call: InterruptCall, api_style: object) -> str:
+def _render_int10_wrapper_8616(call: InterruptCall, api_style: str) -> str:
     """Render the int10 wrapper form: AH selector or int86/int86x fallback."""
     if call.ah is not None:
         selector = _format_imm(call.ah)
@@ -2010,7 +2006,7 @@ def _render_int10_wrapper_8616(call: InterruptCall, api_style: object) -> str:
 
 
 @cython.ccall
-def _render_simple_interrupt_call(call: InterruptCall, api_style: object) -> object:
+def _render_simple_interrupt_call(call: InterruptCall, api_style: str) -> str:
     dos_selector: object
     spec: object
     api_style = normalize_api_style(api_style)
@@ -2033,7 +2029,7 @@ def _render_simple_interrupt_call(call: InterruptCall, api_style: object) -> obj
 
 
 @cython.ccall
-def render_interrupt_call(call: InterruptCall, api_style: object) -> object:
+def render_interrupt_call(call: InterruptCall, api_style: str) -> str:
     """Render a recovered DOS or BIOS interrupt call as a helper call expression."""
     spec: object
     spec = interrupt_service_spec(call)
@@ -2043,7 +2039,7 @@ def render_interrupt_call(call: InterruptCall, api_style: object) -> object:
 
 
 @cython.ccall
-def dos_helper_declarations(calls: object, api_style: object) -> object:
+def dos_helper_declarations(calls: list[DOSInt21Call], api_style: str) -> list[str]:
     """Return declarations required by rendered DOS helper calls."""
     spec: object
     call: object
@@ -2069,10 +2065,10 @@ def dos_helper_declarations(calls: object, api_style: object) -> object:
     return declarations
 
 
-def interrupt_service_declarations(calls: object, api_style: object) -> object:
+def interrupt_service_declarations(calls: list[InterruptCall], api_style: str) -> list[str]:
     """Return declarations required by rendered interrupt service helper calls."""
 
-    def _impl() -> object:
+    def _impl() -> list[str]:
         spec: object
         call: object
         decl: object
@@ -2171,19 +2167,19 @@ def _canonical_code_linear_addr(project: object, addr: int | None) -> int | None
 
 
 @cython.ccall
-def _project_memory_load_8616(project: object, addr: cython.longlong, size: cython.longlong) -> object:
+def _project_memory_load_8616(project: object, addr: cython.longlong, size: cython.longlong) -> bytes | None:
     memory = _dynamic_analysis_getattr_8616(_dynamic_analysis_getattr_8616(project, "loader", None), "memory", None)
     load = _dynamic_analysis_getattr_8616(memory, "load", None)
     if not callable(load):
         return None
     with contextlib.suppress(Exception):
         loaded = cast(Any, load)(addr, size)
-        return bytes(cast(Any, loaded))
+        return bytes(loaded)
     return None
 
 
 @cython.ccall
-def _looks_like_x86_16_frame_prologue_8616(code: object, offset: cython.longlong) -> cython.bint:
+def _looks_like_x86_16_frame_prologue_8616(code: bytes, offset: cython.longlong) -> cython.bint:
     return 0 <= offset <= len(code) - 3 and code[offset : offset + 3] in {b"\x55\x8b\xec", b"\x55\x89\xe5"}
 
 
@@ -2237,8 +2233,8 @@ def _neighbor_image_bounds(project: object) -> tuple[int | None, int | None]:
 
 
 @cython.ccall
+@cython.locals(insn=object)
 def _direct_call_insn_from_block(project: object, block_addr: cython.longlong) -> object | None:
-    insn: object
     block = _analysis_project_block_8616(project, block_addr)
     insns = _dynamic_analysis_getattr_8616(_dynamic_analysis_getattr_8616(block, "capstone", None), "insns", ()) or ()
     if not insns:
@@ -2487,7 +2483,7 @@ def _fallback_instruction_groups_8616(project: object, function: object) -> tupl
 
 @cython.ccall
 def _patch_one_callsite_8616(
-    project: object, function: object, insn: object, call_sites: object
+    project: object, function: object, insn: object, call_sites: dict[int, tuple[int, int | None]]
 ) -> cython.bint:
     """Patch one direct call insn into `_call_sites`; return whether it changed."""
     target_addr: object
@@ -2542,7 +2538,7 @@ def patch_direct_call_sites(function: object) -> cython.bint:
         project,
         function_entry=_analysis_function_addr_8616(function),
     )
-    instruction_groups: object
+    instruction_groups: tuple[tuple[object, ...], ...]
     if instruction_inventory.complete:
         instruction_groups = (instruction_inventory.instructions,)
     else:
@@ -2581,7 +2577,7 @@ def resolve_stored_near_jump_target_from_function(function: object, jump_addr: c
 
 
 @cython.ccall
-def _last_insn_mem_slot_8616(block: Any, mnemonic: object) -> int | None:  # noqa: ANN401
+def _last_insn_mem_slot_8616(block: Any, mnemonic: str) -> int | None:  # noqa: ANN401
     """Return the absolute mem disp of a single-operand last insn, or None."""
     capstone_insn: object
     insns = _dynamic_analysis_getattr_8616(block.capstone, "insns", ())
@@ -2629,7 +2625,7 @@ def _prior_slot_store_target_8616(
 
 
 @cython.ccall
-def _resolve_stored_near_target_8616(function: object, site_addr: cython.longlong, mnemonic: object) -> int | None:
+def _resolve_stored_near_target_8616(function: object, site_addr: cython.longlong, mnemonic: str) -> int | None:
     """Shared slot-based near target recovery for call/jmp sites."""
     cs_base: object
     project: object
@@ -2648,7 +2644,7 @@ def _resolve_stored_near_target_8616(function: object, site_addr: cython.longlon
 
 
 @cython.ccall
-def collect_direct_far_call_targets(function: object) -> object:
+def collect_direct_far_call_targets(function: object) -> list[FarCallTarget]:
     """Recover only immediate far-call targets directly from lifted blocks.
 
     angr's stock call-target recovery does not currently understand the x86-16
@@ -2691,8 +2687,8 @@ def _neighbor_callsite_seed_8616(
     project: object,
     function: object,
     callsite_addr: cython.longlong,
-    linked_base: object,
-    image_end: object,
+    linked_base: int | None,
+    image_end: int | None,
 ) -> CallTargetSeed | None:
     """Resolve one callsite's target kind and image-bounded seed."""
     direct_kind: object
@@ -2737,13 +2733,13 @@ def _neighbor_tail_seed_8616(
     project: object,
     function: object,
     block_addr: cython.longlong,
-    block_addr_set: object,
-    linked_base: object,
-    image_end: object,
+    block_addr_set: set[int],
+    linked_base: int | None,
+    image_end: int | None,
 ) -> CallTargetSeed | None:
     """Resolve one block-end tail jump into a target seed."""
     jump_target: object
-    tail_kind: object
+    tail_kind: CallTargetKind8616 | None
     jump_target = resolve_direct_jump_target_from_block(project, block_addr)
     tail_kind = _direct_tail_jump_kind_8616(project, block_addr)
     if jump_target is None:
@@ -2768,12 +2764,9 @@ def _neighbor_tail_seed_8616(
 
 
 @cython.ccall
+@cython.locals(block_addr=object, callsite_addr=object, existing=object, seed=object)
 def _collect_neighbor_seeds_8616(project: object, function: object) -> list[CallTargetSeed]:
     """Merge decoded callsite and tail-jump evidence into deduped seeds."""
-    existing: object
-    seed: object
-    block_addr: object
-    callsite_addr: object
     patch_direct_call_sites(function)
     linked_base, image_end = _neighbor_image_bounds(project)
 
@@ -2783,7 +2776,7 @@ def _collect_neighbor_seeds_8616(project: object, function: object) -> list[Call
         if seed is not None and (seed.callsite_addr, seed.target_addr) not in recovered:
             recovered[(seed.callsite_addr, seed.target_addr)] = seed
 
-    block_addrs = sorted(tuple(_dynamic_analysis_getattr_8616(function, "block_addrs_set", ())))
+    block_addrs = sorted(_dynamic_analysis_getattr_8616(function, "block_addrs_set", ()))
     block_addr_set = set(block_addrs)
     for block_addr in block_addrs:
         seed = _neighbor_tail_seed_8616(project, function, block_addr, block_addr_set, linked_base, image_end)
@@ -2797,7 +2790,7 @@ def _collect_neighbor_seeds_8616(project: object, function: object) -> list[Call
     return list(recovered.values())
 
 
-def collect_neighbor_call_targets(function: object) -> object:
+def collect_neighbor_call_targets(function: object) -> list[CallTargetSeed]:
     """Recover direct x86-16 call neighbors from a function's traced call sites.
 
     We prefer targets already recorded by CFG when they stay inside the loaded
@@ -2810,7 +2803,7 @@ def collect_neighbor_call_targets(function: object) -> object:
     function_size: object
     project: object
 
-    def _impl() -> object:
+    def _impl() -> list[CallTargetSeed]:
         """Merge machine transfer evidence without losing its decoded origin."""
         project: object
         project = _x86_16_project_for_function_8616(function)
@@ -2821,7 +2814,7 @@ def collect_neighbor_call_targets(function: object) -> object:
     def _build_cached_evidence(
         _project: object | None,
         _function: object,
-    ) -> object:
+    ) -> list[CallTargetSeed]:
         """Adapt the closed collector to the shared evidence inventory."""
         return _impl()
 
@@ -2848,7 +2841,7 @@ def collect_neighbor_call_targets(function: object) -> object:
 
 
 @cython.ccall
-def patch_far_call_sites(function: object, far_targets: object) -> cython.bint:
+def patch_far_call_sites(function: object, far_targets: list[FarCallTarget]) -> cython.bint:
     """Rewrite Function._call_sites for immediate far calls recovered from blocks.
 
     CFGFast currently leaves some x86-16 far callsites pointing at a bogus short
@@ -2873,7 +2866,7 @@ def patch_far_call_sites(function: object, far_targets: object) -> cython.bint:
 
 
 @cython.ccall
-def patch_dos_int21_call_sites(function: object, binary_path: object = None) -> cython.bint:
+def patch_dos_int21_call_sites(function: object, binary_path: Path | str | None = None) -> cython.bint:
     """Rewrite Function._call_sites for recoverable int 21h services.
 
     This gives the decompiler service-specific pseudo-callees instead of a
@@ -2957,7 +2950,7 @@ class _SeedCounts8616:
 
 
 @cython.ccall
-def _publish_seeded_cfg_8616(cfg: object, seeded_ids: object, seeded_revisions: object) -> None:
+def _publish_seeded_cfg_8616(cfg: object, seeded_ids: set[int], seeded_revisions: dict[int, CallingConventionSeedRevision8616]) -> None:
     """Cache the seed state on the dynamic CFG object, retrying once on failure."""
     try:
         cast(Any, cfg)._inertia_seeded_calling_conventions = seeded_ids
@@ -2971,9 +2964,9 @@ def _publish_seeded_cfg_8616(cfg: object, seeded_ids: object, seeded_revisions: 
 @cython.ccall
 def _seed_one_function_8616(
     function: object,
-    project: object,
-    apply_stack_byte: object,
-    apply_wide: object,
+    project: object | None,
+    apply_stack_byte: Callable[[object, object], bool] | None,
+    apply_wide: Callable[[object, object], bool] | None,
     counts: _SeedCounts8616,
 ) -> None:
     """Apply prototype/CC evidence for one function; may raise."""
@@ -3014,7 +3007,7 @@ def _function_identity_8616(function: object) -> cython.longlong:
 
 
 @cython.ccall
-def _seeded_cfg_function_ids_8616(cfg_obj: object) -> object:
+def _seeded_cfg_function_ids_8616(cfg_obj: object) -> set[int]:
     """Read the cached seeded-function id set from a dynamic CFG object."""
     cached = _dynamic_analysis_getattr_8616(cfg_obj, "_inertia_seeded_calling_conventions", None)
     if isinstance(cached, set):
@@ -3024,9 +3017,9 @@ def _seeded_cfg_function_ids_8616(cfg_obj: object) -> object:
 
 def _function_seed_revision_8616(
     project: object | None,
-    seeded_revisions: object,
+    seeded_revisions: dict[int, CallingConventionSeedRevision8616],
     function: object,
-    inspected_targets: object = None,
+    inspected_targets: tuple[int, ...] | None = None,
 ) -> CallingConventionSeedRevision8616:
     """Refresh the exact dependencies recorded by terminal-call typing."""
     previous: object
@@ -3039,7 +3032,7 @@ def _function_seed_revision_8616(
 
 
 @cython.ccall
-def _seeded_cfg_revisions_8616(cfg_obj: object) -> object:
+def _seeded_cfg_revisions_8616(cfg_obj: object) -> dict[int, CallingConventionSeedRevision8616]:
     """Read revision-aware cache state across the dynamic CFG boundary."""
     from .calling_convention_seed_cache import CallingConventionSeedRevision8616
 
@@ -3062,8 +3055,8 @@ def _seeded_cfg_revisions_8616(cfg_obj: object) -> object:
 def _seed_candidates_8616(
     project: object | None,
     cfg_functions: Mapping[object, object],
-    seeded_ids: object,
-    seeded_revisions: object,
+    seeded_ids: set[int],
+    seeded_revisions: dict[int, CallingConventionSeedRevision8616],
 ) -> tuple[object, ...]:
     """Select functions missing a seed or holding a stale revision."""
     return tuple(
@@ -3099,8 +3092,8 @@ def _finalize_seeded_function_8616(
     cfg: object,
     project: object | None,
     function: object,
-    seeded_ids: object,
-    seeded_revisions: object,
+    seeded_ids: set[int],
+    seeded_revisions: dict[int, CallingConventionSeedRevision8616],
 ) -> None:
     """Mark stack probes returning, refresh seed cache, and publish to CFG."""
     if _is_stack_probe_helper_name_8616(_dynamic_analysis_getattr_8616(function, "name", None)):
@@ -3117,8 +3110,8 @@ def _seed_terminal_call_return_8616(
     project: object,
     function: object,
     counts: _SeedCounts8616,
-    seeded_ids: object,
-    seeded_revisions: object,
+    seeded_ids: set[int],
+    seeded_revisions: dict[int, CallingConventionSeedRevision8616],
 ) -> None:
     """Apply terminal-call return typing and reseed one function."""
     from .terminal_call_return_types import apply_terminal_call_return_type_evidence_8616
@@ -3190,6 +3183,7 @@ def seed_calling_conventions(cfg: object) -> None:
     counts.finish(total_functions, candidate_count)
 
 
+@cython.locals(callee=object, function_addr=object, target=object)
 def extend_cfg_for_far_calls(
     project: object,
     function: object,
@@ -3206,9 +3200,6 @@ def extend_cfg_for_far_calls(
     reached by immediate far calls, instead of forcing a broad CFG window that
     quickly runs into unrelated unsupported instructions.
     """
-    callee: object
-    function_addr: object
-    target: object
     far_targets = collect_direct_far_call_targets(function)
     if not far_targets:
         return None
@@ -3225,7 +3216,7 @@ def extend_cfg_for_far_calls(
     cfg = cast(Any, project).analyses.CFGFast(
         kb=KnowledgeBase(cast(Any, project)),
         start_at_entry=False,
-        function_starts=sorted(tuple(set(function_starts))),
+        function_starts=sorted(set(function_starts)),
         regions=regions,
         normalize=True,
         force_complete_scan=False,
@@ -3273,7 +3264,7 @@ def score_entry_address_8616(
     has_prologue_match: cython.bint = False,
     is_interrupt_service: cython.bint = False,
     is_known_wrapper: cython.bint = False,
-    source_hint: object = "",
+    source_hint: str = "",
 ) -> EntryScore:
     """Compute a deterministic entry score for function discovery ranking.
 
@@ -3308,8 +3299,8 @@ def score_entry_address_8616(
 
 
 def rank_entry_addresses_8616(
-    entries: object,
-) -> object:
+    entries: list[tuple[int, dict[str, object]]],
+) -> list[EntryScore]:
     """Sort entry addresses by discovery confidence score, descending.
 
     Each entry is (addr, signals_dict).  Signals dict may contain:
@@ -3337,8 +3328,8 @@ def rank_entry_addresses_8616(
 
 
 def _unique_neighbor_targets_8616(
-    neighbor_targets: object, function_addr: cython.longlong, max_targets: cython.longlong
-) -> object:
+    neighbor_targets: list[CallTargetSeed], function_addr: cython.longlong, max_targets: cython.longlong
+) -> list[CallTargetSeed]:
     """Pick nearest unique callee seeds, excluding the function itself."""
     target: object
     unique_targets: list[CallTargetSeed] = []
@@ -3357,10 +3348,9 @@ def _unique_neighbor_targets_8616(
 
 
 @cython.ccall
-def _seed_recovered_cfg_8616(cfg: object, function_addr: cython.longlong, unique_targets: object) -> None:
+@cython.locals(callee=object, target=object)
+def _seed_recovered_cfg_8616(cfg: object, function_addr: cython.longlong, unique_targets: list[CallTargetSeed]) -> None:
     """Patch far sites and seed conventions on the recovered CFG."""
-    callee: object
-    target: object
     if function_addr in cast(Any, cfg).functions:
         recovered_function = cast(Any, cfg).functions[function_addr]
         recovered_far_targets = collect_direct_far_call_targets(recovered_function)
@@ -3414,7 +3404,7 @@ def extend_cfg_for_neighbor_calls(
     cfg = cast(Any, project).analyses.CFGFast(
         kb=KnowledgeBase(cast(Any, project)),
         start_at_entry=False,
-        function_starts=sorted(tuple(set(function_starts))),
+        function_starts=sorted(set(function_starts)),
         regions=regions,
         normalize=True,
         force_complete_scan=False,

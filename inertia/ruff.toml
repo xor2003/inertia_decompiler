@@ -1,0 +1,7 @@
+# Keep the shared diagnostics. Only automate edits verified on the pure Python
+# sources and their Cython translations. Import removal and ordering need review.
+extend = "../pyproject.toml"
+src = [".."]
+
+[lint]
+fixable = ["E401", "UP034"]

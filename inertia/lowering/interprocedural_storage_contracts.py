@@ -9,12 +9,15 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+import typing
+from dataclasses import field
 from enum import StrEnum
 from typing import TYPE_CHECKING
+
+import cython
 
 from inertia.ir.core import AddressStatus, IRAddress, IRValue, MemSpace
 
@@ -24,14 +27,14 @@ from .interprocedural_storage_logical_input_contracts import (
 )
 from .interprocedural_storage_return_discard import DiscardedReturnTrial8616
 from .interprocedural_storage_return_passthrough_contracts import ReturnPassThroughTrial8616
-import dataclasses
-import operator
-InputOffsetValue8616 = typing.TypeVar("InputOffsetValue8616")
-MemoryLiveOutUseFact8616 = typing.TypeVar("MemoryLiveOutUseFact8616")
-MemoryOutputObjectContract8616 = typing.TypeVar("MemoryOutputObjectContract8616")
-PointerParameterCallerTarget8616 = typing.TypeVar("PointerParameterCallerTarget8616")
-PointerParameterMemoryOutputObject8616 = typing.TypeVar("PointerParameterMemoryOutputObject8616")
-ReturnPointerUseEvidence8616 = typing.TypeVar("ReturnPointerUseEvidence8616")
+
+if not TYPE_CHECKING:
+    InputOffsetValue8616 = typing.TypeVar("InputOffsetValue8616")
+    MemoryLiveOutUseFact8616 = typing.TypeVar("MemoryLiveOutUseFact8616")
+    MemoryOutputObjectContract8616 = typing.TypeVar("MemoryOutputObjectContract8616")
+    PointerParameterCallerTarget8616 = typing.TypeVar("PointerParameterCallerTarget8616")
+    PointerParameterMemoryOutputObject8616 = typing.TypeVar("PointerParameterMemoryOutputObject8616")
+    ReturnPointerUseEvidence8616 = typing.TypeVar("ReturnPointerUseEvidence8616")
 
 if TYPE_CHECKING:
     from .input_offset_value import InputOffsetValue8616
@@ -136,7 +139,7 @@ class StorageIdentity8616:
     kind: StorageIdentityKind8616
     width: cython.longlong
     address: IRAddress | None = None
-    register: object = None
+    register: str | None = None
 
     @property
     def is_exact(self) -> cython.bint:
@@ -382,8 +385,8 @@ class FunctionStorageTrials8616:
 
     function_addr: cython.longlong
     caller_census_complete: cython.bint
-    expected_callsite_addrs: object
-    callsites: object
+    expected_callsite_addrs: tuple[int, ...]
+    callsites: tuple[CallsiteStorageTrials8616, ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -392,7 +395,7 @@ class StorageSlotContract8616:
 
     role: StorageTrialRole8616
     logical_index: cython.longlong
-    pieces: object
+    pieces: tuple[StorageIdentity8616, ...]
     signedness: StorageTrialSignedness8616
     value_class: StorageTrialValueClass8616
     pointee_width_bytes: int | None = None
@@ -409,8 +412,8 @@ class CallsiteStorageBinding8616:
 
     caller_addr: cython.longlong
     callsite_addr: cython.longlong
-    arguments: object
-    returns: object
+    arguments: tuple[StorageTrial8616, ...]
+    returns: tuple[StorageTrial8616, ...]
     stack_delta: cython.longlong
     live_outs: tuple[StorageTrial8616, ...] = ()
     memory_effects: tuple[MemoryLiveOutUseFact8616, ...] = ()
@@ -424,10 +427,10 @@ class FunctionStorageContract8616:
     """One accepted interface applied to a callee and every known callsite."""
 
     function_addr: cython.longlong
-    inputs: object
-    outputs: object
+    inputs: tuple[StorageSlotContract8616, ...]
+    outputs: tuple[StorageSlotContract8616, ...]
     stack_delta: cython.longlong
-    callsites: object
+    callsites: tuple[CallsiteStorageBinding8616, ...]
     memory_outputs: tuple[MemoryOutputObjectContract8616, ...] = ()
     pointer_memory_outputs: tuple[PointerParameterMemoryOutputObject8616, ...] = ()
 
@@ -458,7 +461,7 @@ class FunctionStorageResolution8616:
     function_addr: cython.longlong
     verdict: StorageTrialVerdict8616
     contract: FunctionStorageContract8616 | None
-    failures: object
+    failures: tuple[StorageTrialFailureKind8616, ...]
     stats: StorageTrialStats8616
 
 
@@ -466,10 +469,10 @@ class FunctionStorageResolution8616:
 class ProgramStorageResolution8616:
     """Deterministic SCC resolution and atomic publication payload."""
 
-    function_trials: object
-    resolutions: object
-    sccs: object
-    iterations_by_scc: object
+    function_trials: tuple[FunctionStorageTrials8616, ...]
+    resolutions: tuple[FunctionStorageResolution8616, ...]
+    sccs: tuple[tuple[int, ...], ...]
+    iterations_by_scc: tuple[int, ...]
     stats: StorageTrialStats8616
 
     def contract_for(self, function_addr: cython.longlong) -> FunctionStorageContract8616 | None:

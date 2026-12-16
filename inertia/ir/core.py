@@ -9,24 +9,26 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+import typing
+from dataclasses import field
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING
 
+import cython
+
 from .instruction_origin import IRInstructionOrigin8616
-import operator
-IRCallStackCoordinates8616 = typing.TypeVar("IRCallStackCoordinates8616")
-IRScopedCallStackCoordinates8616 = typing.TypeVar("IRScopedCallStackCoordinates8616")
 
 if TYPE_CHECKING:
     from .call_stack_coordinates import IRCallStackCoordinates8616
     from .scoped_call_stack_coordinates import (
         IRScopedCallStackCoordinates8616,
     )
+else:
+    IRCallStackCoordinates8616 = typing.TypeVar("IRCallStackCoordinates8616")
+    IRScopedCallStackCoordinates8616 = typing.TypeVar("IRScopedCallStackCoordinates8616")
 
 __all__ = [
     "SEGMENTED_LOAD_ADDRESS_TAG_8616",
@@ -140,7 +142,7 @@ class IRValue:
     """Typed scalar or storage value with optional exact access provenance."""
 
     space: MemSpace
-    name: object = None
+    name: str | None = None
     offset: cython.longlong = 0
     const: int | None = None
     size: cython.longlong = 0
@@ -207,7 +209,7 @@ class IRAddress:
     size: cython.longlong = 0
     status: AddressStatus = AddressStatus.UNKNOWN
     segment_origin: SegmentOrigin = SegmentOrigin.UNKNOWN
-    expr: object = None
+    expr: tuple[object, ...] | None = None
     version: int | None = None
     base_values: tuple[IRValue, ...] = ()
 
@@ -349,7 +351,7 @@ class IRCondition:
     """Typed branch or predicate condition in the IR layer."""
 
     op: object
-    args: object
+    args: tuple[IRAtom, ...]
     expr: object = None
     width_bits: int | None = field(default=None, compare=False)
 
@@ -369,7 +371,7 @@ class IRCondition:
         }
 
 
-IRAtom = typing.TypeAliasType("IRAtom", IRValue | IRBinaryValue | IRAddress | IRCondition)
+IRAtom = typing.TypeAliasType("IRAtom", IRValue | IRBinaryValue | IRAddress | IRCondition)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 @cython.ccall
@@ -389,7 +391,7 @@ class IRInstr:
 
     op: object
     dst: IRValue | None
-    args: object
+    args: tuple[IRAtom, ...]
     size: cython.longlong = 0
     addr: int | None = None
     call_stack_effect: IRCallStackEffect8616 | None = None

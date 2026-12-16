@@ -50,6 +50,52 @@ def test_inline_preserves_memory_snapshot_across_write(tmp_path, global_name):
     assert returned.retval is temporary
 
 
+def test_repeated_virtual_inlining_preserves_gp_word_capture_chain():
+    """Each captured ESP step narrows the arithmetic to a 16-bit word."""
+    codegen = _codegen([])
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    esp = CVariable(SimMemoryVariable(0x2000, 2, name="inertia_esp"),
+                    variable_type=word, codegen=codegen)
+    statements = []
+    captures = []
+    previous = esp
+    operations = ("Add", "Sub") * 20
+    for index, operation in enumerate(operations, start=21):
+        temporary = CVariable(SimTemporaryVariable(index, 2), variable_type=word, codegen=codegen)
+        temporary.variable.name = f"tmp_{index}"
+        capture = CAssignment(
+            temporary,
+            CBinaryOp(operation, previous, _const(2, codegen), codegen=codegen),
+            codegen=codegen,
+            tags={"inertia_gp_version_capture_8616": True},
+        )
+        statements.append(capture)
+        captures.append(capture)
+        if index < 60:
+            statements.append(CAssignment(esp, _const(index, codegen), codegen=codegen))
+        previous = temporary
+    returned = CReturn(previous, codegen=codegen)
+    statements.append(returned)
+    root = codegen.cfunc.statements
+    root.statements = statements
+
+    for _ in range(3):
+        _inline_single_assignment_virtual_expressions_8616(codegen)
+
+    retained = [statement for statement in root.statements
+                if statement.tags and statement.tags.get("inertia_gp_version_capture_8616") is True]
+    assert [statement.lhs.variable for statement in retained] == [capture.lhs.variable for capture in captures]
+    previous = esp
+    for capture, operation in zip(retained, operations, strict=True):
+        assert isinstance(capture.rhs, CBinaryOp)
+        assert capture.rhs.op == operation
+        assert capture.rhs.lhs is previous
+        assert capture.rhs.rhs.value == 2
+        assert capture.lhs.variable_type == word
+        previous = capture.lhs
+    assert returned.retval is previous
+
+
 def test_inline_still_consumes_constant_virtual_value():
     """A literal has no mutable memory dependency and remains eligible."""
     codegen = _codegen([])

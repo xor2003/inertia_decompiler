@@ -7,17 +7,18 @@ changes, including a replacement at the same configured path.
 """
 
 from __future__ import annotations
-import cython
 
 import os
 import shutil
 from pathlib import Path
 
+import cython
+
 from .cache_file_digest import cache_file_digest_8616
 
 
 @cython.ccall
-def deark_cache_identity() -> object:
+def deark_cache_identity() -> str | None:
     """Return the installed decoder's content digest, or no available decoder."""
     executable: object
     executable = shutil.which(os.environ.get("INERTIA_DEARK_PATH", "deark"))

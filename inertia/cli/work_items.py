@@ -13,7 +13,6 @@ import operator
 import os
 import sys
 import time
-import typing
 from collections.abc import Mapping
 from dataclasses import field
 from enum import StrEnum
@@ -21,10 +20,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import cython
-
-FailureFamilySnapshot = typing.TypeVar("FailureFamilySnapshot")
-ScalarInterface8616 = typing.TypeVar("ScalarInterface8616")
-SegmentProgramFunctionEvidence8616 = typing.TypeVar("SegmentProgramFunctionEvidence8616")
 
 if TYPE_CHECKING:
     from inertia.cli.direct_addr_failure_family import FailureFamilySnapshot
@@ -73,8 +68,8 @@ class TerminalDecompileFailure8616:
     structurer, direct-address or non-optimized recovery lanes.
     """
 
-    message: object
-    layer: object
+    message: str
+    layer: str
     function_addr: int | None
     # mypyc resolves unqualified object annotations through module globals.
     # Qualifying the builtin keeps native and Python dataclass contracts equal.
@@ -95,7 +90,7 @@ class TailValidationDisplayOutcome(StrEnum):
 
 @cython.ccall
 def normalize_tail_validation_status(
-    raw_status: object,
+    raw_status: str | None,
 ) -> TailValidationDisplayOutcome:
     """Normalize a raw tail-validation status string to the owned display outcome.
 
@@ -115,7 +110,7 @@ def normalize_tail_validation_status(
 
 @cython.ccall
 def _tail_validation_to_item_status(
-    raw_status: object,
+    raw_status: str | None,
 ) -> WorkItemStatus:
     status = normalize_tail_validation_status(raw_status)
     if status is TailValidationDisplayOutcome.CONDITIONAL:
@@ -136,7 +131,7 @@ def _tail_validation_to_item_status(
 
 
 @cython.ccall
-def _work_item_status_display(result: object) -> WorkItemStatus:
+def _work_item_status_display(result: WorkItemStatus | str) -> WorkItemStatus:
     if isinstance(result, WorkItemStatus):
         return result
     try:
@@ -146,7 +141,7 @@ def _work_item_status_display(result: object) -> WorkItemStatus:
 
 
 @cython.ccall
-def _diagnostic_print(line: object) -> None:
+def _diagnostic_print(line: str) -> None:
     """Emit work-item diagnostics without contaminating generated-C stdout."""
     if "PYTEST_CURRENT_TEST" in os.environ:
         print(line, file=sys.stderr)
@@ -155,7 +150,7 @@ def _diagnostic_print(line: object) -> None:
 
 
 @cython.ccall
-def _visible_source_format(source_format: object) -> object:
+def _visible_source_format(source_format: str | None) -> str:
     raw = source_format or ""
     parts = [part for part in builtins.iter(raw.split("+")) if part]
     return "+".join(parts) or "sidecars"
@@ -175,9 +170,9 @@ class FunctionDecompileResult:
     """Raw result produced by one function decompilation attempt."""
 
     index: cython.longlong
-    status: object
-    payload: object
-    debug_output: object
+    status: str
+    payload: str
+    debug_output: str
     elapsed: cython.double
 
 
@@ -198,7 +193,7 @@ class FunctionWorkItem:
     retained_project: Any | None = field(default=None, repr=False, compare=False)
 
     @property
-    def c_target(self) -> object:
+    def c_target(self) -> str:
         """Return the compiler target attached at the dynamic angr boundary."""
         try:
             target = self.function.project._inertia_c_target
@@ -207,7 +202,7 @@ class FunctionWorkItem:
         return target if isinstance(target, str) and target else "portable-flat"
 
     @property
-    def name(self) -> object:
+    def name(self) -> str | None:
         """Return the function label exposed by the dynamic angr boundary."""
         try:
             name = self.function.name
@@ -231,7 +226,7 @@ class FunctionWorkItem:
         return original_addr
 
     @property
-    def sidecar_metadata_digest(self) -> object:
+    def sidecar_metadata_digest(self) -> str | None:
         """Return content identity for sidecar evidence attached to the project."""
         metadata: object
         try:
@@ -240,7 +235,7 @@ class FunctionWorkItem:
             return None
         if metadata is None:
             return None
-        metadata_digest: object = lst_metadata_content_digest_8616(metadata)
+        metadata_digest: str = lst_metadata_content_digest_8616(metadata)
         return metadata_digest
 
 
@@ -249,28 +244,28 @@ class FunctionWorkResult:
     """Reported result plus its retry-relevant execution provenance."""
 
     index: cython.longlong
-    status: object
-    payload: object
-    debug_output: object
+    status: str
+    payload: str
+    debug_output: str
     function: Any
     function_cfg: Any
-    partial_payload: object = None
-    tail_validation: object = None
+    partial_payload: str | None = None
+    tail_validation: dict[str, object] | None = None
     skip_heavy_fallbacks: cython.bint = False
     elapsed: float | None = None
     from_cache: cython.bint = False
-    failure_stage: object = None
+    failure_stage: str | None = None
     block_count: int | None = None
     byte_count: int | None = None
     same_family_retry_stops: cython.longlong = 0
     fallback_family_labels: tuple[str, ...] = ()
-    validated_payload_hash: object = None
-    gcc_checked_payload_hash: object = None
+    validated_payload_hash: str | None = None
+    gcc_checked_payload_hash: str | None = None
     scalar_interface: ScalarInterface8616 | None = None
-    scalar_interface_generation: object = None
+    scalar_interface_generation: str | None = None
     segment_program_function_evidence: SegmentProgramFunctionEvidence8616 | None = None
     failure_family_snapshot: FailureFamilySnapshot | None = None
-    diagnostics_records: tuple = ()
+    diagnostics_records: tuple[dict[str, object], ...] = ()
     execution_origin: FunctionWorkExecutionOrigin8616 = (
         FunctionWorkExecutionOrigin8616.IN_PROCESS
     )
@@ -352,7 +347,7 @@ def emit_tail_validation_snapshot_or_uncollected(
 
 
 @cython.ccall
-def function_attempt_display_status(result: FunctionWorkResult) -> object:
+def function_attempt_display_status(result: FunctionWorkResult) -> str:
     """Return the compact display status for one work result."""
     result_status = _work_item_status_display(result.status)
     if operator.eq(result_status, WorkItemStatus.OK):
@@ -370,7 +365,7 @@ def function_attempt_display_status(result: FunctionWorkResult) -> object:
 def print_function_attempt_status(
     function: object,
     *,
-    attempt: object,
+    attempt: str,
     validation_snapshot: Mapping[str, object] | None,
 ) -> None:
     """Print one diagnostic line for a function attempt."""

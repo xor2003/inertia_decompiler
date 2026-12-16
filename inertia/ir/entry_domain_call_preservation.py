@@ -126,19 +126,21 @@ from .segment_effect_closure import (
 from .segment_state import SegmentStateArtifact, build_x86_16_segment_state_artifact
 from .segment_state_transfer import SEGMENT_REGISTERS
 
-CompilerHelperEvidence8616 = typing.TypeVar("CompilerHelperEvidence8616")
-DeclaredSegmentInvariant = typing.TypeVar("DeclaredSegmentInvariant")
-DeclaredSelectorCallsite8616 = typing.TypeVar("DeclaredSelectorCallsite8616")
-DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding8616")
+if not TYPE_CHECKING:
+    CompilerHelperEvidence8616 = typing.TypeVar("CompilerHelperEvidence8616")
+    DeclaredSegmentInvariant = typing.TypeVar("DeclaredSegmentInvariant")
+    DeclaredSelectorCallsite8616 = typing.TypeVar("DeclaredSelectorCallsite8616")
+    DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding8616")
 Real16CallChainLink8616 = typing.TypeVar("Real16CallChainLink8616")
-Real16CallInvocation8616 = typing.TypeVar("Real16CallInvocation8616")
+if not TYPE_CHECKING:
+    Real16CallInvocation8616 = typing.TypeVar("Real16CallInvocation8616")
 Real16EnclosedEntryLink8616 = typing.TypeVar("Real16EnclosedEntryLink8616")
 if not TYPE_CHECKING:
     Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
-ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
-ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
-ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
-_DeclaredInvocationConstruction8616 = typing.TypeVar("_DeclaredInvocationConstruction8616")
+    ScopedFunctionIRView8616 = typing.TypeVar("ScopedFunctionIRView8616")
+    ScopedIndirectTargetView8616 = typing.TypeVar("ScopedIndirectTargetView8616")
+    ScopedNearReturnContinuationView8616 = typing.TypeVar("ScopedNearReturnContinuationView8616")
+    _DeclaredInvocationConstruction8616 = typing.TypeVar("_DeclaredInvocationConstruction8616")
 _PreparedCall8616 = typing.TypeVar("_PreparedCall8616")
 
 if TYPE_CHECKING:
@@ -541,6 +543,11 @@ class EntryDomainCallPreservation8616:
             "target_addr": self.target_addr,
             "block_addr": self.block.addr,
             "failure": None if self.failure is None else self.failure.value,
+            "binding_refusal": (
+                self.binding.to_dict()
+                if self.binding is not None and self.binding.failure is not None
+                else None
+            ),
             "preserved_registers": list(self.preserved_registers),
             "complete": self.complete,
             "selector_entry": None if self.selector_scope is None else self.selector_scope.declared_entry,
@@ -1022,15 +1029,14 @@ def _edge_invocation_premise_8616(
     if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
         import sys as _sys
 
+        parent_status = (
+            "none" if parent is None else
+            f"{parent.kind.value} failure={None if parent.failure is None else parent.failure.value} "
+            f"state={len(parent.callsite_call_state)}"
+        )
         print(
-            "[idp-dbg] edge callee=%#x callsite=%#x caller=%#x parent=%s" % (
-                callee_artifact.function_addr, callsite_addr, row.caller_start,
-                "none" if parent is None else "%s failure=%s state=%d" % (
-                    parent.kind.value,
-                    None if parent.failure is None else parent.failure.value,
-                    len(parent.callsite_call_state),
-                ),
-            ),
+            f"[idp-dbg] edge callee={callee_artifact.function_addr:#x} callsite={callsite_addr:#x} "
+            f"caller={row.caller_start:#x} parent={parent_status}",
             file=_sys.stderr, flush=True,
         )
     if (
@@ -1104,11 +1110,9 @@ def _edge_invocation_premise_8616(
         import sys as _sys
 
         print(
-            "[idp-dbg] chained callee=%#x callsite=%#x kind=%s failure=%s site=%s" % (
-                callee_artifact.function_addr, callsite_addr, premise.kind.value,
-                None if premise.failure is None else premise.failure.value,
-                premise.refusal_site,
-            ),
+            f"[idp-dbg] chained callee={callee_artifact.function_addr:#x} callsite={callsite_addr:#x} "
+            f"kind={premise.kind.value} failure={None if premise.failure is None else premise.failure.value} "
+            f"site={premise.refusal_site}",
             file=_sys.stderr, flush=True,
         )
     if premise.failure is None and premise.complete:
@@ -1116,9 +1120,44 @@ def _edge_invocation_premise_8616(
     return None
 
 
+def _publish_missing_caller_8616(
+    project: object, head_addr: int, boundary: ExactFunctionRangeBoundary8616,
+) -> IRFunctionArtifact | None:
+    """Publish only an exact, refusal-free native body for a missing caller."""
+    from .vex_import import build_x86_16_ir_function_artifact
+
+
+    artifact = build_x86_16_ir_function_artifact(project, boundary)
+    if artifact is None:
+        _idp_none_8616(head_addr, "import", "no artifact")
+        return None
+    if type(artifact) is not IRFunctionArtifact:
+        _idp_none_8616(head_addr, "import", type(artifact).__name__)
+        return None
+    if (
+        operator.ne(artifact.function_addr, head_addr)
+        or artifact.refusals
+        or any(block.refusals for block in iter(artifact.blocks))
+    ):
+        _idp_none_8616(head_addr, "import-refusals", (
+            type(artifact).__name__,
+            tuple(str(refusal.kind) for refusal in artifact.refusals[:4]),
+            tuple(
+                (hex(block.addr), tuple(str(refusal.kind) for refusal in block.refusals[:3]))
+                for block in iter(artifact.blocks) if block.refusals
+            )[:4],
+        ))
+        return None
+    publication = publish_function_ir_artifact_8616(project, artifact)
+    if publication.verdict is not FunctionIRArtifactVerdict8616.PROVEN or publication.artifact is not artifact:
+        _idp_none_8616(head_addr, "publish", str(publication.verdict))
+        return None
+    return artifact
+
+
 def _caller_premise_surface_8616(
     project: object, head_addr: cython.longlong,
-) -> object:
+) -> tuple[IRFunctionArtifact, ExactFunctionRangeBoundary8616, IRBoundaryCoverageResult8616] | None:
     """Resolve one native caller surface without publishing conditional evidence.
 
     The caller's premise session must guard this demand before import. Only a
@@ -1143,35 +1182,9 @@ def _caller_premise_surface_8616(
     ):
         _idp_none_8616(head_addr, "boundary", None if boundary is None else "foreign-or-misaligned")
         return None
-    imported = artifact is None
-    if imported:
-        from .vex_import import build_x86_16_ir_function_artifact
-
-        artifact = build_x86_16_ir_function_artifact(project, boundary)
     if artifact is None:
-        _idp_none_8616(head_addr, "import", "no artifact")
-        return None
-    if imported and type(artifact) is not IRFunctionArtifact:
-        _idp_none_8616(head_addr, "import", type(artifact).__name__)
-        return None
-    if imported and (
-        operator.ne(artifact.function_addr, head_addr)
-        or artifact.refusals
-        or any(block.refusals for block in iter(artifact.blocks))
-    ):
-        _idp_none_8616(head_addr, "import-refusals", (
-            type(artifact).__name__,
-            tuple(str(refusal.kind) for refusal in artifact.refusals[:4]),
-            tuple(
-                (hex(block.addr), tuple(str(refusal.kind) for refusal in block.refusals[:3]))
-                for block in iter(artifact.blocks) if block.refusals
-            )[:4],
-        ))
-        return None
-    if imported:
-        publication = publish_function_ir_artifact_8616(project, artifact)
-        if publication.verdict is not FunctionIRArtifactVerdict8616.PROVEN or publication.artifact is not artifact:
-            _idp_none_8616(head_addr, "publish", str(publication.verdict))
+        artifact = _publish_missing_caller_8616(project, head_addr, boundary)
+        if artifact is None:
             return None
     coverage = prove_ir_boundary_coverage_8616(project, boundary, artifact)
     if coverage.failure is not None:
@@ -1192,7 +1205,7 @@ def _idp_none_8616(head_addr: cython.longlong, stage: str, detail: object) -> No
     import sys
 
     print(
-        "[idp-dbg] surface-none head=%#x stage=%s detail=%s" % (head_addr, stage, detail),
+        f"[idp-dbg] surface-none head={head_addr:#x} stage={stage} detail={detail}",
         file=sys.stderr, flush=True,
     )
 
@@ -1325,11 +1338,9 @@ def _idp_raw_boot_debug_8616(
     import sys
 
     print(
-        "[idp-dbg] raw-boot head=%#x callsite=%#x kind=%s failure=%s site=%s" % (
-            head_addr, callsite_addr, premise.kind.value,
-            None if premise.failure is None else premise.failure.value,
-            premise.refusal_site,
-        ),
+        f"[idp-dbg] raw-boot head={head_addr:#x} callsite={callsite_addr:#x} "
+        f"kind={premise.kind.value} failure={None if premise.failure is None else premise.failure.value} "
+        f"site={premise.refusal_site}",
         file=sys.stderr, flush=True,
     )
 
@@ -1364,11 +1375,9 @@ def _raw_boot_invocation_premise_8616(
     deadline = None if resolution is None else resolution.deadline
     if _resolution_deadline_expired_8616(project, deadline):
         return None
-    from .real16_boot_entry_link import RawBootEntrySurface8616
     from .real16_invocation_domain import (
         Real16InvocationFailure8616,
         _invocation_boot_evidence_8616,
-        prove_real16_raw_boot_invocation_domain_8616,
         real16_native_census_import_8616,
     )
 
@@ -1418,14 +1427,37 @@ def _raw_boot_invocation_premise_8616(
     if artifact is None or _resolution_deadline_expired_8616(project, deadline):
         _idp_none_8616(head_addr, "boot-import", None if artifact is None else "deadline")
         return None
+    return _prove_boot_surface_8616(
+        project, artifact, boundary, head_addr, callsite_addr, source, resolution, allow_call_records,
+    )
+
+
+def _prove_boot_surface_8616(
+    project: object, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+    head_addr: int, callsite_addr: int, source: Real16InvocationSource8616,
+    resolution: _PremiseResolution8616 | None, allow_call_records: bool,
+) -> Real16InvocationDomain8616 | None:
+    """Prepare a linear boot prefix only for managed requests that admit records."""
+    from .real16_boot_entry_link import RawBootEntrySurface8616
+    from .real16_invocation_domain import prove_real16_raw_boot_invocation_domain_8616
+
+    deadline = None if resolution is None else resolution.deadline
+    initial_records: tuple = ()
+    if allow_call_records and resolution is not None:
+        from .real16_boot_return import prepare_boot_prefix_8616
+
+        with direct_evidence_deadline_scope_8616(project, resolution.deadline):
+            initial_records = prepare_boot_prefix_8616(project, source, artifact, boundary, callsite_addr)
+        if _resolution_deadline_expired_8616(project, deadline):
+            return None
     premise = prove_real16_raw_boot_invocation_domain_8616(
         project, RawBootEntrySurface8616(artifact, boundary), callsite_addr,
         boot=source.boot, boot_recompute=source.boot_recompute,
-        declared_services=source.declared_services,
+        declared_services=source.declared_services, entry_call_preservations=initial_records,
     )
     if allow_call_records:
         premise = _retry_raw_boot_call_prefix_8616(
-            project, artifact, boundary, callsite_addr, source, resolution, premise,
+            project, artifact, boundary, callsite_addr, source, resolution, premise, initial_records,
         )
     _idp_raw_boot_debug_8616(head_addr, callsite_addr, premise)
     return None if _resolution_deadline_expired_8616(project, deadline) else premise
@@ -1513,6 +1545,7 @@ def _retry_raw_boot_call_prefix_8616(
     project: object, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
     callsite_addr: cython.longlong, source: Real16InvocationSource8616,
     resolution: _PremiseResolution8616 | None, premise: Real16InvocationDomain8616,
+    initial_records: tuple[EntryDomainCallPreservation8616, ...] = (),
 ) -> Real16InvocationDomain8616:
     """Retry only a call-boundary refusal with independently proven prefix effects."""
     from .real16_boot_entry_link import RawBootEntrySurface8616
@@ -1526,8 +1559,8 @@ def _retry_raw_boot_call_prefix_8616(
     ):
         return premise
     sites = _prefix_call_sites_8616(artifact, callsite_addr)
-    attempted: set[int] = set()
-    records: tuple = ()
+    attempted: set[int] = {record.callsite_addr for record in initial_records}
+    records: tuple = initial_records
     while premise.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN:
         site = premise.refusal_site
         if site is None or site.function_addr != artifact.function_addr:
@@ -2010,11 +2043,9 @@ def _registered_surface_premise_8616(
         import sys as _sys
 
         print(
-            "[idp-dbg] registered head=%#x callsite=%#x kind=%s failure=%s site=%s" % (
-                head_addr, callsite_addr, premise.kind.value,
-                None if premise.failure is None else premise.failure.value,
-                premise.refusal_site,
-            ),
+            f"[idp-dbg] registered head={head_addr:#x} callsite={callsite_addr:#x} "
+            f"kind={premise.kind.value} failure={None if premise.failure is None else premise.failure.value} "
+            f"site={premise.refusal_site}",
             file=_sys.stderr, flush=True,
         )
     if premise.failure is None and premise.complete:
@@ -2063,11 +2094,9 @@ def _registered_invocation_premise_8616(
         import sys as _sys
 
         print(
-            "[idp-dbg] request head=%#x callsite=%#x declared=%s flight=%d remaining=%d expired=%s" % (
-                head_addr, callsite_addr, admission is not None,
-                len(resolution.in_flight), resolution.remaining,
-                _resolution_deadline_expired_8616(project, resolution.deadline),
-            ),
+            f"[idp-dbg] request head={head_addr:#x} callsite={callsite_addr:#x} "
+            f"declared={admission is not None} flight={len(resolution.in_flight)} "
+            f"remaining={resolution.remaining} expired={_resolution_deadline_expired_8616(project, resolution.deadline)}",
             file=_sys.stderr, flush=True,
         )
     if head_addr in resolution.in_flight:
@@ -2166,10 +2195,9 @@ def _caller_invocation_premise_8616(
         import sys as _sys
 
         print(
-            "[idp-dbg] caller-demand fn=%#x callsite=%#x source=%s rows=%d" % (
-                artifact.function_addr, callsite_addr, source is not None,
-                0 if source is None else len(tuple(source.callsite_index.for_target(artifact.function_addr))),
-            ),
+            f"[idp-dbg] caller-demand fn={artifact.function_addr:#x} callsite={callsite_addr:#x} "
+            f"source={source is not None} "
+            f"rows={0 if source is None else len(tuple(source.callsite_index.for_target(artifact.function_addr)))}",
             file=_sys.stderr, flush=True,
         )
     if source is None:
@@ -2472,11 +2500,10 @@ def _operand_target_failure_8616(
     return None
 
 
-def _preservation_failure_8616(
+def _preservation_accounting_failure_8616(
     result: EntryDomainCallPreservation8616,
 ) -> EntryDomainCallPreservationFailure8616 | None:
-    """Revalidate one bound callsite proof from its retained evidence."""
-    failure: object
+    """Preserve a stored refusal or reject a malformed fact ledger before replay."""
     counts = (
         result.raw_fact_count,
         result.normalized_fact_count,
@@ -2496,6 +2523,16 @@ def _preservation_failure_8616(
             import sys as _sys
             print(f"[edcp-dbg] site={result.callsite_addr:#x} ACCOUNTING counts={counts}", file=_sys.stderr, flush=True)
         return EntryDomainCallPreservationFailure8616.ACCOUNTING_INCOMPLETE
+    return None
+
+
+def _preservation_failure_8616(
+    result: EntryDomainCallPreservation8616,
+) -> EntryDomainCallPreservationFailure8616 | None:
+    """Revalidate one bound callsite proof from its retained evidence."""
+    failure = _preservation_accounting_failure_8616(result)
+    if failure is not None:
+        return failure
     failure = _caller_surface_failure_8616(result)
     if failure is not None:
         if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
@@ -3548,7 +3585,7 @@ def _ordinary_chained_nested_callsite_proof_8616(
     return None
 
 
-def _scoped_register_nested_callsite_proof_8616(
+def _scoped_indirect_nested_callsite_proof_8616(
     project: object,
     coverage: IRBoundaryCoverageResult8616,
     boundary: ExactFunctionRangeBoundary8616,
@@ -3558,7 +3595,12 @@ def _scoped_register_nested_callsite_proof_8616(
     invocation_scope: Real16InvocationDomain8616,
     prior_proofs: object,
 ) -> SegmentCallPreservationResult8616 | None:
-    """Bind a replayed native register CALL to a certified callee body."""
+    """Bind a replayed native indirect CALL to a certified callee body."""
+    from inertia.semantics.scoped_near_memory_target import (
+        ScopedNearMemoryTarget8616,
+        ScopedNearMemoryTargetFailure8616,
+        prove_scoped_near_memory_target_8616,
+    )
     from inertia.semantics.scoped_near_register_target import (
         ScopedNearRegisterTarget8616,
         prove_scoped_near_register_target_8616,
@@ -3569,15 +3611,17 @@ def _scoped_register_nested_callsite_proof_8616(
     )
     if prefix is None:
         return None
-    target = prove_scoped_near_register_target_8616(prefix)
-    if type(target) is not ScopedNearRegisterTarget8616:
+    memory = prove_scoped_near_memory_target_8616(prefix)
+    target = (prove_scoped_near_register_target_8616(prefix)
+              if memory is ScopedNearMemoryTargetFailure8616.MEMORY_FORM else memory)
+    if not isinstance(target, (ScopedNearRegisterTarget8616, ScopedNearMemoryTarget8616)):
         return None
     callee, _failure = _callee_closure_8616(project, target.target_addr, resolution)
     if callee is None or _resolution_deadline_expired_8616(project, resolution.deadline):
         return None
     return prove_segment_call_preservation_8616(
         coverage, callee, index, callsite_addr,
-        invocation=invocation_scope, register_target=target,
+        invocation=invocation_scope, indirect_target=target,
     )
 
 
@@ -3652,8 +3696,8 @@ def _nested_callsite_proof_8616(
     if entry is None:
         decoded = decoded_by_addr.get(callsite_addr)
         if (invocation_scope is not None and invocation_scope.coverage is None
-                and decoded is not None and decoded.mnemonic == "call" and decoded.size == 2):
-            return _scoped_register_nested_callsite_proof_8616(
+                and decoded is not None and decoded.mnemonic == "call" and 2 <= decoded.size <= 5):
+            return _scoped_indirect_nested_callsite_proof_8616(
                 project, coverage, boundary, index, callsite_addr, resolution,
                 invocation_scope, prior_proofs,
             )
@@ -4325,6 +4369,26 @@ def _indirect_callee_view_8616(
     )
 
 
+def _return_site_coverage_8616(
+    project: object, artifact: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, scope: Real16InvocationDomain8616,
+) -> IRBoundaryCoverageResult8616 | None:
+    """Consume a return-site projection only for the exact RET in this scope."""
+    from .scoped_return_reachability import ScopedNativeReturnView8616
+
+    if any(
+        row.addr == scope.callsite_addr and row.op == "RET"
+        for block in artifact.blocks for row in block.instrs
+    ):
+        candidate = ScopedNativeReturnView8616.from_return_domain(artifact, boundary, scope)
+        from .ir_boundary_cfg import consume_scoped_ir_boundary_projection_8616
+
+        consumed = consume_scoped_ir_boundary_projection_8616(project, boundary, artifact, candidate, scope)
+        if consumed.coverage.failure is None and consumed.projection is not None:
+            return consumed.coverage
+    return None
+
+
 def _scoped_callee_coverage_8616(
     project: object,
     artifact: IRFunctionArtifact,
@@ -4348,24 +4412,15 @@ def _scoped_callee_coverage_8616(
     from .scoped_control_obligations import (
         mixed_pending_obligations_8616,
     )
-    from .scoped_return_reachability import ScopedNativeReturnView8616
     from .vex_import import (
         prove_scoped_control_obligations_view_8616,
         prove_scoped_x86_16_ir_function_view_8616,
         raw_x86_16_import_bundle_for_artifact_8616,
     )
 
-    if any(
-        row.addr == scope.callsite_addr and row.op == "RET"
-        for block in artifact.blocks for row in block.instrs
-    ):
-        candidate = ScopedNativeReturnView8616.from_return_domain(artifact, boundary, scope)
-        from .ir_boundary_cfg import consume_scoped_ir_boundary_projection_8616
-
-        consumed = consume_scoped_ir_boundary_projection_8616(project, boundary, artifact, candidate, scope)
-        if consumed.coverage.failure is None and consumed.projection is not None:
-            return consumed.coverage
-
+    returned = _return_site_coverage_8616(project, artifact, boundary, scope)
+    if returned is not None:
+        return returned
     if not artifact.refusals and not any(block.refusals for block in iter(artifact.blocks)):
         # A closed native CFG needs no conditional rewrite. Its effect
         # closure still consumes the separately authenticated entry scope.
@@ -4474,6 +4529,26 @@ def _callee_scope_current_8616(
     return not _resolution_deadline_expired_8616(project, resolution.deadline)
 
 
+def _partition_callee_calls_8616(
+    project: object, boundary: ExactFunctionRangeBoundary8616,
+    index: DecodedDirectCallsiteIndex8616, decoded_by_addr: object,
+    resolver: DirectCallTargetResolver8616, call_sites: list[int],
+) -> tuple[dict[int, frozenset[str]], list[int]]:
+    """Separate byte-proven segment-preserving probes from unresolved nested calls."""
+    probe_retentions: dict[int, frozenset[str]] = {}
+    nested_sites: list[int] = []
+    for site in call_sites:
+        entry_row = _decoded_entry_for_callsite_8616(
+            index, boundary, decoded_by_addr, site, resolver,
+        )
+        if (entry_row is not None
+                and _byte_proven_probe_target_8616(project, entry_row.target_addr)):
+            probe_retentions[site] = frozenset(SEGMENT_REGISTERS)
+        else:
+            nested_sites.append(site)
+    return probe_retentions, nested_sites
+
+
 @cython.ccall
 def _callee_effect_closure_8616(
     project: object,
@@ -4503,7 +4578,6 @@ def _callee_effect_closure_8616(
     carries the full segment-retention certificate and the nested-proof
     loop (which cannot close a ``jmp cx`` tail) skips it.
     """
-    entry_row: object
     proof: object
     site: object
     if _resolution_deadline_expired_8616(project, resolution.deadline):
@@ -4516,8 +4590,7 @@ def _callee_effect_closure_8616(
         for instruction in iter(block.instrs)
         if instruction.op == "CALL" and type(instruction.addr) is int
     })
-    probe_retentions: dict[cython.longlong, frozenset[str]] = {}
-    nested_sites: list[cython.longlong] = []
+    probe_retentions: dict[int, frozenset[str]] = {}
     nested_proofs: list[SegmentCallPreservationResult8616] = []
     from .scoped_return_reachability import authenticated_return_call_segments_8616
 
@@ -4530,15 +4603,9 @@ def _callee_effect_closure_8616(
         decoded_by_addr = _decoded_instruction_map_8616(boundary)
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, ()
-        for site in call_sites:
-            entry_row = _decoded_entry_for_callsite_8616(
-                index, boundary, decoded_by_addr, site, resolution.resolver,
-            )
-            if (entry_row is not None
-                    and _byte_proven_probe_target_8616(project, entry_row.target_addr)):
-                probe_retentions[site] = frozenset(SEGMENT_REGISTERS)
-            else:
-                nested_sites.append(site)
+        probe_retentions, nested_sites = _partition_callee_calls_8616(
+            project, boundary, index, decoded_by_addr, resolution.resolver, call_sites,
+        )
         prior_in_flight = resolution.in_flight
         resolution.in_flight = prior_in_flight | {callee_addr}
         try:
@@ -4585,6 +4652,14 @@ def _callee_closure_8616(
         return _build_callee_closure_8616(project, callee_addr, resolution, invocation_scope, callsite)
 
 
+def _trace_callee_resolution_8616(callee_addr: int, detail: str) -> None:
+    """Trace closure reuse or the first failed obligation when timings are enabled."""
+    if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
+        import sys
+
+        print(f"[closure-dbg] callee={callee_addr:#x} {detail}", file=sys.stderr, flush=True)
+
+
 @cython.ccall
 def _build_callee_closure_8616(
     project: object,
@@ -4626,15 +4701,11 @@ def _build_callee_closure_8616(
     surface: object
     guard_failure = _callee_resolution_guard_failure_8616(project, resolution, callee_addr)
     if guard_failure is not None:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[closure-dbg] callee={callee_addr:#x} guard={guard_failure}", file=_sys.stderr, flush=True)
+        _trace_callee_resolution_8616(callee_addr, f"guard={guard_failure}")
         return None, guard_failure
     surface = _closure_scope_bound_8616(project, callee_addr, invocation_scope)
     if invocation_scope is not None and surface is None:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[closure-dbg] callee={callee_addr:#x} scope_unbound", file=_sys.stderr, flush=True)
+        _trace_callee_resolution_8616(callee_addr, "scope_unbound")
         return None, EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
     retained = (resolution.retained_closures.get(callee_addr) if invocation_scope is None
                 else resolution.scoped_closures.get((callee_addr, id(invocation_scope))))
@@ -4644,14 +4715,10 @@ def _build_callee_closure_8616(
         # The identical registered callee's complete closure already
         # resolved once in this session: reuse performs no resolution, so
         # it neither spends ``remaining`` nor weakens the cap.
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[closure-dbg] callee={callee_addr:#x} retained-REUSE", file=_sys.stderr, flush=True)
+        _trace_callee_resolution_8616(callee_addr, "retained-REUSE")
         return retained, None
     if resolution.remaining <= 0:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[closure-dbg] callee={callee_addr:#x} BUDGET remaining={resolution.remaining}", file=_sys.stderr, flush=True)
+        _trace_callee_resolution_8616(callee_addr, f"BUDGET remaining={resolution.remaining}")
         return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
     resolution.remaining -= 1
     prior_in_flight = resolution.in_flight
@@ -4665,9 +4732,7 @@ def _build_callee_closure_8616(
             callsite,
         )
         if route is None:
-            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-                import sys as _sys
-                print(f"[closure-dbg] callee={callee_addr:#x} route_failure={route_failure}", file=_sys.stderr, flush=True)
+            _trace_callee_resolution_8616(callee_addr, f"route_failure={route_failure}")
             return None, route_failure
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
@@ -4678,9 +4743,7 @@ def _build_callee_closure_8616(
         if _resolution_deadline_expired_8616(project, resolution.deadline):
             return None, EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED
         if closure is None:
-            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-                import sys as _sys
-                print(f"[closure-dbg] callee={callee_addr:#x} effect_closure=None", file=_sys.stderr, flush=True)
+            _trace_callee_resolution_8616(callee_addr, "effect_closure=None")
             return None, EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
     finally:
         resolution.in_flight = prior_in_flight
@@ -4841,37 +4904,9 @@ def _bind_direct_call_target_8616(
     if direct_evidence_deadline_expired_8616(project):
         return None, True
     if premise is None:
-        # The caller's own premise cannot be derived here (a root declared
-        # caller's construction is exactly what this collection serves).
-        # Its declared admission still carries the byte-verified runtime
-        # entry selectors: offer the seed window — a selector-window
-        # discharge only, authenticated by the binding producer against
-        # this exact block, instruction, and coordinates.
-        source = _invocation_premise_source_8616(project)
-        admission = (None if source is None
-                     else _function_entry_for_head_8616(source, artifact.function_addr))
-        if admission is None:
-            return binding, False
-        from .declared_selector_invariant import declared_seed_selector_window_8616
-
-        seed_window = declared_seed_selector_window_8616(
-            admission, block, instruction,
-            coordinates.callsite_addr, coordinates.target_addr, coordinates.next_addr,
-        )
-        if seed_window is None:
-            return binding, False
-        binding = prove_direct_near_call_target_binding_at_coordinates_8616(
-            project,
-            block=block,
-            instruction=instruction,
-            coordinates=coordinates,
-            seed_window=seed_window,
-        )
-        return (
-            (None, True)
-            if direct_evidence_deadline_expired_8616(project)
-            else (binding, False)
-        )
+        # Entry CS alone does not prove CS survived the prefix. Retain the
+        # refusal until an invocation or a scoped selector proof is available.
+        return binding, False
     binding = prove_direct_near_call_target_binding_at_coordinates_8616(
         project,
         block=block,
@@ -5817,8 +5852,6 @@ def collect_entry_domain_call_preservations_8616(
                 )
                 for block, instruction in iter(calls)
             )
-            if universal_only:
-                return records
             # Second pass: a selector-window refusal or an incomplete callee
             # may need a caller-domain premise, and its census needs
             # the caller's complete in-flight record pool — including records
@@ -5830,7 +5863,8 @@ def collect_entry_domain_call_preservations_8616(
             # proof returns, so no candidate can consume its in-flight result.
             # A refused retry retains one typed record, not a doubled ledger.
             if (
-                not direct_evidence_deadline_expired_8616(project)
+                not universal_only
+                and not direct_evidence_deadline_expired_8616(project)
                 and any(
                     _entry_retry_phase_8616(record, declared_entry=True) is not None
                     for record in iter(records)

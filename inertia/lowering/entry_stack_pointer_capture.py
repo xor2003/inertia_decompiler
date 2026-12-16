@@ -13,8 +13,9 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
+import os
 import typing
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from enum import StrEnum
 from typing import Protocol, cast
 
@@ -38,6 +39,8 @@ from inertia.semantics.numeric_stack_pointer_returns import (
 
 from .c_ast_utils import _iter_c_nodes_deep_8616
 from .gp_register_state import _record_runtime_gp_global_8616, runtime_gp_state_expr_8616
+from .packed_flags_state import _FlagsCodegen8616, _is_runtime_flags_read_8616
+from .physical_registers import physical_register_view_8616
 
 _CAPTURE_TAG = "inertia_entry_sp_capture_8616"
 _WORD_MASK = 0xffff
@@ -87,7 +90,7 @@ class ScopedCallPositionAuthority8616:
         """Keep the live authority when copying syntax in this process."""
         return self
 
-    def __deepcopy__(self, memo: object) -> ScopedCallPositionAuthority8616:
+    def __deepcopy__(self, memo: dict[int, object]) -> ScopedCallPositionAuthority8616:
         """Copy syntax without cloning or downgrading its proof capability."""
         memo[id(self)] = self
         return self
@@ -144,11 +147,12 @@ class ScopedCallPositionAuthority8616:
         return fresh.failure is None and operator.eq(fresh.proof, position)
 
 
-EntryStackPointerUse8616 = typing.TypeAliasType("EntryStackPointerUse8616", (
+EntryStackPointerUse8616 = typing.TypeAliasType(  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
+    "EntryStackPointerUse8616",
     NumericStackPointerReturn8616
     | CallStackPosition8616
-    | ScopedCallPositionAuthority8616
-))
+    | ScopedCallPositionAuthority8616,
+)
 
 
 class EntryStackPointerCaptureFailure8616(StrEnum):
@@ -165,7 +169,7 @@ class EntryStackPointerCapture8616:
     """Candidate capture scope and uses; current source and initializer must verify."""
 
     function_addr: cython.longlong
-    uses: object
+    uses: tuple[EntryStackPointerUse8616, ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -255,27 +259,42 @@ def _same_local(node: object, value: c.CVariable) -> cython.bint:
 
 
 
-def _capture_is_immutable(root: object, assignment: c.CAssignment) -> cython.bint:
-    """Require one dominating definition and no address-taking of the local."""
-    node: object
-    value = assignment.lhs
-    if not isinstance(value, c.CVariable) or not _same_local(value, value):
+def _entry_initializer_8616(statement: object) -> bool:
+    """Allow only side-effect-free sibling inputs before the authenticated SP read."""
+    if not isinstance(statement, c.CAssignment):
         return False
-    writes = [node for node in builtins.iter(_iter_c_nodes_deep_8616(root))
-              if isinstance(node, c.CAssignment) and _same_local(node.lhs, value)]
-    if writes != [assignment]:
+    lhs, rhs = statement.lhs, statement.rhs
+    if isinstance(lhs, c.CVariable) and isinstance(lhs.variable, SimTemporaryVariable):
+        return isinstance(rhs, c.CConstant) or (
+            isinstance(rhs, c.CVariable) and isinstance(rhs.variable, SimMemoryVariable)
+        )
+    if not _is_runtime_flags_read_8616(rhs):
         return False
-    for node in _iter_c_nodes_deep_8616(root):
-        # Only the address-of operator takes the local's address. A negation above
-        # a call context that branches on a call result merely reads the capture;
-        # refusing it there republishes the capture under a new temporary and
-        # turns every published context stale.
-        if isinstance(node, c.CUnaryOp) and node.op == "Reference" and any(
-            _same_local(child, value) for child in builtins.iter(_iter_c_nodes_deep_8616(node))
-        ):
-            return False
-    return True
+    view = physical_register_view_8616(lhs)
+    project = cast(_FlagsCodegen8616, statement.codegen).project
+    if view is None or project is None:
+        return False
+    return (view.reg_offset, view.width) == project.arch.registers.get("flags")
 
+
+def _is_entry_definition_8616(root: c.CStatements, assignment: c.CAssignment) -> bool:
+    """A top-level write must dominate uses, with no branch, effect or earlier SP write."""
+    for statement in root.statements:
+        if statement is assignment:
+            return True
+        if not _entry_initializer_8616(statement):
+            return False
+    return False
+
+
+def _capture_address_taken_8616(root: object, value: c.CVariable) -> bool:
+    """Recognize an escaping address separately from a changed definition."""
+    for node in _iter_c_nodes_deep_8616(root):
+        if isinstance(node, c.CUnaryOp) and node.op == "Reference" and any(
+            _same_local(child, value) for child in _iter_c_nodes_deep_8616(node)
+        ):
+            return True
+    return False
 
 
 @cython.ccall
@@ -303,110 +322,90 @@ def is_entry_stack_pointer_projection_8616(expression: object, value: c.CVariabl
 
 
 
-@cython.ccall
 def _existing_capture_value_8616(
     function: StackPointerCaptureFunction8616, assignment: c.CAssignment, expected: c.CExpression,
+    *, allow_escape: bool = False,
 ) -> c.CVariable | None:
-    """Authenticate the initializer and storage without changing native state."""
+    """Authenticate the unique entry definition before deciding whether it can be shared."""
     root = function.statements
-    marker = assignment.tags[_CAPTURE_TAG]
-    if not isinstance(root, c.CStatements) or not root.statements:
-        return None
-    # The capture must remain a top-level entry-block statement. Sibling
-    # lowerings legitimately prepend their own entry-block statements
-    # (packed-flags initializers, GP-lane publications) AFTER the capture
-    # was published, displacing it off position zero; a capture displaced
-    # into a nested body (loop, branch) is conditional evidence and still
-    # refuses.
-    entry_position = False
-    for statement in iter(root.statements):
-        if statement is assignment:
-            entry_position = True
-            break
-    if not entry_position:
+    marker = assignment.tags.get(_CAPTURE_TAG)
+    if not isinstance(root, c.CStatements) or not _is_entry_definition_8616(root, assignment):
         return None
     if (not isinstance(marker, EntryStackPointerCapture8616)
-            or operator.ne(marker.function_addr, function.addr) or not _same_runtime_read(assignment.rhs, expected)
-            or not _capture_is_immutable(root, assignment)):
+            or marker.function_addr != function.addr or not _same_runtime_read(assignment.rhs, expected)):
         return None
-    return cast(c.CVariable, assignment.lhs)
+    value = assignment.lhs
+    if not isinstance(value, c.CVariable) or not _same_local(value, value):
+        return None
+    for node in _iter_c_nodes_deep_8616(root):
+        if isinstance(node, c.CAssignment) and node is not assignment and _same_local(node.lhs, value):
+            return None
+    if not allow_escape and _capture_address_taken_8616(root, value):
+        return None
+    return value
+
+
+def _fresh_temporary_id_8616(
+    function: StackPointerCaptureFunction8616, nodes: tuple[object, ...], preferred_tmp_id: int,
+) -> int:
+    """Preserve a regenerated wrapper's temporary id only while it is unoccupied."""
+    used = {node.variable.tmp_id for node in nodes
+            if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)}
+    used.update(var.tmp_id for var in function.variables_in_use if isinstance(var, SimTemporaryVariable))
+    if preferred_tmp_id >= 0:
+        if preferred_tmp_id not in used:
+            return preferred_tmp_id
+        path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+        if path:
+            holders = [node for node in nodes if isinstance(node, c.CVariable)
+                       and isinstance(node.variable, SimTemporaryVariable)
+                       and node.variable.tmp_id == preferred_tmp_id]
+            shapes = tuple(type(holder).__name__ for holder in holders[:4])
+            with open(path, "a") as stream:
+                stream.write(f"[pass] PT preferred={preferred_tmp_id} occupied holders={len(holders)} "
+                             f"shapes={shapes} used={tuple(sorted(used))[:12]}\n")
+    return max(used, default=-1) + 1
 
 
 def _prepare_entry_capture(
-    codegen: object, function: StackPointerCaptureFunction8616, nodes: object,
-    captures: object, ordered_proofs: object,
-    preferred_tmp_id: cython.longlong = -1,
-) -> tuple[c.CVariable | None, cython.longlong, EntryStackPointerCaptureFailure8616 | None]:
-    """Verify an existing entry capture or publish one fresh scalar local."""
-    expected: object
-    value: object
+    codegen: object, function: StackPointerCaptureFunction8616, nodes: tuple[object, ...],
+    captures: list[c.CAssignment], marker: EntryStackPointerCapture8616,
+    preferred_tmp_id: int = -1,
+) -> tuple[c.CVariable | None, int, EntryStackPointerCaptureFailure8616 | None]:
+    """Only a missing definition or a valid but escaped local permits a new read."""
     root = function.statements
     expected = runtime_gp_state_expr_8616("sp", codegen=codegen, function_addr=function.addr)
     if expected is None:
         return None, 0, EntryStackPointerCaptureFailure8616.NO_ENTRY_SEQUENCE
     if captures:
-        assignment = captures[0]
-        marker = assignment.tags[_CAPTURE_TAG]
-        value = _existing_capture_value_8616(function, assignment, expected)
-        if value is None or not isinstance(marker, EntryStackPointerCapture8616):
-            # A regeneration can leave a stale capture node whose initializer
-            # no longer authenticates; that is this owner's own dead
-            # publication, so it is removed and a fresh authenticated capture
-            # is published in its place instead of refusing forever.
-            if not isinstance(root, c.CStatements):
-                return None, 0, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
-            stale = set(id(node) for node in iter(captures))
-            root.statements = [node for node in iter(root.statements)
-                               if id(node) not in stale]
-            captures = ()
-    if not captures:
-        if not isinstance(root, c.CStatement):
-            return None, 0, EntryStackPointerCaptureFailure8616.NO_ENTRY_SEQUENCE
-        used = {node.variable.tmp_id for node in iter(nodes)
-                if isinstance(node, c.CVariable) and isinstance(node.variable, SimTemporaryVariable)}
-        used.update(var.tmp_id for var in iter(function.variables_in_use) if isinstance(var, SimTemporaryVariable))
-        fresh_id = max(used, default=-1) + 1
-        if preferred_tmp_id >= 0 and preferred_tmp_id in used:
-            import os as _pt_os
-
-            if _pt_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-                holders = [
-                    node for node in iter(nodes)
-                    if isinstance(node, c.CVariable)
-                    and isinstance(node.variable, SimTemporaryVariable)
-                    and operator.eq(node.variable.tmp_id, preferred_tmp_id)
-                ]
-                with open(_pt_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_f:
-                    _pt_f.write(
-                        "[pass] PT preferred=%d occupied holders=%d shapes=%s used=%s\n"
-                        % (preferred_tmp_id, len(holders),
-                           tuple(type(h).__name__ for h in holders[:4]),
-                           tuple(sorted(used))[:12]))
-        if preferred_tmp_id >= 0 and preferred_tmp_id not in used and fresh_id != preferred_tmp_id:
-            # Wrapper markers retain the capture identity across regenerations;
-            # reusing their recorded temporary id keeps every existing binding
-            # current instead of renumbering the capture out from under them.
-            fresh_id = preferred_tmp_id
-        temporary = SimTemporaryVariable(fresh_id, 2)
-        word_type = SimTypeShort(False)
-        value = c.CVariable(temporary, variable_type=word_type, codegen=codegen)
-        assignment = c.CAssignment(value, expected, codegen=codegen,
-                                  tags={_CAPTURE_TAG: EntryStackPointerCapture8616(function.addr, ordered_proofs)})
-        if isinstance(root, c.CStatements):
-            root.statements = [assignment, *root.statements]
-        else:
-            function.statements = c.CStatements([assignment, root], codegen=codegen)
-        function.variables_in_use[temporary] = value
-        assert value.variable_type is not None
-        function.variable_manager.set_variable_type(temporary, value.variable_type)
-        _record_runtime_gp_global_8616(codegen, "esp")
-        changed = 1
+        previous = captures[0]
+        value = _existing_capture_value_8616(function, previous, expected, allow_escape=True)
+        if value is None:
+            return None, 0, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE
+        if not _capture_address_taken_8616(root, value):
+            changed = int(previous.tags[_CAPTURE_TAG] != marker)
+            if changed:
+                previous.tags[_CAPTURE_TAG] = marker
+            return value, changed, None
+    if not isinstance(root, c.CStatement):
+        return None, 0, EntryStackPointerCaptureFailure8616.NO_ENTRY_SEQUENCE
+    fresh_id = _fresh_temporary_id_8616(function, nodes, preferred_tmp_id)
+    temporary = SimTemporaryVariable(fresh_id, 2)
+    value = c.CVariable(temporary, variable_type=SimTypeShort(False), codegen=codegen)
+    assignment = c.CAssignment(value, expected, codegen=codegen, tags={_CAPTURE_TAG: marker})
+    if isinstance(root, c.CStatements):
+        root.statements = [assignment, *root.statements]
     else:
-        changed = int(operator.ne(marker.uses, ordered_proofs))
-        if changed:
-            assignment.tags[_CAPTURE_TAG] = EntryStackPointerCapture8616(function.addr, ordered_proofs)
-    return value, changed, None
-
+        function.statements = c.CStatements([assignment, root], codegen=codegen)
+    if captures:
+        # Escaped storage may still be read by the old expression. Retire only
+        # its authority to supply a new consumer, never its defining write.
+        del captures[0].tags[_CAPTURE_TAG]
+    function.variables_in_use[temporary] = value
+    assert value.variable_type is not None
+    function.variable_manager.set_variable_type(temporary, value.variable_type)
+    _record_runtime_gp_global_8616(codegen, "esp")
+    return value, 1, None
 
 
 class _CodegenCapture8616(Protocol):
@@ -414,6 +413,7 @@ class _CodegenCapture8616(Protocol):
 
     cfunc: StackPointerCaptureFunction8616 | None
     _inertia_vex_ir_artifact: IRFunctionArtifact | None
+    _inertia_last_entry_capture_marker_8616: EntryStackPointerCapture8616 | None
 
 
 @cython.ccall
@@ -468,7 +468,7 @@ def _use_is_current(
     return call_stack_position_is_current_8616(source, use)
 
 
-def _retained_uses(captures: object) -> object:
+def _retained_uses(captures: list[c.CAssignment]) -> tuple[EntryStackPointerUse8616, ...] | None:
     """Admit at most one explicit owned marker, preserving every prior consumer."""
     if not captures:
         return ()
@@ -480,11 +480,11 @@ def _retained_uses(captures: object) -> object:
     if not all(isinstance(use, (NumericStackPointerReturn8616, CallStackPosition8616,
                                 ScopedCallPositionAuthority8616)) for use in iter(marker.uses)):
         return None
-    return marker.uses
+    return cast(tuple[EntryStackPointerUse8616, ...], marker.uses)
 
 
 def prepare_entry_stack_pointer_capture_8616(
-    codegen: object, source: IRFunctionArtifact, uses: object,
+    codegen: object, source: IRFunctionArtifact, uses: Iterable[EntryStackPointerUse8616],
     *, preferred_tmp_id: cython.longlong = -1,
     scoped_context: ScopedCallStackContext8616 | None = None,
     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
@@ -498,9 +498,7 @@ def prepare_entry_stack_pointer_capture_8616(
     domain — omitting either keeps every retained scoped use unproven and
     refuses the capture.
     """
-    function: object
-    retained: object
-    value: object
+    uses = tuple(uses)
     function = cast(_CodegenCapture8616, codegen).cfunc
     if function is None:
         return None if not uses else EntryStackPointerCaptureResult8616(
@@ -522,32 +520,22 @@ def prepare_entry_stack_pointer_capture_8616(
             _use_is_current(source, use, scoped_context, scoped_caller_scope) for use in iter(combined_uses)):
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.SOURCE_CHANGED)
     combined = tuple(sorted(combined_uses, key=_use_order))
+    marker = EntryStackPointerCapture8616(function.addr, combined)
     value, changed, failure = _prepare_entry_capture(
-        codegen, function, nodes, captures, combined, preferred_tmp_id)
+        codegen, function, nodes, captures, marker, preferred_tmp_id)
     if value is not None and changed:
         function.refresh()
-    carrier = cast(typing.Any, codegen)
     if value is not None and failure is None:
-        for node in builtins.iter(nodes):
-            if isinstance(node, c.CAssignment) and _CAPTURE_TAG in node.tags:
-                marker = node.tags[_CAPTURE_TAG]
-                if isinstance(marker, EntryStackPointerCapture8616):
-                    carrier._inertia_last_entry_capture_marker_8616 = marker
-                break
+        cast(_CodegenCapture8616, codegen)._inertia_last_entry_capture_marker_8616 = marker
     return EntryStackPointerCaptureResult8616(value, changed, True, failure)
 
 
 def _esp_revalidate_probe_8616(reason: object) -> None:
     """Dump one capture-revalidation refusal cause when diagnostics are on."""
-    import os as _esp_os
-
-    if not _esp_os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        return
-    try:
-        with open(_esp_os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _esp_f:
-            _esp_f.write("[pass] ESP %s\n" % (reason,))
-    except OSError:
-        pass
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        with open(path, "a") as stream:
+            stream.write(f"[pass] ESP {reason}\n")
 
 
 def revalidate_entry_stack_pointer_capture_8616(
@@ -575,7 +563,10 @@ def revalidate_entry_stack_pointer_capture_8616(
     function = cast(_CodegenCapture8616, codegen).cfunc
     if function is None or operator.ne(function.addr, source.function_addr):
         return None
-    marker = getattr(cast(typing.Any, codegen), "_inertia_last_entry_capture_marker_8616", None)
+    try:
+        marker = cast(_CodegenCapture8616, codegen)._inertia_last_entry_capture_marker_8616
+    except AttributeError:
+        marker = None
     if not isinstance(marker, EntryStackPointerCapture8616) or operator.ne(marker.function_addr, function.addr):
         _esp_revalidate_probe_8616("marker-missing")
         return None
@@ -586,9 +577,9 @@ def revalidate_entry_stack_pointer_capture_8616(
         codegen, source, marker.uses,
         scoped_context=scoped_context, scoped_caller_scope=scoped_caller_scope,
         preferred_tmp_id=preferred_tmp_id)
-    _esp_revalidate_probe_8616("republish failure=%s value=%s"
-                               % (getattr(getattr(republished, "failure", None), "value", None),
-                                  getattr(republished, "value", None) is not None))
+    reason = republished.failure if republished is not None else None
+    published = republished is not None and republished.value is not None
+    _esp_revalidate_probe_8616(f"republish failure={reason} value={published}")
     if republished is None or republished.failure is not None or republished.value is None:
         return None
     return observe_entry_stack_pointer_capture_8616(
@@ -601,7 +592,7 @@ class EntryStackPointerCaptureObservation8616:
 
     assignment: c.CAssignment
     value: c.CVariable
-    uses: object
+    uses: tuple[EntryStackPointerUse8616, ...]
 
 
 def observe_entry_stack_pointer_capture_8616(
@@ -616,9 +607,6 @@ def observe_entry_stack_pointer_capture_8616(
     and caller domain; without both a capture carrying scoped evidence
     observes as unproven.
     """
-    expected: object
-    function: object
-    value: object
     function = cast(_CodegenCapture8616, codegen).cfunc
     if function is None or operator.ne(function.addr, source.function_addr) or not _published_source_is_current_8616(codegen, source):
         return None

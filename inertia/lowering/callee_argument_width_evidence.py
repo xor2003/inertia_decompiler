@@ -9,11 +9,13 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from enum import StrEnum
+
+import cython
 
 from inertia.ir.core import AddressStatus, IRAddress, MemSpace, SegmentOrigin
 from inertia.semantics.callsite_summary import CallsiteSummary8616, logical_argument_widths_from_callsite_8616
@@ -23,8 +25,6 @@ from .callee_argument_count_evidence import (
     CalleeArgumentCountEvidence8616,
     collect_callee_argument_count_evidence_8616,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "CalleeArgumentWidthEvidence8616",
@@ -89,7 +89,7 @@ class CalleeArgumentWidthEvidence8616:
             return False
         if not self._census_counts_clean_8616():
             return False
-        return operator.eq(len(self.argument_storage), self.argument_count)
+        return bool(operator.eq(len(self.argument_storage), self.argument_count))
 
     @property
     def argument_widths(self) -> tuple[cython.longlong, ...]:
@@ -108,7 +108,7 @@ class CalleeArgumentWidthEvidence8616:
 
 @cython.ccall
 def _widths_by_offset_8616(
-    widths: object,
+    widths: tuple[int, ...],
     first_argument_bp_offset: cython.longlong = 4,
 ) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
     """Map source-order argument widths onto the callee's BP argument storage."""
@@ -122,7 +122,7 @@ def _widths_by_offset_8616(
 
 
 def _argument_storage_8616(
-    widths_by_offset: object,
+    widths_by_offset: tuple[tuple[int, int], ...],
 ) -> tuple[IRAddress, ...]:
     """Build exact callee `SS:BP+offset` identities for source arguments."""
     return tuple(
@@ -141,11 +141,11 @@ def _argument_storage_8616(
 def _logical_widths_for_proven_count_8616(
     summary: CallsiteSummary8616,
     argument_count: cython.longlong,
-) -> object:
+) -> tuple[int, ...] | None:
     """Project widths after arity proof without requiring value provenance."""
-    widths: object
-    explicit_widths: object = summary.logical_arg_widths
-    physical_widths: object = summary.arg_widths
+    widths: tuple[int, ...] | None
+    explicit_widths: tuple[int, ...] = summary.logical_arg_widths
+    physical_widths: tuple[int, ...] = summary.arg_widths
     if explicit_widths:
         if (
             operator.ne(len(explicit_widths), argument_count)

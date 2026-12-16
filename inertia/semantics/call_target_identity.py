@@ -15,14 +15,14 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Mapping
 from typing import Protocol, cast
 
+import cython
+
 from inertia.lowering.analysis_helpers import canonicalize_x86_16_padding_call_target_8616
-import operator
 
 __all__ = (
     "normalize_x86_16_call_target_addr_8616",
@@ -58,7 +58,7 @@ class _FunctionSurface8616(Protocol):
     """Third-party angr function identity used by target resolution."""
 
     addr: cython.longlong
-    name: object
+    name: str
 
 
 class _FunctionManagerSurface8616(Protocol):
@@ -82,7 +82,7 @@ class _ProjectFunctionSurface8616(_ProjectAddressSurface8616, Protocol):
 
 
 @cython.ccall
-def _project_image_bounds_8616(project: object) -> object:
+def _project_image_bounds_8616(project: object) -> tuple[int, int] | None:
     """Return half-open linked image bounds from a third-party project."""
     try:
         loader = cast(_ProjectAddressSurface8616, project).loader
@@ -97,7 +97,7 @@ def _project_image_bounds_8616(project: object) -> object:
 
 
 @cython.ccall
-def _addr_in_image_bounds_8616(addr: cython.longlong, bounds: object) -> cython.bint:
+def _addr_in_image_bounds_8616(addr: cython.longlong, bounds: tuple[int, int] | None) -> cython.bint:
     """Return whether an address belongs to the supplied half-open image."""
     return bounds is not None and bounds[0] <= addr < bounds[1]
 
@@ -125,7 +125,7 @@ def _project_has_exact_target_evidence_8616(project: object, addr: cython.longlo
 def normalize_x86_16_direct_call_target_8616(
     target: cython.longlong,
     linked_base: int | None,
-    image_end: object,
+    image_end: int | None,
 ) -> int | None:
     """Normalize a direct target between linked and image-relative coordinates."""
     if isinstance(linked_base, int):

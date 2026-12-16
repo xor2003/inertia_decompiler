@@ -13,6 +13,7 @@ from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
 from inertia.ir.condition_ir import ConditionIR, ConditionSource
 from inertia.ir.core import IRBinaryValue, IRCondition, IRValue, MemSpace
 from inertia.lowering.condition_transfer import collect_typed_conditions_from_emulator_8616
+from tests.fixtures.x86_16_instruction_stream import decode_instruction_with_successors
 
 CODE_BASE = 0x4000
 BYTE_WIDTH = 8
@@ -494,10 +495,7 @@ def test_dec_jcc_does_not_mutate_disabled_affine_state(monkeypatch) -> None:
     monkeypatch.delenv("INERTIA_ENABLE_AFFINE_SWITCH_CONDITIONS", raising=False)
     monkeypatch.setattr(Instruction_ANY, "_inertia_condition_index_reg_state_8616", {})
     monkeypatch.setattr(Instruction_ANY, "_inertia_condition_reg_value_state_8616", {})
-    instruction = Instruction_ANY.__new__(Instruction_ANY)
-    instruction.addr = 0x4000
-    instruction.arch = Arch86_16()
-    instruction._future_instructions = (SimpleNamespace(simple_semantics=("jne", 0x4000)),)
+    instruction = decode_instruction_with_successors(bytes.fromhex("48 75 fd"))
     flag_inputs = []
     instruction.emu = SimpleNamespace(
         _inertia_current_block_addr=0x4000, update_eflags_dec=flag_inputs.append

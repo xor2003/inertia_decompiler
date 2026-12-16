@@ -1,6 +1,7 @@
 """Condition-chain proof failure must not authorize dropping boolean operands."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CBreak, CConstant, CContinue, CStatements, CUnaryOp
@@ -9,6 +10,7 @@ from angr.sim_type import SimTypeShort
 import inertia.structuring.condition_materialization as owner
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir.condition_ir import ConditionIR
+from tests.ir.source_module import load_source_module
 
 
 class _Codegen:
@@ -29,6 +31,7 @@ class _Codegen:
 @pytest.mark.parametrize("negated", [False, True])
 @pytest.mark.parametrize("chain_proven", [False, True])
 def test_failed_chain_proof_cannot_replace_compound_with_root(monkeypatch, operator, negated, chain_proven):
+    owner = load_source_module("inertia.structuring.condition_materialization")
     codegen = _Codegen()
     lhs = CConstant(3, SimTypeShort(False), codegen=codegen)
     rhs = CConstant(5, SimTypeShort(False), codegen=codegen)
@@ -46,10 +49,8 @@ def test_failed_chain_proof_cannot_replace_compound_with_root(monkeypatch, opera
     monkeypatch.setattr(owner, "_single_branch_orientation_8616", lambda *_args: True)
     monkeypatch.setattr(owner, "_first_tagged_ins_addr_8616", lambda _body: 0x130)
     monkeypatch.setattr(owner, "_first_tagged_block_addr_8616", lambda _body: 0x130)
-    monkeypatch.setattr(
-        owner, "_materialize_cfg_condition_chain_expr_8616",
-        lambda *_args: original if chain_proven else None,
-    )
+    materialize_chain = Mock(return_value=original if chain_proven else None)
+    monkeypatch.setattr(owner, "_materialize_cfg_condition_chain_expr_8616", materialize_chain)
     monkeypatch.setattr(owner, "materialize_condition_ir_expression_8616", lambda *_args: root_expression)
     monkeypatch.setattr(
         owner, "lower_call_output_stack_fields_in_condition_8616",
@@ -63,6 +64,7 @@ def test_failed_chain_proof_cannot_replace_compound_with_root(monkeypatch, opera
         {0x100: (0x110, 0x120), 0x110: (0x130,)},
     )
 
+    materialize_chain.assert_called()
     if chain_proven:
         assert result is original
         assert len(replayed) == 1

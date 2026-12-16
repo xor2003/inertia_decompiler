@@ -10,12 +10,12 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Sequence
 from typing import Any, Protocol, cast
 
+import cython
 from angr.sim_type import SimType, SimTypeFunction
 from capstone.x86_const import (
     X86_INS_ADD,
@@ -34,7 +34,6 @@ from .callee_pointer_contracts import (
     callee_pointer_argument_evidence_by_addr_8616,
     record_callee_pointer_argument_evidence_8616,
 )
-import operator
 
 __all__ = [
     "CalleePointerArgumentEvidence8616",
@@ -115,8 +114,8 @@ def _bounded_instructions_8616(
 
 @cython.ccall
 def _carrier_deref_scan_8616(
-    operands: object,
-    carriers: object,
+    operands: tuple[object, ...],
+    carriers: dict[int, int],
 ) -> tuple[cython.longlong, tuple[cython.longlong, ...], tuple[cython.longlong, ...], tuple[cython.longlong, ...]]:
     """Count direct and indexed carrier uses on memory operands."""
     base_offset: object
@@ -157,8 +156,8 @@ def _carrier_deref_scan_8616(
 @cython.ccall
 def _carrier_transfer_8616(
     insn_value: object,
-    operands: object,
-    carriers: object,
+    operands: tuple[object, ...],
+    carriers: dict[int, int],
 ) -> None:
     """Update register carrier provenance for one instruction."""
     insn = cast(Any, insn_value)
@@ -209,7 +208,7 @@ def _pointer_stack_offsets_8616(
         indexed_offsets.update(indexed)
         pointer_offsets.extend(pointer)
         _carrier_transfer_8616(insn, operands, carriers)
-    proven_offsets = tuple(sorted(tuple(set(pointer_offsets))))
+    proven_offsets = tuple(sorted(set(pointer_offsets)))
     unresolved_offsets = observed_offsets - set(proven_offsets)
     ambiguous_indexed = tuple(sorted(unresolved_offsets & indexed_offsets))
     ambiguous_displaced = tuple(sorted(unresolved_offsets - indexed_offsets))
@@ -219,15 +218,15 @@ def _pointer_stack_offsets_8616(
 @cython.ccall
 def _prototype_stack_offsets_8616(
     prototype: SimTypeFunction,
-) -> object:
+) -> dict[int, int] | None:
     """Map exact two-byte BP parameter slots to source argument indices."""
-    argument_type: object
+    argument_type: SimType
     index: object
     offsets: dict[cython.longlong, cython.longlong] = {}
     stack_offset = 4
     for index, argument_type in enumerate(tuple(prototype.args or ())):
         try:
-            size_bits = cast(SimType, argument_type).size
+            size_bits = argument_type.size
         except (AttributeError, ValueError):
             return None
         if not isinstance(size_bits, int) or size_bits <= 0 or size_bits % 8:
@@ -241,7 +240,7 @@ def _prototype_stack_offsets_8616(
 
 @cython.ccall
 def _contiguous_pointer_prefix_indices_8616(
-    pointer_offsets: object,
+    pointer_offsets: tuple[int, ...],
 ) -> tuple[cython.longlong, ...]:
     """Map only a contiguous two-byte pointer prefix without a prototype."""
     expected_offsets = tuple(
@@ -338,7 +337,7 @@ def apply_callee_pointer_argument_evidence_at_address_8616(
 @cython.ccall
 def callee_pointer_argument_is_proven_8616(
     project: object,
-    callee_name: object,
+    callee_name: str,
     argument_index: cython.longlong,
 ) -> cython.bint:
     """Return whether typed callee evidence proves one pointer argument."""
@@ -373,7 +372,7 @@ def callee_pointer_argument_is_proven_8616(
 def callee_pointer_argument_indices_at_address_8616(
     project: object,
     function_addr: cython.longlong,
-) -> object:
+) -> tuple[int, ...]:
     """Return exact binary-proven pointer argument indices for one address."""
     evidence: object
     evidence = callee_pointer_argument_evidence_at_address_8616(project, function_addr)

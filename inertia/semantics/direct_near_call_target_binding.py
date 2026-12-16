@@ -1,7 +1,7 @@
 # cython: language_level=3, infer_types=True
 """Prove a symbolic CS-relative near CALL target matches exact native bytes.
 
-Layer: Semantics (staged candidate; promote to ``semantics/`` on acceptance).
+Layer: Semantics.
 Responsibility: bind the typed IR call-control operand of one block-terminal
 CALL to the decoded E8 displacement and the authoritative callsite summary
 target. The binding closes only when the retained operand DAG is exactly the
@@ -38,15 +38,17 @@ CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
 
 import angr
+import cython
 import pyvex
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
@@ -86,10 +88,9 @@ from .direct_ret_call_effect import (
     direct_near_call_encoding_is_bound_8616,
     direct_near_call_target_is_bound_8616,
 )
-import dataclasses
-import operator
-import builtins
-DeclaredSelectorCallsite8616 = typing.TypeVar("DeclaredSelectorCallsite8616")
+
+if not TYPE_CHECKING:
+    DeclaredSelectorCallsite8616 = typing.TypeVar("DeclaredSelectorCallsite8616")
 
 if TYPE_CHECKING:
     from inertia.ir.declared_selector_invariant import DeclaredSelectorCallsite8616
@@ -293,7 +294,6 @@ class DirectNearCallTargetBinding8616:
     shape: DirectNearCallTargetShape8616 | None = None
     invocation: Real16CallInvocation8616 | None = None
     selector_binding: DeclaredSelectorCallsite8616 | None = None
-    seed_window: object = None
 
     @property
     def complete(self) -> cython.bint:
@@ -304,7 +304,7 @@ class DirectNearCallTargetBinding8616:
             and _retained_coordinate_facts_8616(self.callsite_addr, self.target_addr, self.shape)
             and _retained_selector_domain_8616(
                 self.callsite_addr, self.target_addr, self.invocation,
-                self.selector_binding, self.seed_window,
+                self.selector_binding,
             )
             and operator.eq(self.stats, DirectNearCallTargetBindingStats8616(1, 1, 1, 1, 0))
             and self.stats.closed
@@ -333,17 +333,6 @@ class DirectNearCallTargetBinding8616:
                     "target_addr": self.selector_binding.target_addr,
                     "next_addr": self.selector_binding.next_addr,
                     "incoming_cs": self.selector_binding.incoming_cs,
-                }
-            ),
-            "seed_window": (
-                None
-                if self.seed_window is None
-                else {
-                    "declared_seed": type(self.seed_window).__name__,
-                    "callsite_addr": self.seed_window.callsite_addr,
-                    "target_addr": self.seed_window.target_addr,
-                    "next_addr": self.seed_window.next_addr,
-                    "incoming_cs": self.seed_window.incoming_cs,
                 }
             ),
         }
@@ -427,26 +416,9 @@ def _retained_binding_fields_equal_8616(
             and operator.eq(offered.callsite_addr, checked.callsite_addr)
             and operator.eq(offered.target_addr, checked.target_addr)
         )
-    seed_offered, seed_checked = binding.seed_window, replayed.seed_window
-    if seed_offered is None or seed_checked is None:
-        seed_equal = seed_offered is None and seed_checked is None
-    else:
-        # A replayed proof rebuilds its seed window from the same admission;
-        # identity is coordinate equality — the same caller block/instruction
-        # and callsite/target/continuation extent under the same entry CS.
-        seed_equal = (
-            seed_offered.admission is seed_checked.admission
-            and seed_offered.block is seed_checked.block
-            and seed_offered.instruction is seed_checked.instruction
-            and operator.eq(seed_offered.callsite_addr, seed_checked.callsite_addr)
-            and operator.eq(seed_offered.target_addr, seed_checked.target_addr)
-            and operator.eq(seed_offered.next_addr, seed_checked.next_addr)
-            and operator.eq(seed_offered.incoming_cs, seed_checked.incoming_cs)
-        )
     return (
         invocation_equal
         and binding.selector_binding is replayed.selector_binding
-        and seed_equal
         and operator.eq(binding.stats, replayed.stats)
         and operator.eq(binding.shape, replayed.shape)
         and operator.eq(binding.callsite_addr, replayed.callsite_addr)
@@ -523,7 +495,6 @@ def _retained_selector_domain_8616(
     target: int | None,
     invocation: object,
     selector_binding: DeclaredSelectorCallsite8616 | None = None,
-    seed_window: object = None,
 ) -> cython.bint:
     """Recheck the selector-window obligation when a result is consumed.
 
@@ -538,14 +509,6 @@ def _retained_selector_domain_8616(
         return False
     if selector_binding is not None:
         return _retained_selector_projection_8616(callsite, target, selector_binding)
-    if seed_window is not None:
-        # A declared-entry seed discharges the window for its exact
-        # callsite/target extent; revalidate the coordinates on consumption.
-        return (
-            type(seed_window.callsite_addr) is int
-            and operator.eq(seed_window.callsite_addr, callsite)
-            and operator.eq(seed_window.target_addr, target)
-        )
     if _target_in_all_fetch_windows_8616(callsite, target):
         return True
     return bool(
@@ -1536,31 +1499,26 @@ def _selector_window_outcome_8616(
     coordinates: DirectNearCallCoordinates8616,
     shape: DirectNearCallTargetShape8616,
     *,
-    invocation: object,
+    invocation: Real16InvocationDomain8616 | None,
     target_kind: _TargetBindingKind8616,
-    invocation_consumer: object,
-    invocation_factory: object,
-    selector_binding: object,
-    seed_window: object = None,
-) -> object:
+    invocation_consumer: _DirectNearInvocationConsumer8616 | None,
+    invocation_factory: Callable[[], Real16CallInvocation8616 | None] | None,
+    selector_binding: DeclaredSelectorCallsite8616 | None,
+) -> (
+    DirectNearCallTargetBinding8616
+    | tuple[Real16CallInvocation8616 | None, DeclaredSelectorCallsite8616 | None]
+):
     """Discharge the selector-window obligation or return the refusal.
 
     Conflicting full-invocation and declared-selector authorizations refuse
     rather than silently choosing. The synchronous route checks mapped
     target bytes before the consumer or producer authentication, matching
     the existing invocation path; a refused projection leaves the window
-    unproved even when the target would fit every fetch window. A
-    declared-entry seed window is a third, structurally lighter
-    authorization: it conflicts with the other two exactly as they conflict
-    with each other and is authenticated against the same identity and
-    coordinate surfaces.
+    unproved even when the target would fit every fetch window.
     """
-    bound_invocation: object
-    bound_seed: object
-    bound_selector: object
     callsite_addr = coordinates.callsite_addr
     target_addr = coordinates.target_addr
-    if (selector_binding is not None or seed_window is not None) and (
+    if selector_binding is not None and (
         invocation is not None
         or invocation_consumer is not None
         or invocation_factory is not None
@@ -1576,7 +1534,7 @@ def _selector_window_outcome_8616(
     # invalidate the caller census whose exact capture it hands back to IR.
     synchronous = (
         invocation_consumer is not None or invocation_factory is not None
-        or selector_binding is not None or seed_window is not None
+        or selector_binding is not None
     )
     if synchronous and not _target_bytes_bound_8616(project, coordinates, target_kind):
         return _refuse_8616(
@@ -1587,29 +1545,16 @@ def _selector_window_outcome_8616(
             shape=shape,
         )
     bound_invocation = None
-    bound_seed = None
     bound_selector = None
-    if selector_binding is not None and seed_window is not None:
-        return _refuse_8616(
-            callsite_addr, target_addr,
-            DirectNearCallTargetBindingFailure8616.SELECTOR_AUTHORIZATION_CONFLICT,
-            normalized=True,
-            classified=True,
-            shape=shape,
-        )
     if selector_binding is not None:
         bound_selector = _bound_declared_selector_8616(
             project, block, instruction, coordinates, selector_binding,
-        )
-    elif seed_window is not None:
-        bound_seed = _bound_declared_seed_window_8616(
-            project, block, instruction, coordinates, seed_window,
         )
     else:
         bound_invocation = _bound_selector_invocation_8616(
             project, block, coordinates, invocation, invocation_consumer, invocation_factory,
         )
-    if bound_invocation is None and bound_selector is None and bound_seed is None and (
+    if bound_invocation is None and bound_selector is None and (
         synchronous or not _target_in_all_fetch_windows_8616(callsite_addr, target_addr)
     ):
         return _refuse_8616(
@@ -1625,41 +1570,7 @@ def _selector_window_outcome_8616(
             classified=True,
             shape=shape,
         )
-    return bound_invocation, bound_selector, bound_seed
-
-
-@cython.ccall
-def _bound_declared_seed_window_8616(
-    project: object,
-    block: IRBlock,
-    instruction: IRInstr,
-    coordinates: DirectNearCallCoordinates8616,
-    seed_window: object,
-) -> object:
-    """Authenticate one offered declared-entry seed window.
-
-    The seed must name this exact project, block, and instruction and match
-    the callsite/target/continuation coordinates; its incoming CS window
-    must still cover the whole call extent against the live arithmetic.
-    The admission's own byte verification happened at intake; nothing here
-    re-derives it, and no scope or invocation authority is granted.
-    """
-    from inertia.ir.declared_selector_invariant import DeclaredSeedSelectorWindow8616
-
-    if type(seed_window) is not DeclaredSeedSelectorWindow8616:
-        return None
-    if (
-        seed_window.block is not block
-        or seed_window.instruction is not instruction
-        or not _selector_projection_coordinates_8616(seed_window, coordinates)
-    ):
-        return None
-    base = seed_window.incoming_cs << 4
-    extent_low = min(coordinates.callsite_addr, coordinates.next_addr, coordinates.target_addr)
-    extent_high = max(coordinates.callsite_addr, coordinates.next_addr, coordinates.target_addr)
-    if not (base <= extent_low and extent_high <= base + 0xFFFF):
-        return None
-    return seed_window
+    return bound_invocation, bound_selector
 
 
 @cython.ccall
@@ -1707,7 +1618,6 @@ def _prove_binding_core_8616(
     invocation_consumer: _DirectNearInvocationConsumer8616 | None = None,
     invocation_factory: Callable[[], Real16CallInvocation8616 | None] | None = None,
     selector_binding: DeclaredSelectorCallsite8616 | None = None,
-    seed_window: object = None,
 ) -> DirectNearCallTargetBinding8616:
     """Bind the symbolic CALL operand to the proven coordinate triple.
 
@@ -1739,11 +1649,11 @@ def _prove_binding_core_8616(
         project, block, instruction, coordinates, shape,
         invocation=invocation, target_kind=target_kind,
         invocation_consumer=invocation_consumer, invocation_factory=invocation_factory,
-        selector_binding=selector_binding, seed_window=seed_window,
+        selector_binding=selector_binding,
     )
     if isinstance(outcome, DirectNearCallTargetBinding8616):
         return outcome
-    bound_invocation, bound_selector, bound_seed = outcome
+    bound_invocation, bound_selector = outcome
     return DirectNearCallTargetBinding8616(
         callsite_addr=callsite_addr,
         target_addr=target_addr,
@@ -1753,7 +1663,6 @@ def _prove_binding_core_8616(
         shape=shape,
         invocation=bound_invocation,
         selector_binding=bound_selector,
-        seed_window=bound_seed,
     )
 
 
@@ -1979,7 +1888,6 @@ def prove_direct_near_call_target_binding_at_coordinates_8616(
     coordinates: DirectNearCallCoordinates8616,
     invocation: Real16InvocationDomain8616 | None = None,
     selector_binding: DeclaredSelectorCallsite8616 | None = None,
-    seed_window: object = None,
 ) -> DirectNearCallTargetBinding8616:
     """Shared owner: bind the symbolic CALL operand to typed coordinates.
 
@@ -1998,7 +1906,7 @@ def prove_direct_near_call_target_binding_at_coordinates_8616(
         return identity
     return _prove_binding_core_8616(
         project, block, instruction, coordinates, invocation=invocation,
-        selector_binding=selector_binding, seed_window=seed_window,
+        selector_binding=selector_binding,
     )
 
 

@@ -49,6 +49,7 @@ from angr.sim_variable import (
 )
 
 from inertia.lowering.c_ast_utils import _iter_c_node_children_8616, _structured_slot_names_8616
+from inertia.lowering.outgoing_stack_store_coordinates import REGISTER_SAVE_BYTE_TAG_8616
 from inertia.lowering.stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
 from inertia.postprocess.decompiler_postprocess_utils import _iter_c_nodes_deep_8616, _same_c_expression_8616
 
@@ -215,10 +216,11 @@ class _DeadCodeEliminationRun8616:
                 _dynamic_dce_setattr_8616(self.codegen, self.counter, 0)
         return False, None
 
-    def _bump_codegen_counter_8616(self, name: object) -> None:
-        """Increment a dynamic codegen diagnostic counter."""
+    def _bump_codegen_counter_8616(self, name: str, count: int = 1) -> None:
+        """Add newly materialized evidence to a cumulative diagnostic counter."""
         # Dynamic codegen compatibility boundary.
-        _dynamic_dce_setattr_8616(self.codegen, name, int(_dynamic_dce_getattr_8616(self.codegen, name, 0)) + 1)
+        previous = int(_dynamic_dce_getattr_8616(self.codegen, name, 0))
+        _dynamic_dce_setattr_8616(self.codegen, name, previous + count)
 
     def run_8616_part1(self) -> tuple[cython.bint, object]:
         """Initialize run counters and protected-key containers."""
@@ -254,13 +256,11 @@ class _DeadCodeEliminationRun8616:
             return ("ident", ident)
         return ("var", id(var))
 
-    def _dirty_key(self, node: object) -> object:
+    def _dirty_key(self, node: object) -> tuple[str, int | str] | None:
         if type(node).__name__ != "CDirtyExpression":
             return None
         dirty = self._safe_attr(node, "dirty", None)
-        dirty_text = ""
-        with contextlib.suppress(Exception):
-            dirty_text = str(dirty)
+        dirty_text = str(dirty)
         if dirty_text and " object at " not in dirty_text and not dirty_text.startswith("namespace("):
             return ("dirty_text", dirty_text)
         dirty_name = self._safe_attr(dirty, "name", None)
@@ -313,7 +313,7 @@ class _DeadCodeEliminationRun8616:
             _dynamic_dce_getattr_8616(self.codegen, "_inertia_dce_allow_storage_free_dirty_8616", False)
         )
 
-    def _node_key(self, node: object) -> object:
+    def _node_key(self, node: object) -> tuple[str, int | str] | None:
         if isinstance(node, CVariable):
             return self._var_key(node)
         return self._dirty_key(node)
@@ -338,7 +338,7 @@ class _DeadCodeEliminationRun8616:
                 return None
         return None
 
-    def _var_name(self, node: CVariable) -> object:
+    def _var_name(self, node: CVariable) -> str:
         var = _dynamic_dce_getattr_8616(node, "variable", None)
         name = _dynamic_dce_getattr_8616(var, "name", None)
         if isinstance(name, str) and name:
@@ -374,7 +374,7 @@ class _DeadCodeEliminationRun8616:
                 return True
         return False
 
-    def _call_name_8616(self, call: CFunctionCall) -> object:
+    def _call_name_8616(self, call: CFunctionCall) -> str | None:
         target = _dynamic_dce_getattr_8616(call, "callee_target", None)
         if isinstance(target, str) and target:
             return target
@@ -504,14 +504,17 @@ class _DeadCodeEliminationRun8616:
         return isinstance(var, SimStackVariable) and var.base == "bp" and var.offset == 0
 
     def _expr_is_pure_local_value_8616(self, expr: object) -> cython.bint:
+        """Require a typed local base for projections that contain memory-shaped nodes."""
         node: object
+        if isinstance(expr, CVariableField) or (isinstance(expr, CUnaryOp) and expr.op == "Dereference"):
+            return self._expr_value_purity_8616(expr) is DceValuePurity8616.LOCAL_VALUE
         if expr is None or self._rhs_has_side_effects(expr):
             return False
         for node in self._iter_with_root(expr):
             if self._pure_local_node_gate_8616(node):
                 return False
         return True
-    def _discardable_dead_node_gate_8616(self, node: object) -> object:
+    def _discardable_dead_node_gate_8616(self, node: object) -> tuple[bool, bool]:
         """Return (reject, discardable_artifact) for one scanned expression node."""
         if isinstance(node, CAssignment):
             return True, False
@@ -662,7 +665,7 @@ class _DeadCodeEliminationRun8616:
 
     def _expr_value_purity_8616(self, 
         expr: object,
-        visiting: object = None,
+        visiting: set[int] | None = None,
     ) -> DceValuePurity8616:
         """Classify RHS purity, refusing cyclic C-AST expression graphs."""
         if expr is None or self._rhs_has_side_effects(expr):
@@ -677,7 +680,7 @@ class _DeadCodeEliminationRun8616:
         finally:
             active.remove(marker)
 
-    def _expr_value_purity_dispatch_8616(self, expr: object, active: object) -> DceValuePurity8616:
+    def _expr_value_purity_dispatch_8616(self, expr: object, active: set[int]) -> DceValuePurity8616:
         """Dispatch one expression node to its shape-specific purity arm."""
         if isinstance(expr, CConstant):
             return DceValuePurity8616.LOCAL_VALUE
@@ -697,7 +700,7 @@ class _DeadCodeEliminationRun8616:
             return self._unary_value_purity_8616(expr, active)
         return self._binary_value_purity_8616(expr, active)
 
-    def _typecast_value_purity_8616(self, expr: object, active: object) -> DceValuePurity8616:
+    def _typecast_value_purity_8616(self, expr: object, active: set[int]) -> DceValuePurity8616:
         """Classify purity for a type-cast wrapper by unwrapping its operand."""
         return self._expr_value_purity_8616(_dynamic_dce_getattr_8616(expr, "expr", None), active)
 
@@ -709,7 +712,7 @@ class _DeadCodeEliminationRun8616:
             else DceValuePurity8616.UNKNOWN
         )
 
-    def _binary_value_purity_8616(self, expr: object, active: object) -> DceValuePurity8616:
+    def _binary_value_purity_8616(self, expr: object, active: set[int]) -> DceValuePurity8616:
         """Classify purity for a pure binary-op by merging operand purities."""
         if not (
             isinstance(expr, CBinaryOp)
@@ -751,7 +754,7 @@ class _DeadCodeEliminationRun8616:
             else DceValuePurity8616.UNKNOWN
         )
 
-    def _variable_field_purity_8616(self, expr: object, active: object) -> DceValuePurity8616:
+    def _variable_field_purity_8616(self, expr: object, active: set[int]) -> DceValuePurity8616:
         """Classify purity for a struct/union field read against the active visit set."""
         base_purity = self._expr_value_purity_8616(
             _dynamic_dce_getattr_8616(expr, "variable", None),
@@ -771,7 +774,7 @@ class _DeadCodeEliminationRun8616:
             else DceValuePurity8616.UNKNOWN
         )
 
-    def _unary_value_purity_8616(self, expr: object, active: object) -> DceValuePurity8616:
+    def _unary_value_purity_8616(self, expr: object, active: set[int]) -> DceValuePurity8616:
         """Classify purity for a unary-op expression against the active visit set."""
         op = _dynamic_dce_getattr_8616(expr, "op", None)
         operand = _dynamic_dce_getattr_8616(expr, "operand", None)
@@ -980,20 +983,20 @@ class _DeadCodeEliminationRun8616:
                     _dynamic_dce_getattr_8616(next_assignment, "rhs", None),
                 )
                 if same_assignment:
-                    typing.cast(typing.Any, self.codegen).dce_duplicate_assignment_candidates = int(_dynamic_dce_getattr_8616(self.codegen, "dce_duplicate_assignment_candidates", 0)) + 1
+                    self._bump_codegen_counter_8616("dce_duplicate_assignment_candidates")
                     if self._adjacent_duplicate_assignment_is_definitely_dead_8616(stmt, next_stmt):
                         pruned_next_stmt, removed = self._remove_first_transparent_assignment_8616(
                             next_stmt,
                             next_assignment,
                         )
                         if not removed:
-                            typing.cast(typing.Any, self.codegen).dce_duplicate_assignment_refused = int(_dynamic_dce_getattr_8616(self.codegen, "dce_duplicate_assignment_refused", 0)) + 1
+                            self._bump_codegen_counter_8616("dce_duplicate_assignment_refused")
                             new_stmts.append(stmt)
                             i += 1
                             continue
-                        typing.cast(typing.Any, self.codegen).dce_candidates = int(_dynamic_dce_getattr_8616(self.codegen, "dce_candidates", 0)) + 1
-                        typing.cast(typing.Any, self.codegen).dce_deleted = int(_dynamic_dce_getattr_8616(self.codegen, "dce_deleted", 0)) + 1
-                        typing.cast(typing.Any, self.codegen).dce_duplicate_assignment_deleted = int(_dynamic_dce_getattr_8616(self.codegen, "dce_duplicate_assignment_deleted", 0)) + 1
+                        self._bump_codegen_counter_8616("dce_candidates")
+                        self._bump_codegen_counter_8616("dce_deleted")
+                        self._bump_codegen_counter_8616("dce_duplicate_assignment_deleted")
                         new_stmts.append(stmt)
                         if pruned_next_stmt is not None:
                             new_stmts.append(pruned_next_stmt)
@@ -1001,7 +1004,7 @@ class _DeadCodeEliminationRun8616:
                         block_changed = True
                         i += 2
                         continue
-                    typing.cast(typing.Any, self.codegen).dce_duplicate_assignment_refused = int(_dynamic_dce_getattr_8616(self.codegen, "dce_duplicate_assignment_refused", 0)) + 1
+                    self._bump_codegen_counter_8616("dce_duplicate_assignment_refused")
             new_stmts.append(stmt)
             i += 1
         if block_changed:
@@ -1052,7 +1055,7 @@ class _DeadCodeEliminationRun8616:
 
     def _debug_node_shape_8616(self, node: object) -> str:
         statements: object
-        def _expr_shape(expr: object, depth: cython.longlong = 0) -> object:
+        def _expr_shape(expr: object, depth: cython.longlong = 0) -> str:
             if expr is None:
                 return "None"
             name = type(expr).__name__
@@ -1088,7 +1091,7 @@ class _DeadCodeEliminationRun8616:
             parts.append("condition_and_nodes=[" + ",".join(self._debug_pair_shapes_8616(pairs, _expr_shape)) + "]")
         return " ".join(parts)
 
-    def _debug_node_attr_shapes_8616(self, node: object) -> object:
+    def _debug_node_attr_shapes_8616(self, node: object) -> list[str]:
         """Collect `attr=type` shape strings for the node's child attributes."""
         child: object
         attr: object
@@ -1110,7 +1113,7 @@ class _DeadCodeEliminationRun8616:
                 parts.append(f"{attr}={type(child).__name__}")
         return parts
 
-    def _debug_pair_shapes_8616(self, pairs: Iterable[object], expr_shape: Callable[[object], str]) -> object:
+    def _debug_pair_shapes_8616(self, pairs: Iterable[object], expr_shape: Callable[[object], str]) -> list[str]:
         """Format up to four condition->body pair shapes."""
         pair: object
         pair_shapes: list[str] = []
@@ -1154,21 +1157,21 @@ class _DeadCodeEliminationRun8616:
                     stack.append(stmt)  # noqa: PERF402
             self._push_block_children_8616(node, stack)
 
-    def _push_block_children_8616(self, node: object, stack: object) -> None:
+    def _push_block_children_8616(self, node: object, stack: list[object]) -> None:
         """Visit canonical structured children, including statement-valued headers."""
         attr: object
         for attr in _structured_slot_names_8616(node):
             value = _dynamic_dce_getattr_8616(node, attr, None)
             stack.extend(_iter_c_node_children_8616(value))
 
-    def _collect_stmt_reads(self, stmt: object) -> object:
+    def _collect_stmt_reads(self, stmt: object) -> set[tuple[str, int | str]]:
         """Consume typed reads in one statement and its non-body loop headers."""
         attr: object
         child: object
         reads = self._collect_for_header_reads_8616(stmt)
 
         def _collect_expr(expr: object) -> None:
-            key: object
+            key: tuple[str, int | str] | None
             node: object
             for node in self._iter_with_root(expr):
                 key = self._node_key(node)
@@ -1209,7 +1212,7 @@ class _DeadCodeEliminationRun8616:
         _collect_expr(stmt)
         return reads
 
-    def _collect_for_header_reads_8616(self, stmt: object) -> object:
+    def _collect_for_header_reads_8616(self, stmt: object) -> set[tuple[str, int | str]]:
         """Read loop headers as statements, excluding plain write destinations."""
         header: object
         header_statement: object
@@ -1232,7 +1235,7 @@ class _DeadCodeEliminationRun8616:
             or isinstance(lhs, (CFunctionCall, CIndexedVariable, CStructField, CTypeCast, CVariableField))
         )
 
-    def _stmt_condition_roots_8616(self, stmt: object) -> object:
+    def _stmt_condition_roots_8616(self, stmt: object) -> list[object]:
         """Collect the guard/condition expression roots of one statement."""
         child: object
         attr: object
@@ -1249,7 +1252,7 @@ class _DeadCodeEliminationRun8616:
                     condition_roots.append(pair[0])
         return condition_roots
 
-    def _collect_nested_stmt_reads(self, stmt: object) -> object:
+    def _collect_nested_stmt_reads(self, stmt: object) -> set[tuple[str, int | str]]:
         child: object
         node: object
         attr: object
@@ -1298,7 +1301,7 @@ class _DeadCodeEliminationRun8616:
         root: object,
     ) -> tuple[dict[tuple[str, int | str], cython.longlong], dict[cython.longlong, dict[tuple[str, int | str], cython.longlong]]]:
         block: object
-        key: object
+        key: tuple[str, int | str]
         stmt: object
         total_reads: dict[tuple[str, int | str], cython.longlong] = {}
         block_reads: dict[cython.longlong, dict[tuple[str, int | str], cython.longlong]] = {}
@@ -1307,7 +1310,6 @@ class _DeadCodeEliminationRun8616:
             for stmt in list(_dynamic_dce_getattr_8616(block, "statements", ()) or ()):
                 for key in self._collect_stmt_reads(stmt):
                     total_reads[key] = total_reads.get(key, 0) + 1
-                for key in self._collect_stmt_reads(stmt):
                     local_reads[key] = local_reads.get(key, 0) + 1
             block_reads[id(block)] = local_reads
         return total_reads, block_reads
@@ -1348,9 +1350,9 @@ class _DeadCodeEliminationRun8616:
                     )
         return {block_id: frozenset(reads) for block_id, reads in builtins.iter(mutable_reads.items())}
 
-    def _collect_observable_read_counts_8616(self, root: object) -> object:
+    def _collect_observable_read_counts_8616(self, root: object) -> dict[tuple[str, int | str], cython.longlong]:
         block: object
-        key: object
+        key: tuple[str, int | str]
         stmt: object
         reads: dict[tuple[str, int | str], cython.longlong] = {}
         for block in self._iter_statement_blocks(root):
@@ -1369,9 +1371,9 @@ class _DeadCodeEliminationRun8616:
                     reads[key] = reads.get(key, 0) + 1
         return reads
 
-    def _collect_storage_free_dirty_carrier_read_counts_8616(self, root: object) -> object:
+    def _collect_storage_free_dirty_carrier_read_counts_8616(self, root: object) -> dict[tuple[str, int | str], cython.longlong]:
         block: object
-        key: object
+        key: tuple[str, int | str]
         stmt: object
         reads: dict[tuple[str, int | str], cython.longlong] = {}
         for block in self._iter_statement_blocks(root):
@@ -1388,9 +1390,9 @@ class _DeadCodeEliminationRun8616:
                     reads[key] = reads.get(key, 0) + 1
         return reads
 
-    def _collect_dirty_carrier_read_counts_8616(self, root: object) -> object:
+    def _collect_dirty_carrier_read_counts_8616(self, root: object) -> dict[tuple[str, int | str], cython.longlong]:
         block: object
-        key: object
+        key: tuple[str, int | str]
         stmt: object
         reads: dict[tuple[str, int | str], cython.longlong] = {}
         for block in self._iter_statement_blocks(root):
@@ -1412,8 +1414,8 @@ class _DeadCodeEliminationRun8616:
         return name.startswith(("vvar_", "tmp_", "ir_"))
 
     def _lhs_key_and_name_8616(self, lhs: object) -> tuple[tuple[str, int | str] | None, tuple[str, str] | None, cython.bint]:
-        dirty_key: object
-        lhs_var: object
+        dirty_key: tuple[str, int | str] | None
+        lhs_var: CVariable | None
         dirty_key = self._dirty_key(lhs)
         if dirty_key is not None:
             # Dirty expressions carry VEX/AIL virtual register and flag
@@ -1567,8 +1569,8 @@ class _DeadCodeEliminationRun8616:
             self.codegen, dead_keys=dead_keys, key_of=self._var_key,
         ))
 
-    def _collect_defined_keys_8616(self, root_node: object) -> object:
-        lhs_key: object
+    def _collect_defined_keys_8616(self, root_node: object) -> set[tuple[str, int | str]]:
+        lhs_key: tuple[str, int | str] | None
         node: object
         defined: set[tuple[str, int | str]] = set()
         for node in self._iter_with_root(root_node):
@@ -1581,9 +1583,9 @@ class _DeadCodeEliminationRun8616:
 
     def _rhs_is_unproven_dirty_register_carrier_8616(self, 
         rhs: object,
-        defined_keys: object,
+        defined_keys: set[tuple[str, int | str]],
     ) -> cython.bint:
-        key: object
+        key: tuple[str, int | str] | None
         while isinstance(rhs, CTypeCast):
             rhs = _dynamic_dce_getattr_8616(rhs, "expr", None)
         if type(rhs).__name__ != "CDirtyExpression":
@@ -1606,7 +1608,7 @@ class _DeadCodeEliminationRun8616:
         rhs: object,
         key: object,
         name_key: object,
-        defined_keys: object,
+        defined_keys: set[tuple[str, int | str]],
     ) -> cython.bint:
         if not self._is_plain_local_lvalue_8616(lhs):
             return False
@@ -1618,7 +1620,7 @@ class _DeadCodeEliminationRun8616:
             return False
         return self._rhs_is_unproven_dirty_register_carrier_8616(rhs, defined_keys)
 
-    def _protected_var_keys(self) -> object:
+    def _protected_var_keys(self) -> set[tuple[str, int | str]]:
         """Keep Lowering's live save definitions even after AST rebinding."""
         obj: object
         attr: object
@@ -1626,8 +1628,11 @@ class _DeadCodeEliminationRun8616:
         protected: set[tuple[str, int | str]] = set()
         # Earlier passes can clone/rebind locals independently of side metadata.
         for node in _iter_c_nodes_deep_8616(self.root):
-            if (isinstance(node, CAssignment) and isinstance(node.lhs, CVariable)
-                    and isinstance(node.tags, dict) and "inertia_x86_16_gp_stack_save" in node.tags):
+            if not isinstance(node, CAssignment) or not isinstance(node.lhs, CVariable):
+                continue
+            if isinstance(node.tags, dict) and (
+                "inertia_x86_16_gp_stack_save" in node.tags or REGISTER_SAVE_BYTE_TAG_8616 in node.tags
+            ):
                 protected.add(self._var_key(node.lhs))
         attrs = (
             "_inertia_callsite_arg_sources",
@@ -1644,7 +1649,7 @@ class _DeadCodeEliminationRun8616:
             protected |= self._protected_keys_from_object_8616(obj)
         return protected
 
-    def _protected_keys_from_object_8616(self, obj: object) -> object:
+    def _protected_keys_from_object_8616(self, obj: object) -> set[tuple[str, int | str]]:
         """Collect protected var/name keys reachable from one codegen attribute object."""
         cur: object
         protected: set[tuple[str, int | str]] = set()
@@ -1803,13 +1808,13 @@ class _DeadCodeEliminationRun8616:
         for _ in range(128):
             if not self._dce_fixpoint_iteration_8616():
                 break
+        self.changed = self.walk_context.changed
+        self.changed = self._prune_dead_register_carriers_to_fixpoint_8616() or self.changed
         _dynamic_dce_setattr_8616(
             self.codegen,
             "_inertia_dce_noop_conditional_prune_stats_8616",
             self.noop_conditional_stats,
         )
-        self.changed = self.walk_context.changed
-        self.changed = self._prune_dead_register_carriers_to_fixpoint_8616() or self.changed
         self.changed = self._drop_pruned_codegen_declarations_8616() or self.changed
         if self.debug_optimization:
             self._debug_completion_dump_8616()
@@ -1836,6 +1841,9 @@ class _DeadCodeEliminationRun8616:
                 if not self._dce_fixpoint_iteration_8616():
                     break
             self.changed = self.walk_context.changed or self.changed
+        if total.materialized_count:
+            self._bump_codegen_counter_8616("dce_candidates", total.materialized_count)
+            self._bump_codegen_counter_8616("dce_deleted", total.materialized_count)
         # Dynamic codegen compatibility boundary.
         _dynamic_dce_setattr_8616(self.codegen, "_inertia_dce_strong_liveness_stats_8616", total)
         return changed
@@ -1852,7 +1860,7 @@ class _DeadCodeEliminationRun8616:
         if isinstance(value, (int, str)):
             return str(value)
         return type(expr).__name__
-    def _dump_assignment_paths_8616(self, node: object, path: object, seen_paths: object) -> None:
+    def _dump_assignment_paths_8616(self, node: object, path: str, seen_paths: set[int]) -> None:
         child: object
         default: object
         attr: object
@@ -1881,7 +1889,7 @@ class _DeadCodeEliminationRun8616:
         if default is not None:
             self._dump_assignment_paths_8616(default, f"{path}.default", seen_paths)
 
-    def _dump_block_statement_paths_8616(self, node: object, path: object, seen_paths: object) -> None:
+    def _dump_block_statement_paths_8616(self, node: object, path: str, seen_paths: set[int]) -> None:
         """Dump per-statement assignment paths for one structured block (debug only)."""
         index: object
         stmt: object

@@ -12,13 +12,14 @@ of a near pointer. LEA computes an address and never proves a dereference.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Protocol, cast
 
+import cython
 from capstone import CS_AC_WRITE
 from capstone.x86_const import (
     X86_INS_ADC,
@@ -50,8 +51,6 @@ from .real_mode_linear import (
     _capstone_insns_for_direct_global_update_8616,
     _direct_global_update_blocks_8616,
 )
-import dataclasses
-import operator
 
 _FALLBACK_MEMORY_WRITE_INSNS_8616 = frozenset(
     {
@@ -95,7 +94,7 @@ class _InstructionBoundary8616(Protocol):
     id: cython.longlong
     operands: Sequence[_OperandBoundary8616]
 
-    def reg_name(self, register: cython.longlong) -> object:
+    def reg_name(self, register: cython.longlong) -> str | None:
         """Return Capstone's architectural name for an explicit register ID."""
         ...
 
@@ -139,7 +138,7 @@ class NearPointerArgumentFact8616:
     access_width_bytes: cython.longlong
     source_version_delta: cython.longlong = 0
     source_update_ins_addrs: tuple[cython.longlong, ...] = ()
-    carrier_register_name: object = None
+    carrier_register_name: str | None = None
     carrier_value_is_exact: cython.bint = False
 
 
@@ -155,7 +154,7 @@ class _NearPointerCarrier8616:
 
 
 @cython.ccall
-def _direct_bp_stack_operand_8616(operand: _OperandBoundary8616) -> object:
+def _direct_bp_stack_operand_8616(operand: _OperandBoundary8616) -> tuple[int, int] | None:
     """Return a positive BP slot and width for one exact memory operand."""
     if (
         operator.ne(operand.type, X86_OP_MEM)
@@ -179,8 +178,8 @@ def _operand_is_written_8616(insn: _InstructionBoundary8616, operand: _OperandBo
 @cython.ccall
 def _direct_stack_write_delta_8616(
     insn: _InstructionBoundary8616,
-    operands: object,
-) -> object:
+    operands: tuple[_OperandBoundary8616, ...],
+) -> tuple[int, int | None] | None:
     """Classify one direct BP argument write and its exact additive delta."""
     slot: object
     if not operands:
@@ -205,8 +204,8 @@ def _direct_stack_write_delta_8616(
 
 def _unique_memory_carrier_8616(
     operand: _OperandBoundary8616,
-    carriers: object,
-) -> object:
+    carriers: dict[int, _NearPointerCarrier8616],
+) -> tuple[int, _NearPointerCarrier8616] | None:
     """Find a sole argument address carrier outside a BP-based stack object."""
     address_registers = (int(operand.mem.base), int(operand.mem.index))
     if X86_REG_BP in address_registers:
@@ -222,10 +221,10 @@ def _unique_memory_carrier_8616(
 def _record_pointer_facts_8616(
     insn: _InstructionBoundary8616,
     insn_addr: cython.longlong,
-    operands: object,
-    carriers: object,
-    facts: object,
-    seen: object,
+    operands: tuple[_OperandBoundary8616, ...],
+    carriers: dict[int, _NearPointerCarrier8616],
+    facts: list[NearPointerArgumentFact8616],
+    seen: set[tuple[int, int, int]],
 ) -> None:
     """Record pointer dereferences proven through one live carrier."""
     carrier_match: object
@@ -264,8 +263,8 @@ def _record_pointer_facts_8616(
 def _update_carriers_8616(
     insn: _InstructionBoundary8616,
     insn_addr: cython.longlong,
-    operands: object,
-    carriers: object,
+    operands: tuple[_OperandBoundary8616, ...],
+    carriers: dict[int, _NearPointerCarrier8616],
 ) -> None:
     """Apply one instruction's carrier version, transfer, or invalidation."""
     delta: object
@@ -285,7 +284,7 @@ def _update_carriers_8616(
             carriers[register] = replace(
                 carrier,
                 source_version_delta=carrier.source_version_delta + delta,
-                source_update_ins_addrs=tuple(carrier.source_update_ins_addrs) + (insn_addr,),
+                source_update_ins_addrs=(*carrier.source_update_ins_addrs, insn_addr),
             )
     if not operands or operator.ne(operands[0].type, X86_OP_REG):
         return
@@ -307,13 +306,12 @@ def _update_carriers_8616(
     carriers.pop(destination_register, None)
 
 
+@cython.locals(block=object, wrapped=object)
 def _collect_near_pointer_argument_facts_uncached_8616(
-    project: object,
+    project: object | None,
     function: object,
 ) -> tuple[NearPointerArgumentFact8616, ...]:
     """Collect BP-argument facts from one decoded binary function surface."""
-    block: object
-    wrapped: object
     if function is None:
         return ()
     if project is not None:
@@ -352,14 +350,11 @@ def collect_near_pointer_argument_facts_8616(
     function: object,
     *,
     project: object | None = None,
-) -> object:
+) -> tuple[NearPointerArgumentFact8616, ...]:
     """Collect or reuse BP-argument facts for one decoded binary surface."""
-    return cast(
-        tuple[NearPointerArgumentFact8616, ...],
-        collect_function_binary_evidence_8616(
-            project,
-            function,
-            kind=FunctionEvidenceKind8616.NEAR_POINTER_ARGUMENTS,
-            builder=_collect_near_pointer_argument_facts_uncached_8616,
-        ),
+    return collect_function_binary_evidence_8616(
+        project,
+        function,
+        kind=FunctionEvidenceKind8616.NEAR_POINTER_ARGUMENTS,
+        builder=_collect_near_pointer_argument_facts_uncached_8616,
     )

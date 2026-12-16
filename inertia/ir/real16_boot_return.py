@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Container
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from inertia.frontend.real16_kvikdos_startup import startup_policy
@@ -21,7 +21,7 @@ from inertia.semantics.direct_near_call_target_binding import (
 )
 
 from . import entry_domain_call_preservation as owner
-from .core import IRBlock, IRFunctionArtifact
+from .core import IRBlock, IRFunctionArtifact, IRInstr
 from .real16_boot_entry_link import RawBootEntrySurface8616
 from .real16_declared_interrupt8616 import interrupt_call_vector_8616
 from .real16_invocation_domain import (
@@ -394,3 +394,154 @@ def boot_return_record_8616(
         return None
     terminal = prove_nested_boot_return_8616(project, link, resolver)
     return None if terminal is None else _record(project, link, terminal, resolver)
+
+
+def first_linear_call_8616(body: IRFunctionArtifact, target: int) -> int | None:
+    """Locate a prior ordinary call before any fork, solely to schedule proof."""
+    blocks = cast(tuple[IRBlock, ...], body.blocks)
+    by_address = {block.addr: block for block in blocks}
+    if len(by_address) != len(blocks):
+        return None
+    return _first_linear_call_8616(by_address, body.function_addr, target, None)
+
+
+def _first_linear_call_8616(
+    by_address: dict[int, IRBlock], head: int, target: int,
+    retained: dict[int, tuple[IRInstr, ...]] | None,
+) -> int | None:
+    """Walk a private block map, stopping at the first query row or ordinary call."""
+    block = by_address.pop(head, None)
+    while block is not None:
+        rows = block.instrs if retained is None else retained[block.addr]
+        for row in rows:
+            if row.addr == target:
+                return None
+            if row.op == "CALL" and interrupt_call_vector_8616(row) is None:
+                return row.addr if type(row.addr) is int else None
+        if len(block.successor_addrs) != 1:
+            return None
+        block = by_address.pop(block.successor_addrs[0], None)
+    return None
+
+
+def prepare_boot_prefix_8616(
+    project: object, source: Real16InvocationSource8616, body: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, target: int,
+) -> tuple[EntryDomainCallPreservation8616, ...]:
+    """Supply an authenticated first return before the expensive downstream census."""
+    boot = _invocation_boot_evidence_8616(source.boot)
+    if isinstance(boot, Real16InvocationFailure8616) or startup_policy(boot.environment) is None:
+        return ()
+    first = first_linear_call_8616(body, target)
+    if first is None:
+        return ()
+    allowed = owner._prefix_call_sites_8616(body, target)
+    if first not in allowed:
+        return ()
+    records: tuple[EntryDomainCallPreservation8616, ...] = ()
+    for site in _mandatory_boot_prefix_8616(body, target, first):
+        if site not in allowed:
+            break
+        record = boot_return_record_8616(project, source, body, boundary, site, records)
+        if record is None or record.failure is not None:
+            break
+        records += (record,)
+    return records
+
+
+def _mandatory_boot_prefix_8616(
+    body: IRFunctionArtifact, target: int, first: int,
+) -> tuple[int, ...]:
+    """Schedule unambiguous dominating calls before the query, never the query itself."""
+    sites = _return_suffix(body, target)
+    if not sites or sites[0] != first or sites.count(target) != 1:
+        return (first,)
+    prior = sites[:sites.index(target)]
+    if len(set(prior)) != len(prior):
+        return (first,)
+    return prior
+
+
+@dataclass(frozen=True)
+class LinearBootSplit8616:
+    """Single-entry path through the first ordinary call and its continuation."""
+
+    prefix: frozenset[int]
+    tail: int
+    continuation: int
+
+
+def _linear_call_tail_8616(
+    blocks: dict[int, IRBlock], head: int, tail: int, target: int,
+) -> LinearBootSplit8616 | None:
+    """Require one way forward and reject incoming edges back into the prefix."""
+    prefix: set[int] = set()
+    current = head
+    while current in blocks and current not in prefix:
+        successors = blocks[current].successor_addrs
+        if len(successors) != 1 or current == target:
+            return None
+        prefix.add(current)
+        successor = next(iter(successors))
+        if current == tail:
+            break
+        current = successor
+    else:
+        return None
+    if successor in prefix or successor not in blocks:
+        return None
+    if any(prefix.intersection(blocks[key].successor_addrs) for key in blocks.keys() - prefix):
+        return None
+    return LinearBootSplit8616(frozenset(prefix), tail, successor)
+
+
+@dataclass(frozen=True)
+class BootCallCensus8616:
+    """Keep ordered calls and query cutoffs during a single invocation byte census."""
+
+    target: int
+    _blocks: dict[int, IRBlock] = field(default_factory=dict, init=False)
+    _rows: dict[int, tuple[IRInstr, ...]] = field(default_factory=dict, init=False)
+
+    def bind_block(self, block: IRBlock) -> set[int]:
+        """Collect exact instruction addresses and preserve duplicate calls in IR order."""
+        addresses: set[int] = set()
+        rows: list[IRInstr] = []
+        for row in iter(block.instrs):
+            if type(row.addr) is int:
+                addresses.add(row.addr)
+            if row.op == "CALL" or row.addr == self.target:
+                rows.append(row)
+        self._blocks[block.addr] = block
+        self._rows[block.addr] = tuple(rows)
+        return addresses
+
+    def work_units(self, body: IRFunctionArtifact) -> int:
+        """Charge the body lookup, scope topology and rows visited by the split."""
+        return len(body.blocks) + sum(
+            1 + len(block.successor_addrs) + len(self._rows[key])
+            for key, block in self._blocks.items()
+        )
+
+    def split(
+        self, body: IRFunctionArtifact, scope: frozenset[int], site: int,
+    ) -> LinearBootSplit8616 | None:
+        """Require exact census membership and a unique first call on the mandatory path."""
+        if site == self.target or self._blocks.keys() != scope:
+            return None
+        blocks = cast(tuple[IRBlock, ...], body.blocks)
+        by_address = {block.addr: block for block in blocks}
+        if len(by_address) != len(blocks) or any(
+            by_address.get(key) is not block for key, block in self._blocks.items()
+        ):
+            return None
+        if _first_linear_call_8616(self._blocks.copy(), body.function_addr, self.target, self._rows) != site:
+            return None
+        calls = [
+            (key, row.addr) for key, rows in self._rows.items() for row in rows
+            if row.op == "CALL" and row.addr in (site, self.target)
+        ]
+        if len(calls) != 2 or {address for _, address in calls} != {site, self.target}:
+            return None
+        tail, query = (calls if calls[0][1] == site else calls[::-1])
+        return _linear_call_tail_8616(self._blocks, body.function_addr, tail[0], query[0])

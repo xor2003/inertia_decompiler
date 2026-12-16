@@ -13,16 +13,16 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import StrEnum
-
-from .terminal_stack_cleanup import TerminalStackCleanupEvidence8616
 import dataclasses
 import operator
+from collections.abc import Callable
+from dataclasses import field
+from enum import StrEnum
+
+import cython
+
+from .terminal_stack_cleanup import TerminalStackCleanupEvidence8616
 
 __all__ = [
     "CallsiteCleanupProjectRole8616",
@@ -76,8 +76,8 @@ class CallsiteSummaryRequestStats8616:
 class CallsiteSummaryRequestCache8616:
     """Cache exact callsite semantics during one immutable summary request."""
 
-    _cleanup_by_key: object = field(default_factory=dict)
-    _frame_pushes_by_function_identity: object = field(default_factory=dict)
+    _cleanup_by_key: dict[tuple[CallsiteCleanupProjectRole8616, int], TerminalStackCleanupEvidence8616] = field(default_factory=dict)
+    _frame_pushes_by_function_identity: dict[int, tuple[object, frozenset[int]]] = field(default_factory=dict)
     _raw_fact_count: cython.longlong = 0
     _build_count: cython.longlong = 0
     _reuse_count: cython.longlong = 0
@@ -116,7 +116,7 @@ class CallsiteSummaryRequestCache8616:
         self,
         function: object,
         collector: Callable[[], frozenset[cython.longlong]],
-    ) -> object:
+    ) -> frozenset[int]:
         """Return one function's proven frame pushes, collecting them once."""
         cached: object
         self._raw_fact_count += 1

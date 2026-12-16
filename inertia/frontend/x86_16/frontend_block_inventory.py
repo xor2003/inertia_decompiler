@@ -7,28 +7,26 @@ decoding, and preserve the legacy VEX-backed factory as a fail-closed fallback.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, cast
 
+import cython
 from angr import Project
 from cle.backends.externs import ExternObject
 
 from .frontend_capstone_decode import decode_bounded_capstone_block_8616
 from .frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
-import dataclasses
-import builtins
 
 
 class _InstructionBoundary8616(Protocol):
     """angr wrapper fields for one decoded Capstone instruction."""
 
     address: cython.longlong
-    mnemonic: object
+    mnemonic: str
 
 
 class _CapstoneBoundary8616(Protocol):
@@ -74,7 +72,7 @@ class _ProjectBoundary8616(Protocol):
 
     factory: _FactoryBoundary8616
     loader: _LoaderBoundary8616
-    _inertia_decoded_block_inventories_8616: object
+    _inertia_decoded_block_inventories_8616: dict[DecodedBlockRequest8616, DecodedBlockEvidence8616]
 
 
 class _FunctionBoundary8616(Protocol):
@@ -107,10 +105,10 @@ class DecodedBlockEvidence8616:
 
     request: DecodedBlockRequest8616
     status: DecodedBlockStatus8616
-    instructions: object
+    instructions: tuple[_InstructionBoundary8616, ...]
     block: object | None
     failure_type: type[Exception] | None
-    failure_message: object
+    failure_message: str | None
 
 
 @cython.ccall
@@ -144,7 +142,7 @@ def collect_decoded_block_evidence_8616(
     opt_level: cython.longlong = 0,
 ) -> DecodedBlockEvidence8616:
     """Collect one exact request, using VEX only when direct decode refuses."""
-    block: object
+    block: object | None
     cached: object
     _refuse_synthetic_memory_8616(project, address)
     boundary = cast(_ProjectBoundary8616, project)
@@ -212,7 +210,7 @@ def decoded_block_instructions_8616(
     *,
     num_inst: int | None = None,
     opt_level: cython.longlong = 0,
-) -> object:
+) -> tuple[_InstructionBoundary8616, ...]:
     """Return instructions from one exact typed frontend decode request."""
     return collect_decoded_block_evidence_8616(
         project,
@@ -224,10 +222,10 @@ def decoded_block_instructions_8616(
 
 @cython.ccall
 def _fold_instructions_by_address_8616(
-    by_address: object, instructions: object
+    by_address: dict[int, _InstructionBoundary8616], instructions: Iterable[_InstructionBoundary8616]
 ) -> None:
     """Fold decoded instructions into one address-ordered inventory."""
-    instruction: object
+    instruction: _InstructionBoundary8616
     for instruction in instructions:
         try:
             address = instruction.address

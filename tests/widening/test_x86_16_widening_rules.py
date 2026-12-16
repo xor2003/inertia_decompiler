@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
+import capstone
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -14,7 +14,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
 from angr.sim_type import SimTypeLong, SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimStackVariable, SimTemporaryVariable
 
-import inertia.widening.widening_rules as widening_rules
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.codegen_metadata import get_codegen_side_metadata
 from inertia.widening.widening_rules import (
@@ -263,20 +262,22 @@ def test_collect_bp_stack_access_widths_excludes_lea_address_width():
     assert widths == {-82: 1}
 
 
-def test_instruction_width_promotion_refuses_to_narrow_signed_long(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _attach_width_instructions(codegen: _DummyCodegen, data: bytes) -> None:
+    """Expose a decoded 16-bit block to the production stack-width collector."""
+    address = 0x1000
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    decoder.detail = True
+    block = SimpleNamespace(capstone=SimpleNamespace(insns=tuple(decoder.disasm(data, address))))
+    codegen.cfunc = SimpleNamespace(addr=address)
+    codegen.project.factory = SimpleNamespace(block=lambda _addr, *, opt_level: block)
+
+
+def test_instruction_width_promotion_refuses_to_narrow_signed_long() -> None:
     codegen = _DummyCodegen()
     stack_value = _stack_var(4, 4, "a", codegen)
     stack_value.variable_type = SimTypeLong(True)
-    codegen.cfunc = SimpleNamespace()
+    _attach_width_instructions(codegen, b"\x8b\x46\x04\xc3")  # mov ax, [bp+4]; ret
     promotions: list[tuple[int, object]] = []
-
-    monkeypatch.setattr(
-        widening_rules,
-        "collect_bp_stack_access_widths_from_instructions_8616",
-        lambda _project, _codegen: {4: 2},
-    )
 
     def promote(_codegen: object, _cvar: object, size: int, target_type: object) -> bool:
         promotions.append((size, target_type))
@@ -299,19 +300,11 @@ def test_instruction_width_promotion_refuses_to_narrow_signed_long(
     assert codegen._inertia_stack_width_instruction_materialized_count == 0
 
 
-def test_instruction_width_promotion_still_expands_smaller_stack_slot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_instruction_width_promotion_still_expands_smaller_stack_slot() -> None:
     codegen = _DummyCodegen()
     stack_value = _stack_var(-2, 1, "local_2", codegen)
-    codegen.cfunc = SimpleNamespace()
+    _attach_width_instructions(codegen, b"\x8b\x46\xfe\xc3")  # mov ax, [bp-2]; ret
     target_type = SimTypeShort(False)
-
-    monkeypatch.setattr(
-        widening_rules,
-        "collect_bp_stack_access_widths_from_instructions_8616",
-        lambda _project, _codegen: {-2: 2},
-    )
 
     def promote(_codegen: object, cvar: object, size: int, type_: object) -> bool:
         assert cvar is stack_value

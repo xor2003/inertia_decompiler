@@ -13,17 +13,17 @@ changes state, a mutation is detected, or a snapshot is consumed by restore.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
+
 from inertia.pipeline.errors import PipelineHardError
-import dataclasses
-import operator
 
 __all__ = [
     "PostprocessRollbackSnapshot8616",
@@ -49,10 +49,10 @@ class PostprocessRollbackSnapshot8616:
     """Rollback projections captured from one accepted postprocess state."""
 
     cfunc: object
-    metadata: object
-    text: object
+    metadata: dict[str, object]
+    text: dict[str, object]
     project_function: object
-    cycle_path: object
+    cycle_path: tuple[str, ...] | None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -64,7 +64,7 @@ class PostprocessRollbackSnapshotStats8616:
     materialized_count: cython.longlong
     failure_count: cython.longlong
     invalidation_count: cython.longlong
-    invalidation_reasons: object
+    invalidation_reasons: tuple[tuple[RollbackSnapshotInvalidation8616, int], ...]
 
     @property
     def is_closed(self) -> cython.bint:
@@ -82,7 +82,7 @@ class PostprocessRollbackSnapshotCache8616:
     _materialized_count: cython.longlong = 0
     _failure_count: cython.longlong = 0
     _invalidation_count: cython.longlong = 0
-    _invalidation_reasons: object = field(default_factory=dict)
+    _invalidation_reasons: dict[RollbackSnapshotInvalidation8616, int] = field(default_factory=dict)
 
     @cython.ccall
     def acquire(
@@ -115,7 +115,7 @@ class PostprocessRollbackSnapshotCache8616:
 
     def stats(self) -> PostprocessRollbackSnapshotStats8616:
         """Return an immutable, deterministically ordered evidence snapshot."""
-        reasons = tuple(sorted(tuple(self._invalidation_reasons.items()), key=lambda item: item[0].value))
+        reasons = tuple(sorted(self._invalidation_reasons.items(), key=lambda item: item[0].value))
         return PostprocessRollbackSnapshotStats8616(
             request_count=self._request_count,
             hit_count=self._hit_count,

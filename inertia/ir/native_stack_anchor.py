@@ -11,12 +11,11 @@ and names are not substitutes for source provenance.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Mapping
-from dataclasses import dataclass
 import dataclasses
+from collections.abc import Mapping
+
+import cython
 
 NATIVE_ENTRY_SP_ANCHOR_TAG8616: str = "inertia_native_entry_sp_anchor_8616"
 
@@ -49,7 +48,7 @@ class NativeStackAnchorStats8616:
 
 
 @cython.ccall
-def native_stack_anchor_8616(tags: object) -> NativeStackAnchor8616 | None:
+def native_stack_anchor_8616(tags: Mapping[str, object] | None) -> NativeStackAnchor8616 | None:
     """Read a primitive, cache-serializable coordinate; refuse malformed tags."""
     value = tags.get(NATIVE_ENTRY_SP_ANCHOR_TAG8616) if tags is not None else None
     return NativeStackAnchor8616(value) if type(value) is int else None

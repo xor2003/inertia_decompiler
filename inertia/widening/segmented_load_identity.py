@@ -10,11 +10,10 @@ CLI/reporting evidence. Untagged expressions remain unknown.
 """
 
 from __future__ import annotations
-import typing
+
+import dataclasses
+
 import cython
-
-from dataclasses import dataclass
-
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
 
 from inertia.ir.core import (
@@ -24,7 +23,6 @@ from inertia.ir.core import (
     MemSpace,
     SegmentOrigin,
 )
-import dataclasses
 
 __all__ = [
     "SegmentedLoadIdentity8616",
@@ -60,8 +58,8 @@ class SegmentedLoadIdentity8616:
 def segmented_load_tags_8616(
     identity: SegmentedLoadIdentity8616,
     *,
-    existing: object = None,
-) -> object:
+    existing: dict[str, object] | None = None,
+) -> dict[str, object]:
     """Return C-node tags carrying one exact widening-owned identity."""
     if not isinstance(identity, SegmentedLoadIdentity8616):
         raise TypeError("identity must be SegmentedLoadIdentity8616")

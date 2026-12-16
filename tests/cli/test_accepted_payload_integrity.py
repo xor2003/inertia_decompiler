@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import inspect
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -66,9 +66,12 @@ def test_accepted_payload_integrity_rejects_post_validation_replacement() -> Non
     "evidence_acceptance", "partial_acceptance", "robust_acceptance",
     "retry_acceptance", "checked_acceptance", "helper_acceptance",
 ])
-def test_direct_recovery_replaces_payload_and_proofs_together(acceptance_name):
+def test_direct_recovery_replaces_payload_and_proofs_together(
+    acceptance_name: str, direct_cli_source: tuple[str, ast.Module],
+) -> None:
     """Exercise the actual nested promotion expression without constructing a DOS project."""
-    tree = ast.parse(inspect.getsource(cli_core._DirectAddrCliRun8616))
+    _, module_tree = direct_cli_source
+    tree = _unique_direct_cli_definition(module_tree, "_DirectAddrCliRun8616")
 
     def _payload_base_name(value: ast.expr) -> str | None:
         if isinstance(value, ast.Name):
@@ -209,8 +212,29 @@ def test_direct_emitter_refuses_post_validation_replacement(
     assert "accepted generated-C payload integrity=validated_payload_mismatch" in captured.err
 
 
-def test_direct_cli_contains_no_function_specific_result_substitution() -> None:
-    source = inspect.getsource(cli_core._run_direct_addr_cli_8616).lower()
+@pytest.fixture(scope="module")
+def direct_cli_source() -> tuple[str, ast.Module]:
+    path = Path(__file__).resolve().parents[2] / "inertia" / "cli" / "cli_core.py"
+    source = path.read_text(encoding="utf-8")
+    return source, ast.parse(source, filename=str(path))
+
+
+def _unique_direct_cli_definition(tree: ast.Module, name: str) -> ast.ClassDef | ast.FunctionDef:
+    matches = [
+        node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name == name
+    ]
+    assert len(matches) == 1, f"Expected one top-level definition of {name}, found {len(matches)}"
+    return matches[0]
+
+
+def test_direct_cli_contains_no_function_specific_result_substitution(
+    direct_cli_source: tuple[str, ast.Module],
+) -> None:
+    source, tree = direct_cli_source
+    function = _unique_direct_cli_definition(tree, "_run_direct_addr_cli_8616")
+    source_segment = ast.get_source_segment(source, function)
+    assert source_segment is not None
+    source = source_segment.lower()
 
     assert "tidshowrange" not in source
     assert "drawradaralt" not in source

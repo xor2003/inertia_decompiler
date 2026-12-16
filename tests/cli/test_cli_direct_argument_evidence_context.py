@@ -2,44 +2,45 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from inertia.cli import cli_function_discovery
 from inertia.semantics.callsite_summary import (
     CallerReturnUseEvidence8616,
     CallerReturnUseFact8616,
     CallerReturnUseVerdict8616,
     CallsiteReturnUseKind8616,
 )
-
-from inertia.cli import cli_function_discovery
+from tests.ir.source_module import load_source_module
 
 
 def test_direct_argument_context_attaches_framed_ranges_and_entry_aliases(monkeypatch) -> None:
+    source = load_source_module(cli_function_discovery.__name__)
     source_project = SimpleNamespace()
     target_project = SimpleNamespace()
     evidence_project = SimpleNamespace()
     ranges = ((0x1000, 0x1080), (0x1100, 0x1180))
 
     monkeypatch.setattr(
-        cli_function_discovery,
+        source,
         "isolated_discovery_evidence_project_8616",
         lambda project: evidence_project,
     )
     monkeypatch.setattr(
-        cli_function_discovery,
+        source,
         "_rank_pre_entry_source_function_seeds_8616",
         lambda project: (0x1000, 0x1100),
     )
     monkeypatch.setattr(
-        cli_function_discovery,
+        source,
         "_binary_padding_entry_aliases_8616",
         lambda project, seed: (seed, seed + 0x10),
     )
     monkeypatch.setattr(
-        cli_function_discovery,
+        source,
         "_pre_entry_source_function_ranges_8616",
         lambda project, seeds: ranges,
     )
 
-    attached = cli_function_discovery.attach_direct_target_argument_evidence_context_8616(
+    attached = source.attach_direct_target_argument_evidence_context_8616(
         source_project,
         target_project,
         0x1010,

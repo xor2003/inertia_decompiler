@@ -8,16 +8,15 @@ Consumes alias, widening, and typed facts
 Do not recover semantics from COD, source, assembly, or rendered C text
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 from enum import StrEnum
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimTypeBottom
 
 from .c_ast_utils import iter_c_direct_children_8616
-import builtins
 
 
 class CallStackValueUse8616(StrEnum):
@@ -43,7 +42,7 @@ def _merge_use(previous: CallStackValueUse8616, current: CallStackValueUse8616) 
     return _DISCARDED
 
 
-def _control_uses(node: c.CConstruct) -> object:
+def _control_uses(node: c.CConstruct) -> tuple[tuple[object, CallStackValueUse8616], ...] | None:
     """Identify statement versus condition positions in native control nodes."""
     branch: object
     condition: object
@@ -68,7 +67,7 @@ def _control_uses(node: c.CConstruct) -> object:
     return None
 
 
-def _child_uses(node: c.CConstruct, use: CallStackValueUse8616) -> object:
+def _child_uses(node: c.CConstruct, use: CallStackValueUse8616) -> tuple[tuple[object, CallStackValueUse8616], ...]:
     """Follow actual C grammar roles, retaining unknown syntax conservatively."""
     controls: object
     controls = _control_uses(node)
@@ -88,7 +87,7 @@ def _child_uses(node: c.CConstruct, use: CallStackValueUse8616) -> object:
 
 
 @cython.ccall
-def call_stack_value_uses_8616(root: object) -> object:
+def call_stack_value_uses_8616(root: object) -> dict[int, CallStackValueUse8616]:
     """Classify every occurrence; a shared node retains any required value use.
 
     Function bodies and control bodies discard bare expression values. Return,

@@ -1,10 +1,12 @@
 """Explicit function entries take precedence without inventing a boot path."""
 
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import build_boundary_direct_callsite_index_8616
+from inertia.ir import declared_entry_boundary, function_ssa_registry
 from inertia.ir import entry_domain_call_preservation as owner
 from inertia.ir.real16_invocation_domain import Real16InvocationKind8616
 from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
@@ -155,14 +157,19 @@ def test_declared_boundary_precedes_wider_discovery(monkeypatch, fallback):
     assert (boundary.decode_start, boundary.decode_end) == (link.admission.spec.range_start, link.admission.spec.range_end)
 
 
-def test_declared_boundary_refusal_never_falls_back(monkeypatch):
+def test_declared_boundary_refusal_never_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     """A declared extent that cannot decode never expands to another source."""
     project, boot, link = native._world()
-    _install(project, boot, link)
+    source = _install(project, boot, link)
     monkeypatch.setattr(owner, "registered_decoded_callsite_index_8616", lambda *args: None)
     monkeypatch.setattr(owner, "exact_function_range_boundary_8616", lambda *args: None)
+    secondary_resolver = Mock(return_value=None)
+    monkeypatch.setattr(declared_entry_boundary, "declared_entry_boundary_8616", secondary_resolver)
     monkeypatch.setattr(owner, "mapped_entry_function_boundary_8616", _unexpected_boot)
     assert owner._exact_boundary_for_8616(project, link.boundary.addr) is None
+    secondary_resolver.assert_called_once_with(
+        project, link.admission, boot=boot, boot_recompute=source.boot_recompute,
+    )
 
 
 @pytest.mark.parametrize("conflict", [False, True])
@@ -193,14 +200,20 @@ def test_invalid_declared_range_never_falls_back(monkeypatch):
 
 
 @pytest.mark.parametrize("source_present", [False, True])
-def test_absent_declaration_keeps_boundary_fallback(monkeypatch, source_present):
+def test_absent_declaration_keeps_boundary_fallback(
+    monkeypatch: pytest.MonkeyPatch, source_present: bool,
+) -> None:
     """The ordinary mapped fallback remains available without matching admission."""
-    from inertia.ir import function_ssa_registry as registry
-
     project, boot, link = native._world()
-    source = replace(_install(project, boot, link), function_entries=()) if source_present else None
-    monkeypatch.setattr(owner, "_invocation_premise_source_8616", lambda *args: source)
+    source = None
+    if source_present:
+        source = replace(_install(project, boot, link), function_entries=())
+        owner.install_real16_invocation_source_8616(project, source)
+        assert source.function_entries == ()
+    assert owner._real16_invocation_source_8616(project) is source
     monkeypatch.setattr(owner, "registered_decoded_callsite_index_8616", lambda *args: None)
-    monkeypatch.setattr(registry, "function_boundary_at_address_8616", lambda *args: None)
-    monkeypatch.setattr(owner, "mapped_entry_function_boundary_8616", lambda *args: link.boundary)
+    monkeypatch.setattr(function_ssa_registry, "function_boundary_at_address_8616", lambda *args: None)
+    fallback = Mock(return_value=link.boundary)
+    monkeypatch.setattr(owner, "mapped_entry_function_boundary_8616", fallback)
     assert owner._exact_boundary_for_8616(project, link.boundary.addr) is link.boundary
+    fallback.assert_called_once_with(project, link.boundary.addr)

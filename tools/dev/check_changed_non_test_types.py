@@ -293,6 +293,25 @@ def _is_explicit_type_alias(stmt: ast.Assign) -> bool:
     )
 
 
+def _is_explicit_type_variable(stmt: ast.Assign) -> bool:
+    """Recognize a named typing.TypeVar declaration that must be unannotated.
+
+    Both ty and mypyc require a simple assignment. A factory on another
+    object, a mismatched declared name or an unpacking is not a declaration.
+    """
+    match stmt:
+        case ast.Assign(
+            targets=[ast.Name(id=name)],
+            value=ast.Call(
+                func=ast.Attribute(value=ast.Name(id="typing"), attr="TypeVar"),
+                args=[ast.Constant(value=declared_name), *_],
+            ),
+        ):
+            return name == declared_name
+        case _:
+            return False
+
+
 def _changed_public_assignments_missing_annotations(path: Path, review: _ModuleReview | None = None) -> list[str]:
     """Return diagnostics for changed public module/class assignments without annotations."""
 
@@ -313,6 +332,7 @@ def _changed_public_assignments_missing_annotations(path: Path, review: _ModuleR
             if (
                 not isinstance(stmt, ast.Assign)
                 or _is_explicit_type_alias(stmt)
+                or (scope_name is None and _is_explicit_type_variable(stmt))
                 or not _definition_touches_changed_lines(stmt, changed)
             ):
                 continue

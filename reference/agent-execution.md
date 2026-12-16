@@ -3,6 +3,30 @@
 These are mandatory supplemental execution rules referenced by `AGENTS.md`.
 They do not relax its architecture or function-fix acceptance contract.
 
+### Bounded Repairs
+
+Use one failing contract as the unit of work. Keep the following information
+in the existing issue, test or handoff. No separate planning file is required.
+
+1. **Reproduce.** Record the input and mode, first typed cause, responsible
+   producer, expected behavior and smallest failing check. Trace dependencies
+   back from the terminal result. Separate resource failures from missing proof.
+2. **Group.** For a matrix, group cases only when they share the same failed
+   invariant and evidence. Pick one representative and a control that must
+   still refuse. Preserve the other case IDs for replay.
+3. **Repair.** Test one hypothesis at the earliest responsible layer. Include
+   all affected consumers of a changed contract. Keep unrelated cleanup out.
+   Follow the [time limits](../AGENTS.md#fast-troubleshooting-mandatory) and
+   [linter cadence](#linter-cadence).
+4. **Decide.** If the same refusal returns after a targeted attempt, send the
+   before/after evidence to [semantic review](#selective-delegation). Identify
+   a discriminating check or missing fact before retrying. If a new cause
+   appears, record it separately and verify which original failure cleared.
+5. **Verify.** Replay the original input, then affected cases on stable sources.
+   Count only individually verified cases under the plan's acceptance rules.
+   A passing representative cannot close a group. Record remaining causes in
+   [known issues](known-issues.md) and continue with the next unblocked item.
+
 ### Regression Tests And Local Gates
 
 - When an issue is reproducible and worth preventing, add a focused regression
@@ -24,12 +48,8 @@ They do not relax its architecture or function-fix acceptance contract.
   stage, violated invariant and relevant typed evidence. Measure added runtime;
   keep cheap checks in the normal path and expensive checks in an explicit
   test lane without weakening mandatory semantic validation.
-- Run linters periodically on changed files, not just at the end. Use the project
-  venv, global tool configuration, and `ruff check --fix` (scoped fixer:
-  `make lint-iteration FILES="..."`, direct `ruff check --fix`, or
-  `make ruff RUFF_FIX=--fix`/`ruff-fix`/`ruff-files-fix`/`ruff-all-fix`);
-  retain mandatory types and docs for touched non-test code. Do not expand
-  into unrelated cleanup. Make quality-gate targets (`ruff`, `ruff-all`,
+- Follow [linter cadence](#linter-cadence) on owned paths. Keep project venv
+  and per-directory configuration. Make quality-gate targets (`ruff`, `ruff-all`,
   `ruff-files`, `linters*`, `quality*`) run Ruff read-only by default and
   must never rewrite source; `RUFF_OUTPUT_FLAGS='... --no-fix'` remains a
   force-check-only override.
@@ -67,8 +87,9 @@ They do not relax its architecture or function-fix acceptance contract.
   summaries and exit codes remain authoritative. Its subprocess integration
   checks run serially to avoid nesting an xdist pool inside the six-worker pool.
   Use `make ... PYTEST_WORKERS=6` to select six workers in both Make's focused
-  tests and the curated pipeline, or pass `tools/dev/test_pipeline.py
-  --pytest-workers 6` directly. The pipeline accepts 1-6 and defaults to three;
+  tests and the curated pipeline, or run
+  `./.venv/bin/python tools/dev/test_pipeline.py --pytest-workers 6`
+  with the environment above. The pipeline accepts 1-6 and defaults to three;
   `--msc6-workers` controls external compiler constructs, not pytest workers.
 - Pass the selected project interpreter to Pyright, for example
   `.venv/bin/pyright --pythonpath .venv/bin/python`; the executable's location
@@ -103,6 +124,11 @@ keep both in the applicable acceptance run.
 
 Use explicit owned paths, not the entire shared dirty tree. A development
 iteration is a coherent edit plus its focused regression, not each keystroke.
+Treat `ruff check --fix` as a write. For Cython modules, follow the
+[Ruff policy](ruff-policy.md#automatic-edits-in-cython-modules). Verify
+`inertia/ruff.toml` is present before autofixing under `inertia/`. If missing,
+use `--no-fix` until the policy is restored. Do not bypass discovery with
+`--config pyproject.toml` or override the fixable rules.
 
 | When | Checks |
 | --- | --- |
@@ -115,10 +141,11 @@ iteration is a coherent edit plus its focused regression, not each keystroke.
 | Documentation-only edits | Review links/content and applicable context checks; no Python linters or compiler smoke. |
 | Semantic integration / PR checkpoint | Existing `quality-dev`, `quality-fast`, `quality-hard` and pipeline obligations still apply at their documented checkpoints. Repository-wide typing/dead-code/complexity scans remain integration checks. |
 
-Example (Python processes inherit nice 10 and the configured JIT setting):
+Example for an edit to the path formatter and its test, starting at nice 0.
+Substitute your owned paths before running the fixer.
 
 ```sh
-rtk proxy nice -n 10 make lint-iteration PYTHON=./.venv/bin/python FILES="tools/dosunit/owner.py tools/dosunit/tests/test_owner.py"
+rtk proxy nice -n 10 make lint-iteration PYTHON=./.venv/bin/python FILES="tools/dev/compact_paths.py tools/dev/tests/test_compact_paths.py"
 ```
 
 Do not run broad ty, Pyright, mypyc, Vulture, Basta, or Lizard after every
@@ -252,6 +279,23 @@ Required four-question review:
 
 ### Selective Delegation
 
+The coordinator chooses a worker for each assignment. This does not change
+the parent model. Use a fresh context when selecting a model explicitly
+(`fork_turns="none"`) and include the required project instructions.
+
+| Assignment | Worker | Expected result |
+| --- | --- | --- |
+| Verification, focused reproduction, local test repairs | `gpt-6.2-sol` / `medium` | Command, mode, exit, counts, evidence path and any test diff |
+| Semantic analysis, repeated refusal after a targeted attempt | `gpt-6.3-astra` / `xhigh` | First violated invariant, owning layer, evidence and next discriminating test |
+
+Only one agent may edit at a time, including the coordinator. Name the writer
+and paths before edits. Wait for explicit release or confirmed completion
+before handing off. Autofixes, generated source and native activation count
+as writes. Other agents may inspect evidence or run independent read-only
+checks with separate logs and caches. Freeze inputs throughout proof runs.
+If a requested model or effort is unavailable, disclose the limitation and
+continue independent work without claiming that delegation occurred.
+
 - Check worker status before assigning follow-up work. Use `followup_task` to
   restart a completed or idle collaboration agent; `send_message` only queues
   a message and does not start its next turn. Do not count queued messages as
@@ -284,11 +328,8 @@ Required four-question review:
   bounded independent task initially; add workers only when expected wall-time
   savings justify their token and coordination cost. Do not delegate the next
   blocking action and then idle while waiting for it.
-- Use a lower-cost capable model for bounded test/tooling work and stronger
-  reasoning for semantic ownership or difficult root causes when the delegation
-  tool exposes model selection. Never claim model control that is unavailable.
-- Follow the graph/coverage handoff requirements in `AGENTS.md` and
-  [reference/devin-handoff.md](devin-handoff.md). Supply exact
+- Use [Devin handoff](devin-handoff.md) only with explicit user authorization
+  for Devin. For local workers, supply exact
   ownership, current evidence, accepted/rejected experiments, deliverables,
   verification expectations and a stop condition; do not copy unnecessary history.
 - Avoid overlapping edits, duplicate investigation, repeated broad profiling and

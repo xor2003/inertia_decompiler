@@ -10,22 +10,20 @@ contracts without changing any function-body AST.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 
+import cython
 from pycparser import c_ast, c_generator, c_parser
 
 from inertia.cli.generated_external_function_contracts import (
     canonical_external_function_decl,
 )
 from inertia.lowering.gp_word_runtime import coherent_gp_runtime_header_8616
-import dataclasses
-import operator
 
 _PARSE_PREFIX: str = (
     "typedef _Bool bool;\n"
@@ -55,17 +53,17 @@ class DeclarationContractConflict:
     """One named declaration for which generated payloads disagree."""
 
     kind: DeclarationContractKind
-    name: object
-    variants: object
+    name: str
+    variants: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True, )
 class GeneratedTranslationUnit:
     """Canonical syntax plus declarations that require an owning-layer fix."""
 
-    source: object
+    source: str
     function_count: cython.longlong
-    conflicts: object
+    conflicts: tuple[DeclarationContractConflict, ...]
 
 
 @cython.dataclasses.dataclass()
@@ -73,13 +71,13 @@ class _NamedDeclarationSet:
     """Mutable first-seen declaration state used only during assembly."""
 
     kind: DeclarationContractKind
-    name: object
-    nodes: object
-    variants: object
+    name: str
+    nodes: list[c_ast.Node]
+    variants: list[str]
 
 
 @cython.ccall
-def _preprocess_payload(payload: object, *, compiler: object) -> object:
+def _preprocess_payload(payload: str, *, compiler: str) -> str:
     """Parse macros while retaining provenance of the exact owned ABI header.
 
     Its declarations are checked with all other contracts, but must be exported
@@ -106,7 +104,7 @@ def _preprocess_payload(payload: object, *, compiler: object) -> object:
 
 
 @cython.ccall
-def _parse_payload(payload: object, *, compiler: object) -> tuple[c_ast.Node, ...]:
+def _parse_payload(payload: str, *, compiler: str) -> tuple[c_ast.Node, ...]:
     """Parse one independently validated C payload into top-level syntax nodes."""
     preprocessed = _preprocess_payload(payload, compiler=compiler)
     try:
@@ -120,7 +118,7 @@ def _parse_payload(payload: object, *, compiler: object) -> tuple[c_ast.Node, ..
 def _declaration_identity(
     node: c_ast.Node,
     generator: c_generator.CGenerator,
-) -> object:
+) -> tuple[str, str] | None:
     """Return a stable syntax identity for one non-definition declaration."""
     rendered = generator.visit(node)
     if isinstance(node, c_ast.Typedef):
@@ -163,16 +161,13 @@ def _is_redundant_aggregate_forward_decl(node: c_ast.Node) -> cython.bint:
 
 
 @cython.ccall
+@cython.locals(declaration_set=object, identity=object, node=object, payload_nodes=object)
 def _collect_declaration_sets(
-    parsed_payloads: object,
-    definition_names: object,
+    parsed_payloads: tuple[tuple[c_ast.Node, ...], ...],
+    definition_names: set[str],
     generator: c_generator.CGenerator,
 ) -> tuple[list[_NamedDeclarationSet], set[tuple[DeclarationContractKind, str]]]:
     """Group top-level declarations by contract kind and name, preserving order."""
-    declaration_set: object
-    identity: object
-    node: object
-    payload_nodes: object
     declaration_order: list[_NamedDeclarationSet] = []
     declarations_by_key: dict[tuple[DeclarationContractKind, str], _NamedDeclarationSet] = {}
     runtime_keys: set[tuple[DeclarationContractKind, str]] = set()
@@ -203,7 +198,7 @@ def _collect_declaration_sets(
 
 
 def _canonicalize_declaration_sets(
-    declaration_order: object,
+    declaration_order: list[_NamedDeclarationSet],
     generator: c_generator.CGenerator,
 ) -> None:
     """Collapse redundant aggregates and join compatible external declarations."""
@@ -235,7 +230,7 @@ def _canonicalize_declaration_sets(
 def assemble_generated_translation_unit(
     payloads: Sequence[str],
     *,
-    compiler: object = "gcc",
+    compiler: str = "gcc",
 ) -> GeneratedTranslationUnit:
     """Build one declaration table and preserve every parsed function-body AST."""
     parsed_payloads = tuple(_parse_payload(payload, compiler=compiler) for payload in iter(payloads))

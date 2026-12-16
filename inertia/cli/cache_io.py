@@ -7,14 +7,15 @@ without changing cache identity, payloads, or normal diagnostics.
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 import json
 import os
 import tempfile
 from enum import StrEnum
 from pathlib import Path
-import builtins
+
+import cython
 
 CACHE_OBSERVATION_PATH_ENV: str = "PYTEST_INERTIA_CACHE_EVENTS"
 
@@ -39,7 +40,7 @@ class ValidationObservationStatus(StrEnum):
     UNCOLLECTED = "uncollected"
 
 
-def _validation_statuses(payload: object) -> tuple[ValidationObservationStatus, ...]:
+def _validation_statuses(payload: dict[str, object] | None) -> tuple[ValidationObservationStatus, ...]:
     """Extract recognized structured stage statuses from one cache payload."""
     raw_status: object
     tail_validation: object
@@ -62,11 +63,11 @@ def _validation_statuses(payload: object) -> tuple[ValidationObservationStatus, 
 
 @cython.ccall
 def _emit_cache_observation(
-    namespace: object,
+    namespace: str,
     path: Path,
     action: CacheIoAction,
-    payload: object = None,
-    key_context: object = None,
+    payload: dict[str, object] | None = None,
+    key_context: dict[str, object] | None = None,
 ) -> None:
     """Append one bounded profile event when explicitly requested by pytest."""
     descriptor: object
@@ -100,11 +101,11 @@ def _emit_cache_observation(
 
 @cython.ccall
 def load_cache_json_path(
-    namespace: object,
+    namespace: str,
     path: Path,
     *,
-    key_context: object = None,
-) -> object:
+    key_context: dict[str, object] | None = None,
+) -> dict[str, object] | None:
     """Load one object cache record and emit its typed observation outcome."""
     try:
         decoded = json.loads(path.read_text())
@@ -114,18 +115,18 @@ def load_cache_json_path(
     if not isinstance(decoded, dict):
         _emit_cache_observation(namespace, path, CacheIoAction.INVALID, key_context=key_context)
         return None
-    payload: object = decoded
+    payload: dict[str, object] = decoded
     _emit_cache_observation(namespace, path, CacheIoAction.HIT, payload, key_context)
     return payload
 
 
 @cython.ccall
 def store_cache_json_path(
-    namespace: object,
+    namespace: str,
     path: Path,
-    payload: object,
+    payload: dict[str, object],
     *,
-    key_context: object = None,
+    key_context: dict[str, object] | None = None,
 ) -> None:
     """Atomically store one object cache record and emit the resulting outcome."""
     temporary_path: object

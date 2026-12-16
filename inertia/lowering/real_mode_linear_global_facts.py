@@ -68,10 +68,10 @@ from .stack_lowering_from_facts import _canonical_stack_offset_8616
 
 @cython.ccall
 def _append_linear_block_8616(
-    blocks: object,
+    blocks: tuple[StructuredAstValue, ...],
     project: StructuredAstValue,
     function: StructuredAstValue,
-) -> object:
+) -> tuple[StructuredAstValue, ...]:
     """Append the fallback linear block unless an existing block covers it."""
     linear_addr: object
     linear_size: object
@@ -88,8 +88,8 @@ def _append_linear_block_8616(
 
 @cython.ccall
 def _direct_global_update_blocks_8616(
-    project: object, function: StructuredAstValue
-) -> object:
+    project: StructuredAstValue, function: StructuredAstValue
+) -> tuple[StructuredAstValue, ...]:
     """Return candidate blocks for direct stack/global instruction facts."""
     block_addr: object
     local_blocks = _boundary_tuple_8616((getattr(function, "_local_blocks", {}) or {}).values())
@@ -98,7 +98,7 @@ def _direct_global_update_blocks_8616(
     blocks = _boundary_tuple_8616(getattr(function, "blocks", ()) or ())
     if blocks:
         return _append_linear_block_8616(blocks, project, function)
-    block_addrs = _boundary_tuple_8616(sorted(tuple(getattr(function, "block_addrs_set", ()) or ())))
+    block_addrs = _boundary_tuple_8616(sorted(getattr(function, "block_addrs_set", ()) or ()))
     if project is None:
         return ()
     if not block_addrs:
@@ -122,7 +122,7 @@ def _capstone_candidate_code_8616(
     addr: cython.longlong,
     disasm_addr: cython.longlong,
     original_project: StructuredAstValue,
-) -> object:
+) -> bytes | None:
     """Load the candidate byte window, returning None on any boundary miss."""
     loader: object
     memory: object
@@ -167,12 +167,12 @@ def _capstone_candidate_code_8616(
 
 def _capstone_candidate_insns_8616(
     candidate_project: StructuredAstValue,
-    code: object,
+    code: bytes,
     load_addr: cython.longlong,
     disasm_addr: cython.longlong,
     addr: cython.longlong,
     original_project: StructuredAstValue,
-) -> object:
+) -> tuple[StructuredAstValue, ...] | None:
     """Disassemble the candidate window, returning None on any boundary miss."""
     capstone: object
     capstone = getattr(getattr(candidate_project, "arch", None), "capstone", None)
@@ -229,7 +229,7 @@ def _capstone_candidate_insns_8616(
 
 @cython.ccall
 def _linear_capstone_function_block_8616(
-    project: object, function: object
+    project: StructuredAstValue, function: StructuredAstValue
 ) -> tuple[StructuredAstValue, ...]:
     """Return a lightweight full-function Capstone block when CFG blocks are absent.
 
@@ -283,8 +283,8 @@ def _linear_capstone_function_block_8616(
 
 @cython.ccall
 def _capstone_insns_for_direct_global_update_8616(
-    project: object, block: StructuredAstValue
-) -> object:
+    project: AngrProjectValue, block: StructuredAstValue
+) -> tuple[StructuredAstValue, ...]:
     block_addr: object
     block_bytes: object
     block_size: object
@@ -343,7 +343,7 @@ def _dedup_sorted_capstone_insns_by_addr_8616(wrappers: StructuredAstValue) -> t
 @cython.ccall
 def _global_update_insn_delta_8616(
     insn: StructuredAstValue,
-) -> object:
+) -> tuple[StructuredAstValue, int] | None:
     """Decode INC/DEC/ADD/SUB update targets into (operand, signed delta)."""
     insn_id: object
     width: object
@@ -374,7 +374,7 @@ def _global_update_insn_delta_8616(
 @cython.ccall
 def _global_update_mem_target_8616(
     operand: StructuredAstValue, insn: StructuredAstValue
-) -> object:
+) -> tuple[int, int, int] | None:
     """Validate a bare-displacement memory target and return (disp, width, addr)."""
     base: object
     displacement: object
@@ -402,7 +402,7 @@ def _global_update_mem_target_8616(
 @cython.ccall
 def _direct_global_update_instruction_facts_8616(
     project: AngrProjectValue, function: StructuredAstValue
-) -> object:
+) -> tuple[DirectGlobalUpdateFact8616, ...]:
     cached: object
     decoded: object
     insn: object
@@ -497,8 +497,8 @@ def _arith_immediate_update_fact_8616(
 def _filter_direct_stack_update_facts_for_active_function_8616(
     project: StructuredAstValue,
     function: StructuredAstValue,
-    facts: object,
-) -> object:
+    facts: tuple[DirectStackUpdateFact8616, ...],
+) -> tuple[DirectStackUpdateFact8616, ...]:
     """Filter broad-slice stack update facts to the active focused function."""
     active_addr: object
     function_addr: object
@@ -518,7 +518,7 @@ def _filter_direct_stack_update_facts_for_active_function_8616(
 
 
 @cython.ccall
-def _stack_mem_operand_offset_width_8616(operand: StructuredAstValue) -> object:
+def _stack_mem_operand_offset_width_8616(operand: StructuredAstValue) -> tuple[int, int] | None:
     base: object
     index: object
     mem: object
@@ -580,13 +580,13 @@ def _direct_stack_write_inventory_8616(
                 unknown_write_sites.append(site)
     normalized_write_sites = tuple(
         sorted(
-            tuple(set(write_sites)),
+            set(write_sites),
             key=lambda site: (site.ins_addr, site.dst_offset, site.width),
         )
     )
     normalized_unknown_sites = tuple(
         sorted(
-            tuple(set(unknown_write_sites)),
+            set(unknown_write_sites),
             key=lambda site: (site.ins_addr, site.dst_offset, site.width),
         )
     )
@@ -605,7 +605,7 @@ def _direct_stack_write_inventory_8616(
 @cython.ccall
 def _indexed_stack_mem_operand_8616(
     operand: StructuredAstValue,
-) -> object:
+) -> tuple[int, int, int, int] | None:
     """Return an exact BP+index stack destination from a Capstone operand."""
     index: object
     mem: object
@@ -627,7 +627,7 @@ def _indexed_stack_mem_operand_8616(
 
 
 @cython.ccall
-def _index_mem_source_kind_8616(src: StructuredAstValue) -> object:
+def _index_mem_source_kind_8616(src: StructuredAstValue) -> tuple[str, int] | None:
     """Classify a MOV memory source as a BP-stack or bare-global load."""
     base: object
     mem: object
@@ -649,8 +649,8 @@ def _index_mem_source_kind_8616(src: StructuredAstValue) -> object:
 
 @cython.ccall
 def _immediate_predecessor_index_source_8616(
-    insns: object, index: cython.longlong, reg_id: cython.longlong
-) -> object:
+    insns: tuple[StructuredAstValue, ...], index: cython.longlong, reg_id: cython.longlong
+) -> tuple[str, int] | None:
     """Classify an index register from the immediately preceding MOV only."""
     previous: object
     value: object
@@ -690,7 +690,7 @@ _DIRECT_STACK_MOVE_REGISTER_NAMES_8616 = {
 
 
 @cython.ccall
-def _direct_stack_move_register_name_8616(insn: StructuredAstValue, reg_id: int | None) -> object:
+def _direct_stack_move_register_name_8616(insn: StructuredAstValue, reg_id: int | None) -> str | None:
     if not isinstance(reg_id, int) or reg_id == X86_REG_INVALID:
         return None
     with contextlib.suppress(Exception):
@@ -701,7 +701,7 @@ def _direct_stack_move_register_name_8616(insn: StructuredAstValue, reg_id: int 
 
 
 @cython.ccall
-def _direct_stack_move_segment_name_8616(insn: StructuredAstValue, reg_id: int | None) -> object:
+def _direct_stack_move_segment_name_8616(insn: StructuredAstValue, reg_id: int | None) -> str | None:
     if not isinstance(reg_id, int) or reg_id in {0, X86_REG_INVALID}:
         return "ds"
     name = _direct_stack_move_register_name_8616(insn, reg_id)

@@ -11,13 +11,14 @@ Function names are not evidence.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
     CConstant,
@@ -46,9 +47,6 @@ from inertia.semantics.terminal_return_storage import (
 from .return_type_evidence import proven_function_result_observation_8616
 from .runtime_segment_access import is_runtime_segment_load_helper_8616
 from .unobserved_returns import return_value_needs_neutralization_8616
-import dataclasses
-import operator
-import builtins
 
 
 def _return_expr_is_side_effect_free_8616(expr: object) -> cython.bint:
@@ -134,13 +132,13 @@ class UnusedVoidReturnTypeResult8616:
 class _EvidenceOwner8616(Protocol):
     """Owned typed evidence registry carried by an angr project boundary."""
 
-    _inertia_terminal_return_value_evidence_8616: object
+    _inertia_terminal_return_value_evidence_8616: dict[int, TerminalReturnValueEvidence8616]
 
 
 class _VoidContractOwner8616(Protocol):
     """Typed project state carrying closed void-return contracts."""
 
-    _inertia_proven_void_return_addresses_8616: object
+    _inertia_proven_void_return_addresses_8616: frozenset[int]
 
 
 class _ProjectSurface8616(Protocol):
@@ -298,6 +296,7 @@ def materialize_unused_caller_void_return_type_8616(
     return UnusedVoidReturnTypeResult8616(True, materialized)
 
 
+@cython.locals(evidence=object, function=object, node=object, terminal_storage=object)
 def materialize_unused_caller_void_codegen_type_8616(
     project: object,
     codegen: object,
@@ -309,10 +308,6 @@ def materialize_unused_caller_void_codegen_type_8616(
     ``terminal_storage_input`` lets another Types/lowering consumer reuse the
     same Semantics classification instead of decoding the function twice.
     """
-    evidence: object
-    function: object
-    terminal_storage: object
-    node: object
     project_surface = cast(_ProjectSurface8616, project)
     codegen_surface = cast(_CodegenSurface8616, codegen)
     try:

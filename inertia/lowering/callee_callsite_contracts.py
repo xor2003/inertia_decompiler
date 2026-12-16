@@ -11,16 +11,16 @@ source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+from dataclasses import field
 from types import SimpleNamespace
 from typing import Protocol, cast
 
+import cython
+
 from inertia.semantics.callsite_summary import CallsiteSummary8616
-import dataclasses
-import operator
 
 __all__ = [
     "CalleeCallsiteCensus8616",
@@ -48,7 +48,7 @@ class CalleeCallsiteCensus8616:
     """Closed normalization accounting for all discovered direct callers."""
 
     target_addr: cython.longlong
-    facts: object
+    facts: tuple[CalleeCallsiteFact8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     failure_count: cython.longlong
@@ -85,11 +85,11 @@ class CalleeCallsiteCensus8616:
 class _CalleeCallsiteCensusOwner8616(Protocol):
     """Owned census registry carried by a dynamic third-party project."""
 
-    _inertia_callee_callsite_census_8616: object
+    _inertia_callee_callsite_census_8616: dict[int, CalleeCallsiteCensus8616]
 @cython.ccall
 def callee_callsite_censuses_by_addr_8616(
     project: object,
-) -> object:
+) -> dict[int, CalleeCallsiteCensus8616]:
     """Return the authoritative validated per-project census registry."""
     census: object
     target_addr: object
@@ -115,7 +115,7 @@ def callee_callsite_censuses_by_addr_8616(
 @cython.ccall
 def attach_callee_callsite_censuses_8616(
     project: object,
-    censuses: object,
+    censuses: dict[int, CalleeCallsiteCensus8616],
 ) -> None:
     """Attach an already-derived complete census registry atomically."""
     temporary = cast(_CalleeCallsiteCensusOwner8616, SimpleNamespace())

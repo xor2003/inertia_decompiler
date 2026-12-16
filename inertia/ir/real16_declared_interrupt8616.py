@@ -38,6 +38,7 @@ from inertia.frontend.real16_bios_clock8616 import (
     BIOS_CLOCK_BDA_ADDRESS,
     BIOS_CLOCK_BDA_BYTES,
     BIOS_CLOCK_FUNCTION,
+    BIOS_CLOCK_ROLLOVER_ADDRESS,
     BIOS_CLOCK_VECTOR,
     BiosClockPolicy,
 )
@@ -52,6 +53,7 @@ from inertia.frontend.real16_device_info_response8616 import (
 )
 from inertia.frontend.real16_dosbox_entry_policy import DosBoxInt21EntryPolicy8616, dosbox_entry_policy_matches
 from inertia.frontend.real16_dosbox_resize import DosboxMcbEntry, DosboxResizePolicy
+from inertia.frontend.real16_kvikdos_launch import initial_vectors
 from inertia.frontend.real16_kvikdos_resize import KvikdosSplitTailPolicy
 from inertia.frontend.real16_kvikdos_startup import KvikdosStartupService, bind_startup_digest, startup_policy
 from inertia.frontend.real16_resize_response8616 import (
@@ -169,6 +171,11 @@ DEVICE_INFO_AX_WRITTEN_PRESERVED_LANES_8616: tuple[str, ...] = DEVICE_INFO_PRESE
 BIOS_CLOCK_PRESERVED_LANES_8616: tuple[str, ...] = (
     "bp", "bx", "cs", "ds", "es", "flags", "fs", "gs", "di", "si", "sp", "ss",
 )
+
+KVIKDOS_CLOCK_PRESERVED_LANES_8616: tuple[str, ...] = tuple(
+    lane for lane in BIOS_CLOCK_PRESERVED_LANES_8616 if lane != "flags"
+)
+
 
 # Every 16-bit lane the canonical resize contract leaves unchanged: the
 # response writes the AX/BX low halves and the carry flag bit, so ``cx``
@@ -387,6 +394,26 @@ class DeclaredDeviceInfoConsumption8616:
     frame_bytes: int
     relation_sha256: str
     answer_ax: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class KvikdosClockConsumption8616:
+    """Record the live rollover input independently of host-derived ticks."""
+
+    callsite_addr: int
+    frame_linear: int
+    frame_bytes: int
+    rollover_before: int
+    relation_sha256: str
+
+
+def kvikdos_clock_consumption_8616(
+    relation: DeclaredInterruptService8616, frame_linear: int, rollover: int,
+) -> KvikdosClockConsumption8616:
+    """Bind the observed rollover byte to its authenticated clock stub."""
+    return KvikdosClockConsumption8616(
+        relation.callsite_addr, frame_linear, relation.frame_bytes, rollover, _relation_sha256_8616(relation),
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -778,6 +805,31 @@ def declared_service_expectation_8616(
         ivt_slot_bytes=slot,
         resize=None,
         dosbox_int21_entry_policy=cast(_ServiceEnvironmentSurface8616, environment).dosbox_int21_entry_policy,
+    )
+
+
+def kvikdos_clock_expectation_8616(
+    environment: object,
+) -> DeclaredServiceExpectation8616 | DeclaredInterruptRefusal8616:
+    """Bind the pinned clock stub without freezing host-derived timer ticks."""
+    arena = declared_service_arena_8616(environment)
+    if startup_policy(environment) is None or arena is None:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    slot = declared_ivt_slot_bytes_8616(environment, BIOS_CLOCK_VECTOR)
+    start = BIOS_CLOCK_VECTOR * 4
+    if slot is None or slot != initial_vectors()[start:start + 4]:
+        return DeclaredInterruptRefusal8616.IVT_MISMATCH
+    offset = int.from_bytes(slot[:2], "little")
+    segment = int.from_bytes(slot[2:], "little")
+    if arena[0] <= (segment << 4) + offset < arena[1]:
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    if declared_memory_span_8616(environment, BIOS_CLOCK_ROLLOVER_ADDRESS, 1) != b"\0":
+        return DeclaredInterruptRefusal8616.ENVIRONMENT_INCOMPLETE
+    return DeclaredServiceExpectation8616(
+        vector=BIOS_CLOCK_VECTOR, function=BIOS_CLOCK_FUNCTION, selector=None,
+        answer_ax=None, answer_bx=None, answer_cx=None, frame_bytes=INT_FRAME_BYTES_8616,
+        preserved=KVIKDOS_CLOCK_PRESERVED_LANES_8616, ivt_entry_segment=segment,
+        ivt_entry_offset=offset, ivt_slot_bytes=slot, resize=None,
     )
 
 
@@ -1316,7 +1368,7 @@ def _service_shape_fields_valid_8616(
             relation.function == BIOS_CLOCK_FUNCTION and relation.selector is None
             and relation.resize is None and relation.vectors is None and relation.dosbox_int21_entry_policy is None
             and relation.answer_ax is None and relation.answer_bx is None and relation.answer_cx is None
-            and relation.preserved == BIOS_CLOCK_PRESERVED_LANES_8616
+            and relation.preserved in (BIOS_CLOCK_PRESERVED_LANES_8616, KVIKDOS_CLOCK_PRESERVED_LANES_8616)
         )
     if relation.function == DEVICE_INFO_FUNCTION:
         return (
@@ -1529,7 +1581,9 @@ def _startup_relation_8616(
     digest = declared_environment_digest_8616(environment)
     if digest is None or digest != environment_sha256:
         return DeclaredInterruptRefusal8616.ENVIRONMENT_MISMATCH
-    if service is KvikdosStartupService.RESIZE:
+    if service is KvikdosStartupService.CLOCK:
+        effect = kvikdos_clock_expectation_8616(environment)
+    elif service is KvikdosStartupService.RESIZE:
         effect = declared_resize_expectation_8616(environment)
     elif service is KvikdosStartupService.VECTOR:
         effect = declared_vector_expectation_8616(environment, function)
@@ -1593,6 +1647,10 @@ def service_relation_for_8616(
             environment, environment_sha256, caller_addr, callsite_addr, vector, function, selector,
         )
         if type(derived) is not DeclaredInterruptService8616:
+            return derived
+        # The startup policy just authenticated the site and bootstrap. Manual
+        # BIOS declarations below require their own deterministic clock policy.
+        if derived.vector == BIOS_CLOCK_VECTOR:
             return derived
         relations = (derived,)
     for candidate in cast(Iterable[object], relations):

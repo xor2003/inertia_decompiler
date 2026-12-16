@@ -29,9 +29,10 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
+import os
+import sys
 import time
-import typing
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import field, replace
@@ -44,16 +45,12 @@ from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
     DecodedDirectCallsiteIndex8616,
 )
+from inertia.semantics.scoped_near_memory_target import ScopedNearMemoryTarget8616
 from inertia.semantics.scoped_near_register_target import ScopedNearRegisterTarget8616
 
-from .core import IRFunctionArtifact, IRValue, MemSpace, SegmentOrigin
+from .core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace, SegmentOrigin
 from .ir_boundary_cfg import IRBoundaryCoverageResult8616
 from .segment_state_transfer import SEGMENT_REGISTERS
-
-Real16CallInvocation8616 = typing.TypeVar("Real16CallInvocation8616")
-Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
-SegmentEffectClosureResult8616 = typing.TypeVar("SegmentEffectClosureResult8616")
-_OwnedPrefixCensus8616 = typing.TypeVar("_OwnedPrefixCensus8616")
 
 if TYPE_CHECKING:
     from .real16_invocation_domain import (
@@ -122,9 +119,9 @@ class SegmentCallDependencyTraversal8616:
     DAG are revalidated once instead of exponentially.
     """
 
-    active_domains: object = field(default_factory=set)
-    domain_verdicts: object = field(default_factory=dict)
-    retained_domains: object = field(default_factory=dict)
+    active_domains: set[int] = field(default_factory=set)
+    domain_verdicts: dict[int, bool] = field(default_factory=dict)
+    retained_domains: dict[int, Real16InvocationDomain8616] = field(default_factory=dict)
     #: Data-only current construction/replay captures. The same retained domain
     #: pins each key; no callback or semantic reuse is authorized by this map.
     invocation_prefixes: object = field(default_factory=dict)
@@ -141,11 +138,11 @@ class SegmentCallDependencyTraversal8616:
     census_deadline: float | None = None
     #: Temporary operation cap; never replaces or renews the request deadline.
     census_local_deadline: float | None = None
-    active_closures: object = field(default_factory=set)
-    active_proofs: object = field(default_factory=set)
-    closure_verdicts: object = field(default_factory=dict)
+    active_closures: set[int] = field(default_factory=set)
+    active_proofs: set[int] = field(default_factory=set)
+    closure_verdicts: dict[int, SegmentCallPreservationFailure8616 | None] = field(default_factory=dict)
     #: Pin each candidate alongside its verdict so a later proof cannot reuse its id.
-    proof_verdicts: object = field(default_factory=dict)
+    proof_verdicts: dict[int, tuple[SegmentCallPreservationResult8616, tuple[SegmentCallPreservationFailure8616 | None, Real16CallInvocation8616 | None]]] = field(default_factory=dict)
     remaining_closures: cython.longlong = _SEGMENT_CALL_DEPENDENCY_MAX_CLOSURES_8616
     remaining_proofs: cython.longlong = _SEGMENT_CALL_DEPENDENCY_MAX_PROOFS_8616
     #: Request-local advice to use the ordinary bounded fixpoint after an
@@ -157,7 +154,7 @@ class SegmentCallDependencyTraversal8616:
     #: identifier cannot be recycled while the request lives. Only proven
     #: ``True`` verdicts are recorded; an early refusal is always re-derived
     #: so a later admission inside the same request can still settle it.
-    complete_revalidations: object = field(default_factory=dict)
+    complete_revalidations: dict[int, tuple[object, bool]] = field(default_factory=dict)
     #: Boot recomputations settled inside this synchronous traversal, keyed by
     #: ``(id(boot), id(boot_recompute))``; the boot object and the recompute
     #: authority are retained beside the result so no identifier is recycled
@@ -165,7 +162,7 @@ class SegmentCallDependencyTraversal8616:
     #: boot's own retained MZ snapshot, so one traversal replays it once per
     #: pair. Only successful recomputations settle; a recompute that raised
     #: re-runs on the next read. The map dies with the traversal.
-    boot_recomputations: object = field(default_factory=dict)
+    boot_recomputations: dict[tuple[int, int], tuple[object, object, object]] = field(default_factory=dict)
     #: Data-only typed refusals retained so a later stop of the same root does
     #: not re-derive an identical refusal. ``unsimulable_callees`` keeps, per
     #: ``id()`` of a callee artifact, the ``(artifact, block, instruction)`` of
@@ -206,7 +203,7 @@ _AMBIENT_DEPENDENCY_TRAVERSAL_8616: ContextVar[SegmentCallDependencyTraversal861
 )
 
 
-def _ambient_complete_revalidation_store_8616() -> object:
+def _ambient_complete_revalidation_store_8616() -> dict[int, tuple[object, bool]] | None:
     """Return the live request-local verdict map, or ``None`` outside a request.
 
     An ambient dependency traversal is the innermost request authority and
@@ -221,7 +218,7 @@ def _ambient_complete_revalidation_store_8616() -> object:
         return traversal.complete_revalidations
     from .native_import_surface_cache import _ACTIVE
     session = _ACTIVE.get()
-    return None if session is None else session.complete_revalidations
+    return None if session is None else cast(dict[int, tuple[object, bool]], session.complete_revalidations)
 
 
 @cython.ccall
@@ -293,7 +290,7 @@ def _validate_request_work_limit_8616(value: object, name: object) -> None:
 def segment_call_dependency_traversal_scope_8616(
     *, census_work_limit: int | None = None, selector_batch_work_limit: int | None = None,
     inherit_existing_limits: cython.bint = False,
-) -> Iterator[SegmentCallDependencyTraversal8616]:
+) -> Generator[SegmentCallDependencyTraversal8616]:
     """Reuse the ambient bounded traversal, or open one fresh bounded scope.
 
     Sibling modules (``segment_effect_closure``) enter this scope so nested
@@ -333,7 +330,7 @@ def segment_call_dependency_traversal_scope_8616(
 
 
 @contextmanager
-def segment_call_deadline_scope_8616(project: object, deadline: cython.double) -> Iterator[None]:
+def segment_call_deadline_scope_8616(project: object, deadline: cython.double) -> Generator[None]:
     """Bound nested census/import work, restoring the enclosing operation cap.
 
     The request's original deadline and charged work are never reset. A
@@ -362,7 +359,7 @@ def segment_call_deadline_scope_8616(project: object, deadline: cython.double) -
 
 
 @contextmanager
-def declared_entry_dependency_traversal_scope_8616() -> Iterator[SegmentCallDependencyTraversal8616]:
+def declared_entry_dependency_traversal_scope_8616() -> Generator[SegmentCallDependencyTraversal8616]:
     """Bound one declared-entry proof or replay, without renewing an outer request.
 
     This request includes selector induction and independent record/CFG seals.
@@ -402,7 +399,12 @@ class SegmentCallPreservationResult8616:
     # source authority instead of trusting the stored verdict.
     invocation: Real16CallInvocation8616 | None = None
     invocation_scope: Real16InvocationDomain8616 | None = None
-    register_target: ScopedNearRegisterTarget8616 | None = None
+    indirect_target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616 | None = None
+
+    @property
+    def register_target(self) -> ScopedNearRegisterTarget8616 | None:
+        """Expose the register operand only for native register calls."""
+        return self.indirect_target if isinstance(self.indirect_target, ScopedNearRegisterTarget8616) else None
 
     @property
     def required_scope(self) -> Real16InvocationDomain8616 | None:
@@ -460,17 +462,21 @@ class SegmentCallPreservationResult8616:
         if not self.complete_for(invocation_scope):
             return None
         state = self.callee.state
-        entry = state.entry_states[self.callee.coverage.artifact.function_addr]
-        return tuple(
-            register for register in iter(SEGMENT_REGISTERS)
-            if entry[register].origin is SegmentOrigin.PROVEN
-            and entry[register].source is not None
-            and all(
-                state.exit_states[block_addr][register].origin is SegmentOrigin.PROVEN
-                and operator.eq(state.exit_states[block_addr][register].source, entry[register].source)
-                for block_addr in iter(self.callee.return_block_addrs)
-            )
-        )
+        head = self.callee.coverage.artifact.function_addr
+        exits = cast(tuple[int, ...], self.callee.return_block_addrs)
+        preserved: list[str] = []
+        for register in SEGMENT_REGISTERS:
+            entry = state.state_at_block_entry(head, register)
+            if entry is None or entry.origin is not SegmentOrigin.PROVEN or entry.source is None:
+                continue
+            if all(
+                (exit_state := state.state_at_block_exit(address, register)) is not None
+                and exit_state.origin is SegmentOrigin.PROVEN
+                and operator.eq(exit_state.source, entry.source)
+                for address in exits
+            ):
+                preserved.append(register)
+        return tuple(preserved)
 
 
 def _census_surface_8616(
@@ -491,6 +497,8 @@ def _census_surface_8616(
         return SegmentCallPreservationFailure8616.DEPENDENCY_STALE
     census = closure.callsite_addrs
     supplied = closure.state.call_preservations
+    if closure.coverage.boundary is None or not isinstance(closure.state.probe_call_retentions, Mapping):
+        return SegmentCallPreservationFailure8616.DEPENDENCY_STALE
     if type(census) is not tuple or type(supplied) is not tuple:
         return SegmentCallPreservationFailure8616.DEPENDENCY_STALE
     if (len(census) > _SEGMENT_CALL_DEPENDENCY_MAX_PROOFS_8616
@@ -505,7 +513,7 @@ def _census_surface_8616(
 def _supplied_proof_bound_8616(
     proof: object,
     artifact: IRFunctionArtifact,
-    census_set: object,
+    census_set: frozenset[int],
 ) -> TypeGuard[SegmentCallPreservationResult8616]:
     """Accept only a typed result bound to this artifact inside the census."""
     return (
@@ -543,6 +551,8 @@ def _scoped_preservation_failure_8616(
 def _dependency_census_failure_8616(
     closure: SegmentEffectClosureResult8616,
     traversal: SegmentCallDependencyTraversal8616,
+    probe_sites: frozenset[int],
+    artifact: IRFunctionArtifact,
 ) -> SegmentCallPreservationFailure8616 | None:
     """Reconcile one callee's recorded call census with native-bound proofs.
 
@@ -550,29 +560,30 @@ def _dependency_census_failure_8616(
     supplied proof bound to the identical caller artifact; supplied proofs at
     foreign artifacts, foreign types, or sites outside the census are stale.
     """
-    bound: object
-    verdict: object
-    proof: object
-    site: object
-    artifact = _census_surface_8616(closure)
-    if not isinstance(artifact, IRFunctionArtifact):
-        return artifact
-    census = closure.callsite_addrs
+    from .real16_invocation_domain import Real16InvocationDomain8616
+
+    scope = closure.state.invocation_scope
+    if scope is not None and type(scope) is not Real16InvocationDomain8616:
+        return SegmentCallPreservationFailure8616.DEPENDENCY_STALE
+    census = cast(tuple[int, ...], closure.callsite_addrs)
     census_set = frozenset(census)
     by_site: dict[cython.longlong, list[SegmentCallPreservationResult8616]] = {}
     for proof in closure.state.call_preservations:
         if not _supplied_proof_bound_8616(proof, artifact, census_set):
             return SegmentCallPreservationFailure8616.DEPENDENCY_STALE
         by_site.setdefault(proof.callsite_addr, []).append(proof)
-    for site in census:
+    if probe_sites.intersection(by_site):
+        return SegmentCallPreservationFailure8616.DEPENDENCY_AMBIGUOUS
+    ordinary_sites = [site for site in census if site not in probe_sites]
+    for site in ordinary_sites:
         bound = by_site.get(site)
         if bound is None:
             return SegmentCallPreservationFailure8616.DEPENDENCY_MISSING
         if len(bound) != 1:
             return SegmentCallPreservationFailure8616.DEPENDENCY_AMBIGUOUS
-    for site in census:
+    for site in ordinary_sites:
         verdict = _scoped_preservation_failure_8616(
-            by_site[site][0], closure.state.invocation_scope, traversal,
+            by_site[site][0], scope, traversal,
         )
         if verdict is not None:
             return verdict
@@ -583,12 +594,22 @@ def _dependency_census_failure_8616(
 def _dependency_closure_failure_8616(
     closure: SegmentEffectClosureResult8616,
     traversal: SegmentCallDependencyTraversal8616,
+    indirect_target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616 | None,
 ) -> SegmentCallPreservationFailure8616 | None:
     """Prove one non-leaf callee's call census carries bound complete evidence.
 
     Cycles, missing coverage and exhausted budgets are typed refusals, never
     recursion errors or silent passes.
     """
+    if len(closure.state.probe_call_retentions) > _SEGMENT_CALL_DEPENDENCY_MAX_PROOFS_8616:
+        return SegmentCallPreservationFailure8616.DEPENDENCY_BUDGET_EXHAUSTED
+    probe_sites = frozenset(closure.state.probe_call_retentions)
+    if probe_sites:
+        from .real16_nested_return import probe_dependencies_current_8616
+
+        if (not isinstance(indirect_target, (ScopedNearRegisterTarget8616, ScopedNearMemoryTarget8616))
+                or not probe_dependencies_current_8616(closure, indirect_target.selector)):
+            return SegmentCallPreservationFailure8616.DEPENDENCY_MISSING
     identity = id(closure)
     if identity in traversal.closure_verdicts:
         return traversal.closure_verdicts[identity]
@@ -602,7 +623,7 @@ def _dependency_closure_failure_8616(
     traversal.remaining_closures -= 1
     traversal.active_closures.add(identity)
     try:
-        verdict = _dependency_census_failure_8616(closure, traversal)
+        verdict = _dependency_census_failure_8616(closure, traversal, probe_sites, closure.coverage.artifact)
     finally:
         traversal.active_closures.discard(identity)
     traversal.closure_verdicts[identity] = verdict
@@ -613,7 +634,7 @@ def _preservation_result_verdict_8616(
     result: SegmentCallPreservationResult8616,
     traversal: SegmentCallDependencyTraversal8616,
     offered: Real16InvocationDomain8616 | None = None,
-) -> object:
+) -> tuple[SegmentCallPreservationFailure8616 | None, Real16CallInvocation8616 | None]:
     """Recompute one proof's retained accounting and evidence verdict.
 
     ``offered`` carries a source-bound invocation domain only on the initial
@@ -650,7 +671,7 @@ def _preservation_result_verdict_8616(
         traversal,
         invocation=result.invocation_scope or (expected.premise if expected is not None else offered),
         expected=expected,
-        register_target=result.register_target,
+        indirect_target=result.indirect_target,
     )
 
 
@@ -659,7 +680,7 @@ def _preservation_result_failure_8616(
     result: SegmentCallPreservationResult8616,
     traversal: SegmentCallDependencyTraversal8616,
     offered: Real16InvocationDomain8616 | None = None,
-) -> object:
+) -> tuple[SegmentCallPreservationFailure8616 | None, Real16CallInvocation8616 | None]:
     """Revalidate one bound dependency proof inside the bounded traversal.
 
     Returns the typed failure (``None`` on a bound verdict) plus the
@@ -719,6 +740,8 @@ def _call_entry_8616(
     if len(entries) != 1:
         return None
     entry = entries[0]
+    if not isinstance(entry.instructions, Sequence):
+        return None
     if type(entry.instruction_index) is not int or not 0 <= entry.instruction_index < len(entry.instructions):
         return None
     instruction = cast(_DecodedInstructionSurface8616, entry.instructions[entry.instruction_index])
@@ -732,7 +755,7 @@ def _call_entry_8616(
 def _caller_call_instruction_8616(
     caller: IRBoundaryCoverageResult8616,
     site: cython.longlong,
-) -> object:
+) -> tuple[IRBlock, IRInstr] | None:
     """Return the unique CALL instruction and its owning block at ``site``."""
     calls = tuple(
         (block, instruction)
@@ -809,7 +832,6 @@ def _call_target_failure_8616(
     binding retained (``None`` when the unconditional window bound
     sufficed or a CONST operand needed no premise).
     """
-    call_pair: object
     if expected is not None:
         from .real16_invocation_domain import Real16CallInvocation8616
 
@@ -868,23 +890,24 @@ def _callee_complete_in_scope_8616(
     invocation: Real16InvocationDomain8616 | None,
 ) -> cython.bint:
     """Require authenticated cross-call transport before using scoped effects."""
-    scope: object
-    from .real16_invocation_domain import real16_scope_crosses_call_8616
+    from .real16_invocation_domain import Real16InvocationDomain8616, real16_scope_crosses_call_8616
 
     scope = callee.state.invocation_scope
-    if scope is not None and not real16_scope_crosses_call_8616(invocation, scope, caller, site):
+    if scope is not None and (
+        type(scope) is not Real16InvocationDomain8616 or not real16_scope_crosses_call_8616(invocation, scope, caller, site)
+    ):
         return False
     return callee.complete_for(scope)
 
 
-def _register_target_failure_8616(
+def _indirect_target_failure_8616(
     caller: IRBoundaryCoverageResult8616,
     callee: SegmentEffectClosureResult8616,
     site: int,
     invocation: Real16InvocationDomain8616 | None,
-    target: ScopedNearRegisterTarget8616,
+    target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616,
 ) -> SegmentCallPreservationFailure8616 | None:
-    """Authenticate a native register operand against this exact call row and body."""
+    """Authenticate a native indirect operand against this exact call row and body."""
     from .real16_invocation_domain import (
         DeclaredFunctionEntryLink8616,
         Real16CallChainLink8616,
@@ -892,7 +915,7 @@ def _register_target_failure_8616(
         same_real16_entry_scope_8616,
     )
 
-    if type(target) is not ScopedNearRegisterTarget8616 or invocation is None:
+    if type(target) not in (ScopedNearRegisterTarget8616, ScopedNearMemoryTarget8616) or invocation is None:
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN
     scope = target.scope
     if type(scope) is not Real16InvocationDomain8616:
@@ -910,13 +933,54 @@ def _register_target_failure_8616(
     if (
         target.callsite_addr != site
         or row is None
-        or row[0].addr not in scope.path_block_addrs
+        or row[0].addr not in cast(tuple[int, ...], scope.path_block_addrs)
         or not same_real16_entry_scope_8616(invocation, scope)
         or not target.complete_for(scope)
     ):
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN
     if target.target_addr != callee.coverage.artifact.function_addr:
         return SegmentCallPreservationFailure8616.TARGET_MISMATCH
+    return None
+
+
+def _preservation_debug_8616(site: int, stage: str, failure: SegmentCallPreservationFailure8616) -> None:
+    """Expose the failed preservation check and its typed reason when tracing."""
+    if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING"):
+        print(f"[presv-dbg] site={site:#x} refuse {stage}={failure}", file=sys.stderr, flush=True)
+
+
+def _closure_admission_failure_8616(
+    caller: IRBoundaryCoverageResult8616,
+    callee: SegmentEffectClosureResult8616,
+    site: int,
+    traversal: SegmentCallDependencyTraversal8616,
+    invocation: Real16InvocationDomain8616 | None,
+    indirect_target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616 | None,
+) -> SegmentCallPreservationFailure8616 | None:
+    """Check closure ownership and supplied dependencies before replaying local coverage."""
+    if not caller.complete_for(invocation):
+        failure = SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE
+        _preservation_debug_8616(site, "caller.complete_for", failure)
+        return failure
+    surface = _census_surface_8616(callee)
+    if isinstance(surface, SegmentCallPreservationFailure8616):
+        _preservation_debug_8616(site, "census_surface", surface)
+        return surface
+    caller_boundary = caller.boundary
+    callee_boundary = callee.coverage.boundary
+    if caller_boundary is None or callee_boundary is None or caller_boundary.project is not callee_boundary.project:
+        failure = SegmentCallPreservationFailure8616.PROJECT_MISMATCH
+        _preservation_debug_8616(site, "project_mismatch", failure)
+        return failure
+    if callee.callsite_addrs:
+        dependency = _dependency_closure_failure_8616(callee, traversal, indirect_target)
+        if dependency is not None:
+            _preservation_debug_8616(site, "dep_closure", dependency)
+            return dependency
+    if not _callee_complete_in_scope_8616(caller, callee, site, invocation):
+        failure = SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE
+        _preservation_debug_8616(site, "callee_complete_in_scope", failure)
+        return failure
     return None
 
 
@@ -930,8 +994,8 @@ def _preservation_failure_8616(
     *,
     invocation: Real16InvocationDomain8616 | None = None,
     expected: Real16CallInvocation8616 | None = None,
-    register_target: ScopedNearRegisterTarget8616 | None = None,
-) -> object:
+    indirect_target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616 | None = None,
+) -> tuple[SegmentCallPreservationFailure8616 | None, Real16CallInvocation8616 | None]:
     """Validate caller coverage, dependency closure and exact target binding.
 
     The callee's local closure evidence is consulted only after its recorded
@@ -945,52 +1009,21 @@ def _preservation_failure_8616(
     proof must reproduce. Returns the typed failure plus the consumed
     invocation record so the caller can retain it as bound evidence.
     """
-    dependency_failure: object
-    entry: object
-    if not caller.complete_for(invocation):
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse caller.complete_for", file=_sys.stderr, flush=True)
-        return SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE, None
-    surface = _census_surface_8616(callee)
-    if isinstance(surface, SegmentCallPreservationFailure8616):
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse census_surface={surface}", file=_sys.stderr, flush=True)
-        return surface, None
-    if caller.boundary.project is not callee.coverage.boundary.project:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse project_mismatch", file=_sys.stderr, flush=True)
-        return SegmentCallPreservationFailure8616.PROJECT_MISMATCH, None
-    if callee.callsite_addrs:
-        dependency_failure = _dependency_closure_failure_8616(callee, traversal)
-        if dependency_failure is not None:
-            if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-                import sys as _sys
-                print(f"[presv-dbg] site={site:#x} refuse dep_closure={dependency_failure}", file=_sys.stderr, flush=True)
-            return dependency_failure, None
-    if not _callee_complete_in_scope_8616(caller, callee, site, invocation):
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse callee_complete_in_scope", file=_sys.stderr, flush=True)
-        return SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE, None
-    if register_target is not None:
+    failure = _closure_admission_failure_8616(caller, callee, site, traversal, invocation, indirect_target)
+    if failure is not None:
+        return failure, None
+    if indirect_target is not None:
         if expected is not None:
             return SegmentCallPreservationFailure8616.DEPENDENCY_STALE, None
-        return _register_target_failure_8616(caller, callee, site, invocation, register_target), None
+        return _indirect_target_failure_8616(caller, callee, site, invocation, indirect_target), None
     if not index.stats.closed or index.stats.failure_count:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse index", file=_sys.stderr, flush=True)
+        _preservation_debug_8616(site, "index", SegmentCallPreservationFailure8616.INDEX_INCOMPLETE)
         return SegmentCallPreservationFailure8616.INDEX_INCOMPLETE, None
     if type(site) is not int:
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN, None
     entry = _call_entry_8616(caller, callee, index, site)
     if entry is None:
-        if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
-            import sys as _sys
-            print(f"[presv-dbg] site={site:#x} refuse call_entry", file=_sys.stderr, flush=True)
+        _preservation_debug_8616(site, "call_entry", SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN)
         return SegmentCallPreservationFailure8616.CALLSITE_UNPROVEN, None
     callee_addr = callee.coverage.artifact.function_addr
     return _call_target_failure_8616(
@@ -1007,7 +1040,7 @@ def prove_segment_call_preservation_8616(
     callsite_addr: cython.longlong,
     *,
     invocation: Real16InvocationDomain8616 | None = None,
-    register_target: ScopedNearRegisterTarget8616 | None = None,
+    indirect_target: ScopedNearRegisterTarget8616 | ScopedNearMemoryTarget8616 | None = None,
 ) -> SegmentCallPreservationResult8616:
     """Produce a typed exact-call preservation proof or atomic refusal.
 
@@ -1025,7 +1058,7 @@ def prove_segment_call_preservation_8616(
     failure: object
     candidate = SegmentCallPreservationResult8616(
         caller, callee, index, callsite_addr, None, 1, 1, 1, 1, 0,
-        register_target=register_target,
+        indirect_target=indirect_target,
     )
     with segment_call_dependency_traversal_scope_8616() as traversal:
         # Charge construction and subsequent revalidation to the same request.
@@ -1038,7 +1071,7 @@ def prove_segment_call_preservation_8616(
         materialized_count=accepted, failure_count=1 - accepted,
         invocation=consumed if failure is None else None,
         invocation_scope=(invocation if failure is None and (
-            consumed is not None or register_target is not None or callee.state.invocation_scope is not None
+            consumed is not None or indirect_target is not None or (callee is not None and callee.state.invocation_scope is not None)
             or caller.scoped_view is not None
         ) else None),
     )

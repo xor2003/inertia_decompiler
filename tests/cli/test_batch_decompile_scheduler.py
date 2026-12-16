@@ -645,20 +645,40 @@ def test_scheduler_loud_child_error_kills_siblings(tmp_path):
     _assert_dead(sibling_pid)
 
 
-def test_scheduler_truncated_result_frame_is_loud(tmp_path, monkeypatch):
+def test_scheduler_truncated_result_frame_is_loud(monkeypatch: pytest.MonkeyPatch) -> None:
     """A partial IPC frame must surface as transport failure, not a result."""
-    import inertia.cli.fork_timeout as fork_timeout
 
-    def truncated_write(fd: int, data: bytes) -> None:
-        os.write(fd, data[: len(data) // 2])
+    def truncated_work() -> int:
+        """Arm a short payload write after the child is admitted."""
+        real_write = os.write
+        expected_payload: int | None = None
 
-    monkeypatch.setattr(fork_timeout, "_write_all", truncated_write)
-    with pytest.raises(ForkChildExitError):
+        def truncate_payload(fd: int, data: bytes) -> int:
+            nonlocal expected_payload
+            if expected_payload is None:
+                assert len(data) == 8
+                expected_payload = int.from_bytes(data, "little")
+                assert expected_payload > 1
+                written = real_write(fd, data)
+                assert written == len(data)
+                return written
+
+            assert len(data) == expected_payload
+            prefix = data[: len(data) // 2]
+            assert real_write(fd, prefix) == len(prefix)
+            # Report the full write so the worker exits through the normal path.
+            return len(data)
+
+        monkeypatch.setattr(os, "write", truncate_payload)
+        return 0
+
+    with pytest.raises(ForkChildExitError, match="incomplete result") as caught:
         scheduler.run_jobs_bounded(
-            [scheduler.ScheduledJob("trunc", lambda: 0, timeout=30)],
+            [scheduler.ScheduledJob("trunc", truncated_work, timeout=30)],
             workers=1,
             on_end=lambda *_args: None,
         )
+    assert caught.value.returncode == 0
 
 
 def test_scheduler_incomplete_eof_waits_for_actual_exit(tmp_path, monkeypatch):

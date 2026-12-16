@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import typing
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from inertia.cli import cli_core
+from inertia.cli.cli_core import _DirectAddrCliContext8616, _DirectAddrCliRun8616
 from inertia.cli.direct_request_cache import DirectRequestCacheVerdict8616
 from inertia.cli.work_items import WorkItemStatus
 from inertia.semantics.callsite_summary import (
@@ -25,6 +25,7 @@ from inertia.semantics.callsite_summary import (
     caller_return_use_evidence_by_addr_8616,
     record_caller_return_use_evidence_8616,
 )
+from tests.ir.source_module import load_source_module
 
 _DIRECT_ADDR = 0x1234
 _CANONICAL_ADDR = 0x1240
@@ -52,14 +53,21 @@ def _evidence(
     )
 
 
+@pytest.fixture
+def source_cli_core() -> ModuleType:
+    """Keep the synthetic phase and worker spies visible to the CLI run."""
+    return load_source_module("inertia.cli.cli_core")
+
+
 def _drive_parts_0_to_3(
     monkeypatch: pytest.MonkeyPatch,
+    cli_core: ModuleType,
     *,
     rebased_project: bool,
     hydrated: dict[int, CallerReturnUseEvidence8616],
     selected: CallerReturnUseEvidence8616,
     neighbor: CallerReturnUseEvidence8616,
-) -> tuple[cli_core._DirectAddrCliRun8616, object, list[tuple[object, int]]]:
+) -> tuple[_DirectAddrCliRun8616, object, list[tuple[object, int]]]:
     """Drive the real part0-part3 phase API against a narrow mocked boundary.
 
     Third-party project/function surfaces are SimpleNamespaces; heavy recovery,
@@ -100,7 +108,7 @@ def _drive_parts_0_to_3(
         request_cache_inputs=SimpleNamespace(),
     )
     run = cli_core._DirectAddrCliRun8616(
-        context=typing.cast(cli_core._DirectAddrCliContext8616, context)
+        context=typing.cast(_DirectAddrCliContext8616, context)
     )
     run.func = func
     run.cfg = SimpleNamespace()
@@ -179,7 +187,7 @@ def _drive_parts_0_to_3(
     return run, project, record_calls
 
 
-def _capture_clean_worker_payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+def _capture_clean_worker_payload(monkeypatch: pytest.MonkeyPatch, cli_core: ModuleType) -> dict[str, object]:
     """Capture the evidence map the canonical clean-worker lane would receive."""
     captured: dict[str, object] = {}
 
@@ -206,6 +214,7 @@ def _capture_clean_worker_payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 @pytest.mark.parametrize("rebased_project", [False, True])
 def test_snapshot_carries_hydrated_selected_and_neighbor_facts(
     monkeypatch: pytest.MonkeyPatch,
+    source_cli_core: ModuleType,
     rebased_project: bool,
 ) -> None:
     """Late part2/part3 facts must reach the canonical clean-worker payload."""
@@ -214,6 +223,7 @@ def test_snapshot_carries_hydrated_selected_and_neighbor_facts(
     neighbor_ev = _evidence(_NEIGHBOR_ADDR)
     run, project, _ = _drive_parts_0_to_3(
         monkeypatch,
+        source_cli_core,
         rebased_project=rebased_project,
         hydrated={_HYDRATED_ADDR: hydrated_ev},
         selected=selected_ev,
@@ -224,7 +234,7 @@ def test_snapshot_carries_hydrated_selected_and_neighbor_facts(
     assert snapshot[_CANONICAL_ADDR] is selected_ev
     assert snapshot[_NEIGHBOR_ADDR] is neighbor_ev
 
-    captured = _capture_clean_worker_payload(monkeypatch)
+    captured = _capture_clean_worker_payload(monkeypatch, source_cli_core)
     assert run._phase_direct_known_cache_8616() == 0
     assert captured["cache_only"] is True
     payload = typing.cast(
@@ -246,6 +256,7 @@ def test_snapshot_carries_hydrated_selected_and_neighbor_facts(
 
 def test_snapshot_retains_unknown_evidence_verbatim(
     monkeypatch: pytest.MonkeyPatch,
+    source_cli_core: ModuleType,
 ) -> None:
     """UNKNOWN/refused observations must survive the snapshot unchanged."""
     refused_ev = _evidence(_HYDRATED_ADDR, CallerReturnUseVerdict8616.UNKNOWN)
@@ -253,6 +264,7 @@ def test_snapshot_retains_unknown_evidence_verbatim(
     neighbor_ev = _evidence(_NEIGHBOR_ADDR)
     run, _, _ = _drive_parts_0_to_3(
         monkeypatch,
+        source_cli_core,
         rebased_project=False,
         hydrated={_HYDRATED_ADDR: refused_ev},
         selected=selected_ev,
@@ -262,7 +274,7 @@ def test_snapshot_retains_unknown_evidence_verbatim(
     assert snapshot[_HYDRATED_ADDR] is refused_ev
     assert snapshot[_HYDRATED_ADDR].verdict is CallerReturnUseVerdict8616.UNKNOWN
 
-    captured = _capture_clean_worker_payload(monkeypatch)
+    captured = _capture_clean_worker_payload(monkeypatch, source_cli_core)
     run.direct_result = SimpleNamespace(status=WorkItemStatus.VALIDATION_FAILED.value)
     assert run._phase_direct_light_lanes_8616() == 0
     assert captured["cache_only"] is False
@@ -278,6 +290,7 @@ def test_snapshot_retains_unknown_evidence_verbatim(
 
 def test_snapshot_is_isolated_from_later_registry_writes(
     monkeypatch: pytest.MonkeyPatch,
+    source_cli_core: ModuleType,
 ) -> None:
     """Facts recorded after the boundary cannot leak into the payload."""
     hydrated_ev = _evidence(_HYDRATED_ADDR)
@@ -285,6 +298,7 @@ def test_snapshot_is_isolated_from_later_registry_writes(
     neighbor_ev = _evidence(_NEIGHBOR_ADDR)
     run, project, _ = _drive_parts_0_to_3(
         monkeypatch,
+        source_cli_core,
         rebased_project=False,
         hydrated={_HYDRATED_ADDR: hydrated_ev},
         selected=selected_ev,
@@ -297,7 +311,7 @@ def test_snapshot_is_isolated_from_later_registry_writes(
     assert _LATE_ADDR not in snapshot
     assert len(snapshot) == 3
 
-    captured = _capture_clean_worker_payload(monkeypatch)
+    captured = _capture_clean_worker_payload(monkeypatch, source_cli_core)
     assert run._phase_direct_known_cache_8616() == 0
     payload = typing.cast(
         dict[int, CallerReturnUseEvidence8616],

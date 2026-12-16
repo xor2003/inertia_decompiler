@@ -4,10 +4,7 @@ This is the fast startup map for agents. Read `AGENTS.md` first, then this file,
 
 ## Domains
 
-- `inertia/` owns the migrated decompiler layers: `ir/`, `semantics/`,
-  `alias/`, `widening/`, `lowering/`, `structuring/`, `postprocess/` and
-  `validation/`. Their private tests live under the corresponding `tests/`
-  directories. See `reference/decompiler-map.md`.
+- `inertia/` owns the pipeline layers listed in [the decompiler map](decompiler-map.md). Each layer has a matching directory under `tests/`.
 - `inertia/frontend/x86_16/` owns the VEX lifter, native-backend verification,
   DOS SimOS, interrupt contracts, architecture registration/register layout,
   control-coordinate contracts, MZ/NE loaders and optional NE resources.
@@ -46,17 +43,22 @@ Rewrite and `decompiler_postprocess_*.py` are cleanup bridges only. Do not add a
 
 ## Startup Reading
 
-- General work: `AGENTS.md`, then `reference/project-map.md`.
+- Start with [AGENTS.md](../AGENTS.md#start-or-resume-work) and
+  [agent-execution.md](agent-execution.md), then use this map and the
+  component README. On resume, check the last failing input and outstanding
+  acceptance checks before repeating discovery.
 - Repository organization: [project-structure-plan.md](project-structure-plan.md)
   records destinations and the remaining file-move checklist; `tools/dev/`
   supplies component declarations and bounded task context.
 - Find a task owner and its tests with
-  `tools/dev/agent_test_focus.py --files <paths> --context --json --json-only`.
+  `./.venv/bin/python tools/dev/agent_test_focus.py --files <paths> --context --json --json-only`.
   Edit `reference/components/*.json` for migrated ownership, then regenerate
   its compatibility views with `python -m tools.dev.component_catalog_cli --write`.
 - Choosing reconstruction tools: `reference/dos-c-reconstruction-toolchain.md`
   orders instruction matching, concrete oracle tests, SSA/Z3 proofs and runtime acceptance.
-- Decompiler work: add `reference/decompiler-map.md` and `reference/agent-rules.md`.
+- Decompiler, lifter or proof work: read the [decompiler map](decompiler-map.md),
+  [agent rules](agent-rules.md), [real-mode edge policy](real-mode-edge-policy.md)
+  and [backend migration policy](frontend-backend-migration-policy.md).
 - DOS execution work: add `reference/dosunit-execution-spec.md` and the matching DoD file.
 - SORTDEMO/SORTD work: read `SORTD_GHIDRA_PLAN.md`; its per-step DoD and
   bounded-worker memory rule are mandatory for executable-only work.

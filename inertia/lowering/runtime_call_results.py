@@ -88,7 +88,7 @@ def _calls_at_8616(root: object, callsite_addr: cython.longlong) -> tuple[struct
 
 
 @cython.ccall
-def _flatten_8616(statements: Sequence[object]) -> object:
+def _flatten_8616(statements: Sequence[object]) -> list[object]:
     """Flatten transparent sequences only, retaining control-flow boundaries."""
     statement: object
     result: list[object] = []
@@ -131,13 +131,46 @@ def _masked_value_write_8616(
     )
 
 
-def _enclosing_prefix_8616(root: object, prefix: object) -> object:
+def _direct_consumer_8616(statement: object, consumer: structured_c.CFunctionCall) -> bool:
+    """Only a direct use has no enclosing evaluation to cross."""
+    if isinstance(statement, structured_c.CReturn):
+        return statement.retval is consumer
+    if isinstance(statement, structured_c.CExpressionStatement):
+        return statement.expr is consumer
+    if isinstance(statement, structured_c.CAssignment):
+        return statement.rhs is consumer and isinstance(statement.lhs, structured_c.CVariable)
+    return statement is consumer
+
+
+def _prefix_before_consumer_8616(root: object, consumer: structured_c.CFunctionCall) -> Sequence[object]:
+    """Anchor an empty local prefix on one live call in a transparent sequence.
+
+    A regenerated call with the same source tag cannot locate this occurrence.
+    Count statement positions separately because a shared node may occur twice.
+    """
+    if not isinstance(root, structured_c.CStatements):
+        return ()
+    site = structured_callsite_addr_8616(consumer)
+    if site is None:
+        return ()
+    statements = _flatten_8616(root.statements)
+    positions = [index for index, node in builtins.iter(enumerate(statements)) if _calls_at_8616(node, site)]
+    if len(positions) != 1 or not _direct_consumer_8616(statements[positions[0]], consumer):
+        return ()
+    return statements[:positions[0]]
+
+
+def _enclosing_prefix_8616(
+    root: object, prefix: Sequence[object], consumer: structured_c.CFunctionCall | None,
+) -> Sequence[object]:
     """Extend an exact live prefix through transparent sibling sequences only.
 
     Branches and loops remain opaque barriers. Rebuilt or ambiguous prefix
     nodes cannot establish placement in the root and retain the supplied scope.
     No statement is rewritten and all added effects still need preservation proof.
     """
+    if not prefix and consumer is not None:
+        return _prefix_before_consumer_8616(root, consumer)
     if not prefix or not isinstance(root, structured_c.CStatements):
         return prefix
     statements = _flatten_8616(root.statements)
@@ -259,11 +292,12 @@ def materialize_runtime_call_result_read_8616(
     *,
     codegen: object,
     function_addr: cython.longlong,
+    consumer: structured_c.CFunctionCall | None = None,
 ) -> RuntimeCallResultRead8616:
     """Read a uniquely placed, unchanged GP call result or refuse live replay."""
     view: object
     calls = _calls_at_8616(root, callsite_addr)
-    statements = _flatten_8616(prefix)
+    statements: Sequence[object] = _flatten_8616(prefix)
     def refuse(
         reason: RuntimeCallResultRefusal8616, index: int | None = None,
     ) -> RuntimeCallResultRead8616:
@@ -286,7 +320,7 @@ def materialize_runtime_call_result_read_8616(
 
     positions = [index for index, statement in builtins.iter(enumerate(statements)) if _calls_at_8616(statement, callsite_addr)]
     if calls and not positions:
-        statements = _enclosing_prefix_8616(root, statements)
+        statements = _enclosing_prefix_8616(root, statements, consumer)
         positions = [index for index, statement in builtins.iter(enumerate(statements)) if _calls_at_8616(statement, callsite_addr)]
     if not calls and not positions:
         return RuntimeCallResultRead8616(RuntimeCallResultVerdict8616.ABSENT)
@@ -296,7 +330,7 @@ def materialize_runtime_call_result_read_8616(
     call = _calls_at_8616(statements[index], callsite_addr)
     expression = runtime_gp_state_expr_8616(register_name, codegen=codegen, function_addr=function_addr)
     view = runtime_gp_expression_view_8616(expression)
-    if view is None or len(call) != 1:
+    if expression is None or view is None or len(call) != 1:
         return refuse(RuntimeCallResultRefusal8616.REGISTER_VIEW, index)
     publication_index, expression = _result_publication_8616(statements, index, call[0], view, expression, codegen)
     if isinstance(publication_index, RuntimeCallResultRefusal8616):

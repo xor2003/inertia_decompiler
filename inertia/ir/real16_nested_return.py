@@ -5,11 +5,20 @@ Responsibility: Replay a nested near call inside an authenticated return partiti
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import cast
+
+from inertia.frontend.x86_16.frontend_direct_callsite_index import DirectCallTargetResolver8616
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationArtifact8616
+
+from . import entry_domain_call_preservation as preservation
 from . import real16_invocation_domain as domain
 from .core import IRBlock, IRFunctionArtifact, IRInstr
 from .entry_domain_call_preservation import EntryDomainCallPreservation8616
 from .real16_path_memory8616 import PathMemory8616
 from .segment_call_preservation import SegmentCallPreservationResult8616
+from .segment_effect_closure import SegmentEffectClosureResult8616
 
 
 def _bound_nested_call_8616(
@@ -24,10 +33,12 @@ def _bound_nested_call_8616(
     """Select the exact direct receipt or the nested receipt and its callsite state.
 
     A nested receipt is the proof the return domain's census supplied for this
-    interior row: a register call names its target's scope as the entry
+    interior row: an indirect call names its target's scope as the entry
     state, a direct call its own required scope. Either way the caller state
     at this row must reproduce that scope's captured call state.
     """
+    if type(scope.entry_call_preservations) is not tuple or type(scope.call_preservations) is not tuple:
+        return None
     direct = [record for record in scope.entry_call_preservations
               if type(record) is EntryDomainCallPreservation8616 and record.artifact is artifact
               and record.block is block and record.instruction is instruction]
@@ -41,7 +52,7 @@ def _bound_nested_call_8616(
     record = nested[0]
     if not any(row is instruction for row in block.instrs):
         return None
-    target = record.register_target
+    target = record.indirect_target
     if target is not None:
         return record, target.scope
     return record, record.required_scope
@@ -60,7 +71,9 @@ def cross_scoped_nested_call_8616(
         return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     bound = _bound_nested_call_8616(scope, artifact, block, instruction)
     if bound is None:
-        return domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        return cross_chained_probe_8616(
+            ctx, chain.callee_boundary, artifact, block, instruction, registers, memory, direction, returned_state,
+        )
     proof, parent = bound
     seed = domain._PathState8616(dict(registers), memory.copy(), direction)
     if parent is None or not domain._callee_entry_capture_matches_8616(seed, parent):
@@ -89,3 +102,130 @@ def cross_scoped_nested_call_8616(
         return refused
     finally:
         ctx.chain, ctx.crossing_row = prior_chain, prior_row
+
+
+def _probe_boundary_8616(
+    boundary: ExactFunctionRangeBoundary8616, site: int, selector: int,
+) -> tuple[ExactFunctionRangeBoundary8616, int] | None:
+    """Bind a current direct near edge to its caller's decoded frame proof."""
+    project = boundary.project
+    resolver = cast(DirectCallTargetResolver8616, preservation._premise_target_resolver_8616(project))
+    index = preservation.decoded_callsite_index_for_boundary_8616(
+        project, boundary, direct_target_resolver=resolver,
+    ).index
+    row = preservation._decoded_entry_for_callsite_8616(
+        index, boundary, preservation._decoded_instruction_map_8616(boundary), site, resolver,
+    )
+    if row is None or not preservation._byte_proven_probe_target_8616(project, row.target_addr):
+        return None
+    coordinates = row.bound_near_coordinates(boundary)
+    if not isinstance(coordinates, tuple) or len(coordinates) != 2:
+        return None
+    continuation, target = coordinates
+    base = selector << 4
+    if target != row.target_addr or not all(base <= address < base + 0x10000 for address in (site, continuation, target)):
+        return None
+    premise = preservation.prove_near_call_frame_premise_8616(row, index, target)
+    if premise is None:
+        return None
+    callee = preservation.mapped_entry_function_boundary_8616(project, target, premise=premise)
+    if callee is None:
+        return None
+    returns = callee.near_return_continuations
+    if type(returns) is not NearReturnContinuationArtifact8616 or not returns.proven_block_addrs:
+        return None
+    return callee, continuation - base
+
+
+def _frame_holds_continuation_8616(
+    registers: dict[str, int], memory: PathMemory8616, continuation: int,
+) -> bool:
+    """Require the transported little-endian return word at the actual SS:SP."""
+    ss = registers.get("ss")
+    sp = registers.get("sp")
+    if type(ss) is not int or type(sp) is not int:
+        return False
+    if not 0 <= ss <= 0xffff or not 0 <= sp < 0xffff:
+        return False
+    address = (ss << 4) + sp
+    if address + 1 >= 1 << 20:
+        return False
+    return all(memory.known.get(address + index) == byte
+               for index, byte in enumerate(continuation.to_bytes(2, "little")))
+
+
+def _probe_return_surface_8616(
+    ctx: domain._PathCensusContext8616, caller: ExactFunctionRangeBoundary8616,
+    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+    registers: dict[str, int], memory: PathMemory8616,
+) -> tuple[IRFunctionArtifact, ExactFunctionRangeBoundary8616] | None:
+    """Authenticate the nested caller, frame and complete native helper surface."""
+    if type(caller) is not ExactFunctionRangeBoundary8616:
+        return None
+    if (caller.addr != artifact.function_addr or caller.project is not ctx.project
+            or instruction.addr is None or registers.get("cs") != ctx.selector):
+        return None
+    if not any(item is block for item in artifact.blocks) or not any(row is instruction for row in block.instrs):
+        return None
+    if not domain._feasibility_callsite_bytes_current_8616(ctx, instruction):
+        return None
+    bound = _probe_boundary_8616(caller, instruction.addr, ctx.selector)
+    if bound is None or not _frame_holds_continuation_8616(registers, memory, bound[1]):
+        return None
+    boundary = bound[0]
+    callee = domain.real16_native_census_import_8616(ctx.project, boundary)
+    return None if callee is None else (callee, boundary)
+
+
+def cross_chained_probe_8616(
+    ctx: domain._PathCensusContext8616, caller: ExactFunctionRangeBoundary8616,
+    artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+    registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+    returned_state: domain._PathState8616 | None,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Replay a probe inside the exact chained caller before crossing a sibling CALL."""
+    failure = domain._census_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
+    surface = _probe_return_surface_8616(ctx, caller, artifact, block, instruction, registers, memory)
+    if surface is None:
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    callee, boundary = surface
+    failure = domain._census_helper_surface_8616(ctx, callee, boundary)
+    if failure is not None:
+        return failure
+    if not domain._feasibility_code_unmodified_8616(ctx, memory):
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    seed = domain._PathState8616(dict(registers), memory.copy(), direction)
+    derived = domain._simulate_helper_surface_8616(ctx, callee, boundary, seed)
+    if isinstance(derived, domain.Real16InvocationFailure8616):
+        return derived
+    returns, exits = derived
+    if (not domain._feasibility_callsite_bytes_current_8616(ctx, instruction)
+            or not preservation._byte_proven_probe_target_8616(ctx.project, boundary.addr)):
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    return domain._transport_callee_exits_8616(
+        set(preservation.SEGMENT_REGISTERS), returns, exits, registers, memory, returned_state,
+    )
+
+
+def probe_dependencies_current_8616(closure: SegmentEffectClosureResult8616, selector: int) -> bool:
+    """Rebind a callback's exceptional return sites to their exact native edges."""
+    if type(selector) is not int or not 0 <= selector <= 0xffff:
+        return False
+    boundary = closure.coverage.boundary
+    census = closure.callsite_addrs
+    probes = closure.state.probe_call_retentions
+    if type(boundary) is not ExactFunctionRangeBoundary8616 or type(census) is not tuple:
+        return False
+    if not isinstance(probes, Mapping) or any(type(site) is not int for site in census):
+        return False
+    sites = frozenset(census)
+    if len(sites) != len(census):
+        return False
+    for site, retained in probes.items():
+        if type(site) is not int or site not in sites or retained != frozenset(preservation.SEGMENT_REGISTERS):
+            return False
+        if _probe_boundary_8616(boundary, site, selector) is None:
+            return False
+    return True

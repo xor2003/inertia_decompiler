@@ -1,6 +1,4 @@
 """Declared HEAD admission requests bounded selector authority for body calls."""
-import sys
-
 import pytest
 
 from inertia.ir import declared_entry_pipeline as owner
@@ -16,18 +14,19 @@ pytestmark = pytest.mark.decompiler
 
 
 def _prepare(project, source, admission):
+    """Count calls at the pipeline import, including compiled selector surveys."""
     counts = []
-    def observe(code, offset):
+    prove = owner.prove_declared_selector_invariant_8616
+
+    def observe(*args, **kwargs):
         counts.append(1)
-    sys.monitoring.use_tool_id(5, 'head-entry')
-    sys.monitoring.register_callback(5, sys.monitoring.events.PY_START, observe)
-    sys.monitoring.set_local_events(5, owner.prove_declared_selector_invariant_8616.__code__, sys.monitoring.events.PY_START)
-    try:
+        return prove(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(owner, "prove_declared_selector_invariant_8616", observe)
         with native_import_request_8616(), segment_call_dependency_traversal_scope_8616() as ledger:
             result = owner._prepare_native_entry_8616(project, source, admission)
             work = ledger.census_work_units
-    finally:
-        sys.monitoring.free_tool_id(5)
     return result, counts, work
 
 
@@ -47,6 +46,12 @@ def test_native_call_body_head_runs_one_bounded_selector_survey(calls_with_pendi
     assert result.selector_scope is not None
     assert result.selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL
     assert len(result.scope.entry_call_preservations) == call_sites
+    scoped = result.selector_scope.scoped_call_preservations
+    assert {record.callsite_addr for record in scoped} == {0x1043, 0x1046}
+    for record in scoped:
+        assert record.target_addr == 0x1010 and record.required_scope is not None
+        assert record.required_scope.callsite_addr == record.callsite_addr
+        assert record.complete_for(record.required_scope) and not record.complete_for(None)
     assert result.scope.callsite_addr == admission.spec.range_start
 
 
@@ -57,3 +62,15 @@ def test_pending_selector_transform_keeps_body_survey(native_scope):
     assert counts and result.selector_scope is not None
     assert isinstance(result, owner.DeclaredEntryPipeline8616)
     assert result.view.failure is None
+
+def test_changed_return_word_never_certifies_the_two_call_sites() -> None:
+    """Incrementing the saved return offset invalidates the required continuation."""
+    from tests.ir.test_raw_callee_scoped_call_chain import _calls_with_helper_8616
+
+    project, _, _, _, _, admission = _calls_with_helper_8616(bytes.fromhex("5b43ffe3"))
+    source = _invocation_premise_source_8616(project)
+    result, counts, _work = _prepare(project, source, admission)
+    assert counts == [1]
+    assert result.selector_scope is not None
+    assert result.selector_scope.status is InvariantStatus.REFUSED
+    assert result.selector_scope.obligations

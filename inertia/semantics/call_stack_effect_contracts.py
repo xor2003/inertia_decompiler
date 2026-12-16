@@ -10,21 +10,23 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import typing
+from dataclasses import field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+import cython
+
 from inertia.ir.core import IRCallStackEffect8616
-import dataclasses
-BPCallPreservationResult8616 = typing.TypeVar("BPCallPreservationResult8616")
-DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding8616")
 
 if TYPE_CHECKING:
     from .bp_call_preservation import BPCallPreservationResult8616
     from .direct_near_call_target_binding import DirectNearCallTargetBinding8616
+else:
+    BPCallPreservationResult8616 = typing.TypeVar("BPCallPreservationResult8616")
+    DirectNearCallTargetBinding8616 = typing.TypeVar("DirectNearCallTargetBinding8616")
 
 
 class CallStackEffectVerdict8616(StrEnum):

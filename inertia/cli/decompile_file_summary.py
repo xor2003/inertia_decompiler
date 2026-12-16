@@ -6,15 +6,15 @@ Responsibility: print reporting-only file summaries without changing decompiler 
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 from collections.abc import Iterable, Sequence
 from pathlib import Path, PureWindowsPath
 
+import cython
+
 
 @cython.ccall
-def _summary_comment(text: object) -> str:
+def _summary_comment(text: str) -> str:
     return f"/* summary: {text} */"
 
 
@@ -64,9 +64,8 @@ def emit_file_decompilation_summary(
 
 
 @cython.ccall
-def _compiler_versions(project: object) -> object:
-    raw: object
-    name: object
+@cython.locals(name=object, raw=object)
+def _compiler_versions(project: object) -> list[str]:
     # dynamic compatibility boundary: project carries optional reporting attributes.
     raw = getattr(project, "_inertia_signature_compiler_names", ())
     filtered: list[str] = []
@@ -79,7 +78,7 @@ def _compiler_versions(project: object) -> object:
 
 
 @cython.ccall
-def _signature_sources(project: object) -> object:
+def _signature_sources(project: object) -> list[str]:
     values: list[str] = []
     # dynamic compatibility boundary: project carries optional reporting attributes.
     values.extend(_normalize_source_names(getattr(project, "_inertia_flair_sig_titles", ())))
@@ -87,7 +86,7 @@ def _signature_sources(project: object) -> object:
 
 
 @cython.ccall
-def _normalize_source_names(values: Iterable[object]) -> object:
+def _normalize_source_names(values: Iterable[object]) -> list[str]:
     value: object
     normalized: list[str] = []
     for value in values:
@@ -106,7 +105,7 @@ def _normalize_source_names(values: Iterable[object]) -> object:
 
 
 @cython.ccall
-def _looks_like_filesystem_path(text: object) -> cython.bint:
+def _looks_like_filesystem_path(text: str) -> cython.bint:
     if text.startswith(("/", "\\")):
         return True
     if len(text) >= 3 and text[1] == ":" and text[2] in {"\\", "/"}:
@@ -114,7 +113,7 @@ def _looks_like_filesystem_path(text: object) -> cython.bint:
     return "\\" in text
 
 
-def _stable_unique_sorted(values: Iterable[str]) -> object:
+def _stable_unique_sorted(values: Iterable[str]) -> list[str]:
     value: object
     deduped: dict[str, str] = {}
     for value in values:
@@ -124,4 +123,4 @@ def _stable_unique_sorted(values: Iterable[str]) -> object:
         key = text.casefold()
         if key not in deduped or text < deduped[key]:
             deduped[key] = text
-    return sorted(tuple(deduped.values()), key=lambda item: (item.casefold(), item))
+    return sorted(deduped.values(), key=lambda item: (item.casefold(), item))

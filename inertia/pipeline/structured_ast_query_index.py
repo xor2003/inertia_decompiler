@@ -11,17 +11,15 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
+
+import dataclasses
+import operator
+
 import cython
-
-from dataclasses import dataclass
-
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.structured_tags import copy_structured_tags_8616
-import dataclasses
-import operator
 
 __all__ = [
     "StructuredAstQueryIndex8616",
@@ -37,12 +35,12 @@ class StructuredAstQueryIndex8616:
     """Nodes and identities from one immutable structured-C query request."""
 
     root: object
-    nodes: object
-    node_ids: object
-    statement_blocks: object
-    assignments: object
-    calls: object
-    variables: object
+    nodes: tuple[object, ...]
+    node_ids: frozenset[int]
+    statement_blocks: tuple[structured_c.CStatements, ...]
+    assignments: tuple[structured_c.CAssignment, ...]
+    calls: tuple[structured_c.CFunctionCall, ...]
+    variables: tuple[structured_c.CVariable, ...]
 
     @classmethod
     def build(cls, root: object) -> StructuredAstQueryIndex8616:
@@ -165,7 +163,7 @@ class TaggedAssignmentAddressQueryStats8616:
 class TaggedAssignmentAddressIndex8616:
     """Instruction addresses carried by assignments in one current C-AST."""
 
-    addresses: object
+    addresses: set[int]
     tagged_assignments: tuple[
         tuple[structured_c.CAssignment, frozenset[cython.longlong]], ...
     ] = ()
@@ -181,15 +179,12 @@ class TaggedAssignmentAddressIndex8616:
         return cls.from_query_index(StructuredAstQueryIndex8616.build(root))
 
     @classmethod
+    @cython.locals(address=object, name=object, node=object, tags=object)
     def from_query_index(
         cls,
         query_index: StructuredAstQueryIndex8616,
     ) -> TaggedAssignmentAddressIndex8616:
         """Project exact assignment tags from one current AST query index."""
-        address: object
-        tags: object
-        name: object
-        node: object
         addresses: set[cython.longlong] = set()
         tagged_assignments: list[
             tuple[structured_c.CAssignment, frozenset[cython.longlong]]
@@ -209,7 +204,7 @@ class TaggedAssignmentAddressIndex8616:
         return cls(addresses, tuple(tagged_assignments))
 
     @cython.ccall
-    def intersects(self, candidate_addresses: object) -> cython.bint:
+    def intersects(self, candidate_addresses: frozenset[int]) -> cython.bint:
         """Return whether any exact candidate address has a tagged assignment."""
         self.query_count += 1
         intersects = not self.addresses.isdisjoint(candidate_addresses)
@@ -221,8 +216,8 @@ class TaggedAssignmentAddressIndex8616:
 
     def candidate_assignments(
         self,
-        candidate_addresses: object,
-    ) -> object:
+        candidate_addresses: frozenset[int],
+    ) -> tuple[structured_c.CAssignment, ...] | None:
         """Return exact tagged candidates, or ``None`` after an unindexed mutation."""
         self.query_count += 1
         if not self.complete:
@@ -240,7 +235,7 @@ class TaggedAssignmentAddressIndex8616:
         return candidates
 
     @cython.ccall
-    def record(self, candidate_addresses: object) -> None:
+    def record(self, candidate_addresses: frozenset[int]) -> None:
         """Mark an inserted assignment as an unindexed mutation for later queries."""
         self.addresses.update(candidate_addresses)
         self.complete = False

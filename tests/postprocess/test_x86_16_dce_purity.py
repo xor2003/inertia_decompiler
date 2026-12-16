@@ -46,8 +46,7 @@ def _variable(codegen: _Codegen, name: str, reg: int) -> structured_c.CVariable:
     )
 
 
-@pytest.mark.parametrize("unary_op", ("LogicalNot", "BitwiseNegate"))
-def test_dce_deletes_unread_pure_angr_unary_carrier(unary_op: str) -> None:
+def _unread_pure_unary_carrier(unary_op: str) -> _Codegen:
     codegen = _Codegen()
     source = _variable(codegen, "flags_in", 36)
     result = _variable(codegen, "ir_flags_out", 38)
@@ -56,10 +55,29 @@ def test_dce_deletes_unread_pure_angr_unary_carrier(unary_op: str) -> None:
     codegen.cfunc = SimpleNamespace(
         statements=structured_c.CStatements([assignment], codegen=codegen),
     )
+    return codegen
+
+
+@pytest.mark.parametrize("unary_op", ("LogicalNot", "BitwiseNegate"))
+def test_dce_deletes_unread_pure_angr_unary_carrier(unary_op: str) -> None:
+    codegen = _unread_pure_unary_carrier(unary_op)
 
     assert _dead_code_elimination_8616(codegen) is True
     assert codegen.cfunc.statements.statements == []
     assert codegen.dce_deleted == 1
+
+
+def test_dce_accumulates_candidate_and_deletion_counts_once() -> None:
+    codegen = _unread_pure_unary_carrier("LogicalNot")
+    codegen.dce_candidates = 7
+    codegen.dce_deleted = 4
+
+    assert _dead_code_elimination_8616(codegen) is True
+    assert codegen.cfunc.statements.statements == []
+    assert (codegen.dce_candidates, codegen.dce_deleted) == (8, 5)
+
+    assert _dead_code_elimination_8616(codegen) is False
+    assert (codegen.dce_candidates, codegen.dce_deleted) == (8, 5)
 
 
 @pytest.mark.parametrize("indirect", (False, True))

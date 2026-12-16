@@ -34,7 +34,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CDirtyExpression,
     CDoWhileLoop,
-    CExpression,
     CExpressionStatement,
     CFakeVariable,
     CForLoop,
@@ -87,7 +86,7 @@ __all__ = [
 # The node is an angr structured-codegen object.  Keep this dynamic only at
 # the third-party AST boundary; mypyc cannot import a dataclass field typed as
 # the builtin ``object`` in this package.
-OpaqueValidationNode8616 = typing.TypeAliasType("OpaqueValidationNode8616", Any)
+OpaqueValidationNode8616 = typing.TypeAliasType("OpaqueValidationNode8616", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class StackVariableOffsetResolver8616(Protocol):
@@ -117,7 +116,7 @@ class DefUseStorageKey8616:
     region: int | None = None
     ssa_id: str = ""
     definition_trackable: cython.bint = field(default=True, compare=False)
-    display_name: object = field(default="", compare=False)
+    display_name: str = field(default="", compare=False)
 
     def token(self) -> str:
         """Return a deterministic diagnostic token for this storage identity."""
@@ -139,7 +138,7 @@ class _DefUseStorageByte8616:
     kind: DefUseStorageKind8616
     offset: cython.longlong
     region: int | None
-    ssa_id: object
+    ssa_id: str
 
     def token(self) -> str:
         """Return a deterministic diagnostic token for this byte."""
@@ -156,7 +155,7 @@ class _DefUsePredicate8616:
     """Exact structured predicate and the storage identities it evaluates."""
 
     token: PredicateToken8616
-    dependencies: object
+    dependencies: frozenset[_DefUseStorageByte8616]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -171,8 +170,8 @@ class _DefUseValueRead8616:
 class _DefUseFlowState8616:
     """Definitely assigned bytes plus definitions guarded by exact predicates."""
 
-    defined: object
-    guarded: object
+    defined: set[_DefUseStorageByte8616]
+    guarded: dict[_DefUsePredicate8616, set[_DefUseStorageByte8616]]
     falls_through: cython.bint = True
 
     @cython.ccall
@@ -190,7 +189,7 @@ class DefUseIssue8616:
     """One structured read without a proven definition on every input path."""
 
     storage: DefUseStorageKey8616
-    context: object
+    context: str
 
     def token(self) -> str:
         """Return a deterministic validation fingerprint for this issue."""
@@ -212,7 +211,7 @@ class DefUseMachineRead8616:
     """
 
     storage: DefUseStorageKey8616
-    context: object
+    context: str
     instruction_addr: cython.longlong
 
     def token(self) -> str:
@@ -321,8 +320,8 @@ class _MutableDefUseReport8616:
     normalized_fact_count: cython.longlong = 0
     classified_fact_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
-    issues: object = field(default_factory=list)
-    machine_reads: object = field(default_factory=list)
+    issues: list[DefUseIssue8616] = field(default_factory=list)
+    machine_reads: list[DefUseMachineRead8616] = field(default_factory=list)
 
     @cython.ccall
     def freeze(self) -> DefUseValidationReport8616:
@@ -439,7 +438,7 @@ def _field_width_bytes_8616(node: CVariableField) -> int | None:
 
 
 @cython.ccall
-def _exact_field_offset_8616(field_offset: object) -> cython.bint:
+def _exact_field_offset_8616(field_offset: object) -> typing.TypeGuard[int]:
     """Return whether a field offset is an exact non-negative byte constant."""
     return (
         isinstance(field_offset, int)
@@ -466,8 +465,8 @@ def _type_width_bytes_8616(type_: object) -> int | None:
 def _indexed_array_base_8616(
     node: object,
     include_arguments: cython.bint,
-    stack_variable_offset_resolver: object,
-) -> object:
+    stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None,
+) -> tuple[CVariable, SimStackVariable, int, str] | None:
     """Resolve an indexed node's stack array base, offset, and display name."""
     if not isinstance(node, CIndexedVariable):
         return None
@@ -501,9 +500,9 @@ def _indexed_array_base_8616(
 def _indexed_element_key_8616(
     node: CIndexedVariable,
     offset: cython.longlong,
-    name: object,
+    name: str,
     element_width: cython.longlong,
-    object_width: object,
+    object_width: int | None,
     variable: SimStackVariable,
     *,
     dynamic_array_as_object: cython.bint,
@@ -558,7 +557,7 @@ def _indexed_object_width_8616(
 
 
 @cython.ccall
-def _untrackable_stack_key_8616(offset: cython.longlong, width: cython.longlong, name: object) -> DefUseStorageKey8616:
+def _untrackable_stack_key_8616(offset: cython.longlong, width: cython.longlong, name: str) -> DefUseStorageKey8616:
     """Return the conservative full-object stack identity for unproven indices."""
     return DefUseStorageKey8616(
         kind=DefUseStorageKind8616.STACK_LOCAL,
@@ -570,6 +569,7 @@ def _untrackable_stack_key_8616(offset: cython.longlong, width: cython.longlong,
 
 
 @cython.ccall
+@cython.locals(base_facts=object, byte_view=object, element_width=object, object_width=object, storage=object)
 def _indexed_stack_storage_key_8616(
     node: object,
     *,
@@ -578,11 +578,6 @@ def _indexed_stack_storage_key_8616(
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> DefUseStorageKey8616 | None:
     """Return the exact element or conservative full-object stack identity."""
-    base_facts: object
-    byte_view: object
-    element_width: object
-    object_width: object
-    storage: object
     byte_view = indexed_scalar_byte_view_8616(node)
     if byte_view is not None:
         owner, byte_index = byte_view
@@ -597,7 +592,7 @@ def _indexed_stack_storage_key_8616(
     if base_facts is None:
         return None
     base, variable, offset, name = base_facts
-    assert isinstance(node, CExpression)
+    assert isinstance(node, CIndexedVariable)
     element_width = _type_width_bytes_8616(node.type)
     element_count = base.type.length
     object_width = _indexed_object_width_8616(base, element_count, variable)
@@ -622,14 +617,12 @@ def _indexed_stack_storage_key_8616(
     )
 
 
+@cython.locals(identity=object, variable=object, view=object)
 def _register_storage_key_8616(
     node: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
 ) -> DefUseStorageKey8616 | None:
     """Return exact C-variable or AIL-virtual register storage identity."""
-    identity: object
-    variable: object
-    view: object
     if isinstance(node, CDirtyExpression):
         view = physical_register_view_8616(node)
         if view is None:
@@ -697,9 +690,16 @@ def _register_storage_key_8616(
 
 
 @cython.ccall
+@cython.locals(
+    indexed_key=object,
+    projection=object,
+    register_key=object,
+    stack_key=object,
+    virtual_identity=object,
+)
 def _storage_key_8616(
     node: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     dynamic_array_as_object: cython.bint = False,
     include_virtual_carriers: cython.bint = False,
@@ -707,11 +707,6 @@ def _storage_key_8616(
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> DefUseStorageKey8616 | None:
     """Return one exact architectural or opt-in virtual storage identity."""
-    indexed_key: object
-    projection: object
-    register_key: object
-    stack_key: object
-    virtual_identity: object
     projection = validated_stack_projection_fact_8616(node)
     if projection is not None and (projection.view_offset < 0 or include_stack_arguments):
         return DefUseStorageKey8616(
@@ -755,7 +750,7 @@ def _storage_key_8616(
 @cython.ccall
 def _semantic_partial_lvalue_storage_key_8616(
     node: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     include_stack_arguments: cython.bint = False,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
@@ -810,7 +805,7 @@ def _shr_rhs_byte_offset_8616(shift: object) -> int | None:
 
 
 @cython.ccall
-def _shr_byte_base_8616(expression: object) -> object:
+def _shr_byte_base_8616(expression: object) -> tuple[CVariable, int] | None:
     """Match ``var >> (8 * n)`` and return the base variable plus byte offset."""
     byte_offset: object
     if not (
@@ -828,7 +823,7 @@ def _shr_byte_base_8616(expression: object) -> object:
 @cython.ccall
 def _predicate_storage_key_8616(
     node: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> DefUseStorageKey8616 | None:
@@ -845,14 +840,12 @@ def _predicate_storage_key_8616(
 
 
 @cython.ccall
+@cython.locals(attr=object, child=object, value=object)
 def _visit_value_node_children_8616(
-    node: object, nodes: object, active: object,
+    node: object, nodes: list[object], active: set[int],
     prune_multi_statement: cython.bint = False,
 ) -> None:
     """Visit a node's structured-codegen children with recursion guard."""
-    value: object
-    attr: object
-    child: object
     node_id = id(node)
     active.add(node_id)
     try:
@@ -870,7 +863,7 @@ def _visit_value_node_children_8616(
 
 @cython.ccall
 def _visit_value_node_8616(
-    node: object, nodes: object, active: object,
+    node: object, nodes: list[object], active: set[int],
     prune_multi_statement: cython.bint = False,
 ) -> None:
     """Collect one value-evaluated AST node and its evaluated children.
@@ -984,7 +977,7 @@ def _debug_value_read_8616(key: DefUseStorageKey8616, node: object) -> None:
 @cython.ccall
 def _value_read_keys_8616(
     expr: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     include_virtual_carriers: cython.bint = False,
     include_stack_arguments: cython.bint = False,
@@ -1014,7 +1007,9 @@ def _value_read_keys_8616(
 
 
 @cython.ccall
-def _tagged_location_8616(node: object, inherited: object) -> tuple[object, object]:
+def _tagged_location_8616(
+    node: object, inherited: tuple[int | None, int | None],
+) -> tuple[int | None, int | None]:
     """Return the instruction and block of one node, falling back to what its ancestor carried."""
     instruction_addr = inherited[0]
     block_addr = inherited[1]
@@ -1031,7 +1026,9 @@ def _tagged_location_8616(node: object, inherited: object) -> tuple[object, obje
 
 
 @cython.ccall
-def _inherited_instruction_addresses_8616(expr: object, carried: object = None) -> object:
+def _inherited_instruction_addresses_8616(
+    expr: object, carried: tuple[int | None, int | None] | None = None,
+) -> dict[int, tuple[int | None, int | None]]:
     """Map each value node identity to the instruction and block of its nearest tagged ancestor.
 
     A structured read node rarely owns tags; the expression that consumes it
@@ -1040,11 +1037,11 @@ def _inherited_instruction_addresses_8616(expr: object, carried: object = None) 
     bare slot-variable read is the whole statement, and the statement's tag is
     the machine instruction that read belongs to.
     """
-    inherited: dict[cython.longlong, tuple[object, object]] = {}
+    inherited: dict[cython.longlong, tuple[int | None, int | None]] = {}
     if not _structured_codegen_node_8616(expr):
         return inherited
     active: set[cython.longlong] = set()
-    stack: list[tuple[object, object]] = [(expr, carried if carried is not None else (None, None))]
+    stack: list[tuple[object, tuple[int | None, int | None]]] = [(expr, carried if carried is not None else (None, None))]
     while stack:
         node, carried = stack.pop()
         if not _structured_codegen_node_8616(node):
@@ -1082,9 +1079,9 @@ def _storage_bytes_8616(key: DefUseStorageKey8616) -> frozenset[_DefUseStorageBy
 @cython.ccall
 def _predicate_leaf_token_8616(
     node: CVariable | CConstant,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None,
-) -> object:
+) -> tuple[PredicateToken8616, frozenset[_DefUseStorageByte8616]] | None:
     """Return the storage/constant token for a leaf node."""
     key: object
     if isinstance(node, CVariable):
@@ -1115,10 +1112,10 @@ def _predicate_leaf_token_8616(
 @cython.ccall
 def _predicate_op_token_8616(
     node: CUnaryOp | CBinaryOp,
-    active: object,
-    segment_register_offsets: object,
+    active: set[int],
+    segment_register_offsets: frozenset[int],
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None,
-) -> object:
+) -> tuple[PredicateToken8616, frozenset[_DefUseStorageByte8616]] | None:
     """Build the unary/binary operator token for a predicate node."""
     lhs: object
     operand: object
@@ -1148,10 +1145,10 @@ def _predicate_op_token_8616(
 @cython.ccall
 def _predicate_node_token_8616(
     node: object,
-    active: object,
-    segment_register_offsets: object,
+    active: set[int],
+    segment_register_offsets: frozenset[int],
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None,
-) -> object:
+) -> tuple[PredicateToken8616, frozenset[_DefUseStorageByte8616]] | None:
     """Build a predicate token and its storage-byte dependencies."""
     node_id = id(node)
     if node_id in active:
@@ -1174,7 +1171,7 @@ def _predicate_node_token_8616(
 @cython.ccall
 def _predicate_fact_8616(
     expression: object,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> _DefUsePredicate8616 | None:
@@ -1194,9 +1191,9 @@ def _predicate_fact_8616(
 
 @cython.ccall
 def _intersect_defined_8616(
-    states: object,
-    fallback: object,
-) -> object:
+    states: list[set[_DefUseStorageByte8616]],
+    fallback: set[_DefUseStorageByte8616],
+) -> set[_DefUseStorageByte8616]:
     state: object
     if not states:
         return set(fallback)
@@ -1208,9 +1205,9 @@ def _intersect_defined_8616(
 
 @cython.ccall
 def _intersect_guarded_8616(
-    states: object,
-    fallback: object,
-) -> object:
+    states: list[dict[_DefUsePredicate8616, set[_DefUseStorageByte8616]]],
+    fallback: dict[_DefUsePredicate8616, set[_DefUseStorageByte8616]],
+) -> dict[_DefUsePredicate8616, set[_DefUseStorageByte8616]]:
     """Retain guarded definitions valid on every outgoing structured path."""
     predicate: object
     state: object
@@ -1231,7 +1228,7 @@ def _intersect_guarded_8616(
 
 @cython.ccall
 def _intersect_flow_states_8616(
-    states: object,
+    states: list[_DefUseFlowState8616],
     fallback: _DefUseFlowState8616,
 ) -> _DefUseFlowState8616:
     """Merge structured paths using definite and guarded intersections."""
@@ -1255,7 +1252,7 @@ def _intersect_flow_states_8616(
 
 def _invalidate_guarded_definitions_8616(
     state: _DefUseFlowState8616,
-    written: object,
+    written: frozenset[_DefUseStorageByte8616] | set[_DefUseStorageByte8616],
 ) -> None:
     """Drop predicate proofs whose evaluated storage may have changed."""
     predicate: object
@@ -1273,7 +1270,7 @@ def _invalidate_guarded_definitions_8616(
 @cython.ccall
 def _activate_guarded_definitions_8616(
     state: _DefUseFlowState8616,
-    predicate: object,
+    predicate: _DefUsePredicate8616 | None,
 ) -> None:
     """Make definitions guarded by a proven true predicate definite in its body."""
     if predicate is None:
@@ -1283,7 +1280,7 @@ def _activate_guarded_definitions_8616(
 
 @cython.ccall
 def _inverted_predicate_fact_8616(
-    predicate: object,
+    predicate: _DefUsePredicate8616 | None,
 ) -> _DefUsePredicate8616 | None:
     """Return the exact complementary fact while preserving its dependencies."""
     if predicate is None:
@@ -1297,7 +1294,7 @@ def _inverted_predicate_fact_8616(
 def _invalidate_call_affected_guards_8616(
     expression: object,
     state: _DefUseFlowState8616,
-    segment_register_offsets: object,
+    segment_register_offsets: frozenset[int],
     *,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
 ) -> None:
@@ -1343,11 +1340,11 @@ def _switch_case_bodies_8616(cases: object) -> tuple[object, ...]:
 
 
 def _debug_def_use_event_8616(
-    event: object,
+    event: str,
     key: DefUseStorageKey8616,
-    defined: object,
+    defined: set[_DefUseStorageByte8616],
     *,
-    context: object,
+    context: str,
 ) -> None:
     """Log exact validator state when focused def-use diagnostics are enabled."""
     if os.environ.get("INERTIA_DEBUG_DEF_USE", "").strip().lower() not in {"1", "true", "yes", "on"}:
@@ -1368,32 +1365,31 @@ class _DefUseWalker8616:
     report: _MutableDefUseReport8616
     definitions_by_call: Mapping[cython.longlong, tuple[DefUseCallOutputDefinition8616, ...]]
     proofs_by_read: Mapping[cython.longlong, IndexedStackReadProof8616]
-    segment_register_offsets: object
-    entry_defined_segment_register_offsets: object
+    segment_register_offsets: frozenset[int]
+    entry_defined_segment_register_offsets: frozenset[int]
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None
     include_virtual_carriers: cython.bint
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None
     #: The machine enters every function with the caller's stack pointer, so a
     #: read of the SP carrier before any own write reproduces the machine.
-    architectural_stack_pointer_offsets: object = frozenset()
-    machine_uninitialized_reads: object = None
-    break_exit_scopes: object = field(default_factory=list)
+    architectural_stack_pointer_offsets: frozenset[int] = frozenset()
+    machine_uninitialized_reads: MachineUninitializedStackReads8616 | None = None
+    break_exit_scopes: list[list[_DefUseFlowState8616] | None] = field(default_factory=list)
 
     @cython.ccall
+    @cython.locals(instruction_address=object, read=object)
     def check_reads(
         self,
         expr: OpaqueValidationNode8616,
-        defined: object,
+        defined: set[_DefUseStorageByte8616],
         *,
-        context: object,
-        architectural_live_in_register_offsets: object = frozenset(),
-        carried: object = None,
+        context: str,
+        architectural_live_in_register_offsets: frozenset[int] = frozenset(),
+        carried: tuple[int | None, int | None] | None = None,
     ) -> None:
         """Record issues for reads not proven defined on this path."""
-        instruction_address: object
-        read: object
         machine_addr: object
-        inherited: object = None
+        inherited: dict[int, tuple[int | None, int | None]] | None = None
         try:
             instruction_address = expr.tags.get("ins_addr")
         except AttributeError:
@@ -1447,7 +1443,9 @@ class _DefUseWalker8616:
             self.report.issues.append(DefUseIssue8616(storage=read.storage, context=context))
 
     @cython.ccall
-    def _machine_read_evidence_8616(self, read: _DefUseValueRead8616) -> object:
+    def _machine_read_evidence_8616(
+        self, read: _DefUseValueRead8616,
+    ) -> MachineUninitializedStackReads8616 | None:
         """Return the machine-uninitialized evidence for one frame read, else ``None``.
 
         Every machine-BP byte is machine-defined at a ``bp``-relative read
@@ -1468,7 +1466,9 @@ class _DefUseWalker8616:
         return evidence
 
     def _machine_read_instruction_8616(
-        self, read: _DefUseValueRead8616, inherited: object, defined: object,
+        self, read: _DefUseValueRead8616,
+        inherited: Mapping[int, tuple[int | None, int | None]],
+        defined: set[_DefUseStorageByte8616],
     ) -> int | None:
         """Return the instruction of a frame read the machine program makes uninitialized, else None."""
         evidence = self._machine_read_evidence_8616(read)
@@ -1499,7 +1499,7 @@ class _DefUseWalker8616:
         block_addr: cython.longlong,
         instruction_addr: cython.longlong,
         key: DefUseStorageKey8616,
-        defined: object,
+        defined: set[_DefUseStorageByte8616],
     ) -> cython.bint:
         """Return whether the machine reads every byte one read's span lacks in ``defined``."""
         machine_bytes = evidence.unread_bytes_before_8616(
@@ -1517,14 +1517,14 @@ class _DefUseWalker8616:
         return True
 
     @cython.ccall
+    @cython.locals(proof=object)
     def _read_is_defined_8616(
         self,
         read: _DefUseValueRead8616,
-        defined: object,
-        architectural_live_in_register_offsets: object,
+        defined: set[_DefUseStorageByte8616],
+        architectural_live_in_register_offsets: frozenset[int],
     ) -> cython.bint:
         """Return whether one collected read is proven defined here."""
-        proof: object
         key = read.storage
         proof = self.proofs_by_read.get(id(read.node))
         proof_matches = (
@@ -1560,9 +1560,9 @@ class _DefUseWalker8616:
     def check_lvalue_reads(
         self,
         lhs: object,
-        defined: object,
+        defined: set[_DefUseStorageByte8616],
         *,
-        context: object,
+        context: str,
     ) -> None:
         """Validate only value-evaluated operands of an assignment lvalue."""
         if isinstance(lhs, CIndexedVariable):
@@ -1583,7 +1583,7 @@ class _DefUseWalker8616:
         expr: object,
         state: _DefUseFlowState8616,
         *,
-        context: object,
+        context: str,
     ) -> None:
         """Apply only lowering-proven output ranges after their owning call executes."""
         definition: object
@@ -1609,10 +1609,10 @@ class _DefUseWalker8616:
         self,
         expr: object,
         state: _DefUseFlowState8616,
-        context: object,
+        context: str,
         apply_call_outputs: cython.bint,
-        live_in_register_offsets: object = frozenset(),
-        carried: object = None,
+        live_in_register_offsets: frozenset[int] = frozenset(),
+        carried: tuple[int | None, int | None] | None = None,
     ) -> None:
         """Apply ordered def-use transfers for one value-evaluated expression.
 
@@ -1653,7 +1653,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _apply_nested_multi_statement_defs_8616(
-        self, expr: object, state: _DefUseFlowState8616, context: object,
+        self, expr: object, state: _DefUseFlowState8616, context: str,
     ) -> None:
         """Apply definitions from multi statement expressions nested in a value.
 
@@ -1695,7 +1695,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_assignment_8616(
-        self, node: CAssignment, state: _DefUseFlowState8616, context: object
+        self, node: CAssignment, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Apply the def-use transfer for one CAssignment."""
         lhs_key: object
@@ -1754,7 +1754,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_if_else_8616(
-        self, node: CIfElse, state: _DefUseFlowState8616, context: object
+        self, node: CIfElse, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Merge branch def-use states for one CIfElse node."""
         branch: object
@@ -1809,7 +1809,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_for_loop_8616(
-        self, node: CForLoop, state: _DefUseFlowState8616, context: object
+        self, node: CForLoop, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Apply the conservative single-pass transfer for a CForLoop."""
         initialized = self.walk(node.initializer, state, context=f"{context}.for.init")
@@ -1839,7 +1839,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_while_loop_8616(
-        self, node: CWhileLoop, state: _DefUseFlowState8616, context: object
+        self, node: CWhileLoop, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Apply the single-pass transfer for a CWhileLoop."""
         self._walk_value_expression_8616(
@@ -1875,7 +1875,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_switch_8616(
-        self, node: CSwitchCase, state: _DefUseFlowState8616, context: object
+        self, node: CSwitchCase, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Merge per-case def-use states for one CSwitchCase node."""
         self._walk_value_expression_8616(
@@ -1905,7 +1905,7 @@ class _DefUseWalker8616:
         node: object,
         incoming: _DefUseFlowState8616,
         *,
-        context: object,
+        context: str,
     ) -> _DefUseFlowState8616:
         """Apply the def-use transfer for one structured statement."""
         index: object
@@ -1936,7 +1936,7 @@ class _DefUseWalker8616:
 
     @cython.ccall
     def _walk_tail_8616(
-        self, node: object, state: _DefUseFlowState8616, context: object
+        self, node: object, state: _DefUseFlowState8616, context: str
     ) -> _DefUseFlowState8616:
         """Apply the transfer for break/branch/loop/switch statement kinds."""
         if isinstance(node, CBreak):
@@ -1967,15 +1967,15 @@ class _DefUseWalker8616:
         return state
 
 
-def _debug_machine_evidence_8616(context: object, storage: object, evidence: object) -> None:
+def _debug_machine_evidence_8616(
+    context: str, storage: DefUseStorageKey8616, evidence: MachineUninitializedStackReads8616 | None,
+) -> None:
     """Print why one refused read has or lacks machine-uninitialized evidence (diagnostics)."""
-    spans: object
-    if evidence is None:
-        spans = None
-    else:
+    spans = None
+    machine = evidence if isinstance(evidence, MachineUninitializedStackReads8616) else None
+    if machine is not None and isinstance(machine.spans, Mapping):
         blocks = []
-        block: object
-        for block, block_spans in builtins.iter(getattr(evidence, "spans", {}).items()):
+        for block, block_spans in builtins.iter(machine.spans.items()):
             blocks.append((hex(block), sorted(builtins.iter(block_spans))))
         spans = blocks[:8]
     logging.getLogger(__name__).warning(
@@ -1983,13 +1983,13 @@ def _debug_machine_evidence_8616(context: object, storage: object, evidence: obj
         context,
         storage.token(),
         type(evidence).__name__ if evidence is not None else None,
-        getattr(evidence, "complete", None),
+        machine.complete if machine is not None else None,
         spans,
     )
 
 
 @cython.ccall
-def _debug_assignment_read_8616(node: CAssignment, context: object) -> None:
+def _debug_assignment_read_8616(node: CAssignment, context: str) -> None:
     """Emit opt-in diagnostics for one CAssignment walk step."""
     if os.environ.get("INERTIA_DEBUG_DEF_USE", "").strip().lower() not in {
         "1",
@@ -2026,15 +2026,15 @@ def validate_structured_def_use_8616(
     *,
     call_output_definitions: Mapping[int, tuple[DefUseCallOutputDefinition8616, ...]] | None = None,
     indexed_stack_read_proofs: Mapping[int, IndexedStackReadProof8616] | None = None,
-    entry_defined_stack_ranges: object = (),
-    entry_defined_registers: object = (),
-    segment_register_offsets: object = frozenset(),
-    entry_defined_segment_register_offsets: object = frozenset(),
-    architectural_stack_pointer_offsets: object = frozenset(),
+    entry_defined_stack_ranges: tuple[DefUseEntryStackRange8616, ...] = (),
+    entry_defined_registers: tuple[object, ...] = (),
+    segment_register_offsets: frozenset[int] = frozenset(),
+    entry_defined_segment_register_offsets: frozenset[int] = frozenset(),
+    architectural_stack_pointer_offsets: frozenset[int] = frozenset(),
     packed_status_flag_preservation: PackedStatusFlagPreservationEvidence8616 | None = None,
     include_virtual_carriers: cython.bint = False,
     stack_variable_offset_resolver: StackVariableOffsetResolver8616 | None = None,
-    machine_uninitialized_reads: object = None,
+    machine_uninitialized_reads: MachineUninitializedStackReads8616 | None = None,
 ) -> DefUseValidationReport8616:
     """Validate definitely assigned stack and register reads in structured C.
 

@@ -16,15 +16,17 @@ Both supported tag representations must retain instruction membership evidence.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Protocol, cast
+from dataclasses import field
+from typing import TYPE_CHECKING, Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
     CBreak,
@@ -39,7 +41,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnaryOp,
     CWhileLoop,
 )
-from angr.rustylib.ailment import Tags
 
 from inertia.ir.condition_ir import (
     ConditionIR,
@@ -53,9 +54,12 @@ from inertia.pipeline.errors import PipelineHardError
 from .condition_materialization import materialize_condition_ir_expression_8616
 from .condition_storage_identity import same_condition_storage_identity_8616
 from .loop_break_topology import LoopBreakTopology8616, collect_loop_break_topology_8616
-import dataclasses
-import operator
-import builtins
+
+# angr exposes Tags at runtime and describes the same interface as TagsView in its stub.
+if TYPE_CHECKING:
+    from angr.rustylib.ailment import TagsView as Tags
+else:
+    from angr.rustylib.ailment import Tags
 
 
 @dataclasses.dataclass(frozen=True, order=True, )
@@ -67,8 +71,8 @@ class LoopBranchGuardFact8616:
     body_target: cython.longlong
     fallthrough_target: cython.longlong
     false_target: cython.longlong
-    decoded_condition_fingerprint: object
-    guard_condition_fingerprint: object
+    decoded_condition_fingerprint: str
+    guard_condition_fingerprint: str
     condition_ir: ConditionIR | None = field(default=None, compare=False, repr=False)
 
 
@@ -78,8 +82,8 @@ class LoopHeaderDuplicateGuardRemovalFact8616:
 
     jcc_addr: cython.longlong
     block_addr: cython.longlong
-    removed_guard_fingerprint: object
-    retained_loop_fingerprint: object
+    removed_guard_fingerprint: str
+    retained_loop_fingerprint: str
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -116,10 +120,10 @@ class UnconsumedLoopBreakJccStats8616:
 class _LoopBreakInitialSurface8616:
     """Read-only AST projections captured before loop-break mutation starts."""
 
-    condition_keys: object
-    loop_header_jcc_addrs: object
-    typed_loop_condition_jcc_addrs: object
-    break_nodes_by_key: object
+    condition_keys: frozenset[tuple[int, int]]
+    loop_header_jcc_addrs: frozenset[int]
+    typed_loop_condition_jcc_addrs: frozenset[int]
+    break_nodes_by_key: tuple[tuple[tuple[int, int], tuple[object, ...]], ...]
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -127,16 +131,16 @@ class _LoopBreakAstSubtreeSurface8616:
     """Syntax-only membership projections for one unchanged AST subtree."""
 
     root: object
-    nodes: object
-    node_ids: object
-    instruction_addresses: object
+    nodes: tuple[object, ...]
+    node_ids: frozenset[int]
+    instruction_addresses: frozenset[int]
 
 
 @cython.dataclasses.dataclass()
 class _LoopBreakAstQuerySession8616:
     """Reuse syntax-only subtree queries until structuring mutates the AST."""
 
-    _surfaces: object = field(default_factory=dict)
+    _surfaces: dict[int, _LoopBreakAstSubtreeSurface8616] = field(default_factory=dict)
     query_count: cython.longlong = 0
     build_count: cython.longlong = 0
     hit_count: cython.longlong = 0
@@ -178,7 +182,7 @@ class _LoopBreakAstQuerySession8616:
         return id(target) in self._surface(root).node_ids
 
     @cython.ccall
-    def nodes(self, root: object) -> object:
+    def nodes(self, root: object) -> tuple[object, ...]:
         """Return current subtree nodes in deterministic traversal order."""
         return self._surface(root).nodes
 
@@ -221,19 +225,19 @@ class _LoopBreakJccCodegenLike8616(Protocol):
 
     cfunc: object
     _inertia_typed_conditions: object
-    _inertia_loop_branch_guard_facts_8616: object
-    _inertia_loop_header_duplicate_guard_removal_facts_8616: object
+    _inertia_loop_branch_guard_facts_8616: tuple[LoopBranchGuardFact8616, ...]
+    _inertia_loop_header_duplicate_guard_removal_facts_8616: tuple[LoopHeaderDuplicateGuardRemovalFact8616, ...]
     _inertia_unconsumed_loop_break_jcc_stats_8616: UnconsumedLoopBreakJccStats8616
 
 
 @cython.ccall
-def _dynamic_attr_8616(obj: object, name: object, default: object = None) -> object:
+def _dynamic_attr_8616(obj: object, name: str, default: object = None) -> object:
     """Dynamic boundary: read optional angr/codegen C AST attributes."""
     return getattr(obj, name, default)
 
 
 @cython.ccall
-def _dynamic_sequence_8616(obj: object) -> object:
+def _dynamic_sequence_8616(obj: object) -> tuple[object, ...]:
     """Return a tuple from a dynamic angr/codegen boundary sequence-like object."""
     if isinstance(obj, tuple):
         return obj
@@ -294,7 +298,7 @@ def _root_contains_ins_addr_8616(
 
 
 @cython.ccall
-def _condition_tags_8616(condition: object) -> object:
+def _condition_tags_8616(condition: object) -> tuple[int, int] | None:
     """Extract the JCC proof tag pair from a C AST condition."""
     block_addr: object
     ins_addr: object
@@ -329,13 +333,13 @@ def _typed_conditions_by_key_8616(codegen: object) -> dict[tuple[cython.longlong
 
 
 def _typed_conditions_for_branch_8616(
-    conditions_by_key: object,
+    conditions_by_key: dict[tuple[int, int], tuple[ConditionIR, ...]],
     *,
     jcc_addr: cython.longlong,
     block_addr: cython.longlong,
     body_target: cython.longlong,
     fallthrough_target: cython.longlong,
-) -> object:
+) -> tuple[ConditionIR, ...]:
     """Select exact typed branch evidence across equivalent block boundaries."""
     exact: object
     exact = conditions_by_key.get((jcc_addr, block_addr), ())
@@ -392,7 +396,7 @@ def _invert_materialized_condition_8616(
     condition: CExpression,
     codegen: object,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
-    tags: object,
+    tags: dict[str, int],
 ) -> CExpression:
     """Invert a typed comparison while preserving exact JCC provenance."""
     inverted_ops = {
@@ -512,7 +516,7 @@ def _collect_loop_break_initial_surface_8616(
         loop_header_jcc_addrs=frozenset(loop_header_jcc_addrs),
         typed_loop_condition_jcc_addrs=frozenset(typed_loop_condition_jcc_addrs),
         break_nodes_by_key=tuple(
-            (key, tuple(nodes)) for key, nodes in builtins.iter(sorted(tuple(break_nodes_by_key.items())))
+            (key, tuple(nodes)) for key, nodes in builtins.iter(sorted(break_nodes_by_key.items()))
         ),
     )
 
@@ -523,7 +527,7 @@ def _semantic_break_guards_in_loop_8616(
     *,
     project: object,
     guard_condition: object,
-    guard_condition_fingerprint: object,
+    guard_condition_fingerprint: str,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
 ) -> tuple[object, ...]:
     """Return untagged or tagged break guards with one exact condition."""
@@ -534,7 +538,7 @@ def _semantic_break_guards_in_loop_8616(
     )
     guards: list[object] = []
     seen: set[cython.longlong] = set()
-    for node in (loop_body, ) + tuple(_iter_c_nodes_deep_8616(loop_body)):
+    for node in (loop_body, *tuple(_iter_c_nodes_deep_8616(loop_body))):
         condition = _break_guard_condition_8616(node)
         marker = id(node)
         if condition is None or marker in seen:
@@ -594,7 +598,7 @@ def _loop_nodes_with_body_8616(
 
 
 @cython.ccall
-def _normalized_condition_fingerprint_8616(value: object) -> str:
+def _normalized_condition_fingerprint_8616(value: str) -> str:
     """Return the lossless IR-normalized condition identity for exact joins."""
     return str(
         normalize_condition_fingerprint_algebraic_8616(
@@ -612,7 +616,7 @@ def _existing_nonbreak_branch_consumes_jcc_8616(
     project: object,
     body_target: cython.longlong,
     false_target: cython.longlong,
-    decoded_condition_fingerprint: object,
+    decoded_condition_fingerprint: str,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
     query_session: _LoopBreakAstQuerySession8616,
 ) -> cython.bint:
@@ -661,10 +665,10 @@ def _loop_headers_consuming_jcc_8616(
     body_target: cython.longlong,
     false_target: cython.longlong,
     exit_target: int | None,
-    decoded_condition_fingerprint: object,
+    decoded_condition_fingerprint: str,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
     query_session: _LoopBreakAstQuerySession8616,
-) -> object:
+) -> tuple[CForLoop | CWhileLoop | CDoWhileLoop, ...]:
     """Return the unique enclosing loop header that represents the JCC."""
     loop_node: object
     expected = _normalized_condition_fingerprint_8616(
@@ -712,9 +716,9 @@ def _remove_loop_header_duplicate_break_guard_8616(
     project: object,
     loop_node: CForLoop | CWhileLoop | CDoWhileLoop,
     loop_body: CStatements,
-    break_nodes: object,
+    break_nodes: tuple[object, ...],
     *,
-    key: object,
+    key: tuple[int, int],
     decoded_condition: object,
     guard_condition: object,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
@@ -781,7 +785,7 @@ def _condition_jcc_addrs_8616(condition: object) -> frozenset[cython.longlong]:
     key: object
     node: object
     addresses: set[cython.longlong] = set()
-    for node in (condition, ) + tuple(_iter_c_nodes_deep_8616(condition)):
+    for node in (condition, *tuple(_iter_c_nodes_deep_8616(condition))):
         key = _condition_tags_8616(node)
         if key is not None:
             addresses.add(key[0])
@@ -856,7 +860,7 @@ def _body_break_guard_for_fact_8616(
     *,
     project: object,
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
-) -> object:
+) -> tuple[object, object] | None:
     """Return one exact body break and condition for a binary JCC fact."""
     condition: object
     key: object
@@ -865,7 +869,7 @@ def _body_break_guard_for_fact_8616(
         fact.guard_condition_fingerprint
     )
     matches: list[tuple[object, object]] = []
-    for node in (loop_body, ) + tuple(_iter_c_nodes_deep_8616(loop_body)):
+    for node in (loop_body, *tuple(_iter_c_nodes_deep_8616(loop_body))):
         condition = _break_guard_condition_8616(node)
         if condition is None:
             continue
@@ -928,7 +932,7 @@ def _split_loop_header_chain_8616(
     codegen: object,
     loop_node: CForLoop | CWhileLoop | CDoWhileLoop,
     decoded_conditions_by_jcc: Mapping[cython.longlong, CExpression],
-    facts_by_jcc: object,
+    facts_by_jcc: dict[int, LoopBranchGuardFact8616],
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
     stats: UnconsumedLoopBreakJccStats8616,
     query_session: _LoopBreakAstQuerySession8616,
@@ -1021,8 +1025,8 @@ def _suffix_chain_proven_8616(
     project: object,
     loop_body: CStatements,
     first_fact: LoopBranchGuardFact8616,
-    header_jccs: object,
-    facts_by_jcc: object,
+    header_jccs: frozenset[int],
+    facts_by_jcc: dict[int, LoopBranchGuardFact8616],
     callbacks: UnconsumedLoopBreakJccCallbacks8616,
     query_session: _LoopBreakAstQuerySession8616,
 ) -> cython.bint:
@@ -1083,7 +1087,7 @@ def _unconsumed_loop_break_jcc_stats_8616(codegen: object) -> UnconsumedLoopBrea
 
 def loop_branch_guard_facts_8616(
     codegen: object,
-) -> object:
+) -> tuple[LoopBranchGuardFact8616, ...]:
     """Return the owned typed loop-branch guard fact contract."""
     typed_codegen = cast(_LoopBreakJccCodegenLike8616, codegen)
     try:
@@ -1101,7 +1105,7 @@ def loop_branch_guard_facts_8616(
 
 def loop_header_duplicate_guard_removal_facts_8616(
     codegen: object,
-) -> object:
+) -> tuple[LoopHeaderDuplicateGuardRemovalFact8616, ...]:
     """Return exact Structuring-owned redundant loop-guard removal facts."""
     typed_codegen = cast(_LoopBreakJccCodegenLike8616, codegen)
     try:
@@ -1137,7 +1141,7 @@ def _record_loop_header_duplicate_guard_removal_fact_8616(
             )
     typed_codegen = cast(_LoopBreakJccCodegenLike8616, codegen)
     typed_codegen._inertia_loop_header_duplicate_guard_removal_facts_8616 = (
-        tuple(dict.fromkeys(tuple(existing_facts) + (fact,)))
+        tuple(dict.fromkeys((*existing_facts, fact)))
     )
 
 
@@ -1177,12 +1181,12 @@ class _LoopBreakJccScan8616:
     root: object
     query_session: _LoopBreakAstQuerySession8616
     topology: LoopBreakTopology8616 | None
-    existing_condition_keys: object
-    existing_loop_header_jcc_addrs: object
-    typed_loop_condition_jcc_addrs: object
-    existing_break_nodes_by_key: object
-    typed_conditions_by_key: object
-    decoded_conditions_by_jcc: object = field(default_factory=dict)
+    existing_condition_keys: frozenset[tuple[int, int]]
+    existing_loop_header_jcc_addrs: frozenset[int]
+    typed_loop_condition_jcc_addrs: frozenset[int]
+    existing_break_nodes_by_key: dict[tuple[int, int], tuple[object, ...]]
+    typed_conditions_by_key: dict[tuple[int, int], tuple[ConditionIR, ...]]
+    decoded_conditions_by_jcc: dict[int, CExpression] = field(default_factory=dict)
     changed: cython.bint = False
     log: logging.Logger = field(default_factory=lambda: logging.getLogger(__name__))
     debug_jcc: cython.bint = field(default_factory=lambda: bool(os.environ.get("INERTIA_DEBUG_JCC_REWRITE")))
@@ -1246,7 +1250,7 @@ class _LoopBreakJccScan8616:
     @cython.ccall
     def _materialize_8616(
         self,
-        key: object,
+        key: tuple[int, int],
         jcc_addr: cython.longlong,
         block_addr: cython.longlong,
         body_target: cython.longlong,
@@ -1256,7 +1260,7 @@ class _LoopBreakJccScan8616:
         guard_cond: CExpression,
         decoded_cond: CExpression,
         typed_condition: ConditionIR | None,
-        existing_break_nodes: object,
+        existing_break_nodes: tuple[object, ...],
         has_existing_condition_without_break: cython.bint,
     ) -> None:
         """Fingerprint, consume-check, and anchor one decoded JCC guard."""
@@ -1346,8 +1350,8 @@ class _LoopBreakJccScan8616:
         block_addr: cython.longlong,
         jcc_addr: cython.longlong,
         jcc: object,
-        key: object,
-    ) -> object:
+        key: tuple[int, int],
+    ) -> tuple[int, int, int, int | None] | None:
         """Resolve body/fallthrough/false targets or count the refusal."""
         body_target: object
         fallthrough_target: object
@@ -1375,16 +1379,16 @@ class _LoopBreakJccScan8616:
     @cython.ccall
     def _decode_8616(
         self,
-        key: object,
+        key: tuple[int, int],
         jcc_addr: cython.longlong,
         block_addr: cython.longlong,
-        mnemonic: object,
+        mnemonic: str,
         body_target: cython.longlong,
         fallthrough_target: cython.longlong,
         false_target: cython.longlong,
         exit_target: int | None,
-        tags: object,
-    ) -> object:
+        tags: dict[str, int],
+    ) -> tuple[CExpression, CExpression, ConditionIR | None] | None:
         """Decode one JCC to guard/decoded conditions or count the refusal."""
         decoded: object
         decoded_cond: object
@@ -1479,7 +1483,7 @@ class _LoopBreakJccScan8616:
         self,
         guard_cond: CExpression,
         decoded_cond: CExpression,
-    ) -> object:
+    ) -> tuple[str, str] | None:
         """Return canonicalized condition fingerprints or count the refusal."""
         decoded_condition_fingerprint = (
             canonicalize_condition_storage_fingerprint_8616(
@@ -1510,11 +1514,11 @@ class _LoopBreakJccScan8616:
         body_target: cython.longlong,
         false_target: cython.longlong,
         exit_target: int | None,
-        decoded_condition_fingerprint: object,
+        decoded_condition_fingerprint: str,
         guard_cond: CExpression,
-        guard_condition_fingerprint: object,
-        existing_break_nodes: object,
-    ) -> object:
+        guard_condition_fingerprint: str,
+        existing_break_nodes: tuple[object, ...],
+    ) -> tuple[tuple[object, ...], bool] | None:
         """Resolve loop-header break nodes or count the existing-condition refusal."""
         consuming_loop_headers = (
             _loop_headers_consuming_jcc_8616(
@@ -1553,7 +1557,7 @@ class _LoopBreakJccScan8616:
     @cython.ccall
     def _anchor_8616(
         self,
-        key: object,
+        key: tuple[int, int],
         block_addr: cython.longlong,
         body_target: cython.longlong,
         fallthrough_target: cython.longlong,
@@ -1561,10 +1565,10 @@ class _LoopBreakJccScan8616:
         exit_target: int | None,
         guard_cond: CExpression,
         decoded_cond: CExpression,
-        decoded_condition_fingerprint: object,
-        guard_condition_fingerprint: object,
+        decoded_condition_fingerprint: str,
+        guard_condition_fingerprint: str,
         branch_fact: LoopBranchGuardFact8616,
-        existing_break_nodes: object,
+        existing_break_nodes: tuple[object, ...],
     ) -> cython.bint:
         """Materialize or refuse the guard inside one matching loop anchor."""
         loop_node: object
@@ -1629,9 +1633,9 @@ class _LoopBreakJccScan8616:
         body_target: cython.longlong,
         fallthrough_target: cython.longlong,
         false_target: cython.longlong,
-        key: object,
+        key: tuple[int, int],
         guard_cond: CExpression,
-        guard_condition_fingerprint: object,
+        guard_condition_fingerprint: str,
         decoded_cond: CExpression,
         branch_fact: LoopBranchGuardFact8616,
     ) -> cython.bint:
@@ -1667,12 +1671,12 @@ class _LoopBreakJccScan8616:
         self,
         loop_node: CForLoop | CWhileLoop | CDoWhileLoop,
         loop_body: CStatements,
-        key: object,
-        existing_break_nodes: object,
+        key: tuple[int, int],
+        existing_break_nodes: tuple[object, ...],
         decoded_cond: CExpression,
         guard_cond: CExpression,
-        decoded_condition_fingerprint: object,
-        guard_condition_fingerprint: object,
+        decoded_condition_fingerprint: str,
+        guard_condition_fingerprint: str,
         branch_fact: LoopBranchGuardFact8616,
         body_target: cython.longlong,
         false_target: cython.longlong,
@@ -1779,7 +1783,7 @@ class _LoopBreakJccScan8616:
         body_target: cython.longlong,
         fallthrough_target: cython.longlong,
         false_target: cython.longlong,
-        key: object,
+        key: tuple[int, int],
         guard_cond: CExpression,
         decoded_cond: CExpression,
         branch_fact: LoopBranchGuardFact8616,

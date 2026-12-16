@@ -1,7 +1,5 @@
 """Premise-bound callees retain raw facts until independently scoped proof."""
 
-import sys
-
 import pytest
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
@@ -17,31 +15,22 @@ from tests.ir.test_real16_prefix_capture_core import _extension_world
 pytestmark = pytest.mark.decompiler
 
 
-def test_conditional_callee_import_never_attempts_unscoped_discharge():
+def test_conditional_callee_import_never_attempts_unscoped_discharge(monkeypatch: pytest.MonkeyPatch) -> None:
     """A native popped-return helper imports only under the census guard."""
     world = _forward_world(0x1234, guarded=True)
     project = world[0]
     guards = []
-    code = vex_import.build_x86_16_ir_function_artifact.__code__
+    build = vex_import.build_x86_16_ir_function_artifact
 
-    def observe(current, offset):
-        frame = sys._getframe(1)
-        assert frame.f_code is current
-        function = frame.f_locals["function"]
+    def observe(project: object, function: object):
         if type(function) is ExactFunctionRangeBoundary8616:
             continuation = function.near_return_continuations
             if continuation is not None and continuation.premise is not None and continuation.proven_block_addrs:
-                guards.append(vex_import._native_census_import_active_8616(frame.f_locals["project"]))
+                guards.append(vex_import._native_census_import_active_8616(project))
+        return build(project, function)
 
-    sys.monitoring.use_tool_id(5, "conditional-import")
-    sys.monitoring.register_callback(5, sys.monitoring.events.PY_START, observe)
-    sys.monitoring.set_local_events(5, code, sys.monitoring.events.PY_START)
-    try:
-        records = _collect(world)
-    finally:
-        sys.monitoring.set_local_events(5, code, 0)
-        sys.monitoring.register_callback(5, sys.monitoring.events.PY_START, None)
-        sys.monitoring.free_tool_id(5)
+    monkeypatch.setattr(vex_import, "build_x86_16_ir_function_artifact", observe)
+    records = _collect(world)
     assert len(records) == 2 and all(record.failure is None for record in records)
     assert guards and all(guards), guards
     assert registered_function_ir_artifact_8616(project, 0x1050).verdict is FunctionIRArtifactVerdict8616.UNKNOWN_REFUSE

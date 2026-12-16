@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -33,21 +35,20 @@ from inertia.postprocess.decompiler_postprocess_stage import (
 from inertia.postprocess.decompiler_postprocess_utils import _same_c_expression_8616
 from inertia.structuring.decompiler_structuring_stage import _restore_not_shift_conditions_structuring_8616
 from inertia.structuring.loop_body_repair import (
-    ConditionalContinueEvidence8616,
-    HoistedJccTargetCopyEvidence8616,
     PretestLoopGuardEvidence8616,
-    SwitchLoopExitReturnEvidence8616,
     _classify_pretest_targets_from_cfg_8616,
     prune_redundant_loop_break_carriers_8616,
     recover_stack_accumulator_loop_evidence_8616,
-    repair_conditional_continue_guards_from_evidence_8616,
-    repair_empty_counted_loop_body_from_evidence_8616,
-    repair_hoisted_jcc_target_copies_from_evidence_8616,
-    repair_pretest_loop_break_guards_from_evidence_8616,
-    repair_switch_loop_exit_returns_from_evidence_8616,
     repair_synthetic_internal_calls_from_evidence_8616,
 )
 from inertia.structuring.simple_loop_recovery import InsnSummary8616
+from tests.ir.source_module import load_source_module
+
+
+@pytest.fixture
+def loop_body_repair() -> ModuleType:
+    """Exercise the owner source when its internal evidence provider is mocked."""
+    return load_source_module("inertia.structuring.loop_body_repair")
 
 
 class _DummyCodegen:
@@ -127,9 +128,7 @@ def test_pretest_target_classification_refuses_function_without_cfg_graph() -> N
     assert _classify_pretest_targets_from_cfg_8616(function, 0x1006, 0x1010, 0x1020) is None
 
 
-def test_pretest_evidence_recovers_short_circuit_predecessor(monkeypatch) -> None:
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_evidence_recovers_short_circuit_predecessor(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     predecessor = _CfgNode(0x1000, 0x10)
     continuation = _CfgNode(0x1010, 0x10)
     body = _CfgNode(0x1020, 0x10)
@@ -150,15 +149,14 @@ def test_pretest_evidence_recovers_short_circuit_predecessor(monkeypatch) -> Non
             operands=(SimpleNamespace(type=2, imm=target),),
         )
 
-    monkeypatch.setattr(
-        loop_body_repair,
-        "_linear_capstone_insns_8616",
-        lambda _project, _function: (
-            branch(0x1006, "jg", 0x1010),
-            branch(0x1008, "jmp", 0x1040),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                branch(0x1006, "jg", 0x1010),
+                branch(0x1008, "jmp", 0x1040),
+            ),
     )
-    seed = PretestLoopGuardEvidence8616(
+    monkeypatch.setattr(loop_body_repair, "_linear_capstone_insns_8616", recover_evidence)
+    seed = loop_body_repair.PretestLoopGuardEvidence8616(
         branch_addr=0x1016,
         body_target=0x1020,
         exit_target=0x1040,
@@ -173,7 +171,7 @@ def test_pretest_evidence_recovers_short_circuit_predecessor(monkeypatch) -> Non
     )
 
     assert recovered == (
-        PretestLoopGuardEvidence8616(
+        loop_body_repair.PretestLoopGuardEvidence8616(
             branch_addr=0x1006,
             body_target=0x1010,
             exit_target=0x1040,
@@ -181,11 +179,10 @@ def test_pretest_evidence_recovers_short_circuit_predecessor(monkeypatch) -> Non
             body_condition_op="CmpGT",
         ),
     )
+    recover_evidence.assert_called()
 
 
-def test_pretest_evidence_refuses_ambiguous_short_circuit_successor(monkeypatch) -> None:
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_evidence_refuses_ambiguous_short_circuit_successor(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     predecessor = _CfgNode(0x1000, 0x10)
     continuation = _CfgNode(0x1010, 0x10)
     exit_node = _CfgNode(0x1040, 0x10)
@@ -197,17 +194,16 @@ def test_pretest_evidence_refuses_ambiguous_short_circuit_successor(monkeypatch)
     )
     operand = SimpleNamespace(type=2, imm=0x1010)
     jump_operand = SimpleNamespace(type=2, imm=0x1040)
-    monkeypatch.setattr(
-        loop_body_repair,
-        "_linear_capstone_insns_8616",
-        lambda _project, _function: (
-            SimpleNamespace(address=0x1006, mnemonic="jg", operands=(operand,)),
-            SimpleNamespace(address=0x1008, mnemonic="jmp", operands=(jump_operand,)),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                SimpleNamespace(address=0x1006, mnemonic="jg", operands=(operand,)),
+                SimpleNamespace(address=0x1008, mnemonic="jmp", operands=(jump_operand,)),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "_linear_capstone_insns_8616", recover_evidence)
     seeds = (
-        PretestLoopGuardEvidence8616(0x1014, 0x1020, 0x1040, "jle", "CmpLE"),
-        PretestLoopGuardEvidence8616(0x1018, 0x1028, 0x1040, "jg", "CmpGT"),
+        loop_body_repair.PretestLoopGuardEvidence8616(0x1014, 0x1020, 0x1040, "jle", "CmpLE"),
+        loop_body_repair.PretestLoopGuardEvidence8616(0x1018, 0x1028, 0x1040, "jg", "CmpGT"),
     )
 
     recovered = loop_body_repair._recover_short_circuit_pretest_guard_evidence_8616(
@@ -217,6 +213,7 @@ def test_pretest_evidence_refuses_ambiguous_short_circuit_successor(monkeypatch)
     )
 
     assert recovered == ()
+    recover_evidence.assert_called()
 
 
 def _stack(offset: int, codegen, *, name: str = "local"):
@@ -283,9 +280,7 @@ def test_stack_accumulator_loop_evidence_recovers_descending_sum_pattern():
     assert evidence[0].step == -1
 
 
-def test_empty_counted_loop_body_repair_uses_bp_slot_evidence(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_empty_counted_loop_body_repair_uses_bp_slot_evidence(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-4, codegen, name="i")
     total_var = _stack(-2, codegen, name="total")
@@ -309,18 +304,17 @@ def test_empty_counted_loop_body_repair_uses_bp_slot_evidence(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x40))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "_function_instruction_summaries_8616",
-        lambda _project, _function: [
-            _summary("mov", "bp_mem", -2, "imm", 0),
-            _summary("dec", "bp_mem", -4),
-            _summary("mov", "reg", "ax", "bp_mem", -4),
-            _summary("add", "bp_mem", -2, "reg", "ax"),
-        ],
+    recover_evidence = Mock(
+        return_value=[
+                _summary("mov", "bp_mem", -2, "imm", 0),
+                _summary("dec", "bp_mem", -4),
+                _summary("mov", "reg", "ax", "bp_mem", -4),
+                _summary("add", "bp_mem", -2, "reg", "ax"),
+            ],
     )
+    monkeypatch.setattr(loop_body_repair, "_function_instruction_summaries_8616", recover_evidence)
 
-    changed = repair_empty_counted_loop_body_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_empty_counted_loop_body_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert isinstance(body.statements[0], CAssignment)
@@ -329,11 +323,10 @@ def test_empty_counted_loop_body_repair_uses_bp_slot_evidence(monkeypatch):
     assert update not in body.statements[2:]
     stats = codegen._inertia_structuring_loop_body_repair_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_conditional_continue_repair_removes_false_break_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_conditional_continue_repair_removes_false_break_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-4, codegen, name="i")
     left = _stack(-8, codegen, name="left")
@@ -366,23 +359,21 @@ def test_conditional_continue_repair_removes_false_break_guard(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x40))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_conditional_continue_evidence_8616",
-        lambda _project, _function: (ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_conditional_continue_evidence_8616", recover_evidence)
 
-    changed = repair_conditional_continue_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_conditional_continue_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(loop.body.statements) == (guarded,)
     stats = codegen._inertia_structuring_conditional_continue_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_conditional_continue_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_conditional_continue_postprocess_fallback_refuses_after_structuring_pass() -> None:
     codegen = _DummyCodegen()
     false_break = CIfBreak(CBinaryOp("CmpLE", _const(1, codegen), _const(2, codegen), codegen=codegen), codegen=codegen)
     loop = CWhileLoop(_const(1, codegen), CStatements([false_break], codegen=codegen), codegen=codegen)
@@ -396,19 +387,15 @@ def test_conditional_continue_postprocess_fallback_refuses_after_structuring_pas
         ),
     )
 
-    def fail_evidence_recovery(_project, _function):
-        raise AssertionError("postprocess fallback should not recover evidence after structuring ran")
-
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_conditional_continue_evidence_8616",
-        fail_evidence_recovery,
-    )
-
     changed = _repair_conditional_continue_guards_from_evidence_pass_8616(project, codegen)
 
     assert changed is False
     assert tuple(loop.body.statements) == (false_break,)
+    assert not hasattr(codegen, "_inertia_structuring_conditional_continue_stats_8616")
+
+    delattr(codegen, "_inertia_conditional_continue_guard_structuring_pass_ran_8616")
+    _repair_conditional_continue_guards_from_evidence_pass_8616(project, codegen)
+    assert hasattr(codegen, "_inertia_structuring_conditional_continue_stats_8616")
 
 
 def test_synthetic_internal_call_repair_prunes_no_summary_internal_target():
@@ -450,9 +437,7 @@ def test_synthetic_internal_call_repair_prunes_no_summary_internal_target():
     assert stats.classified_fact_count == 1
 
 
-def test_pretest_loop_guard_repair_inverts_body_edge_break_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_inverts_body_edge_break_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("cszMenu", codegen=codegen)
@@ -474,13 +459,12 @@ def test_pretest_loop_guard_repair_inverts_body_edge_break_guard(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409d, 0x40a2, 0x40ca),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409d, 0x40a2, 0x40ca),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert isinstance(false_break.condition, CUnaryOp)
@@ -488,11 +472,10 @@ def test_pretest_loop_guard_repair_inverts_body_edge_break_guard(monkeypatch):
     assert false_break.condition.operand is condition
     stats = codegen._inertia_structuring_pretest_loop_guard_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_refuses_already_complementary_break_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_refuses_already_complementary_break_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -524,21 +507,19 @@ def test_pretest_loop_guard_repair_refuses_already_complementary_break_guard(mon
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA, "jle"),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA, "jle"),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is False
     assert break_stmt.condition_and_nodes[0][0] is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_prunes_body_break_before_complementary_return(monkeypatch) -> None:
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_prunes_body_break_before_complementary_return(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     arg = CVariable("arg", codegen=codegen)
     zero = _const(0, codegen)
@@ -570,25 +551,23 @@ def test_pretest_loop_guard_repair_prunes_body_break_before_complementary_return
         arch=Arch86_16(),
         kb=SimpleNamespace(functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x1000))),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (
-            PretestLoopGuardEvidence8616(0x1014, 0x101F, 0x1019, "jle", "CmpGT"),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.PretestLoopGuardEvidence8616(0x1014, 0x101F, 0x1019, "jle", "CmpGT"),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(loop.body.statements) == (return_guard, body_update)
     stats = codegen._inertia_structuring_pretest_loop_guard_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_flattens_wrapped_break_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_flattens_wrapped_break_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -624,13 +603,12 @@ def test_pretest_loop_guard_repair_flattens_wrapped_break_guard(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert loop_body.statements == [false_break, body_update]
@@ -638,11 +616,10 @@ def test_pretest_loop_guard_repair_flattens_wrapped_break_guard(monkeypatch):
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_reaches_while_nested_in_do_while(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_reaches_while_nested_in_do_while(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -684,24 +661,22 @@ def test_pretest_loop_guard_repair_reaches_while_nested_in_do_while(monkeypatch)
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_reaches_while_nested_in_for(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_reaches_while_nested_in_for(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     outer_i = _stack(-6, codegen, name="outer_i")
     inner_i = _stack(-2, codegen, name="inner_i")
@@ -745,24 +720,22 @@ def test_pretest_loop_guard_repair_reaches_while_nested_in_for(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_uses_guard_branch_tag_when_body_targets_are_ambiguous(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_uses_guard_branch_tag_when_body_targets_are_ambiguous(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -794,27 +767,25 @@ def test_pretest_loop_guard_repair_uses_guard_branch_tag_when_body_targets_are_a
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (
-            PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
-            PretestLoopGuardEvidence8616(0x409E, 0x40B0, 0x40D0),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409E, 0x40B0, 0x40D0),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_prefers_guard_jcc_tag_over_condition_cmp_tag(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_prefers_guard_jcc_tag_over_condition_cmp_tag(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -852,27 +823,25 @@ def test_pretest_loop_guard_repair_prefers_guard_jcc_tag_over_condition_cmp_tag(
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (
-            PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
-            PretestLoopGuardEvidence8616(0x409E, 0x40B0, 0x40D0),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409E, 0x40B0, 0x40D0),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_prefers_exact_body_target_without_branch_tag(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_prefers_exact_body_target_without_branch_tag(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -903,22 +872,22 @@ def test_pretest_loop_guard_repair_prefers_exact_body_target_without_branch_tag(
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (
-            PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
-            PretestLoopGuardEvidence8616(0x409E, 0x40A4, 0x40D0),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409D, 0x40A2, 0x40CA),
+                loop_body_repair.PretestLoopGuardEvidence8616(0x409E, 0x40A4, 0x40D0),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
 def test_pretest_loop_guard_evidence_refuses_body_fallback_for_mismatched_jcc_tag() -> None:
@@ -957,9 +926,7 @@ def test_pretest_loop_guard_evidence_refuses_body_fallback_for_mismatched_jcc_ta
     assert matched is None
 
 
-def test_pretest_loop_guard_repair_advances_past_already_inverted_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_advances_past_already_inverted_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -1020,24 +987,22 @@ def test_pretest_loop_guard_repair_advances_past_already_inverted_guard(monkeypa
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x40A8, 0x40B0, 0x40CA),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x40A8, 0x40B0, 0x40CA),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = second_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is second_condition
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_adds_missing_return_case_and_prunes_tail(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_adds_missing_return_case_and_prunes_tail(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     case_body = CStatements(
@@ -1058,13 +1023,12 @@ def test_switch_loop_exit_return_repair_adds_missing_return_case_and_prunes_tail
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert len(root.statements) == 1
@@ -1076,11 +1040,10 @@ def test_switch_loop_exit_return_repair_adds_missing_return_case_and_prunes_tail
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.materialized_count == 1
     assert stats.trailing_unreachable_pruned_count == 1
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_adds_case_to_unique_conditional_loop_and_keeps_tail(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_adds_case_to_unique_conditional_loop_and_keeps_tail(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     condition = CBinaryOp("CmpNE", selector, _const(69, codegen), codegen=codegen)
@@ -1100,13 +1063,12 @@ def test_switch_loop_exit_return_repair_adds_case_to_unique_conditional_loop_and
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert root.statements == [loop, reachable_tail]
@@ -1115,11 +1077,10 @@ def test_switch_loop_exit_return_repair_adds_case_to_unique_conditional_loop_and
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.materialized_count == 1
     assert stats.trailing_unreachable_pruned_count == 0
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_refuses_ambiguous_conditional_loops(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_refuses_ambiguous_conditional_loops(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     condition = CBinaryOp("CmpNE", selector, _const(69, codegen), codegen=codegen)
@@ -1139,23 +1100,21 @@ def test_switch_loop_exit_return_repair_refuses_ambiguous_conditional_loops(monk
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is False
     assert all(tuple(value for value, _body in switch.cases) == (69,) for switch in switches)
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.refused_ambiguous_loop == 1
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_publishes_evidence_without_candidate(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_publishes_evidence_without_candidate(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     root = CStatements([CReturn(_const(0, codegen), codegen=codegen)], addr=0x4010, codegen=codegen)
     codegen.cfunc = SimpleNamespace(addr=0x4010, body=root, statements=root)
@@ -1166,28 +1125,26 @@ def test_switch_loop_exit_return_repair_publishes_evidence_without_candidate(mon
         ),
     )
 
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (
-            SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),
-        ),
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),
+            ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is False
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.raw_fact_count == 1
     assert stats.refused_no_matching_loop == 1
     assert codegen._inertia_structuring_switch_loop_exit_return_evidence_8616 == (
-        SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),
+        loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),
     )
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_prunes_wrapped_return_tail_when_case_already_present(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_prunes_wrapped_return_tail_when_case_already_present(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     exit_body = CStatements([CReturn(None, codegen=codegen)], codegen=codegen)
@@ -1208,24 +1165,22 @@ def test_switch_loop_exit_return_repair_prunes_wrapped_return_tail_when_case_alr
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert root.statements == [loop]
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.materialized_count == 1
     assert stats.trailing_unreachable_pruned_count == 1
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_repair_refuses_loop_with_break(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_repair_refuses_loop_with_break(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     switch = CSwitchCase(selector, [(69, CStatements([], codegen=codegen))], None, codegen=codegen)
@@ -1243,23 +1198,21 @@ def test_switch_loop_exit_return_repair_refuses_loop_with_break(monkeypatch):
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        lambda _project, _function: (SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.SwitchLoopExitReturnEvidence8616(27, 0x441A, 0x447B),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_switch_loop_exit_return_evidence_8616", recover_evidence)
 
-    changed = repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_switch_loop_exit_returns_from_evidence_8616(project, codegen)
 
     assert changed is False
     assert root.statements == [loop, tail]
     stats = codegen._inertia_structuring_switch_loop_exit_return_stats_8616
     assert stats.refused_loop_has_break == 1
+    recover_evidence.assert_called()
 
 
-def test_switch_loop_exit_return_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_switch_loop_exit_return_postprocess_fallback_refuses_after_structuring_pass() -> None:
     codegen = _DummyCodegen()
     selector = CVariable("ax", codegen=codegen)
     switch = CSwitchCase(selector, [(69, CStatements([], codegen=codegen))], None, codegen=codegen)
@@ -1275,24 +1228,18 @@ def test_switch_loop_exit_return_postprocess_fallback_refuses_after_structuring_
         ),
     )
 
-    def fail_evidence_recovery(_project, _function):
-        raise AssertionError("postprocess fallback should not recover evidence after structuring ran")
-
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_switch_loop_exit_return_evidence_8616",
-        fail_evidence_recovery,
-    )
-
     changed = _repair_switch_loop_exit_returns_from_evidence_pass_8616(project, codegen)
 
     assert changed is False
     assert root.statements == [loop, tail]
+    assert not hasattr(codegen, "_inertia_structuring_switch_loop_exit_return_stats_8616")
+
+    delattr(codegen, "_inertia_switch_loop_exit_return_structuring_pass_ran_8616")
+    _repair_switch_loop_exit_returns_from_evidence_pass_8616(project, codegen)
+    assert hasattr(codegen, "_inertia_structuring_switch_loop_exit_return_stats_8616")
 
 
-def test_pretest_loop_guard_repair_allows_pure_condition_carrier_prefix(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_allows_pure_condition_carrier_prefix(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-2, codegen, name="i")
     limit = CVariable("cszMenu", codegen=codegen)
@@ -1323,24 +1270,22 @@ def test_pretest_loop_guard_repair_allows_pure_condition_carrier_prefix(monkeypa
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x409d, 0x40a2, 0x40ca),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x409d, 0x40a2, 0x40ca),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     restored = false_break.condition_and_nodes[0][0]
     assert isinstance(restored, CUnaryOp)
     assert restored.op == "Not"
     assert restored.operand is condition
+    recover_evidence.assert_called()
 
 
-def test_pretest_loop_guard_repair_moves_iterator_when_guard_is_already_exit_edge(monkeypatch) -> None:
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_moves_iterator_when_guard_is_already_exit_edge(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     induction = _stack(-2, codegen, name="i")
     limit = CVariable("limit", codegen=codegen)
@@ -1377,26 +1322,26 @@ def test_pretest_loop_guard_repair_moves_iterator_when_guard_is_already_exit_edg
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (
-            PretestLoopGuardEvidence8616(
-                0x409D,
-                0x40A2,
-                0x40CA,
-                body_condition_op="CmpLT",
+    recover_evidence = Mock(
+        return_value=(
+                loop_body_repair.PretestLoopGuardEvidence8616(
+                    0x409D,
+                    0x40A2,
+                    0x40CA,
+                    body_condition_op="CmpLT",
+                ),
             ),
-        ),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert loop_body.statements == [first_break, second_break, body_statement, iterator]
     stats = codegen._inertia_structuring_pretest_loop_guard_stats_8616
     assert stats.iterator_moved_count == 1
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
 def test_redundant_loop_break_carrier_prunes_exact_ssa_duplicate() -> None:
@@ -1496,9 +1441,7 @@ def test_redundant_loop_break_carrier_preserves_prior_memory_effect() -> None:
     assert stats.failure_count == 0
 
 
-def test_pretest_loop_guard_repair_consumes_call_return_carrier_for_empty_body(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_pretest_loop_guard_repair_consumes_call_return_carrier_for_empty_body(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     goal = CVariable(SimStackVariable(-4, 4, base="bp", name="goal"), codegen=codegen)
     call_target = SimpleNamespace(name="clock", prototype=None)
@@ -1529,13 +1472,12 @@ def test_pretest_loop_guard_repair_consumes_call_return_carrier_for_empty_body(m
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x100))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_pretest_loop_guard_evidence_8616",
-        lambda _project, _function: (PretestLoopGuardEvidence8616(0x4020, 0x4028, 0x4030),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.PretestLoopGuardEvidence8616(0x4020, 0x4028, 0x4030),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_pretest_loop_guard_evidence_8616", recover_evidence)
 
-    changed = repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_pretest_loop_break_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert loop_body.statements == [false_break]
@@ -1546,6 +1488,7 @@ def test_pretest_loop_guard_repair_consumes_call_return_carrier_for_empty_body(m
     stats = codegen._inertia_structuring_pretest_loop_guard_stats_8616
     assert stats.materialized_count == 1
     assert stats.call_return_carriers_removed_count == 1
+    recover_evidence.assert_called()
 
 
 def test_pretest_loop_guard_postprocess_replays_after_structuring_ast_regeneration(monkeypatch) -> None:
@@ -1568,9 +1511,7 @@ def test_pretest_loop_guard_postprocess_replays_after_structuring_ast_regenerati
     assert calls == [(project, codegen)]
 
 
-def test_conditional_continue_repair_removes_false_break_branch_in_multi_ifelse(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_conditional_continue_repair_removes_false_break_branch_in_multi_ifelse(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-4, codegen, name="i")
     left = _stack(-8, codegen, name="left")
@@ -1602,24 +1543,22 @@ def test_conditional_continue_repair_removes_false_break_branch_in_multi_ifelse(
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x40))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_conditional_continue_evidence_8616",
-        lambda _project, _function: (ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_conditional_continue_evidence_8616", recover_evidence)
 
-    changed = repair_conditional_continue_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_conditional_continue_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(multi_if.condition_and_nodes) == ((true_cond, multi_if.condition_and_nodes[0][1]),)
     assert tuple(loop.body.statements) == (multi_if,)
     stats = codegen._inertia_structuring_conditional_continue_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_conditional_continue_repair_reaches_for_loop_nested_in_do_while(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_conditional_continue_repair_reaches_for_loop_nested_in_do_while(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-4, codegen, name="i")
     changed_var = _stack(-6, codegen, name="changed")
@@ -1654,23 +1593,21 @@ def test_conditional_continue_repair_reaches_for_loop_nested_in_do_while(monkeyp
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x40))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_conditional_continue_evidence_8616",
-        lambda _project, _function: (ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.ConditionalContinueEvidence8616(0x4020, 0x4030, 0x4040),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_conditional_continue_evidence_8616", recover_evidence)
 
-    changed = repair_conditional_continue_guards_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_conditional_continue_guards_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(loop.body.statements) == (guarded,)
     stats = codegen._inertia_structuring_conditional_continue_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_hoisted_jcc_target_copy_repair_moves_proven_stack_copy_into_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_hoisted_jcc_target_copy_repair_moves_proven_stack_copy_into_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_var = _stack(-4, codegen, name="i")
     i_min = _stack(-6, codegen, name="i_min")
@@ -1721,13 +1658,12 @@ def test_hoisted_jcc_target_copy_repair_moves_proven_stack_copy_into_guard(monke
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x80))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_hoisted_jcc_target_copy_evidence_8616",
-        lambda _project, _function: (HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_hoisted_jcc_target_copy_evidence_8616", recover_evidence)
 
-    changed = repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(loop.body.statements) == (unrelated_precondition, guarded)
@@ -1735,11 +1671,10 @@ def test_hoisted_jcc_target_copy_repair_moves_proven_stack_copy_into_guard(monke
     assert tuple(guarded_body.statements) == (hoisted_target_copy, guarded_call)
     stats = codegen._inertia_structuring_hoisted_jcc_target_copy_stats_8616
     assert stats.materialized_count == 1
+    recover_evidence.assert_called()
 
 
-def test_displaced_jcc_target_copy_repair_moves_proven_following_copy_into_guard(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_displaced_jcc_target_copy_repair_moves_proven_following_copy_into_guard(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_min = _stack(-6, codegen, name="i_min")
     i_next = _stack(-2, codegen, name="i_next")
@@ -1776,13 +1711,12 @@ def test_displaced_jcc_target_copy_repair_moves_proven_following_copy_into_guard
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x80))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_hoisted_jcc_target_copy_evidence_8616",
-        lambda _project, _function: (HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_hoisted_jcc_target_copy_evidence_8616", recover_evidence)
 
-    changed = repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
 
     assert changed is True
     assert tuple(root.statements) == (guarded,)
@@ -1791,11 +1725,10 @@ def test_displaced_jcc_target_copy_repair_moves_proven_following_copy_into_guard
     stats = codegen._inertia_structuring_hoisted_jcc_target_copy_stats_8616
     assert stats.materialized_count == 1
     assert stats.failure_count == 0
+    recover_evidence.assert_called()
 
 
-def test_displaced_jcc_target_copy_repair_refuses_ambiguous_siblings(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_displaced_jcc_target_copy_repair_refuses_ambiguous_siblings(monkeypatch: pytest.MonkeyPatch, loop_body_repair: ModuleType) -> None:
     codegen = _DummyCodegen()
     i_min = _stack(-6, codegen, name="i_min")
     i_next = _stack(-2, codegen, name="i_next")
@@ -1822,24 +1755,22 @@ def test_displaced_jcc_target_copy_repair_refuses_ambiguous_siblings(monkeypatch
             functions=SimpleNamespace(function=lambda **_kwargs: SimpleNamespace(addr=0x4010, size=0x80))
         ),
     )
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_hoisted_jcc_target_copy_evidence_8616",
-        lambda _project, _function: (HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
+    recover_evidence = Mock(
+        return_value=(loop_body_repair.HoistedJccTargetCopyEvidence8616(0x4020, 0x4030, 0x4031, -6, -2),),
     )
+    monkeypatch.setattr(loop_body_repair, "recover_hoisted_jcc_target_copy_evidence_8616", recover_evidence)
 
-    changed = repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
+    changed = loop_body_repair.repair_hoisted_jcc_target_copies_from_evidence_8616(project, codegen)
 
     assert changed is False
     assert tuple(root.statements) == (first, guarded, second)
     stats = codegen._inertia_structuring_hoisted_jcc_target_copy_stats_8616
     assert stats.refused_ambiguous_copy == 1
     assert stats.materialized_count == 0
+    recover_evidence.assert_called()
 
 
-def test_hoisted_jcc_target_copy_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):
-    import inertia.structuring.loop_body_repair as loop_body_repair
-
+def test_hoisted_jcc_target_copy_postprocess_fallback_refuses_after_structuring_pass() -> None:
     codegen = _DummyCodegen()
     condition = CBinaryOp("CmpGT", _const(2, codegen), _const(1, codegen), codegen=codegen)
     guarded = CIfElse(
@@ -1858,19 +1789,15 @@ def test_hoisted_jcc_target_copy_postprocess_fallback_refuses_after_structuring_
         ),
     )
 
-    def fail_evidence_recovery(_project, _function):
-        raise AssertionError("postprocess fallback should not recover evidence after structuring ran")
-
-    monkeypatch.setattr(
-        loop_body_repair,
-        "recover_hoisted_jcc_target_copy_evidence_8616",
-        fail_evidence_recovery,
-    )
-
     changed = _repair_hoisted_jcc_target_copies_from_evidence_pass_8616(project, codegen)
 
     assert changed is False
     assert tuple(root.statements) == (guarded,)
+    assert not hasattr(codegen, "_inertia_structuring_hoisted_jcc_target_copy_stats_8616")
+
+    delattr(codegen, "_inertia_hoisted_jcc_target_copy_structuring_pass_ran_8616")
+    _repair_hoisted_jcc_target_copies_from_evidence_pass_8616(project, codegen)
+    assert hasattr(codegen, "_inertia_structuring_hoisted_jcc_target_copy_stats_8616")
 
 
 def test_same_c_expression_matches_structured_function_call_operands():

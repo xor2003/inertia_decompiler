@@ -10,19 +10,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 import dataclasses
-FunctionLifecycle8616 = typing.TypeVar("FunctionLifecycle8616")
-FunctionLifecycleStage8616 = typing.TypeVar("FunctionLifecycleStage8616")
-FunctionSourceRevision8616 = typing.TypeVar("FunctionSourceRevision8616")
-IRBlock = typing.TypeVar("IRBlock")
-IRFunctionConditionArtifact8616 = typing.TypeVar("IRFunctionConditionArtifact8616")
-IRLogicalMemoryArtifact8616 = typing.TypeVar("IRLogicalMemoryArtifact8616")
-IRRefusal = typing.TypeVar("IRRefusal")
+import typing
+from collections.abc import Mapping
+from dataclasses import field
+from typing import TYPE_CHECKING
+
+import cython
 
 if TYPE_CHECKING:
     from .core import IRBlock, IRRefusal
@@ -33,6 +28,15 @@ if TYPE_CHECKING:
         FunctionSourceRevision8616,
     )
     from .logical_memory_contracts import IRLogicalMemoryArtifact8616
+else:
+    # Preserve Cython's runtime names without shadowing the static contracts.
+    FunctionLifecycle8616 = typing.TypeVar("FunctionLifecycle8616")
+    FunctionLifecycleStage8616 = typing.TypeVar("FunctionLifecycleStage8616")
+    FunctionSourceRevision8616 = typing.TypeVar("FunctionSourceRevision8616")
+    IRBlock = typing.TypeVar("IRBlock")
+    IRFunctionConditionArtifact8616 = typing.TypeVar("IRFunctionConditionArtifact8616")
+    IRLogicalMemoryArtifact8616 = typing.TypeVar("IRLogicalMemoryArtifact8616")
+    IRRefusal = typing.TypeVar("IRRefusal")
 
 
 @cython.ccall
@@ -66,7 +70,7 @@ class IRFunctionArtifact:
     function_addr: cython.longlong
     blocks: tuple[IRBlock, ...] = ()
     refusals: tuple[IRRefusal, ...] = ()
-    summary: object = field(default_factory=dict)
+    summary: Mapping[str, object] = field(default_factory=dict)
     logical_memory: IRLogicalMemoryArtifact8616 | None = None
     condition_evidence: IRFunctionConditionArtifact8616 | None = None
     source_revision: FunctionSourceRevision8616 | None = None

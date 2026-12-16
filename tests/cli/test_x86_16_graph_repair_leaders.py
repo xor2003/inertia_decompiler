@@ -311,3 +311,29 @@ def test_repair_lift_respects_remaining_extent_and_budget(
     assert total == visited_bytes + expected_size
     assert edges == ({(0x1000, 0x1100)} if expected_size else set())
     assert queue == []
+
+
+def test_graph_repair_recovers_continuation_straddling_initial_scan() -> None:
+    """A reached block cut inside a CALL must retain its return path."""
+    # Jump to each next block, then cross the initial byte budget in a CALL.
+    prefix = bytes.fromhex("b80100eb00") * 100 + bytes.fromhex("90eb00")
+    tail = bytes.fromhex("b8010050b8020050e80100c3c3")
+    image = prefix + tail
+    project = angr.Project(
+        io.BytesIO(image),
+        main_opts={"backend": "blob", "arch": Arch86_16(), "base_addr": 0x1000, "entry_point": 0x1000},
+    )
+    fixed = discovery_owner._recover_repair_region_8616(
+        project, 0x1000, discovery_owner._GraphRepairScanBounds8616(0x1000, 0x1200, 0x200),
+        False, allow_retry=False,
+    )
+    assert 0x1000 + len(prefix) not in fixed.blocks
+    assert (0x1000 + len(prefix) - 3, 0x1000 + len(prefix)) in fixed.edges
+    function = project.kb.functions.function(addr=0x1000, create=True)
+    function._register_node(True, BlockNode(0x1000, 5, bytestr=image[:5]))
+    discovery_owner._repair_x86_16_function_graph_8616(project, function)
+    call_block = 0x1000 + len(prefix)
+    assert call_block in function.block_addrs_set
+    assert function.get_node(call_block).size == 11
+    assert {node.addr for node in function.ret_sites} == {call_block + 11}
+    assert call_block + 12 not in function.block_addrs_set

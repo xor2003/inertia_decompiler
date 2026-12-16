@@ -288,8 +288,15 @@ def test_no_iteration_on_tracked_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_no_c_level_scan_on_query() -> None:
-    """The query executes zero inner calls — profile-verified, no timing."""
+    """Check the active facade and profile the same query on its exact Python source."""
+    from tests.ir.source_module import load_source_module
+
     facade = _seeded(*range(256))
+    assert facade.address_envelope_8616() == (0, 256)
+    # Native method bodies do not emit Python call events. Read the same
+    # maintained root with the source implementation to observe inner calls.
+    source = load_source_module(PersistentBytes8616.__module__)
+    query = source.PersistentBytes8616.address_envelope_8616
     calls: list[str] = []
     recording = True
     previous_profiler = sys.getprofile()
@@ -304,7 +311,7 @@ def test_no_c_level_scan_on_query() -> None:
 
     sys.setprofile(_profiler)
     try:
-        assert facade.address_envelope_8616() == (0, 256)
+        assert query(facade) == (0, 256)
     finally:
         recording = False
         sys.setprofile(previous_profiler)

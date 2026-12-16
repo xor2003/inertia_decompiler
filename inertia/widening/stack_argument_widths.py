@@ -9,16 +9,16 @@ Do not join values from rendered text, cosmetic shape, postprocess, or CLI/repor
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-import itertools
-from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
-from enum import Enum
-import dataclasses
-import operator
 import builtins
+import dataclasses
+import itertools
+import operator
+from collections.abc import Iterable
+from dataclasses import field, replace
+from enum import Enum
+
+import cython
 
 __all__ = [
     "StackWordArithmeticFact8616",
@@ -41,7 +41,7 @@ class StackWordRegisterRole8616(Enum):
 class StackWordArithmeticFact8616:
     """Typed frontend fact for one instruction operating on a BP word."""
 
-    mnemonic: object
+    mnemonic: str
     destination_register: int | None
     source_bp_offset: int | None
     compared_register: int | None = None
@@ -54,7 +54,7 @@ class WideStackArgumentWidthEvidence8616:
 
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
-    classified_offsets: object
+    classified_offsets: tuple[int, ...]
     materialized_count: cython.longlong = 0
     failure_count: cython.longlong = 0
     terminal_return_offsets: tuple[cython.longlong, ...] = ()
@@ -80,9 +80,9 @@ class WideStackArgumentWidthEvidence8616:
 
 
 def project_logical_stack_argument_widths_8616(
-    physical_push_widths: object,
-    wide_stack_offsets: object,
-) -> object:
+    physical_push_widths: tuple[int, ...],
+    wide_stack_offsets: tuple[int, ...],
+) -> tuple[int, ...] | None:
     """Join physical pushes into source-order arguments at proven BP offsets.
 
     Physical widths arrive in execution push order. After reversing them, each
@@ -92,7 +92,7 @@ def project_logical_stack_argument_widths_8616(
     """
     if not physical_push_widths or any(width not in {2, 4} for width in iter(physical_push_widths)):
         return None
-    proven_offsets = tuple(sorted(tuple(set(wide_stack_offsets))))
+    proven_offsets = tuple(sorted(set(wide_stack_offsets)))
     if (
         operator.ne(len(proven_offsets), len(wide_stack_offsets))
         or any(offset < 4 or offset % 2 for offset in iter(proven_offsets))
@@ -137,14 +137,14 @@ class _WidthEvidenceTally8616:
     raw_fact_count: cython.longlong = 0
     normalized_fact_count: cython.longlong = 0
     failure_count: cython.longlong = 0
-    classified_offsets: object = field(default_factory=set)
-    terminal_return_offsets: object = field(default_factory=set)
+    classified_offsets: set[int] = field(default_factory=set)
+    terminal_return_offsets: set[int] = field(default_factory=set)
 
 
 def _mov_return_pairs_8616(
-    instructions: object,
+    instructions: tuple[StackWordArithmeticFact8616, ...],
     tally: _WidthEvidenceTally8616,
-    carry_mnemonic: object,
+    carry_mnemonic: dict[str, str],
 ) -> None:
     """Census adjacent mov pairs returning AX:DX from adjacent BP words."""
     high: object
@@ -184,9 +184,9 @@ def _mov_return_pairs_8616(
 
 @cython.ccall
 def _exact_carry_seed_at_8616(
-    instructions: object,
+    instructions: tuple[StackWordArithmeticFact8616, ...],
     index: cython.longlong,
-    carry_mnemonic: object,
+    carry_mnemonic: dict[str, str],
 ) -> cython.bint:
     """Identify only a fully matched mov/mov/add/adc or mov/mov/sub/sbb seed."""
     if index + 4 > len(instructions):
@@ -216,9 +216,9 @@ def _exact_carry_seed_at_8616(
 
 @cython.ccall
 def _carry_pairs_8616(
-    instructions: object,
+    instructions: tuple[StackWordArithmeticFact8616, ...],
     tally: _WidthEvidenceTally8616,
-    carry_mnemonic: object,
+    carry_mnemonic: dict[str, str],
 ) -> None:
     """Census carry-linked arithmetic pairs and their seeding mov pair."""
     high: object
@@ -282,7 +282,7 @@ def _seeded_high_compare_8616(
 
 @cython.ccall
 def _cmp_seed_triples_8616(
-    instructions: object,
+    instructions: tuple[StackWordArithmeticFact8616, ...],
     tally: _WidthEvidenceTally8616,
 ) -> None:
     """Census mov/mov/cmp triples proving a wide logical argument."""

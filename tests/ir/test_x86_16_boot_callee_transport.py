@@ -382,9 +382,13 @@ def test_transport_refuses_when_pending_successor_skips_callsite(
 
 
 def test_transport_refuses_for_foreign_project_and_source(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
 ) -> None:
     """A foreign project cannot spend this source, index, or boundary seam."""
+    # Compiled direct calls bypass the boundary lookup patched below.
+    from tests.ir.source_module import install_call_spies
+
+    install_call_spies(monkeypatch, request.module)
     project, boundary, _raw, boot = _world()
     index = build_boundary_direct_callsite_index_8616(
         boundary, direct_target_resolver=_resolver(project)

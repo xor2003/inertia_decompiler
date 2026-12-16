@@ -31,6 +31,7 @@ from inertia.structuring.condition_chain_provenance import (
     ConditionChainProvenance8616,
     condition_chain_provenance_8616,
 )
+from tests.ir.source_module import load_source_module
 
 
 class _Codegen:
@@ -55,6 +56,7 @@ class _Project:
 @pytest.mark.parametrize("debug", [False, True])
 def test_multi_arm_diagnostics_only_walk_bodies_when_enabled(monkeypatch, caplog, debug):
     """Disabled diagnostics must not traverse branch bodies for log arguments."""
+    source = load_source_module(condition_materialization.__name__)
     if debug:
         monkeypatch.setenv("INERTIA_DEBUG_CONDITION_MATERIALIZATION", "1")
     else:
@@ -70,8 +72,8 @@ def test_multi_arm_diagnostics_only_walk_bodies_when_enabled(monkeypatch, caplog
         visited.append(body)
         return None
 
-    monkeypatch.setattr(condition_materialization, "_first_tagged_ins_addr_8616", diagnostic_address)
-    run = condition_materialization._ConditionChainRun8616(
+    monkeypatch.setattr(source, "_first_tagged_ins_addr_8616", diagnostic_address)
+    run = source._ConditionChainRun8616(
         project=_Project(), codegen=codegen, metadata_codegen=codegen, cfunc=None,
         targeted=(), successors={}, conditions_by_src={}, conditions_by_block={},
         condition_blocks=frozenset(), tag_session=None, local_continuations={},
@@ -415,13 +417,14 @@ def test_structuring_condition_replay_cleanup_delegates_flag_cleanup_in_order(mo
 
 
 def test_structuring_condition_replay_cleanup_bool_entrypoint(monkeypatch):
+    source = load_source_module(condition_materialization.__name__)
     monkeypatch.setattr(
-        condition_materialization,
+        source,
         "cleanup_structuring_conditions_after_replay_8616",
         lambda _project, _codegen: type("Result", (), {"changed": True})(),
     )
 
-    assert condition_materialization.apply_structuring_condition_replay_cleanup_8616(object(), _Codegen()) is True
+    assert source.apply_structuring_condition_replay_cleanup_8616(object(), _Codegen()) is True
 
 
 def test_final_structuring_dead_flag_cleanup_runs_overwrite_fixed_point_first(monkeypatch):
@@ -619,6 +622,7 @@ def test_structuring_projects_high_byte_from_same_block_word_assignment() -> Non
 
 def test_structuring_replays_high_byte_projection_into_typed_condition(monkeypatch) -> None:
     """The structuring pass must project conditions built by the legacy consumer."""
+    source = load_source_module(condition_materialization.__name__)
     codegen = _Codegen()
     prior_bx = CVariable(
         SimRegisterVariable(12, 2, ident="ir_6", region=0x1000, name="bx"),
@@ -673,8 +677,8 @@ def test_structuring_replays_high_byte_projection_into_typed_condition(monkeypat
         fallthrough_target=0x1014,
         producer_semantics=("cmp_reg_imm8", "bh", 0x40),
     )
-    real_builder = condition_materialization.build_same_block_register_assignment_index_8616
-    real_condition_key = condition_materialization.condition_key_from_tags_8616
+    real_builder = source.build_same_block_register_assignment_index_8616
+    real_condition_key = source.condition_key_from_tags_8616
     index_builds: list[object] = []
     condition_key_queries: list[object] = []
 
@@ -687,24 +691,24 @@ def test_structuring_replays_high_byte_projection_into_typed_condition(monkeypat
         return real_condition_key(node)
 
     monkeypatch.setattr(
-        condition_materialization,
+        source,
         "build_same_block_register_assignment_index_8616",
         _record_index_build,
     )
     monkeypatch.setattr(
-        condition_materialization,
+        source,
         "condition_key_from_tags_8616",
         _record_condition_key_query,
     )
 
-    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+    stats = source.materialize_same_block_condition_register_projections_8616(
         root,
         codegen.project,
         codegen,
         (condition,),
     )
 
-    assert stats == condition_materialization.SameBlockConditionRegisterProjectionStats8616(
+    assert stats == source.SameBlockConditionRegisterProjectionStats8616(
         raw_fact_count=1,
         normalized_fact_count=1,
         classified_fact_count=1,

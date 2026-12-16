@@ -12,16 +12,22 @@ from enum import Enum
 from hashlib import sha256
 from typing import Protocol, runtime_checkable
 
+from inertia.frontend.real16_bios_clock8616 import BIOS_CLOCK_FUNCTION, BIOS_CLOCK_VECTOR
 from inertia.frontend.real16_device_info_response8616 import DEVICE_INFO_FUNCTION, DEVICE_INFO_SELECTOR
 from inertia.frontend.real16_kvikdos_launch import KVIKDOS_RUNNER_SHA256
 from inertia.frontend.real16_resize_response8616 import INT21_RESIZE_FUNCTION_8616
-from inertia.frontend.real16_vector_response8616 import INT21_GET_VECTOR_8616, INT21_SET_VECTOR_8616
+from inertia.frontend.real16_vector_response8616 import (
+    DOS_DISPATCH_SLOT_8616,
+    INT21_GET_VECTOR_8616,
+    INT21_SET_VECTOR_8616,
+)
 from inertia.frontend.real16_version_response8616 import INT21_VERSION_FUNCTION_8616, INT21_VERSION_VECTOR_8616
 
 
 class KvikdosStartupService(Enum):
     """Services for which the launch owner supplies a complete effect model."""
 
+    CLOCK = "clock"
     VERSION = "version"
     RESIZE = "resize"
     VECTOR = "vector"
@@ -47,11 +53,15 @@ class KvikdosStartupPolicy:
     def digest(self) -> str:
         """Separate launch authority from an otherwise identical manual environment."""
         payload = bytes.fromhex(self.runner_sha256 + self.image_sha256 + self.environment_sha256)
-        return sha256(b"kvikdos-mz-startup-v2\0" + payload).hexdigest()
+        return sha256(b"kvikdos-mz-startup-v4\0" + payload).hexdigest()
 
     def service(self, vector: int, function: int, selector: int | None) -> KvikdosStartupService | None:
-        """Select only a supported DOS operation with a proven full AX."""
+        """Require full AX for DOS services and only AH for BIOS clock reads."""
         if type(vector) is not int or type(function) is not int:
+            return None
+        if vector == BIOS_CLOCK_VECTOR and function == BIOS_CLOCK_FUNCTION:
+            if selector is None or (type(selector) is int and 0 <= selector <= 0xFF):
+                return KvikdosStartupService.CLOCK
             return None
         if vector != INT21_VERSION_VECTOR_8616 or type(selector) is not int or not 0 <= selector <= 0xFF:
             return None
@@ -59,7 +69,11 @@ class KvikdosStartupPolicy:
             return KvikdosStartupService.VERSION
         if function == INT21_RESIZE_FUNCTION_8616:
             return KvikdosStartupService.RESIZE
-        if selector == 0 and function in (INT21_GET_VECTOR_8616, INT21_SET_VECTOR_8616):
+        # The pinned reader returns the live slot in ES:BX. Keep the DOS
+        # dispatcher outside this policy and retain the narrower write contract.
+        if function == INT21_GET_VECTOR_8616 and selector != DOS_DISPATCH_SLOT_8616:
+            return KvikdosStartupService.VECTOR
+        if function == INT21_SET_VECTOR_8616 and selector == 0:
             return KvikdosStartupService.VECTOR
         if function == DEVICE_INFO_FUNCTION and selector == DEVICE_INFO_SELECTOR:
             return KvikdosStartupService.DEVICE_INFO

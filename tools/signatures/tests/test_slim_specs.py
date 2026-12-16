@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import pytest
 
@@ -117,3 +118,35 @@ def test_linker_spec_without_store_refuses_loudly(tmp_path):
     image = bytes.fromhex("55 8b ec b8 00 00 57 56 8b 46 04 5e 5f 8b e5 5d c3")
     with pytest.raises(ValueError, match="meta store"):
         omf_pat.match_pat_modules(image, 0x10000, (slim,), backend="python_regex")
+
+
+def test_pattern_byte_encoders_preserve_literals_and_wildcards():
+    """Check every byte, including regex metacharacters, newline and NUL, between wildcards."""
+    pattern = (None, *range(256), None)
+    python_source = omf_pat._pattern_bytes_to_regex(pattern)
+    scanner_source = omf_pat._pattern_bytes_to_hyperscan_regex(pattern)
+    assert python_source == b"." + re.escape(bytes(range(256))) + b"."
+    assert scanner_source == b"." + b"".join(f"\\x{i:02x}".encode("ascii") for i in range(256)) + b"."
+    original = b"\x00" + bytes(range(256)) + b"\n"
+    changed = original[:47] + b"!" + original[48:]
+    for source in (python_source, scanner_source):
+        assert re.fullmatch(source, original, re.DOTALL)
+        assert not re.fullmatch(source, changed, re.DOTALL)
+
+
+@pytest.mark.parametrize("value", [-1, 256])
+def test_pattern_byte_encoders_refuse_out_of_range_integers(value):
+    """A negative byte must never index the end of an escape table."""
+    for encode in (omf_pat._pattern_bytes_to_regex, omf_pat._pattern_bytes_to_hyperscan_regex):
+        with pytest.raises(ValueError):
+            encode((None, value))
+
+def test_linker_spec_refuses_inconsistent_meta_record(tmp_path):
+    """A missing relocation record must not turn a typed hit into a legacy label."""
+    (slim,), store = _write_specs(tmp_path, (_full_spec(_module()),))
+    declared = dataclasses.replace(slim, linker_reference_count=1)
+    image = bytes.fromhex("55 8b ec b8 00 00 57 56 8b 46 04 5e 5f 8b e5 5d c3")
+    with pytest.raises(ValueError, match="linker reference count"):
+        omf_pat.match_pat_modules(
+            image, 0x10000, (declared,), backend="python_regex", spec_meta_store=store
+        )

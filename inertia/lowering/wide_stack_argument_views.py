@@ -11,12 +11,13 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypeInt, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimStackVariable
@@ -26,9 +27,6 @@ from inertia.pipeline.errors import PipelineHardError
 
 from .condition_stack_operands import project_contained_stack_integer_view_8616
 from .stack_variable_coordinates import machine_bp_offset_for_stack_variable_8616
-import dataclasses
-import operator
-import builtins
 
 _WORD_BYTES = 2
 _WIDE_BYTES = 4
@@ -52,7 +50,7 @@ class WideStackArgumentSubviewResult8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
-    retained_variables: object
+    retained_variables: tuple[SimStackVariable, ...]
 
     @property
     def changed(self) -> cython.bint:
@@ -83,8 +81,8 @@ def _signed_view_8616(cvar: structured_c.CVariable) -> cython.bint:
 
 
 def _matching_view_8616(
-    codegen: object, active_owners: object, node: object,
-) -> object:
+    codegen: object, active_owners: tuple[WideStackArgumentOwner8616, ...], node: object,
+) -> tuple[int, SimStackVariable, tuple[WideStackArgumentOwner8616, ...]] | None:
     """Return exact owner candidates for one structured stack variable."""
     if not isinstance(node, structured_c.CVariable):
         return None
@@ -105,8 +103,8 @@ def _matching_view_8616(
 
 @cython.ccall
 def _protected_view_nodes_8616(
-    codegen: object, owners: object, root: object,
-) -> object:
+    codegen: object, owners: tuple[WideStackArgumentOwner8616, ...], root: object,
+) -> set[int]:
     """Keep storage locations and escaped addresses outside value projection."""
     child: object
     node: object
@@ -126,7 +124,7 @@ def _protected_view_nodes_8616(
 
 def materialize_wide_stack_argument_subviews_8616(
     codegen: object,
-    owners: object,
+    owners: tuple[WideStackArgumentOwner8616, ...],
 ) -> WideStackArgumentSubviewResult8616:
     """Project exact contained scalar reads and retain every unproven variable."""
     cfunc: object

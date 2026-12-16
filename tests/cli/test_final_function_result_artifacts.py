@@ -1,16 +1,25 @@
 """Final output-directory records preserve existing worker result semantics."""
 from dataclasses import replace
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from inertia.cli import cli_core
+from tests.ir.source_module import load_source_module
 
 pytestmark = pytest.mark.decompiler
 
 
+@pytest.fixture
+def cli_core() -> ModuleType:
+    """Use one CLI module for the synthetic result constructors and emission spies."""
+    return load_source_module("inertia.cli.cli_core")
+
+
 @pytest.mark.parametrize("status", ["conditional", "validation_failed", "timeout"])
-def test_final_output_record_retains_nonpassing_status(tmp_path, monkeypatch, status):
+def test_final_output_record_retains_nonpassing_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, cli_core: ModuleType,
+) -> None:
     project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
     function = SimpleNamespace(addr=0x1234, name="subject", project=project)
     item = cli_core.FunctionWorkItem(1, None, function)
@@ -36,7 +45,9 @@ def test_final_output_record_retains_nonpassing_status(tmp_path, monkeypatch, st
     assert restored.payload == result.payload
 
 
-def test_final_output_record_selects_retained_retry(tmp_path, monkeypatch):
+def test_final_output_record_selects_retained_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli_core: ModuleType,
+) -> None:
     project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
     function = SimpleNamespace(addr=0x1234, name="subject", project=project)
     item = cli_core.FunctionWorkItem(1, None, function)

@@ -8,19 +8,40 @@ from tests.fixtures.segment_nonleaf_test_helpers import _Chain, call_preservatio
 
 
 @pytest.mark.parametrize("budget", (1, 2))
-def test_constructor_and_revalidation_share_root_budget(monkeypatch: pytest.MonkeyPatch, budget: int) -> None:
+def test_constructor_and_revalidation_share_root_budget(budget: int) -> None:
     """Construction cannot report acceptance that immediately fails revalidation."""
     chain = _Chain()
     closure = chain.mid_closure()
-    traversal = call_preservation.SegmentCallDependencyTraversal8616
-    monkeypatch.setattr(call_preservation, "SegmentCallDependencyTraversal8616",
-                        lambda: traversal(remaining_proofs=budget))
-    proof = chain.root_proof(closure)
+    with call_preservation.segment_call_dependency_traversal_scope_8616() as construction:
+        construction.remaining_proofs = budget
+        proof = chain.root_proof(closure)
+        assert construction.remaining_proofs == 0
+
     expected = budget == 2
-    assert (proof.failure is None) is expected
-    assert proof.complete is expected
+    expected_failure = (
+        None if expected else call_preservation.SegmentCallPreservationFailure8616.DEPENDENCY_BUDGET_EXHAUSTED
+    )
+    assert proof.failure is expected_failure
+    with call_preservation.segment_call_dependency_traversal_scope_8616() as revalidation:
+        revalidation.remaining_proofs = budget
+        assert proof.complete is expected
+        assert revalidation.remaining_proofs == 0
     assert proof.materialized_count == int(expected)
     assert proof.failure_count == int(not expected)
+
+
+def test_root_proof_refuses_changed_mid_call_bytes() -> None:
+    """Changing the encoded call invalidates the previously covered callee body."""
+    chain = _Chain()
+    closure = chain.mid_closure()
+    assert chain.root_proof(closure).complete
+
+    chain.project.loader.memory.store(0x2001, b"\xfe")
+
+    assert not chain.cov_mid.complete
+    proof = chain.root_proof(closure)
+    assert proof.failure is call_preservation.SegmentCallPreservationFailure8616.COVERAGE_INCOMPLETE
+    assert not proof.complete
 
 
 @pytest.mark.parametrize("field", ("census", "proofs"))

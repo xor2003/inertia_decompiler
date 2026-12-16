@@ -11,7 +11,9 @@ import pytest
 from inertia.frontend.real16_kvikdos_launch import KVIKDOS_RUNNER_SHA256
 from inertia.ir.real16_declared_interrupt8616 import (
     DeclaredInterruptRefusal8616,
+    DeclaredInterruptService8616,
     declared_environment_digest_8616,
+    declared_memory_span_8616,
     service_relation_for_8616,
 )
 from tools.dosunit.runtime.real16_declared_invocation8616 import (
@@ -20,6 +22,8 @@ from tools.dosunit.runtime.real16_declared_invocation8616 import (
 )
 from tools.dosunit.runtime.real16_kvikdos_launch import KvikdosLaunch
 from tools.dosunit.runtime.real16_program_boot import ProgramEnvironment
+from tools.dosunit.runtime.real16_program_memory import InitialMemoryRegion
+from tools.dosunit.runtime.real16_replay_model import SegOffset
 
 
 def _test_launch(tmp_path: Path, data: bytes) -> KvikdosLaunch:
@@ -41,7 +45,7 @@ def environment(tmp_path: Path) -> ProgramEnvironment:
     return boot.environment
 
 
-def _bind(environment: ProgramEnvironment, ah: int, al: int, *, relations: tuple[object, ...] = (),
+def _bind(environment: ProgramEnvironment, ah: int, al: int | None, *, relations: tuple[object, ...] = (),
           vector: int = 0x21, digest: str | None = None) -> object:
     return service_relation_for_8616(
         relations, caller_addr=0x1113, callsite_addr=0x1119, vector=vector, function=ah, selector=al,
@@ -75,6 +79,70 @@ def test_refuse_unbound_services(environment: ProgramEnvironment) -> None:
         _bind(replace(environment, version_policy=None), 0x30, 0),
     ):
         assert isinstance(result, DeclaredInterruptRefusal8616)
+
+
+def _repin_clock_test_environment(
+    environment: ProgramEnvironment, regions: tuple[InitialMemoryRegion, ...],
+) -> ProgramEnvironment:
+    """Isolate service evidence checks from stale launch digest refusal."""
+    policy = environment.kvikdos_startup
+    assert policy is not None
+    plain = replace(environment, kvikdos_startup=None, extra_memory=regions)
+    digest = declared_environment_digest_8616(plain)
+    assert digest is not None
+    return replace(plain, kvikdos_startup=replace(policy, environment_sha256=digest))
+
+
+def test_launch_initializes_only_the_clock_rollover_byte(environment: ProgramEnvironment) -> None:
+    rollover = InitialMemoryRegion(SegOffset(0, 0x470), b"\0")
+    assert rollover in environment.extra_memory
+    assert declared_memory_span_8616(environment, 0x46C, 4) is None
+    assert declared_memory_span_8616(environment, 0x1A * 4, 4) == bytes.fromhex("1a005400")
+
+
+@pytest.mark.parametrize("al", [None, 0, 0xA5, 0xFF])
+def test_pinned_launch_binds_bios_clock_without_a_selector(
+    environment: ProgramEnvironment, al: int | None,
+) -> None:
+    relation = _bind(environment, 0, al, vector=0x1A)
+
+    assert isinstance(relation, DeclaredInterruptService8616)
+    assert (relation.vector, relation.function, relation.selector) == (0x1A, 0, None)
+    assert (relation.ivt_entry_segment, relation.ivt_entry_offset) == (0x54, 0x1A)
+    assert relation.ivt_slot_bytes == bytes.fromhex("1a005400")
+    assert relation.answer_ax is None
+    assert relation.answer_cx is None
+
+
+@pytest.mark.parametrize("fault", ["missing_slot", "redirected_slot", "wrong_ah", "missing_rollover", "unpinned"])
+def test_static_clock_requires_pinned_exact_ivt_and_rollover(
+    environment: ProgramEnvironment, fault: str,
+) -> None:
+    if fault == "missing_slot":
+        # The synthetic incomplete IVT cannot also claim vector service authority.
+        environment = replace(environment, vector_policy=None)
+    slot = 0x1A * 4
+    regions = []
+    for region in environment.extra_memory:
+        if fault in ("missing_slot", "redirected_slot") and region.start == SegOffset(0, 0):
+            prefix, suffix = region.data[:slot], region.data[slot + 4:]
+            if fault == "missing_slot":
+                regions.extend((replace(region, data=prefix), InitialMemoryRegion(SegOffset(0, slot + 4), suffix)))
+            else:
+                regions.append(replace(region, data=prefix + bytes.fromhex("1b005400") + suffix))
+        elif fault != "missing_rollover" or region.start != SegOffset(0, 0x470):
+            regions.append(region)
+    if fault == "missing_slot":
+        altered = replace(environment, extra_memory=tuple(regions))
+        assert declared_memory_span_8616(altered, slot, 4) is None
+        assert declared_environment_digest_8616(altered) is None
+    else:
+        altered = _repin_clock_test_environment(environment, tuple(regions))
+    if fault == "unpinned":
+        altered = replace(altered, kvikdos_startup=None)
+    ah = 1 if fault == "wrong_ah" else 0
+
+    assert isinstance(_bind(altered, ah, None, vector=0x1A), DeclaredInterruptRefusal8616)
 
 
 
@@ -286,3 +354,16 @@ def test_startup_returns_reject_unrelated_or_stale_service_receipts(
     scope.service_consumptions = (receipt, replace(receipt, relation_sha256="0" * 64))
     _intersect_return_services_8616(scope, 0x1113, sites, effects)
     assert not effects
+
+
+@pytest.mark.parametrize("number", [1, 4, 5, 6, 0x80, 0xFF])
+def test_launch_vector_read_uses_live_slot_without_authorizing_writes(
+    environment: ProgramEnvironment, number: int,
+) -> None:
+    """The pinned DOS reader accepts byte selectors with a complete IVT."""
+    expected = _bind(environment, 0x35, 0)
+    assert not isinstance(expected, DeclaredInterruptRefusal8616)
+    assert _bind(environment, 0x35, number) == expected
+    assert isinstance(_bind(environment, 0x25, number), DeclaredInterruptRefusal8616)
+    missing = replace(environment, vector_policy=None)
+    assert isinstance(_bind(missing, 0x35, number), DeclaredInterruptRefusal8616)

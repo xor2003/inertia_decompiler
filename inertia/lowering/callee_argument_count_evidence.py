@@ -9,14 +9,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import logging
+import operator
 import os
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from enum import StrEnum
 from typing import Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.calling_convention_compat import collect_wide_stack_argument_width_evidence_8616
 from inertia.semantics.callsite_summary import (
@@ -29,8 +31,6 @@ from .callee_callsite_census import (
     CalleeCallsiteFact8616,
     collect_callee_callsite_census_8616,
 )
-import dataclasses
-import operator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,11 +56,11 @@ class CalleeArgumentCountEvidence8616:
     materialized_count: cython.longlong = 0
     failure_count: cython.longlong = 0
     callsite_addrs: tuple[cython.longlong, ...] = ()
-    callsite_summaries: object = field(
+    callsite_summaries: tuple[CallsiteSummary8616, ...] = field(
         default=(),
         compare=False,
     )
-    callsite_facts: object = field(
+    callsite_facts: tuple[CalleeCallsiteFact8616, ...] = field(
         default=(),
         compare=False,
     )
@@ -84,7 +84,7 @@ class CalleeArgumentCountEvidence8616:
 class _ProjectSurface8616(Protocol):
     """Owned arity evidence extension on the dynamic angr project."""
 
-    _inertia_callee_argument_count_evidence_8616: object
+    _inertia_callee_argument_count_evidence_8616: dict[int, CalleeArgumentCountEvidence8616]
 
 
 class _FunctionManager8616(Protocol):
@@ -126,15 +126,12 @@ def _logical_argument_count_8616(summary: CallsiteSummary8616) -> int | None:
 
 
 @cython.ccall
+@cython.locals(function=object, logical_widths=object, summary=object, wide_offsets=object)
 def _project_summary_through_callee_widening_8616(
     fact: CalleeCallsiteFact8616,
-    wide_offsets_by_target: object,
+    wide_offsets_by_target: dict[tuple[int, int], tuple[int, ...] | None],
 ) -> CalleeCallsiteFact8616:
     """Attach logical widths when the callee proves a closed wide stack object."""
-    function: object
-    logical_widths: object
-    summary: object
-    wide_offsets: object
     summary = fact.summary
     if summary is None or summary.logical_arg_widths:
         return fact
@@ -186,7 +183,7 @@ def _project_summary_through_callee_widening_8616(
 
 
 @cython.ccall
-def _evidence_cache_8616(project: object) -> object:
+def _evidence_cache_8616(project: object) -> dict[int, CalleeArgumentCountEvidence8616]:
     """Return the owned per-project arity evidence cache."""
     surface = cast(_ProjectSurface8616, project)
     try:
@@ -199,16 +196,12 @@ def _evidence_cache_8616(project: object) -> object:
     return cache
 
 
+@cython.locals(argument_count=object, cached=object, count=object, fact=object, summary=object)
 def collect_callee_argument_count_evidence_8616(
     project: object,
     target_addr: cython.longlong,
 ) -> CalleeArgumentCountEvidence8616:
     """Collect and join logical argument counts from direct binary callers."""
-    argument_count: object
-    cached: object
-    count: object
-    summary: object
-    fact: object
     cache = _evidence_cache_8616(project)
     cached = cache.get(target_addr)
     if cached is not None:

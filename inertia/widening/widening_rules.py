@@ -10,17 +10,16 @@ CLI/reporting evidence.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
 import copy
+import operator
 import os
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
 from types import SimpleNamespace
 from typing import Any, TypeGuard, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 
 from inertia.alias.alias_model_impl import AliasStorageFacts
@@ -46,12 +45,10 @@ from .widening_copyprop_8616 import _widening_copy_propagation_8616
 from .word_projection_recomposition import (
     materialize_word_projection_recompositions_8616,
 )
-import dataclasses
-import operator
 
 
 @cython.ccall
-def _dynamic_attr_8616(obj: object, name: object, default: object = None) -> Any:  # noqa: ANN401
+def _dynamic_attr_8616(obj: object, name: str, default: object = None) -> Any:  # noqa: ANN401
     """Dynamic angr/codegen/C-AST boundary: read optional third-party attributes."""
     return getattr(obj, name, default)
 
@@ -69,7 +66,7 @@ def _is_alias_storage_facts_8616(value: object) -> TypeGuard[AliasStorageFacts]:
 
 
 @cython.ccall
-def _pair_result_8616(value: object) -> object:
+def _pair_result_8616(value: object) -> tuple[object, object] | None:
     """Return a two-item callback result from a dynamic helper boundary."""
     if not isinstance(value, tuple) or len(value) != 2:
         return None
@@ -112,7 +109,7 @@ def run_typed_widening_pass_8616(
 
 
 @cython.ccall
-def _insn_summary_bp_widths_8616(insn: InsnSummary8616, widths: object) -> None:
+def _insn_summary_bp_widths_8616(insn: InsnSummary8616, widths: dict[int, int]) -> None:
     """Merge BP-mem operand widths from one decoded instruction summary."""
     operand_kind: object
     operand_size: object
@@ -132,10 +129,10 @@ def _insn_summary_bp_widths_8616(insn: InsnSummary8616, widths: object) -> None:
 @cython.ccall
 def _capstone_operand_bp_width_8616(
     insn: _CapstoneInsnLike8616,
-    operands: object,
+    operands: tuple[object, ...],
     operand_index: cython.longlong,
     operand: object,
-    widths: object,
+    widths: dict[int, int],
 ) -> None:
     """Merge the BP-disp width of one capstone memory operand."""
     if int(_dynamic_attr_8616(operand, "type", -1)) != 3 or _dynamic_attr_8616(operand, "mem", None) is None:
@@ -164,7 +161,7 @@ def _capstone_operand_bp_width_8616(
 
 
 @cython.ccall
-def _capstone_insn_bp_widths_8616(insn: _CapstoneInsnLike8616, widths: object) -> None:
+def _capstone_insn_bp_widths_8616(insn: _CapstoneInsnLike8616, widths: dict[int, int]) -> None:
     """Merge BP-mem widths from one capstone instruction."""
     operand: object
     operand_index: object
@@ -194,7 +191,7 @@ def _resolve_codegen_function_8616(project: object, cfunc: object, func_addr: cy
 
 
 @cython.ccall
-def collect_bp_stack_access_widths_from_instructions_8616(project: object, codegen: object) -> object:
+def collect_bp_stack_access_widths_from_instructions_8616(project: object, codegen: object) -> dict[int, int]:
     """Collect BP-relative stack slot widths directly from decoded instructions."""
     block_addr: object
     insn: object
@@ -213,7 +210,8 @@ def collect_bp_stack_access_widths_from_instructions_8616(project: object, codeg
     if widths:
         return widths
 
-    block_addrs = tuple(sorted(tuple(_dynamic_attr_8616(function, "block_addrs", ()) or ())))
+    raw_addrs = cast(Iterable[int] | None, _dynamic_attr_8616(function, "block_addrs"))
+    block_addrs = tuple(sorted(raw_addrs or ()))
     if not block_addrs:
         block_addrs = (int(func_addr),)
 
@@ -251,7 +249,7 @@ def promote_stack_slots_from_instruction_widths_8616(
     changed = False
     promoted = 0
     widths = collect_bp_stack_access_widths_from_instructions_8616(project, codegen)
-    for offset, size in sorted(tuple(widths.items())):
+    for offset, size in sorted(widths.items()):
         if size <= 1:
             continue
         cvar = resolve_stack_cvar_at_offset(codegen, offset, preferred_size=size)
@@ -379,18 +377,16 @@ def _byte_store_pair_lhs_8616(
 
 @cython.ccall
 def _direct_ss_pair_step_8616(
-    statements: object, i: cython.longlong, ctx: _DirectSSLocalCtx8616
-) -> object:
+    statements: list[object], i: cython.longlong, ctx: _DirectSSLocalCtx8616
+) -> tuple[object, int] | None:
     """Try to merge statements ``i``/``i+1`` into one word assignment."""
     replacement_lhs: object
     stmt = statements[i]
-    if not (
-        i + 1 < len(statements)
-        and isinstance(stmt, structured_c.CAssignment)
-        and isinstance(statements[i + 1], structured_c.CAssignment)
-    ):
+    if i + 1 >= len(statements) or not isinstance(stmt, structured_c.CAssignment):
         return None
     next_stmt = statements[i + 1]
+    if not isinstance(next_stmt, structured_c.CAssignment):
+        return None
     replacement_lhs = _ss_local_pair_lhs_8616(ctx, stmt, next_stmt)
     if replacement_lhs is None:
         replacement_lhs = _byte_store_pair_lhs_8616(ctx, stmt, next_stmt)
@@ -519,7 +515,7 @@ class _WordStoreCoalesceCtx8616:
     promoted: cython.bint = False
 
 
-def _wstore_debug_8616(enabled: cython.bint, reason: object, **attrs: object) -> None:
+def _wstore_debug_8616(enabled: cython.bint, reason: str, **attrs: object) -> None:
     """Emit one widening debug line when ``enabled``."""
     value: object
     key: object
@@ -543,19 +539,19 @@ def _same_expr_8616(ctx: _WordStoreCoalesceCtx8616, lhs: object, rhs: object) ->
 
 
 @cython.ccall
-def _node_kind_8616(node: object) -> object:
+def _node_kind_8616(node: object) -> str:
     """Debug kind name for a node."""
     return "-" if node is None else type(node).__name__
 
 
 @cython.ccall
-def _node_op_8616(node: object) -> object:
+def _node_op_8616(node: object) -> str:
     """Debug op name for a node."""
     return str(_dynamic_attr_8616(node, "op", "-")) if node is not None else "-"
 
 
 @cython.ccall
-def _node_child_kind_8616(node: object, attr: object) -> object:
+def _node_child_kind_8616(node: object, attr: str) -> str:
     """Debug kind name for a node child attribute."""
     if node is None or not hasattr(node, attr):
         return "-"
@@ -566,7 +562,7 @@ def _node_child_kind_8616(node: object, attr: object) -> object:
 
 
 @cython.ccall
-def _node_type_bits_8616(node: object) -> object:
+def _node_type_bits_8616(node: object) -> str:
     """Debug bit-size string for a node type."""
     bits: object
     type_ = _dynamic_attr_8616(node, "type", None)
@@ -842,8 +838,8 @@ def _wstore_triple_gate_8616(
 
 @cython.ccall
 def _word_store_triple_step_8616(
-    statements: object, i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
-) -> object:
+    statements: list[object], i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
+) -> tuple[object, int] | None:
     """Merge a loaded-word-pair triple into one assignment."""
     stmt = statements[i]
     next_stmt = statements[i + 1] if i + 1 < len(statements) else None
@@ -981,8 +977,8 @@ def _wstore_debug_quad_8616(
 
 @cython.ccall
 def _word_store_quad_step_8616(
-    statements: object, i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
-) -> object:
+    statements: list[object], i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
+) -> tuple[object, int] | None:
     """Merge a load+store byte quad into one word assignment."""
     loaded_word: object
     store_lhs: object
@@ -1154,8 +1150,8 @@ def _wstore_alias_pair_8616(
 
 @cython.ccall
 def _word_store_pair_step_8616(
-    statements: object, i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
-) -> object:
+    statements: list[object], i: cython.longlong, ctx: _WordStoreCoalesceCtx8616
+) -> tuple[object, int] | None:
     """Try to merge statements ``i``/``i+1`` into one word assignment."""
     replacement: object
     stmt = statements[i]

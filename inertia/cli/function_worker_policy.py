@@ -13,16 +13,12 @@ import dataclasses
 import gc
 import os
 import typing
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from enum import StrEnum
 from typing import Protocol
 
 import cython
-
-FunctionWorkItemT8616 = typing.TypeVar("FunctionWorkItemT8616")
-
-lazy import networkx as nx
 
 CLEAN_PROCESS_WORKER_CAP_8616: cython.longlong = 7
 """Conservative aggregate-memory cap for isolated x86-16 workers.
@@ -46,6 +42,9 @@ class _FunctionWorkItem8616(Protocol):
     def function(self) -> object:
         """Return the dynamic function passed to complexity estimation."""
         ...
+
+
+FunctionWorkItemT8616 = typing.TypeVar("FunctionWorkItemT8616", bound=_FunctionWorkItem8616)
 
 
 class CleanProcessOverride8616(StrEnum):
@@ -109,7 +108,7 @@ when the request ends.
 FUNCTION_WORKER_GC_THRESHOLDS_ENV_8616: str = "INERTIA_FUNCTION_WORKER_GC_THRESHOLDS"
 
 
-@cython.ccall
+# Generator expressions in this parser need Python closure support in Cython.
 def parse_function_worker_gc_thresholds_8616(raw: object) -> FunctionWorkerGcThresholds8616 | None:
     """Parse an explicit ``young,generation1,generation2`` override.
 
@@ -139,7 +138,7 @@ def parse_function_worker_gc_thresholds_8616(raw: object) -> FunctionWorkerGcThr
 @contextmanager
 def function_worker_gc_policy_8616(
     thresholds: FunctionWorkerGcThresholds8616 | None = None,
-) -> Iterator[FunctionWorkerGcThresholds8616]:
+) -> Generator[FunctionWorkerGcThresholds8616]:
     """Run one function decompile request under the worker's GC thresholds.
 
     Only the collection thresholds change; the collector is neither enabled
@@ -164,8 +163,8 @@ def function_worker_gc_policy_8616(
 @cython.ccall
 def requires_isolated_function_decompilation(
     *,
-    architecture: object,
-    binary_suffix: object,
+    architecture: str,
+    binary_suffix: str,
     address_requested: cython.bint,
 ) -> cython.bint:
     """Return whether a whole-file x86-16 executable needs isolated workers."""
@@ -173,7 +172,7 @@ def requires_isolated_function_decompilation(
 
 
 @cython.ccall
-def clean_process_override_8616(value: object) -> CleanProcessOverride8616:
+def clean_process_override_8616(value: str | None) -> CleanProcessOverride8616:
     """Parse the legacy clean-worker switch without leaking string states."""
     if value is None or not value.strip():
         return CleanProcessOverride8616.DEFAULT
@@ -185,7 +184,7 @@ def clean_process_override_8616(value: object) -> CleanProcessOverride8616:
     return CleanProcessOverride8616.DEFAULT
 
 
-def prioritize_clean_function_work_8616(
+def prioritize_clean_function_work_8616(  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     items: Sequence[FunctionWorkItemT8616],
     *,
     function_complexity: Callable[[object], tuple[cython.longlong, cython.longlong]],
@@ -209,7 +208,7 @@ def prioritize_clean_function_work_8616(
 def select_function_worker_policy_8616(
     *,
     isolation_required: cython.bint,
-    sidecar_available,
+    sidecar_available: bool,
     full_sweep: cython.bint,
     include_library_functions: cython.bint,
     posix_available: cython.bint,
@@ -244,7 +243,16 @@ def select_function_worker_policy_8616(
     )
 
 
-def dependency_ordered_function_work_8616(
+@cython.locals(
+    address=object,
+    caller=object,
+    caller_address=object,
+    candidates=object,
+    component=object,
+    item=object,
+    position=object,
+)
+def dependency_ordered_function_work_8616(  # noqa: UP047 - Cython cannot parse PEP 695 type parameters.
     items: Sequence[FunctionWorkItemT8616],
     *,
     caller_targets: Mapping[int, Sequence[int]] | None = None,
@@ -256,13 +264,8 @@ def dependency_ordered_function_work_8616(
     order and do not imply that peer interfaces are already available. This is
     execution ordering only, never authority for a call signature or effect.
     """
-    address: object
-    caller_address: object
-    candidates: object
-    caller: object
-    component: object
-    item: object
-    position: object
+    import networkx as nx
+
     graph = nx.DiGraph()
     graph.add_nodes_from(range(len(items)))
     by_address: dict[cython.longlong, list[cython.longlong]] = {}
@@ -285,7 +288,7 @@ def dependency_ordered_function_work_8616(
                 graph.add_edge(candidates[0], caller)
     condensed = nx.condensation(graph)
 
-    def component_key(component: cython.longlong) -> object:
+    def component_key(component: cython.longlong) -> tuple[int, int]:
         """Break independent component ties by stable output identity."""
         return min((items[position].index, position)
                    for position in iter(condensed.nodes[component]["members"]))

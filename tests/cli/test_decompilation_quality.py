@@ -189,14 +189,20 @@ def test_x86_16_quality_report_aggregates_metrics() -> None:
     assert "tmp conditions:          1" in report
 
 
-def test_x86_16_quality_compatibility_exports_reporting_owner() -> None:
-    """Keep historical package imports identical to the lightweight owner."""
-    from inertia.frontend.x86_16.public_api import quality as compatibility_quality
+def test_x86_16_quality_exports_reporting_owner() -> None:
+    """Keep reporting symbols on the scorecard module's public surface."""
+    from inertia.cli import acceptance_scorecard
 
-    assert compatibility_quality.X86_16QualityMetrics is X86_16QualityMetrics
-    assert compatibility_quality.measure_x86_16_codegen_quality_8616 is measure_x86_16_codegen_quality_8616
-    assert compatibility_quality.measure_x86_16_function_quality_8616 is measure_x86_16_function_quality_8616
-    assert compatibility_quality.format_x86_16_quality_report_8616 is format_x86_16_quality_report_8616
+    assert {
+        "X86_16QualityMetrics",
+        "measure_x86_16_codegen_quality_8616",
+        "measure_x86_16_function_quality_8616",
+        "format_x86_16_quality_report_8616",
+    } <= set(acceptance_scorecard.__all__)
+    assert acceptance_scorecard.X86_16QualityMetrics is X86_16QualityMetrics
+    assert acceptance_scorecard.measure_x86_16_codegen_quality_8616 is measure_x86_16_codegen_quality_8616
+    assert acceptance_scorecard.measure_x86_16_function_quality_8616 is measure_x86_16_function_quality_8616
+    assert acceptance_scorecard.format_x86_16_quality_report_8616 is format_x86_16_quality_report_8616
 
 
 def test_assess_decompiled_c_text_rejects_raw_ir_shaped_output() -> None:

@@ -11,15 +11,16 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CConstant,
@@ -44,9 +45,6 @@ from .terminal_return_expressions import (
     return_expression_has_wide_word_composition_8616,
     return_expression_requires_materialization_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "TerminalRegisterReturnValueEvidence8616",
@@ -107,7 +105,7 @@ class _FunctionSurface8616(Protocol):
     """angr function fields consumed by terminal semantics."""
 
     addr: cython.longlong
-    block_addrs_set: object
+    block_addrs_set: set[int]
 
 
 class _FunctionManagerSurface8616(Protocol):
@@ -191,7 +189,7 @@ def _expression_variable_keys_8616(expression: object) -> frozenset[tuple[object
 
 def _defines_any_variable_8616(
     node: object,
-    variable_keys: object,
+    variable_keys: frozenset[tuple[object, ...]],
 ) -> cython.bint:
     """Return whether one subtree assigns any exact return-expression variable."""
     nodes = (node, *_iter_c_nodes_deep_8616(node))
@@ -203,7 +201,7 @@ def _defines_any_variable_8616(
     )
 
 
-def _terminal_linear_suffix_8616(root: CStatements) -> tuple[object, ...]:
+def _terminal_linear_suffix_8616(root: CStatements) -> tuple[CStatement | CFunctionCall, ...]:
     """Return the linear statements after the final structured control-flow node.
 
     Earlier loops or branches cannot affect placement once a later unconditional
@@ -211,7 +209,7 @@ def _terminal_linear_suffix_8616(root: CStatements) -> tuple[object, ...]:
     clears the candidate suffix and therefore still forces refusal.
     """
     statement: object
-    suffix: list[object] = []
+    suffix: list[CStatement | CFunctionCall] = []
 
     def _append(statement: object) -> None:
         nested: object
@@ -234,7 +232,7 @@ def _return_value_context_8616(
     project_surface: _ProjectSurface8616,
     codegen_surface: _CodegenSurface8616,
     function_addr: cython.longlong,
-) -> object:
+) -> tuple[_FunctionSurface8616, int, int] | TerminalRegisterReturnValueResult8616:
     """Resolve the proven function and AX register geometry or refuse."""
     ax_register: object
     function: object
@@ -267,7 +265,7 @@ def _return_value_context_8616(
 
 
 def _debug_linear_order_8616(
-    statements: object,
+    statements: tuple[CStatement | CFunctionCall, ...],
     assignment_index: cython.longlong,
     return_index: cython.longlong,
 ) -> None:
@@ -355,10 +353,10 @@ class _AxReturnCensus8616:
 
     raw_count: cython.longlong
     terminal_shape: cython.bint
-    statements: object
-    all_assignments: object
-    assignments: object
-    returns: object
+    statements: tuple[CStatement | CFunctionCall, ...]
+    all_assignments: tuple[CAssignment, ...]
+    assignments: tuple[CAssignment, ...]
+    returns: tuple[CReturn, ...]
 
 
 def _ax_return_census_8616(

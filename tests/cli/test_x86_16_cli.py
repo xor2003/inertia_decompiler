@@ -86,6 +86,7 @@ from inertia.widening.indexed_global_object_ranges import (
 from tests.fixtures.x86_16_dosfunc_behavior import assert_dos_free_behavior
 from tests.fixtures.x86_16_setgear_behavior import assert_setgear_behavior
 from tests.fixtures.x86_16_timeout_support import scaled_decompile_timeout
+from tests.ir.source_module import load_source_module
 from tools.signatures.omf_pat import (
     CachedPatRegexSpec,
     PatModule,
@@ -7329,6 +7330,13 @@ def test_repro_decompiler_boundary_reports_blocked_narrow_stack_object(monkeypat
 
 
 def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(monkeypatch):
+    source_decompile = load_source_module("inertia.cli.cli_decompilation")
+    structuring_checks: list[bool] = []
+
+    def patch(name: str, replacement: object) -> None:
+        # Imported helpers exposed only by the CLI facade keep their original owner.
+        owner = source_decompile if name in vars(source_decompile) else decompile
+        monkeypatch.setattr(owner, name, replacement)
     class FakeDecompiler:
         def __init__(self, function, cfg=None, options=None, expr_collapse_depth=None, kb=None):
             assert options == [("structurer_cls", "Phoenix")]
@@ -7378,13 +7386,14 @@ def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(mo
     )
     cfg = SimpleNamespace(kb=SimpleNamespace())
 
-    monkeypatch.setattr(decompile, "_apply_binary_specific_annotations", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(decompile, "seed_calling_conventions", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(decompile, "_register_direct_call_target_function_stubs", lambda *_args, **_kwargs: 0)
-    monkeypatch.setattr(decompile, "_snapshot_codegen_text", lambda *_args, **_kwargs: "void sub_1196f(void) {}")
+    patch("_apply_binary_specific_annotations", lambda *_args, **_kwargs: None)
+    patch("seed_calling_conventions", lambda *_args, **_kwargs: None)
+    patch("_register_direct_call_target_function_stubs", lambda *_args, **_kwargs: 0)
+    patch("_snapshot_codegen_text", lambda *_args, **_kwargs: "void sub_1196f(void) {}")
 
     def _assert_structuring_disabled(project_obj, *_args, **_kwargs):
         assert project_obj._inertia_structuring_enabled is False
+        structuring_checks.append(project_obj._inertia_structuring_enabled)
         return False
 
     def _noop_rewrite(*_args, **_kwargs):
@@ -7393,15 +7402,13 @@ def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(mo
     def _identity_text(text, *_args, **_kwargs):
         return text
 
-    monkeypatch.setattr(decompile, "_attach_dos_pseudo_callees", _assert_structuring_disabled)
-    monkeypatch.setattr(decompile, "apply_runtime_segment_lowering_8616", _noop_rewrite)
-    monkeypatch.setattr(decompile, "materialize_indexed_segmented_global_loads_8616", _noop_rewrite)
-    monkeypatch.setattr(
-        decompile,
-        "run_segment_global_materialization_8616",
+    patch("_attach_dos_pseudo_callees", _assert_structuring_disabled)
+    patch("apply_runtime_segment_lowering_8616", _noop_rewrite)
+    patch("materialize_indexed_segmented_global_loads_8616", _noop_rewrite)
+    patch("run_segment_global_materialization_8616",
         lambda *_args, **_kwargs: SimpleNamespace(changed=False),
     )
-    monkeypatch.setattr(decompile, "_stabilize_regenerated_noncall_ast_8616", _noop_rewrite)
+    patch("_stabilize_regenerated_noncall_ast_8616", _noop_rewrite)
     for name in (
         "_attach_interrupt_wrapper_callees",
         "_lower_interrupt_wrapper_result_reads",
@@ -7436,7 +7443,7 @@ def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(mo
         "_materialize_missing_register_local_declarations",
         "_dedupe_codegen_variable_names_8616",
     ):
-        monkeypatch.setattr(decompile, name, _noop_rewrite)
+        patch(name, _noop_rewrite)
     for name in (
         "_normalize_boolean_conditions",
         "_normalize_anonymous_call_targets",
@@ -7455,10 +7462,10 @@ def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(mo
         "_sanitize_mangled_autonames_text",
         "_simplify_x86_16_stack_byte_pointers",
     ):
-        monkeypatch.setattr(decompile, name, _identity_text)
-    monkeypatch.setattr(decompile, "_format_known_helper_calls", lambda *_args, **_kwargs: _args[2])
+        patch(name, _identity_text)
+    patch("_format_known_helper_calls", lambda *_args, **_kwargs: _args[2])
 
-    status, payload = decompile._decompile_function(
+    status, payload = source_decompile._decompile_function(
         project,
         cfg,
         function,
@@ -7470,6 +7477,7 @@ def test_decompile_function_disables_structuring_for_tiny_single_call_helpers(mo
 
     assert status == "ok"
     assert payload == "void sub_1196f(void) {}"
+    assert structuring_checks
 
 
 def test_direct_callee_stub_inherits_binary_wide_stack_prototype_without_sidecar() -> None:

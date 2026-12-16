@@ -8,18 +8,17 @@ without assigning semantic effects.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Iterable
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
+
 from .frontend_instruction_reachability import decoded_block_instructions_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "BoundedLinearInstructionInventory8616",
@@ -41,7 +40,7 @@ class _InstructionBoundary8616(Protocol):
     """Capstone instruction identity consumed at the Frontend boundary."""
 
     address: cython.longlong
-    mnemonic: object
+    mnemonic: str
     size: cython.longlong
 
 
@@ -97,9 +96,9 @@ class BoundedLinearInstructionInventory8616:
     function_entry: int | None
     max_bytes: cython.longlong
     exact_end: int | None
-    base_surface: object
-    instructions: object
-    sequential_instructions: object
+    base_surface: tuple[tuple[int, int, str], ...]
+    instructions: tuple[object, ...]
+    sequential_instructions: tuple[object, ...]
     status: BoundedLinearInstructionStatus8616
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
@@ -122,8 +121,8 @@ class FunctionInstructionInventory8616:
     """Instruction evidence owned by one exact CFG function entry."""
 
     function_entry: int | None
-    block_addrs: object
-    instructions: object
+    block_addrs: tuple[int, ...]
+    instructions: tuple[object, ...]
     status: FunctionInstructionInventoryStatus8616
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
@@ -167,7 +166,7 @@ def _refused_inventory_8616(
 @cython.ccall
 def _decode_function_block_instructions_8616(
     project: object,
-    block_addrs: object,
+    block_addrs: tuple[int, ...],
 ) -> tuple[dict[cython.longlong, object], cython.longlong, cython.longlong]:
     """Decode CFG-owned blocks while retaining one closed failure count."""
     block_addr: object
@@ -257,7 +256,7 @@ def collect_function_instruction_inventory_8616(
 
 
 def _instruction_surface_8616(
-    instructions: object,
+    instructions: tuple[object, ...],
 ) -> tuple[tuple[cython.longlong, cython.longlong, str], ...]:
     """Project immutable decode fields used to validate bounded-cache reuse."""
     return tuple(
@@ -274,7 +273,7 @@ def collect_bounded_linear_instruction_inventory_8616(
     project: object,
     *,
     function_entry: int | None,
-    base_instructions: object,
+    base_instructions: tuple[object, ...],
     previous: BoundedLinearInstructionInventory8616 | None = None,
     max_bytes: cython.longlong = 0x800,
     exact_end: int | None = None,

@@ -71,6 +71,7 @@ from inertia.semantics.callsite_summary_program import (
     attach_program_callsite_summary_evidence_8616,
     program_callsite_summary_evidence_from_facts_8616,
 )
+from tests.ir.source_module import load_source_module
 
 
 class _DummyCodegen:
@@ -99,6 +100,7 @@ class _Memory:
 
 
 def test_regeneration_replay_applies_bound_target_identity_before_arguments(monkeypatch):
+    source = load_source_module(postprocess_calls.__name__)
     project = SimpleNamespace(arch=SimpleNamespace(name="86_16"))
     codegen = SimpleNamespace(
         project=project,
@@ -108,21 +110,21 @@ def test_regeneration_replay_applies_bound_target_identity_before_arguments(monk
     calls: list[str] = []
 
     monkeypatch.setattr(
-        postprocess_calls,
+        source,
         "_attach_callsite_summaries_8616",
         lambda _project, _codegen: calls.append("attach") or False,
     )
     monkeypatch.setattr(
-        postprocess_calls,
+        source,
         "_materialize_callsite_stack_arguments_8616",
         lambda _project, _codegen: calls.append("stack-args") or True,
     )
-    postprocess_calls._bind_call_target_identity_consumer_8616(
+    source._bind_call_target_identity_consumer_8616(
         codegen,
         lambda _project, _codegen: calls.append("target-identity") or False,
     )
 
-    changed = postprocess_calls.replay_callsite_stack_arguments_after_regeneration_8616(
+    changed = source.replay_callsite_stack_arguments_after_regeneration_8616(
         project,
         codegen,
     )
@@ -658,10 +660,7 @@ def test_callsite_materialization_rebinds_target_with_projected_pointer_args(mon
             push_arg_sources=(("bp", -4), ("bp", -2)),
         )
     }
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_calls._sidecar_label_for_target_8616",
-        lambda _project, target_addr: "Swaps" if target_addr == 0x10794 else None,
-    )
+    project._inertia_lst_metadata = SimpleNamespace(code_labels={0x10794: "Swaps"})
 
     changed = _materialize_callsite_stack_arguments_8616(project, codegen)
 
@@ -2143,10 +2142,7 @@ def test_attach_callsite_summaries_replaces_conflicting_empty_stub_name_with_sid
             return_used=False,
         ),
     )
-    monkeypatch.setattr(
-        "inertia.postprocess.decompiler_postprocess_calls._sidecar_label_for_target_8616",
-        lambda _project, target_addr: "DrawTime" if target_addr == 0x1666 else None,
-    )
+    project._inertia_lst_metadata = SimpleNamespace(code_labels={0x1666: "DrawTime"})
 
     changed = _attach_callsite_summaries_8616(project, codegen)
 

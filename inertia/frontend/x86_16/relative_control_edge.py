@@ -8,13 +8,15 @@ coordinate owner. Neither CS nor a concrete CFG target is guessed.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
+import typing
 from enum import StrEnum
 from hashlib import sha256
 from typing import NoReturn
+
+import cython
 
 from .control_coordinates import (
     ControlAddressDomain,
@@ -25,8 +27,6 @@ from .control_coordinates import (
     linear_continuation,
     relative_offset,
 )
-import dataclasses
-import operator
 
 
 class RelativeEdgeForm(StrEnum):
@@ -107,7 +107,7 @@ def _unprefixed_form(opcode: cython.longlong) -> RelativeEdgeForm | None:
 
 
 @cython.ccall
-def _classify_jcc16(encoding: object) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
+def _classify_jcc16(encoding: bytes) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
     """Classify a 0F-leading encoding as Jcc rel16 or a refusal."""
     if len(encoding) < 2:
         return RelativeEdgeRefusalReason.LENGTH_MISMATCH
@@ -119,7 +119,7 @@ def _classify_jcc16(encoding: object) -> RelativeEdgeForm | RelativeEdgeRefusalR
 
 
 @cython.ccall
-def _classify_dword(encoding: object) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
+def _classify_dword(encoding: bytes) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
     """Classify a 66-leading encoding as rel32 or a refusal."""
     if len(encoding) < 2:
         return RelativeEdgeRefusalReason.LENGTH_MISMATCH
@@ -142,7 +142,7 @@ def _classify_dword(encoding: object) -> RelativeEdgeForm | RelativeEdgeRefusalR
 
 
 @cython.ccall
-def _classify_encoding(encoding: object) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
+def _classify_encoding(encoding: bytes) -> RelativeEdgeForm | RelativeEdgeRefusalReason:
     """Map complete instruction bytes to a supported form or refusal."""
     form: object
     if not encoding:
@@ -174,8 +174,8 @@ class RelativeEdgeRefusal:
 
     reason: RelativeEdgeRefusalReason
     head: cython.longlong
-    encoding: object
-    source: object = None
+    encoding: bytes
+    source: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -210,11 +210,11 @@ class DecodedRelativeEdge:
     """
 
     head: cython.longlong
-    encoding: object
+    encoding: bytes
     form: RelativeEdgeForm
     width: ControlWidth
     displacement: cython.longlong
-    source: object = None
+    source: str | None = None
 
     def __post_init__(self) -> None:
         """Re-derive every stored invariant from the retained bytes."""
@@ -260,7 +260,7 @@ class DecodedRelativeEdge:
         return self.form in _CALL_FORMS
 
     @property
-    def encoding_digest(self) -> object:
+    def encoding_digest(self) -> str:
         """Return a stable digest of the exact bytes for receipts."""
         return sha256(self.encoding).hexdigest()
 
@@ -325,7 +325,7 @@ class DecodedRelativeEdge:
 
 @cython.ccall
 def decode_relative_edge(
-    head: object, encoding: object, *, source: object = None,
+    head: object, encoding: bytes, *, source: str | None = None,
 ) -> DecodedRelativeEdge | RelativeEdgeRefusal:
     """Decode complete instruction bytes into a typed edge or a refusal.
 
@@ -356,7 +356,7 @@ def decode_relative_edge(
     )
 
 
-RelativeEdgeDecode = typing.TypeAliasType("RelativeEdgeDecode", DecodedRelativeEdge | RelativeEdgeRefusal)
+RelativeEdgeDecode = typing.TypeAliasType("RelativeEdgeDecode", DecodedRelativeEdge | RelativeEdgeRefusal)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 
 class RelativeDestinationVerdict(StrEnum):

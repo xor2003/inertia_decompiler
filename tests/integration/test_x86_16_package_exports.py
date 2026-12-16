@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,10 @@ from angr.analyses.calling_convention import calling_convention as _cc_analysis
 from angr.analyses.calling_convention import fact_collector as _cc_fact_collector
 from angr.analyses.calling_convention import utils as _cc_utils
 from angr.analyses.decompiler.decompiler import Decompiler
+from angr.analyses.decompiler.structured_codegen import c as structured_c
+from angr.sim_type import SimTypeShort
+from angr.sim_variable import SimRegisterVariable, SimStackVariable
+from archinfo import ArchX86
 
 import inertia.frontend.x86_16.bootstrap as bootstrap
 import inertia.frontend.x86_16.public_api as x8616
@@ -181,7 +186,7 @@ def test_x86_16_decompiler_entry_runs_core_inside_flag_context(
         return 0.0
 
     monkeypatch.setattr(decompiler_postprocess_stage, "active_status_flag_lift_context_8616", flag_context)
-    monkeypatch.setattr(decompiler_postprocess_stage, "_run_decompile_core_8616", run_core)
+    monkeypatch.setattr(Decompiler._decompile, "_orig_decompiler_decompile", run_core)
     if raise_in_core:
         with pytest.raises(RuntimeError) as caught:
             Decompiler._decompile(state)
@@ -220,7 +225,7 @@ def test_x86_16_validation_acceptance_keeps_explicit_function(monkeypatch: pytes
         accepted.append(args[0])
 
     monkeypatch.setattr(decompiler_postprocess_stage, "_postprocess_validation_accept_arms_8616", accept_arms)
-    monkeypatch.setattr(decompiler_postprocess_stage, "_postprocess_stable_accept_8616", stable_accept)
+    state.codegen = SimpleNamespace(regenerate_text=lambda: stable_accept(state))
     assert decompiler_postprocess_stage._try_accept_failed_postprocess_validation_8616(
         state,
         validation={},
@@ -499,25 +504,69 @@ def test_callsite_stack_fact_materialization_facade_skips_completed_stack_argume
     assert codegen._inertia_callsite_stack_fact_stack_arguments_skipped_complete_8616 == 1
 
 
-def test_post_switch_cleanup_finalizer_marks_refresh_and_dce_requirement(monkeypatch):
-    codegen = type("Codegen", (), {})()
-    result = decompiler_postprocess_stage.PostSwitchCleanupResult8616(
-        changed=True,
-        consumed_stack_store_changed=False,
-        adjacent_temporary_copy_changed=True,
+def _post_switch_cleanup_codegen(*, has_dead_copy: bool) -> SimpleNamespace:
+    """Build a codegen with enough C AST state for real cleanup."""
+    indices = count(1)
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=ArchX86()),
+        cstyle_null_cmp=False,
+        const_formats={},
+        next_idx=lambda _kind: next(indices),
+        next_node_idx=lambda: next(indices),
+        next_ident=lambda name: name,
     )
+    statements = []
+    if has_dead_copy:
+        temporary = structured_c.CVariable(
+            SimRegisterVariable(0, 2, name="temporary"),
+            variable_type=SimTypeShort(False),
+            codegen=codegen,
+        )
+        destination = structured_c.CVariable(
+            SimStackVariable(0, 2, base="bp", name="destination", region=0),
+            variable_type=SimTypeShort(False),
+            codegen=codegen,
+        )
+        value = structured_c.CConstant(1, SimTypeShort(False), codegen=codegen)
+        statements = [
+            structured_c.CAssignment(temporary, value, codegen=codegen),
+            structured_c.CAssignment(destination, temporary, codegen=codegen),
+        ]
+    codegen.cfunc = SimpleNamespace(statements=structured_c.CStatements(statements, codegen=codegen))
+    return codegen
 
-    monkeypatch.setattr(
-        decompiler_postprocess_stage,
-        "run_post_switch_cleanup_after_seqnode_replacement_8616",
-        lambda _project, _codegen: result,
-    )
 
+def _record_post_switch_cleanup_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[decompiler_postprocess_stage.PostSwitchCleanupResult8616]:
+    """Observe the actual cleanup result constructed by the native or Python stage."""
+    result_type = decompiler_postprocess_stage.PostSwitchCleanupResult8616
+    results: list[decompiler_postprocess_stage.PostSwitchCleanupResult8616] = []
+
+    def record(
+        *, changed: bool, consumed_stack_store_changed: bool, adjacent_temporary_copy_changed: bool
+    ) -> decompiler_postprocess_stage.PostSwitchCleanupResult8616:
+        result = result_type(
+            changed=changed,
+            consumed_stack_store_changed=consumed_stack_store_changed,
+            adjacent_temporary_copy_changed=adjacent_temporary_copy_changed,
+        )
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(decompiler_postprocess_stage, "PostSwitchCleanupResult8616", record)
+    return results
+
+
+def test_post_switch_cleanup_finalizer_marks_refresh_and_dce_requirement(monkeypatch: pytest.MonkeyPatch) -> None:
+    codegen = _post_switch_cleanup_codegen(has_dead_copy=True)
+    results = _record_post_switch_cleanup_results(monkeypatch)
     finalized = decompiler_postprocess_stage.finalize_post_switch_cleanup_after_seqnode_replacement_8616(
         object(),
         codegen,
     )
 
+    (result,) = results
     assert finalized is result
     assert finalized.requires_dce_after_cleanup is True
     assert codegen._inertia_codegen_decl_refresh_required_8616 is True
@@ -531,25 +580,15 @@ def test_post_switch_cleanup_finalizer_marks_refresh_and_dce_requirement(monkeyp
     }
 
 
-def test_post_switch_cleanup_finalizer_leaves_refresh_clear_when_unchanged(monkeypatch):
-    codegen = type("Codegen", (), {})()
-    result = decompiler_postprocess_stage.PostSwitchCleanupResult8616(
-        changed=False,
-        consumed_stack_store_changed=False,
-        adjacent_temporary_copy_changed=False,
-    )
-
-    monkeypatch.setattr(
-        decompiler_postprocess_stage,
-        "run_post_switch_cleanup_after_seqnode_replacement_8616",
-        lambda _project, _codegen: result,
-    )
-
+def test_post_switch_cleanup_finalizer_leaves_refresh_clear_when_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    codegen = _post_switch_cleanup_codegen(has_dead_copy=False)
+    results = _record_post_switch_cleanup_results(monkeypatch)
     finalized = decompiler_postprocess_stage.finalize_post_switch_cleanup_after_seqnode_replacement_8616(
         object(),
         codegen,
     )
 
+    (result,) = results
     assert finalized is result
     assert finalized.requires_dce_after_cleanup is False
     assert not hasattr(codegen, "_inertia_codegen_decl_refresh_required_8616")

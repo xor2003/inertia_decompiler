@@ -15,6 +15,7 @@ from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSp
 from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616
 from inertia.ir.real16_invocation_domain import DeclaredFunctionEntryLink8616
 from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+from tests.ir.source_module import install_source_module
 
 pytestmark = pytest.mark.decompiler
 
@@ -25,6 +26,7 @@ def test_batch_final_seal_checks_noncall_graph(
     monkeypatch: pytest.MonkeyPatch, callback: str, mutation: str,
 ) -> None:
     """A late callback changing non-CALL semantics or provenance refuses all calls."""
+    monkeypatch.setitem(globals(), 'owner', install_source_module(monkeypatch, owner.__name__))
     project = object()
     value = IRValue(MemSpace.CONST, const=7, size=2)
     effect = IRInstr('MOV', None, (value,), addr=0x1000)

@@ -14,14 +14,16 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import cython
 
+import operator
 from collections.abc import Callable
 from copy import copy
 from typing import Protocol, cast
 
-from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CVariable
+import cython
+from angr.analyses.decompiler.structured_codegen.c import CBinaryOp, CConstant, CExpression, CVariable
 from angr.sim_type import SimTypeChar, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeShort
+from angr.sim_variable import SimStackVariable
 
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
@@ -33,7 +35,6 @@ from inertia.lowering.semantic_cast import (
 from inertia.structuring.condition_materialization import materialize_condition_ir_expression_8616
 
 from .tail_validation_fingerprint import _expr_fingerprint
-import operator
 
 
 class _IntegerTypeBoundary8616(Protocol):
@@ -47,7 +48,7 @@ class _IntegerTypeBoundary8616(Protocol):
 def condition_precision_view_fingerprint_8616(
     expression: object,
     fingerprint: Callable[[object], str],
-) -> object:
+) -> str:
     """Preserve integer views across explicit casts and declaration refinement.
 
     A same-width variable cast and a variable declared with that destination
@@ -131,6 +132,7 @@ def _project_equality_sign_views_8616(comparison: CBinaryOp) -> CBinaryOp:
             try:
                 same_width = (
                     operator.eq(source.size, destination.size)
+                    and source.size is not None
                     and source.size > 0
                 )
             except AttributeError:
@@ -153,7 +155,7 @@ def condition_ir_semantic_fingerprint_8616(
     project: object,
     codegen: object,
     condition: ConditionIR,
-) -> object:
+) -> str | None:
     """Fingerprint proven ConditionIR using a detached current-type view.
 
     Redundant casts may compare equal here without removing their proof from
@@ -197,7 +199,7 @@ def project_identity_semantic_casts_8616(
             # Preserve the outer conversion and all metadata; only its proven
             # identity children differ in this detached comparison view.
             projected_cast = copy(expression)
-            projected_cast.expr = operand
+            projected_cast.expr = cast(CExpression, operand)
             return projected_cast
         destination = cast(_IntegerTypeBoundary8616, expression.dst_type)
         if required_signedness is not None and destination.signed is not required_signedness:
@@ -215,50 +217,25 @@ def project_identity_semantic_casts_8616(
     return projected
 
 
-def _project_masked_word_bit_test_8616(
-    condition: ConditionIR,
-    candidate: object,
-    condition_fingerprint: Callable[[object], str],
-) -> object:
-    """Fingerprint a masked-word bit test through the fact's byte view.
-
-    The machine test may be lifted as ``word & 255 & 1`` while the typed
-    fact proves ``byte & 1`` on the SAME stack slot: bit 0 of the word IS
-    bit 0 of its low byte, and the polarity pair EQ(x,0)/NE(x,1) names the
-    same outcome. Build the fact-shaped byte-view predicate from the typed
-    operand and fingerprint THAT — every mask, constant and slot address is
-    checked, nothing is guessed.
-    """
-    candidate_op: object
-    candidate_const: object
-    inner: object
-    masked: object
-    word_variable: object
-    operand: object
-    codegen: object
-    bit_test: object
-    if not isinstance(candidate, CBinaryOp):
-        return None
-    candidate_op = candidate.op
-    if candidate_op not in {"CmpEQ", "CmpNE"}:
-        return None
-    # candidate is CmpX(bit_test, K) with K in {0, 1}.
-    candidate_const = getattr(candidate.rhs, "value", None)
-    if candidate_const not in {0, 1}:
-        return None
-    # Polarity must name the fact's EQ-with-0 outcome: only the pairs
-    # CmpNE(x, 1) and CmpEQ(x, 0) are the same predicate; every other mix
-    # is a different comparison and must not project.
-    if condition.op != "eq":
-        return None
+def _matches_zero_test_8616(condition: ConditionIR, candidate: CBinaryOp) -> bool:
+    """Require the same polarity as a one-bit equality comparison against zero."""
+    if candidate.op not in {"CmpEQ", "CmpNE"}:
+        return False
+    # Dynamic angr boundary: a comparison operand need not expose a constant value.
+    constant = getattr(candidate.rhs, "value", None)
+    if constant not in {0, 1} or condition.op != "eq":
+        return False
     operand = condition.rhs
     if not isinstance(operand, IRValue) or operand.space is not MemSpace.CONST or operator.ne(operand.const, 0):
-        return None
-    if not (candidate_op == "CmpNE" and candidate_const == 1) and not (
-        candidate_op == "CmpEQ" and candidate_const == 0
-    ):
-        return None
-    # bit_test: And(And(word_var, 255), 1).
+        return False
+    return bool(
+        (candidate.op == "CmpNE" and constant == 1)
+        or (candidate.op == "CmpEQ" and constant == 0)
+    )
+
+
+def _low_byte_bit_zero_stack_slot_8616(candidate: CBinaryOp) -> SimStackVariable | None:
+    """Identify the stack word only for the exact two masks (word & 255) & 1."""
     inner = candidate.lhs
     if not isinstance(inner, CBinaryOp) or inner.op != "And":
         return None
@@ -271,10 +248,31 @@ def _project_masked_word_bit_test_8616(
         return None
     if not isinstance(masked.lhs, CVariable):
         return None
-    word_variable = getattr(masked.lhs, "variable", None)
-    from angr.sim_variable import SimStackVariable
+    # Dynamic angr boundary: a partial codegen variable may lack its storage binding.
+    variable = getattr(masked.lhs, "variable", None)
+    if not isinstance(variable, SimStackVariable) or not isinstance(variable.offset, int):
+        return None
+    return variable
 
-    if not isinstance(word_variable, SimStackVariable) or not isinstance(word_variable.offset, int):
+
+def _project_masked_word_bit_test_8616(
+    condition: ConditionIR,
+    candidate: object,
+    condition_fingerprint: Callable[[object], str],
+) -> str | None:
+    """Fingerprint a masked-word bit test through the fact's byte view.
+
+    The machine test may be lifted as ``word & 255 & 1`` while the typed
+    fact proves ``byte & 1`` on the SAME stack slot: bit 0 of the word IS
+    bit 0 of its low byte, and the polarity pair EQ(x,0)/NE(x,1) names the
+    same outcome. Build the fact-shaped byte-view predicate from the typed
+    operand and fingerprint THAT — every mask, constant and slot address is
+    checked, nothing is guessed.
+    """
+    if not isinstance(candidate, CBinaryOp) or not _matches_zero_test_8616(condition, candidate):
+        return None
+    word_variable = _low_byte_bit_zero_stack_slot_8616(candidate)
+    if word_variable is None:
         return None
     byte_operand = condition.lhs
     if not isinstance(byte_operand, IRValue) or byte_operand.space is not MemSpace.SS:
@@ -303,20 +301,43 @@ def _project_masked_word_bit_test_8616(
     return condition_fingerprint(comparison)
 
 
+def _matching_integer_view_8616(
+    operand: IRValue | IRBinaryValue,
+    expression: CSemanticCast8616,
+    required_signedness: bool | None,
+) -> bool:
+    """Check the cast width and signedness against the proven operand."""
+    width_bits = operand.size * 8
+    source = cast(_IntegerTypeBoundary8616, expression.src_type)
+    destination = cast(_IntegerTypeBoundary8616, expression.dst_type)
+    try:
+        return bool(
+            width_bits > 0
+            and operator.eq(source.size, width_bits)
+            and operator.eq(destination.size, width_bits)
+            and (
+                required_signedness is None
+                or destination.signed is required_signedness
+            )
+        )
+    except AttributeError:
+        return False
+
+
 @cython.ccall
 def condition_semantic_view_projection_fingerprint_8616(
     condition: ConditionIR,
     candidate: object,
     *,
     condition_fingerprint: Callable[[object], str],
-) -> object:
+) -> str | None:
     """Fingerprint a C predicate after proving its explicit casts match typed IR.
 
     A same-width semantic cast is a typed view of unchanged machine bits.  It
     may therefore be compared with the storage-domain ConditionIR fingerprint,
     but only when its destination signedness agrees with the proven comparison.
     """
-    required_signedness: object
+    required_signedness: bool | None
     expression: object
     operand: object
     projected_bit_test = _project_masked_word_bit_test_8616(
@@ -355,22 +376,7 @@ def condition_semantic_view_projection_fingerprint_8616(
             continue
         if not isinstance(operand, (IRValue, IRBinaryValue)):
             return None
-        width_bits = operand.size * 8
-        source = cast(_IntegerTypeBoundary8616, expression.src_type)
-        destination = cast(_IntegerTypeBoundary8616, expression.dst_type)
-        try:
-            cast_matches = (
-                width_bits > 0
-                and operator.eq(source.size, width_bits)
-                and operator.eq(destination.size, width_bits)
-                and (
-                    required_signedness is None
-                    or destination.signed is required_signedness
-                )
-            )
-        except AttributeError:
-            cast_matches = False
-        if not cast_matches:
+        if not _matching_integer_view_8616(operand, expression, required_signedness):
             return None
         projected.append(condition_fingerprint(expression.expr))
     return f"{candidate.op}({projected[0]},{projected[1]})"

@@ -37,12 +37,14 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
+import typing
+from dataclasses import field
 from enum import StrEnum
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CBinaryOp,
@@ -67,8 +69,6 @@ from angr.sim_variable import (
     SimStackVariable,
     SimTemporaryVariable,
 )
-import dataclasses
-import operator
 
 __all__ = [
     "GotoTargetIdentity8616",
@@ -79,7 +79,7 @@ __all__ = [
 ]
 
 # Recursive JSON-shaped identity value: nested tuples over scalar leaves.
-_GotoTargetIdentity8616 = typing.TypeAliasType("_GotoTargetIdentity8616", tuple["_GotoTargetIdentity8616", ...] | str | int | None)
+_GotoTargetIdentity8616 = typing.TypeAliasType("_GotoTargetIdentity8616", tuple["_GotoTargetIdentity8616", ...] | str | int | None)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 #: Structural traversal limits; goto targets are small address expressions.
 _GOTO_TARGET_MAX_DEPTH_8616: cython.longlong = 64
@@ -118,8 +118,8 @@ class GotoTargetIdentity8616:
     inequality.
     """
 
-    structural: object
-    reasons: object
+    structural: tuple[_GotoTargetIdentity8616, ...]
+    reasons: tuple[GotoTargetIdentityReason8616, ...]
 
     @property
     def complete(self) -> cython.bint:
@@ -127,7 +127,7 @@ class GotoTargetIdentity8616:
         return not self.reasons
 
     @property
-    def token(self) -> object:
+    def token(self) -> str:
         """Return the deterministic ``goto:`` effect-token rendering."""
         _, target_identity, idx_identity = self.structural
         token = f"goto:{_render_goto_identity_8616(target_identity)}"
@@ -154,8 +154,8 @@ class GotoTargetIdentity8616:
 class _GotoTargetIdentityRun8616:
     """Bounded traversal state for one goto-target identity computation."""
 
-    active_ids: object = field(default_factory=set)
-    reasons: object = field(default_factory=set)
+    active_ids: set[int] = field(default_factory=set)
+    reasons: set[GotoTargetIdentityReason8616] = field(default_factory=set)
     budget: cython.longlong = _GOTO_TARGET_MAX_NODES_8616
 
 
@@ -187,7 +187,7 @@ def goto_target_identity_8616(node: object) -> GotoTargetIdentity8616:
 
 
 @cython.ccall
-def goto_target_boundary_identity_8616(node: object) -> object:
+def goto_target_boundary_identity_8616(node: object) -> tuple[_GotoTargetIdentity8616, ...]:
     """Return the shared ``("goto", target, target_idx)`` structured identity.
 
     The result replaces raw target objects inside boundary fingerprint tuples
@@ -201,7 +201,7 @@ def goto_target_boundary_identity_8616(node: object) -> object:
 
 
 @cython.ccall
-def goto_target_effect_token_8616(node: object) -> object:
+def goto_target_effect_token_8616(node: object) -> str:
     """Return the ``goto:`` control-flow effect token for one CGoto node.
 
     Scalar ``int`` targets with no ``target_idx`` render exactly like the
@@ -213,7 +213,7 @@ def goto_target_effect_token_8616(node: object) -> object:
 
 
 @cython.ccall
-def _goto_target_attr_8616(node: object, attr: object) -> object:
+def _goto_target_attr_8616(node: object, attr: str) -> object:
     """Read one CGoto attribute across the dynamic angr boundary."""
     return getattr(node, attr, None)
 
@@ -236,7 +236,7 @@ def _goto_scalar_identity_8616(value: object) -> _GotoTargetIdentity8616 | None:
 
 @cython.ccall
 def _goto_scalar_or_opaque_8616(
-    value: object, kind: object, run: _GotoTargetIdentityRun8616
+    value: object, kind: str, run: _GotoTargetIdentityRun8616
 ) -> _GotoTargetIdentity8616:
     """Return a scalar identity or a deterministic opaque marker."""
     scalar: object
@@ -250,7 +250,7 @@ def _goto_scalar_or_opaque_8616(
 
 @cython.ccall
 def _goto_opaque_identity_8616(
-    tag: object,
+    tag: str,
     node: object,
     run: _GotoTargetIdentityRun8616,
     reason: GotoTargetIdentityReason8616,
@@ -402,7 +402,7 @@ def _goto_expr_dispatch_8616(
 
 
 @cython.ccall
-def _goto_op_token_8616(op: object, run: _GotoTargetIdentityRun8616) -> object:
+def _goto_op_token_8616(op: object, run: _GotoTargetIdentityRun8616) -> str:
     """Return the operator name for a supported op, or an opaque marker."""
     if type(op) is str:
         return op
@@ -535,7 +535,7 @@ def _goto_simtype_bits_8616(type_: SimType) -> int | None:
 _SAFE_TOKEN_CHARS_8616 = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$:-")
 
 
-def _render_scalar_token_8616(value: object) -> object:
+def _render_scalar_token_8616(value: str) -> str:
     """Render a leaf string bare when simple, else repr for disambiguation."""
     if value and all(ch in _SAFE_TOKEN_CHARS_8616 for ch in iter(value)):
         return value
@@ -543,7 +543,7 @@ def _render_scalar_token_8616(value: object) -> object:
 
 
 @cython.ccall
-def _render_goto_identity_leaf_8616(identity: object) -> object:
+def _render_goto_identity_leaf_8616(identity: object) -> str:
     """Render a scalar identity leaf."""
     if identity is None:
         return "none"
@@ -552,7 +552,7 @@ def _render_goto_identity_leaf_8616(identity: object) -> object:
     return str(identity)
 
 
-def _render_goto_identity_8616(identity: _GotoTargetIdentity8616) -> object:
+def _render_goto_identity_8616(identity: _GotoTargetIdentity8616) -> str:
     """Render a structured identity as a deterministic token."""
     if not isinstance(identity, tuple):
         return _render_goto_identity_leaf_8616(identity)

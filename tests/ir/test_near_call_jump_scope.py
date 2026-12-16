@@ -480,8 +480,9 @@ def test_final_derivation_sees_restored_ir_not_staged_transient(monkeypatch):
 
     surface, scope = _scoped_two_call()
     preflight = target_owner.prove_direct_near_call_target_binding_at_coordinates_8616
-    equal = target_owner._conditional_facts_equal_8616
+    derive = owner._derive_final_scoped_theorem_8616
     other_call = scope.preservations[1].theorem.instruction
+    original_operand = other_call.args[0]
     derived = []
 
     calls = 0
@@ -500,9 +501,10 @@ def test_final_derivation_sees_restored_ir_not_staged_transient(monkeypatch):
         finally:
             object.__setattr__(other_call, "args", (saved,))
 
-    def seen_equal(*args, **kwargs):
-        derived.append(args[0])
-        return equal(*args, **kwargs)
+    def seen_derivation(project, theorem, **kwargs):
+        assert other_call.args[0] is original_operand
+        derived.append(theorem)
+        return derive(project, theorem, **kwargs)
 
     monkeypatch.setattr(
         target_owner,
@@ -510,12 +512,14 @@ def test_final_derivation_sees_restored_ir_not_staged_transient(monkeypatch):
         corrupt_then_restore,
     )
     monkeypatch.setattr(
-        target_owner, "_conditional_facts_equal_8616", seen_equal,
+        owner, "_derive_final_scoped_theorem_8616", seen_derivation,
     )
     assert owner.authenticate_near_call_jump_scope_8616(
         scope, project=surface.project, artifact=surface.artifact,
     )
+    assert calls == len(scope.preservations)
     assert len(derived) == len(scope.preservations)
+    assert all(theorem is step.theorem for theorem, step in zip(derived, scope.preservations, strict=True))
 
 
 def test_standalone_consume_retains_independent_graph_seals(monkeypatch):
@@ -664,11 +668,14 @@ def test_final_dependency_callback_must_precede_graph_capture(monkeypatch: pytes
     from inertia.ir import near_call_jump_scope as owner
     from inertia.ir.core import IRRefusal
     surface, scope, _ = _scoped_loop()
-    original = owner._dependency_facts_8616
+    from types import SimpleNamespace
+
+    # Observe only this owner's dependency serialization, including Cython.
+    original = owner.json.dumps
     calls = 0
-    def observed(current):
+    def observed(current, **options):
         nonlocal calls
-        result = original(current)
+        result = original(current, **options)
         calls += 1
         if calls == 2:
             object.__setattr__(surface.artifact, "refusals", (
@@ -676,27 +683,32 @@ def test_final_dependency_callback_must_precede_graph_capture(monkeypatch: pytes
                 IRRefusal("late", "changed during dependency proof", surface.artifact.function_addr),
             ))
         return result
-    monkeypatch.setattr(owner, "_dependency_facts_8616", observed)
+    monkeypatch.setattr(owner, "json", SimpleNamespace(dumps=observed))
     assert not owner.authenticate_near_call_jump_scope_8616(
         scope, project=surface.project, artifact=surface.artifact,
     )
+    assert calls == 2
 
 
 def test_native_read_cannot_mutate_sealed_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     """Native observations must not bypass the existing dependency comparison."""
     from inertia.ir import near_call_jump_scope as owner
     surface, scope, _ = _scoped_loop()
-    original = owner._native_census_facts_8616
+    original = owner._native_surface_key_8616
+    last_boundary = scope.preservations[-1].callee.coverage.boundary
     calls = 0
-    def observed(current):
+    def observed(project, boundary, builder):
         nonlocal calls
-        result = original(current)
+        result = original(project, boundary, builder)
+        if boundary is not last_boundary:
+            return result
         calls += 1
         if calls == 2:
             callee = scope.preservations[0].callee
             object.__setattr__(callee, "raw_fact_count", callee.raw_fact_count + 1)
         return result
-    monkeypatch.setattr(owner, "_native_census_facts_8616", observed)
+    monkeypatch.setattr(owner, "_native_surface_key_8616", observed)
     assert not owner.authenticate_near_call_jump_scope_8616(
         scope, project=surface.project, artifact=surface.artifact,
     )
+    assert calls == 2

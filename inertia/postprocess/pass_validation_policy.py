@@ -11,6 +11,7 @@ text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
+
 import cython
 
 from inertia.lowering.real_mode_linear import DirectStackMoveSourceKind8616
@@ -108,7 +109,7 @@ NON_IDIV_DIRECT_STACK_MOVE_SOURCE_KINDS_8616: frozenset[DirectStackMoveSourceKin
     if kind is not DirectStackMoveSourceKind8616.SIGNED_IDIV_REMAINDER
 )
 
-HELPER_NAME_ONLY_VALIDATION_PASS_NAMES_8616: object = JCC_REWRITE_VALIDATION_PASS_NAMES_8616 | frozenset(
+HELPER_NAME_ONLY_VALIDATION_PASS_NAMES_8616: frozenset[str] = JCC_REWRITE_VALIDATION_PASS_NAMES_8616 | frozenset(
     {
         "_materialize_callsite_stack_arguments_8616",
         "_materialize_callsite_stack_arguments_after_ss_lowering_8616",
@@ -148,7 +149,7 @@ OPTIMIZATION_VALIDATION_PASS_NAMES_8616: frozenset[str] = frozenset(
     f"optimization:{spec.name}" for spec in iter(OPTIMIZATION_PASSES)
 )
 
-LOCAL_PROOF_REQUIRED_POSTPROCESS_PASS_NAMES_8616: object = (
+LOCAL_PROOF_REQUIRED_POSTPROCESS_PASS_NAMES_8616: frozenset[str] = (
     frozenset(
         {
             "optimization",
@@ -308,7 +309,7 @@ PASS_LOCAL_REJECT_CONTINUE_PASS_NAMES_8616: frozenset[str] = frozenset(
     | OPTIMIZATION_VALIDATION_PASS_NAMES_8616
 )
 
-PASS_REJECT_BUDGET_ELIGIBLE_NAMES_8616: object = (
+PASS_REJECT_BUDGET_ELIGIBLE_NAMES_8616: frozenset[str] = (
     PASS_LOCAL_REJECT_CONTINUE_PASS_NAMES_8616
     - CALL_RECOVERY_VALIDATION_PASS_NAMES_8616
     - DIRECT_GLOBAL_UPDATE_VALIDATION_PASS_NAMES_8616

@@ -24,7 +24,7 @@ def load_source_module(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    exec(compile(path.read_bytes(), str(path), 'exec', dont_inherit=True), vars(module))
     return module
 
 
@@ -42,6 +42,10 @@ def install_source_module(patch: pytest.MonkeyPatch, name: str) -> ModuleType:
         # cached module aliases retain foreign enum identities after teardown.
         from inertia.ir import real16_comparison_loop8616, real16_nested_return, real16_service_loop8616
 
+        # The boot consumer imports classes and factories by value. Load it
+        # against the canonical domain even for a domain-only spy fixture.
+        importlib.import_module("inertia.ir.real16_boot_return")
+
         for consumer in (real16_comparison_loop8616, real16_nested_return, real16_service_loop8616):
             patch.setattr(consumer, "domain", module)
     patch.setitem(sys.modules, name, module)
@@ -52,9 +56,6 @@ def install_source_module(patch: pytest.MonkeyPatch, name: str) -> ModuleType:
 
 def install_call_spies(patch: pytest.MonkeyPatch, *consumers: ModuleType) -> None:
     """Route direct calls and fixture imports through matching Python owners."""
-    # Load the lazy consumer before patching its dependencies. Otherwise a
-    # first import during a spy test retains source owners after teardown.
-    importlib.import_module("inertia.ir.real16_boot_return")
     for name in (
         "inertia.ir.real16_invocation_domain",
         "inertia.semantics.direct_near_call_target_binding",

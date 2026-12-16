@@ -116,16 +116,23 @@ import os
 import time
 import inertia.cli.fork_timeout as fork_timeout
 
-def write_partial_result(_func, write_fd, read_fd, *, owns_process_group):
-    del owns_process_group
-    os.close(read_fd)
-    os.write(write_fd, b"\x10")
-    time.sleep(60)
+def arm_partial_result_write():
+    # This callback runs only after the child has been admitted. Its next
+    # write is the production result header, even when the owner is compiled.
+    real_write = os.write
 
-fork_timeout._run_child = write_partial_result
+    def write_partial_result(fd, data):
+        assert len(data) == 8 and int.from_bytes(data, "little") > 0
+        assert real_write(fd, data[:1]) == 1
+        real_write(1, b"partial result header written\n")
+        time.sleep(60)
+        return 1
+
+    os.write = write_partial_result
+
 started = time.monotonic()
 try:
-    fork_timeout.run_with_timeout_in_fork(lambda: None, timeout=1)
+    fork_timeout.run_with_timeout_in_fork(arm_partial_result_write, timeout=1)
 except TimeoutError as exc:
     print(type(exc).__name__)
     print(str(exc))
@@ -142,9 +149,9 @@ except TimeoutError as exc:
 
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert lines[0] == "TimeoutError"
-    assert "Timed out after 1s" in lines[1]
-    assert float(lines[2]) < 2.5
+    assert lines[:2] == ["partial result header written", "TimeoutError"]
+    assert "Timed out after 1s" in lines[2]
+    assert float(lines[3]) < 2.5
 
 
 @pytest.mark.parametrize("startup_delay", [0.0, 1.25])

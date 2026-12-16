@@ -6,17 +6,22 @@ Responsibility: classify optional sidecar precision without owning semantic reco
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from typing import Protocol
 import builtins
+from typing import Protocol
+
+import cython
 
 __all__ = ["metadata_has_precise_code_regions"]
 
 
 class _MetadataLike(Protocol):
-    source_format: object
+    """Metadata that exposes the names of its contributing formats."""
+
+    @property
+    def source_format(self) -> str | None:
+        """Return the combined format names when available."""
+        ...
 
 
 _PRECISE_SOURCE_MARKERS = (
@@ -32,7 +37,7 @@ _PRECISE_SOURCE_MARKERS = (
 )
 
 
-def metadata_has_precise_code_regions(metadata: object) -> cython.bint:
+def metadata_has_precise_code_regions(metadata: _MetadataLike | None) -> cython.bint:
     """Return whether sidecar metadata includes precise code-region evidence."""
     if metadata is None:
         return False
