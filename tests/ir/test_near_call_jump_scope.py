@@ -712,3 +712,71 @@ def test_native_read_cannot_mutate_sealed_dependencies(monkeypatch: pytest.Monke
         scope, project=surface.project, artifact=surface.artifact,
     )
     assert calls == 2
+
+
+def test_scope_publishes_the_selectors_its_steps_are_proven_for() -> None:
+    """The scope's domain is the entry interval cut by every step's own domain."""
+    from inertia.ir.near_call_jump_scope import near_call_scope_selector_domain_8616
+    from inertia.ir.near_call_preservation import ConditionalCalleeSelectorDomain8616
+    from tests.ir.test_near_call_preservation import _INCOMING_HIGH
+
+    surface, scope, pending = _scoped_loop()
+    closed = _prove_step(surface)
+    assert closed.callee_domain == ConditionalCalleeSelectorDomain8616(0, _INCOMING_HIGH)
+    domain = near_call_scope_selector_domain_8616(scope)
+    assert (domain.selector_low, domain.selector_high) == (0, _INCOMING_HIGH)
+    assert scope.to_dict()["selector_domain"] == {
+        "selector_low": 0, "selector_high": _INCOMING_HIGH,
+    }
+    proof = prove_entry_jump_domains_8616(
+        surface.artifact, pending, project=surface.project, near_call_scope=scope,
+    )
+    assert apply_entry_jump_domain_8616(
+        surface.artifact, proof, near_call_scope=scope,
+    ).status is EntryJumpDomainApplicationStatus8616.APPLIED
+    # No selector satisfies two steps proven for disjoint selector sets.
+    first, = scope.preservations
+    narrow = replace(first, callee_domain=ConditionalCalleeSelectorDomain8616(1, 2))
+    other = replace(first, callee_domain=ConditionalCalleeSelectorDomain8616(5, 6))
+    assert near_call_scope_selector_domain_8616(
+        replace(scope, preservations=(narrow, other))
+    ) is None
+    missing = replace(first, callee_domain=None)
+    assert near_call_scope_selector_domain_8616(
+        replace(scope, preservations=(missing,))
+    ) is None
+
+
+# 0x9000: incoming near CALL -> 0x10008; 0x10004: leaf RET; 0x10008: root CALL
+# back -> leaf, then a RET at 0x10010
+_WRAP_BODY_CODE = (
+    b"\x90" * 0x8000 + bytes.fromhex("e80570") + b"\x90" * 0x7001 + b"\xc3"
+    + b"\x90" * 3 + bytes.fromhex("e8f9ff") + b"\x90" * 5 + b"\xc3"
+)
+
+
+def test_scope_domain_excludes_selectors_that_wrap_the_caller_body() -> None:
+    """The entry interval reaches the first byte; the domain fetches the whole body."""
+    from inertia.ir.near_call_jump_scope import (
+        NearCallJumpScope8616,
+        near_call_scope_selector_domain_8616,
+    )
+    from tests.ir.test_near_call_preservation import _resolver, _surface
+
+    surface = _surface(
+        _WRAP_BODY_CODE, incoming=0x9000, root=0x10008, root_end=0x10011,
+        outgoing=0x10008, next_addr=0x1000B, target=0x10004,
+    )
+    step = _prove_step(surface)
+    assert (step.obligation.selector_low, step.obligation.selector_high) == (1, 0x900)
+    scope = NearCallJumpScope8616(
+        surface.project, surface.artifact, surface.context, _resolver(surface.project), (step,),
+    )
+    # Under selector 1 the caller's RET at 0x10010 lies past offset 0xFFFF.
+    domain = near_call_scope_selector_domain_8616(scope)
+    assert (domain.selector_low, domain.selector_high) == (2, 0x900)
+    assert scope.to_dict()["selector_domain"] == {"selector_low": 2, "selector_high": 0x900}
+    # An entry interval that holds no selector fetching the whole body proves none.
+    narrowed = replace(scope, context=replace(surface.context, selector_high=1))
+    assert near_call_scope_selector_domain_8616(narrowed) is None
+

@@ -123,6 +123,7 @@ def test_portable_recompile_timeout_is_failure(
     assert result.passed is False
     assert result.exit_code == 124
     assert "recompile timeout" in result.stderr
+    assert result.timed_out is True
 
 
 @pytest.mark.parametrize(
@@ -167,6 +168,81 @@ def test_portable_recompile_checks_return_paths(source: str, expected_pass: bool
     if not expected_pass:
         assert "return" in result.stderr
         assert result.source_path is not None
+
+
+_MACHINE_UNINITIALIZED_READ_SOURCE = (
+    "struct bits { unsigned short word; };\n"
+    "int demo(void) { struct bits local; return (int)((local.word & 0xfff8U) | 5U); }\n"
+)
+
+
+def test_portable_recompile_keeps_an_uninitialized_read_an_error_without_machine_evidence() -> None:
+    """A lost defining store stays a gate failure: no validation evidence reaches this call."""
+    result = check_c_recompiles_8616(_MACHINE_UNINITIALIZED_READ_SOURCE)
+
+    assert result.compiler is not None
+    assert result.passed is False
+    assert "uninitialized" in result.stderr
+    assert not any("uninitialized" in flag for flag in result.command)
+
+
+def test_portable_recompile_tolerates_uninitialized_reads_the_machine_program_makes() -> None:
+    """Validation proved the machine reads the same frame bytes undefined: the read is faithful."""
+    result = check_c_recompiles_8616(_MACHINE_UNINITIALIZED_READ_SOURCE, machine_uninitialized_reads=1)
+
+    assert result.compiler is not None
+    assert result.passed is True, result.stderr
+    assert "-Wno-error=uninitialized" in result.command
+    assert result.source_path is None
+
+
+def test_portable_recompile_tolerance_keeps_every_other_diagnostic_fatal() -> None:
+    """The tolerance covers undefined reads only; a real defect beside one still fails."""
+    result = check_c_recompiles_8616(
+        "int demo(void) { int local; return (local & 8) + undeclared_name; }\n",
+        machine_uninitialized_reads=1,
+    )
+
+    assert result.compiler is not None
+    assert result.passed is False
+    assert "undeclared" in result.stderr
+
+
+@pytest.mark.parametrize("machine_uninitialized_reads", [0, -1])
+def test_portable_recompile_command_is_strict_without_a_positive_machine_read_count(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    machine_uninitialized_reads: int,
+) -> None:
+    commands: list[tuple[str, ...]] = []
+
+    def _record(command: tuple[str, ...], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(tuple(command))
+        return _completed_process(0)
+
+    def _fresh_directory(**_kwargs: object) -> str:
+        # A passing check removes its directory, so every call needs a new one.
+        directory = tmp_path / f"recompile-{len(commands)}"
+        directory.mkdir()
+        return str(directory)
+
+    monkeypatch.setattr(recompile_check.shutil, "which", lambda _name: "/usr/bin/gcc")
+    monkeypatch.setattr(recompile_check.tempfile, "mkdtemp", _fresh_directory)
+    monkeypatch.setattr(recompile_check.subprocess, "run", _record)
+
+    source = "int demo(void) { return 0; }\n"
+    strict = check_c_recompiles_8616(source)
+    unpersuaded = check_c_recompiles_8616(source, machine_uninitialized_reads=machine_uninitialized_reads)
+    tolerant = check_c_recompiles_8616(source, machine_uninitialized_reads=3)
+
+    assert strict.passed and unpersuaded.passed and tolerant.passed
+    # The source path is the last element and differs per call; the options are the contract.
+    strict_command, unpersuaded_command, tolerant_command = (command[:-1] for command in commands)
+    assert not any("uninitialized" in flag for flag in strict_command)
+    assert unpersuaded_command == strict_command
+    tolerated = {"-Wno-error=uninitialized", "-Wno-error=maybe-uninitialized"}
+    assert set(tolerant_command) - set(strict_command) == tolerated
+    assert [flag for flag in tolerant_command if flag not in tolerated] == list(strict_command)
 
 
 def test_msc_recompile_rejects_nonzero_exit_without_diagnostic_keyword(
@@ -302,7 +378,7 @@ def test_unavailable_recompile_gate_is_diagnostic_and_not_cached(monkeypatch: py
     source = "int demo(void) { return 0; }"
     calls: list[str] = []
 
-    def compile_source(payload: str, *, target: str) -> RecompileCheckResult:
+    def compile_source(payload: str, *, target: str, machine_uninitialized_reads: int = 0) -> RecompileCheckResult:
         calls.append(target)
         unavailable = target == "msc-dos" and calls.count(target) == 1
         return RecompileCheckResult(
@@ -326,12 +402,67 @@ def test_unavailable_recompile_gate_is_diagnostic_and_not_cached(monkeypatch: py
     assert calls == ["portable-flat", "msc-dos", "msc-dos"]
 
 
+def test_timed_out_recompile_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A timeout is spent time, not a verdict on the payload: the next request compiles again."""
+    import inertia.cli.cli_core as cli_core
+
+    source = "int demo(void) { return 0; }"
+    calls: list[str] = []
+
+    def compile_source(payload: str, *, target: str, machine_uninitialized_reads: int = 0) -> RecompileCheckResult:
+        calls.append(target)
+        timed_out = target == "portable-flat" and calls.count(target) == 1
+        return RecompileCheckResult(
+            outcome=RecompileCheckOutcome.FAILED if timed_out else RecompileCheckOutcome.PASSED,
+            target=target, exit_code=124 if timed_out else 0, compiler="test-compiler",
+            stdout="", stderr="recompile timeout (portable-flat)" if timed_out else "", command=("test-compiler",),
+            checked_payload=payload, checked_payload_hash="test-payload", timed_out=timed_out,
+        )
+
+    monkeypatch.setattr(cli_core, "_RECOMPILE_RESULT_CACHE_8616", {})
+    monkeypatch.setattr(cli_core, "check_c_recompiles_8616", compile_source)
+    monkeypatch.setattr(cli_core, "_normalize_gcc_checked_payload_8616", lambda checked, _accepted: checked)
+
+    payloads, error = cli_core._collect_recompilation_payloads_8616(source)
+    assert payloads == [] and error is not None and "recompile timeout" in error
+    assert "gcc portable-flat timed out" in error and "syntax check failed" not in error
+    payloads, error = cli_core._collect_recompilation_payloads_8616(source)
+    assert error is None
+    assert payloads == [("portable-flat", source), ("msc-dos", source)]
+    assert calls == ["portable-flat", "portable-flat", "msc-dos"]
+
+
+def test_compiler_verdict_is_cached_for_an_unchanged_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A compiler's own refusal is a verdict on the payload and is served again."""
+    import inertia.cli.cli_core as cli_core
+
+    source = "int demo(void) { return undeclared_value; }"
+    calls: list[str] = []
+
+    def compile_source(payload: str, *, target: str, machine_uninitialized_reads: int = 0) -> RecompileCheckResult:
+        calls.append(target)
+        return RecompileCheckResult(
+            outcome=RecompileCheckOutcome.FAILED, target=target, exit_code=1, compiler="test-compiler",
+            stdout="", stderr="error: 'undeclared_value' undeclared", command=("test-compiler",),
+            checked_payload=payload, checked_payload_hash="test-payload",
+        )
+
+    monkeypatch.setattr(cli_core, "_RECOMPILE_RESULT_CACHE_8616", {})
+    monkeypatch.setattr(cli_core, "check_c_recompiles_8616", compile_source)
+    monkeypatch.setattr(cli_core, "_normalize_gcc_checked_payload_8616", lambda checked, _accepted: checked)
+
+    for _attempt in range(2):
+        payloads, error = cli_core._collect_recompilation_payloads_8616(source)
+        assert payloads == [] and error is not None and "undeclared_value" in error
+    assert calls == ["portable-flat"]
+
+
 def test_silent_probe_reports_command_and_signal_without_syntax_claim(monkeypatch):
     import inertia.cli.cli_core as cli_core
 
     source = "unsigned short demo(void) { return 1; }"
 
-    def check(payload, *, target):
+    def check(payload, *, target, machine_uninitialized_reads=0):
         unavailable = target == "msc-dos"
         return RecompileCheckResult(
             outcome=RecompileCheckOutcome.TOOLCHAIN_UNAVAILABLE if unavailable else RecompileCheckOutcome.PASSED,
@@ -368,7 +499,7 @@ def test_invalid_selected_context_cannot_reuse_default_cached_pass(monkeypatch, 
     monkeypatch.setattr(cli_core, "_RECOMPILE_RESULT_CACHE_8616", {})
     monkeypatch.setattr(cli_core, "_normalize_gcc_checked_payload_8616", lambda checked, _accepted: checked)
 
-    def check(payload, *, target):
+    def check(payload, *, target, machine_uninitialized_reads=0):
         if target == "msc-dos" and TAIL_COMPILER_CONTEXT_ENV in recompile_check.os.environ:
             return recompile_check.check_c_recompiles_8616(payload, target=target)
         return RecompileCheckResult(RecompileCheckOutcome.PASSED, target, 0, "fake", "", "", (), payload, "hash")

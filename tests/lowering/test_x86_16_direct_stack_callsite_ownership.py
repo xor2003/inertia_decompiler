@@ -14,11 +14,14 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypeShort
-from angr.sim_variable import SimStackVariable, SimTemporaryVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir import IRCallOutputShape8616
-from inertia.lowering.call_return_stack_bindings import call_result_escapes_group_8616
+from inertia.lowering.call_return_stack_bindings import (
+    call_result_escapes_group_8616,
+    call_result_temporary_read_beyond_call_8616,
+)
 from inertia.lowering.real_mode_linear import (
     DirectStackMoveFact8616,
     DirectStackMoveSourceKind8616,
@@ -160,6 +163,41 @@ def test_call_carrier_group_proof_counts_shared_outer_uses(external):
     root = CStatements([bridge, copy] if external else [bridge], codegen=codegen)
 
     assert call_result_escapes_group_8616(root, producer, (copy,)) is external
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("publication", True),
+        ("copy-of-same-version", True),
+        ("alone", False),
+        ("register-carrier", False),
+        ("outside-root", True),
+        ("not-an-assignment", False),
+    ],
+)
+def test_call_result_temporary_read_beyond_call_keeps_a_published_version(case, expected):
+    """Only the call assignment itself is excused from the temporary's census."""
+    _project, codegen, destination = _fixture()
+    variable = (
+        SimRegisterVariable(0x315, 2, name="vvar_315")
+        if case == "register-carrier"
+        else SimTemporaryVariable(9, 2)
+    )
+    carrier = CVariable(variable, variable_type=SimTypeShort(False), codegen=codegen)
+    call = CFunctionCall("callee", None, [], codegen=codegen)
+    producer = CAssignment(carrier, call, codegen=codegen)
+    reader = (
+        CVariable(SimTemporaryVariable(9, 2), variable_type=SimTypeShort(False), codegen=codegen)
+        if case == "copy-of-same-version"
+        else carrier
+    )
+    publication = CAssignment(destination, reader, codegen=codegen)
+    root_statements = {"outside-root": [publication], "alone": [producer]}.get(case, [producer, publication])
+    root = CStatements(root_statements, codegen=codegen)
+    assignment = CExpressionStatement(call, codegen=codegen) if case == "not-an-assignment" else producer
+
+    assert call_result_temporary_read_beyond_call_8616(root, assignment) is expected
 
 
 def test_unique_same_target_fallback_remains_available_without_exact_callsite() -> None:

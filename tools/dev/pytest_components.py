@@ -1,7 +1,8 @@
 """Repository-wide pytest component selection.
 
 Layer: Test infrastructure.
-Responsibility: attach reviewed component ownership before pytest selection.
+Responsibility: attach reviewed component ownership before pytest selection;
+refuse compiled modules that shadow test sources before collection starts.
 
 Package ownership contract (canonical tools/dev package):
 Layer: Tooling.
@@ -11,7 +12,11 @@ Do not perform decompiler pipeline semantics or CLI/reporting ownership here.
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
+from collections.abc import Sequence
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
@@ -22,6 +27,7 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 CATALOG: Path = ROOT / "reference" / "test-components.json"
 COMPONENTS: dict[str, str] = {component.name: component.description for component in load_components()}
 OWNERSHIP_KEY: pytest.StashKey[dict[str, tuple[str, ...]]] = pytest.StashKey()
+IMPORT_MISMATCH_OPT_OUT: str = "PY_IGNORE_IMPORTMISMATCH"
 
 
 def load_component_catalog(path: Path) -> dict[str, tuple[str, ...]]:
@@ -45,6 +51,52 @@ def load_component_catalog(path: Path) -> dict[str, tuple[str, ...]]:
     return {module: tuple(labels) for module, labels in owners.items()}
 
 
+def compiled_test_twins(root: Path, patterns: Sequence[str]) -> tuple[Path, ...]:
+    """Return compiled modules that shadow a collected test source under ``root``.
+
+    Python imports a compiled module ahead of the source beside it, so pytest
+    then rejects that test source with ``import file mismatch``. Compiled
+    modules beside ordinary sources are the normal build layout and are not
+    reported. Hidden directories hold caches and scratch copies, not tests.
+    """
+    twins: list[Path] = []
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = sorted(
+            name for name in subdirectories if not name.startswith(".") and name != "__pycache__"
+        )
+        for name in sorted(files):
+            if not name.endswith(tuple(EXTENSION_SUFFIXES)):
+                continue
+            source = Path(directory, f"{name.split('.', 1)[0]}.py")
+            if source.is_file() and any(fnmatch.fnmatchcase(source.name, pattern) for pattern in patterns):
+                twins.append(source.with_name(name))
+    return tuple(twins)
+
+
+def test_source_roots(config: pytest.Config) -> tuple[Path, ...]:
+    """Return the directories that may hold collected test sources.
+
+    These are the configured test paths, the parents of explicitly requested
+    paths and, for a request without arguments from a directory inside the
+    repository other than its root, that invocation directory (pytest then
+    collects below it while inheriting the repository configuration). The
+    root directory stands in when nothing else is given. Order is first-seen.
+    """
+    root = Path(config.rootpath)
+    roots = [root / entry for entry in config.getini("testpaths")]
+    requested = tuple(config.option.file_or_dir)
+    roots.extend(
+        path if path.is_dir() else path.parent
+        for path in (Path(argument).resolve() for argument in requested)
+    )
+    invocation = Path(config.invocation_params.dir)
+    if not requested and invocation != root and invocation.is_relative_to(root):
+        roots.append(invocation)
+    if not roots:
+        roots.append(root)
+    return tuple(dict.fromkeys(roots))
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Register component markers and load ownership once per pytest process."""
     for name, description in COMPONENTS.items():
@@ -53,6 +105,17 @@ def pytest_configure(config: pytest.Config) -> None:
         config.stash[OWNERSHIP_KEY] = load_component_catalog(CATALOG)
     except (ValueError, OSError) as error:
         raise pytest.UsageError(f"Invalid test component catalog: {error}") from error
+    twins = tuple(
+        twin
+        for root in test_source_roots(config)
+        for twin in compiled_test_twins(root, tuple(config.getini("python_files")))
+    )
+    if twins and os.environ.get(IMPORT_MISMATCH_OPT_OUT) != "1":
+        raise pytest.UsageError(
+            "Compiled modules shadow test sources, so pytest cannot collect them "
+            f"(remove the stale twin, or set {IMPORT_MISMATCH_OPT_OUT}=1 to run the compiled tests):\n"
+            + "\n".join(str(twin) for twin in twins)
+        )
 
 
 @pytest.hookimpl(tryfirst=True)  # type: ignore[untyped-decorator]  # Pluggy preserves the typed hook.

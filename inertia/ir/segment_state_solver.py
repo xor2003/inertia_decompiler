@@ -351,14 +351,20 @@ def _solve_once(
 def _prepare_near_call_effects(
     artifact: IRFunctionArtifact, near_call_scope: object,
 ) -> tuple[Mapping[cython.longlong, frozenset[str]], str | None, str | None]:
-    """Authenticate and prepare operation-local conditional CALL effects."""
+    """Authenticate and prepare operation-local conditional CALL effects.
+
+    Each step's effect is read through the step owner's own projection: a
+    step's callee may be a universal closure, a byte-proven helper or a
+    closure proven through its own near-call scope, and only that owner
+    knows which state carries each kind's preserved segment registers.
+    """
     step: object
     source_before: object = None
     dependencies_before: object = None
     near_call_effects: dict[cython.longlong, frozenset[str]] = {}
     if near_call_scope is not None:
-        from .entry_domain_call_preservation import _callee_preserved_registers_8616
         from .near_call_jump_scope import _dependency_facts_8616, authenticate_near_call_jump_scope_8616
+        from .near_call_preservation import _conditional_callee_preserved_registers_8616
         from .source_graph_binding import canonical_source_graph_8616
 
         if not authenticate_near_call_jump_scope_8616(near_call_scope, project=near_call_scope.project, artifact=artifact):
@@ -368,7 +374,9 @@ def _prepare_near_call_effects(
         for step in near_call_scope.preservations:
             if step.theorem is None or step.callee is None:
                 raise ValueError("near-call segment dependency missing")
-            near_call_effects[id(step.theorem.instruction)] = frozenset(_callee_preserved_registers_8616(step.callee))
+            near_call_effects[id(step.theorem.instruction)] = frozenset(
+                _conditional_callee_preserved_registers_8616(step.callee)
+            )
     return MappingProxyType(near_call_effects), source_before, dependencies_before
 
 

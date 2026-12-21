@@ -13,12 +13,17 @@ import cython
 
 import json
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DirectCallTargetResolver8616
 from inertia.frontend.x86_16.near_call_entry_context import (
     NativeNearCallEntry8616,
     _live_call_encoding_8616,
     consume_native_near_call_entry_8616,
+)
+from inertia.semantics.compiler_helpers import (
+    CompilerHelperEvidence8616,
+    identify_x86_16_compiler_helper_at_8616,
 )
 from inertia.semantics.conditional_near_call_target import (
     _derive_final_scoped_theorem_8616,
@@ -28,16 +33,20 @@ from inertia.semantics.conditional_near_call_target import (
 from .core import IRFunctionArtifact
 from .direct_evidence_deadline import direct_evidence_deadline_expired_8616
 from .near_call_preservation import (
+    ConditionalCalleeSelectorDomain8616,
     ConditionalNearCallPreservation8616,
+    ScopedCalleeEvidence8616,
+    _body_window_8616,
     _capture_caller_facts_8616,
     _consume_scoped_census_step_8616,
     _DetachedCallerFacts8616,
+    _helper_callee_8616,
+    _scoped_callee_8616,
     _ScopedCensusStepStatus8616,
     _SharedCallerGraph8616,
     _stale_caller_facts_8616,
 )
 from .raw_boot_native_surface_cache import _native_surface_key_8616
-from .segment_effect_closure import SegmentEffectClosureResult8616
 from .source_graph_binding import (
     SourceGraphSerializationError8616,
     canonical_source_graph_8616,
@@ -47,6 +56,9 @@ import dataclasses
 import operator
 import builtins
 
+if TYPE_CHECKING:
+    from .scoped_function_ir_view import ScopedFunctionIRView8616
+
 
 @dataclasses.dataclass(frozen=True, )
 class NearCallJumpScope8616:
@@ -55,21 +67,62 @@ class NearCallJumpScope8616:
     Neither construction nor serialization authenticates this record. The
     jump proof establishes entry CS identity inductively; the retained
     context remains a premise of every resulting admission and application.
+    The scope holds for the selectors of ``near_call_scope_selector_domain_8616``:
+    its entry interval cut by the window that fetches the caller's whole
+    body and by every step's own callee domain. A jump proof under the
+    scope holds each pending transfer across this domain — and not across
+    every selector that fetches it — because the window that fetches the
+    whole body already covers every transfer inside the function.
     """
 
     project: object
     artifact: IRFunctionArtifact
     context: NativeNearCallEntry8616
     direct_target_resolver: DirectCallTargetResolver8616
-    preservations: object
+    preservations: tuple[ConditionalNearCallPreservation8616, ...]
 
     def to_dict(self) -> dict[str, object]:
         """Serialize conditional premises without claiming universal proof."""
+        domain = near_call_scope_selector_domain_8616(self)
         return {
             "conditional_only": True,
             "context": self.context.to_dict(),
+            "selector_domain": None if domain is None else domain.to_dict(),
             "preservations": [record.to_dict() for record in iter(self.preservations)],
         }
+
+
+@cython.ccall
+def near_call_scope_selector_domain_8616(
+    scope: NearCallJumpScope8616,
+) -> ConditionalCalleeSelectorDomain8616 | None:
+    """Return the selectors every step of the scope is proven for, or ``None``.
+
+    The scope's domain is its entry interval cut by the window that fetches
+    the caller's whole body (``_body_window_8616``) and by each step's own
+    callee domain, read from the retained context and steps without proving
+    them. ``None`` when a step carries no domain or no selector remains:
+    the scope then proves its caller for no selector.
+    """
+    domain: object
+    low, high = scope.context.selector_low, scope.context.selector_high
+    if type(low) is not int or type(high) is not int:
+        return None
+    body = _body_window_8616(scope.context.boundary)
+    if body is None:
+        return None
+    low, high = max(low, body[0]), min(high, body[1])
+    if low > high:
+        return None
+    for step in scope.preservations:
+        domain = step.callee_domain
+        if type(domain) is not ConditionalCalleeSelectorDomain8616:
+            return None
+        retained = typing.cast(ConditionalCalleeSelectorDomain8616, domain)
+        low, high = max(low, retained.selector_low), min(high, retained.selector_high)
+        if low > high:
+            return None
+    return ConditionalCalleeSelectorDomain8616(low, high)
 
 
 @cython.ccall
@@ -105,6 +158,8 @@ def authenticate_near_call_jump_scope_8616(
     observations precede fresh comparisons against the original snapshots.
     Only then does callback-free canonical derivation reconcile every CALL
     theorem. Staged results never authorize a proof or a reusable bypass.
+    A census with no CALL is complete: a function without CALLs still needs
+    its scope's selector domain to hold its pending transfers.
     """
     native_before: object
     snapshots: object
@@ -115,7 +170,6 @@ def authenticate_near_call_jump_scope_8616(
         scope.project is not project or scope.artifact is not artifact
         or type(context) is not NativeNearCallEntry8616
         or operator.ne(artifact.function_addr, context.target_addr)
-        or not scope.preservations
     ):
         return False
     preservations = scope.preservations
@@ -332,10 +386,15 @@ def _native_census_facts_8616(
     if incoming is None:
         return None
     boundaries = [scope.context.boundary]
+    helpers: list[object] = []
     for step in scope.preservations:
         if step.callee is None:
             return None
-        boundaries.append(step.callee.coverage.boundary)
+        if _helper_callee_8616(step.callee):
+            helpers.append(step.callee)
+        else:
+            # A closure, universal or scope-proven, is keyed through its body's surface.
+            boundaries.append(typing.cast(ScopedCalleeEvidence8616, step.callee).coverage.boundary)
     keys: list[tuple[object, ...]] = []
     pinned: list[object] = []
     for boundary in boundaries:
@@ -347,6 +406,13 @@ def _native_census_facts_8616(
         key, authorities = native
         keys.append(key)
         pinned.extend(authorities)
+    # A byte-proven helper is keyed by what the live bytes identify there.
+    for retained in helpers:
+        helper = typing.cast(CompilerHelperEvidence8616, retained)
+        fresh = identify_x86_16_compiler_helper_at_8616(scope.project, helper.addr)
+        if fresh is None or operator.ne(fresh, helper):
+            return None
+        keys.append(("compiler_helper", fresh))
     return _NativeCensusFacts8616(incoming, tuple(keys), tuple(pinned))
 
 
@@ -364,25 +430,71 @@ def _dependency_facts_8616(scope: NearCallJumpScope8616) -> object:
 
 
 @cython.ccall
+def _view_facts_8616(view: object) -> object:
+    """Freeze a scoped view's retained facts without revalidating it."""
+    retained = typing.cast("ScopedFunctionIRView8616", view)
+    return (
+        retained.failure, retained.detail, retained.proof is None,
+        retained.raw_fact_count, retained.normalized_fact_count,
+        retained.classified_fact_count, retained.materialized_count, retained.failure_count,
+    )
+
+
+@cython.ccall
 def _callee_dependency_fields_8616(
     callee: object,
 ) -> dict[str, object]:
     """Serialize the shared callee source, state and closure mutation seal.
 
     Fresh production and retained consumption freeze the same projections;
-    neither may omit a field observed by the other owner.
+    neither may omit a field observed by the other owner. A byte-proven
+    helper has no closure: its address and template identity are the seal.
+    A closure proven through its own scope seals that scope's structure, the
+    view's retained facts and the state solved under it beside its closure's
+    facts. The seal reads retained state only: it never replays a proof, so
+    sealing a chain costs its size and not the work of revalidating it.
     """
+    if _helper_callee_8616(callee):
+        helper = typing.cast(CompilerHelperEvidence8616, callee)
+        return {
+            "callee_source": None,
+            "callee_state": None,
+            "callee_closure": None,
+            "callee_scope": None,
+            "callee_helper": (
+                helper.addr, helper.name, helper.kind.value,
+                helper.pattern_name, helper.matched_bytes,
+            ),
+        }
+    scoped: object
+    step_ids: list[cython.longlong] = []
+    scoped = None
+    if _scoped_callee_8616(callee):
+        scoped = typing.cast(ScopedCalleeEvidence8616, callee)
+        for step in scoped.pipeline.scope.preservations:
+            step_ids.append(id(step))
+    body = scoped.closure if scoped is not None else callee
     return {
-        "callee_source": None if callee is None else canonical_source_graph_8616(
-            callee.coverage.artifact.function_addr,
-            callee.coverage.artifact.blocks,
+        "callee_source": None if body is None else canonical_source_graph_8616(
+            body.coverage.artifact.function_addr,
+            body.coverage.artifact.blocks,
         ),
-        "callee_state": None if callee is None else callee.state.to_dict(),
-        "callee_closure": None if callee is None else (
-            id(callee.coverage), id(callee.state),
-            callee.failure, callee.callsite_addrs,
-            callee.return_block_addrs, callee.raw_fact_count,
-            callee.normalized_fact_count, callee.classified_fact_count,
-            callee.materialized_count, callee.failure_count,
+        "callee_state": None if body is None else body.state.to_dict(with_entry=scoped is None),
+        "callee_closure": None if body is None else (
+            id(body.coverage), id(body.state),
+            body.failure, body.callsite_addrs,
+            body.return_block_addrs, body.raw_fact_count,
+            body.normalized_fact_count, body.classified_fact_count,
+            body.materialized_count, body.failure_count,
         ),
+        "callee_scope": None if scoped is None else (
+            id(scoped.pipeline), id(scoped.pipeline.scope), id(scoped.state),
+            id(scoped.pipeline.view), scoped.state.to_dict(with_entry=False),
+            # The entry is sealed by its structure and the view's retained
+            # facts, never by a report that replays the callee's chain.
+            scoped.pipeline.scope.to_dict(),
+            _view_facts_8616(scoped.pipeline.view),
+            tuple(step_ids),
+        ),
+        "callee_helper": None,
     }

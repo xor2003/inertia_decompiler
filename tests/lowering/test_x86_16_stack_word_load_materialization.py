@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.rustylib.ailment import Tags
-from angr.sim_type import SimTypeChar, SimTypeLong, SimTypePointer, SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from archinfo import ArchX86
 
@@ -44,6 +44,7 @@ class _Codegen:
         self.project = SimpleNamespace(arch=Arch86_16())
         self._inertia_stack_memory_ssa_alias_artifact = source
         self.cstyle_null_cmp = False
+        self.cfunc: SimpleNamespace | None = None
         self._idx = 0
 
     def next_idx(self, _name: str) -> int:
@@ -207,6 +208,72 @@ def test_stack_word_load_pointer_owner_materializes_guest_offset_scalar() -> Non
     assert result.artifact.complete is True
     assert result.artifact.stats.materialized_count == 1
     assert result.artifact.refusals == ()
+
+
+def _pointer_word_projection(codegen: _Codegen) -> tuple[structured_c.CVariable, structured_c.CBinaryOp]:
+    """Return a pointer-typed word owner beside its tagged recomposition."""
+    cvar, root = _projection(codegen, tags=Tags({"ins_addr": 0x1010}))
+    cvar.variable_type = SimTypePointer(SimTypeShort(False)).with_arch(codegen.project.arch)
+    return cvar, root
+
+
+def _declare_return_type(codegen: _Codegen, return_type: object) -> None:
+    """Install the declared prototype the emitted signature is built from."""
+    codegen.cfunc = SimpleNamespace(functy=SimTypeFunction([], return_type))
+
+
+def test_stack_word_load_returns_directly_compatible_near_pointer() -> None:
+    """A proven near pointer returned whole under its own declared type stays a pointer."""
+    codegen = _Codegen(_alias_artifact((0x1010, -2)))
+    cvar, root = _pointer_word_projection(codegen)
+    _declare_return_type(codegen, cvar.variable_type)
+    statement = structured_c.CReturn(root, codegen=codegen)
+
+    result = materialize_stack_word_load_recompositions_8616(codegen, statement)
+
+    returned = result.root.retval
+    assert isinstance(returned, structured_c.CVariable)
+    assert returned is not cvar
+    assert returned.variable is cvar.variable
+    assert returned.variable_type == cvar.variable_type
+    assert result.changed is True
+    assert result.artifact.complete is True
+    assert result.artifact.stats.materialized_count == 1
+    assert result.artifact.refusals == ()
+
+
+@pytest.mark.parametrize("case", ["integer_return", "nested_expression", "shared_node"])
+def test_stack_word_load_keeps_pointer_scalar_outside_direct_compatible_return(case) -> None:
+    """Integer results, nested expressions and shared nodes keep the guest scalar bridge."""
+    codegen = _Codegen(_alias_artifact((0x1010, -2)))
+    cvar, root = _pointer_word_projection(codegen)
+    _declare_return_type(codegen, cvar.variable_type)
+    value: object = root
+    statements = [structured_c.CReturn(root, codegen=codegen)]
+    if case == "integer_return":
+        _declare_return_type(codegen, SimTypeShort(False).with_arch(codegen.project.arch))
+    elif case == "nested_expression":
+        value = structured_c.CBinaryOp(
+            "Add", root, structured_c.CConstant(2, cvar.variable_type, codegen=codegen), codegen=codegen
+        )
+        statements = [structured_c.CReturn(value, codegen=codegen)]
+    else:
+        statements.append(structured_c.CReturn(root, codegen=codegen))
+    root_node = structured_c.CStatements(statements, codegen=codegen)
+
+    result = materialize_stack_word_load_recompositions_8616(codegen, root_node)
+
+    projected = [statement.retval for statement in result.root.statements]
+    if case == "nested_expression":
+        assert projected[0] is value
+        projected = [projected[0].lhs]
+    assert len(projected) == (2 if case == "shared_node" else 1)
+    for scalar in projected:
+        assert isinstance(scalar, structured_c.CFunctionCall)
+        assert scalar.callee_target == "PTR_U16"
+        assert scalar.args == [cvar]
+    assert result.artifact.complete is True
+    assert result.artifact.stats.materialized_count == len(projected)
 
 
 def test_stack_word_load_registered_byte_pair_pointer_uses_scalar_bridge() -> None:

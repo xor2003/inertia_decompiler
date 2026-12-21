@@ -1029,6 +1029,16 @@ def _view_evaluation_8616(
 
 
 @cython.ccall
+def _first_refusal_8616(proof: EntryJumpDomainProof8616) -> str:
+    """Name the proof's first refusal, so an empty application carries its cause."""
+    if not proof.refusals:
+        return ""
+    refusal = cast("tuple[IRRefusal, ...]", proof.refusals)[0]
+    where = "" if refusal.block_addr is None else f" at block 0x{refusal.block_addr:x}"
+    return f"; first refusal {refusal.kind}{where}: {refusal.detail}"
+
+
+@cython.ccall
 def _application_evaluation_8616(
     source_artifact: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616,
@@ -1057,7 +1067,7 @@ def _application_evaluation_8616(
         )
         return (
             ScopedFunctionIRViewFailure8616.APPLICATION_REFUSED,
-            detail,
+            detail + _first_refusal_8616(proof),
             application,
         )
     identity = (
@@ -1068,7 +1078,8 @@ def _application_evaluation_8616(
     if application.status is not EntryJumpDomainApplicationStatus8616.APPLIED and not identity:
         return (
             ScopedFunctionIRViewFailure8616.APPLICATION_EMPTY,
-            "the retained proof admitted no edge for the scope to carry",
+            "the retained proof admitted no edge for the scope to carry"
+            + _first_refusal_8616(proof),
             application,
         )
     delta = _transform_delta_failure_8616(

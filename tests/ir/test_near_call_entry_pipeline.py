@@ -2,20 +2,28 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import capstone
 import pytest
 
+from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    DecodedDirectCallsite8616,
+    DecodedDirectCallsiteIndex8616,
+    DecodedDirectCallsiteIndexStats8616,
+)
 from inertia.ir.entry_domain_call_preservation import (
     Real16InvocationSource8616,
     install_real16_invocation_source_8616,
 )
 from inertia.ir.near_call_entry_pipeline import (
     NativeNearCallPipeline8616,
+    NearCallEntryPipelineFailure8616,
     NearCallEntryPipelineStatus8616,
     prepare_near_call_entry_pipeline_8616,
 )
 from inertia.ir.vex_import import raw_x86_16_import_bundle_for_artifact_8616
 from inertia.pipeline.errors import PipelineHardError
 from tests.ir.test_declared_entry_pipeline_attach import _run_full_prefix
+from tests.ir.test_near_call_preservation import _CODE, _ROOT, _decode, _surface
 from tests.ir.test_near_call_scoped_view import _native_pending_view_surface
 
 pytestmark = pytest.mark.decompiler
@@ -485,3 +493,230 @@ def test_semantics_reports_entry_jump_refusal_and_failed_calls(monkeypatch):
     assert details["refusals"] == [refusal.to_dict()]
     assert details["entry_jump_refusals"] == [path.to_dict()]
     assert details["entry_call_failures"] == [call]
+
+
+def _padded_source() -> tuple[Real16InvocationSource8616, DecodedDirectCallsite8616]:
+    """One real call into NOP padding that the resolver labelled with the body entry."""
+    import capstone
+
+    from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+        DecodedDirectCallsiteIndex8616,
+        DecodedDirectCallsiteIndexStats8616,
+    )
+
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    (call,) = tuple(decoder.disasm(bytes.fromhex("e8 04 00"), 0x1000))
+    row = DecodedDirectCallsite8616(0x1000, (call,), 0, 0x1000, 0x1009)
+    index = DecodedDirectCallsiteIndex8616(
+        {0x009: (row,)}, DecodedDirectCallsiteIndexStats8616(1, 1, 1, 1, 0),
+    )
+    return Real16InvocationSource8616(object(), None, index), row
+
+
+def test_incoming_rows_select_the_encoded_padded_destination() -> None:
+    """The native entry contract asks for the address the CALL bytes reach."""
+    from inertia.ir.near_call_entry_pipeline import _incoming_rows_8616
+
+    source, row = _padded_source()
+    assert _incoming_rows_8616(source, 0x1007) == (row,)
+    assert _incoming_rows_8616(source, 0x1009) == ()
+    assert _incoming_rows_8616(source, 0x1008) == ()
+
+
+def test_caller_premise_offers_the_padded_row(monkeypatch, capsys) -> None:
+    """A callee rooted at the padding entry is offered the rows that call it."""
+    from types import SimpleNamespace
+
+    from inertia.ir import entry_domain_call_preservation as preservation
+
+    monkeypatch.setenv("INERTIA_DEBUG_TIMING", "1")
+    source, row = _padded_source()
+    project = SimpleNamespace()
+    install_real16_invocation_source_8616(project, source)
+    artifact = SimpleNamespace(function_addr=0x1007)
+    # A bare project has no parent premise to transport, so the demand ends
+    # without one; what is under test is the row it offers to the edge proof.
+    assert preservation._caller_invocation_premise_8616(
+        project, artifact, object(), 0x1003, (),
+    ) is None
+    trace = capsys.readouterr().err
+    assert "caller-demand fn=0x1007 callsite=0x1003 source=True rows=1" in trace
+    assert "edge callee=0x1007 callsite=0x1003 caller=0x1000 " in trace
+    assert row.caller_start == 0x1000
+
+
+_SECOND_CALLER = 0x1003
+# The first caller's NOP filler becomes a second CALL of the root 0x1010.
+# Both callsites sit in the paragraph below the root, so either caller gives
+# the entry the same CS interval; a caller above the root widens it, and the
+# root's own relative CALL then stops being selector-invariant.
+_SECOND_CALLER_CODE = _CODE[:3] + bytes.fromhex("e80a00") + _CODE[6:]
+
+
+def _undetailed_row(callsite: int, code: bytes, target: int) -> DecodedDirectCallsite8616:
+    """A row the index selects whose instruction carries no decoded width evidence."""
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    (instruction,) = tuple(decoder.disasm(code[:3], callsite))
+    return DecodedDirectCallsite8616(callsite, (instruction,), 0, callsite, target)
+
+
+def _two_caller_surface(
+    first: DecodedDirectCallsite8616 | None = None,
+) -> tuple[object, Real16InvocationSource8616]:
+    """The root 0x1010 is called from 0x1000 and 0x1003; rows are stored unsorted.
+
+    ``first`` replaces the 0x1000 row.
+    """
+    surface = _surface(_SECOND_CALLER_CODE)
+    (retained,) = surface.context.callsite_index.for_target(_ROOT)
+    second = DecodedDirectCallsite8616(
+        caller_start=_SECOND_CALLER,
+        instructions=(_decode(_SECOND_CALLER_CODE[3:6], _SECOND_CALLER),),
+        instruction_index=0,
+        callsite_addr=_SECOND_CALLER,
+        target_addr=_ROOT,
+    )
+    stats = DecodedDirectCallsiteIndexStats8616(2, 2, 2, 2, 0)
+    index = DecodedDirectCallsiteIndex8616(
+        {_ROOT & 0xFFFF: (second, retained if first is None else first)}, stats,
+    )
+    return surface, Real16InvocationSource8616(object(), None, index)
+
+
+def test_shared_callee_binds_through_the_first_caller_that_proves() -> None:
+    """Several callers give several conditional entries; the first that proves binds."""
+    surface, source = _two_caller_surface()
+    assert [row.callsite_addr for row in source.callsite_index.for_encoded_target(_ROOT)] == [
+        0x1000, _SECOND_CALLER,
+    ]
+    install_real16_invocation_source_8616(surface.project, source)
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.status is NearCallEntryPipelineStatus8616.CONDITIONAL, result.to_dict()
+    entry = result.entry
+    assert entry is not None
+    # Callsite order decides, never the order the rows are stored in.
+    assert entry.incoming.callsite_addr == 0x1000
+    assert entry.scope.context.callsite_addr == 0x1000
+    assert result.stats.materialized_count == 1
+    assert result.stats.failure_count == 0
+    assert entry.authenticates(surface.project)
+
+
+def test_caller_without_width_evidence_is_skipped_for_the_next_one() -> None:
+    """A caller whose row cannot prove is not a refusal while another one proves."""
+    surface, source = _two_caller_surface(_undetailed_row(0x1000, _CODE, _ROOT))
+    install_real16_invocation_source_8616(surface.project, source)
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.status is NearCallEntryPipelineStatus8616.CONDITIONAL, result.to_dict()
+    assert result.entry is not None
+    assert result.entry.incoming.callsite_addr == _SECOND_CALLER
+    assert result.entry.scope.context.callsite_addr == _SECOND_CALLER
+
+
+def test_no_proving_caller_keeps_the_first_caller_refusal() -> None:
+    """Without a proving row the first caller's typed refusal is retained."""
+    surface, source = _two_caller_surface()
+    surface.project.loader.memory.store(0x1002, b"\x01")
+    surface.project.loader.memory.store(_SECOND_CALLER + 2, b"\x01")
+    install_real16_invocation_source_8616(surface.project, source)
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.status is NearCallEntryPipelineStatus8616.REFUSED
+    assert result.failure is NearCallEntryPipelineFailure8616.ENTRY_UNPROVED
+    assert result.entry_refusal is not None
+    assert result.entry_refusal.callsite_addr == 0x1000
+    assert result.stats.materialized_count == 0
+
+
+def test_pipeline_binds_through_one_named_caller() -> None:
+    """A consumer naming one exact CALL gets the entry bound through that CALL's row."""
+    surface, source = _two_caller_surface()
+    install_real16_invocation_source_8616(surface.project, source)
+    result = prepare_near_call_entry_pipeline_8616(
+        surface.project, surface.boundary, callsite_addr=_SECOND_CALLER,
+    )
+    assert result.status is NearCallEntryPipelineStatus8616.CONDITIONAL, result.to_dict()
+    assert result.entry is not None
+    assert result.entry.incoming.callsite_addr == _SECOND_CALLER
+    assert result.entry.scope.context.callsite_addr == _SECOND_CALLER
+    # A named CALL whose row cannot prove is that CALL's refusal, never
+    # another caller's entry.
+    surface.project.loader.memory.store(_SECOND_CALLER + 2, b"\x01")
+    refused = prepare_near_call_entry_pipeline_8616(
+        surface.project, surface.boundary, callsite_addr=_SECOND_CALLER,
+    )
+    assert refused.status is NearCallEntryPipelineStatus8616.REFUSED
+    assert refused.failure is NearCallEntryPipelineFailure8616.ENTRY_UNPROVED
+    assert refused.entry_refusal is not None
+    assert refused.entry_refusal.callsite_addr == _SECOND_CALLER
+    # A CALL the index does not hold names no entry.
+    missing = prepare_near_call_entry_pipeline_8616(
+        surface.project, surface.boundary, callsite_addr=0x1015,
+    )
+    assert missing.status is NearCallEntryPipelineStatus8616.REFUSED
+    assert missing.failure is NearCallEntryPipelineFailure8616.ENTRY_MISSING
+
+
+def test_row_listed_twice_is_a_malformed_index_not_a_second_caller() -> None:
+    """One retained row object listed twice stays an ambiguous index."""
+    surface, source = _two_caller_surface()
+    rows = source.callsite_index.for_encoded_target(_ROOT)
+    duplicated = replace(
+        source.callsite_index,
+        _entries_by_normalized_target={_ROOT & 0xFFFF: rows + rows[:1]},
+    )
+    install_real16_invocation_source_8616(
+        surface.project, replace(source, callsite_index=duplicated),
+    )
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.status is NearCallEntryPipelineStatus8616.REFUSED
+    assert result.failure is NearCallEntryPipelineFailure8616.ENTRY_AMBIGUOUS
+    assert result.stats.materialized_count == 0
+
+
+def test_pipeline_result_keeps_the_census_refusal(monkeypatch) -> None:
+    """The census's CALL and owner causes reach the pipeline's typed result."""
+    import json
+
+    import inertia.ir.near_call_entry_pipeline as pipeline
+    from inertia.ir.entry_domain_call_preservation import (
+        EntryDomainCallPreservationFailure8616,
+    )
+    from inertia.ir.near_call_census import NearCallCensusRefusal8616
+    from inertia.ir.near_call_preservation import (
+        ConditionalNearCallPreservationFailure8616,
+        ConditionalNearCallPreservationStats8616,
+    )
+
+    surface, _ = _installed()
+    nested = pipeline.NearCallEntryPipelineResult8616(
+        pipeline.NearCallEntryPipelineStatus8616.REFUSED,
+        pipeline.NearCallEntryPipelineFailure8616.CALLEE_STATE_UNSOLVED, None,
+        ConditionalNearCallPreservationStats8616(1, 1, 1, 0, 1), detail="solve refused",
+    )
+    refusal = NearCallCensusRefusal8616(
+        ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, 0x1010,
+        callee_failure=EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN,
+        callee_entry_refusal=nested,
+    )
+    monkeypatch.setattr(
+        pipeline, "prove_near_call_preservation_census_8616", lambda *args, **kwargs: refusal,
+    )
+    result = prepare_near_call_entry_pipeline_8616(surface.project, surface.boundary)
+    assert result.failure is pipeline.NearCallEntryPipelineFailure8616.CALL_PRESERVATION_UNPROVED
+    assert result.preservation_failure is ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
+    assert result.preservation_refusal is refusal
+    # The callee's own refusal stays reachable from the caller's result.
+    assert result.callee_entry_refusal is nested
+    report = json.loads(json.dumps(result.to_dict()))
+    assert report["preservation_refusal"] == {
+        "failure": "near_call_preservation_callee_unresolved",
+        "callsite_addr": 0x1010,
+        "target_failure": None,
+        "callee_failure": EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN.value,
+        "callee_entry_refusal": {
+            "status": "refused", "failure": "callee_state_unsolved", "conditional_only": True,
+            "function_addr": None, "detail": "solve refused",
+            "stats": {"raw_fact_count": 1, "normalized_fact_count": 1, "classified_fact_count": 1,
+                      "materialized_count": 0, "failure_count": 1},
+        },
+    }

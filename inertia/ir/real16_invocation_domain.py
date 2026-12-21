@@ -5495,6 +5495,11 @@ def _census_callee_bytes_8616(
             # One census context crosses this function under two branch
             # outcomes: keep the rows both live scopes bind.
             selected_blocks = frozenset(ctx.native_blocks[callee_addr]) | frozenset(selected_blocks)
+    leaf = None if selected_blocks is not None else _universal_leaf_closure_8616(callee)
+    if leaf is not None and not censused:
+        settled = _settled_leaf_callee_census_8616(ctx, leaf)
+        if settled is not None:
+            return _apply_settled_leaf_census_8616(ctx, callee_addr, settled)
     native = (
         _native_effect_blocks_8616(ctx, callee.coverage.boundary)
         if selected_blocks is None else
@@ -5510,6 +5515,7 @@ def _census_callee_bytes_8616(
     ctx.native_blocks[callee_addr] = native
     ctx.native_block_boundaries[callee_addr] = callee.coverage.boundary
     if not censused:
+        protected = frozenset(cast(set, ctx.manifest))
         for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
             failure = _census_block_bytes_8616(
                 ctx, block, stop_after=None, boundary=callee.coverage.boundary,
@@ -5517,7 +5523,90 @@ def _census_callee_bytes_8616(
             if failure is not None:
                 return failure
         ctx.censused_callees.add(callee_addr)
+        if leaf is not None:
+            _settle_leaf_callee_census_8616(ctx, leaf, native, protected)
     return None
+
+
+@dataclasses.dataclass(frozen=True, )
+class _CensusedLeafCallee8616:
+    """One universal leaf's byte census as a census context derived it.
+
+    ``native`` holds the normalized native blocks by address, ``spans`` every
+    fetched ``(address, size)`` the census protected and ``encoded`` the machine
+    bytes per instruction address. All of it is derived from the callee's
+    imported bytes under ``context``'s root, image and selector; nothing here is
+    a path, a store verdict or a proof.
+    """
+
+    boundary: ExactFunctionRangeBoundary8616
+    context: _PathCensusContext8616
+    native: dict[int, IRBlock]
+    spans: tuple[tuple[int, int], ...]
+    encoded: dict[int, bytes]
+
+
+@cython.ccall
+def _settled_leaf_callee_census_8616(
+    ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
+) -> _CensusedLeafCallee8616 | None:
+    """Return the byte census a universal leaf settled under this census's authorities.
+
+    ``None`` means the bytes are derived: no traversal is ambient, this imported
+    surface was not censused in it, the surface is another object or no longer
+    current, or this census runs under another root, image or selector.
+    """
+    from .native_import_surface_cache import native_boundary_source_current_8616
+    from .segment_call_preservation import traversal_censused_leaf_callee_8616
+
+    boundary = callee.coverage.boundary
+    entry = traversal_censused_leaf_callee_8616(boundary)
+    if entry is None:
+        return None
+    settled = cast(_CensusedLeafCallee8616, entry)
+    old = settled.context
+    if (settled.boundary is not boundary or type(old) is not _PathCensusContext8616
+            or old.image is not ctx.image or not _prefix_root_bound_8616(old, ctx)):
+        return None
+    if not native_boundary_source_current_8616(ctx.project, boundary):
+        return None
+    return settled
+
+
+@cython.ccall
+def _apply_settled_leaf_census_8616(
+    ctx: _PathCensusContext8616, callee_addr: cython.longlong, settled: _CensusedLeafCallee8616,
+) -> Real16InvocationFailure8616 | None:
+    """Bind a census context to the bytes a settled leaf census derived.
+
+    The context receives its own native block map, the protected spans, the
+    machine bytes and the census marker a derivation leaves; only the copy is
+    charged.
+    """
+    cast(dict, ctx.native_blocks)[callee_addr] = dict(settled.native)
+    cast(dict, ctx.native_block_boundaries)[callee_addr] = settled.boundary
+    cast(set, ctx.censused_callees).add(callee_addr)
+    cast(set, ctx.manifest).update(settled.spans)
+    ctx.fetched_span_admissions += len(settled.encoded)
+    cast(dict, ctx.machine_bytes).update(settled.encoded)
+    ctx.work_units += len(settled.native) + len(settled.encoded)
+    return _census_resource_failure_8616(ctx)
+
+
+@cython.ccall
+def _settle_leaf_callee_census_8616(
+    ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
+    native: object, protected: frozenset,
+) -> None:
+    """Record one derived byte census with private copies of everything it retains."""
+    from .segment_call_preservation import settle_censused_leaf_callee_8616
+
+    spans = frozenset(cast(set, ctx.manifest)) - protected
+    encoded_bytes = cast(dict, ctx.machine_bytes)
+    settle_censused_leaf_callee_8616(callee.coverage.boundary, _CensusedLeafCallee8616(
+        callee.coverage.boundary, ctx, dict(cast(dict, native)), tuple(sorted(spans)),
+        {address: encoded_bytes[address] for address, _size in iter(spans)},
+    ))
 
 
 @cython.ccall
@@ -7045,14 +7134,173 @@ def _feasibility_callsite_bytes_current_8616(
     ) is None
 
 
+@dataclasses.dataclass(frozen=True, )
+class _SettledFeasibilityCrossing8616:
+    """One applied feasibility crossing of a universal leaf, with what it retains.
+
+    ``seed`` is the incoming state the crossing ran under, ``reconciled`` the
+    state its exit reconciliation consumed (the incoming state with the callee
+    simulation applied), ``exits`` the callee's own per-block exit states,
+    ``fetched`` the callee bytes its byte census protected and ``producers``
+    the effect owners the simulation ran under. Everything is a private copy.
+    """
+
+    caller: IRFunctionArtifact
+    callsite_addr: int
+    callee: IRFunctionArtifact
+    boundary: ExactFunctionRangeBoundary8616
+    context: _PathCensusContext8616
+    seed: _PathState8616
+    reconciled: _PathState8616
+    fetched: frozenset[tuple[int, int]]
+    exits: dict[int, _PathState8616]
+    producers: tuple[object, ...]
+
+
+@cython.ccall
+def _universal_leaf_closure_8616(callee: object) -> SegmentEffectClosureResult8616 | None:
+    """Return ``callee`` when it is a universal leaf closure over an imported function.
+
+    Such a callee has no nested CALL and no scoped return partition, so its
+    simulation reads no proof pool but its own record and depends on its
+    imported bytes and the incoming state alone. Anything else returns ``None``.
+    """
+    if (type(callee) is not SegmentEffectClosureResult8616 or callee.callsite_addrs
+            or callee.coverage.scoped_view is not None
+            or type(callee.coverage.artifact) is not IRFunctionArtifact
+            or type(callee.coverage.boundary) is not ExactFunctionRangeBoundary8616):
+        return None
+    return callee
+
+
+@cython.ccall
+def _feasibility_crossing_context_bound_8616(
+    ctx: _PathCensusContext8616, settled: _SettledFeasibilityCrossing8616,
+) -> cython.bint:
+    """Require the settled crossing's root, image, initial bytes, services and producers.
+
+    The retained census context and this one must name the identical
+    authenticated root and image, hold equal initial bytes, carry the same
+    declared services in the same order and run under the same effect owners:
+    another authority at any position is another crossing. The proof pools
+    are not compared: a universal leaf's simulation reads no record but its
+    own, and every crossing authenticates its own record afresh.
+    """
+    old = settled.context
+    if type(old) is not _PathCensusContext8616 or old.image is not ctx.image:
+        return False
+    prior_services = cast(tuple[object, ...], old.declared_services)
+    current_services = cast(tuple[object, ...], ctx.declared_services)
+    if len(prior_services) != len(current_services):
+        return False
+    for prior, current in builtins.zip(prior_services, current_services, strict=True):
+        if prior is not current:
+            return False
+    return (operator.eq(settled.producers, _prefix_execution_producers_8616())
+            and _prefix_root_bound_8616(old, ctx)
+            and _prefix_initial_memory_equal_8616(ctx, old.initial_memory, ctx.initial_memory))
+
+
+@cython.ccall
+def _settled_feasibility_callee_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
+    instruction: IRInstr, state: _PathState8616,
+) -> _SettledFeasibilityCrossing8616 | None:
+    """Return the crossing a universal leaf settled under this state, or ``None``.
+
+    ``None`` means the callee is simulated: the closure is no universal leaf,
+    no traversal is ambient, this CALL and callee were not crossed in it, the
+    callee's imported surface is another object or no longer current, the
+    incoming state is another state, a context authority or effect owner
+    differs, or a resource bound already refused. The comparison of the two
+    incoming states is charged like the prefix seed comparison it mirrors.
+    """
+    from .native_import_surface_cache import native_boundary_source_current_8616
+    from .segment_call_preservation import traversal_feasibility_crossing_8616
+
+    callsite_addr = instruction.addr
+    if type(callsite_addr) is not int:
+        return None
+    callee = _universal_leaf_closure_8616(proof.callee)
+    if callee is None:
+        return None
+    callee_artifact = callee.coverage.artifact
+    boundary = callee.coverage.boundary
+    entry = traversal_feasibility_crossing_8616(caller, callsite_addr, callee_artifact)
+    if entry is None:
+        return None
+    settled = cast(_SettledFeasibilityCrossing8616, entry)
+    seed = settled.seed
+    ctx.work_units += (
+        len(state.registers) + len(seed.registers)
+        + len(state.memory.known) + len(seed.memory.known)
+        + len(cast(set, state.memory.unknown)) + len(cast(set, seed.memory.unknown)) + 1
+    )
+    if _census_resource_failure_8616(ctx) is not None or operator.ne(seed, state):
+        return None
+    if (settled.caller is not caller or settled.callee is not callee_artifact
+            or settled.callsite_addr != callsite_addr or settled.boundary is not boundary):
+        return None
+    if not _feasibility_crossing_context_bound_8616(ctx, settled):
+        return None
+    if not native_boundary_source_current_8616(ctx.project, boundary):
+        return None
+    return settled
+
+
+@cython.ccall
+def _settle_feasibility_crossing_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
+    instruction: IRInstr, seed: _PathState8616, reconciled: _PathState8616,
+    fetched: object, exits: object,
+) -> None:
+    """Record one applied crossing with private copies of everything it retains."""
+    from .segment_call_preservation import settle_feasibility_crossing_8616
+
+    callsite_addr = instruction.addr
+    if type(callsite_addr) is not int:
+        return
+    callee = _universal_leaf_closure_8616(proof.callee)
+    if callee is None or type(callee.coverage.boundary) is not ExactFunctionRangeBoundary8616:
+        return
+    callee_artifact = callee.coverage.artifact
+    retained: dict = {}
+    exit_state: object
+    for address, exit_state in cast(dict, exits).items():
+        retained[address] = _PathState8616(
+            dict(exit_state.registers), exit_state.memory.copy(), exit_state.direction,
+        )
+    settle_feasibility_crossing_8616(
+        caller, callsite_addr, callee_artifact,
+        _SettledFeasibilityCrossing8616(
+            caller, callsite_addr, callee_artifact, callee.coverage.boundary, ctx,
+            _PathState8616(dict(seed.registers), seed.memory.copy(), seed.direction),
+            _PathState8616(dict(reconciled.registers), reconciled.memory.copy(), reconciled.direction),
+            cast(frozenset[tuple[int, int]], fetched), retained,
+            _prefix_execution_producers_8616(),
+        ),
+    )
+
+
 @cython.ccall
 def _feasibility_call_effect_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     instruction: IRInstr, state: _PathState8616,
     *, caller_range: ScratchCallerRange8616 | None = None,
 ) -> cython.bint:
-    """Authenticate, byte-bind and simulate one nonrecursive leaf call."""
-    consumed: object
+    """Authenticate, byte-bind and simulate one nonrecursive leaf call.
+
+    Inside one dependency traversal the callee's byte census and simulation
+    are settled once per CALL, callee and incoming state
+    (``_settled_feasibility_callee_8616``). The record's authentication, the
+    code-protection check under this crossing's own protected spans and the
+    exit reconciliation run afresh at every crossing, so a stale record, a
+    changed callee surface or a new protected span refuses exactly as it did
+    when the crossing first ran. Only a crossing that applied settles.
+    """
+    consumed: _ConsumedCallBoundary8616 | None
+    settled: _SettledFeasibilityCrossing8616 | None
+    protected: object
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None or consumed.preserved_registers is None or "cs" not in consumed.preserved_registers:
         return False
@@ -7072,21 +7320,72 @@ def _feasibility_call_effect_8616(
             required = proof.required_scope
             if required is None or state.direction is not required.callsite_direction:
                 return False
-    if _census_callee_bytes_8616(ctx, proof) is not None:
-        return False
+    settled = _settled_feasibility_callee_8616(ctx, proof, artifact, instruction, state)
+    protected = None
+    if settled is None:
+        protected = frozenset(cast(set, ctx.manifest))
+        if _census_callee_bytes_8616(ctx, proof) is not None:
+            return False
+    else:
+        # A settled callee's fetched bytes stay protected under this crossing's spans.
+        cast(set, ctx.manifest).update(settled.fetched)
     if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
         return False
     # Bind this detached replay to its own authenticated caller row.
     # A parent crossing cannot authorize the scoped return partition.
     ctx.crossing_row = (block, instruction, proof)
-    derived = _callee_effects_8616(ctx, proof, state)
-    if isinstance(derived, Real16InvocationFailure8616):
+    return _apply_feasibility_callee_exit_8616(
+        ctx, proof, artifact, instruction, state, settled, consumed, protected,
+    )
+
+
+@cython.ccall
+def _apply_feasibility_callee_exit_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
+    instruction: IRInstr, state: _PathState8616, settled: _SettledFeasibilityCrossing8616 | None,
+    consumed: _ConsumedCallBoundary8616, protected: object,
+) -> cython.bint:
+    """Reconcile the callee's exits into the crossing's state and settle the crossing.
+
+    ``settled`` is ``None`` for a crossing whose callee was just simulated; it
+    then settles with private copies of its incoming state, the state the
+    reconciliation consumed, its fetched spans and its exits. Otherwise the
+    settled state is restored into ``state`` and the retained exits are
+    reconciled afresh under the record this crossing just authenticated.
+    """
+    derived: object
+    exits: object
+    return_block_addrs: object
+    reconciled: object
+    seed: object
+    if settled is None:
+        seed = _PathState8616(dict(state.registers), state.memory.copy(), state.direction)
+        derived = _callee_effects_8616(ctx, proof, state)
+        if isinstance(derived, Real16InvocationFailure8616):
+            return False
+        return_block_addrs, exits = derived
+        reconciled = _PathState8616(dict(state.registers), state.memory.copy(), state.direction)
+    else:
+        restored = settled.reconciled
+        state.registers = dict(restored.registers)
+        state.memory = restored.memory.copy()
+        state.direction = restored.direction
+        exits = {
+            address: _PathState8616(dict(exit_state.registers), exit_state.memory.copy(), exit_state.direction)
+            for address, exit_state in settled.exits.items()
+        }
+        return_block_addrs = cast(SegmentEffectClosureResult8616, proof.callee).return_block_addrs
+    if not (_feasibility_callsite_bytes_current_8616(ctx, instruction) and _reconcile_call_exit_8616(
+            proof, consumed.scope, return_block_addrs, exits, state.registers, state.memory,
+            selector_scope=consumed.selector_scope, returned_state=state,
+    ) is None):
         return False
-    return_block_addrs, exits = derived
-    return _feasibility_callsite_bytes_current_8616(ctx, instruction) and _reconcile_call_exit_8616(
-        proof, consumed.scope, return_block_addrs, exits, state.registers, state.memory,
-        selector_scope=consumed.selector_scope, returned_state=state,
-    ) is None
+    if settled is None:
+        _settle_feasibility_crossing_8616(
+            ctx, proof, caller, instruction, seed, reconciled,
+            frozenset(cast(set, ctx.manifest)) - cast(frozenset, protected), exits,
+        )
+    return True
 
 
 @cython.ccall

@@ -4,9 +4,11 @@
 Layer: Semantics.
 Responsibility: under one explicit, re-authenticated incoming near-CALL
 selector interval (``NativeNearCallEntry8616``), prove only the narrow
-theorem that *if* CS at this outgoing CALL still lies inside that interval,
-*then* the CALL's bound CS-relative control operand denotes
-``coordinates.target_addr``. The incoming context certifies a conditional
+theorem that *if* CS at this outgoing CALL lies inside the callsite's
+interval — the entry interval narrowed to the selectors under which this
+CALL fetches and takes ``coordinates.target_addr`` — *then* the CALL's
+bound CS-relative control operand denotes ``coordinates.target_addr``. The
+incoming context certifies a conditional
 entry only; CS preservation from the bound callee entry to this callsite is
 retained as an explicit typed obligation and is never discharged here.
 
@@ -34,8 +36,10 @@ retained-record and surface gates plus only the canonical native
 surfaces (raw-root rebind, entry-context consumption, mapped E8 byte
 binding) — so the seal does not repeat the full-IR serialization and
 preflight replay that the bracketing snapshot already covers.
-The only new arithmetic is closed-interval membership on the retained
-selector bounds plus the sub-1 MiB physical limit. This theorem proves no
+The only new arithmetic is that narrowing — the entry interval
+intersected with the CALL's own selector set from
+``near_call_invariant_bounds_8616`` — plus the sub-1 MiB physical limit.
+This theorem proves no
 CS preservation, reachability, ABI, stack/memory or callee preservation,
 and publishes nothing to any registry.
 Owns instruction effects, flags, branch meaning, and expression interpretation
@@ -61,6 +65,9 @@ from inertia.frontend.x86_16.near_call_entry_context import (
     NativeNearCallEntry8616,
     _live_call_encoding_8616,
     consume_native_near_call_entry_8616,
+)
+from inertia.frontend.x86_16.near_call_selector_window import (
+    near_call_invariant_bounds_8616,
 )
 from inertia.ir.core import IRBlock, IRInstr
 from inertia.ir.direct_evidence_deadline import (
@@ -96,14 +103,13 @@ __all__ = [
     "ConditionalNearCallTargetStats8616",
     "ConditionalNearCallTargetTheorem8616",
     "ConditionalNearCallTargetVerdict8616",
+    "conditional_callsite_interval_8616",
     "consume_conditional_near_call_target_8616",
     "prove_conditional_near_call_target_8616",
     "reauthenticate_conditional_near_call_target_8616",
 ]
 
-_SELECTOR_SHIFT_8616 = 4
 _SELECTOR_MAX_8616 = 0xFFFF
-_WORD_SPAN_8616 = 0x10000
 _PHYSICAL_LIMIT_8616 = 0x100000
 
 
@@ -180,10 +186,11 @@ class ConditionalNearCallTargetStats8616:
 class ConditionalCallsiteSelectorObligation8616:
     """Explicit unproved CS-preservation condition for one outgoing CALL.
 
-    The retained theorem asserts: if CS at ``callsite_addr`` remains inside
+    The retained theorem asserts: if CS at ``callsite_addr`` lies inside
     ``[selector_low, selector_high]`` — the interval authenticated by
-    ``context`` — then the bound CS-relative target equals the theorem's
-    retained ``target_addr``. Nothing here proves CS is preserved from the
+    ``context`` narrowed to the selectors under which this CALL reaches the
+    theorem's ``target_addr`` — then the bound CS-relative target equals
+    that ``target_addr``. Nothing here proves CS is preserved from the
     bound callee entry to this callsite; a caller must discharge this exact
     obligation separately before relying on the conditional equality.
     """
@@ -708,20 +715,55 @@ def _conditional_seal_8616(
 
 
 @cython.ccall
+def conditional_callsite_interval_8616(
+    context: NativeNearCallEntry8616,
+    coordinates: DirectNearCallCoordinates8616,
+) -> tuple[int, int] | None:
+    """Return the entry interval narrowed to the selectors that reach the CALL's target.
+
+    The conditional theorem holds for exactly these selectors: those of the
+    entry interval under which the CALL at ``coordinates.callsite_addr``
+    both fetches and takes ``coordinates.target_addr``, as computed by the
+    selector-window owner (``near_call_invariant_bounds_8616``). An entry
+    selector under which the destination offset wraps to another linear
+    address is not one the equality holds for, so it leaves the interval.
+    ``None`` when no selector remains, or when the entry interval is
+    malformed or the coordinates fall outside the linear model.
+    """
+    bounds: object
+    low, high = context.selector_low, context.selector_high
+    if (
+        type(low) is not int
+        or type(high) is not int
+        or not 0 <= low <= high <= _SELECTOR_MAX_8616
+    ):
+        return None
+    bounds = near_call_invariant_bounds_8616(
+        coordinates.callsite_addr, coordinates.next_addr, coordinates.target_addr,
+    )
+    if type(bounds) is not tuple:
+        return None
+    selector_low = max(low, bounds[0])
+    selector_high = min(high, bounds[1])
+    if selector_low > selector_high:
+        return None
+    return selector_low, selector_high
+
+
+@cython.ccall
 def _interval_failure_8616(
     context: NativeNearCallEntry8616,
-    target_addr: cython.longlong,
+    coordinates: DirectNearCallCoordinates8616,
 ) -> ConditionalNearCallTargetFailure8616 | None:
-    """Check the conditional theorem's own arithmetic on retained bounds.
+    """Check that the callsite interval can be formed on retained bounds.
 
-    For each selector ``s`` in ``[selector_low, selector_high]`` the proven
-    operand composition computes
-    ``(s << 4) + ((next_linear - (s << 4) + disp) & 0xFFFF)``; with
-    ``target == next_linear + disp`` that equals ``target`` exactly while
-    ``0 <= target - (s << 4) <= 0xFFFF`` for every admitted ``s``, i.e.
-    ``(high << 4) <= target <= (low << 4) + 0xFFFF``. The 1 MiB physical
+    For each selector ``s`` of the callsite interval the proven operand
+    composition computes ``(s << 4) + ((next_linear - (s << 4) + disp) &
+    0xFFFF)``; with ``target == next_linear + disp`` that equals ``target``
+    exactly while ``0 <= target - (s << 4) <= 0xFFFF``. The 1 MiB physical
     limit keeps the linear interpretation honest; a target outside any
-    single admitted window refuses rather than approximating.
+    single admitted window, or one no entry selector reaches, refuses
+    rather than approximating.
     """
     low, high = context.selector_low, context.selector_high
     if (
@@ -730,13 +772,9 @@ def _interval_failure_8616(
         or not 0 <= low <= high <= _SELECTOR_MAX_8616
     ):
         return ConditionalNearCallTargetFailure8616.INTERVAL_MALFORMED
-    if not 0 <= target_addr < _PHYSICAL_LIMIT_8616:
+    if not 0 <= coordinates.target_addr < _PHYSICAL_LIMIT_8616:
         return ConditionalNearCallTargetFailure8616.TARGET_A20_AMBIGUOUS
-    admitted = (
-        (high << _SELECTOR_SHIFT_8616) <= target_addr
-        <= (low << _SELECTOR_SHIFT_8616) + _WORD_SPAN_8616 - 1
-    )
-    if not admitted:
+    if conditional_callsite_interval_8616(context, coordinates) is None:
         return ConditionalNearCallTargetFailure8616.TARGET_OUTSIDE_INTERVAL
     return None
 
@@ -832,7 +870,7 @@ def _post_auth_gates_8616(
     )
     if failure is not None:
         return failure, None, binding.shape
-    failure = _interval_failure_8616(context, coordinates.target_addr)
+    failure = _interval_failure_8616(context, coordinates)
     if failure is not None:
         return failure, None, binding.shape
     if direct_evidence_deadline_expired_8616(project):
@@ -893,9 +931,10 @@ def prove_conditional_near_call_target_8616(
     """Prove the conditional CS-interval target theorem for one outgoing CALL.
 
     The theorem is conditional on the authenticated incoming near-CALL
-    ``context``: if CS at this outgoing callsite remains inside the
-    context's selector interval, the bound CS-relative target equals
-    ``coordinates.target_addr``. Identity gates reject foreign roots,
+    ``context``: if CS at this outgoing callsite lies in the callsite's
+    interval — the context's selector interval narrowed to the selectors
+    under which the CALL fetches and reaches ``coordinates.target_addr`` —
+    the bound CS-relative target equals that address. Identity gates reject foreign roots,
     blocks and instructions; the identical raw artifact is re-bound against
     a fresh native import; the context is re-authenticated with its own
     retained ``callsite_index``; the canonical direct-near binding runs as
@@ -974,8 +1013,12 @@ def _conditional_theorem_8616(
     Shared by the public factory and the scope-owned final derivation so
     identical surfaces always produce a structurally identical record —
     retained scalars, selector obligation and stats never diverge between
-    the two construction paths.
+    the two construction paths. The interval is the callsite's, the entry
+    interval narrowed to the selectors that reach the target.
     """
+    interval = conditional_callsite_interval_8616(context, coordinates)
+    assert interval is not None  # the interval gate refused an empty one
+    selector_low, selector_high = interval
     return ConditionalNearCallTargetTheorem8616(
         verdict=ConditionalNearCallTargetVerdict8616.CONDITIONAL,
         failure=None,
@@ -988,14 +1031,14 @@ def _conditional_theorem_8616(
         obligation=ConditionalCallsiteSelectorObligation8616(
             context=context,
             callsite_addr=coordinates.callsite_addr,
-            selector_low=context.selector_low,
-            selector_high=context.selector_high,
+            selector_low=selector_low,
+            selector_high=selector_high,
         ),
         callsite_addr=coordinates.callsite_addr,
         next_addr=coordinates.next_addr,
         target_addr=coordinates.target_addr,
-        selector_low=context.selector_low,
-        selector_high=context.selector_high,
+        selector_low=selector_low,
+        selector_high=selector_high,
         shape=shape,
     )
 
@@ -1018,13 +1061,15 @@ class _ScopedFreshTheorem8616:
     ``STAGED`` reports only that the staged canonical gates passed; the
     enclosing census still owes its final whole-census native/graph/dependency
     seals and the callback-free final derivation before the retained theorem
-    may promote into a conditional preservation step.
+    may promote into a conditional preservation step. ``failure`` is the
+    staged gates' own typed refusal of a ``REFUSED`` result.
     """
 
     status: _ScopedTargetStage8616
     theorem: ConditionalNearCallTargetTheorem8616 | None = field(
         default=None, compare=False, repr=False,
     )
+    failure: ConditionalNearCallTargetFailure8616 | None = None
 
     def __bool__(self) -> cython.bint:
         """Reject staged evidence used as an admitted proof."""
@@ -1040,11 +1085,12 @@ def _staged_target_binding_8616(
     block: IRBlock,
     instruction: IRInstr,
     coordinates: DirectNearCallCoordinates8616,
-) -> DirectNearCallTargetBinding8616 | None:
+) -> tuple[DirectNearCallTargetBinding8616 | None, ConditionalNearCallTargetFailure8616 | None]:
     """Check canonical operand, native E8 binding and interval within a census.
 
     Both fresh and retained staging use these gates. The result remains
     provisional until the caller seals the complete native and owned census.
+    Returns the binding, or ``None`` with the refusing gate's own typed cause.
     """
     binding = prove_direct_near_call_target_binding_at_coordinates_8616(
         project,
@@ -1053,13 +1099,13 @@ def _staged_target_binding_8616(
         coordinates=coordinates,
     )
     if direct_evidence_deadline_expired_8616(project):
-        return None
+        return None, ConditionalNearCallTargetFailure8616.REQUEST_EXPIRED
     if (
         binding.verdict is not DirectNearCallTargetBindingVerdict8616.PROVEN
         and binding.failure
         is not DirectNearCallTargetBindingFailure8616.SELECTOR_WINDOW_UNPROVED
     ):
-        return None
+        return None, ConditionalNearCallTargetFailure8616.PREFLIGHT_REFUSED
     if not direct_near_call_target_is_bound_8616(
         project,
         coordinates.callsite_addr,
@@ -1067,10 +1113,13 @@ def _staged_target_binding_8616(
         coordinates.target_addr,
         CallsiteMachineFrameKind8616.NEAR,
     ):
-        return None
-    if _interval_failure_8616(context, coordinates.target_addr) is not None:
-        return None
-    return None if direct_evidence_deadline_expired_8616(project) else binding
+        return None, ConditionalNearCallTargetFailure8616.TARGET_BYTES_UNBOUND
+    failure = _interval_failure_8616(context, coordinates)
+    if failure is not None:
+        return None, failure
+    if direct_evidence_deadline_expired_8616(project):
+        return None, ConditionalNearCallTargetFailure8616.REQUEST_EXPIRED
+    return binding, None
 
 
 @cython.ccall
@@ -1093,19 +1142,24 @@ def _staged_fresh_theorem_8616(
     passes; refused input can never mint a theorem.
     """
     binding: object
-    refused = _ScopedFreshTheorem8616(_ScopedTargetStage8616.REFUSED)
-    if _surface_identity_failure_8616(
+    failure: object
+    failure = _surface_identity_failure_8616(
         project, artifact, context, block, instruction, coordinates,
-    ) is not None:
-        return refused
+    )
+    if failure is not None:
+        return _ScopedFreshTheorem8616(
+            _ScopedTargetStage8616.REFUSED, failure=failure,
+        )
     bound_context = cast(NativeNearCallEntry8616, context)
     bound_coordinates = cast(DirectNearCallCoordinates8616, coordinates)
-    binding = _staged_target_binding_8616(
+    binding, failure = _staged_target_binding_8616(
         project, bound_context, cast(IRBlock, block),
         cast(IRInstr, instruction), bound_coordinates,
     )
     if binding is None:
-        return refused
+        return _ScopedFreshTheorem8616(
+            _ScopedTargetStage8616.REFUSED, failure=failure,
+        )
     return _ScopedFreshTheorem8616(
         _ScopedTargetStage8616.STAGED,
         _conditional_theorem_8616(
@@ -1154,7 +1208,7 @@ def _staged_scoped_theorem_8616(
         project, artifact, context, block, instruction, coordinates,
     ) is not None:
         return _ScopedTargetStage8616.REFUSED
-    binding = _staged_target_binding_8616(
+    binding, _refusal = _staged_target_binding_8616(
         project, bound_context, cast(IRBlock, block), cast(IRInstr, instruction), coordinates,
     )
     return _ScopedTargetStage8616.STAGED if binding is not None else _ScopedTargetStage8616.REFUSED
@@ -1212,7 +1266,7 @@ def _derive_final_scoped_theorem_8616(
     shape = _operand_shape_outcome_8616(bound_block, operand, coordinates)
     if isinstance(shape, DirectNearCallTargetBinding8616):
         return False
-    if _interval_failure_8616(bound_context, coordinates.target_addr) is not None:
+    if _interval_failure_8616(bound_context, coordinates) is not None:
         return False
     fresh = _conditional_theorem_8616(
         bound_context, bound_artifact, bound_block, bound_instruction,
@@ -1238,20 +1292,24 @@ def _theorem_coordinate_facts_8616(
         for value in iter((callsite, next_addr, target, low, high))
     ):
         return None
-    if not all((
-        obligation.context is context,
-        operator.eq(obligation.callsite_addr, callsite),
-        operator.eq(obligation.selector_low, low),
-        operator.eq(obligation.selector_high, high),
-        operator.eq(low, context.selector_low),
-        operator.eq(high, context.selector_high),
-    )):
-        return None
     if not (
         type(callsite) is int
         and type(next_addr) is int
         and type(target) is int
     ):
+        return None
+    if not all((
+        obligation.context is context,
+        operator.eq(obligation.callsite_addr, callsite),
+        operator.eq(obligation.selector_low, low),
+        operator.eq(obligation.selector_high, high),
+        operator.eq(
+            (low, high),
+            conditional_callsite_interval_8616(
+                context, DirectNearCallCoordinates8616(callsite, next_addr, target),
+            ),
+        ),
+    )):
         return None
     if next_addr <= callsite or callsite < 0 or target < 0:
         return None

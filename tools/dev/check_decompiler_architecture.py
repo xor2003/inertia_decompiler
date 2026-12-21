@@ -97,6 +97,10 @@ _POSTPROCESS_LEGACY_IMPORT_ALLOWLIST: dict[str, frozenset[str]] = {
             # Compatibility-only edge: Lowering proves whether an existing GP
             # call result can be read; the bridge must not clone a live call.
             "inertia.lowering.runtime_call_results",
+            # Veto-only edge: Lowering classifies a generated runtime accessor
+            # (no machine callee); the legacy bridge may only refuse to
+            # rematerialize its address expression as a call argument.
+            "inertia.lowering.runtime_memory_helpers",
             # Veto-only edge: consume Lowering's scalar-return eligibility;
             # the bridge cannot narrow a proven DX:AX capture into AX.
             "inertia.lowering.call_return_selectors",

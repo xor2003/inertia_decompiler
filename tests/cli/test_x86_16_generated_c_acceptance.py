@@ -14,7 +14,7 @@ def test_generated_c_acceptance_rejects_address_taken_unresolved_temporary(monke
     monkeypatch.setattr(
         cli_core,
         "_collect_recompilation_payloads_8616",
-        lambda accepted_payload: ([("portable-flat", accepted_payload)], None),
+        lambda accepted_payload, **_kwargs: ([("portable-flat", accepted_payload)], None),
     )
 
     result = cli_core._validated_generated_c_acceptance_8616(
@@ -34,7 +34,7 @@ def test_generated_c_acceptance_rejects_unresolved_temporaries_with_stable_valid
     monkeypatch.setattr(
         cli_core,
         "_collect_recompilation_payloads_8616",
-        lambda accepted_payload: ([("portable-flat", accepted_payload)], None),
+        lambda accepted_payload, **_kwargs: ([("portable-flat", accepted_payload)], None),
     )
 
     payload = "unsigned short escaped = vvar_18;\n\nvoid unknown_binary_function(void)\n{\n}\n"
@@ -55,7 +55,7 @@ def test_generated_c_acceptance_allows_declared_virtual_temporary(monkeypatch):
     monkeypatch.setattr(
         cli_core,
         "_collect_recompilation_payloads_8616",
-        lambda accepted_payload: ([("portable-flat", accepted_payload)], None),
+        lambda accepted_payload, **_kwargs: ([("portable-flat", accepted_payload)], None),
     )
 
     payload = "unsigned short f(void)\n{\n    unsigned short vvar_18;\n    vvar_18 = 7;\n    return vvar_18;\n}\n"
@@ -70,6 +70,83 @@ def test_generated_c_acceptance_allows_declared_virtual_temporary(monkeypatch):
 
     assert result.status == "ok"
     assert result.blocker is None
+
+
+_MACHINE_READ_SOURCE = (
+    "struct bits\n{\n    unsigned short word;\n};\n\n"
+    "int f(void)\n{\n"
+    "    struct bits local_e;\n"
+    "    return (local_e.word & 0xfff8) | 5;\n"
+    "}\n"
+)
+
+
+def _machine_read_snapshot() -> dict[str, dict[str, object]]:
+    """Return a stable snapshot whose final AST reads frame bytes the machine reads undefined."""
+    snapshot = _stable_snapshot()
+    snapshot["postprocess"]["machine_uninitialized_read_count"] = 1
+    return snapshot
+
+
+def test_generated_c_acceptance_keeps_an_uninitialized_read_fatal_without_machine_evidence() -> None:
+    result = cli_core._validated_generated_c_acceptance_8616(
+        status="ok",
+        payload=_MACHINE_READ_SOURCE,
+        tail_validation_snapshot=_stable_snapshot(),
+        tail_validation_enabled=True,
+        expected_validation_stages=("structuring", "postprocess"),
+        emit_failure_diagnostics=False,
+    )
+
+    assert result.status == "validation_failed"
+    assert "uninitialized" in result.blocker
+
+
+def test_generated_c_acceptance_tolerates_the_uninitialized_reads_the_machine_program_makes() -> None:
+    result = cli_core._validated_generated_c_acceptance_8616(
+        status="ok",
+        payload=_MACHINE_READ_SOURCE,
+        tail_validation_snapshot=_machine_read_snapshot(),
+        tail_validation_enabled=True,
+        expected_validation_stages=("structuring", "postprocess"),
+        emit_failure_diagnostics=False,
+    )
+
+    assert result.status == "ok"
+    assert result.blocker is None
+    assert result.validated_payload_hash == result.gcc_checked_payload_hash
+
+
+def test_generated_c_acceptance_reads_the_machine_evidence_of_the_final_stage_only() -> None:
+    """A read the structuring AST made and a later stage removed no longer authorizes tolerance."""
+    snapshot = _stable_snapshot()
+    snapshot["structuring"]["machine_uninitialized_read_count"] = 1
+
+    result = cli_core._validated_generated_c_acceptance_8616(
+        status="ok",
+        payload=_MACHINE_READ_SOURCE,
+        tail_validation_snapshot=snapshot,
+        tail_validation_enabled=True,
+        expected_validation_stages=("structuring", "postprocess"),
+        emit_failure_diagnostics=False,
+    )
+
+    assert result.status == "validation_failed"
+    assert "uninitialized" in result.blocker
+
+
+def test_conditional_c_tolerates_the_uninitialized_reads_the_machine_program_makes(
+    monkeypatch, conditional_snapshot
+):
+    conditional_snapshot["postprocess"]["machine_uninitialized_read_count"] = 2
+    result = cli_core._validated_generated_c_acceptance_8616(
+        status="ok", payload=_MACHINE_READ_SOURCE,
+        tail_validation_snapshot=conditional_snapshot, tail_validation_enabled=True,
+        expected_validation_stages=("structuring", "postprocess"), emit_failure_diagnostics=False,
+    )
+    assert result.status == "conditional"
+    assert result.blocker is None
+    assert result.validated_payload_hash == result.gcc_checked_payload_hash
 
 
 import pytest
@@ -94,7 +171,7 @@ def conditional_snapshot(attached):
 
 def test_conditional_c_keeps_compiler_checks_without_global_pass(monkeypatch, conditional_snapshot):
     calls = []
-    def compile_payload(payload):
+    def compile_payload(payload, **_kwargs):
         calls.append(payload)
         return [("portable-flat", payload)], None
     monkeypatch.setattr(cli_core, "_collect_recompilation_payloads_8616", compile_payload)
@@ -150,7 +227,7 @@ def test_conditional_acceptance_refuses_incomplete_or_changed_premises(monkeypat
 
 @pytest.mark.parametrize("compiler", ["failed", "hash_mismatch", "empty"])
 def test_conditional_c_does_not_bypass_recompilation(monkeypatch, conditional_snapshot, compiler):
-    def compile_payload(payload):
+    def compile_payload(payload, **_kwargs):
         if compiler == "failed":
             return [], "compiler rejected C"
         if compiler == "empty":

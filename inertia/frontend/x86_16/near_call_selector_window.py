@@ -61,9 +61,12 @@ class NearCallSelectorWindow8616:
     """Proven closed selector interval for one exact near-CALL premise.
 
     Every selector in ``[selector_low, selector_high]`` fetches the bound
-    instruction entirely inside its CS window below 1 MiB and decodes the
-    same ``target_addr`` (the raw ``next_addr + displacement`` linear
-    destination). ``premise`` is the retained source-bound identity a
+    instruction entirely inside its CS window below 1 MiB and takes it to
+    the same ``target_addr`` (the raw ``next_addr + displacement`` linear
+    destination), and no other selector does both: the interval is the
+    intersection of the fetch window and the target window, so a selector
+    that fetches the CALL but wraps its destination is outside it.
+    ``premise`` is the retained source-bound identity a
     consumer re-binds by identity, never a copied coordinate claim.
     ``callee_addr`` records the premise's bound (possibly normalized)
     callee coordinate separately from the raw decoded destination.
@@ -152,9 +155,10 @@ def project_near_call_selector_window_8616(
     refuses separately. Only the exact unprefixed ``E8`` word form is
     admitted; far, ``66 E8``, prefixed, or malformed extents refuse
     honestly. The admitted selectors are exactly those whose CS window
-    contains every instruction byte below 1 MiB; the raw decoded
-    destination must then be identical under every admitted selector,
-    otherwise the whole projection refuses.
+    contains every instruction byte below 1 MiB and in which the raw decoded
+    destination is the taken destination: the intersection of the fetch
+    window and the target window, refused only when that intersection is
+    empty.
     """
     coordinates: object
     reproven: object
@@ -216,10 +220,16 @@ def project_near_call_selector_window_8616(
     )
 
 
-def near_call_invariant_bounds_8616(
-    callsite_addr: object, next_addr: int, target_addr: object,
+def near_call_fetch_bounds_8616(
+    callsite_addr: object, next_addr: int,
 ) -> tuple[int, int] | NearCallSelectorWindowFailure8616:
-    """Check every legal CS for an already authenticated E8 rel16 encoding."""
+    """Return the selectors whose CS window fetches the whole CALL below 1 MiB.
+
+    A selector ``s`` fetches an instruction from ``callsite_addr`` up to
+    ``next_addr`` (exclusive) exactly when ``(s << 4) <= callsite_addr`` and
+    ``next_addr <= (s << 4) + 0x10000``. The fetch window alone says nothing
+    about where a relative destination lands under those selectors.
+    """
     if (
         type(callsite_addr) is not int
         or callsite_addr < 0
@@ -228,22 +238,63 @@ def near_call_invariant_bounds_8616(
         return NearCallSelectorWindowFailure8616.FETCH_EXTENT_INVALID
     if next_addr > _PHYSICAL_LIMIT_8616:
         return NearCallSelectorWindowFailure8616.FETCH_A20_AMBIGUOUS
-    if type(target_addr) is not int or not 0 <= target_addr < _PHYSICAL_LIMIT_8616:
-        return NearCallSelectorWindowFailure8616.TARGET_A20_AMBIGUOUS
-    # A selector s legally fetches all bytes iff
-    # (s << 4) <= callsite_addr and next_addr <= (s << 4) + 0x10000, with
-    # the A20 limit already excluded above. The decoded destination is
-    # (s << 4) + ((target_addr - (s << 4)) & 0xFFFF); it equals the bound
-    # target_addr exactly while 0 <= target_addr - (s << 4) <= 0xFFFF.
     selector_low = (max(0, next_addr - _WORD_SPAN_8616) + 0xF) >> _SELECTOR_SHIFT_8616
     selector_high = (
         min(callsite_addr, _SELECTOR_BASE_MAX_8616) >> _SELECTOR_SHIFT_8616
     )
     if selector_low > selector_high:
         return NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY
-    if not (
-        (selector_high << _SELECTOR_SHIFT_8616) <= target_addr
-        <= (selector_low << _SELECTOR_SHIFT_8616) + _WORD_SPAN_8616 - 1
-    ):
-        return NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT
     return selector_low, selector_high
+
+
+def near_call_invariant_bounds_8616(
+    callsite_addr: object, next_addr: int, target_addr: object,
+) -> tuple[int, int] | NearCallSelectorWindowFailure8616:
+    """Return the selectors under which an authenticated E8 rel16 reaches ``target_addr``.
+
+    Under selector ``s`` the CALL fetches as in ``near_call_fetch_bounds_8616``
+    and its taken destination is ``(s << 4) + ((target_addr - (s << 4)) &
+    0xFFFF)``; that equals the decoded ``target_addr`` exactly while
+    ``(s << 4) <= target_addr <= (s << 4) + 0xFFFF``. The answer is the
+    intersection of the fetch window and that target window: the whole set of
+    selectors that both fetch the instruction and land on the decoded target,
+    with the 1 MiB physical limit already excluded. It refuses only when that
+    set is empty.
+    """
+    if type(target_addr) is not int or not 0 <= target_addr < _PHYSICAL_LIMIT_8616:
+        return NearCallSelectorWindowFailure8616.TARGET_A20_AMBIGUOUS
+    bounds = near_call_fetch_bounds_8616(callsite_addr, next_addr)
+    if isinstance(bounds, NearCallSelectorWindowFailure8616):
+        return bounds
+    fetch_low, fetch_high = bounds
+    target_low = (max(0, target_addr - _WORD_SPAN_8616 + 1) + 0xF) >> _SELECTOR_SHIFT_8616
+    selector_low = max(fetch_low, target_low)
+    selector_high = min(fetch_high, target_addr >> _SELECTOR_SHIFT_8616)
+    if selector_low > selector_high:
+        return NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY
+    return selector_low, selector_high
+
+
+def near_call_uniform_fetch_bounds_8616(
+    callsite_addr: object, next_addr: int, target_addr: object,
+) -> tuple[int, int] | NearCallSelectorWindowFailure8616:
+    """Return the fetch window only when every fetching selector reaches the target.
+
+    Interim contract of the byte-proven helper certificate
+    (``_helper_chain_failure_8616``): the entry-jump theorem still
+    quantifies over the whole fetch window of a discharged call, so that
+    certificate may not narrow. It moves to
+    ``near_call_invariant_bounds_8616`` once the theorem carries each
+    discharged call's selector set.
+    """
+    fetch = near_call_fetch_bounds_8616(callsite_addr, next_addr)
+    if isinstance(fetch, NearCallSelectorWindowFailure8616):
+        return fetch
+    reached = near_call_invariant_bounds_8616(callsite_addr, next_addr, target_addr)
+    if isinstance(reached, NearCallSelectorWindowFailure8616):
+        if reached is NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY:
+            return NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT
+        return reached
+    if reached != fetch:
+        return NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT
+    return fetch

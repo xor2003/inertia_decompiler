@@ -47,6 +47,7 @@ from inertia.semantics.conditional_near_call_target import (
     ConditionalNearCallTargetStats8616,
     ConditionalNearCallTargetTheorem8616,
     ConditionalNearCallTargetVerdict8616,
+    conditional_callsite_interval_8616,
     consume_conditional_near_call_target_8616,
     prove_conditional_near_call_target_8616,
 )
@@ -379,8 +380,14 @@ def test_forged_outgoing_bytes_refuse_target_binding() -> None:
     assert theorem.failure is _FAILURE.ROOT_REIMPORT_MISMATCH
 
 
-def test_target_outside_interval_refuses() -> None:
-    """A target below the authenticated interval's highest window refuses."""
+def test_target_wrapping_under_some_entry_selectors_narrows_the_interval() -> None:
+    """A target that wraps under the highest entry selectors leaves them out.
+
+    The CALL at 0x1110 reaches 0x1008 from selector 0x100 downward; under
+    0x101 to 0x110 the destination offset wraps and the CALL lands at
+    0x11008. The theorem is conditional on the interval that reaches the
+    target, [0, 0x100], which is inside the entry interval [0, 0x110].
+    """
     image = bytearray(0x114)
     image[0x008] = 0xC3  # leaf RET at 0x1008
     image[0x100:0x103] = bytes.fromhex("e80d00")  # 0x1100: call -> 0x1110
@@ -391,10 +398,36 @@ def test_target_outside_interval_refuses() -> None:
         root_end=0x1114, outgoing=0x1110, next_addr=0x1113, target=_LEAF,
     )
     assert (surface.context.selector_low, surface.context.selector_high) == (0, 0x110)
+    # The next IP is 0x1113 minus the segment base; the displacement is -267.
+    # Under selector 0x110 the sum wraps to 0xff08, one 64 KiB bank above
+    # the decoded target; under 0x100 it stays at offset 8.
+    assert (0x110 << 4) + ((0x13 + 0xFEF5) & 0xFFFF) == 0x11008
+    assert (0x100 << 4) + ((0x113 + 0xFEF5) & 0xFFFF) == 0x1008
+    assert conditional_callsite_interval_8616(surface.context, surface.coordinates) == (0, 0x100)
     theorem = _prove(surface)
-    assert theorem.verdict is ConditionalNearCallTargetVerdict8616.REFUSED
-    assert theorem.failure is _FAILURE.TARGET_OUTSIDE_INTERVAL
-    assert theorem.stats.classified_fact_count == 1
+    assert theorem.verdict is ConditionalNearCallTargetVerdict8616.CONDITIONAL, theorem.to_dict()
+    assert theorem.failure is None
+    assert (theorem.selector_low, theorem.selector_high) == (0, 0x100)
+    assert theorem.obligation is not None
+    assert (theorem.obligation.selector_low, theorem.obligation.selector_high) == (0, 0x100)
+    assert not theorem.obligation.admits_selector(0x101)
+    assert _consume(surface, theorem)
+    # A record claiming the wider entry interval is not the proved theorem.
+    widened = replace(
+        theorem, selector_high=0x110,
+        obligation=replace(theorem.obligation, selector_high=0x110),
+    )
+    assert not _consume(surface, widened)
+
+
+def test_callsite_interval_is_empty_when_no_entry_selector_reaches_the_target() -> None:
+    """Selectors that cannot reach the target leave nothing to be conditional on."""
+    surface = _surface()
+    assert conditional_callsite_interval_8616(surface.context, surface.coordinates) == (0, 0x100)
+    # The CALL at 0x1010 reaches 0x1008 from 0x100 downward; an interval that
+    # holds only 0x101 to 0x110 does not meet that set.
+    apart = replace(surface.context, selector_low=0x101, selector_high=0x110)
+    assert conditional_callsite_interval_8616(apart, surface.coordinates) is None
 
 
 def test_expired_deadline_refuses() -> None:

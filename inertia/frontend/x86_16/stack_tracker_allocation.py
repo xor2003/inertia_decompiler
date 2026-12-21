@@ -19,6 +19,8 @@ from typing import Any, Protocol, cast
 import cython
 import pyvex
 from angr.analyses.stack_pointer_tracker import (
+    Constant,
+    OffsetVal,
     StackPointerTracker,
     StackPointerTrackerState,
 )
@@ -71,23 +73,46 @@ def _bind_proven_call_target_8616(
     )
 
 
+def _proved_release_8616(
+    tracker: StackPointerTracker, target: int, allocation_size: int | None, return_addr: int,
+) -> int | None:
+    """Return the stack bytes Semantics proves this probe call releases, else None."""
+    from inertia.semantics.call_stack_coordinates import proven_stack_probe_release_8616
+
+    if allocation_size is None:
+        return None
+    return proven_stack_probe_release_8616(tracker.project, target, allocation_size, return_addr)
+
+
+def _released_coordinate_8616(
+    state: StackPointerTrackerState, sp_offset: int, release: int | None,
+) -> object:
+    """Return the tracked SP less a release; None where no scalar coordinate holds."""
+    if release is None:
+        return None
+    before = state.regs.get(sp_offset)
+    if not isinstance(before, (OffsetVal, Constant)):
+        return None
+    return before - Constant(release)
+
+
 def _apply_allocation(
     tracker: StackPointerTracker, transfer: NativeCallTransfer8616,
     state: StackPointerTrackerState, callsite: object,
 ) -> None:
-    """Keep guarded allocation identities from becoming scalar SP proofs.
+    """Project a proved probe release; every other guarded call loses the scalar SP.
 
-    Semantics proves a registered probe's release
-    (``proven_stack_probe_allocation_8616``), and this adapter still invalidates
-    the scalar stack coordinate instead of shifting it by that word: a scalar
-    SP makes the native code generator resolve the argument pushes behind the
-    probe into plain stores to stack variables, and the call-input lowering
-    then loses the pushed values. The projection lands only together with a
-    lowering that reads those stores; until then the CALL stays and its
-    coordinate is refused. Ordinary calls stay intact.
+    Semantics admits a release only for a measured request to a registered probe whose
+    failure path cannot return to the call's continuation
+    (``proven_stack_probe_release_8616``). The native transfer models the CALL as
+    balanced, so the caller's stack coordinate is the tracked value less that release.
+    An unmeasured request, a failure path that may come back, or an unknown coordinate
+    still invalidates the scalar SP: no coordinate is better than a wrong one. The CALL
+    itself stays in every case. Ordinary calls stay intact.
     """
     bound: object
     candidate: object
+    release: int | None
     vex = transfer.vex
     if tracker.project.arch.name != "86_16" or vex.jumpkind != "Ijk_Call" or callsite is None:
         return
@@ -109,7 +134,11 @@ def _apply_allocation(
         for entry in iter(bound_block.instrs)
     )
     if allocating:
-        state.put(sp_offset, None, force=True)
+        release = (
+            None if candidate is None
+            else _proved_release_8616(tracker, target, candidate.allocation_size, vex.addr + vex.size)
+        )
+        state.put(sp_offset, _released_coordinate_8616(state, sp_offset, release), force=True)
 
 
 _TRACKER_INIT_PATCHED_8616 = False

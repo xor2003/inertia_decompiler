@@ -6,7 +6,11 @@ Responsibility: replace a structured ``low | (high << 8)`` projection with
 the canonical stack scalar value only when instruction provenance, the exact
 Alias load range, and the BP-to-entry-SP coordinate registry all agree.
 Pointer owners yield guest offset bits through the owned storage bridge;
-their host C addresses must never replace machine integer word values.
+their host C addresses must never replace machine integer word values. One
+exception is a proven near pointer that is the function's whole returned value
+under a directly type-compatible declared return type: the pointer itself is
+returned. Nested expressions, integer uses and AST nodes shared by several
+slots keep the guest scalar projection.
 Consumes alias, widening, and typed facts. Unproven candidates are retained and
 reported as typed refusals.
 Do not recover semantics from COD, source, assembly, or rendered C text.
@@ -23,14 +27,17 @@ from enum import StrEnum
 from typing import Protocol, cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType
+from angr.sim_type import SimType, SimTypePointer
 from angr.sim_variable import SimStackVariable
 
 from inertia.alias.stack_memory_ssa_contracts import (
     StackMemoryAliasFactKind8616,
     StackMemorySSAAliasArtifact8616,
 )
-from inertia.lowering.c_ast_utils import _replace_c_children_8616
+from inertia.lowering.c_ast_utils import (
+    _iter_c_node_occurrences_8616,
+    _replace_c_children_8616,
+)
 
 from .instruction_bp_stack_access import (
     InstructionBpStackAccess8616,
@@ -154,6 +161,38 @@ def _word_load_candidates_8616(
     }, key=lambda fact: (fact.displacement, fact.size, fact.kind.value)))
 
 
+def _direct_return_value_ids_8616(root: object) -> frozenset:
+    """Return the identities of values a ``Return`` statement uses as its whole result.
+
+    Only an unshared node qualifies. A node referenced from several slots may
+    also feed an integer or nested use, so every occurrence of a shared node
+    keeps the guest scalar projection.
+    """
+    occurrences: dict = {}
+    returned: set = set()
+    for node in builtins.iter(_iter_c_node_occurrences_8616(root)):
+        identity = id(node)
+        occurrences[identity] = occurrences.get(identity, 0) + 1
+        if isinstance(node, structured_c.CReturn) and node.retval is not None:
+            returned.add(id(node.retval))
+    unshared: set = set()
+    for identity in returned:
+        if occurrences.get(identity) == 1:
+            unshared.add(identity)
+    return frozenset(unshared)
+
+
+@cython.ccall
+def _owner_pointer_node_8616(owner: structured_c.CVariable, codegen: object) -> structured_c.CVariable:
+    """Return a fresh value node for one pointer owner, leaving the owner node unshared."""
+    return structured_c.CVariable(
+        owner.variable,
+        unified_variable=owner.unified_variable,
+        variable_type=owner.variable_type,
+        codegen=codegen,
+    )
+
+
 @cython.ccall
 def _owner_represents_word_value_8616(owner: structured_c.CVariable) -> cython.bint:
     """Require all loaded bits in the C value, independently of slot padding."""
@@ -178,6 +217,8 @@ class _StackWordRecomposition8616:
     raw_fact_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
     refusals: object = field(default_factory=list)
+    #: Identities of unshared nodes that are a return statement's whole value.
+    direct_return_ids: object = field(default_factory=frozenset)
 
     @cython.ccall
     def _refuse(
@@ -196,10 +237,41 @@ class _StackWordRecomposition8616:
         )
 
     @cython.ccall
+    def _declared_return_type(self) -> object:
+        """Return the prototype return type, or None without a declared prototype.
+
+        Dynamic boundary: ``codegen.cfunc`` is an angr structured function whose
+        ``functy`` is the declared ``SimTypeFunction`` prototype, so the emitted
+        signature's return type is read dynamically.
+        """
+        cfunc: object
+        functy: object
+        cfunc = getattr(self.codegen, "cfunc", None)
+        functy = getattr(cfunc, "functy", None)
+        return getattr(functy, "returnty", None)
+
+    @cython.ccall
+    def _preserves_returned_pointer(
+        self, node: object, owner: structured_c.CVariable,
+    ) -> cython.bint:
+        """Return whether the owner's near pointer is the function's whole returned value.
+
+        The recomposition must be the unshared operand of a ``Return`` and the
+        declared return type must be the owner's pointer type itself. Any
+        nested expression, integer use or shared node keeps the scalar bridge.
+        """
+        declared: object
+        if id(node) not in self.direct_return_ids or not isinstance(owner.variable_type, SimTypePointer):
+            return False
+        declared = self._declared_return_type()
+        return declared is not None and operator.eq(owner.variable_type, declared)
+
+    @cython.ccall
     def _materialized_word_value(
         self,
         owner: structured_c.CExpression,
         instruction_addrs: object = frozenset(),
+        preserve_pointer: cython.bint = False,
     ) -> structured_c.CExpression | None:
         """Return the guest scalar storage value for one proven word owner.
 
@@ -208,8 +280,13 @@ class _StackWordRecomposition8616:
         Non-pointer owners pass through unchanged. The caller's word-width
         gate rejects wider pointer owners before this projection; a missing
         storage projection retains the original expression with a typed refusal.
+        A directly returned near pointer is carried unchanged through a fresh
+        node, which leaves the canonical owner node unshared.
         """
         projected: object
+        if preserve_pointer:
+            self.materialized_count += 1
+            return _owner_pointer_node_8616(owner, self.codegen)
         projected = project_pointer_storage_value_8616(self.codegen, owner, 2)
         if projected is None:
             self._refuse(
@@ -242,7 +319,10 @@ class _StackWordRecomposition8616:
             if not _owner_represents_word_value_8616(logical_owner.cvar):
                 self._refuse(StackWordLoadRefusalKind8616.VALUE_WIDTH_UNPROVEN)
                 return node
-            value = self._materialized_word_value(logical_owner.cvar)
+            value = self._materialized_word_value(
+                logical_owner.cvar,
+                preserve_pointer=self._preserves_returned_pointer(node, logical_owner.cvar),
+            )
             return node if value is None else value
         self._refuse(
             StackWordLoadRefusalKind8616.NO_INSTRUCTION_PROVENANCE,
@@ -317,7 +397,10 @@ class _StackWordRecomposition8616:
             if not _owner_represents_word_value_8616(direct_owner):
                 self._refuse(StackWordLoadRefusalKind8616.VALUE_WIDTH_UNPROVEN, instruction_addrs)
                 return node
-            value = self._materialized_word_value(direct_owner, instruction_addrs)
+            value = self._materialized_word_value(
+                direct_owner, instruction_addrs,
+                preserve_pointer=self._preserves_returned_pointer(node, direct_owner),
+            )
             return node if value is None else value
         if not isinstance(low, structured_c.CVariable):
             self._refuse(
@@ -349,7 +432,10 @@ class _StackWordRecomposition8616:
         if not _owner_represents_word_value_8616(resolution.cvar):
             self._refuse(StackWordLoadRefusalKind8616.VALUE_WIDTH_UNPROVEN, instruction_addrs)
             return node
-        value = self._materialized_word_value(resolution.cvar, instruction_addrs)
+        value = self._materialized_word_value(
+            resolution.cvar, instruction_addrs,
+            preserve_pointer=self._preserves_returned_pointer(node, resolution.cvar),
+        )
         return node if value is None else value
 
     def _operand_gates(self, low: object, high: object) -> cython.bint:
@@ -382,7 +468,10 @@ class _StackWordRecomposition8616:
             if not _owner_represents_word_value_8616(projected_owner):
                 self._refuse(StackWordLoadRefusalKind8616.VALUE_WIDTH_UNPROVEN)
                 return node
-            value = self._materialized_word_value(projected_owner)
+            value = self._materialized_word_value(
+                projected_owner,
+                preserve_pointer=self._preserves_returned_pointer(node, projected_owner),
+            )
             return node if value is None else value
         recomposition = recognize_stack_word_recomposition_8616(node)
         if recomposition is None:
@@ -407,7 +496,10 @@ class _StackWordRecomposition8616:
             return node
         canonical_owner = self._canonical_owner(load)
         if canonical_owner is not None:
-            value = self._materialized_word_value(canonical_owner, instruction_addrs)
+            value = self._materialized_word_value(
+                canonical_owner, instruction_addrs,
+                preserve_pointer=self._preserves_returned_pointer(node, canonical_owner),
+            )
             return node if value is None else value
         return self._projected_owner(node, low, high, load, instruction_addrs)
 
@@ -428,6 +520,7 @@ def materialize_stack_word_load_recompositions_8616(
         source if isinstance(source, StackMemorySSAAliasArtifact8616) else None
     )
     scan = _StackWordRecomposition8616(codegen=codegen, source_alias=source_alias)
+    scan.direct_return_ids = _direct_return_value_ids_8616(root)
     replaced_root = scan.transform(root)
     _replace_c_children_8616(replaced_root, scan.transform)
     raw_fact_count = scan.raw_fact_count

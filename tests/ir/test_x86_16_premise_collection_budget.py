@@ -3,6 +3,7 @@
 Layer: tests.
 Responsibility: observe aggregate collection budgets and reliable scope cleanup.
 """
+import importlib
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import cast
@@ -16,6 +17,10 @@ from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616
 from .source_module import load_source_module
 
 owner = load_source_module("inertia.ir.entry_domain_call_preservation")
+# The source owner imports the boot-return consumer lazily, inside a test's
+# patch window. That consumer binds the domain's boot evidence by value at its
+# first import, so the real consumer is loaded before any double exists.
+importlib.import_module("inertia.ir.real16_boot_return")
 
 
 def _decoded_boundary(project: object, addr: int, *call_addrs: int) -> SimpleNamespace:

@@ -303,7 +303,7 @@ def test_x86_retry_falls_back_to_pure_binary_clean_worker(
     monkeypatch.setattr(
         cli_core,
         "_collect_recompilation_payloads_8616",
-        lambda payload: ([("portable-flat", payload)], None),
+        lambda payload, **_kwargs: ([("portable-flat", payload)], None),
     )
 
     ok = cli_core._try_emit_retry_recovered_candidate_8616(

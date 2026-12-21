@@ -708,13 +708,39 @@ def _scoped_projection_store_8616(project: object) -> dict:
     to the universal registries; this store only offers reuse candidates
     inside one project's lifetime, keyed by (function addr, source IR
     digest). Admission still runs the full boundary-context proof before
-    any reuse, so a candidate is only a candidate.
+    any reuse, so a candidate is only a candidate. Only the store path may
+    create the dictionary: a lookup that misses stays read-only.
+    Dynamic boundary: ``project`` is a third-party angr Project and the store
+    is attached metadata, so the accessor has to use ``getattr``.
     """
     store = getattr(project, "_inertia_scoped_projection_store_8616", None)
     if not isinstance(store, dict):
         store = {}
         cast(Any, project)._inertia_scoped_projection_store_8616 = store
     return store
+
+
+def _scoped_projection_candidate_8616(project: object, key: tuple) -> object:
+    """Return one stored scoped projection for a key without mutating the project.
+
+    A miss returns ``None`` and must not attach a store: a refused or unproved
+    source stops before any build or publication, and the project's state has
+    to stay exactly what it was (``INERTIA_DEBUG_PASS_TIMES`` still reports
+    the lookup).
+
+    Dynamic boundary: ``project`` is a third-party angr Project and the store
+    is attached metadata, so the read-only lookup has to use ``getattr``.
+    """
+    store = getattr(project, "_inertia_scoped_projection_store_8616", None)
+    known_store: dict = store if isinstance(store, dict) else {}
+    candidate = known_store.get(key)
+    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
+            _rp_f.write(
+                f"[pass] STORE lookup fn={key[0]:#x} id(proj)={id(project):#x} "
+                f"entries={len(known_store)} hit={isinstance(candidate, CallSemanticProjection8616)}\n"
+            )
+    return candidate
 
 
 def _try_restore_projection_from_store_8616(
@@ -725,21 +751,15 @@ def _try_restore_projection_from_store_8616(
     Attaching only restores the boundary attributes; the existing
     ``_reusable_projection_8616`` admission still decides actual reuse
     against the current consuming context, and a refused candidate is
-    overwritten by the next full build's publication.
+    overwritten by the next full build's publication. A miss attaches
+    nothing and leaves the project untouched.
     """
     if getattr(boundary, "_inertia_call_semantic_projection_8616", None) is not None:
         return False
     digest = _ir_artifact_digest_8616(source_ir)
     if digest is None:
         return False
-    store = _scoped_projection_store_8616(project)
-    key = (source_ir.function_addr, digest)
-    projection = store.get(key)
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-            _rp_f.write("[pass] STORE lookup fn=%#x id(proj)=%#x entries=%d hit=%s\n"
-                        % (source_ir.function_addr, id(project), len(store),
-                           isinstance(projection, CallSemanticProjection8616)))
+    projection = _scoped_projection_candidate_8616(project, (source_ir.function_addr, digest))
     if not isinstance(projection, CallSemanticProjection8616):
         return False
     _attach_semantic_artifacts_8616(boundary, projection)
@@ -754,7 +774,7 @@ def _store_projection_on_project_8616(
     if digest is None:
         if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
             with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-                _rp_f.write("[pass] STORE digest-none fn=%#x\n" % source_ir.function_addr)
+                _rp_f.write(f"[pass] STORE digest-none fn={source_ir.function_addr:#x}\n")
         return
     store = _scoped_projection_store_8616(project)
     if len(store) > 16:
@@ -762,8 +782,10 @@ def _store_projection_on_project_8616(
     store[(source_ir.function_addr, digest)] = projection
     if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
         with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _rp_f:
-            _rp_f.write("[pass] STORE stored fn=%#x key=%s id(proj)=%#x proj-id=%#x\n"
-                        % (source_ir.function_addr, digest[:8], id(project), id(projection)))
+            _rp_f.write(
+                f"[pass] STORE stored fn={source_ir.function_addr:#x} key={digest[:8]} "
+                f"id(proj)={id(project):#x} proj-id={id(projection):#x}\n"
+            )
 
 
 def _ir_artifact_digest_8616(artifact: IRFunctionArtifact) -> str | None:

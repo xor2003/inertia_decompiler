@@ -1,5 +1,414 @@
 # Small DOS C Programs: Decompiler Round Trips
 
+### A captured call result keeps its name and a cast keeps its parenthesis; the first batch stays 3 of 16 (2026-12-21)
+
+Two defects are repaired on the current tree, uncommitted, each red then
+green in both lanes with its mutants caught. The gate pair that covers
+them and the helpers' typing, `gates-1221e` (13:12–14:55, host load 5 to
+19), is clean against the previous run: ruff 4004 against 4004, ty 20298
+against 20310, comparator unchanged, failed nodes 113 against 116 with
+none new (three timing-sensitive ones gone). The one new lizard warning
+(CCN 11) from the text-cleanup scanner was removed after the gate by a
+split of its call lookup (15 tests, five mutants, module rebuilt); that
+split is later than the gate and belongs to the next pair.
+
+**The AX selector orphaned a captured call result.** After the GP
+register-version capture a call reads `tmp_9 = <call>`, followed by the
+publication `ax = tmp_9`. The callsite materializer's selector counted
+that publication's left side as "a following statement reads AX" and
+rebound the call to `ax = <call>`, leaving `tmp_9` undefined for the
+publication and its readers: the failed tail validation of
+`bitfield_neighbors@bc31` `main` 0x2273 (42 reads). The selector now
+keeps an assignment whose temporary destination occurs anywhere outside
+its own assignment, or that is not reachable in the function root
+(`call_result_temporary_read_beyond_call_8616`,
+`inertia/lowering/call_return_stack_bindings.py`); register destinations
+are not decided there. Tests:
+`test_materialize_callsite_stack_arguments_keeps_captured_ax_return_carrier_feeding_its_publication`
+and a six-case helper test; five mutants caught.
+
+**The text cleanup cut a cast's parenthesis.** With that function's tail
+validation passing, gcc failed on `tmp_12 = (unsigned charlocal_e.field_0);`.
+`inertia/cli/c_text_cleanup.py` replaces the printer fragment
+`_INSERT(base, 0, value)` by `value` with a group that ends at the first
+`)`, so a cast in `value` lost its parenthesis. A balanced-parenthesis
+scan now splits the call's arguments at top-level commas and requires
+the whole token `_INSERT` and the literal offset `0`. Eight-case test in
+`tests/cli/test_c_text_cleanup.py`; five mutants caught.
+
+**Evidence on the final compiled build.** 149-file A/B 51 failed / 2774
+passed, the failed set equal to the 51-name baseline; SORTDEMO probe
+chain unchanged; ruff and ty equal to their baselines for the changed
+files. `main` 0x2273 ends `Conditional generated C` in 84.7 s at load
+1.6. **The cell still fails, now on cost:** in four sweeps (`sweep-1221e` to `sweep-1221h`,
+host load 2.3 to 12) the same function hit the 125 s stage budget
+(`attempt=timed_out`), so `bitfield_neighbors@bc31` waits for a quiet host
+or a cost cut. Its profile is in known-issues: the invocation-domain
+derivation is replayed 104 times for five callsites (27 % of a pure-Python
+run), the source-graph binding is prepared 369 times (17 %), whole-tree C
+walks take 13 %.
+
+**Decision (21 December): validation snapshots may not share a verdict.**
+In the recorded run of that `main` (`bfb-1221/timing2273.log`, lines 1225
+and 1251) the same frozen domain of the call at 0x22c7 replays 42 times: 20
+proven, twice `native_effect_unproven` in the window where the IR artifact is
+made ready again, then 20 proven. A shared positive verdict would have
+answered proven where the honest replay refused, so the per-snapshot limit
+stays. The replay is the proof itself — scope simulation 42 %, known-bits
+feasibility 28 %, native byte binding 14 to 30 % of its time — run again at
+each of the 22 to 40 whole-function summary collects of one decompile. The
+cuts that remain are design changes in the proof core, each needing its own
+red/green, A/B and SORTDEMO: settle only the pure derivation per function
+decompile while every live gate keeps running on each read (the
+`CalleeStackPointerResult8616` precedent); encode a source graph once per
+immutable node inside one request; or key a validated summary by the
+generation of its inputs. None is landed. Every passing `main` needs 80 to
+100 s of the 120 s stage budget, so one host burst fails a passing cell:
+in `sweep-1221i` (started at load 1.9, load 4 soon after)
+`bitfield_neighbors@msc51` lost `sub_1ff2` to a 127 s timeout, where
+`sweep-1221b` had it at about 82 s. `sweep-1221i` was stopped after six
+cells (load 4 to 7 throughout): `branches_loops@msc51` and
+`array_pointer_writes@msc51` pass, `bitfield_neighbors@msc51`,
+`array_pointer_writes@bc31`, `branches_loops@bc31` and
+`word_comparisons@msc51` fail, and `bitfield_neighbors@bc31` was not
+reached, so the first batch stays 3 of 16 and that cell still needs a
+quiet-host run.
+
+**`call_composition@bc31`** on the repaired tree loses its virtual-carrier
+read and stops at the unbound indirect CALL through a function-pointer
+argument (`call_interfaces: call stack input positions unproven` in 0x2228;
+`main` 0x22af: "reachable call at 0x22d1 lacks a bound preservation proof"),
+the blocker `call_composition@msc51` has.
+
+Next, in order: (1) a quiet-host sweep of the fourteen declared cells, to
+see what the carrier repair moved; (2) the cost cut for large `main`s,
+which is a proof-core design change (candidates above; sharing a verdict
+is refused with evidence); (3) the unbound indirect CALL of
+`call_composition` under both compilers; (4) `struct_value_abi@msc51`
+`main` 0x1fdf (the `ES` store through a segment proven equal to `SS`);
+(5) the census causes of `array_pointer_writes@bc31` 0x22aa and
+`word_comparisons@msc51` 0x211d; (6) `multidim_alias@msc51` 0x1ab8 and the
+remaining bc31 cells; (7) the matrix.
+
+### A negated guard keeps its typed view; the first batch is 3 of 16 (2026-12-21)
+
+A fresh sweep of the fourteen declared cells on the tree with the two
+changes of the section below (`.cache/sweep-1221b`, quiet host) gives
+**2 of 16** passing there, `bitfield_neighbors@msc51` (150 s) and
+`array_pointer_writes@msc51` (193 s), both `passed` / `full_program` /
+`conditional`, and **3 of 16** with the regression fixed in this section;
+the matrix stays 0 of 118. The earlier count of three
+rested on `branches_loops@msc51` passing on 18 December, and that cell
+now fails. The table is in known-issues, "Fresh sweep of the fourteen
+declared cells".
+
+The regression came from stack-probe (A), landed after the last sweep.
+With the probe's release in the SP model, `0x1fee` no longer carries the
+runtime SP arithmetic, the structurer joins its returns into one
+variable, and each case becomes an `else if` whose condition is the
+negated comparison. The C is right; final validation refused it: the
+cast-aware view of a branch predicate was computed for a bare comparison
+only, so a comparison under a logical `not` kept its same-width view in
+the fingerprint, and a `nonzero` fact kept a signedness view that a zero
+test does not depend on. **Landed 2026-12-21, uncommitted** (Validation):
+the semantic view reads the comparison beneath any logical negation, and
+the sign-view projection applies to zero tests. Red then green in
+`tests/validation/test_x86_16_validation_negated_condition_views.py`,
+with controls that another negated comparison and an unsigned ordering
+still refuse; `0x1fee` ends `conditional` in both lanes.
+
+The cell passes again at load 1.4 (`.cache/sweep-1221d`, 219 s,
+`passed` / `full_program` / `conditional`; `main` 0x204a 63 s), so the
+first batch is **3 of 16**: `branches_loops@msc51`,
+`bitfield_neighbors@msc51`, `array_pointer_writes@msc51`. Three mutations
+of the rebuilt program exit 254, 5 and 4 under kvikdos
+(`cells-a/mut-bl-msc51/evidence.json`); a fourth, the `case 0` value of
+`switch_fold`, changes nothing because the program never calls it. The
+149-file A/B keeps its 51-name baseline and SORTDEMO `0x12188` its
+verdicts. The gate pair for this change and the typed recompile timeout
+is `gates-1221d` (100 minutes; ruff equal to the previous run; ty
+20310 against 20298, the twelve being the helpers' `object` annotations,
+typed after the gate; comparator unchanged; failed nodes 116 against
+105, eight of the eleven new ones pass alone and three are `rep_stosw`
+cases at their 120 s limit, a timing-flaky family). `gates-1221c` was
+stopped after six minutes because the typed timeout had made
+`_collect_recompilation_payloads_8616` too complex for ruff (12 > 10).
+Two helpers now hold the cacheability rule and the refusal text. The
+typing fix is later than the gate; the next gate pair covers it.
+
+Next, in order: (1) a repair for the first refusal of each failing cell, as triaged in
+known-issues ("First refusal of every failing first-batch cell"): the `ES` store through a
+segment proven equal to `SS` (`struct_value_abi@msc51` `main` 0x1fdf), the unknown loop
+index in a chained callee walk and the selector survey's cost (`array_pointer_writes@bc31`
+`main` 0x22aa, `word_comparisons@msc51` 0x211d), the undefined `tmp_9` after a call
+(`bitfield_neighbors@bc31` 0x2273: the result is published into 32-bit
+`inertia_eax`, the next word write and its readers use another name), `apply_twice` at 0x1f90; (2) a gate pair that also covers
+the helpers' typing; (3) the remaining bc31 cells'
+selector window; (6) the matrix.
+
+### The native tracker consumes the probe release; a third first-batch cell (2026-12-20)
+
+The first batch is 3 of 16 and the matrix 0 of 118.
+`array_pointer_writes@msc51-small` completes its round trip on a quiet
+host with unchanged budgets (`.cache/sweep-1220b/`, log
+`cells-a/ap51-cell.log` under `.cache/agent-tool-output/`): the original
+exits 255, six functions decompile (the `main` at 0x205d in 78.6 s of
+120), the rebuilt program exits 255 with empty stdout, and
+`classify_roundtrip_report` says `passed`. On 18 December the same cell's
+rebuilt program exited 5. Three mutations of the rebuilt source (return
+254, a sum store plus one, an inverted comparison) exit 254, 2 and 1 under
+kvikdos and are `behavior_failed` (`cells-a/mut-apw-msc51/evidence.json`).
+
+The cause was the fixed stack probe of MS C 5.1. Semantics already proved
+the release and that the failure path cannot return; the native stack
+tracker still dropped the scalar SP at every probe CALL, so later pushes
+were placed as if nothing had been allocated. **Landed 2026-12-20,
+uncommitted**: `proven_stack_probe_release_8616`
+(`inertia/semantics/call_stack_coordinates.py`) composes the measured
+request, the registered helper and the non-returning failure path, and
+`stack_tracker_allocation.py::_apply_allocation` shifts the scalar SP by
+that release; a returning tail, an unmeasured request or an unknown
+coordinate keeps the invalidation. Red then green in
+`tests/frontend/test_guarded_stack_allocation_consumer.py` in both
+lanes; the scoped run of 39 files is 1333 passed, with the architecture
+contract test failing for older reasons (281 violations in 82 files,
+none of this cut).
+
+Gates on a quiet host with unchanged budgets: `make test-pipeline` exit 2
+(`{"failed": 4, "passed": 5, "selected": 9}`; 105 failed nodes against
+111 on the previous run: eight gone, two new, one a timing variant of the
+rep-store family, which passes alone 10 of 10, and one msc51 recompile
+check without a declared kvikdos runner, which passes alone with its two
+siblings). `make quality-fast` exits 2 as on 18 December (ruff 4004, the
+same set; ty 20298; vulture 85). The 149-file A/B keeps the baseline's 51
+failed names. SORTDEMO `0x12188` is unchanged.
+
+The other five msc51 cells each fail on one function (known-issues,
+"2026-12-20"): `call_composition` refuses the positions of its two
+`call [bp + 4]` at 0x1f9e and 0x1faa (no bound target, so no callee SP
+proof) and its 0x1fbf; `word_comparisons` refuses the IR of its `main`
+0x211d; `bitfield_neighbors` failed the strict recompilation on an
+uninitialized `local_e.field_0` (see the next section);
+`multidim_alias` refuses at
+`entry_jump_domain_call_on_path`; `struct_value_abi` returns no result
+for its `main` 0x1fdf.
+
+Next, in order: (1) `apply_twice` at 0x1f90, a position proof for an
+indirect near CALL that has no target; (2) the other four msc51 causes
+above; (3) the bc31 cells' selector window.
+
+### A machine-evidenced undefined read passes the compiler check; `bitfield_neighbors` completes its round trip (2026-12-21)
+
+The first batch was counted as 3 of 16 here on an older record; the section above gives the current count. The matrix is 0 of 118.
+
+`bitfield_neighbors@msc51-small` decompiles its four functions now
+(`.cache/sweep-1221a`, 142 s): its `main` (0x1ff2) no longer fails the
+portable-flat check. The read that failed it is faithful: the machine
+program loads never-stored frame bytes at 0x2016 before a bit-field
+read-modify-write, and the def-use walk records it as a machine read.
+Validation now carries the count of such reads on the stage snapshot
+(`machine_uninitialized_read_count`, a positive integer, absent when
+none), and acceptance asks the portable-flat check to keep GCC's
+uninitialized-use diagnostics as warnings for that payload only. Every
+other diagnostic stays an error, and a function without that evidence
+still fails the check. Focused tests are red then green in both lanes
+and the harness worker logs
+`[pass] RECOMPILE … passed=True machine_uninitialized_reads=1`.
+
+The rebuilt program still exited 2, where the original exits 255. The
+cause was the callsite stack-argument materializer (the legacy bridge in
+`inertia/postprocess/decompiler_postprocess_calls.py`): it treated the
+runtime macro call `PTR_U16(arg_4)`, which has no machine CALL, as a call
+site and rematerialized its argument from the preceding saved-register
+store, so `flags_add_level` (0x1f60) read a garbage word. The
+signature-catalog labels only decide whether that legacy rewrite loop
+runs at all, which is why the defect appeared with the labelled run.
+**Landed 2026-12-21, uncommitted**: the materializer asks Lowering's
+classifier (`proven_generated_runtime_accessor_8616`, the owned tag
+`inertia_x86_16_runtime_pointer_helper`) and refuses to touch a
+generated accessor's argument; the veto-only import is admitted in the
+postprocess allowlist with that reason. Red then green in
+`tests/postprocess/test_x86_16_memory_macro_call_arguments.py` in both
+lanes; the load is `PTR_U16(arg_4)` again with the labels present.
+
+Round trip on a quiet host with unchanged budgets
+(`.cache/sweep-1221a`, log `cells-a/bitnbr-fix2.log`): the original exits
+255, four functions decompile `conditional`, the rebuilt program exits
+255 with empty stdout, and `classify_roundtrip_verdict` says
+`passed` / `full_program` / `conditional`. Three mutations of the
+rebuilt source (return 254, the tag plus one, an inverted comparison)
+exit 254, 1 and 2 under kvikdos and are `behavior_failed`
+(`cells-a/mut-bitnbr-msc51/evidence.json`).
+
+Acceptance for both changes on the final tree: the 149-file A/B keeps
+the baseline's 51 failed names (2774 passed); SORTDEMO `0x12188` is
+unchanged; ruff and ty add no diagnostic (the second guard had raised
+one function's complexity over the limit, so the early gate of that
+function is one helper now). `test-pipeline` exits 2 as before
+(`{"failed": 4, "passed": 5, "selected": 9}`) with 105 failed nodes
+against 105: three new rep-store timeout variants under a load of 3 to
+4.5, and the new acceptance test answered `validation_failed` once
+between two passing siblings (passes alone; the acceptance compiles for
+`msc-dos` under kvikdos with a 20 s limit and caches a failure, so a
+timed-out recompile must leave that cache). `quality-fast` exits 2 at
+`linters` with unchanged totals; `type-ratchet-changed` and the four
+static checks of `decompiler-check-fast` pass; `decomp-opt-regression-suite`
+exits 2 as recorded before. The cell passes a second time on the final
+tree (`.cache/sweep-1221c`, 137 s). Both changes count as accepted at
+the level the earlier cells were. **Landed after that gate, uncommitted**:
+a timed-out recompile is typed (`RecompileCheckResult.timed_out`) and no
+longer cached as a failure; red then green in both lanes, A/B at the
+baseline; its gate pair is owed.
+
+Next, in order: (1) a fresh sweep of the fourteen declared cells on this
+tree, for a current verdict table; (2) one caller census shared across
+its CALLs, the cost family of `word_comparisons@msc51` `main` 0x211d and
+`branches_loops@bc31` `main` 0x2291; (3) `apply_twice` at 0x1f90, a
+position proof for an indirect near CALL that has no target; (4) the
+other msc51 causes (`call_composition` 0x1fbf, `multidim_alias` 0x1ab8,
+`struct_value_abi` 0x1fdf); (5) the bc31 cells' selector window; (6)
+the matrix.
+
+
+### Coverage state and the common selector blocker (2026-12-17)
+
+No cell moved: the first batch stays 2 of 16 and the matrix 0 of 118; the
+four whole-file conditional suite passes stand as recorded below and do not
+count as acceptance. Gates on a quiet host with unchanged budgets:
+`make test-pipeline` exit 2 (103 failed, 0 errors, 82m14s) and
+`make quality-fast` exit 2 (ruff 4007, ty 20,305); known-issues, "Second
+quiet-host gate run". Six names are new against the first run and none is a
+new cause: five timing variants of one rep-store timeout family and one test
+that a stale compiled twin had masked.
+
+Measured on SORTDEMO, the selector window is what this plan's bc31 cells and
+the SORTDEMO family share (`struct_value_abi@bc31`:
+`entry_domain_call_cs_not_preserved`; `multidim_alias@bc31`: eight
+`terminal_jump_selector_window_unproved`; `call_composition@bc31` and
+`branches_loops@bc31`: `entry_jump_domain_call_on_path`). The caller
+inventory reaches the application (60 closed heads from the MZ entry, stopped
+by the 64-boundary budget) and holds the caller rows, but a selector window
+derived from one call's geometry cannot prove CS for a callee that calls a
+helper placed after itself: a callee entered by a forward call may only
+transfer to addresses at or below its own entry. The same fetch-only rule
+refuses the byte-proven stack-probe certificate for any forward call longer
+than about 14 bytes. An exact selector can come only from the MZ header
+entry carried by CS preservation. The evidence, the proposed owner-level
+changes and a reverted lookup attempt are in known-issues, "SORTDEMO
+selector window: where CS is lost, measured".
+
+Next, in order: (1) one address convention for a callee entered through NOP
+padding — **landed 2026-12-17, uncommitted**: a callee is entered where its
+callers' bytes land; the index answers by encoded destination, the frame
+premise binds at the padding entry, and the row selections and the
+staleness check read it. Five red/green tests, 380-file A/B with no new
+failure; (2) the entry pipeline's "exactly one incoming near CALL"
+contract — **landed 2026-12-17, uncommitted**: a callee with several
+callers binds through the first row that proves, in callsite order, and
+stays conditional on that callsite. Four tests, 380-file A/B with the same
+165 failed names; SORTDEMO ReInitBars keeps `validation_failed` and now
+refuses at `entry_unproved` with
+`near_call_selector_target_not_window_invariant`: every one of its seven
+incoming calls is a forward call of hundreds of bytes, which the fetch-only
+entry window cannot bind; (2a) the entry window as the set of selectors
+under which the incoming call reaches the callee — **landed 2026-12-17,
+uncommitted**; the helper certificate keeps its whole-fetch-window contract
+through an interim function. ReInitBars now refuses at
+`call_preservation_unproved`: none of its three CALLs has its target inside
+every entry selector's window, and each has a non-empty intersection with
+its own; (3) the function's selector domain as the intersection of its
+transfers' windows — **first step landed 2026-12-17, uncommitted**: the
+conditional target theorem and its obligation are conditional on the entry
+interval narrowed by the selectors under which the CALL reaches its target.
+ReInitBars refused at `callee_unresolved` inside
+`call_preservation_unproved` while the census dropped the owner's typed
+refusal; that refusal now reaches the pipeline result (landed
+2026-12-17, uncommitted), and the lane reports the CALL at 0x1067e with
+`entry_domain_call_callee_unresolved`: the near-call census cannot carry
+the byte-proven stack-probe certificate. Carrying it on the census step —
+**landed 2026-12-17, uncommitted**, with a condition the review added: the
+step's interval must fetch the whole template, because the lowest selector
+that lands on its first byte can wrap its body. ReInitBars now refuses at
+CALL 0x1067e with `entry_domain_call_selector_window_unproved`: its step
+interval [0x123, 0x1033] and the template's fetch window [0x124, 0x1122]
+overlap but neither holds the other. A step that carries its interval
+narrowed by the callee's own fetch domain — **landed 2026-12-17,
+uncommitted**: a helper step is conditional on the selectors that fetch its
+whole template, the scope publishes their intersection with the entry
+interval, and an empty one refuses. ReInitBars passes CALL 0x1067e and now
+refuses at CALL 0x10683 with `entry_domain_call_dependency_unproven`: the
+callee 0x1137e's two forward CALLs have no nested proof. The body window
+of the caller and of every closure callee then joined the domains —
+**landed 2026-12-17, uncommitted** (known-issues, "A function's whole body
+narrows its selectors"). The entry pipeline binding a callee through one
+named CALL — **landed 2026-12-18, uncommitted**. A closure callee proven by
+its own near-call scope bound to the caller's CALL — **landed 2026-12-18,
+uncommitted** (known-issues, "A closure callee is proven through its own
+scope"): a step's callee has a third kind beside the universal closure and
+the byte-proven helper; the callee's entry is bound through the caller's
+CALL in the caller's retained census; CS is read from the state solved
+under the callee's own scope; and the step's domain is cut by that scope's
+domain. The segment-state solver was found to crash on a helper step and
+fixed. ReInitBars still reports `validation_failed`, and its refusal now
+names the whole chain: CALL 0x10683 → 0x1137e, CALL 0x1138e → 0x11d4e and
+CALL 0x11d54 → 0x12188 are each proven through the callee's own scope, and
+CALL 0x1218f → 0x12198 refuses `callee_unresolved`: that callee's own CALL
+0x1219e → 0x124c8 is provable only under a caller entry, so its import
+refuses and it has no universal closure. That callee proven through its
+own near-call scope too, with its coverage and return exits taken from
+the scoped owners — **landed 2026-12-18, uncommitted**, together with a
+scoped proof holding each transfer across the scope's selector domain,
+an empty CALL census authenticating, the scoped seal no longer replaying
+the callee's view, and a census deadline typed apart from a spent budget
+(known-issues, "Nested callee scopes"). Entered through its caller's
+CALL, 0x12198 and everything below it now prove. ReInitBars still reports
+`validation_failed`: nested, one traversal spans the chain, replays views
+98 times and passes its 40 s census deadline at 116 of 20000 units, so
+CALL 0x1218f → 0x12198 stops at `callee_state_unsolved`. Next is that
+cost — a verdict settled once per request and served again only while
+cheap live gates pass; then (4) the helper
+certificate's use of
+`near_call_invariant_bounds_8616` returning the fetch and target
+intersection, after (3); (5) then the per-cell items below, each on a quiet
+host with the DOS round trip. Nothing in this entry changes the plan's
+acceptance.
+
+**Fresh first16 sweep and a measured cost blocker (2026-12-18, 08:00–09:55;
+this entry changes the order of work only).** On the tree with contracts
+11–14 the declared-lane sweep of the fourteen cells that have a declared
+input (`.cache/sweep-1218a`, quiet host) moved no verdict:
+`branches_loops@msc51` keeps its whole-file conditional pass,
+`array_pointer_writes@msc51` is `behavior_failed`, twelve cells are
+`decompile_failed`; every non-main function decompiles `conditional` in
+3–50 s and the `main` blocks eleven cells. The table of first refusals is
+in known-issues, "Ninth gate attempt". Two cells lost a 9 December
+whole-file conditional pass under host load 11 (`bitfield_neighbors@msc51`
+at the 120 s budget, `multidim_alias@msc51` with a refused selector) and
+need a quiet rerun. The ninth gate pair for contracts 11–14 was stopped by
+the disk watchdog after 46 minutes — the signature-catalog cache grows
+1–4 GB a day because its key carries each rebuilt binary's mtime — so its
+quality gate is unchanged and its pipeline gate is still owed.
+
+`branches_loops@bc31` `main` `0x2291` was traced to a measured cause. Its
+callees' closures are complete; but inside one request its scoped view is
+projected 46 times, the indirect-target discovery runs 48 times and its own
+declared-entry domain is derived eight times, so the traversal has spent
+43,390 and 68,539 census units against the unchanged 20,000 by its fourth
+and fifth CALL. Those two then refuse `callee_incomplete`, and the three
+proved CALLs are revalidated inside the exhausted traversal. The SORTDEMO
+chain (98 replays, 40 s deadline) is the same defect. Next, in order:
+(1) a request's revalidation costs its size — the rediscovery verdict, then
+a scoped view's projection, then the near-call scope seal settle once per
+traversal and are served again only while cheap live gates pass; (2) the
+gate pair; (3) a quiet rerun of the two load-affected cells; then the
+helper certificate's fetch and target intersection and the per-cell items
+below. The rediscovery verdict **landed 2026-12-18, uncommitted** (48 walks
+to 8 on that `main`, 17 tests, A/B unchanged); the `main` still refuses at
+its fourth CALL, because each CALL's premise re-derives the caller's whole
+census, so the next sub-cut shares one caller census across its CALLs or
+settles the view's projection per traversal. Nothing in this entry changes
+the plan's acceptance: 2 of 16 and 0 of 118.
+
 ### MS C 5.1 pointer loops and returning function graphs (2026-12-13)
 
 On `array_pointer_writes@msc51-small`, the CLI omitted the increment

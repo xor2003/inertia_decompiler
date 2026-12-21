@@ -164,6 +164,14 @@ _WRONG_REG = bytes.fromhex("59 8B DC 2B D8 8B E3 FF E3")
 _RELOAD = bytes.fromhex("59 B9 00 12 FF E1")
 # pop cx; mov cs,ax; jmp cx — CS clobbered on the path.
 _CS_CLOBBER = bytes.fromhex("59 8E C8 FF E1")
+# pop cx; mov ss,ax; jmp cx — a real SS write stays a clobber.
+_SS_CLOBBER = bytes.fromhex("59 8E D0 FF E1")
+# pop cx; pop ss; jmp cx — POP SS stays a clobber.
+_POP_SS = bytes.fromhex("59 17 FF E1")
+# pop cx; push ss; <proven body>; jmp cx — PUSH reads SS, it does not write it.
+_PUSH_SS = bytes.fromhex("59 16 8B DC 2B D8 8B E3 FF E1")
+# pop cx; push cs; <proven body>; jmp cx — the same for CS.
+_PUSH_CS = bytes.fromhex("59 0E 8B DC 2B D8 8B E3 FF E1")
 # pop cx; call $+3 (self-tail); jmp cx — intervening near call.
 _CALL_TAIL = bytes.fromhex("59 E8 00 00 FF E1")
 # test ax,ax; jz error; <positive body>; error: mov ax,0; jmp bx.
@@ -367,6 +375,8 @@ def test_memory_form_proves() -> None:
         (_WRONG_REG, _ENTRY, _FAIL.CONTINUATION_NOT_BOUND),
         (_RELOAD, _ENTRY, _FAIL.CONTINUATION_NOT_BOUND),
         (_CS_CLOBBER, _ENTRY, _FAIL.CS_CLOBBERED_ON_PATH),
+        (_SS_CLOBBER, _ENTRY, _FAIL.SS_CLOBBERED_ON_PATH),
+        (_POP_SS, _ENTRY, _FAIL.SS_CLOBBERED_ON_PATH),
         (_CALL_TAIL, 0x1104, _FAIL.CALL_ON_PATH),
     ],
 )
@@ -380,6 +390,17 @@ def test_corruption_controls_refuse(
     record = _record(artifact, candidate_addr)
     assert record.verdict is _REFUSED
     assert record.failure is failure
+
+
+@pytest.mark.parametrize("code", [_PUSH_SS, _PUSH_CS])
+def test_push_segment_register_is_a_read(code: bytes) -> None:
+    """PUSH reads its segment register operand; the continuation stays proven."""
+    project = _project(code)
+    artifact = _prove(project, code)
+    assert artifact.complete, code.hex()
+    record = _record(artifact, _ENTRY)
+    assert record.verdict is _PROVEN
+    assert record.kind is _KIND.REGISTER
 
 
 def test_missing_premise_refuses() -> None:

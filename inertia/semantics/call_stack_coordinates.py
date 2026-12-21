@@ -691,6 +691,27 @@ def _probe_failure_cannot_return_8616(project: object, target: int, return_addr:
     return prove_stack_probe_failure_nonreturn_8616(project, target, return_addr).proven
 
 
+def proven_stack_probe_release_8616(
+    project: object, target_addr: object, allocation_size: object, return_addr: object,
+) -> int | None:
+    """Return the stack bytes one registered near probe releases at a call, else None.
+
+    The release is the caller-measured request that reaches a registered probe. It
+    holds for the call's continuation only where the failure path cannot come back to
+    that continuation, so a tail that may return leaves the call without a release.
+    Scalar consumers of the release, the native stack tracker among them, project
+    this one value; the coordinates above decompose it for Alias and lowering.
+    """
+    from .call_stack_allocation import proven_stack_probe_allocation_8616
+
+    if type(target_addr) is not int or type(return_addr) is not int:
+        return None
+    measured = proven_stack_probe_allocation_8616(project, target_addr, allocation_size)
+    if measured is None:
+        return None
+    return measured if _probe_failure_cannot_return_8616(project, target_addr, return_addr) else None
+
+
 def _bound_probe_site_8616(
     project: object, summary: CallsiteSummary8616, allocation: int, parent: object, delta: int,
 ) -> tuple[object, CallsiteSummary8616] | None:

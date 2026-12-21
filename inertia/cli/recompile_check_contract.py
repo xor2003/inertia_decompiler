@@ -25,7 +25,11 @@ class RecompileCheckOutcome(StrEnum):
 
 @dataclasses.dataclass(frozen=True, )
 class RecompileCheckResult:
-    """Immutable evidence produced by one recompilation target."""
+    """Immutable evidence produced by one recompilation target.
+
+    ``timed_out`` separates spent time from a compiler's verdict: the compiler
+    process hit the check's limit and said nothing about the payload.
+    """
 
     outcome: RecompileCheckOutcome
     target: object
@@ -39,6 +43,7 @@ class RecompileCheckResult:
     source_path: object = None
     compiler_profile: object = None
     launcher_signal: int | None = None
+    timed_out: cython.bint = False
 
     @property
     def passed(self) -> cython.bint:

@@ -196,17 +196,18 @@ def _near_call_word_evidence_8616(instruction: object) -> cython.bint:
 def near_call_frame_premise_stale_8616(premise: NearCallFramePremise8616) -> cython.bint:
     """Return whether the retained index no longer authenticates this row.
 
-    A premise is stale when its retained callsite index no longer carries
-    the identical decoded row under the callee's normalized target — a
-    rebuilt inventory, an equal-but-distinct row object, or a foreign
-    index all revoke the premise's authority rather than merely aging it.
-    The retained row's decoded instruction must also still prove the
-    word-width return push: a changed-width or undecoded row revokes the
-    premise exactly like a lost index entry.
+    A premise is stale when its retained callsite index no longer carries the
+    identical decoded row as entering the premise's callee — a rebuilt
+    inventory, an equal-but-distinct row object, or a foreign index all
+    revoke the premise's authority rather than merely aging it. The entry is
+    read exactly as the premise was proved: by the row's encoded destination
+    when its bytes land there, else by its decoded target. The retained
+    row's decoded instruction must also still prove the word-width return
+    push: a changed-width or undecoded row revokes the premise exactly like
+    a lost index entry.
     """
-    if not any(
-        row is premise.callsite
-        for row in builtins.iter(premise.callsite_index.for_target(premise.callee_addr))
+    if not _index_authenticates_entry_8616(
+        premise.callsite, premise.callsite_index, premise.callee_addr,
     ):
         return True
     instructions = premise.callsite.instructions
@@ -220,6 +221,56 @@ def near_call_frame_premise_stale_8616(premise: NearCallFramePremise8616) -> cyt
     return not _near_call_word_evidence_8616(instructions[instruction_index])
 
 
+class _EntryRow8616(Protocol):
+    """Decoded callsite row fields the premise authenticates."""
+
+    target_addr: cython.longlong
+
+    def encoded_near_coordinates(self) -> tuple[int, int] | None:
+        """Read the raw ``E8`` next and target coordinates, or ``None``."""
+        ...
+
+
+class _EntryRowIndex8616(Protocol):
+    """The two lookups of a closed decoded direct-CALL index the premise reads."""
+
+    def for_target(self, target_addr: cython.longlong) -> tuple[DecodedDirectCallsite8616, ...]:
+        """Read the rows stored under ``target_addr`` as a lookup identity."""
+        ...
+
+    def for_encoded_target(
+        self, target_addr: cython.longlong,
+    ) -> tuple[DecodedDirectCallsite8616, ...]:
+        """Read the near rows whose bytes encode exactly ``target_addr``."""
+        ...
+
+
+def _index_authenticates_entry_8616(
+    callsite: object, index: object, callee_addr: cython.longlong,
+) -> cython.bint:
+    """Return whether a closed index authenticates one row as entering ``callee_addr``.
+
+    A callee is entered where the row's own bytes land. The row therefore
+    binds when its retained word ``E8`` encodes ``callee_addr``, also when a
+    padding-skipping resolver stored it under a later label; the index must
+    then still hold this identical row under that encoded destination. A row
+    without exact bytes keeps the older contract: its decoded target must be
+    ``callee_addr`` and the index must hold it under that target.
+    """
+    # The proof checked both exact types; staleness reads a typed premise.
+    row = cast(_EntryRow8616, callsite)
+    rows = cast(_EntryRowIndex8616, index)
+    encoded = row.encoded_near_coordinates()
+    if encoded is not None and operator.eq(encoded[1], callee_addr):
+        if operator.ne(row.target_addr, callee_addr):
+            return any(
+                item is row for item in builtins.iter(rows.for_encoded_target(callee_addr))
+            )
+    elif operator.ne(row.target_addr, callee_addr):
+        return False
+    return any(item is row for item in builtins.iter(rows.for_target(callee_addr)))
+
+
 def prove_near_call_frame_premise_8616(
     callsite: object,
     index: object,
@@ -228,13 +279,13 @@ def prove_near_call_frame_premise_8616(
     """Bind the entry-frame premise to one exact decoded near-CALL row.
 
     The premise exists only when the retained, closed index still
-    authenticates this identical row under the callee's normalized
-    target, the row is a near (never far) direct call whose decoded
-    target is exactly ``callee_addr``, the row's detail-decoded
-    instruction proves a word-width return push (``call`` with one
-    immediate operand sized two bytes and no ``0x66`` prefix — a
-    ``66 E8`` wide form pushes a dword and refuses), and the row's
-    retained instruction extent yields the return-word coordinate.
+    authenticates this identical row as entering ``callee_addr`` — its
+    decoded target is the callee, or its retained bytes encode the callee
+    under a padding-skipped label — the row is a near (never far) direct
+    call, the row's detail-decoded instruction proves a word-width return
+    push (``call`` with one immediate operand sized two bytes and no
+    ``0x66`` prefix — a ``66 E8`` wide form pushes a dword and refuses), and
+    the row's retained instruction extent yields the return-word coordinate.
     ``None`` — never a synthesized premise — for far calls, foreign
     targets, unindexed or rebuilt rows, open indexes, malformed
     coordinates, or any row whose decoded width evidence is absent,
@@ -252,7 +303,6 @@ def prove_near_call_frame_premise_8616(
     if (
         type(callee_addr) is not int
         or callee_addr < 0
-        or operator.ne(callsite.target_addr, callee_addr)
         or type(callsite.callsite_addr) is not int
         or type(callsite.caller_start) is not int
     ):
@@ -276,9 +326,7 @@ def prove_near_call_frame_premise_8616(
         return None
     if not _near_call_word_evidence_8616(instruction):
         return None
-    if not any(
-        row is callsite for row in builtins.iter(index.for_target(callee_addr))
-    ):
+    if not _index_authenticates_entry_8616(callsite, index, callee_addr):
         return None
     return NearCallFramePremise8616(
         kind=EntryTopSlotKind8616.NEAR_CALL_CONTINUATION,
@@ -383,6 +431,8 @@ _MEM_READ_MNEMONICS_8616: frozenset[str] = frozenset(
 _STRING_WRITE_MNEMONICS_8616: frozenset[str] = frozenset(
     {"movsb", "movsw", "stosb", "stosw", "insb", "insw", "movs", "stos", "ins"}
 )
+# PUSH r/m16 reads its operand and never writes a segment register.
+_SEGMENT_READ_ONLY_MNEMONICS_8616: frozenset[str] = frozenset({"push"})
 # Explicit no-tracked-effect instructions.
 _NEUTRAL_MNEMONICS_8616: frozenset[str] = frozenset(
     {"nop", "fnop", "pause", "wait", "fwait", "emms", "clc", "stc", "cld",
@@ -1388,6 +1438,14 @@ def _bp_written_8616(facts: _InsnFacts8616) -> cython.bint:
 
 
 @cython.ccall
+def _segment_read_only_mnemonic_8616(mnemonic: object) -> cython.bint:
+    """Return whether the decoded instruction only reads a segment register operand."""
+    parts = str(mnemonic).split()
+    base = parts[-1] if parts else str(mnemonic)
+    return base in _SEGMENT_READ_ONLY_MNEMONICS_8616
+
+
+@cython.ccall
 def _segment_clobber_8616(
     state: _PathState8616, facts: _InsnFacts8616,
 ) -> _PathState8616:
@@ -1396,7 +1454,11 @@ def _segment_clobber_8616(
     Third-party ``regs_access`` is the primary write census, but an
     operand carrying an explicit write flag — or no access flag at all —
     for ``cs`` or ``ss`` is still a clobber claim; unknown access refuses
-    rather than trusting a silent segment mutation.
+    rather than trusting a silent segment mutation. One case is settled by
+    the architecture instead of by the flag: ``PUSH r/m16`` only reads its
+    operand, and Capstone reports no access flag for it, so a flagless
+    segment register under PUSH is a read. POP, MOV and every other
+    mnemonic keep the clobber claim.
     """
     operand: object
     result = state
@@ -1411,6 +1473,8 @@ def _segment_clobber_8616(
         except (AttributeError, TypeError, ValueError):
             access = 0
         if access == 1:
+            continue
+        if access == 0 and _segment_read_only_mnemonic_8616(facts.mnemonic):
             continue
         result = _poisoned_8616(
             result,

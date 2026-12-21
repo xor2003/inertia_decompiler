@@ -480,6 +480,7 @@ def _check_c_recompiles_msc51_8616(c_text: str, *, target: str) -> RecompileChec
                         checked_payload=checked_payload,
                         checked_payload_hash=checked_hash,
                         source_path=str(src_path),
+                        timed_out=True,
                     )
                 attempts.append(proc)
                 if not _msc51_transient_emulator_failure_8616(
@@ -562,12 +563,41 @@ def tail_compiler_cache_identity_8616() -> RecompileCacheIdentity:
     return RecompileCacheIdentity(context, RecompileCheckOutcome.PASSED)
 
 
-def check_c_recompiles_8616(c_text: str, *, target: str = "portable-flat") -> RecompileCheckResult:
-    """Compile without linking; syntax-only GCC omits return-flow diagnostics."""
+#: Portable-flat diagnostics a payload with machine-evidenced undefined reads may raise
+#: without failing the check. Validation owns the evidence; see ``check_c_recompiles_8616``.
+_MACHINE_READ_TOLERATED_WARNINGS_8616: tuple[str, ...] = (
+    "-Wno-error=uninitialized",
+    "-Wno-error=maybe-uninitialized",
+)
+
+
+@cython.ccall
+def _machine_reads_tolerated_8616(machine_uninitialized_reads: cython.longlong) -> cython.bint:
+    """Return whether validation reported undefined local reads the machine program makes too."""
+    return machine_uninitialized_reads > 0
+
+
+def check_c_recompiles_8616(
+    c_text: str,
+    *,
+    target: str = "portable-flat",
+    machine_uninitialized_reads: cython.longlong = 0,
+) -> RecompileCheckResult:
+    """Compile without linking; syntax-only GCC omits return-flow diagnostics.
+
+    ``machine_uninitialized_reads`` is the count of undefined local reads that
+    tail validation proved the machine program makes at the same instruction
+    (the IR owner's typed frame-read evidence). A positive count keeps GCC's
+    uninitialized-use diagnostics as warnings for this payload: the structured
+    read reproduces the machine program instead of exposing a lost defining
+    store. Every other diagnostic stays an error, and no count at all leaves
+    the check strict. The command in the result records the tolerance.
+    """
 
     def _impl() -> RecompileCheckResult:
         compiler: object
         context: object
+        tolerated_warnings: tuple[str, ...]
         if target == "msc-dos":
             context = os.environ.get(TAIL_COMPILER_CONTEXT_ENV)
             if context is not None:
@@ -593,6 +623,11 @@ def check_c_recompiles_8616(c_text: str, *, target: str = "portable-flat") -> Re
         tmpdir = Path(tempfile.mkdtemp(prefix="inertia-recompile-"))
         src_path = tmpdir / "generated.c"
         src_path.write_text(compile_payload, encoding="utf-8")
+        tolerated_warnings = (
+            _MACHINE_READ_TOLERATED_WARNINGS_8616
+            if _machine_reads_tolerated_8616(machine_uninitialized_reads)
+            else ()
+        )
         command = (
             compiler,
             "-std=c99",
@@ -603,6 +638,7 @@ def check_c_recompiles_8616(c_text: str, *, target: str = "portable-flat") -> Re
             "-Wno-error=unused-variable",
             "-Wno-error=nonnull",
             "-Wno-error=builtin-declaration-mismatch",
+            *tolerated_warnings,
             "-fno-builtin",
             "-c",
             "-o",
@@ -629,6 +665,7 @@ def check_c_recompiles_8616(c_text: str, *, target: str = "portable-flat") -> Re
                 checked_payload=checked_payload,
                 checked_payload_hash=checked_hash,
                 source_path=str(src_path),
+                timed_out=True,
             )
         passed = proc.returncode == 0
         if passed:

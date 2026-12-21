@@ -274,6 +274,7 @@ from inertia.cli.project_loading import (
 )
 from inertia.cli.recompile_check import RecompileCheckResult as RecompileCheckResult
 from inertia.cli.recompile_check import check_c_recompiles_8616 as check_c_recompiles_8616
+from inertia.cli.recompile_check_contract import RecompileCacheIdentity as RecompileCacheIdentity
 from inertia.cli.rizin_discovery import (
     RizinDiscoveryResult as RizinDiscoveryResult,
 )
@@ -3929,39 +3930,145 @@ def _tail_validation_stage_detail_8616(
     return "; ".join(stage_details) if stage_details else "no stage data"
 
 
-_RECOMPILE_RESULT_CACHE_8616: dict[tuple[str, str, str | None], RecompileCheckResult] = {}
+#: (target, accepted-payload hash, compiler context, machine-read tolerance) -> check result.
+_RECOMPILE_RESULT_CACHE_8616: dict[tuple[str, str, str | None, bool], RecompileCheckResult] = {}
 _RECOMPILE_RESULT_CACHE_LOCK_8616 = threading.Lock()
 
 
-def _log_recompile_time_8616(start: float, target: str, passed: bool) -> None:
-    """Append the measured target check when pass tracing is enabled."""
+def _log_recompile_time_8616(
+    start: float, target: str, passed: bool, machine_uninitialized_reads: cython.longlong = 0,
+) -> None:
+    """Append the measured target check, with any machine-read tolerance, when pass tracing is on."""
     path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     if path:
+        tolerance = f" machine_uninitialized_reads={machine_uninitialized_reads}" if machine_uninitialized_reads else ""
         with open(path, "a") as stream:
-            stream.write(f"[pass] RECOMPILE elapsed={time.perf_counter() - start:.2f} target={target} passed={passed}\n")
+            stream.write(
+                f"[pass] RECOMPILE elapsed={time.perf_counter() - start:.2f} target={target}"
+                f" passed={passed}{tolerance}\n"
+            )
 
 
-def _collect_recompilation_payloads_8616(accepted_payload: object) -> object:
-    """Require every target while keeping unavailable-tool evidence retryable."""
+@cython.ccall
+def _machine_uninitialized_read_count_8616(snapshot: object, stages: object) -> cython.longlong:
+    """Return the validated machine-read count of the last expected stage present in ``snapshot``.
+
+    Tail validation keeps, on a stage entry, how many undefined local reads the
+    machine program makes too. Only the final expected stage describes the
+    accepted payload: a read an earlier AST made and a later pass removed
+    authorizes no tolerance.
+    """
+    stage: object
+    entry: object
+    count: object
+    if not isinstance(stages, Sequence):
+        return 0
+    for stage in reversed(tuple(stages)):
+        if not isinstance(snapshot, Mapping):
+            return 0
+        entry = snapshot.get(stage)
+        if not isinstance(entry, Mapping):
+            continue
+        count = entry.get("machine_uninitialized_read_count")
+        return count if type(count) is int and count > 0 else 0
+    return 0
+
+
+def _recompilation_verdict_is_cacheable_8616(
+    recompilation: RecompileCheckResult, identity: RecompileCacheIdentity, current_identity: RecompileCacheIdentity,
+) -> cython.bint:
+    """Tell whether one finished compiler check may be served again for its payload.
+
+    A compiler's own verdict is served again. Spent time is not a verdict on
+    the payload, so a timed-out check, like an unavailable toolchain, compiles
+    again; a changed compiler identity also withdraws reuse.
+    """
+    return (
+        not recompilation.toolchain_unavailable
+        and not recompilation.timed_out
+        and current_identity.reusable
+        and current_identity == identity
+    )
+
+
+def _recompilation_failure_8616(recompilation: RecompileCheckResult, recomp_target: str) -> str:
+    """Render the refusal of one compiler target for the acceptance error.
+
+    The compiler's first error lines lead. A target that could not run and one
+    whose time ran out are named as such, because neither result describes the
+    payload.
+    """
+    combined = "\n".join(
+        part
+        for part in iter((recompilation.stdout or "", recompilation.stderr or ""))
+        if isinstance(part, str) and part
+    ).strip()
+    lines = [line.strip() for line in builtins.iter(combined.splitlines()) if line.strip()]
+    error_lines = [line for line in iter(lines) if ("error" in line.lower() or "fatal" in line.lower())]
+    detail: str
+    if error_lines:
+        detail = error_lines[0]
+        if len(error_lines) > 1:
+            detail += "; " + "; ".join(error_lines[1:3])
+    else:
+        detail = lines[0] if lines else (
+            f"command {recompilation.command!r}, exit {recompilation.exit_code}"
+            if recompilation.toolchain_unavailable else "compiler check failed"
+        )
+        if len(lines) > 1:
+            detail += "; " + "; ".join(lines[1:3])
+    source_path = recompilation.source_path
+    if isinstance(source_path, str) and source_path:
+        detail = f"{detail} [source: {source_path}]"
+    toolchain = ("gcc portable-flat" if recomp_target == "portable-flat"
+                 else recompilation.compiler_profile or "MS C 5.1 msc-dos")
+    failure_kind: str
+    if recompilation.toolchain_unavailable:
+        failure_kind = "toolchain unavailable"
+    elif recompilation.timed_out:
+        failure_kind = "timed out"
+    else:
+        failure_kind = "syntax check failed"
+    return f"{toolchain} {failure_kind}: {detail}"
+
+
+def _collect_recompilation_payloads_8616(
+    accepted_payload: object, *, machine_uninitialized_reads: cython.longlong = 0,
+) -> object:
+    """Require every target while keeping unavailable-tool and timed-out evidence retryable.
+
+    ``machine_uninitialized_reads`` is the tail snapshot's count of undefined
+    local reads validation proved the machine program makes too. A positive
+    count asks the portable-flat check to keep GCC's uninitialized-use
+    diagnostics as warnings for this payload; the check stays strict otherwise.
+    """
     def _impl() -> tuple[list[tuple[str, str]], str | None]:
         recompilation: object
         recomp_target: object
         recompilation_targets = ("portable-flat", "msc-dos")
         checked_payloads: list[tuple[str, str]] = []
         payload_hash = hashlib.sha256(accepted_payload.encode("utf-8", errors="ignore")).hexdigest()
+        tolerate_uninitialized = machine_uninitialized_reads > 0
         from inertia.cli.recompile_check import tail_compiler_cache_identity_8616
 
         identity = tail_compiler_cache_identity_8616()
         for recomp_target in recompilation_targets:
-            cache_key = (recomp_target, payload_hash, identity.context)
+            cache_key = (recomp_target, payload_hash, identity.context, tolerate_uninitialized)
             with _RECOMPILE_RESULT_CACHE_LOCK_8616:
                 recompilation = _RECOMPILE_RESULT_CACHE_8616.get(cache_key) if identity.reusable else None
             if recompilation is None:
                 _rc_t0 = time.perf_counter()
-                recompilation = check_c_recompiles_8616(accepted_payload, target=recomp_target)
-                _log_recompile_time_8616(_rc_t0, recomp_target, recompilation.passed)
-                current_identity = tail_compiler_cache_identity_8616()
-                if not recompilation.toolchain_unavailable and current_identity.reusable and current_identity == identity:
+                recompilation = check_c_recompiles_8616(
+                    accepted_payload,
+                    target=recomp_target,
+                    machine_uninitialized_reads=machine_uninitialized_reads,
+                )
+                _log_recompile_time_8616(
+                    _rc_t0, recomp_target, recompilation.passed, machine_uninitialized_reads,
+                )
+                if _recompilation_verdict_is_cacheable_8616(
+                    recompilation, identity, tail_compiler_cache_identity_8616(),
+                ):
                     with _RECOMPILE_RESULT_CACHE_LOCK_8616:
                         _RECOMPILE_RESULT_CACHE_8616[cache_key] = recompilation
             if recompilation.passed:
@@ -3971,31 +4078,7 @@ def _collect_recompilation_payloads_8616(accepted_payload: object) -> object:
                 )
                 checked_payloads.append((recomp_target, checked_payload))
                 continue
-            combined = "\n".join(
-                part
-                for part in iter((recompilation.stdout or "", recompilation.stderr or ""))
-                if isinstance(part, str) and part
-            ).strip()
-            lines = [line.strip() for line in builtins.iter(combined.splitlines()) if line.strip()]
-            error_lines = [line for line in iter(lines) if ("error" in line.lower() or "fatal" in line.lower())]
-            if error_lines:
-                detail = error_lines[0]
-                if len(error_lines) > 1:
-                    detail += "; " + "; ".join(error_lines[1:3])
-            else:
-                detail = lines[0] if lines else (
-                    f"command {recompilation.command!r}, exit {recompilation.exit_code}"
-                    if recompilation.toolchain_unavailable else "compiler check failed"
-                )
-                if len(lines) > 1:
-                    detail += "; " + "; ".join(lines[1:3])
-            source_path = recompilation.source_path
-            if isinstance(source_path, str) and source_path:
-                detail = f"{detail} [source: {source_path}]"
-            toolchain = ("gcc portable-flat" if recomp_target == "portable-flat"
-                         else recompilation.compiler_profile or "MS C 5.1 msc-dos")
-            failure_kind = "toolchain unavailable" if recompilation.toolchain_unavailable else "syntax check failed"
-            return checked_payloads, f"{toolchain} {failure_kind}: {detail}"
+            return checked_payloads, _recompilation_failure_8616(recompilation, recomp_target)
         return checked_payloads, None
 
     return _impl()
@@ -4209,7 +4292,12 @@ def _acceptance_run_8616(
         )
 
     accepted_payload = _normalize_not_of_shift_text_8616(accepted_payload)
-    checked_payloads, recomp_failure = _collect_recompilation_payloads_8616(accepted_payload)
+    checked_payloads, recomp_failure = _collect_recompilation_payloads_8616(
+        accepted_payload,
+        machine_uninitialized_reads=_machine_uninitialized_read_count_8616(
+            tail_validation_snapshot, expected_validation_stages,
+        ),
+    )
     recompile_fail_detail = _recompile_gate_fail_detail_8616(checked_payloads, recomp_failure)
     if recompile_fail_detail is not None:
         return _validation_fail_8616(

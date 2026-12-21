@@ -332,6 +332,10 @@ _TAIL_VALIDATION_SEMANTIC_FAILURE_FIELDS = (
     "storage_identity_issues",
     "unproven_goto_target_identities",
 )
+#: Snapshot-entry field carrying the count of undefined local reads the machine program
+#: makes too (the def-use walk's ``machine_reads`` of the validated AST). Consumers use it
+#: as evidence; it is neither an observable nor a failure family.
+_MACHINE_READ_COUNT_FIELD_8616 = "machine_uninitialized_read_count"
 _MISSING_CALLSITE_FINGERPRINT_PREFIX_8616 = "missing-callsite:"
 _COMPACT_OBSERVABLE_FIELDS_8616 = {"conditions", "control_flow_effects"}
 _TAIL_VALIDATION_COMPARISON_VERSION_8616 = 17
@@ -4170,6 +4174,16 @@ def _transport_entry_premise_8616(
 
 
 @cython.ccall
+def _transport_machine_read_count_8616(
+    source: Mapping[str, TailValidationValue], target: dict[str, TailValidationValue],
+) -> None:
+    """Retain a positive validated machine-read count; anything else carries no evidence."""
+    machine_read_count = source.get(_MACHINE_READ_COUNT_FIELD_8616)
+    if type(machine_read_count) is int and machine_read_count > 0:
+        target[_MACHINE_READ_COUNT_FIELD_8616] = machine_read_count
+
+
+@cython.ccall
 def _tail_validation_stage_snapshot_entry_8616(
     stage: str,
     entry: Mapping[str, TailValidationValue],
@@ -4198,6 +4212,7 @@ def _tail_validation_stage_snapshot_entry_8616(
         "summary_text": entry.get("summary_text"),
     }
     _transport_entry_premise_8616(entry, stage_entry)
+    _transport_machine_read_count_8616(entry, stage_entry)
     delta = entry.get("delta")
     if isinstance(delta, Mapping):
         stage_entry["delta"] = dict(delta)
@@ -4330,6 +4345,7 @@ def persist_x86_16_tail_validation_snapshot(
         "summary_text": validation.get("summary_text"),
     }
     _transport_entry_premise_8616(validation, snapshot_entry)
+    _transport_machine_read_count_8616(validation, snapshot_entry)
     delta = validation.get("delta")
     if isinstance(delta, Mapping):
         snapshot_entry["delta"] = dict(delta)
@@ -11026,6 +11042,13 @@ def describe_x86_16_tail_validation_scope() -> dict[str, TailValidationValue]:
             "missing": "validation metadata was not collected for that stage on that function",
             "unknown": "validation metadata existed but could not be classified into stable or changed",
         },
+        "machine_read_evidence": {
+            "field": _MACHINE_READ_COUNT_FIELD_8616,
+            "meaning": (
+                "undefined local reads the machine program makes too, kept on a stage entry as evidence; "
+                "comparison ignores them and acceptance reads the final stage's count"
+            ),
+        },
         "layers": ("structuring", "postprocess"),
         "observables": _TAIL_VALIDATION_OBSERVABLE_FIELDS,
         "semantic_failure_fields": _TAIL_VALIDATION_SEMANTIC_FAILURE_FIELDS,
@@ -11078,6 +11101,10 @@ def build_x86_16_tail_validation_cached_result(
             store_value=cast(Callable[[object], Any], dict),
         )
         result = dict(cached["value"])
+        machine_read_count = len(after_summary.def_use_machine_reads)
+        if machine_read_count:
+            # Evidence of the validated AST travels beside the comparison, not in its identity.
+            result[_MACHINE_READ_COUNT_FIELD_8616] = machine_read_count
         semantic_failures = collect_tail_semantic_failures_8616(
             after_summary,
             before=before_summary,

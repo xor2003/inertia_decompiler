@@ -77,13 +77,19 @@ from .core import (
 )
 from .entry_domain_call_preservation import (
     EntryDomainCallPreservation8616,
-    _callee_preserved_registers_8616,
 )
 from .entry_projection_mode import EntryProjectionMode8616
 from .instruction_origin import IRInstructionOrigin8616
 from .near_call_jump_scope import (
     NearCallJumpScope8616,
     authenticate_near_call_jump_scope_8616,
+    near_call_scope_selector_domain_8616,
+)
+from .near_call_preservation import (
+    ConditionalCalleeSelectorDomain8616,
+    ConditionalNearCallPreservation8616,
+    _conditional_callee_preserved_registers_8616,
+    _step_selector_interval_8616,
 )
 from .scalar_instruction_effects import (
     ScalarInstructionEffectKind8616,
@@ -164,6 +170,9 @@ class EntryJumpDomainRefusal8616(StrEnum):
     TRANSFER_FACT_MISMATCH = "entry_jump_domain_transfer_fact_mismatch"
     NATIVE_SOURCE_UNPROVED = "entry_jump_domain_native_source_unproved"
     BUDGET_EXCEEDED = "entry_jump_domain_budget_exceeded"
+    # The near-call scope's entry interval, body window and CALL domains
+    # share no selector: the scoped proof has no premise to hold a transfer for.
+    SCOPE_DOMAIN_EMPTY = "entry_jump_domain_scope_domain_empty"
     APPLICATION_INPUT_STALE = "entry_jump_domain_application_input_stale"
 
 
@@ -698,7 +707,9 @@ def _segment_solve_terms_8616(blocks: object) -> cython.longlong:
 
 
 @cython.ccall
-def _joint_fetch_window_8616(heads: object) -> object:
+def _joint_fetch_window_8616(
+    heads: object,
+) -> tuple[cython.longlong, cython.longlong] | None:
     """Intersect the selector fetch windows of the given loader-linear byte positions.
 
     A selector ``s`` can fetch loader-linear ``h`` only when
@@ -707,8 +718,8 @@ def _joint_fetch_window_8616(heads: object) -> object:
     no single selector fetches the root and the complete transfer.
     """
     head: object
-    minimum = 0
-    maximum = _SELECTOR_MAX_8616
+    minimum: cython.longlong = 0
+    maximum: cython.longlong = _SELECTOR_MAX_8616
     for head in heads:
         lo = (head - _SELECTOR_MAX_8616 + 0xF) // 0x10
         hi = head // 0x10
@@ -744,6 +755,42 @@ def _window_invariant_target_8616(
     if (maximum << 4) <= target <= (minimum << 4) + _SELECTOR_MAX_8616:
         return target
     return None
+
+
+@cython.ccall
+def _scoped_window_invariant_target_8616(
+    decoded: DecodedRelativeEdge, root: cython.longlong,
+    scope: NearCallJumpScope8616,
+) -> int | None:
+    """Prove the decoded linear target across a near-call scope's selector domain.
+
+    A scoped proof's premise is the selectors the scope proves its function
+    for, and no others: each fetches the entry and the whole decoded body.
+    The transfer must reach its decoded target for every selector of that
+    domain; a selector that merely fetches the transfer but lies outside the
+    domain is not this proof's concern. The destination condition is the one
+    in ``_window_invariant_target_8616``, required of the domain's ends.
+    ``None`` when the scope proves no selector, when its domain holds a
+    selector that cannot fetch the complete transfer, or when the decoded
+    target is out of one selector's reach.
+    """
+    domain = near_call_scope_selector_domain_8616(scope)
+    if domain is None:
+        return None
+    fetch = _joint_fetch_window_8616((root, decoded.head, decoded.next_head - 1))
+    if fetch is None:
+        return None
+    fetch_low, fetch_high = fetch
+    target: cython.longlong = decoded.next_head + decoded.displacement
+    lowest = (max(0, target - _SELECTOR_MAX_8616) + 0xF) >> 4
+    if (
+        domain.selector_low < fetch_low
+        or domain.selector_high > fetch_high
+        or domain.selector_low < lowest
+        or domain.selector_high > (target >> 4)
+    ):
+        return None
+    return target
 
 
 @cython.cclass
@@ -930,6 +977,20 @@ def _instruction_gate_8616(
             f"{instr.op}",
         )
     return _effect_gate_8616(instr)
+
+
+@cython.ccall
+def _transfer_unbound_8616(
+    terminal: IRInstr, decoded: DecodedRelativeEdge,
+    origin: IRInstructionOrigin8616,
+) -> cython.bint:
+    """Return whether a decoded transfer does not bind to a block's terminal JMP."""
+    return bool(
+        terminal.op != "JMP"
+        or operator.ne(terminal.addr, decoded.head)
+        or not _word_jump_form_8616(decoded)
+        or not _transfer_operand_bound_8616(terminal, origin, decoded)
+    )
 
 
 @cython.cclass
@@ -1350,7 +1411,7 @@ class _ProofRun8616:
         callee = matches[0].callee
         if callee is None:
             return (instr,)
-        preserved = frozenset(_callee_preserved_registers_8616(callee))
+        preserved = frozenset(_conditional_callee_preserved_registers_8616(callee))
         if "cs" not in preserved:
             return (instr,)
         return self._segment_surrogates_8616(instr, preserved)
@@ -1597,7 +1658,6 @@ class _ProofRun8616:
         """
         native_failure: object
         origin: object
-        premise_target: object
         target: object
         decoded = candidate.decoded
         block_addr = candidate.block_addr
@@ -1605,13 +1665,7 @@ class _ProofRun8616:
             return False
         terminal = block.instrs[-1]
         origin = _block_next_origin_8616(terminal, block_addr)
-        if (
-            terminal.op != "JMP"
-            or operator.ne(terminal.addr, decoded.head)
-            or not _word_jump_form_8616(decoded)
-            or origin is None
-            or not _transfer_operand_bound_8616(terminal, origin, decoded)
-        ):
+        if origin is None or _transfer_unbound_8616(terminal, decoded, origin):
             self.refuse(
                 candidate,
                 EntryJumpDomainRefusal8616.TRANSFER_FACT_MISMATCH,
@@ -1649,6 +1703,12 @@ class _ProofRun8616:
         target = _window_invariant_target_8616(
             decoded, self.artifact.function_addr,
         )
+        if target is None and self.near_call_scope is not None:
+            # A scoped proof holds the transfer across the scope's selector
+            # domain, not across every selector that fetches it.
+            target = _scoped_window_invariant_target_8616(
+                decoded, self.artifact.function_addr, self.near_call_scope,
+            )
         if target is None:
             premise_target = self._premise_window_target_8616(
                 block_addr, decoded,
@@ -1657,8 +1717,7 @@ class _ProofRun8616:
                 self.refuse(
                     candidate,
                     EntryJumpDomainRefusal8616.JOINT_WINDOW_UNPROVED,
-                    "decoded target is not invariant across the joint "
-                    "root/transfer selector window",
+                    self._joint_window_detail_8616(),
                     block_addr,
                 )
                 return True
@@ -1678,10 +1737,37 @@ class _ProofRun8616:
         self.ledger.record(
             EntryJumpDomainStage8616.TRANSFER,
             "admitted",
-            f"jmp 0x{decoded.head:x} targets 0x{target:x} under the "
-            "entry fetch domain",
+            self._admission_detail_8616(decoded.head, target),
         )
         return True
+
+    @cython.ccall
+    def _joint_window_detail_8616(self) -> str:
+        """Name the selector premise a transfer's decoded target failed."""
+        if self.near_call_scope is None:
+            return (
+                "decoded target is not invariant across the joint "
+                "root/transfer selector window"
+            )
+        return (
+            "decoded target does not hold across the near-call scope's "
+            "selector domain"
+        )
+
+    @cython.ccall
+    def _admission_detail_8616(
+        self, head: cython.longlong, target: cython.longlong,
+    ) -> str:
+        """Name the selector premise a fetch-window admission rests on."""
+        if self.near_call_scope is None:
+            return (
+                f"jmp 0x{head:x} targets 0x{target:x} under the entry fetch "
+                "domain"
+            )
+        return (
+            f"jmp 0x{head:x} targets 0x{target:x} across the near-call "
+            "scope's selector domain"
+        )
 
     def _premise_window_target_8616(
         self, block_addr: cython.longlong, decoded: DecodedRelativeEdge,
@@ -1976,6 +2062,43 @@ class _ProofRun8616:
 
 
 @cython.ccall
+def _scope_refusal_8616(
+    near_call_scope: NearCallJumpScope8616 | None, project: object,
+    artifact: IRFunctionArtifact, mixed: cython.bint,
+) -> object:
+    """Return why no pending transfer may be evaluated under a near-call scope.
+
+    ``(reason, detail)`` for a scope mixed with invocation material or
+    failing its full census authentication, or — the scope's own first
+    cause, read from its retained steps without re-proving them — for one
+    whose entry interval, body window and CALL domains share no selector,
+    so the scoped proof has no premise to hold a transfer for. ``None``
+    when the scope is usable or absent.
+    """
+    if near_call_scope is None:
+        return None
+    if mixed or project is None:
+        return (
+            EntryJumpDomainRefusal8616.CALL_ON_PATH,
+            "conditional near-call scope failed full census authentication",
+        )
+    if near_call_scope_selector_domain_8616(near_call_scope) is None:
+        return (
+            EntryJumpDomainRefusal8616.SCOPE_DOMAIN_EMPTY,
+            "the near-call scope's entry interval, body window and CALL "
+            "domains share no selector",
+        )
+    if authenticate_near_call_jump_scope_8616(
+        near_call_scope, project=project, artifact=artifact,
+    ):
+        return None
+    return (
+        EntryJumpDomainRefusal8616.CALL_ON_PATH,
+        "conditional near-call scope failed full census authentication",
+    )
+
+
+@cython.ccall
 def prove_entry_jump_domains_8616(
     artifact: IRFunctionArtifact,
     evidence_by_block: Mapping[cython.longlong, TerminalJumpEvidence8616],
@@ -2082,6 +2205,9 @@ def _prove_entry_jump_domains_8616(
     solver. The returned proof is an intermediate of that private
     operation and is never published on its own.
     """
+    scope_refusal: object
+    reason: EntryJumpDomainRefusal8616
+    detail: object
     pending = collect_pending_terminal_jumps_8616(evidence_by_block)
     binding = EntryJumpDomainSourceBinding8616(
         function_addr=artifact.function_addr,
@@ -2103,15 +2229,14 @@ def _prove_entry_jump_domains_8616(
         offered_invocation_scope=offered_invocation_scope,
         defer_near_call_final_seal=defer_near_call_final_seal,
     )
-    if pending and near_call_scope is not None and (
+    scope_refusal = None if not pending else _scope_refusal_8616(
+        near_call_scope, project, artifact,
         bool(call_preservations or invocation_resolver is not None
-             or offered_invocation_scope is not None) or project is None
-        or not authenticate_near_call_jump_scope_8616(
-            near_call_scope, project=project, artifact=artifact,
-        )
-    ):
-        run.refuse_all(pending, EntryJumpDomainRefusal8616.CALL_ON_PATH,
-                       "conditional near-call scope failed full census authentication",)
+             or offered_invocation_scope is not None),
+    )
+    if scope_refusal is not None:
+        reason, detail = scope_refusal
+        run.refuse_all(pending, reason, detail)
     elif pending and not _native_source_available_8616(project):
         run.refuse_all(
             pending,
@@ -2182,6 +2307,11 @@ def _application_admission_failure_8616(
             return dependency_failure
         step_started = _debug_step_started_8616()
         target = _window_invariant_target_8616(candidate.decoded, root)
+        if target is None and proof.near_call_scope is not None:
+            # The same selector premise that issued the admission.
+            target = _scoped_window_invariant_target_8616(
+                candidate.decoded, root, proof.near_call_scope,
+            )
         _debug_account_8616(account, "window", step_started)
         if (
             not _word_jump_form_8616(candidate.decoded)
@@ -2532,6 +2662,52 @@ def _premise_redischarges_8616(
     ))
 
 
+def _scoped_step_interval_8616(
+    scope: NearCallJumpScope8616, theorem: object,
+) -> object:
+    """Return the interval one scoped CALL step is conditional on, or ``None``.
+
+    The step's theorem is the selector-window owner's product: the scope's
+    entry interval narrowed to the selectors under which the CALL at the
+    theorem's coordinates fetches and reaches its target. Malformed
+    coordinates give ``None``.
+    """
+    from inertia.semantics.conditional_near_call_target import (
+        ConditionalNearCallTargetTheorem8616,
+        conditional_callsite_interval_8616,
+    )
+    from inertia.semantics.direct_near_call_target_binding import (
+        DirectNearCallCoordinates8616,
+    )
+
+    if type(theorem) is not ConditionalNearCallTargetTheorem8616:
+        return None
+    callsite, next_addr, target = (
+        theorem.callsite_addr, theorem.next_addr, theorem.target_addr,
+    )
+    if not (
+        type(callsite) is int
+        and type(next_addr) is int
+        and type(target) is int
+    ):
+        return None
+    return conditional_callsite_interval_8616(
+        scope.context, DirectNearCallCoordinates8616(callsite, next_addr, target),
+    )
+
+
+@cython.ccall
+def _scoped_step_proven_inside_8616(
+    step: ConditionalNearCallPreservation8616, interval: object,
+) -> cython.bint:
+    """Return whether the step's callee domain exists and lies inside its interval."""
+    domain = step.callee_domain
+    if type(domain) is not ConditionalCalleeSelectorDomain8616 or type(interval) is not tuple:
+        return False
+    low, high = typing.cast(tuple[int, int], interval)
+    return bool(domain.selector_low >= low and domain.selector_high <= high)
+
+
 def _admit_application_calls_8616(
     artifact: IRFunctionArtifact, proof: EntryJumpDomainProof8616,
     blocks: object, scope: NearCallJumpScope8616,
@@ -2574,14 +2750,25 @@ def _admit_application_calls_8616(
         theorem = step.theorem
         if theorem is None or theorem.block is None or theorem.instruction is None:
             return ScopedCallTargetStatus8616.UNPROVED
-        if (theorem.block.addr not in region.reachable
-                or type(theorem.target_addr) is not int or type(theorem.next_addr) is not int
-                or operator.ne(theorem.selector_low, scope.context.selector_low)
-                or operator.ne(theorem.selector_high, scope.context.selector_high)):
+        # Each step is conditional on its own interval: the entry interval
+        # narrowed to the selectors under which that CALL reaches its target.
+        # It is proven only on its callee domain, which lies inside that interval.
+        interval = _scoped_step_interval_8616(scope, theorem)
+        target, next_addr = theorem.target_addr, theorem.next_addr
+        if (
+            theorem.block.addr not in region.reachable
+            or type(target) is not int
+            or type(next_addr) is not int
+            or not _scoped_step_proven_inside_8616(step, interval)
+            or operator.ne(_step_selector_interval_8616(theorem), interval)
+        ):
             return ScopedCallTargetStatus8616.UNPROVED
         admitted.append(AdmittedScopedCallTarget8616(
-            theorem.block, theorem.instruction, scope, theorem.target_addr, theorem.next_addr,
+            theorem.block, theorem.instruction, scope, target, next_addr,
         ))
+    # No selector may satisfy every step: the caller is then proven for none.
+    if near_call_scope_selector_domain_8616(scope) is None:
+        return ScopedCallTargetStatus8616.UNPROVED
     if seal is _ApplicationSealTiming8616.EAGER and (
             not authenticate_near_call_jump_scope_8616(scope, project=scope.project, artifact=artifact)
             or operator.ne(proof.source_binding.digest, _source_digest_8616(artifact.function_addr, artifact.blocks))):

@@ -16,6 +16,7 @@ from inertia.ir.function_ir_registry import FunctionIRArtifactVerdict8616, regis
 from inertia.ir.invocation_indirect_target import discover_invocation_indirect_target_8616
 from inertia.ir.ir_boundary_cfg import prove_scoped_ir_boundary_coverage_8616
 from inertia.ir.scoped_indirect_target_view import prove_scoped_indirect_target_view_8616
+from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
 from inertia.ir.segment_effect_closure import prove_segment_effect_closure_8616
 from inertia.ir.segment_state import build_x86_16_segment_state_artifact
 from inertia.ir.vex_import import raw_x86_16_function_bundle_8616
@@ -220,3 +221,44 @@ def test_indirect_view_diagnostics_reauthenticate_before_reporting_edges():
     stale = view.to_dict()
     assert stale["authenticated"] is False
     assert stale["successors"] == {}
+
+
+def test_an_indirect_rediscovery_settles_once_per_traversal(monkeypatch):
+    """One traversal walks a discovery once; the verdict dies with the traversal."""
+    view, scope = _native_view()
+    walks: list[object] = []
+    original = view_owner.discover_invocation_indirect_target_8616
+    monkeypatch.setattr(
+        view_owner, "discover_invocation_indirect_target_8616",
+        lambda invocation, call: (walks.append(call), original(invocation, call))[1],
+    )
+    with segment_call_dependency_traversal_scope_8616():
+        for _ in range(3):
+            assert view.cfg_projection_for(scope) is not None
+        assert len(walks) == 1
+    # No traversal, no settled verdict: the next use walks again.
+    assert view.cfg_projection_for(scope) is not None
+    assert len(walks) == 2
+
+
+def test_a_settled_rediscovery_is_served_only_under_its_seed(monkeypatch):
+    """The verdict is served while its seed authority holds; a change walks again."""
+    view, scope = _native_view()
+    invocation = view.discovery.invocation
+    with segment_call_dependency_traversal_scope_8616():
+        assert view.cfg_projection_for(scope) is not None
+        # A walk would refuse from here on; the unchanged authority is still served.
+        monkeypatch.setattr(view_owner, "discover_invocation_indirect_target_8616", lambda invocation, call: None)
+        assert view.cfg_projection_for(scope) is not None
+        # A changed seed authority sends the discovery back to its walk.
+        object.__setattr__(invocation, "callsite_direction", True)
+        assert view.cfg_projection_for(scope) is None
+
+
+def test_a_settled_rediscovery_is_not_served_for_changed_bytes():
+    """The view's own bytes are re-imported before a settled verdict is served."""
+    view, scope = _native_view()
+    with segment_call_dependency_traversal_scope_8616():
+        assert view.cfg_projection_for(scope) is not None
+        view.project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
+        assert view.cfg_projection_for(scope) is None

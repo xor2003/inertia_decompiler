@@ -12,7 +12,6 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import cython
 
 from .source_graph_import import install_source_graph_import
 lazy from .public_api import (

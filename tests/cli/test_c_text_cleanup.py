@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from inertia.cli.c_text_cleanup import normalize_unresolved_c_text
 
 
@@ -47,6 +49,24 @@ def test_normalize_unresolved_c_text_strips_callee_namespace_prefixes() -> None:
     normalized = normalize_unresolved_c_text(rendered)
     assert "::0x1e22::" not in normalized
     assert "sprintf();" in normalized
+
+
+@pytest.mark.parametrize(
+    ("rendered", "expected"),
+    [
+        ("tmp_12 = _INSERT(0, 0, (unsigned char)local_e);\n", "tmp_12 = (unsigned char)local_e;\n"),
+        ("v = _INSERT(0, 0, (unsigned char)local_d) & 1;\n", "v = (unsigned char)local_d & 1;\n"),
+        ("a = _INSERT(0, 0, x);\n", "a = x;\n"),
+        ("b = _INSERT(y, 0, f(z));\n", "b = f(z);\n"),
+        ("c = _INSERT(0, 4, x);\n", "c = _INSERT(0, 4, x);\n"),
+        ("d = _INSERT(g(1, 2), 0, (char)v);\n", "d = (char)v;\n"),
+        ("e = my_INSERT(1, 0, (char)v);\n", "e = my_INSERT(1, 0, (char)v);\n"),
+        ("f = _INSERT(0, 0, _INSERT(0, 0, (char)v));\n", "f = (char)v;\n"),
+    ],
+)
+def test_normalize_unresolved_c_text_keeps_parenthesized_insert_value(rendered, expected) -> None:
+    """A zero-offset Insert keeps its value verbatim, including nested parentheses."""
+    assert normalize_unresolved_c_text(rendered) == expected
 
 
 def test_normalize_unresolved_c_text_does_not_guess_void_object_type() -> None:

@@ -10,7 +10,6 @@ CLI/reporting evidence.
 """
 
 from __future__ import annotations
-import cython
 
 from .carry_borrow_pipeline import (
     CarryBorrowWideningPipeline8616,

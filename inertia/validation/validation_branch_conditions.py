@@ -978,9 +978,12 @@ def _jcc_fingerprint_views_8616(
     post_body_raw: object
     semantic_view_raw: object
     actual_raw = vctx.condition_fingerprint(candidate)
+    # A guard clause negates the comparison. Negation only chooses the branch,
+    # and the fingerprint path reads either polarity, so the cast-aware view
+    # reads the comparison beneath the negation.
     semantic_view_raw = condition_semantic_view_projection_fingerprint_8616(
         fact,
-        candidate,
+        _without_logical_negation_8616(candidate),
         condition_fingerprint=vctx.condition_fingerprint,
     )
     post_body_raw = _post_body_do_while_fingerprint_8616(

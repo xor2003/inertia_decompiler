@@ -203,6 +203,8 @@ class IRBoundaryCoverageFailure8616(StrEnum):
     INSTRUCTION_CENSUS_MISMATCH = "instruction_census_mismatch"
     NATIVE_CENSUS_MISMATCH = "native_census_mismatch"
     CENSUS_BUDGET_EXHAUSTED = "census_budget_exhausted"
+    # The traversal's census deadline elapsed: time, not work, ran out.
+    CENSUS_DEADLINE_EXCEEDED = "census_deadline_exceeded"
     SCOPED_EVIDENCE_INCONSISTENT = "scoped_evidence_inconsistent"
     SCOPED_SCOPE_UNBOUND = "scoped_scope_unbound"
     SCOPED_VIEW_REFUSED = "scoped_view_refused"
@@ -378,11 +380,25 @@ def _universal_native_census_failure_8616(
     # objects for the same function, but their synchronous census derives
     # the identical current-byte snapshot, so its units charge once.
     if not _nested_capture_admitted_8616(units, (id(boundary.project), boundary.addr)):
-        return IRBoundaryCoverageFailure8616.CENSUS_BUDGET_EXHAUSTED
+        return _census_resource_failure_8616()
     for block_addr in boundary.block_addrs_set:
         if bound_no_effect_block_8616(boundary, block_addr) is None:
             return IRBoundaryCoverageFailure8616.NATIVE_CENSUS_MISMATCH
     return None
+
+
+@cython.ccall
+def _census_resource_failure_8616() -> IRBoundaryCoverageFailure8616:
+    """Name the census resource that ran out: the deadline or the work budget.
+
+    The admission owner refuses for either; a report that says "budget" for
+    an elapsed deadline sends its reader after work that was never done.
+    """
+    from .real16_invocation_domain import _census_deadline_8616
+
+    if time.monotonic() > _census_deadline_8616():
+        return IRBoundaryCoverageFailure8616.CENSUS_DEADLINE_EXCEEDED
+    return IRBoundaryCoverageFailure8616.CENSUS_BUDGET_EXHAUSTED
 
 
 def _coverage_failure_8616(

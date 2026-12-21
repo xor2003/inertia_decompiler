@@ -163,6 +163,32 @@ class SegmentCallDependencyTraversal8616:
     #: pair. Only successful recomputations settle; a recompute that raised
     #: re-runs on the next read. The map dies with the traversal.
     boot_recomputations: dict[tuple[int, int], tuple[object, object, object]] = field(default_factory=dict)
+    #: Indirect-target rediscoveries settled inside this synchronous traversal,
+    #: keyed by the identity of the discovery and of each authority the walk
+    #: reads. The entry retains those objects, the seed authority the walk ran
+    #: under and its result: no identifier is recycled while the traversal
+    #: lives, and a changed seed authority is never served. Only a walk equal
+    #: to its retained receipt settles. The map dies with the traversal.
+    indirect_rediscoveries: dict[tuple[int, ...], tuple[object, ...]] = field(default_factory=dict)
+    #: Feasibility crossings settled inside this synchronous traversal, keyed
+    #: by ``id()`` of the caller artifact, the CALL address and ``id()`` of the
+    #: callee artifact. The entry (``_SettledFeasibilityCrossing8616`` in the
+    #: invocation-domain owner) retains those objects, the census context and
+    #: incoming state it ran under and its result, so no identifier is
+    #: recycled while the traversal lives. The invocation-domain owner refuses
+    #: a settled entry under another state, context authority, effect owner or
+    #: callee surface. Only a crossing that applied settles; a refusal is
+    #: derived again. The map dies with the traversal.
+    feasibility_crossings: dict[tuple[int, int, int], object] = field(default_factory=dict)
+    #: Byte censuses of universal leaf callees settled inside this synchronous
+    #: traversal, keyed by ``id()`` of the callee's imported boundary. The entry
+    #: (``_CensusedLeafCallee8616`` in the invocation-domain owner) retains that
+    #: boundary, the census context it ran under and the bytes it derived, so no
+    #: identifier is recycled while the traversal lives. The invocation-domain
+    #: owner refuses a settled entry under another root, image or selector or a
+    #: surface no longer current; a census that failed derives again. The map
+    #: dies with the traversal.
+    censused_leaf_callees: dict[int, object] = field(default_factory=dict)
     #: Data-only typed refusals retained so a later stop of the same root does
     #: not re-derive an identical refusal. ``unsimulable_callees`` keeps, per
     #: ``id()`` of a callee artifact, the ``(artifact, block, instruction)`` of
@@ -274,6 +300,115 @@ def settle_boot_recomputation_8616(boot: object, boot_recompute: object, recompu
     traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
     if traversal is not None:
         traversal.boot_recomputations[(id(boot), id(boot_recompute))] = (boot, boot_recompute, recomputed)
+
+
+def _indirect_rediscovery_key_8616(
+    discovery: object, authorities: tuple[object, ...],
+) -> tuple[cython.longlong, ...]:
+    """Key one indirect-target rediscovery by its discovery and its authorities."""
+    keys: list[cython.longlong] = [id(discovery)]
+    authority: object
+    for authority in builtins.iter(authorities):
+        keys.append(id(authority))
+    return tuple(keys)
+
+
+@cython.ccall
+def traversal_indirect_rediscovery_8616(
+    discovery: object, authorities: tuple[object, ...], seed: object,
+) -> object:
+    """Return the indirect-target rediscovery the ambient traversal already walked.
+
+    ``None`` means no traversal is ambient, this discovery was not walked in
+    it under these authorities, or the seed authority differs from the one it
+    was walked under: the caller walks again. The entry retains its objects
+    beside the key, so an equal look-alike is its own walk.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is None:
+        return None
+    entry = traversal.indirect_rediscoveries.get(_indirect_rediscovery_key_8616(discovery, authorities))
+    if entry is None or entry[0] is not discovery:
+        return None
+    if type(entry[1]) is not tuple:
+        return None
+    retained = entry[1]
+    if operator.ne(len(retained), len(authorities)):
+        return None
+    for retained_authority, authority in builtins.zip(retained, authorities, strict=True):
+        if retained_authority is not authority:
+            return None
+    if operator.ne(entry[2], seed):
+        return None
+    return entry[3]
+
+
+@cython.ccall
+def settle_indirect_rediscovery_8616(
+    discovery: object, authorities: tuple[object, ...], seed: object, rediscovered: object,
+) -> None:
+    """Record one indirect-target rediscovery for the ambient traversal."""
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is not None:
+        traversal.indirect_rediscoveries[_indirect_rediscovery_key_8616(discovery, authorities)] = (
+            discovery, authorities, seed, rediscovered,
+        )
+
+
+@cython.ccall
+def traversal_feasibility_crossing_8616(
+    caller: object, callsite_addr: cython.longlong, callee_artifact: object,
+) -> object | None:
+    """Return the feasibility crossing the ambient traversal settled for one CALL.
+
+    ``None`` means no traversal is ambient, or this caller, CALL and callee were
+    not crossed in it: the caller simulates. The entry retains ``caller`` and
+    ``callee_artifact`` beside the key; the invocation-domain owner compares
+    them before it reads anything else.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is None:
+        return None
+    return traversal.feasibility_crossings.get((id(caller), callsite_addr, id(callee_artifact)))
+
+
+@cython.ccall
+def settle_feasibility_crossing_8616(
+    caller: object, callsite_addr: cython.longlong, callee_artifact: object, settled: object,
+) -> None:
+    """Record one applied feasibility crossing for the ambient traversal.
+
+    ``settled`` must retain ``caller`` and ``callee_artifact`` so the key's
+    identifiers cannot be recycled while the traversal lives.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is not None:
+        traversal.feasibility_crossings[(id(caller), callsite_addr, id(callee_artifact))] = settled
+
+
+@cython.ccall
+def traversal_censused_leaf_callee_8616(boundary: object) -> object | None:
+    """Return the byte census the ambient traversal settled for one imported boundary.
+
+    ``None`` means no traversal is ambient, or a universal leaf with this
+    imported boundary was not censused in it: the caller derives its bytes.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is None:
+        return None
+    return traversal.censused_leaf_callees.get(id(boundary))
+
+
+@cython.ccall
+def settle_censused_leaf_callee_8616(boundary: object, settled: object) -> None:
+    """Record one derived byte census of a universal leaf for the ambient traversal.
+
+    ``settled`` must retain ``boundary`` so the key's identifier cannot be
+    recycled while the traversal lives.
+    """
+    traversal = _AMBIENT_DEPENDENCY_TRAVERSAL_8616.get()
+    if traversal is not None:
+        traversal.censused_leaf_callees[id(boundary)] = settled
 
 
 @cython.ccall

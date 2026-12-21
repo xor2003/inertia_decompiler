@@ -526,3 +526,186 @@ def test_no_unconditional_verdict_or_publication() -> None:
         "selector_high": _INCOMING_HIGH,
         "cs_preservation_unproved": True,
     }
+
+
+_PROBE_HELPER_CODE = bytes.fromhex(
+    "e81d00"  # 0x1000: incoming near CALL -> root 0x1020
+    "9090909090"  # 0x1003: filler
+    "598bdc2bd8720a3b1e000072048be3ffe1"  # 0x1008: aNchkstk template, 17 bytes
+    "90909090909090"  # 0x1019: filler past the probe's failure entry
+    "e8e5ffc3"  # 0x1020: root CALL -> probe 0x1008; RET
+)
+_PROBE_HELPER = 0x1008
+
+
+def _probe_surface() -> _Surface:
+    """The root calls the byte-matched near stack-probe template."""
+    return _surface(
+        _PROBE_HELPER_CODE, root=0x1020, root_end=0x1024,
+        outgoing=0x1020, next_addr=0x1023, target=_PROBE_HELPER,
+    )
+
+
+def test_byte_proven_probe_is_the_conditional_callee() -> None:
+    """A CALL to the matched stack-probe template carries the template as its callee."""
+    from inertia.ir import near_call_census as census
+    from inertia.ir.near_call_jump_scope import (
+        NearCallJumpScope8616,
+        authenticate_near_call_jump_scope_8616,
+    )
+    from inertia.semantics.compiler_helpers import (
+        CompilerHelperEvidence8616,
+        CompilerHelperEvidenceKind8616,
+    )
+
+    surface = _probe_surface()
+    step = _prove_step(surface)
+    assert step.verdict is ConditionalNearCallPreservationVerdict8616.CONDITIONAL, step.to_dict()
+    assert type(step.callee) is CompilerHelperEvidence8616
+    assert step.callee.kind is CompilerHelperEvidenceKind8616.STACK_PROBE
+    assert step.callee.addr == _PROBE_HELPER == step.callee_addr
+    assert step.obligation is not None
+    assert (step.obligation.selector_low, step.obligation.selector_high) == (0, _INCOMING_HIGH)
+    assert consume_conditional_near_call_preservation_8616(
+        surface.project, step, artifact=surface.artifact, context=surface.context,
+        block=surface.block, instruction=surface.call,
+        direct_target_resolver=_resolver(surface.project),
+    )
+    # The census and the scope carry the same callee and re-read its bytes.
+    calls = tuple(
+        census._CensusCall8616(
+            block, instruction,
+            DirectNearCallCoordinates8616(instruction.addr, instruction.addr + 3, _PROBE_HELPER),
+        )
+        for block in surface.artifact.blocks
+        for instruction in block.instrs if instruction.op == "CALL"
+    )
+    assert len(calls) == 1
+    steps = census.prove_near_call_preservation_census_8616(
+        surface.project, calls, artifact=surface.artifact, context=surface.context,
+        direct_target_resolver=_resolver(surface.project),
+    )
+    assert not isinstance(steps, census.NearCallCensusRefusal8616), getattr(steps, "to_dict", lambda: steps)()
+    assert [type(item.callee) for item in steps] == [CompilerHelperEvidence8616]
+    scope = NearCallJumpScope8616(
+        surface.project, surface.artifact, surface.context, _resolver(surface.project), steps,
+    )
+    assert authenticate_near_call_jump_scope_8616(
+        scope, project=surface.project, artifact=surface.artifact,
+    )
+    # A changed template body is no longer the helper: its returning tail
+    # still cannot close as an ordinary callee.
+    surface.project.loader.memory.store(_PROBE_HELPER + 14, b"\xff")
+    assert not authenticate_near_call_jump_scope_8616(
+        scope, project=surface.project, artifact=surface.artifact,
+    )
+    refused = _prove_step(surface)
+    assert refused.verdict is ConditionalNearCallPreservationVerdict8616.REFUSED
+    assert refused.callee is None
+
+
+_WRAP_PROBE = 0x10008
+_WRAP_TEMPLATE = bytes.fromhex("598bdc2bd8720a3b1e000072048be3ffe1")  # the aNchkstk template
+# 0x1000: incoming near CALL -> 0x8800; 0x8800: root CALL forward -> probe; RET
+_WRAP_FORWARD = (
+    bytes.fromhex("e8fd77") + b"\x90" * 0x77FD
+    + bytes.fromhex("e80578c3") + b"\x90" * 0x7804 + _WRAP_TEMPLATE + b"\x90" * 7
+)
+# 0x9000: incoming near CALL -> 0x10020; probe; 0x10020: root CALL back -> probe; RET
+_WRAP_BACKWARD = (
+    b"\x90" * 0x8000 + bytes.fromhex("e81d70") + b"\x90" * 0x7005
+    + _WRAP_TEMPLATE + b"\x90" * 7 + bytes.fromhex("e8e5ffc3")
+)
+
+
+def test_probe_step_is_proven_only_where_its_template_is_fetched() -> None:
+    """The step carries its interval narrowed to the selectors that fetch the template."""
+    from inertia.semantics.compiler_helpers import CompilerHelperEvidence8616
+
+    forward = _surface(
+        _WRAP_FORWARD, root=0x8800, root_end=0x8804,
+        outgoing=0x8800, next_addr=0x8803, target=_WRAP_PROBE,
+    )
+    theorem = _prove_theorem(forward)
+    # Under selector 1 the CALL lands on the probe's first byte at offset
+    # 0xFFF8, and the 17-byte template then runs past offset 0xFFFF.
+    assert (theorem.selector_low, theorem.selector_high) == (1, _INCOMING_HIGH)
+    step = _prove_step(forward, theorem)
+    assert step.verdict is ConditionalNearCallPreservationVerdict8616.CONDITIONAL, step.to_dict()
+    assert type(step.callee) is CompilerHelperEvidence8616
+    assert (step.callee_domain.selector_low, step.callee_domain.selector_high) == (2, _INCOMING_HIGH)
+    assert step.to_dict()["callee_domain"] == {
+        "selector_low": 2, "selector_high": _INCOMING_HIGH,
+    }
+    # The theorem's own interval and obligation are unchanged reconciled facts.
+    assert (step.obligation.selector_low, step.obligation.selector_high) == (1, _INCOMING_HIGH)
+    assert _consume(forward, step)
+    assert consume_conditional_near_call_preservation_8616(
+        forward.project, step, artifact=forward.artifact, context=forward.context,
+        block=forward.block, instruction=forward.call,
+        direct_target_resolver=_resolver(forward.project),
+    )
+    # A retained domain widened back over selector 1 is not the proven step.
+    widened = replace(step, callee_domain=replace(step.callee_domain, selector_low=1))
+    assert not _consume(forward, widened)
+    # A caller whose entry interval starts above selector 1 is proven on its
+    # whole interval.
+    backward = _surface(
+        _WRAP_BACKWARD, incoming=0x9000, root=0x10020, root_end=0x10024,
+        outgoing=0x10020, next_addr=0x10023, target=_WRAP_PROBE,
+    )
+    kept = _prove_step(backward)
+    assert kept.verdict is ConditionalNearCallPreservationVerdict8616.CONDITIONAL, kept.to_dict()
+    assert (kept.callee_domain.selector_low, kept.callee_domain.selector_high) == (3, 0x900)
+    assert (kept.obligation.selector_low, kept.obligation.selector_high) == (3, 0x900)
+
+
+_WRAP_SINGLE_PROBE = 0x10FF8
+# 0x1000: incoming near CALL -> 0x9000; 0x9000: root CALL forward -> probe; RET
+_WRAP_SINGLE = (
+    bytes.fromhex("e8fd7f") + b"\x90" * 0x7FFD
+    + bytes.fromhex("e8f57fc3") + b"\x90" * 0x7FF4 + _WRAP_TEMPLATE + b"\x90" * 7
+)
+
+
+def test_probe_step_refuses_when_no_selector_fetches_its_template() -> None:
+    """An interval of selectors that all wrap the template body proves no step."""
+    from inertia.ir.entry_domain_call_preservation import (
+        EntryDomainCallPreservationFailure8616,
+    )
+
+    surface = _surface(
+        _WRAP_SINGLE, root=0x9000, root_end=0x9004,
+        outgoing=0x9000, next_addr=0x9003, target=_WRAP_SINGLE_PROBE,
+    )
+    theorem = _prove_theorem(surface)
+    assert (theorem.selector_low, theorem.selector_high) == (0x100, 0x100)
+    step = _prove_step(surface, theorem)
+    assert step.verdict is ConditionalNearCallPreservationVerdict8616.REFUSED, step.to_dict()
+    assert step.failure is _FAILURE.DEPENDENCY_UNPROVEN
+    assert step.callee_failure is EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
+
+
+# 0x1000: incoming near CALL -> 0x8800; 0x8800: root CALL forward -> callee; RET;
+# 0x10008: callee body, nine bytes to its RET
+_BODY_CALLEE = 0x10008
+_BODY_CALLEE_CODE = (
+    bytes.fromhex("e8fd77") + b"\x90" * 0x77FD
+    + bytes.fromhex("e80578c3") + b"\x90" * 0x7804 + b"\x90" * 8 + b"\xc3"
+)
+
+
+def test_closure_step_is_proven_only_where_the_callee_body_is_fetched() -> None:
+    """A closure callee is proven for the selectors that fetch its whole body."""
+    surface = _surface(
+        _BODY_CALLEE_CODE, root=0x8800, root_end=0x8804,
+        outgoing=0x8800, next_addr=0x8803, target=_BODY_CALLEE,
+    )
+    step = _prove_step(surface)
+    assert step.verdict is ConditionalNearCallPreservationVerdict8616.CONDITIONAL, step.to_dict()
+    # The CALL reaches the callee's first byte from selector 1 on; its RET at
+    # 0x10010 lies past offset 0xFFFF until selector 2.
+    assert (step.obligation.selector_low, step.obligation.selector_high) == (1, _INCOMING_HIGH)
+    assert (step.callee_domain.selector_low, step.callee_domain.selector_high) == (2, _INCOMING_HIGH)
+    assert _consume(surface, step)
+

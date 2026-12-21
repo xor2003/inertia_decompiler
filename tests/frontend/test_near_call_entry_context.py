@@ -29,6 +29,7 @@ from inertia.frontend.x86_16.frontend_function_boundary import (
 )
 from inertia.frontend.x86_16.frontend_near_return_continuation import (
     NearCallFramePremise8616,
+    near_call_frame_premise_stale_8616,
     prove_near_call_frame_premise_8616,
 )
 from inertia.ir.direct_evidence_deadline import (
@@ -381,3 +382,102 @@ def test_expired_binding_does_not_start_native_capture(
         )
     assert isinstance(result, nec.NativeNearCallEntryRefusal8616)
     assert result.failure is _FAILURE.BUDGET_EXHAUSTED
+
+
+_PADDED_CODE = bytes.fromhex("e8 04 00 c3 c3 c3 c3 90 90 c3")
+_PADDING_ENTRY = _BASE + 7
+_BODY_ENTRY = _BASE + 9
+
+
+def _padded_row_and_index() -> tuple[
+    DecodedDirectCallsite8616, DecodedDirectCallsiteIndex8616,
+]:
+    """Retain one real call into NOP padding, labelled with the body entry."""
+    row = DecodedDirectCallsite8616(
+        caller_start=_BASE,
+        instructions=(_decode(_PADDED_CODE[:3], _CALLSITE),),
+        instruction_index=0,
+        callsite_addr=_CALLSITE,
+        target_addr=_BODY_ENTRY,
+    )
+    stats = DecodedDirectCallsiteIndexStats8616(1, 1, 1, 1, 0)
+    return row, DecodedDirectCallsiteIndex8616({_BODY_ENTRY & 0xFFFF: (row,)}, stats)
+
+
+def test_padded_callee_binds_at_its_encoded_destination() -> None:
+    """A callee entered through NOP padding is entered where the CALL bytes land."""
+    project = _build_project_from_bytes(_PADDED_CODE, base_addr=_BASE, entry_point=_BASE)
+    row, index = _padded_row_and_index()
+    assert row.encoded_near_coordinates() == (_CALLSITE + 3, _PADDING_ENTRY)
+    premise = prove_near_call_frame_premise_8616(row, index, _PADDING_ENTRY)
+    assert premise is not None
+    assert premise.callee_addr == _PADDING_ENTRY
+    assert premise.callsite is row
+    # The body entry keeps its own label under the unchanged contract.
+    assert prove_near_call_frame_premise_8616(row, index, _BODY_ENTRY) is not None
+    # An address the bytes do not reach, and a foreign index, refuse.
+    assert prove_near_call_frame_premise_8616(row, index, _OTHER) is None
+    foreign = DecodedDirectCallsiteIndex8616({}, DecodedDirectCallsiteIndexStats8616(0, 0, 0, 0, 0))
+    assert prove_near_call_frame_premise_8616(row, foreign, _PADDING_ENTRY) is None
+    callee_boundary = _boundary(project, _PADDING_ENTRY, _BODY_ENTRY + 1)
+    context = nec.bind_native_near_call_entry_8616(
+        project, callee_boundary, premise, callsite_index=index,
+    )
+    assert type(context) is nec.NativeNearCallEntry8616, context.to_dict()
+    assert context.target_addr == _PADDING_ENTRY == context.boundary.addr
+    assert context.callee_addr == _PADDING_ENTRY
+    assert (context.selector_low, context.selector_high) == (0, _CALLSITE >> 4)
+    assert nec.consume_native_near_call_entry_8616(
+        project, context, callsite_index=index,
+    )
+
+
+def test_padded_callee_premise_stays_fresh_while_the_index_holds_its_row() -> None:
+    """Staleness reads the entry the premise was proved for, not only the label."""
+    row, index = _padded_row_and_index()
+    premise = prove_near_call_frame_premise_8616(row, index, _PADDING_ENTRY)
+    assert premise is not None
+    assert not near_call_frame_premise_stale_8616(premise)
+    # A rebuilt index holding an equal but distinct row revokes the premise.
+    stats = DecodedDirectCallsiteIndexStats8616(1, 1, 1, 1, 0)
+    rebuilt = DecodedDirectCallsiteIndex8616(
+        {_BODY_ENTRY & 0xFFFF: (replace(row),)}, stats,
+    )
+    assert near_call_frame_premise_stale_8616(
+        replace(premise, callsite_index=rebuilt)
+    )
+    # So does an index that does not hold the row at all.
+    empty = DecodedDirectCallsiteIndex8616({}, DecodedDirectCallsiteIndexStats8616(0, 0, 0, 0, 0))
+    assert near_call_frame_premise_stale_8616(replace(premise, callsite_index=empty))
+
+
+_FORWARD_CALLER = 0x10337
+_FORWARD_CALLEE = 0x10672
+# A caller at 0x10330 whose CALL at 0x10337 reaches 0x10672: SORTDEMO's geometry.
+_FORWARD_CODE = b"\x90" * 7 + bytes.fromhex("e83803") + b"\x90" * 0x338 + b"\xc3"
+
+
+def test_forward_call_binds_the_callee_under_the_selectors_that_reach_it() -> None:
+    """The entry interval is where the CALL reaches the callee, not where it fetches."""
+    project = _build_project_from_bytes(
+        _FORWARD_CODE, base_addr=0x10330, entry_point=0x10330,
+    )
+    row = DecodedDirectCallsite8616(
+        caller_start=_FORWARD_CALLER,
+        instructions=(_decode(_FORWARD_CODE[7:10], _FORWARD_CALLER),),
+        instruction_index=0,
+        callsite_addr=_FORWARD_CALLER,
+        target_addr=_FORWARD_CALLEE,
+    )
+    assert row.encoded_near_coordinates() == (_FORWARD_CALLER + 3, _FORWARD_CALLEE)
+    index = _index(row, _FORWARD_CALLEE)
+    premise = prove_near_call_frame_premise_8616(row, index, _FORWARD_CALLEE)
+    assert premise is not None
+    boundary = _boundary(project, _FORWARD_CALLEE, _FORWARD_CALLEE + 1)
+    context = nec.bind_native_near_call_entry_8616(
+        project, boundary, premise, callsite_index=index,
+    )
+    assert type(context) is nec.NativeNearCallEntry8616, context.to_dict()
+    # Selectors 0x34 to 0x67 fetch the CALL but wrap its destination.
+    assert (context.selector_low, context.selector_high) == (0x68, 0x1033)
+    assert context.target_addr == _FORWARD_CALLEE

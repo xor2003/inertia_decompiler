@@ -2165,6 +2165,24 @@ def _boot_retry_invocation_premise_8616(
     return None
 
 
+def _entering_rows_8616(
+    source: Real16InvocationSource8616, function_addr: cython.longlong,
+) -> tuple[DecodedDirectCallsite8616, ...]:
+    """Return the decoded rows that enter ``function_addr``, in a fixed order.
+
+    A callee is entered where its callers' bytes land, so the rows are read
+    by encoded destination as well as by label: the label's rows come first
+    in callsite order, then the rows whose bytes encode the address while the
+    index stores them under a padding-skipped label. A row reached both ways
+    is offered once.
+    """
+    labelled = source.callsite_index.for_target(function_addr)
+    return labelled + tuple(
+        row for row in builtins.iter(source.callsite_index.for_encoded_target(function_addr))
+        if all(row is not kept for kept in builtins.iter(labelled))
+    )
+
+
 @cython.ccall
 def _caller_invocation_premise_8616(
     project: object,
@@ -2175,21 +2193,21 @@ def _caller_invocation_premise_8616(
 ) -> Real16InvocationDomain8616 | None:
     """Build a transported caller-domain premise for one exact callsite.
 
-    For every decoded near-call edge into ``artifact``'s head retained in
-    the project's source-authenticated index, the parent caller's own
-    premise is resolved recursively — boot, chained, or enclosed — so its
-    census proves the path to the edge callsite and captures the call-row
-    state. A row landing on the head transports into the callee surface
-    (``CALL_CHAINED``); a row landing on an enclosing entry transports
-    into the enclosing surface that provably contains the whole callee
-    (``ENCLOSED_ENTRY``). ``None`` is returned whenever any leg cannot be
-    proved — never a partial premise.
+    For every decoded near-call edge that enters ``artifact``'s head — by
+    label or by the address its bytes encode — retained in the project's
+    source-authenticated index, the parent caller's own premise is resolved
+    recursively — boot, chained, or enclosed — so its census proves the path
+    to the edge callsite and captures the call-row state. A row landing on
+    the head transports into the callee surface (``CALL_CHAINED``); a row
+    landing on an enclosing entry transports into the enclosing surface that
+    provably contains the whole callee (``ENCLOSED_ENTRY``). ``None`` is
+    returned whenever no row proves — never a partial premise.
     """
     admission: object
     premise: object
     resolution: object
     source: object
-    row: object
+    rows: object
     source = _invocation_premise_source_8616(project)
     if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
         import sys as _sys
@@ -2197,7 +2215,7 @@ def _caller_invocation_premise_8616(
         print(
             f"[idp-dbg] caller-demand fn={artifact.function_addr:#x} callsite={callsite_addr:#x} "
             f"source={source is not None} "
-            f"rows={0 if source is None else len(tuple(source.callsite_index.for_target(artifact.function_addr)))}",
+            f"rows={0 if source is None else len(_entering_rows_8616(source, artifact.function_addr))}",
             file=_sys.stderr, flush=True,
         )
     if source is None:
@@ -2219,7 +2237,8 @@ def _caller_invocation_premise_8616(
                 project, source, admission, artifact, boundary, callsite_addr,
                 entry_call_preservations, deadline=resolution.deadline,
             )
-        for row in source.callsite_index.for_target(artifact.function_addr):
+        rows = _entering_rows_8616(source, artifact.function_addr)
+        for row in builtins.iter(rows):
             if _resolution_deadline_expired_8616(project, resolution.deadline):
                 return None
             premise = _edge_invocation_premise_8616(
@@ -2274,15 +2293,19 @@ def entry_domain_invocation_premise_8616(
     )
 
 
-def _callee_preserved_registers_8616(
-    callee: object,
+def _segment_state_preserved_registers_8616(
+    state: SegmentStateArtifact, function_addr: object, return_block_addrs: object,
 ) -> tuple[str, ...]:
-    """Project only identities proven at callee entry and every return exit."""
-    entry: object
-    if callee is None:
-        return ()
-    state = callee.state
-    entry = state.entry_states.get(callee.coverage.artifact.function_addr, {})
+    """Project only identities proven at one entry and every given return exit.
+
+    ``state`` is any segment state artifact; ``return_block_addrs`` are the
+    blocks whose exits are the function's returns under that state.
+    """
+    # The state owner keeps its block maps untyped; each block's state maps a
+    # segment register to its proven identity.
+    entry_states = cast("typing.Any", state.entry_states)
+    exit_states = cast("typing.Any", state.exit_states)
+    entry = entry_states.get(function_addr, {})
     return tuple(
         register
         for register in iter(SEGMENT_REGISTERS)
@@ -2290,11 +2313,23 @@ def _callee_preserved_registers_8616(
         and entry[register].origin is SegmentOrigin.PROVEN
         and entry[register].source is not None
         and all(
-            register in state.exit_states.get(block_addr, {})
-            and state.exit_states[block_addr][register].origin is SegmentOrigin.PROVEN
-            and operator.eq(state.exit_states[block_addr][register].source, entry[register].source)
-            for block_addr in iter(callee.return_block_addrs)
+            register in exit_states.get(block_addr, {})
+            and exit_states[block_addr][register].origin is SegmentOrigin.PROVEN
+            and operator.eq(exit_states[block_addr][register].source, entry[register].source)
+            for block_addr in iter(cast("typing.Any", return_block_addrs))
         )
+    )
+
+
+def _callee_preserved_registers_8616(
+    callee: object,
+) -> tuple[str, ...]:
+    """Project only identities proven at callee entry and every return exit."""
+    if callee is None:
+        return ()
+    return _segment_state_preserved_registers_8616(
+        cast(SegmentStateArtifact, callee.state), callee.coverage.artifact.function_addr,
+        callee.return_block_addrs,
     )
 
 
@@ -2850,11 +2885,14 @@ def _helper_chain_failure_8616(
     """Revalidate the retained probe identity and byte-bound call target.
 
     Matching bytes identify a helper only if every legal fetch selector
-    reaches the same target after 16-bit IP wrap.
+    reaches the same target after 16-bit IP wrap. This keeps the whole fetch
+    window on purpose: the entry-jump theorem still quantifies over it for a
+    discharged call, so the certificate may not narrow to the selectors that
+    reach the target before the theorem carries that set.
     """
     from inertia.frontend.x86_16.near_call_selector_window import (
         NearCallSelectorWindowFailure8616,
-        near_call_invariant_bounds_8616,
+        near_call_uniform_fetch_bounds_8616,
     )
 
     coordinates: object
@@ -2868,7 +2906,9 @@ def _helper_chain_failure_8616(
     coordinates = entry.bound_near_coordinates(result.boundary)
     if coordinates is None:
         return EntryDomainCallPreservationFailure8616.TARGET_MISMATCH
-    bounds = near_call_invariant_bounds_8616(entry.callsite_addr, coordinates[0], coordinates[1])
+    bounds = near_call_uniform_fetch_bounds_8616(
+        entry.callsite_addr, coordinates[0], coordinates[1],
+    )
     if isinstance(bounds, NearCallSelectorWindowFailure8616):
         return EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED
     return None

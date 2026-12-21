@@ -110,6 +110,17 @@ def _fetch_verdict(callsite_addr: int, target_addr: int, selector: int) -> Fetch
     ).verdict
 
 
+def _control_verdict(
+    callsite_addr: int, target_addr: int, selector: int,
+) -> ControlVerdict8616:
+    """Ask the production control gate where the CALL lands under one selector."""
+    return check_control_transfer_8616(
+        addr=callsite_addr, encoded=_call_encoding(callsite_addr, target_addr),
+        known_cs=selector, ir_op="CALL", successors=None, call_target=target_addr,
+        census_addrs={callsite_addr + _CALL_SIZE, target_addr},
+    ).verdict
+
+
 def test_bitnbr_caller_window_bounds() -> None:
     """The BITNBR startup caller 0x1b78 -> main 0x1d43 window is [0, 0x1B7]."""
     window = _window(0x1B78, 0x1D43)
@@ -184,20 +195,62 @@ def test_instruction_end_straddle_excludes_selector() -> None:
     assert _fetch_verdict(callsite_addr, target_addr, 0x2001) is FetchVerdict8616.CLOSED
 
 
-def test_target_not_window_invariant_refuses() -> None:
-    """A destination that wraps under some admitted selector refuses."""
-    # Forward: the raw target exceeds what selector 0's window can hold.
-    projection = nsw.project_near_call_selector_window_8616(
-        _premise(0x9000, 0x10FFF)
-    )
-    assert type(projection) is nsw.NearCallSelectorWindowRefusal8616
-    assert projection.failure is _FAILURE.TARGET_NOT_WINDOW_INVARIANT
-    # Backward: the raw target sits below the largest admitted CS base.
-    projection = nsw.project_near_call_selector_window_8616(
-        _premise(0x14000, 0xC003)
-    )
-    assert type(projection) is nsw.NearCallSelectorWindowRefusal8616
-    assert projection.failure is _FAILURE.TARGET_NOT_WINDOW_INVARIANT
+def test_entry_window_is_the_set_of_selectors_that_reach_the_callee() -> None:
+    """A forward call binds its callee under exactly the selectors that reach it."""
+    # SORTDEMO ReInitBars: RunMenu's CALL at 0x10337 reaches 0x10672.
+    callsite_addr, target_addr = 0x10337, 0x10672
+    window = _window(callsite_addr, target_addr)
+    # The bytes fetch from selector 0x34 up; the destination is a 16-bit
+    # offset inside the CS window only from 0x68 up.
+    assert (window.selector_low, window.selector_high) == (0x68, 0x1033)
+    for selector in (0x68, 0x800, 0x1033):
+        assert _fetch_verdict(callsite_addr, target_addr, selector) is FetchVerdict8616.CLOSED
+        assert _control_verdict(callsite_addr, target_addr, selector) is ControlVerdict8616.CLOSED
+    # 0x34 to 0x67 fetch the CALL but decode it to another linear address.
+    for selector in (0x34, 0x67):
+        assert _fetch_verdict(callsite_addr, target_addr, selector) is FetchVerdict8616.CLOSED
+        assert _control_verdict(callsite_addr, target_addr, selector) is ControlVerdict8616.REFUSED
+    assert _fetch_verdict(callsite_addr, target_addr, 0x33) is FetchVerdict8616.REFUSED
+    assert _fetch_verdict(callsite_addr, target_addr, 0x1034) is FetchVerdict8616.REFUSED
+
+
+def test_window_is_the_fetch_and_target_intersection() -> None:
+    """A destination that wraps under some fetch selector narrows, not refuses."""
+    # Forward: selectors below 0x100 fetch the CALL but wrap the destination.
+    window = _window(0x9000, 0x10FFF)
+    assert (window.selector_low, window.selector_high) == (0x100, 0x900)
+    for selector in (0x0F, 0xFF):
+        assert _fetch_verdict(0x9000, 0x10FFF, selector) is FetchVerdict8616.CLOSED
+        assert _control_verdict(0x9000, 0x10FFF, selector) is ControlVerdict8616.REFUSED
+    assert _control_verdict(0x9000, 0x10FFF, 0x100) is ControlVerdict8616.CLOSED
+    # Backward: selectors above 0xC00 fetch the CALL but wrap the destination.
+    window = _window(0x14000, 0xC003)
+    assert (window.selector_low, window.selector_high) == (0x401, 0xC00)
+    assert _control_verdict(0x14000, 0xC003, 0xC01) is ControlVerdict8616.REFUSED
+    assert _control_verdict(0x14000, 0xC003, 0xC00) is ControlVerdict8616.CLOSED
+
+
+def test_uniform_fetch_bounds_still_refuse_a_wrapping_destination() -> None:
+    """The helper certificate keeps its whole-fetch-window contract for now."""
+    # Its consumer, `_helper_chain_failure_8616`, may narrow only after the
+    # entry-jump theorem carries each discharged call's selector set.
+    for callsite_addr, target_addr in ((0x9000, 0x10FFF), (0x14000, 0xC003)):
+        refused = nsw.near_call_uniform_fetch_bounds_8616(
+            callsite_addr, callsite_addr + _CALL_SIZE, target_addr,
+        )
+        assert refused is _FAILURE.TARGET_NOT_WINDOW_INVARIANT
+    # A destination inside every fetch window keeps the whole fetch window.
+    assert nsw.near_call_uniform_fetch_bounds_8616(0x1B78, 0x1B7B, 0x1D43) == (0, 0x1B7)
+    assert nsw.near_call_fetch_bounds_8616(0x1B78, 0x1B7B) == (0, 0x1B7)
+
+
+def test_bounds_refuse_coordinates_no_selector_can_satisfy() -> None:
+    """Typed refusals stay for extents and targets outside the linear model."""
+    assert nsw.near_call_invariant_bounds_8616(0x1000, 0x1000, 0x1010) is _FAILURE.FETCH_EXTENT_INVALID
+    assert nsw.near_call_invariant_bounds_8616(0x1000, 0x100003, 0x1010) is _FAILURE.FETCH_A20_AMBIGUOUS
+    assert nsw.near_call_invariant_bounds_8616(0x1000, 0x1003, 0x110000) is _FAILURE.TARGET_A20_AMBIGUOUS
+    # A target no 16-bit displacement can reach from this CALL.
+    assert nsw.near_call_invariant_bounds_8616(0x1000, 0x1003, 0x30000) is _FAILURE.SELECTOR_WINDOW_EMPTY
 
 
 def test_negative_raw_destination_refuses() -> None:

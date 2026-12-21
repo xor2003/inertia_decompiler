@@ -43,7 +43,11 @@ from .real16_invocation_domain import (
     same_real16_entry_scope_8616,
 )
 from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
-from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+from .segment_call_preservation import (
+    segment_call_dependency_traversal_scope_8616,
+    settle_indirect_rediscovery_8616,
+    traversal_indirect_rediscovery_8616,
+)
 from .vex_import import IRImportRefusalReason8616, raw_x86_16_import_bundle_for_artifact_8616
 from .vex_terminal_jump import TerminalJumpEvidence8616
 import dataclasses
@@ -103,7 +107,9 @@ class ScopedIndirectTargetView8616:
 
         ``mode`` keeps the consuming interface shared with the ordinary scoped
         views; this view always projects control only, so its projection
-        carries no admitted CALL targets.
+        carries no admitted CALL targets. Inside one dependency traversal the
+        indirect-target discovery is walked once (``_rediscover_8616``); the
+        proof and the application are replayed at every use.
         """
         if invocation is None or self.failure is not None:
             return None
@@ -195,17 +201,39 @@ def _discovery_seed_authority_8616(view: ScopedIndirectTargetView8616) -> object
 
 
 @cython.ccall
-def _rediscover_8616(view: ScopedIndirectTargetView8616) -> object:
-    """Replay the discovery under its retained authority; a foreign shape refuses."""
+def _rediscover_8616(view: ScopedIndirectTargetView8616, seed: object) -> object:
+    """Replay the discovery under its retained authority; a foreign shape refuses.
+
+    Inside one ambient traversal a discovery is walked once per discovery and
+    authority identities, and only a walk equal to its retained receipt
+    settles. The verdict is served again while the seed authority is the one
+    it was walked under; the caller re-imports the view's own bytes before
+    and after, so changed bytes never inherit a settled walk. Outside a
+    traversal every use walks as before.
+    """
     discovery = view.discovery
+    scope = view.invocation_scope
+    fresh: object
+    settled: object
     if type(discovery) is InvocationIndirectTarget8616:
-        return discover_invocation_indirect_target_8616(discovery.invocation, discovery.decoded_call)
-    if type(discovery) is DeclaredEntryIndirectTarget8616:
-        return discover_declared_entry_indirect_target_8616(
-            view.project, discovery.admission,
-            view.invocation_scope.boot, view.invocation_scope.boot_recompute,
+        authorities = (discovery.invocation, discovery.decoded_call)
+        settled = traversal_indirect_rediscovery_8616(discovery, authorities, seed)
+        if settled is not None:
+            return settled
+        fresh = discover_invocation_indirect_target_8616(discovery.invocation, discovery.decoded_call)
+    elif type(discovery) is DeclaredEntryIndirectTarget8616:
+        authorities = (view.project, discovery.admission, scope.boot, scope.boot_recompute)
+        settled = traversal_indirect_rediscovery_8616(discovery, authorities, seed)
+        if settled is not None:
+            return settled
+        fresh = discover_declared_entry_indirect_target_8616(
+            view.project, discovery.admission, scope.boot, scope.boot_recompute,
         )
-    return None
+    else:
+        return None
+    if fresh is not None and not operator.ne(fresh, discovery):
+        settle_indirect_rediscovery_8616(discovery, authorities, seed, fresh)
+    return fresh
 
 
 def _effective_source(view: ScopedIndirectTargetView8616) -> IRFunctionArtifact | None:
@@ -279,7 +307,7 @@ def _projection(
     native = raw_x86_16_import_bundle_for_artifact_8616(view.project, view.boundary, view.source_artifact)
     if native is None:
         return None
-    fresh = _rediscover_8616(view)
+    fresh = _rediscover_8616(view, seed)
     if operator.ne(fresh, view.discovery):
         return None
     effective = _effective_source(view)

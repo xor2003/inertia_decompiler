@@ -22,7 +22,7 @@ import cython
 
 import json
 from dataclasses import dataclass, field, replace
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DirectCallTargetResolver8616,
@@ -39,7 +39,10 @@ from inertia.ir.core import IRBlock, IRInstr
 from inertia.ir.direct_evidence_deadline import (
     direct_evidence_deadline_expired_8616,
 )
-from inertia.ir.entry_domain_call_preservation import _CalleeResolution8616
+from inertia.ir.entry_domain_call_preservation import (
+    EntryDomainCallPreservationFailure8616,
+    _CalleeResolution8616,
+)
 from inertia.ir.function_artifact import IRFunctionArtifact
 from inertia.ir.near_call_jump_scope import _callee_dependency_fields_8616, _shared_caller_graph_8616
 from inertia.ir.near_call_preservation import (
@@ -48,6 +51,8 @@ from inertia.ir.near_call_preservation import (
     _bound_callee_evidence_8616,
     _callee_chain_failure_8616,
     _callsite_evidence_8616,
+    _callee_native_surface_8616,
+    _callee_selector_domain_8616,
     _capture_caller_facts_8616,
     _conditional_preservation_record_8616,
     _DetachedCallerFacts8616,
@@ -55,13 +60,14 @@ from inertia.ir.near_call_preservation import (
     _scoped_evidence_seal_8616,
     _SharedCallerGraph8616,
     _stale_caller_facts_8616,
+    _step_selector_interval_8616,
     _surface_failure_8616,
 )
 from inertia.ir.raw_boot_native_surface_cache import _native_surface_key_8616
-from inertia.ir.segment_effect_closure import SegmentEffectClosureResult8616
 from inertia.ir.vex_import import build_x86_16_ir_function_artifact
 from inertia.semantics.conditional_near_call_target import (
     ConditionalCallsiteSelectorObligation8616,
+    ConditionalNearCallTargetFailure8616,
     ConditionalNearCallTargetTheorem8616,
     _derive_final_scoped_theorem_8616,
     _rebind_raw_root_8616,
@@ -72,9 +78,52 @@ from inertia.semantics.conditional_near_call_target import (
 from inertia.semantics.direct_near_call_target_binding import (
     DirectNearCallCoordinates8616,
 )
+
+if TYPE_CHECKING:
+    from inertia.ir.near_call_entry_pipeline import NearCallEntryPipelineResult8616
+    from inertia.ir.segment_effect_closure import SegmentEffectClosureResult8616
+    from inertia.semantics.compiler_helpers import CompilerHelperEvidence8616
+
+import builtins
 import dataclasses
 import operator
-import builtins
+
+
+@dataclasses.dataclass(frozen=True, )
+class NearCallCensusRefusal8616:
+    """One refused census: its failure, the CALL it stopped at, and whose refusal it is.
+
+    ``callsite_addr`` is the outgoing CALL the census stopped at, ``None``
+    when it stopped before any CALL. ``target_failure`` is the conditional
+    target theorem's own typed refusal for that CALL, ``callee_failure``
+    the callee owner's and ``callee_entry_refusal`` the typed result of
+    proving that callee through its own scope, when that was tried.
+    Nothing here is admitted evidence.
+    """
+
+    failure: ConditionalNearCallPreservationFailure8616
+    callsite_addr: int | None = None
+    target_failure: ConditionalNearCallTargetFailure8616 | None = None
+    callee_failure: EntryDomainCallPreservationFailure8616 | None = None
+    #: When a refused CALL's closure was tried through its own scope and
+    #: that preparation refused, its typed result.
+    callee_entry_refusal: NearCallEntryPipelineResult8616 | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the refusal and its typed causes for diagnostics."""
+        return {
+            "failure": self.failure.value,
+            "callsite_addr": self.callsite_addr,
+            "target_failure": (
+                None if self.target_failure is None else self.target_failure.value
+            ),
+            "callee_failure": (
+                None if self.callee_failure is None else self.callee_failure.value
+            ),
+            "callee_entry_refusal": (
+                None if self.callee_entry_refusal is None else self.callee_entry_refusal.to_dict()
+            ),
+        }
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -103,7 +152,7 @@ class _StagedCensusCall8616:
 
     theorem: ConditionalNearCallTargetTheorem8616 = field(compare=False)
     snapshot: _DetachedCallerFacts8616
-    callee: SegmentEffectClosureResult8616 = field(compare=False)
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616 | object = field(compare=False)
     callee_addr: cython.longlong
     candidates: object
     dependency_pin: object
@@ -123,17 +172,20 @@ class _StagedCensusCall8616:
 def _staged_dependency_pin_8616(
     theorem: ConditionalNearCallTargetTheorem8616,
     obligation: ConditionalCallsiteSelectorObligation8616 | None,
-    callee: SegmentEffectClosureResult8616,
+    callee: object,
     callee_addr: int | None,
 ) -> object:
     """Freeze one staged step's dependent projections for final reconcile.
 
     Same pinned surfaces as the consumer's ``_dependency_facts_8616``:
-    record projections, retained identities and the callee's canonical
-    source graph, state and closed evidence counts, so a callback that
-    mutates step or callee facts after staging is refused at the final
-    whole-census seal.
+    record projections, retained identities, the selectors the step will be
+    proven for and the callee's canonical source graph, state and closed
+    evidence counts, so a callback that mutates step or callee facts after
+    staging is refused at the final whole-census seal.
     """
+    domain = _callee_selector_domain_8616(
+        callee, _step_selector_interval_8616(theorem),
+    )
     return json.dumps({
         "identities": (id(theorem), id(callee), id(obligation)),
         "scalars": (
@@ -141,6 +193,7 @@ def _staged_dependency_pin_8616(
             callee_addr,
         ),
         "theorem": theorem.to_dict(),
+        "callee_domain": None if domain is None else domain.to_dict(),
         **_callee_dependency_fields_8616(callee),
     }, sort_keys=True)
 
@@ -222,16 +275,19 @@ def _stage_census_call_8616(
     shared: _SharedCallerGraph8616,
     resolver: DirectCallTargetResolver8616,
     session: _CalleeResolution8616,
-) -> _StagedCensusCall8616 | ConditionalNearCallPreservationFailure8616:
+) -> _StagedCensusCall8616 | NearCallCensusRefusal8616:
     """Stage one fresh CALL against the census's shared caller evidence.
 
     Identical standalone check order minus the per-call root replay the
     census ran once: staged canonical theorem gates, the shared surface and
     caller-bound gate, the caller snapshot against the census's one
     pre-callback graph, the decoded callsite row and canonical candidate
-    window, the bounded universal callee resolution and chain check, the
-    callee live-source pin, then the canonical scoped evidence seal. The
+    window, the bounded callee resolution and chain check — a universal
+    closure, a byte-proven helper, or a closure proven through its own
+    scope bound to this CALL — the callee live-source pin, then the
+    canonical scoped evidence seal. The
     staged record owes the final whole-census seal; it is never a proof.
+    A refusal names this CALL and keeps the owners' typed causes.
     """
     bound_failure: object
     callee: object
@@ -243,8 +299,9 @@ def _stage_census_call_8616(
     snapshot: object
     surface_failure: object
     failure = ConditionalNearCallPreservationFailure8616
+    site = call.coordinates.callsite_addr
     if direct_evidence_deadline_expired_8616(project):
-        return failure.REQUEST_EXPIRED
+        return NearCallCensusRefusal8616(failure.REQUEST_EXPIRED, site)
     staged: _ScopedFreshTheorem8616 = _staged_fresh_theorem_8616(
         project, artifact=artifact, context=context,
         block=call.block, instruction=call.instruction,
@@ -254,45 +311,47 @@ def _stage_census_call_8616(
         staged.status is not _ScopedTargetStage8616.STAGED
         or staged.theorem is None
     ):
-        return failure.THEOREM_NOT_AUTHENTICATED
+        return NearCallCensusRefusal8616(
+            failure.THEOREM_NOT_AUTHENTICATED, site,
+            target_failure=staged.failure,
+        )
     theorem = staged.theorem
     surface_failure = _surface_failure_8616(
         project, theorem, artifact, context, call.block, call.instruction,
     )
     if surface_failure is not None:
-        return surface_failure
+        return NearCallCensusRefusal8616(surface_failure, site)
     snapshot = _capture_caller_facts_8616(theorem, shared_graph=shared)
     if snapshot is None:
-        return failure.SEAL_SOURCE_CHANGED
+        return NearCallCensusRefusal8616(failure.SEAL_SOURCE_CHANGED, site)
     census_failure, entry, candidates = _callsite_evidence_8616(
         project, boundary, theorem, resolver,
     )
     if census_failure is not None:
-        return census_failure
+        return NearCallCensusRefusal8616(census_failure, site)
     if entry is None:
-        return failure.CALLSITE_UNPROVEN
-    bound_failure, callee, callee_addr, _owner_failure = (
+        return NearCallCensusRefusal8616(failure.CALLSITE_UNPROVEN, site)
+    bound_failure, callee, callee_addr, _owner_failure, entry_refusal = (
         _bound_callee_evidence_8616(
             project, artifact.function_addr, entry, candidates, resolver,
-            session,
+            session, selector_interval=_step_selector_interval_8616(theorem),
+            caller_boundary=boundary,
         )
     )
     if bound_failure is not None or callee is None or callee_addr is None:
-        return (
-            bound_failure
-            if bound_failure is not None
-            else failure.CALLEE_UNRESOLVED
+        return NearCallCensusRefusal8616(
+            bound_failure if bound_failure is not None else failure.CALLEE_UNRESOLVED,
+            site, callee_failure=_owner_failure,
+            callee_entry_refusal=cast("NearCallEntryPipelineResult8616 | None", entry_refusal),
         )
-    callee_native = _native_surface_key_8616(
-        project, callee.coverage.boundary, build_x86_16_ir_function_artifact,
-    )
+    callee_native = _callee_native_surface_8616(project, callee)
     if callee_native is None:
-        return failure.SEAL_SOURCE_CHANGED
+        return NearCallCensusRefusal8616(failure.SEAL_SOURCE_CHANGED, site)
     seal_failure, _seal_owner = _scoped_evidence_seal_8616(
         project, theorem, snapshot, callee, callee_addr, candidates,
     )
     if seal_failure is not None:
-        return seal_failure
+        return NearCallCensusRefusal8616(seal_failure, site)
     return _StagedCensusCall8616(
         theorem=theorem,
         snapshot=snapshot,
@@ -343,10 +402,7 @@ def _final_native_seal_8616(
     if caller_after is None or operator.ne(caller_after[0], caller_key):
         return failure.SEAL_SOURCE_CHANGED
     for step in staged:
-        callee_after = _native_surface_key_8616(
-            project, step.callee.coverage.boundary,
-            build_x86_16_ir_function_artifact,
-        )
+        callee_after = _callee_native_surface_8616(project, step.callee)
         if direct_evidence_deadline_expired_8616(project):
             return failure.REQUEST_EXPIRED
         if callee_after is None or operator.ne(callee_after[0], step.callee_native_key):
@@ -421,6 +477,7 @@ def _final_census_seal_8616(
     for step in staged:
         chain_failure, _owner = _callee_chain_failure_8616(
             project, step.callee, step.callee_addr, step.candidates,
+            selector_interval=_step_selector_interval_8616(step.theorem),
         )
         if chain_failure is not None:
             return chain_failure
@@ -573,7 +630,7 @@ def _stage_complete_census_8616(
                 project, artifact, context, boundary, call,
                 shared, resolver, session,
             )
-            if isinstance(step, ConditionalNearCallPreservationFailure8616):
+            if isinstance(step, NearCallCensusRefusal8616):
                 return step
             staged.append(step)
     return tuple(staged)
@@ -617,8 +674,7 @@ def prove_near_call_preservation_census_8616(
     whole-census native and fresh-graph/dependency observations and the
     callback-free final derivation does each step promote into the
     identical record the standalone factory emits. Typed refusal returns
-    the preservation failure evidence; no partial census is ever
-    published.
+    a ``NearCallCensusRefusal8616``; no partial census is ever published.
     """
     seal_failure: object
     failure = ConditionalNearCallPreservationFailure8616
@@ -627,10 +683,10 @@ def prove_near_call_preservation_census_8616(
             "resolution must be a typed callee resolution session"
         )
     if direct_evidence_deadline_expired_8616(project):
-        return failure.REQUEST_EXPIRED
+        return NearCallCensusRefusal8616(failure.REQUEST_EXPIRED)
     bound = _census_caller_bound_8616(project, census, artifact, context)
     if isinstance(bound, ConditionalNearCallPreservationFailure8616):
-        return bound
+        return NearCallCensusRefusal8616(bound)
     if not census:
         return ()
     bound_artifact = cast(IRFunctionArtifact, artifact)
@@ -640,20 +696,20 @@ def prove_near_call_preservation_census_8616(
         project, bound_artifact, bound_context, bound,
     )
     if isinstance(authenticated, ConditionalNearCallPreservationFailure8616):
-        return authenticated
+        return NearCallCensusRefusal8616(authenticated)
     incoming, caller_key, shared = authenticated
     staged = _stage_complete_census_8616(
         project, bound_artifact, bound_context, bound, census, shared,
         direct_target_resolver, resolution,
     )
-    if isinstance(staged, ConditionalNearCallPreservationFailure8616):
+    if isinstance(staged, NearCallCensusRefusal8616):
         return staged
     seal_failure = _final_census_seal_8616(
         project, bound_artifact, bound_context, bound, census, staged,
         incoming, caller_key,
     )
     if not _entry_context_equal_8616(bound_context, initial_context):
-        return failure.SEAL_SOURCE_CHANGED
+        return NearCallCensusRefusal8616(failure.SEAL_SOURCE_CHANGED)
     if seal_failure is not None:
-        return seal_failure
+        return NearCallCensusRefusal8616(seal_failure)
     return _promote_census_steps_8616(staged)

@@ -67,7 +67,7 @@ class SegmentEffectClosureResult8616:
         return self.complete_for(None)
 
     def complete_for(self, invocation_scope: Real16InvocationDomain8616 | None) -> cython.bint:
-        """Revalidate a universal closure or its exact retained invocation domain."""
+        """Revalidate a universal closure or its exact retained consuming entry."""
         failure: object
         from .real16_invocation_domain import same_real16_entry_scope_8616
 
@@ -85,6 +85,20 @@ class SegmentEffectClosureResult8616:
         return failure is None and operator.eq(calls, self.callsite_addrs) and operator.eq(exits, self.return_block_addrs)
 
 
+def _consuming_entry_8616(
+    state: SegmentStateArtifact,
+) -> object:
+    """Return the conditional entry a scoped closure's evidence is consumed under.
+
+    A near-call scope is a distinct conditional premise: the retained
+    coverage and view consume their own entry, and the near-call scope never
+    stands in for an invocation domain.
+    """
+    if state.near_call_scope is not None:
+        return state.near_call_scope
+    return state.invocation_scope
+
+
 def _closure_evidence_8616(
     coverage: IRBoundaryCoverageResult8616,
     state: SegmentStateArtifact,
@@ -92,7 +106,7 @@ def _closure_evidence_8616(
     """Require a bound complete state census and classified returning exits."""
     candidates: object
     owner: object
-    if not coverage.complete_for(state.invocation_scope):
+    if not coverage.complete_for(_consuming_entry_8616(state)):
         return SegmentEffectClosureFailure8616.COVERAGE_INCOMPLETE, (), ()
     artifact: IRFunctionArtifact = coverage.artifact
     owner = state.source_artifact
@@ -161,7 +175,7 @@ def _return_candidates_8616(
             block for block in iter(artifact.blocks) if not block.successor_addrs
         )
         return frozenset(block.addr for block in iter(exits)), exits, frozenset(block.addr for block in iter(artifact.blocks))
-    projection = view.cfg_projection_for(state.invocation_scope)
+    projection = view.cfg_projection_for(_consuming_entry_8616(state))
     if projection is None or projection.source_artifact is not artifact:
         return None
     block_addrs = frozenset(block.addr for block in iter(artifact.blocks))
@@ -209,3 +223,24 @@ def prove_segment_effect_closure_8616(
     return SegmentEffectClosureResult8616(
         coverage, state, failure, calls, exits, 1, 1, accepted, accepted, 1 - accepted,
     )
+
+
+@cython.ccall
+def closure_failure_detail_8616(
+    closure: SegmentEffectClosureResult8616,
+) -> str | None:
+    """Name a failed closure's typed failure with the coverage owner's cause.
+
+    ``COVERAGE_INCOMPLETE`` only says the coverage did not revalidate. The
+    coverage owner's own typed refusal — a spent work budget, an elapsed
+    deadline, a native mismatch — is the cause a reader needs, so it is read
+    once more beside it. ``None`` for a closed closure.
+    """
+    if closure.failure is not SegmentEffectClosureFailure8616.COVERAGE_INCOMPLETE:
+        return None if closure.failure is None else closure.failure.value
+    failure, _projection = closure.coverage.validated_projection_for(
+        _consuming_entry_8616(closure.state),
+    )
+    if failure is None:
+        return closure.failure.value
+    return f"{closure.failure.value}: {failure.value}"

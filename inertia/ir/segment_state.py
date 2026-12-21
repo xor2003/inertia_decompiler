@@ -177,13 +177,20 @@ class SegmentStateArtifact:
         """Return the exact state immediately after one typed IR instruction."""
         return self.instruction_exit_states.get(instruction_addr, {}).get(register)
 
-    def to_dict(self) -> dict[str, object]:
-        """Return a deterministic JSON-friendly representation."""
+    def to_dict(self, *, with_entry: bool = True) -> dict[str, object]:
+        """Return a deterministic JSON-friendly representation.
+
+        With ``with_entry=False`` the consuming entry's serializations are
+        ``None``: the near-call scope, the invocation scope and the scoped
+        view. A view's own report revalidates its whole retained chain, so
+        a seal over a retained state must not reach the entry through the
+        state; such a caller seals the entry's identity and structure itself.
+        """
         return {
-            "near_call_scope": None if self.near_call_scope is None else self.near_call_scope.to_dict(),
-            "invocation_scope": None if self.invocation_scope is None else self.invocation_scope.to_dict(),
+            "near_call_scope": None if not with_entry or self.near_call_scope is None else self.near_call_scope.to_dict(),
+            "invocation_scope": None if not with_entry or self.invocation_scope is None else self.invocation_scope.to_dict(),
             "return_call_retentions": {str(addr): sorted(lanes) for addr, lanes in self.return_call_retentions.items()},
-            "scoped_view": None if self.scoped_view is None else self.scoped_view.to_dict(),
+            "scoped_view": None if not with_entry or self.scoped_view is None else self.scoped_view.to_dict(),
             "entry_context_callsite": None if self.entry_context is None else self.entry_context.candidate.callsite_addr,
             "entry_context_complete": None if self.entry_context is None else self.entry_context.complete,
             "source_function_addr": None if self.source_artifact is None else self.source_artifact.function_addr,

@@ -164,12 +164,13 @@ def condition_ir_semantic_fingerprint_8616(
     expression = materialize_condition_ir_expression_8616(project, codegen, condition)
     signedness = condition.is_signed if condition.is_signed or condition.is_unsigned else None
     expression = project_identity_semantic_casts_8616(expression, required_signedness=signedness)
-    if condition.op in {"eq", "ne"} and isinstance(expression, CBinaryOp):
+    if (condition.op in {"eq", "ne"} or condition.is_zero_test) and isinstance(expression, CBinaryOp):
         # Equality at one width is sign-agnostic: a same-width signedness
         # view on either operand changes no machine bit and no equality
-        # outcome. Project those views so the typed fingerprint compares
-        # with a candidate whose lowering legitimately dropped the view —
-        # the same contract the candidate-side semantic projection applies.
+        # outcome, and a zero test is an equality against zero. Project those
+        # views so the typed fingerprint compares with a candidate whose
+        # lowering legitimately dropped the view — the same contract the
+        # candidate-side semantic projection applies.
         expression = _project_equality_sign_views_8616(expression)
     if not isinstance(expression, CBinaryOp):
         return None

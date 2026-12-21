@@ -161,6 +161,7 @@
     "tools/dosunit/tests/test_pe32_recursive_public.py",
     "tools/dosunit/tests/test_pe32_recursive_report_contracts.py",
     "tools/dosunit/tests/test_proof_scope.py",
+    "tools/dosunit/tests/test_reachable_path_vectors.py",
     "tools/dosunit/tests/test_real16_address_final_seal.py",
     "tools/dosunit/tests/test_real16_address_model_closure.py",
     "tools/dosunit/tests/test_real16_admission_control_domains.py",

@@ -20,7 +20,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypeBottom, SimTypeChar, SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
-from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
+from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.call_argument_carrier_liveness import (
@@ -8535,6 +8535,81 @@ def test_materialize_callsite_stack_arguments_rebinds_assignment_wrapped_ax_retu
     assert _materialize_callsite_stack_arguments_8616(project, codegen) is False
     assert call_assignment.lhs is materialized_lhs
     assert getattr(codegen, "_inertia_call_return_switch_selector_materialized_8616", 0) == 1
+
+
+def test_materialize_callsite_stack_arguments_keeps_captured_ax_return_carrier_feeding_its_publication():
+    project = _project()
+    codegen = _empty_codegen(project)
+    structured_c = _scg.c
+
+    # A captured AX version: the call defines one temporary, the architectural
+    # register is published from it, and later readers use the same temporary.
+    captured = CVariable(
+        SimTemporaryVariable(9, 2),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    ch_var = CVariable(
+        SimStackVariable(-2, 2, base="bp", name="ch", region=0x4010),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    ax_var = CVariable(
+        SimRegisterVariable(project.arch.registers["ax"][0], 2, name="ax"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    copy_target = CVariable(
+        SimStackVariable(-4, 2, base="bp", name="copy", region=0x4010),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    toupper_call = CFunctionCall(
+        "toupper",
+        SimpleNamespace(addr=0x2048, name="toupper", block_addrs_set={0x2048}),
+        [ch_var],
+        codegen=codegen,
+    )
+    call_assignment = CAssignment(captured, toupper_call, codegen=codegen)
+    publication = CAssignment(ax_var, captured, codegen=codegen)
+    later_reader = CAssignment(copy_target, captured, codegen=codegen)
+    switch_stmt = structured_c.CSwitchCase(ax_var, [], None, codegen=codegen)
+    codegen.cfunc.statements = CStatements(
+        [call_assignment, publication, later_reader, switch_stmt],
+        addr=0x4010,
+        codegen=codegen,
+    )
+    codegen.cfunc.body = codegen.cfunc.statements
+    codegen._inertia_callsite_summaries = {
+        id(toupper_call): CallsiteSummary8616(
+            callsite_addr=0x1048,
+            target_addr=0x2048,
+            return_addr=0x104B,
+            kind="direct_near",
+            arg_count=1,
+            arg_widths=(2,),
+            stack_cleanup=2,
+            return_register="ax",
+            return_used=True,
+            return_shape="ax",
+            push_arg_sources=(("bp", -2),),
+        ),
+    }
+
+    # The captured shape already carries the result to AX: nothing is rewritten.
+    assert _materialize_callsite_stack_arguments_8616(project, codegen) is False
+
+    statements = codegen.cfunc.statements.statements
+    assert statements[0] is call_assignment
+    assert call_assignment.lhs is captured
+    assert call_assignment.rhs is toupper_call
+    assert statements[1] is publication
+    assert publication.lhs is ax_var
+    assert publication.rhs is captured
+    assert statements[2] is later_reader
+    assert later_reader.rhs is captured
+    assert statements[3] is switch_stmt
+    assert getattr(codegen, "_inertia_call_return_switch_selector_materialized_8616", 0) == 0
 
 
 def test_materialize_callsite_stack_arguments_consumes_recorded_dx_ax_return_push_pair():

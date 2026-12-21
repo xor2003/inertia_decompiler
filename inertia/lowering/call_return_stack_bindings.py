@@ -352,24 +352,66 @@ def preserve_word_call_carrier_8616(
     return structured_c.CStatements([original, replacement], codegen=replacement.codegen)
 
 
+@cython.ccall
+def _call_result_carrier_identity_8616(assignment: object) -> object:
+    """Return the identity of a call assignment's destination carrier, or None."""
+    if not isinstance(assignment, structured_c.CAssignment):
+        return None
+    if isinstance(assignment.lhs, structured_c.CVariable):
+        return assignment.lhs.variable
+    return describe_virtual_value_identity_8616(assignment.lhs)
+
+
+def _carrier_occurrences_8616(node: object, source: object) -> cython.longlong:
+    """Count shared references by occurrence, not by visited node identity."""
+    return sum(operator.eq((child.variable if isinstance(child, structured_c.CVariable)
+                else describe_virtual_value_identity_8616(child)), source)
+               for child in builtins.iter(_iter_c_node_occurrences_8616(node)))
+
+
 def call_result_escapes_group_8616(root: object, assignment: object, following: object) -> cython.bint:
     """Refuse destination folding when its local census misses any carrier use."""
     source: object
-    if not isinstance(assignment, structured_c.CAssignment):
-        return True
-    source = (assignment.lhs.variable if isinstance(assignment.lhs, structured_c.CVariable)
-              else describe_virtual_value_identity_8616(assignment.lhs))
+    source = _call_result_carrier_identity_8616(assignment)
     if source is None:
         return True
+    inspected = _carrier_occurrences_8616(assignment, source) + sum(
+        _carrier_occurrences_8616(node, source) for node in iter(following))
+    return operator.ne(_carrier_occurrences_8616(root, source), inspected)
 
-    def occurrences(node: object) -> cython.longlong:
-        """Count shared references by occurrence, not by visited node identity."""
-        return sum(operator.eq((child.variable if isinstance(child, structured_c.CVariable)
-                    else describe_virtual_value_identity_8616(child)), source)
-                   for child in builtins.iter(_iter_c_node_occurrences_8616(node)))
 
-    inspected = occurrences(assignment) + sum(occurrences(node) for node in iter(following))
-    return operator.ne(occurrences(root), inspected)
+@cython.ccall
+def call_result_temporary_read_beyond_call_8616(root: object, assignment: object) -> cython.bint:
+    """Tell whether a call's temporary carrier is used outside its own assignment.
+
+    A captured register version is single-assignment: every occurrence of the
+    temporary beyond the call assignment reads that call's result, starting with
+    the publication into the architectural register. Rebinding the call's
+    destination to the register would leave those readers undefined. A temporary
+    assignment that is not reachable in ``root`` cannot be censused and also
+    counts as read. Other destination kinds are not decided here.
+    """
+    source: object
+    node: object
+    reachable: cython.bint
+    if not isinstance(assignment, structured_c.CAssignment):
+        return False
+    if not isinstance(assignment.lhs, structured_c.CVariable):
+        return False
+    source = assignment.lhs.variable
+    if not isinstance(source, SimTemporaryVariable):
+        return False
+    reachable = False
+    for node in builtins.iter(_iter_c_node_occurrences_8616(root)):
+        if node is assignment:
+            reachable = True
+            break
+    if not reachable:
+        return True
+    return operator.gt(
+        _carrier_occurrences_8616(root, source),
+        _carrier_occurrences_8616(assignment, source),
+    )
 
 
 __all__ = [
@@ -377,6 +419,7 @@ __all__ = [
     "CallReturnStackBindingStatus8616",
     "bind_call_return_stack_assignment_8616",
     "call_result_escapes_group_8616",
+    "call_result_temporary_read_beyond_call_8616",
     "call_return_stack_destination_matches_8616",
     "materialize_call_return_stack_destination_8616",
     "preserve_word_call_carrier_8616",

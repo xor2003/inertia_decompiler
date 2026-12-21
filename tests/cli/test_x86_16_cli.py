@@ -4177,7 +4177,7 @@ def test_emit_function_result_does_not_fabricate_passed_tail_validation_when_dis
     )
     checked_payloads = []
 
-    def _accept_recompilation(payload):
+    def _accept_recompilation(payload, **_kwargs):
         checked_payloads.append(payload)
         return [("portable-flat", payload), ("msc-dos", payload)], None
 
@@ -4242,7 +4242,7 @@ def test_emit_function_result_rejects_raw_segmented_access_even_with_stable_tail
     monkeypatch.setattr(
         decompile,
         "_collect_recompilation_payloads_8616",
-        lambda payload: ([("portable-flat", payload), ("msc-dos", payload)], None),
+        lambda payload, **_kwargs: ([("portable-flat", payload), ("msc-dos", payload)], None),
     )
 
     decompiled, failed = decompile._emit_function_result(
@@ -4299,7 +4299,7 @@ def test_emit_function_result_rejects_compiler_failed_ok_payload(monkeypatch, tm
     monkeypatch.setattr(
         decompile,
         "_collect_recompilation_payloads_8616",
-        lambda _payload: ([], "gcc portable-flat syntax check failed: undeclared target"),
+        lambda _payload, **_kwargs: ([], "gcc portable-flat syntax check failed: undeclared target"),
     )
     monkeypatch.setattr(decompile, "_infer_linear_disassembly_window", lambda *_args, **_kwargs: (0x10CE0, 0x10D00))
     monkeypatch.setattr(decompile, "_format_asm_range", lambda *_args, **_kwargs: "mov ax, ax")
@@ -4563,7 +4563,7 @@ def test_retry_recovered_candidate_is_bounded_by_worker_timeout(monkeypatch, tmp
     monkeypatch.setattr(
         decompile,
         "_collect_recompilation_payloads_8616",
-        lambda payload: ([("portable-flat", payload), ("msc-dos", payload)], None),
+        lambda payload, **_kwargs: ([("portable-flat", payload), ("msc-dos", payload)], None),
     )
     fallback_tail_validation_by_index = {}
     result_state_by_index = {}

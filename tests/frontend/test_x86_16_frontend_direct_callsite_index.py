@@ -139,3 +139,32 @@ def test_near_low_word_call_does_not_pollute_exact_far_target() -> None:
     assert tuple(item.callsite_addr for item in index.for_target(0x1013)) == (0x3010,)
     assert index.target_identity(0x11013) == 0x11013
     assert index.stats.closed
+
+
+def test_encoded_destination_lookup_reads_the_live_rows() -> None:
+    """A padded row is found by its exact encoded destination, never by a low word."""
+    import capstone
+
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    (padded,) = tuple(decoder.disasm(b"\xe8\x04\x00", 0x1000))  # destination 0x1007
+    (twin,) = tuple(decoder.disasm(b"\xe8\x05\x00", 0x2000))  # destination 0x2008
+    body_entry = 0x1009
+
+    def resolve_target(instruction: object) -> int | None:
+        # One resolver label for both rows: each skipped a padding prefix.
+        return body_entry
+
+    index = build_decoded_direct_callsite_index_8616(
+        {(0x1000, 0x1003): (padded,), (0x2000, 0x2003): (twin,)},
+        direct_target_resolver=resolve_target,
+        instruction_address_resolver=lambda instruction: instruction.address,
+    )
+    assert index.for_target(0x1007) == ()  # the normalized lookup keeps its contract
+    assert tuple(row.callsite_addr for row in index.for_encoded_target(0x1007)) == (0x1000,)
+    assert tuple(row.callsite_addr for row in index.for_encoded_target(0x2008)) == (0x2000,)
+    assert index.for_encoded_target(0x1009) == ()  # the label is nobody's destination
+    assert index.for_encoded_target(0x2007) == ()  # another 64 KiB page
+    assert index.for_encoded_target(0x1008) == ()  # a neighbour
+    # The answer is read from the rows on every call, never from a copy.
+    index._entries_by_normalized_target.clear()
+    assert index.for_encoded_target(0x1007) == ()

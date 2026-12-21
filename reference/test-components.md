@@ -43,12 +43,22 @@ rtk proxy nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m pytest tools/comparato
 rtk proxy nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m pytest tools/dev/tests/test_components.py
 ```
 
-Add new test module paths to the appropriate component lists in the JSON
-catalog. Keep lists sorted. Add ordinary `@pytest.mark.<component>` marks for
-individual cross-component tests when necessary; they supplement module labels.
-Unclassified collected repository tests fail before `-m` deselection. The
-inventory regression also detects missing modules, deleted modules and malformed
-catalogs. Vendor and generated scratch trees are outside this ownership catalog.
+Add new test module paths to the appropriate component lists in
+`components/<component>.json` and regenerate this projection with
+`python -m tools.dev.component_catalog_cli --write`; `component-catalog-check`
+refuses a stale projection. Keep lists sorted. Add ordinary
+`@pytest.mark.<component>` marks for individual cross-component tests when
+necessary; they supplement module labels. Unclassified collected repository
+tests fail before `-m` deselection. The inventory regression also detects
+missing modules, deleted modules and malformed catalogs. Vendor and generated
+scratch trees are outside this ownership catalog.
+
+The plugin also refuses to start when a compiled module shadows a test source
+under the configured test paths or under an explicitly requested path. Python
+imports `test_x.cpython-*.so` ahead of `test_x.py`, so pytest would otherwise
+reject the source with `import file mismatch`. Remove the stale twin.
+`PY_IGNORE_IMPORTMISMATCH=1` bypasses this inventory for a deliberate
+compiled-test run, as it bypasses pytest's own check.
 
 Marker selection filters collected tests; it does not avoid module imports.
 For the fastest iteration, pass explicit focused test paths as well as markers.

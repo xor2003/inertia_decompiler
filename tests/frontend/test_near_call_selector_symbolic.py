@@ -28,7 +28,7 @@ from inertia.frontend.x86_16.frontend_near_return_continuation import (
 @pytest.mark.parametrize("head", [0x8000, 0xFFFC, 0xFFFD, 0x10000, 0x1FFFE, 0xF7FFD])
 @pytest.mark.parametrize("displacement", [-32768, -1, 0, 1, 32767])
 def test_projection_matches_symbolic_word_ip(head: int, displacement: int) -> None:
-    """Admit exactly the invariant targets, including return-offset wrapping."""
+    """Admit exactly the selectors that fetch the CALL and land on the target."""
     encoded = b"\xe8" + (displacement & 0xFFFF).to_bytes(2, "little")
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     decoder.detail = True
@@ -55,23 +55,26 @@ def test_projection_matches_symbolic_word_ip(head: int, displacement: int) -> No
     next_ip = z3.Extract(15, 0, offset) + len(encoded)
     target_ip = next_ip + z3.BitVecVal(displacement, 16)
     linear_target = segment_base + z3.ZeroExt(16, target_ip)
+    reaches = z3.And(legal_fetch, linear_target == target)
     solver = z3.Solver()
     solver.set(timeout=1000)
-    solver.add(legal_fetch, linear_target != target)
+    solver.add(reaches)
     result = solver.check()
     assert result != z3.unknown, solver.reason_unknown()
-    if result == z3.sat:
+    if result == z3.unsat:
         assert isinstance(projection, NearCallSelectorWindowRefusal8616)
-        assert projection.failure is NearCallSelectorWindowFailure8616.TARGET_NOT_WINDOW_INVARIANT
+        assert projection.failure is NearCallSelectorWindowFailure8616.SELECTOR_WINDOW_EMPTY
         return
 
     assert isinstance(projection, NearCallSelectorWindow8616)
-    # Also check that no legal selector was silently excluded to manufacture
-    # invariance. In particular, a CALL ending at IP=0x10000 remains included.
+    # The window is exactly the set of selectors that fetch the CALL and land
+    # on the decoded target: none left out, none added. A selector that fetches
+    # but decodes another linear address (return-offset wrapping) is excluded.
     solver.reset()
+    solver.set(timeout=1000)
     selected = z3.And(
         z3.UGE(selector, projection.selector_low),
         z3.ULE(selector, projection.selector_high),
     )
-    solver.add(selected != legal_fetch)
+    solver.add(selected != reaches)
     assert solver.check() == z3.unsat

@@ -118,6 +118,15 @@ register, flag, memory and control effects too. A size, helper name, matched
 prefix or future status flag cannot replace that certificate. Alias may consume
 an independently complete stack effect; it must not promote a candidate.
 
+Update, 20 December 2026: the native stack tracker projects a release only under that
+certificate. `proven_stack_probe_release_8616` (`semantics/call_stack_coordinates.py`)
+admits one when the request is measured, the helper is registered under its byte
+pattern, and `prove_stack_probe_failure_nonreturn_8616` shows that every way out of
+the failure path ends the program instead of returning to the call's continuation.
+The tracker then shifts the scalar SP by the release, as the coordinates above do. A
+tail that jumps back through CX, an unmeasured request or an unknown coordinate keeps
+the scalar SP invalid. Control: `tests/frontend/test_guarded_stack_allocation_consumer.py`.
+
 Controls: `tests/semantics/test_guarded_stack_allocation_authority.py` and
 `tests/frontend/test_guarded_stack_allocation_consumer.py`. Concrete returning
 counterexamples are retained under `.cache/guarded-stack-contract/`.

@@ -48,7 +48,7 @@ def test_accepted_function_payload_is_deferred_only_for_batch_output(
     monkeypatch.setattr(
         decompile,
         "_collect_recompilation_payloads_8616",
-        lambda accepted: ([('portable-flat', accepted), ('msc-dos', accepted)], None),
+        lambda accepted, **_kwargs: ([('portable-flat', accepted), ('msc-dos', accepted)], None),
     )
 
     decompiled, failed = decompile._emit_function_result(

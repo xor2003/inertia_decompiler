@@ -144,7 +144,10 @@ from inertia.lowering.call_argument_stack_sources import (
     outgoing_call_stack_carrier_offset_8616,
 )
 from inertia.lowering.call_return_selectors import is_scalar_ax_call_return_8616
-from inertia.lowering.call_return_stack_bindings import call_result_escapes_group_8616
+from inertia.lowering.call_return_stack_bindings import (
+    call_result_escapes_group_8616,
+    call_result_temporary_read_beyond_call_8616,
+)
 from inertia.lowering.callsite_inventory_presence import represented_callsite_addrs_8616
 from inertia.lowering.callsite_pointer_values import consume_near_pointer_argument_value_8616
 from inertia.lowering.codegen_metadata import set_codegen_sequence_attr
@@ -162,6 +165,7 @@ from inertia.lowering.runtime_call_results import (
     RuntimeCallResultVerdict8616,
     materialize_runtime_call_result_read_8616,
 )
+from inertia.lowering.runtime_memory_helpers import proven_generated_runtime_accessor_8616
 from inertia.lowering.segmented_global_loads import (
     _collect_direct_global_symbol_refs_8616,
     _collect_synthetic_direct_global_symbol_refs_8616,
@@ -10020,7 +10024,7 @@ class _CallsiteStackArgsMaterializer8616:
     ) -> StructuredAstValue:
         """Materialize an AX selector only from a present typed callsite summary."""
         ax_expr: object
-        existing_variable: object
+        existing_lhs: object
         following_statements = tuple(following_statements or ())
 
 
@@ -10045,14 +10049,11 @@ class _CallsiteStackArgsMaterializer8616:
         if ax_expr is None:
             return self._ret_selector_debug_refuse_8616(call, stmt, following_statements, summary, "missing-ax-expr")
         existing_lhs = getattr(stmt, "lhs", None) if is_assignment_call else None
-        existing_variable = getattr(existing_lhs, "variable", None)
-        if (
-            isinstance(existing_variable, SimRegisterVariable)
-            and isinstance(ax_expr.variable, SimRegisterVariable)
-            and operator.eq(existing_variable.reg, ax_expr.variable.reg)
-            and operator.eq(existing_variable.size, ax_expr.variable.size)
-        ):
-            return stmt
+        kept_assignment = self._selector_kept_assignment_8616(
+            existing_lhs, ax_expr, stmt, call, summary, following_statements
+        )
+        if kept_assignment is not None:
+            return kept_assignment
         if os.environ.get("INERTIA_DEBUG_CALL_MATERIALIZATION"):
             log.warning(
                 "[call-return-selector] materialize target=%r stmt=%s following=%r",
@@ -10068,6 +10069,39 @@ class _CallsiteStackArgsMaterializer8616:
             self._set_assignment_lhs_8616(stmt, ax_expr)
             return stmt
         return structured_c.CAssignment(ax_expr, call, codegen=self.codegen)
+
+    def _selector_kept_assignment_8616(
+        self,
+        existing_lhs: object,
+        ax_expr: object,
+        stmt: StructuredAstValue,
+        call: object,
+        summary: object,
+        following_statements: StructuredAstValue,
+    ) -> StructuredAstValue | None:
+        """Return the call assignment the selector must keep, or None when it may rebind it.
+
+        The destination already is AX, or the call defines a captured temporary whose
+        publication and later readers would be left undefined by a rebind.
+        """
+        if self._selector_destination_already_ax_8616(getattr(existing_lhs, "variable", None), ax_expr):
+            return stmt
+        if call_result_temporary_read_beyond_call_8616(getattr(self.cfunc, "statements", None), stmt):
+            return self._ret_selector_debug_refuse_8616(
+                call, stmt, following_statements, summary, "temporary-carrier-read-beyond-call"
+            )
+        return None
+
+    def _selector_destination_already_ax_8616(self, existing_variable: object, ax_expr: object) -> cython.bint:
+        """Tell whether an assignment's destination already is the exact AX register variable."""
+        if not isinstance(existing_variable, SimRegisterVariable) or not isinstance(ax_expr, structured_c.CVariable):
+            return False
+        if not isinstance(ax_expr.variable, SimRegisterVariable):
+            return False
+        return (
+            operator.eq(existing_variable.reg, ax_expr.variable.reg)
+            and operator.eq(existing_variable.size, ax_expr.variable.size)
+        )
 
     @cython.ccall
     def _near_function_symbol_expr_8616(self, target_addr: cython.longlong, arg_count: int | None = None) -> StructuredAstValue | None:
@@ -13624,6 +13658,27 @@ class _CallsiteStackArgsMaterializer8616:
             and operator.eq(node.variable.name.lower(), source[1].lower())
         )
 
+    def _call_target_gate_8616(self,
+        call: StructuredAstValue, summary: object, fallback_name: object,
+    ) -> tuple[cython.bint, CallArgumentMutationResult8616 | None]:
+        """Gate one call before any argument changes, and apply its known target.
+
+        Return the target change and a refusal, or None when the mutation may continue. A
+        generated runtime accessor has no machine callee, so no push evidence can describe
+        its argument: it is an address expression, never a pushed call argument.
+        """
+        target_changed: cython.bint
+        target_refused: cython.bint
+        if proven_generated_runtime_accessor_8616(call) is not None:
+            return False, refused_call_argument_mutation_8616()
+        target_changed, target_refused = self._apply_summary_call_target_8616(call, summary, fallback_name)
+        if target_refused:
+            self.codegen._inertia_callsite_known_target_arg_materialization_refused_8616 = (
+                int(getattr(self.codegen, "_inertia_callsite_known_target_arg_materialization_refused_8616", 0) or 0) + 1
+            )
+            return target_changed, refused_call_argument_mutation_8616(target_changed=target_changed)
+        return target_changed, None
+
     def _regroup_args_from_summary_widths_8616(
         self, args_after: StructuredAstValue, summary: object, callee_name: object
     ) -> StructuredAstValue:
@@ -13786,14 +13841,13 @@ class _CallsiteStackArgsMaterializer8616:
         zero_result: object
         arg: object
 
+        target_refusal: CallArgumentMutationResult8616 | None
 
         summary = self.summary_map.get(id(call))
-        target_changed, target_refused = self._apply_summary_call_target_8616(call, summary, call_name)
-        if target_refused:
-            self.codegen._inertia_callsite_known_target_arg_materialization_refused_8616 = (
-                int(getattr(self.codegen, "_inertia_callsite_known_target_arg_materialization_refused_8616", 0) or 0) + 1
-            )
-            return refused_call_argument_mutation_8616(target_changed=target_changed)
+        target_changed, target_refusal = self._call_target_gate_8616(call, summary, call_name)
+        if target_refusal is not None:
+            return target_refusal
+
         args_before = _boundary_tuple_8616(getattr(call, "args", ()) or ())
         normalized_args_after = []
         for arg in tuple(args):
@@ -14618,7 +14672,11 @@ class _CallsiteStackArgsMaterializer8616:
         expr_source_alignment_verified = False
         push_source_arg_alignment_verified = False
 
-
+        if proven_generated_runtime_accessor_8616(call) is not None:
+            # A generated runtime accessor has no machine callee: its argument is an
+            # address expression, never an argument pushed for a call.
+            self._remat_debug_reason_8616(call, "generated-runtime-accessor")
+            return False
 
         args = _boundary_tuple_8616(getattr(call, "args", ()) or ())
         if not args:

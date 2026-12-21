@@ -197,7 +197,7 @@ void menu(int key)
     monkeypatch.setattr(
         cli_core,
         "_collect_recompilation_payloads_8616",
-        lambda accepted_payload: ([("portable-flat", accepted_payload)], None),
+        lambda accepted_payload, **_kwargs: ([("portable-flat", accepted_payload)], None),
     )
 
     result = _validated_generated_c_acceptance_8616(

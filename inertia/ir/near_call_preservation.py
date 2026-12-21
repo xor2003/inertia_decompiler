@@ -49,7 +49,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
@@ -61,6 +61,14 @@ from inertia.frontend.x86_16.frontend_function_boundary import (
 )
 from inertia.frontend.x86_16.near_call_entry_context import (
     NativeNearCallEntry8616,
+)
+from inertia.frontend.x86_16.near_call_selector_window import (
+    near_call_fetch_bounds_8616,
+)
+from inertia.semantics.compiler_helpers import (
+    CompilerHelperEvidence8616,
+    CompilerHelperEvidenceKind8616,
+    identify_x86_16_compiler_helper_at_8616,
 )
 from inertia.semantics.conditional_near_call_target import (
     ConditionalCallsiteSelectorObligation8616,
@@ -90,21 +98,33 @@ from .entry_domain_call_preservation import (
     _callsite_window_8616,
     _decoded_entry_for_callsite_8616,
     _decoded_instruction_map_8616,
+    _exact_boundary_for_8616,
+    _segment_state_preserved_registers_8616,
 )
 from .ir_boundary_cfg import IRBoundaryCoverageResult8616
+from .raw_boot_native_surface_cache import _native_surface_key_8616
 from .segment_call_preservation import (
     segment_call_dependency_traversal_scope_8616,
 )
 from .segment_effect_closure import SegmentEffectClosureResult8616
 from .segment_state import SegmentStateArtifact
+from .segment_state_transfer import SEGMENT_REGISTERS
 from .source_graph_binding import (
     ImmutableSourceGraphFacts8616,
     SourceGraphSerializationError8616,
     capture_immutable_source_graph_facts_8616,
 )
+
+if TYPE_CHECKING:
+    from .near_call_entry_pipeline import (
+        CallerCallAuthority8616,
+        NativeNearCallPipeline8616,
+        NearCallEntryPipelineResult8616,
+    )
+
+import builtins
 import dataclasses
 import operator
-import builtins
 
 __all__ = [
     "ConditionalNearCallPreservation8616",
@@ -187,19 +207,124 @@ class ConditionalNearCallPreservationStats8616:
 
 
 @dataclasses.dataclass(frozen=True, )
+class ConditionalCalleeSelectorDomain8616:
+    """Selectors of a step's interval under which its bound callee is the proven callee.
+
+    A conditional step holds only for CS inside this domain at its CALL: the
+    step's selector interval narrowed by the callee's own fetch domain. For
+    a byte-proven helper that domain is the window that fetches its whole
+    matched template, because a selector that only lands on the template's
+    first byte can wrap its body and execute other bytes. For a closed
+    closure it is the step's interval cut by the window that fetches the
+    closure's whole body. An empty intersection proves no step.
+    """
+
+    selector_low: cython.longlong
+    selector_high: cython.longlong
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the selectors the step is proven for."""
+        return {"selector_low": self.selector_low, "selector_high": self.selector_high}
+
+
+@dataclasses.dataclass(frozen=True, )
+class ScopedCalleeEvidence8616:
+    """One closure callee proven through its own near-call scope, with its solved state.
+
+    A closure whose nested CALLs have no universal proof, or a body the
+    universal route cannot close, can still be the proven callee of one
+    exact CALL. ``pipeline`` is the callee's conditional entry bound through
+    that CALL: its scope proves every CALL in the callee's body for the
+    selectors the CALL enters it with. ``closure`` owes the coverage, the
+    return exits and completeness: the same body's universal closure when it
+    has a complete one, otherwise the closure the scoped owners close under
+    that scope. ``state`` is the callee's segment state
+    solved under that scope and view; CS preservation is read from it, from
+    the entry state at the callee's head to every return exit, never from
+    the closure's universal state, which carries no proof for the CALLs the
+    scope had to discharge.
+    """
+
+    pipeline: NativeNearCallPipeline8616
+    closure: SegmentEffectClosureResult8616
+    state: SegmentStateArtifact
+
+    def __post_init__(self) -> None:
+        """Refuse evidence whose entry is not bound to one exact caller CALL."""
+        if self.pipeline.caller_call is None:
+            raise ValueError("scoped callee evidence requires a caller-bound entry")
+
+    @property
+    def coverage(self) -> IRBoundaryCoverageResult8616:
+        """Expose the callee body's boundary coverage, as a universal closure would."""
+        return self.closure.coverage
+
+    @property
+    def caller_call(self) -> object:
+        """Return the caller CALL this entry is bound through.
+
+        Construction refuses an entry without one, so the authority exists.
+        """
+        authority: object
+        authority = self.pipeline.caller_call
+        if authority is None:
+            raise ValueError("scoped callee evidence requires a caller-bound entry")
+        return authority
+
+    @property
+    def selector_domain(self) -> ConditionalCalleeSelectorDomain8616 | None:
+        """Return the selectors the callee's whole scope holds for, or ``None``.
+
+        Every transfer the callee's view admitted was held across this
+        domain: the window that fetches the whole body covers each one.
+        """
+        from .near_call_jump_scope import near_call_scope_selector_domain_8616
+
+        return near_call_scope_selector_domain_8616(self.pipeline.scope)
+
+    def preserved_registers(self) -> tuple[str, ...]:
+        """Project the segment registers preserved from entry to every return exit."""
+        return _segment_state_preserved_registers_8616(
+            self.state, self.closure.coverage.artifact.function_addr,
+            self.closure.return_block_addrs,
+        )
+
+    def authenticates(self, project: object) -> cython.bint:
+        """Reauthenticate the nested scope and the solved state's binding to it.
+
+        A closure closed under the callee's own scope carries that scope's
+        view on its coverage; a universal closure carries none.
+        """
+        coverage_view: object
+        if not self.pipeline.authenticates(project):
+            return False
+        coverage_view = self.closure.coverage.scoped_view
+        if coverage_view is not None and coverage_view is not self.pipeline.view:
+            return False
+        return bool(
+            self.closure.coverage.artifact is self.pipeline.scope.artifact
+            and self.state.source_artifact is self.pipeline.scope.artifact
+            and self.state.near_call_scope is self.pipeline.scope
+            and self.state.scoped_view is self.pipeline.view
+        )
+
+
+@dataclasses.dataclass(frozen=True, )
 class ConditionalNearCallPreservation8616:
     """Conditional CS-preservation step (or typed refusal) for one near CALL.
 
-    A CONDITIONAL verdict asserts only the interval-relative claim: if the
-    retained ``obligation`` — the identical obligation the theorem proved —
-    holds at ``callsite_addr``, and the callee bound at ``callee_addr``
-    returns, CS is preserved across this CALL. The record deliberately has
-    no ``complete`` property, no context-free ``preserved_registers``
-    surface and no entry-to-callsite CS-preservation or termination claim —
-    conditionality is the claim, not a stepping stone to a public proof.
-    ``theorem``, ``obligation`` and ``callee`` are retained identities the
-    consumer revalidates end to end; the scalar fields are the reconciled
-    coordinates.
+    A CONDITIONAL verdict asserts only the interval-relative claim: if CS at
+    ``callsite_addr`` lies inside ``callee_domain`` and the callee bound at
+    ``callee_addr`` returns, CS is preserved across this CALL. The retained
+    ``obligation`` — the identical obligation the theorem proved — states
+    the wider interval under which the CALL reaches its target; the domain
+    is that interval cut by the callee's own fetch domain. The record
+    deliberately has no ``complete`` property, no context-free
+    ``preserved_registers`` surface and no entry-to-callsite CS-preservation
+    or termination claim — conditionality is the claim, not a stepping
+    stone to a public proof. ``theorem``, ``obligation`` and ``callee`` are
+    retained identities the consumer revalidates end to end; the scalar
+    fields are the reconciled coordinates.
     """
 
     conditional_only: ClassVar[bool] = True
@@ -214,10 +339,23 @@ class ConditionalNearCallPreservation8616:
     theorem: ConditionalNearCallTargetTheorem8616 | None = field(
         default=None, compare=False, repr=False,
     )
-    callee: SegmentEffectClosureResult8616 | None = field(
+    callee: (
+        SegmentEffectClosureResult8616
+        | CompilerHelperEvidence8616
+        | ScopedCalleeEvidence8616
+        | None
+    ) = field(
         default=None, compare=False, repr=False,
     )
     obligation: ConditionalCallsiteSelectorObligation8616 | None = field(
+        default=None, compare=False, repr=False,
+    )
+    callee_domain: ConditionalCalleeSelectorDomain8616 | None = field(
+        default=None, compare=False, repr=False,
+    )
+    #: When a refused step's closure was tried through its own scope and
+    #: that preparation refused, its typed result.
+    callee_entry_refusal: NearCallEntryPipelineResult8616 | None = field(
         default=None, compare=False, repr=False,
     )
     callsite_addr: int | None = None
@@ -247,6 +385,13 @@ class ConditionalNearCallPreservation8616:
             "obligation": (
                 None if self.obligation is None else self.obligation.to_dict()
             ),
+            "callee_domain": (
+                None if self.callee_domain is None else self.callee_domain.to_dict()
+            ),
+            "callee_scope": _callee_scope_report_8616(self.callee),
+            "callee_entry_refusal": (
+                None if self.callee_entry_refusal is None else self.callee_entry_refusal.to_dict()
+            ),
             "conditional_only": self.conditional_only,
             "cs_preservation_required": self.cs_preservation_required,
             "callee_termination_unproved": self.callee_termination_unproved,
@@ -261,9 +406,11 @@ def _refuse_8616(
     *,
     normalized: cython.bint = False,
     classified: cython.bint = False,
-    callee: SegmentEffectClosureResult8616 | None = None,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None = None,
     callee_addr: int | None = None,
     callee_failure: EntryDomainCallPreservationFailure8616 | None = None,
+    callee_entry_refusal: NearCallEntryPipelineResult8616 | None = None,
 ) -> ConditionalNearCallPreservation8616:
     """Retain one refused conditional step in the five-stage evidence count."""
     return ConditionalNearCallPreservation8616(
@@ -277,6 +424,7 @@ def _refuse_8616(
         callsite_addr=callsite_addr,
         target_addr=target_addr,
         callee_addr=callee_addr,
+        callee_entry_refusal=callee_entry_refusal,
     )
 
 
@@ -823,7 +971,7 @@ def _resolve_universal_callee_8616(
     candidates: object,
     session: _CalleeResolution8616,
 ) -> tuple[
-    SegmentEffectClosureResult8616 | None,
+    SegmentEffectClosureResult8616 | CompilerHelperEvidence8616 | None,
     int | None,
     EntryDomainCallPreservationFailure8616 | None,
 ]:
@@ -834,11 +982,13 @@ def _resolve_universal_callee_8616(
     instead of resolving a second caller. ``entry`` is the identical decoded
     row the census bound, transported only into premise-bound imports; a
     premise-derived callee keeps the universal route refused, matching the
-    owner contract.
+    owner contract. When no candidate closes, the bytes the CALL reaches
+    may identify a compiler helper, which then stands as the callee.
     """
     callee: object
     closure: object
     candidate: object
+    helper: object
     callee = None
     callee_addr: int | None = None
     refusal: EntryDomainCallPreservationFailure8616 | None = None
@@ -856,52 +1006,377 @@ def _resolve_universal_callee_8616(
                 break
     finally:
         session.in_flight = prior_in_flight
+    if callee is None:
+        helper = _conditional_helper_callee_8616(project, entry, candidates)
+        if helper is not None:
+            return helper, helper.addr, None
     return callee, callee_addr, None if callee is not None else refusal
 
 
-def _callee_chain_failure_8616(
+@cython.ccall
+def _step_selector_interval_8616(
+    theorem: ConditionalNearCallTargetTheorem8616,
+) -> tuple[int, int] | None:
+    """Return the selector interval a conditional step's callee is proven for.
+
+    ``None`` for a theorem that retains no closed interval: a callee is then
+    proven for no selector.
+    """
+    low, high = theorem.selector_low, theorem.selector_high
+    if type(low) is not int or type(high) is not int:
+        return None
+    return low, high
+
+
+@cython.ccall
+def _helper_callee_8616(callee: object) -> cython.bint:
+    """Return whether a conditional step's callee is a byte-proven compiler helper."""
+    return type(callee) is CompilerHelperEvidence8616
+
+
+@cython.ccall
+def _conditional_helper_callee_8616(
+    project: object, entry: DecodedDirectCallsite8616, candidates: object,
+) -> CompilerHelperEvidence8616 | None:
+    """Identify the compiler helper the CALL's own bytes reach, or ``None``.
+
+    The raw ``E8`` destination must be a bound candidate and the live bytes
+    there must match a stack-probe template of the CALL's width: the near
+    template for a near CALL, the far one for a far CALL. The step is
+    conditional on its own interval, which holds only selectors that reach
+    this address, so the helper needs no condition on the other selectors
+    that can fetch the CALL.
+    """
+    window = cast(tuple[int, ...], candidates)
+    coordinates = entry.encoded_near_coordinates()
+    if coordinates is None or coordinates[1] not in window:
+        return None
+    target = coordinates[1]
+    evidence = identify_x86_16_compiler_helper_at_8616(project, target)
+    if evidence is None or operator.ne(evidence.addr, target):
+        return None
+    expected_far = {
+        CompilerHelperEvidenceKind8616.STACK_PROBE: False,
+        CompilerHelperEvidenceKind8616.STACK_PROBE_FAR: True,
+    }.get(evidence.kind)
+    if expected_far is None or operator.ne(entry.is_far, expected_far):
+        return None
+    return evidence
+
+
+@cython.ccall
+def _helper_chain_failure_8616(
     project: object,
-    callee: SegmentEffectClosureResult8616 | None,
+    callee: CompilerHelperEvidence8616,
     callee_addr: int | None,
     candidates: object,
+    selector_interval: tuple[int, int] | None,
 ) -> tuple[
     ConditionalNearCallPreservationFailure8616 | None,
     EntryDomainCallPreservationFailure8616 | None,
 ]:
-    """Revalidate the bound universal closure through canonical owners only.
+    """Revalidate a byte-proven helper through the template owner only.
+
+    The live bytes at the bound candidate must still identify the retained
+    helper. Its segment preservation is the template's own claim: the probe
+    body writes no segment register, so every segment identity survives the
+    call on its returning path. That claim is about the identified bytes,
+    so it holds for exactly the selectors whose segment fetches the whole
+    matched template. The step's interval reaching the first byte is not
+    enough: an interval no selector of which fetches the whole template
+    is refused, and any other is narrowed to those that do.
+    """
+    window = cast(tuple[int, ...], candidates)
+    if (
+        type(callee_addr) is not int
+        or callee_addr not in window
+        or operator.ne(callee.addr, callee_addr)
+    ):
+        return ConditionalNearCallPreservationFailure8616.TARGET_MISMATCH, None
+    fresh = identify_x86_16_compiler_helper_at_8616(project, callee_addr)
+    if fresh is None or operator.ne(fresh, callee):
+        return (
+            ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED,
+            EntryDomainCallPreservationFailure8616.CALLEE_UNRESOLVED,
+        )
+    if _callee_selector_domain_8616(callee, selector_interval) is None:
+        return (
+            ConditionalNearCallPreservationFailure8616.DEPENDENCY_UNPROVEN,
+            EntryDomainCallPreservationFailure8616.SELECTOR_WINDOW_UNPROVED,
+        )
+    return None, None
+
+
+@cython.ccall
+def _body_window_8616(
+    boundary: ExactFunctionRangeBoundary8616,
+) -> tuple[int, int] | None:
+    """Return the selectors whose segment fetches a whole function body, or ``None``.
+
+    The step's interval reaches only the first byte of a function entered
+    through a CALL. A selector near the low end of that interval can fetch
+    that byte and still run the body past offset 0xFFFF, where other bytes
+    execute; the window that fetches ``[addr, decode_end)`` holds the whole
+    decoded body, and with it every direct transfer inside the function.
+    """
+    bounds = near_call_fetch_bounds_8616(boundary.addr, boundary.decode_end)
+    if type(bounds) is not tuple:
+        return None
+    return bounds
+
+
+@cython.ccall
+def _callee_selector_domain_8616(
+    callee: object, selector_interval: tuple[int, int] | None,
+) -> ConditionalCalleeSelectorDomain8616 | None:
+    """Return the selectors of a step's interval its callee is proven for.
+
+    A byte-proven helper is proven for the interval cut by the window that
+    fetches its whole matched template (``near_call_fetch_bounds_8616``),
+    a closed closure for the interval cut by ``_body_window_8616``, and a
+    closure proven through its own scope further by the selectors that
+    whole scope holds for. ``None`` when there is no interval or no
+    selector remains: the step is then proven for none.
+    """
+    low: int
+    high: int
+    scoped: ScopedCalleeEvidence8616 | None
+    body: object
+    if selector_interval is None:
+        return None
+    low, high = selector_interval
+    scoped = None
+    if _scoped_callee_8616(callee):
+        scoped = cast(ScopedCalleeEvidence8616, callee)
+    body = scoped.closure if scoped is not None else callee
+    if _helper_callee_8616(body):
+        helper = cast(CompilerHelperEvidence8616, body)
+        bounds = near_call_fetch_bounds_8616(helper.addr, helper.addr + helper.matched_bytes)
+    elif type(body) is SegmentEffectClosureResult8616:
+        bounds = _body_window_8616(body.coverage.boundary)
+    else:
+        bounds = None
+    if type(bounds) is not tuple:
+        return None
+    low, high = max(low, bounds[0]), min(high, bounds[1])
+    if scoped is not None:
+        # Every CALL the callee's own scope discharges holds only there.
+        domain = scoped.selector_domain
+        if domain is None:
+            return None
+        low, high = max(low, domain.selector_low), min(high, domain.selector_high)
+    if low > high:
+        return None
+    return ConditionalCalleeSelectorDomain8616(low, high)
+
+
+@cython.ccall
+def _conditional_callee_preserved_registers_8616(callee: object) -> tuple[str, ...]:
+    """Project the segment registers a conditional step's callee preserves.
+
+    A closed callee is read through the canonical entry/exit projection. A
+    byte-proven probe helper preserves every segment register, as on the
+    premise-free path. A closure proven through its own scope is read
+    through the state solved under that scope.
+    """
+    if _helper_callee_8616(callee):
+        return SEGMENT_REGISTERS
+    if _scoped_callee_8616(callee):
+        return cast(ScopedCalleeEvidence8616, callee).preserved_registers()
+    return _callee_preserved_registers_8616(callee)
+
+
+@cython.ccall
+def _callee_native_surface_8616(project: object, callee: object) -> object:
+    """Key a conditional step's callee by its live native surface, or ``None``.
+
+    A closed callee is keyed through its boundary's native surface, a
+    closure proven through its own scope through its body's. A byte-proven
+    helper has no boundary proof: its key is the helper the live bytes
+    identify at its address, which must be the retained one.
+    """
+    if _helper_callee_8616(callee):
+        helper = cast(CompilerHelperEvidence8616, callee)
+        fresh = identify_x86_16_compiler_helper_at_8616(project, helper.addr)
+        if fresh is None or operator.ne(fresh, helper):
+            return None
+        return (("compiler_helper", fresh), ())
+    from .vex_import import build_x86_16_ir_function_artifact
+
+    body = callee
+    if _scoped_callee_8616(callee):
+        body = cast(ScopedCalleeEvidence8616, callee).closure
+    closure = cast(SegmentEffectClosureResult8616, body)
+    return _native_surface_key_8616(
+        project, closure.coverage.boundary, build_x86_16_ir_function_artifact,
+    )
+
+
+def _scoped_callee_8616(callee: object) -> cython.bint:
+    """Return whether a conditional step's callee is a closure proven through its own scope."""
+    return type(callee) is ScopedCalleeEvidence8616
+
+
+def _callee_scope_report_8616(
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
+) -> dict[str, object] | None:
+    """Report the caller CALL and selectors a scope-proven callee's entry is bound to."""
+    if not _scoped_callee_8616(callee):
+        return None
+    scoped = cast(ScopedCalleeEvidence8616, callee)
+    domain = scoped.selector_domain
+    return {
+        "function_addr": scoped.coverage.artifact.function_addr,
+        "caller_callsite_addr": cast("CallerCallAuthority8616", scoped.caller_call).callsite_addr,
+        "selector_domain": None if domain is None else domain.to_dict(),
+    }
+
+
+def _callee_chain_failure_8616(
+    project: object,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
+    callee_addr: int | None,
+    candidates: object,
+    *,
+    selector_interval: tuple[int, int] | None = None,
+) -> tuple[
+    ConditionalNearCallPreservationFailure8616 | None,
+    EntryDomainCallPreservationFailure8616 | None,
+]:
+    """Revalidate a conditional step's callee through its canonical owner.
+
+    A closed universal closure goes through the closure chain check; a
+    byte-proven helper is revalidated by its template owner, which needs
+    the step's selector interval to prove that the interval fetches the
+    template; a closure proven through its own near-call scope goes through
+    the closure chain check and, where the universal nested-call census
+    refuses, through that scope.
+    """
+    if _helper_callee_8616(callee):
+        return _helper_chain_failure_8616(
+            project, cast(CompilerHelperEvidence8616, callee), callee_addr, candidates,
+            selector_interval,
+        )
+    return _closure_chain_failure_8616(project, callee, callee_addr, candidates)
+
+
+def _scoped_callee_chain_failure_8616(
+    project: object,
+    scoped: ScopedCalleeEvidence8616,
+    callee_addr: int | None,
+) -> ConditionalNearCallPreservationFailure8616 | None:
+    """Revalidate a closure proven through its own near-call scope, or name its refusal.
+
+    The callee's whole scope is authenticated again: its entry must still be
+    bound to one caller CALL through a retained census, every CALL that
+    scope discharges is sealed again, and the solved state must still be the
+    one solved under that scope and view. CS is then read from that state.
+    """
+    if (
+        operator.ne(scoped.closure.coverage.artifact.function_addr, callee_addr)
+        or not scoped.authenticates(project)
+    ):
+        return ConditionalNearCallPreservationFailure8616.DEPENDENCY_UNPROVEN
+    if direct_evidence_deadline_expired_8616(project):
+        return ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+    if _CS_REGISTER_8616 not in scoped.preserved_registers():
+        return ConditionalNearCallPreservationFailure8616.CS_NOT_PRESERVED
+    return None
+
+
+@cython.ccall
+def _contextual_state_failure_8616(
+    state: SegmentStateArtifact, scoped_state: cython.bint,
+) -> ConditionalNearCallPreservationFailure8616 | None:
+    """Refuse a closure's state bound to an entry other than the one it is proven under.
+
+    A universal closure's state carries no entry at all. The state of a
+    closure closed under the callee's own scope carries exactly that scope
+    and view, which ``ScopedCalleeEvidence8616.authenticates`` binds; an
+    invocation domain or an entry context is foreign to both.
+    """
+    if state.invocation_scope is not None or state.entry_context is not None:
+        return ConditionalNearCallPreservationFailure8616.CALLEE_FOREIGN_CONTEXT
+    if scoped_state:
+        return None
+    if state.near_call_scope is not None or state.scoped_view is not None:
+        return ConditionalNearCallPreservationFailure8616.CALLEE_FOREIGN_CONTEXT
+    return None
+
+
+def _closure_surfaces_failure_8616(
+    project: object,
+    callee: SegmentEffectClosureResult8616,
+    callee_addr: int | None,
+    candidates: object,
+    *,
+    scoped_state: cython.bint = False,
+) -> ConditionalNearCallPreservationFailure8616 | None:
+    """Gate a closure's coverage, target and state before its nested-call census.
 
     The closure must bind the requested candidate head on the identical
-    project, carry no scoped or entry-contextual state (a universal closure
-    only), prove ``complete`` context-free, satisfy the canonical nested-call
-    dependency census, and preserve the CS identity at entry and every
-    return exit through the canonical preserved-register projection.
+    project and carry no entry other than the scope it is proven under: a
+    universal closure carries none.
     """
-    dependency: object
-    if type(callee) is not SegmentEffectClosureResult8616:
-        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, None
-    bound_callee = callee
-    coverage = bound_callee.coverage
+    coverage = callee.coverage
     if type(coverage) is not IRBoundaryCoverageResult8616:
-        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, None
+        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
     boundary = coverage.boundary
     if (
         type(boundary) is not ExactFunctionRangeBoundary8616
         or boundary.project is not project
         or type(coverage.artifact) is not IRFunctionArtifact
     ):
-        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, None
+        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
     if operator.ne(coverage.artifact.function_addr, callee_addr) or callee_addr not in candidates:
-        return ConditionalNearCallPreservationFailure8616.TARGET_MISMATCH, None
-    state = bound_callee.state
+        return ConditionalNearCallPreservationFailure8616.TARGET_MISMATCH
+    state = callee.state
     if type(state) is not SegmentStateArtifact:
+        return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
+    return _contextual_state_failure_8616(state, scoped_state)
+
+
+def _closure_chain_failure_8616(
+    project: object,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
+    callee_addr: int | None,
+    candidates: object,
+) -> tuple[
+    ConditionalNearCallPreservationFailure8616 | None,
+    EntryDomainCallPreservationFailure8616 | None,
+]:
+    """Revalidate the bound closure through canonical owners only.
+
+    The closure must bind the requested candidate head on the identical
+    project and prove ``complete``, and CS must be preserved at entry and
+    every return exit. A universal closure additionally carries no entry,
+    satisfies the canonical nested-call dependency census, and is read
+    through the canonical preserved-register projection. A closure proven
+    through its own scope passes the same coverage and completeness gates,
+    and its scope stands in for that census and for the CS identity.
+    """
+    scoped: ScopedCalleeEvidence8616 | None
+    closure: object
+    dependency: object
+    scoped = None
+    if _scoped_callee_8616(callee):
+        scoped = cast(ScopedCalleeEvidence8616, callee)
+        closure = scoped.closure
+        if type(closure) is not SegmentEffectClosureResult8616:
+            return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, None
+        callee = closure
+    elif type(callee) is not SegmentEffectClosureResult8616:
         return ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED, None
-    if any(scope is not None for scope in iter((
-        state.invocation_scope, state.entry_context, state.near_call_scope, state.scoped_view,
-    ))):
-        return (
-            ConditionalNearCallPreservationFailure8616.CALLEE_FOREIGN_CONTEXT,
-            None,
-        )
+    bound_callee = cast(SegmentEffectClosureResult8616, callee)
+    failure = _closure_surfaces_failure_8616(
+        project, bound_callee, callee_addr, candidates,
+        scoped_state=scoped is not None and scoped.state is bound_callee.state,
+    )
+    if failure is not None:
+        return failure, None
     with segment_call_dependency_traversal_scope_8616():
         if not bound_callee.complete:
             return (
@@ -909,15 +1384,23 @@ def _callee_chain_failure_8616(
                 None,
             )
         dependency = _callee_dependency_failure_8616(callee)
-        if dependency is not None:
-            return (
-                ConditionalNearCallPreservationFailure8616.DEPENDENCY_UNPROVEN,
-                dependency,
-            )
-        if _CS_REGISTER_8616 not in _callee_preserved_registers_8616(callee):
-            return ConditionalNearCallPreservationFailure8616.CS_NOT_PRESERVED, None
-    return None, None
-
+        if scoped is None:
+            if dependency is not None:
+                return (
+                    ConditionalNearCallPreservationFailure8616.DEPENDENCY_UNPROVEN,
+                    dependency,
+                )
+            if _CS_REGISTER_8616 not in _callee_preserved_registers_8616(callee):
+                return ConditionalNearCallPreservationFailure8616.CS_NOT_PRESERVED, None
+            return None, None
+        if dependency is None and scoped.state is not bound_callee.state:
+            # The live evidence proves this universal closure's census: a
+            # step carrying a scope is not the step that evidence yields.
+            return ConditionalNearCallPreservationFailure8616.CALLEE_FOREIGN_CONTEXT, None
+        return (
+            _scoped_callee_chain_failure_8616(project, scoped, callee_addr),
+            dependency,
+        )
 
 @cython.ccall
 def _seal_refusal_8616(
@@ -956,7 +1439,8 @@ def _evidence_seal_8616(
     project: object,
     theorem: ConditionalNearCallTargetTheorem8616,
     snapshot: _DetachedCallerFacts8616,
-    callee: SegmentEffectClosureResult8616 | None,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
     candidates: object,
 ) -> object:
@@ -1017,7 +1501,8 @@ def _final_callee_and_caller_seal_8616(
     project: object,
     theorem: ConditionalNearCallTargetTheorem8616,
     snapshot: _DetachedCallerFacts8616,
-    callee: object,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
     candidates: object,
 ) -> tuple[
@@ -1028,7 +1513,8 @@ def _final_callee_and_caller_seal_8616(
     failure: object
     if callee is not None:
         failure, owner_failure = _callee_chain_failure_8616(
-            project, callee, callee_addr, candidates
+            project, callee, callee_addr, candidates,
+            selector_interval=_step_selector_interval_8616(theorem),
         )
         if failure is not None:
             return failure, owner_failure
@@ -1045,7 +1531,8 @@ def _consume_evidence_seal_8616(
     project: object,
     theorem: ConditionalNearCallTargetTheorem8616,
     snapshot: _DetachedCallerFacts8616,
-    callee: SegmentEffectClosureResult8616 | None,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
     candidates: object,
 ) -> object:
@@ -1091,7 +1578,8 @@ def _scoped_evidence_seal_8616(
     project: object,
     theorem: ConditionalNearCallTargetTheorem8616,
     snapshot: _DetachedCallerFacts8616,
-    callee: object,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
     candidates: object,
 ) -> tuple[
@@ -1127,7 +1615,8 @@ def _scoped_evidence_seal_8616(
         return ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED, None
     if callee is not None:
         failure, owner_failure = _callee_chain_failure_8616(
-            project, callee, callee_addr, candidates
+            project, callee, callee_addr, candidates,
+            selector_interval=_step_selector_interval_8616(theorem),
         )
         if failure is not None:
             return failure, owner_failure
@@ -1142,6 +1631,99 @@ def _scoped_evidence_seal_8616(
 
 
 @cython.ccall
+def _scoped_route_applies_8616(
+    failure: ConditionalNearCallPreservationFailure8616,
+    owner_failure: EntryDomainCallPreservationFailure8616 | None,
+) -> cython.bint:
+    """Return whether a refusal may still be proven through the callee's own scope.
+
+    A closure only the nested-call census refuses, an incomplete closure and
+    a callee the universal route could not resolve or close are refusals a
+    caller-bound entry addresses. An exhausted budget and a cyclic
+    dependency say nothing about the callee's body and stay refused.
+    """
+    if failure is ConditionalNearCallPreservationFailure8616.DEPENDENCY_UNPROVEN:
+        return True
+    if failure is ConditionalNearCallPreservationFailure8616.CALLEE_INCOMPLETE:
+        return True
+    if failure is not ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED:
+        return False
+    return bool(
+        owner_failure is EntryDomainCallPreservationFailure8616.CALLEE_UNRESOLVED
+        or owner_failure is EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE
+    )
+
+
+def _scoped_callee_route_8616(
+    project: object,
+    closure: SegmentEffectClosureResult8616 | None,
+    callee_addr: int | None,
+    candidates: object,
+    entry: DecodedDirectCallsite8616,
+    caller_boundary: ExactFunctionRangeBoundary8616,
+    session: _CalleeResolution8616,
+) -> tuple[ScopedCalleeEvidence8616 | None, object]:
+    """Prove the callee through its own near-call scope, bound to this step's CALL.
+
+    Each preparation costs one resolution of the joined session's budget and
+    holds the caller's head and the callee's in flight, so a chain that
+    cycles back into either refuses there instead of recursing. A complete
+    closure only the nested-call census refuses keeps its coverage and
+    return exits; a callee without such a closure — incomplete, or none at
+    all — takes them from the scoped owners, for each candidate the window
+    holds in turn. Returns the first scoped evidence that closes, or
+    ``None`` with the last preparation's typed refusal.
+    """
+    from .near_call_entry_pipeline import (
+        prepare_pending_callee_evidence_8616,
+        prepare_scoped_callee_evidence_8616,
+    )
+
+    evidence: object
+    prior_in_flight: object
+    refusal: object = None
+    if (
+        type(closure) is SegmentEffectClosureResult8616
+        and callee_addr is not None
+        and closure.complete
+    ):
+        if session.remaining <= 0:
+            return None, None
+        session.remaining -= 1
+        prior_in_flight = session.in_flight
+        session.in_flight = prior_in_flight | {caller_boundary.addr, callee_addr}
+        try:
+            evidence = prepare_scoped_callee_evidence_8616(
+                project, closure,
+                caller_boundary=caller_boundary, callsite_addr=entry.callsite_addr,
+            )
+        finally:
+            session.in_flight = prior_in_flight
+        if type(evidence) is ScopedCalleeEvidence8616:
+            return evidence, None
+        return None, evidence
+    for candidate in iter(cast("tuple[int, ...]", candidates)):
+        if session.remaining <= 0:
+            break
+        if type(candidate) is not int or _exact_boundary_for_8616(project, candidate) is None:
+            continue
+        session.remaining -= 1
+        prior_in_flight = session.in_flight
+        session.in_flight = prior_in_flight | {caller_boundary.addr, candidate}
+        try:
+            evidence = prepare_pending_callee_evidence_8616(
+                project, candidate,
+                caller_boundary=caller_boundary, callsite_addr=entry.callsite_addr,
+            )
+        finally:
+            session.in_flight = prior_in_flight
+        if type(evidence) is ScopedCalleeEvidence8616:
+            return evidence, None
+        refusal = evidence
+    return None, refusal
+
+
+@cython.ccall
 def _bound_callee_evidence_8616(
     project: object,
     caller_head: cython.longlong,
@@ -1149,21 +1731,38 @@ def _bound_callee_evidence_8616(
     candidates: object,
     resolver: DirectCallTargetResolver8616,
     resolution: _CalleeResolution8616 | None,
+    *,
+    selector_interval: tuple[int, int] | None = None,
+    caller_boundary: ExactFunctionRangeBoundary8616 | None = None,
 ) -> tuple[
     ConditionalNearCallPreservationFailure8616 | None,
-    SegmentEffectClosureResult8616 | None,
+    SegmentEffectClosureResult8616 | CompilerHelperEvidence8616 | ScopedCalleeEvidence8616 | None,
     int | None,
     EntryDomainCallPreservationFailure8616 | None,
+    object,
 ]:
-    """Resolve and revalidate the bound universal callee closure.
+    """Resolve and revalidate the bound callee.
 
-    Returns ``(failure, callee, callee_addr, owner_failure)``: the joined
-    or minted owner session resolves the candidate window under the
-    caller's in-flight mark, and the bound closure then passes the
-    canonical completeness, census and CS-identity chain unchanged.
+    Returns ``(failure, callee, callee_addr, owner_failure,
+    callee_entry_refusal)``: the joined or minted owner session resolves the
+    candidate window under the caller's in-flight mark, and the bound callee
+    then passes the canonical completeness, census and CS-identity chain
+    unchanged, under the step's ``selector_interval``. A refusal the callee's
+    own scope addresses is then retried through that scope, bound to this
+    step's CALL: ``caller_boundary`` names the caller whose retained census
+    holds it.
     """
-    callee: object
+    callee: (
+        SegmentEffectClosureResult8616
+        | CompilerHelperEvidence8616
+        | ScopedCalleeEvidence8616
+        | None
+    )
     failure: object
+    scoped: ScopedCalleeEvidence8616 | None
+    scoped_addr: int | None
+    entry_refusal: object
+    owner_failure: object
     with _resolution_scope_8616(project, resolver, resolution) as session:
         callee, callee_addr, callee_refusal = _resolve_universal_callee_8616(
             project, caller_head, entry, candidates, session
@@ -1174,21 +1773,37 @@ def _bound_callee_evidence_8616(
             callee,
             callee_addr,
             callee_refusal,
-        )
-    if callee is None:
-        return (
-            ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED,
             None,
-            None,
-            callee_refusal,
         )
-    failure, owner_failure = _callee_chain_failure_8616(
-        project, callee, callee_addr, candidates
-    )
+    failure = ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
+    owner_failure = callee_refusal
+    if callee is not None:
+        failure, owner_failure = _callee_chain_failure_8616(
+            project, callee, callee_addr, candidates,
+            selector_interval=selector_interval,
+        )
+    scoped, entry_refusal = None, None
+    if (
+        failure is not None
+        and caller_boundary is not None
+        and _scoped_route_applies_8616(failure, owner_failure)
+    ):
+        with _resolution_scope_8616(project, resolver, resolution) as session:
+            scoped, entry_refusal = _scoped_callee_route_8616(
+                project, cast("SegmentEffectClosureResult8616 | None", callee), callee_addr,
+                candidates, entry, caller_boundary, session,
+            )
+        if scoped is not None:
+            scoped_addr = scoped.coverage.artifact.function_addr
+            failure, owner_failure = _callee_chain_failure_8616(
+                project, scoped, scoped_addr, candidates,
+                selector_interval=selector_interval,
+            )
+            if failure is None:
+                callee, callee_addr = scoped, scoped_addr
     if failure is not None:
-        return failure, callee, callee_addr, owner_failure
-    return None, callee, callee_addr, None
-
+        return failure, callee, callee_addr, owner_failure, entry_refusal
+    return None, callee, callee_addr, None, None
 
 @cython.ccall
 def _resolve_and_seal_8616(
@@ -1201,29 +1816,31 @@ def _resolve_and_seal_8616(
     resolution: _CalleeResolution8616 | None,
 ) -> tuple[
     ConditionalNearCallPreservationFailure8616 | None,
-    SegmentEffectClosureResult8616 | None,
+    SegmentEffectClosureResult8616 | CompilerHelperEvidence8616 | ScopedCalleeEvidence8616 | None,
     int | None,
     EntryDomainCallPreservationFailure8616 | None,
+    object,
 ]:
     """Resolve the universal callee then seal all retained evidence.
 
-    Returns ``(failure, callee, callee_addr, owner_failure)`` so the caller
-    can retain the bound evidence on either kind of refusal; the seal runs
-    only when a closure was bound and revalidated first.
+    Returns ``(failure, callee, callee_addr, owner_failure,
+    callee_entry_refusal)`` so the caller can retain the bound evidence on
+    either kind of refusal; the seal runs only when a closure was bound and
+    revalidated first.
     """
     failure: object
     artifact = cast(IRFunctionArtifact, theorem.artifact)
-    failure, callee, callee_addr, owner_failure = _bound_callee_evidence_8616(
+    failure, callee, callee_addr, owner_failure, entry_refusal = _bound_callee_evidence_8616(
         project, artifact.function_addr, entry, candidates, resolver,
-        resolution,
+        resolution, selector_interval=_step_selector_interval_8616(theorem),
+        caller_boundary=cast(NativeNearCallEntry8616, theorem.context).boundary,
     )
     if failure is not None:
-        return failure, callee, callee_addr, owner_failure
+        return failure, callee, callee_addr, owner_failure, entry_refusal
     failure, owner_failure = _evidence_seal_8616(
         project, theorem, snapshot, callee, callee_addr, candidates
     )
-    return failure, callee, callee_addr, owner_failure
-
+    return failure, callee, callee_addr, owner_failure, entry_refusal
 
 @cython.ccall
 def prove_conditional_near_call_preservation_8616(
@@ -1379,7 +1996,7 @@ def _finish_conditional_preservation_8616(
     )
     if failure is not None:
         return _refuse_8616(callsite, target, failure, normalized=True)
-    failure, callee, callee_addr, owner_failure = _resolve_and_seal_8616(
+    failure, callee, callee_addr, owner_failure, entry_refusal = _resolve_and_seal_8616(
         project,
         bound,
         snapshot,
@@ -1398,6 +2015,7 @@ def _finish_conditional_preservation_8616(
             callee=callee,
             callee_addr=callee_addr,
             callee_failure=owner_failure,
+            callee_entry_refusal=cast("NearCallEntryPipelineResult8616 | None", entry_refusal),
         )
     if direct_evidence_deadline_expired_8616(project):
         return _refuse_8616(
@@ -1415,7 +2033,8 @@ def _finish_conditional_preservation_8616(
 @cython.ccall
 def _conditional_preservation_record_8616(
     bound: ConditionalNearCallTargetTheorem8616,
-    callee: SegmentEffectClosureResult8616 | None,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
 ) -> ConditionalNearCallPreservation8616:
     """Materialize the canonical record only after caller and callee seals pass."""
@@ -1427,6 +2046,9 @@ def _conditional_preservation_record_8616(
         theorem=bound,
         callee=callee,
         obligation=bound.obligation,
+        callee_domain=_callee_selector_domain_8616(
+            callee, _step_selector_interval_8616(bound),
+        ),
         callsite_addr=bound.callsite_addr,
         next_addr=bound.next_addr,
         target_addr=bound.target_addr,
@@ -1454,7 +2076,16 @@ def _step_integrity_8616(step: ConditionalNearCallPreservation8616) -> cython.bi
         return False
     if obligation is not bound_theorem.obligation:
         return False
-    if type(callee) is not SegmentEffectClosureResult8616:
+    if type(callee) not in (
+        SegmentEffectClosureResult8616, CompilerHelperEvidence8616, ScopedCalleeEvidence8616,
+    ):
+        return False
+    # The domain is re-derived from the retained theorem interval and callee:
+    # a retained one that was widened or dropped is not the proven step.
+    if operator.ne(
+        step.callee_domain,
+        _callee_selector_domain_8616(callee, _step_selector_interval_8616(bound_theorem)),
+    ):
         return False
     return all((
         type(step.callee_addr) is int,
@@ -1472,7 +2103,8 @@ def _replay_evidence_8616(
     project: object,
     theorem: ConditionalNearCallTargetTheorem8616,
     boundary: ExactFunctionRangeBoundary8616,
-    callee: SegmentEffectClosureResult8616 | None,
+    callee: SegmentEffectClosureResult8616 | CompilerHelperEvidence8616
+    | ScopedCalleeEvidence8616 | None,
     callee_addr: int | None,
     resolver: DirectCallTargetResolver8616,
     snapshot: _DetachedCallerFacts8616,
@@ -1494,7 +2126,8 @@ def _replay_evidence_8616(
     if failure is not None:
         return False
     chain_failure, _owner = _callee_chain_failure_8616(
-        project, callee, callee_addr, candidates
+        project, callee, callee_addr, candidates,
+        selector_interval=_step_selector_interval_8616(theorem),
     )
     if chain_failure is not None:
         return False
@@ -1619,7 +2252,8 @@ def _consume_scoped_census_step_8616(
         return _staged_step_refusal_8616(census_failure)
     callee = step.callee
     chain_failure, chain_owner = _callee_chain_failure_8616(
-        project, callee, step.callee_addr, candidates
+        project, callee, step.callee_addr, candidates,
+        selector_interval=_step_selector_interval_8616(theorem),
     )
     if chain_failure is not None:
         return _staged_step_refusal_8616(chain_failure, chain_owner)

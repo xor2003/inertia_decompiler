@@ -13,6 +13,7 @@ from dataclasses import replace
 
 import pytest
 
+import inertia.ir.entry_domain_call_preservation as edcp
 import inertia.ir.near_call_jump_scope as ncjs
 import inertia.ir.near_call_preservation as ncp
 import inertia.ir.source_graph_binding as sgb
@@ -50,8 +51,10 @@ from inertia.semantics.direct_near_call_target_binding import (
 from tests.ir.test_near_call_entry_pipeline import _installed
 from tests.ir.test_near_call_preservation import (
     _CODE,
+    _CODE_SELF_CALL,
     _LEAF,
     _OUTGOING,
+    _ROOT,
     _decode,
     _index,
     _premise,
@@ -286,13 +289,13 @@ def test_missing_duplicate_or_foreign_census_refuses(bad_entry: str) -> None:
         context=surface.context,
         direct_target_resolver=_resolver(surface.project),
     )
-    assert result is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
+    assert result.failure is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
     foreign = bp.prove_near_call_preservation_census_8616(
         surface.project, _census(surface), artifact=object(),
         context=surface.context,
         direct_target_resolver=_resolver(surface.project),
     )
-    assert foreign is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
+    assert foreign.failure is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
 
 
 def test_empty_census_returns_empty_tuple() -> None:
@@ -307,7 +310,7 @@ def test_empty_census_returns_empty_tuple() -> None:
         surface.project, (), artifact=surface.artifact,
         context=surface.context,
         direct_target_resolver=_resolver(surface.project),
-    ) is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
+    ).failure is ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
 
 
 def test_subset_reordered_or_extended_census_refuses() -> None:
@@ -329,7 +332,7 @@ def test_subset_reordered_or_extended_census_refuses() -> None:
             context=surface.context,
             direct_target_resolver=_resolver(surface.project),
         )
-        assert result is (
+        assert result.failure is (
             ConditionalNearCallPreservationFailure8616.CALLER_MISMATCH
         )
 
@@ -345,7 +348,7 @@ def test_expired_deadline_refuses_before_any_work() -> None:
             context=surface.context,
             direct_target_resolver=_resolver(surface.project),
         )
-    assert result is ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
 
 
 def test_final_callback_cannot_mutate_caller_graph(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -370,7 +373,7 @@ def test_final_callback_cannot_mutate_caller_graph(monkeypatch: pytest.MonkeyPat
         bp, "consume_native_near_call_entry_8616", mutate,
     )
     result = _batched_steps(surface)
-    assert result is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
 
 
 def test_final_callback_cannot_mutate_context_scalars(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -391,7 +394,7 @@ def test_final_callback_cannot_mutate_context_scalars(monkeypatch: pytest.Monkey
         bp, "consume_native_near_call_entry_8616", mutate,
     )
     result = _batched_steps(surface)
-    assert result is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
 
 
 @pytest.mark.parametrize("address", [0x1000, 0x1008, 0x1011])
@@ -413,7 +416,7 @@ def test_final_callback_cannot_mutate_native_bytes(monkeypatch: pytest.MonkeyPat
         bp, "consume_native_near_call_entry_8616", mutate,
     )
     result = _batched_steps(surface)
-    assert isinstance(result, ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
 
 
 @pytest.mark.usefixtures("_stage_callbacks")
@@ -447,7 +450,7 @@ def test_final_callback_cannot_mutate_callee_facts(monkeypatch: pytest.MonkeyPat
         bp, "consume_native_near_call_entry_8616", mutate,
     )
     result = _batched_steps(surface)
-    assert result is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
 
 
 @pytest.mark.parametrize("forge_coordinates", [False, True])
@@ -490,7 +493,7 @@ def test_final_derivation_rejects_forged_staged_theorem(monkeypatch: pytest.Monk
         if forge_coordinates
         else ConditionalNearCallPreservationFailure8616.THEOREM_NOT_AUTHENTICATED
     )
-    assert result is expected
+    assert result.failure is expected
 
 
 @pytest.mark.parametrize("callback", ["staging", "entry"])
@@ -518,7 +521,7 @@ def test_staging_callback_cannot_replace_entry_witness(monkeypatch: pytest.Monke
     monkeypatch.setattr(owner, name, replace_witness)
     result = _batched_steps(surface)
     assert changed
-    assert result is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.SEAL_SOURCE_CHANGED
 
 
 @pytest.mark.parametrize("address", [0x1000, 0x1008, 0x1011])
@@ -539,7 +542,7 @@ def test_callee_chain_callback_cannot_mutate_native_bytes(monkeypatch: pytest.Mo
     monkeypatch.setattr(bp, "_callee_chain_failure_8616", mutate)
     result = _batched_steps(surface)
     assert fired[0]
-    assert isinstance(result, ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
 
 
 @pytest.mark.usefixtures("_stage_callbacks")
@@ -574,7 +577,7 @@ def test_callee_chain_callback_cannot_mutate_staged_facts(monkeypatch: pytest.Mo
     monkeypatch.setattr(bp, "_callee_chain_failure_8616", mutate)
     result = _batched_steps(surface)
     assert fired[0]
-    assert isinstance(result, ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
 
 
 def test_deadline_expiring_after_callbacks_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -600,7 +603,7 @@ def test_deadline_expiring_after_callbacks_refuses(monkeypatch: pytest.MonkeyPat
         bp, "direct_evidence_deadline_expired_8616", deadline,
     )
     result = _batched_steps(surface)
-    assert result is ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+    assert result.failure is ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
 
 
 def test_transient_mutation_restored_leaves_admissible_census(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -685,14 +688,14 @@ def test_final_callee_callback_cannot_change_native_caller(monkeypatch):
     monkeypatch.setattr(bp,'_callee_chain_failure_8616',mutate)
     result=bp.prove_near_call_preservation_census_8616(surface.project,census,artifact=surface.artifact,context=surface.context,direct_target_resolver=_resolver(surface.project))
     assert fired
-    assert isinstance(result,bp.ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result,bp.NearCallCensusRefusal8616)
 
 def test_missing_call_in_fresh_census_refuses():
     surface,scope=_scoped_two_call()
     theorem=scope.preservations[0].theorem
     call=bp._CensusCall8616(theorem.block,theorem.instruction,DirectNearCallCoordinates8616(theorem.callsite_addr,theorem.next_addr,theorem.target_addr))
     result=bp.prove_near_call_preservation_census_8616(surface.project,(call,),artifact=surface.artifact,context=surface.context,direct_target_resolver=scope.direct_target_resolver)
-    assert isinstance(result,bp.ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result,bp.NearCallCensusRefusal8616)
 
 
 @pytest.mark.usefixtures("_stage_callbacks")
@@ -712,7 +715,7 @@ def test_callback_cannot_replace_later_census_entry_with_duplicate(monkeypatch):
         return result
     monkeypatch.setattr(bp,"_stage_census_call_8616",mutate)
     result=bp.prove_near_call_preservation_census_8616(surface.project,census,artifact=surface.artifact,context=surface.context,direct_target_resolver=scope.direct_target_resolver)
-    assert isinstance(result,bp.ConditionalNearCallPreservationFailure8616)
+    assert isinstance(result,bp.NearCallCensusRefusal8616)
 
 
 @pytest.mark.usefixtures("_stage_callbacks")
@@ -737,7 +740,7 @@ def test_final_context_expiry_stops_before_owned_graph_capture(monkeypatch):
     monkeypatch.setattr(bp,'direct_evidence_deadline_expired_8616',lambda project: expired)
     monkeypatch.setattr(bp,'_final_owned_seal_8616',capture)
     result=bp.prove_near_call_preservation_census_8616(surface.project,census,artifact=surface.artifact,context=surface.context,direct_target_resolver=_resolver(surface.project))
-    assert result is bp.ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+    assert result.failure is bp.ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
 
 
 @pytest.fixture
@@ -748,3 +751,54 @@ def _stage_callbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     source = install_source_module(monkeypatch, "inertia.ir.near_call_census")
     monkeypatch.setitem(globals(), "bp", source)
     monkeypatch.setattr(oep, "prove_near_call_preservation_census_8616", source.prove_near_call_preservation_census_8616)
+
+
+def test_census_refusal_names_the_call_and_keeps_the_target_cause() -> None:
+    """A refused census says which CALL stopped it and the theorem's own refusal."""
+    surface = _surface(_CODE_SELF_CALL, target=_ROOT)
+    result = _batched_steps(surface)
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
+    assert result.failure is ConditionalNearCallPreservationFailure8616.THEOREM_NOT_AUTHENTICATED
+    assert result.callsite_addr == _OUTGOING
+    assert result.target_failure is cnt.ConditionalNearCallTargetFailure8616.PREFLIGHT_REFUSED
+    assert result.callee_failure is None
+    assert result.to_dict() == {
+        "failure": result.failure.value,
+        "callsite_addr": _OUTGOING,
+        "target_failure": result.target_failure.value,
+        "callee_failure": None,
+        "callee_entry_refusal": None,
+    }
+
+
+def test_census_refusal_keeps_the_callee_owner_cause(monkeypatch) -> None:
+    """A callee the owner cannot resolve reaches the result with its typed cause."""
+    surface = _surface()
+    owner = edcp.EntryDomainCallPreservationFailure8616.DEPENDENCY_UNPROVEN
+    monkeypatch.setattr(
+        bp, "_bound_callee_evidence_8616", lambda *args, **kwargs: (None, None, None, owner, None),
+    )
+    result = _batched_steps(surface)
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
+    assert result.failure is ConditionalNearCallPreservationFailure8616.CALLEE_UNRESOLVED
+    assert result.callsite_addr == _OUTGOING
+    assert result.callee_failure is owner
+    assert result.target_failure is None
+    assert result.to_dict()["callee_failure"] == owner.value
+
+
+def test_census_refusal_before_any_call_names_none() -> None:
+    """A refusal that stops the census before a CALL carries no CALL address."""
+    surface = _surface()
+    with direct_evidence_deadline_scope_8616(
+        surface.project, time.monotonic() - 1.0,
+    ):
+        result = bp.prove_near_call_preservation_census_8616(
+            surface.project, _census(surface), artifact=surface.artifact,
+            context=surface.context,
+            direct_target_resolver=_resolver(surface.project),
+        )
+    assert isinstance(result, bp.NearCallCensusRefusal8616)
+    assert result.failure is ConditionalNearCallPreservationFailure8616.REQUEST_EXPIRED
+    assert result.callsite_addr is None
+    assert result.callee_failure is None and result.target_failure is None

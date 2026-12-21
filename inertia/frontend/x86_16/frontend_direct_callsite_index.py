@@ -249,7 +249,14 @@ class DecodedDirectCallsiteIndexStats8616:
 
 @dataclasses.dataclass(frozen=True, )
 class DecodedDirectCallsiteIndex8616:
-    """Provide deterministic normalized-target lookup over one decoded corpus."""
+    """Provide deterministic lookup over one decoded corpus.
+
+    ``for_target`` answers by identity (the near low-word convention of the
+    resolver-normalized target, or an exact far target); ``for_encoded_target``
+    answers by the address a caller's own bytes reach. A callee is entered at
+    the latter, so consumers that bind a callee entry read the encoded
+    destination and treat a normalized target as a label.
+    """
 
     _entries_by_normalized_target: dict[int, tuple[DecodedDirectCallsite8616, ...]]
     stats: DecodedDirectCallsiteIndexStats8616
@@ -278,6 +285,29 @@ class DecodedDirectCallsiteIndex8616:
         if far_entries:
             near_entries = tuple(item for item in iter(near_entries) if operator.eq(item.target_addr, far_target))
         return tuple(sorted(tuple(near_entries) + tuple(far_entries), key=lambda item: item.callsite_addr))
+
+    def for_encoded_target(
+        self, target_addr: cython.longlong,
+    ) -> tuple[DecodedDirectCallsite8616, ...]:
+        """Return the near rows whose retained bytes encode exactly ``target_addr``.
+
+        ``for_target`` answers by identity. A caller still enters a callee at
+        the raw destination its own word ``E8`` encodes — for instance the NOP
+        padding in front of the body that a padding-skipping resolver left out
+        of the label — so this second question is answered from the stored
+        rows on every call: an index changed in place can never keep answering
+        through a copy. Only the full linear encoded destination matches, never
+        a low word, an alias or a far target.
+        """
+        rows: list[DecodedDirectCallsite8616] = []
+        for target_entries in self._entries_by_normalized_target.values():
+            for row in target_entries:
+                if row.is_far:
+                    continue
+                coordinates = row.encoded_near_coordinates()
+                if coordinates is not None and operator.eq(coordinates[1], target_addr):
+                    rows.append(row)
+        return tuple(sorted(rows, key=lambda item: item.callsite_addr))
 
 
 @cython.ccall

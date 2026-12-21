@@ -149,17 +149,99 @@ def normalize_unresolved_c_text(c_text: str) -> str:
 
 
 @cython.ccall
+def _balanced_parentheses_end_8616(text: str, open_index: cython.longlong) -> cython.longlong:
+    """Return the index past the parenthesis closing the one at ``open_index``, or -1."""
+    depth: cython.longlong = 0
+    index: cython.longlong
+    for index in range(open_index, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
+
+
+@cython.ccall
+def _zero_offset_insert_value_8616(arguments: str) -> str | None:
+    """Return the value argument of one zero-offset Insert pseudo-call, or None.
+
+    ``arguments`` is the text between the call's parentheses. Arguments are
+    split at top-level commas, so a cast or nested call inside the value keeps
+    its own parentheses and commas.
+    """
+    parts: list[str] = []
+    depth: cython.longlong = 0
+    start: cython.longlong = 0
+    index: cython.longlong
+    for index, char in enumerate(arguments):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(arguments[start:index])
+            start = index + 1
+    parts.append(arguments[start:])
+    if len(parts) != 3 or parts[1].strip() != "0":
+        return None
+    return parts[2].strip()
+
+
+@cython.ccall
+def _zero_offset_insert_value_at_8616(
+    c_text: str, found: cython.longlong,
+) -> tuple[cython.longlong, str] | None:
+    """Return the end index and value of the zero-offset Insert call at ``found``, or None.
+
+    ``_INSERT`` must be a whole token there, and the call's arguments end at
+    the parenthesis that balances the one after the name.
+    """
+    open_index: cython.longlong = found + len("_INSERT")
+    end: cython.longlong
+    value: str | None
+    if found > 0 and (c_text[found - 1].isalnum() or c_text[found - 1] == "_"):
+        return None
+    while open_index < len(c_text) and c_text[open_index].isspace():
+        open_index += 1
+    if open_index >= len(c_text) or c_text[open_index] != "(":
+        return None
+    end = _balanced_parentheses_end_8616(c_text, open_index)
+    if end < 0:
+        return None
+    value = _zero_offset_insert_value_8616(c_text[open_index + 1:end - 1])
+    return None if value is None else (end, value)
+
+
+def _normalize_zero_offset_inserts_8616(c_text: str) -> str:
+    """Replace each whole-token ``_INSERT(base, 0, value)`` pseudo-call with ``value``."""
+    pieces: list[str] = []
+    position: cython.longlong = 0
+    replacement: tuple[cython.longlong, str] | None
+    found = c_text.find("_INSERT", position)
+    while found >= 0:
+        replacement = _zero_offset_insert_value_at_8616(c_text, found)
+        if replacement is None:
+            pieces.append(c_text[position:found + len("_INSERT")])
+            position = found + len("_INSERT")
+        else:
+            pieces.append(c_text[position:found])
+            pieces.append(_normalize_zero_offset_inserts_8616(replacement[1]))
+            position = replacement[0]
+        found = c_text.find("_INSERT", position)
+    pieces.append(c_text[position:])
+    return "".join(pieces)
+
+
+@cython.ccall
 def _normalize_concat_insert_artifacts(c_text: str) -> str:
     """Normalize printer fragments representing zero padding."""
     # Normalize textual CONCAT/_INSERT artifacts emitted by upstream IR printer.
     normalized = re.sub(r"\(\s*([A-Za-z_]\w*)\s+CONCAT\s+0\s*\)", r"\1", c_text)
     normalized = re.sub(r"(?<![A-Za-z_])([A-Za-z_]\w*)\s+CONCAT\s+0(?![A-Za-z_])", r"\1", normalized)
     normalized = re.sub(r"0\s+CONCAT\s+([A-Za-z_]\w*)", r"\1", normalized)
-    normalized = re.sub(
-        r"_INSERT\s*\(\s*[^,]+,\s*0\s*,\s*([^)]+?)\s*\)",
-        r"\1",
-        normalized,
-    )
+    normalized = _normalize_zero_offset_inserts_8616(normalized)
     return normalized
 
 
