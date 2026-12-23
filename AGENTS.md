@@ -136,6 +136,18 @@ Failure visibility is mandatory: preserve typed causes and dependency context, d
 
 Follow the required [four-question review](reference/agent-execution.md#clear-code).
 
+### Self-check with unit tests (mandatory)
+
+- **Check yourself with unit tests.** After every change, run the focused unit
+  tests of the owning layer yourself before you state, record or hand off a
+  result. Reading code, reasoning, a review or another agent's report is not a
+  check.
+- A repair is red before and green after on the same unit test. A new contract
+  gets its own unit test, with the control that must still refuse.
+- Unit tests are the self-check. Sweeps of whole cells, replays of the original
+  input, gates and full decompilations follow them and do not replace them.
+  State a result that has no unit test behind it as unverified.
+
 ## Fast troubleshooting (mandatory)
 
 - Isolate each fix at the earliest failing boundary. Keep an executable reproducer

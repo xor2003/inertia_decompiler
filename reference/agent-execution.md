@@ -29,6 +29,12 @@ in the existing issue, test or handoff. No separate planning file is required.
 
 ### Regression Tests And Local Gates
 
+- Check yourself with unit tests
+  ([AGENTS.md](../AGENTS.md#self-check-with-unit-tests-mandatory)): after every
+  change, run the focused unit tests of the owning layer yourself before
+  stating a result. A repair is red before and green after; a new contract gets
+  its own test with the control that must still refuse. Sweeps, original-input
+  replays and gates follow and do not replace them.
 - When an issue is reproducible and worth preventing, add a focused regression
   at the responsible layer. Demonstrate failure before the fix and success
   afterward; include relevant boundary and refusal cases. Reuse existing coverage
