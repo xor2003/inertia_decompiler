@@ -4,7 +4,8 @@ Reports optional compiler/library signatures and likely compiler flags. These
 are classification evidence; they do not prove function semantics.
 
 ```sh
-nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m tools.compiler_id PROGRAM.EXE --help
+./compiler_id.sh PROGRAM.EXE
+./compiler_id.sh --help
 nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m pytest tools/compiler_id/tests -q --tb=short
 ```
 
