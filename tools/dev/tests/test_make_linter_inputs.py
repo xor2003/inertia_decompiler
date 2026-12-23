@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -106,3 +107,59 @@ RESULT = iter((os.name or ())), sys.version
     assert result.stdout == expected, result.stderr
     assert result.returncode == 1
     assert {"F401", "I001", "UP040"} <= _ruff_codes(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("target", "policy", "override"),
+    [
+        ("lint-iteration", None, ""),
+        ("ruff-files-fix", '[lint]\nfixable = ["ALL"]', ""),
+        ("ruff-fix", '[lint]\nfixable = ["E401", "UP034"]\nextend-fixable = ["F401"]', ""),
+        ("ruff-all-fix", "valid", "--config pyproject.toml"),
+        ("lint-iteration", "valid", "--fixable=F401"),
+        ("lint-iteration", "nested", ""),
+        ("linters-hard", None, ""),
+        ("ruff-policy-check", "malformed = [", ""),
+        ("ruff-policy-check", "valid", ""),
+        ("ruff-files-fix", "valid", ""),
+    ],
+)
+def test_make_guards_native_sources_before_ruff_writes(
+    tmp_path: Path, target: str, policy: str | None, override: str,
+) -> None:
+    """A failed preflight must preserve the original bytes even when Ruff could fix them."""
+    for name in ("Makefile", "pyproject.toml"):
+        shutil.copyfile(REPO_ROOT / name, tmp_path / name)
+    for name in ("tools/compiler_toolchain/coverage.mk", "reference/components.mk"):
+        include = tmp_path / name
+        include.parent.mkdir(parents=True)
+        include.touch()
+    (tmp_path / "tools/dev").symlink_to(REPO_ROOT / "tools/dev", target_is_directory=True)
+    sample = tmp_path / "inertia/cli/demo.py"
+    sample.parent.mkdir(parents=True)
+    original = b'"""Fixture."""\nimport os, sys\n'
+    sample.write_bytes(original)
+    config = tmp_path / "inertia/ruff.toml"
+    if policy in {"valid", "nested"}:
+        shutil.copyfile(REPO_ROOT / "inertia/ruff.toml", config)
+    elif policy is not None:
+        config.write_text(policy)
+    if policy == "nested":
+        sample.with_name(".ruff.toml").write_text('[lint]\nfixable = ["ALL"]')
+    relative = sample.relative_to(tmp_path)
+    result = subprocess.run(
+        ["make", "--no-print-directory", target, f"PYTHON={sys.executable}", f"FILES={relative}",
+         f"QA_RUFF_TARGETS={relative}", f"PY_FILES_ALL={relative}", f"RUFF_OUTPUT_FLAGS=--output-format=json {override}"],
+        cwd=tmp_path, capture_output=True, text=True, check=False, timeout=30,
+    )
+    if policy == "valid" and not override:
+        if target == "ruff-policy-check":
+            assert result.returncode == 0, result.stderr
+        else:
+            assert b"import os\nimport sys" in sample.read_bytes()
+            assert result.returncode != 0
+            assert "F401" in {finding["code"] for finding in json.loads(result.stdout)}
+        return
+    assert sample.read_bytes() == original
+    assert result.returncode != 0
+    assert "ruff-policy-check:" in result.stderr

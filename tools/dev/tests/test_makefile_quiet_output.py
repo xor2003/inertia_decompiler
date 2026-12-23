@@ -257,8 +257,11 @@ def test_agents_document_bounded_gate_output() -> None:
     """Agents retain full diagnostics without loading successful broad logs."""
     instructions = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-    assert "Mandatory guidance: read and follow" in instructions
-    assert "[reference/agent-execution.md](reference/agent-execution.md)" in instructions
+    assert "](reference/agent-execution.md)" in instructions
+    section = instructions.split("## Tool output limits (mandatory)", 1)[1].split("\n## ", 1)[0]
+    assert "20 lines and 2 KiB in total" in section
+    assert ".cache/agent-tool-output/" in section
+    assert "](reference/agent-execution.md#token-efficient-command-output)" in section
     execution = (REPO_ROOT / "reference/agent-execution.md").read_text(encoding="utf-8")
     assert "### Token-Efficient Command Output" in execution
     assert "report only the exit status, pass/fail/skip counts" in execution

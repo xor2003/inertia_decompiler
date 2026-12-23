@@ -16,6 +16,21 @@ merits. The project scope covers program understanding, compatibility and
 correctness testing. Exploit development and autonomous offensive workflows
 fall outside that scope.
 
+## Start or resume work
+
+1. Read [execution rules](reference/agent-execution.md) at startup and after
+   compaction. Use the [project map](reference/project-map.md#startup-reading)
+   for domain guides and the owning component README. Check the current user
+   request and verify any handoff against the working tree.
+2. Pick one [bounded repair](reference/agent-execution.md#bounded-repairs).
+   Identify the first failing contract, its owner, a focused test and the
+   acceptance check. Group other cases by cause and keep them for verification.
+3. Follow [selective delegation](reference/agent-execution.md#selective-delegation).
+   Use Sol for checks and local test fixes, Astra for semantics and repeated
+   refusals. Only one agent, including the coordinator, may edit at a time.
+4. Reproduce, fix, run scoped checks, then verify the original input. Report
+   focused results separately from function, suite and plan acceptance.
+
 ## Priority order
 
 1. All functions must decompile to generated C (no crashes, no silent disappear)
@@ -147,18 +162,20 @@ Follow the required [four-question review](reference/agent-execution.md#clear-co
 
 - Automatically use [Codefactory](reference/codefactory/README.md) for implementation, repair, optimization and review; existing project rules and gates remain authoritative. Follow [Linter cadence](reference/agent-execution.md#linter-cadence): scoped
   `lint-iteration`, then the focused regression. Documentation-only edits need no Python lint.
+- Make enforces the [Cython Ruff policy](reference/ruff-policy.md#automatic-edits-in-cython-modules)
+  with `ruff-policy-check` before autofixes and in `linters-hard`. If it fails,
+  keep Ruff read-only until the policy is restored.
 - Run Python/pytest at nice 10 with `PYTHON_JIT=1`; share at most six test workers; retain
   full logs and report scope, exit status, counts and actionable failures.
-- Mandatory guidance: read and follow [reference/agent-execution.md](reference/agent-execution.md) at startup and after compaction:
-  regression, performance, delegation, output, progress and handoff rules are mandatory.
-  This file remains canonical; `CLAUDE.md` supplements and never overrides either file.
+- `AGENTS.md` remains canonical. `CLAUDE.md` supplements and never overrides
+  this file or the mandatory execution rules.
 - Regular local gate: `make quality-fast PYTHON=./.venv/bin/python`.
   `make test-pipeline PYTHON=./.venv/bin/python` before claiming semantic decompiler improvements.
   `make test-pipeline-expanded PYTHON=./.venv/bin/python` for broad slow audits.
   Hard gate before PR/incremental work: `make quality-hard PYTHON=./.venv/bin/python`; linters-only: `make linters-hard PYTHON=./.venv/bin/python`.
   Changed surface: `make quality-dev PYTHON=./.venv/bin/python`; typing debt: `make linters PYTHON=./.venv/bin/python`.
-- Read `reference/project-map.md`, then the task's component README. Use
-  `tools/dev/agent_test_focus.py --files <paths> --context --json --json-only`
+- For ownership and test selection in `reference/project-map.md`, use
+  `./.venv/bin/python tools/dev/agent_test_focus.py --files <paths> --context --json --json-only`
   to locate owners, interfaces and focused tests. For decompiler, lifter or proof changes also read
   `reference/decompiler-map.md`, `reference/agent-rules.md`, `reference/real-mode-edge-policy.md` and
   `reference/frontend-backend-migration-policy.md`. `reference/agent-rules.md` provides supplemental

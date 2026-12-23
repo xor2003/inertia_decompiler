@@ -13,6 +13,18 @@ fail the check. Keep the full rule selection. Passing `--config pyproject.toml`
 directly bypasses the nested policy, as can overriding `--fixable`.
 Tests and tooling outside `inertia/` retain the root policy.
 
+Make runs `ruff-policy-check` before `lint-iteration`, explicit Ruff fixes
+and `linters-hard` (also reached through `quality-hard`). The check requires
+the native policy to extend the shared configuration and keep the two
+reviewed rules. It rejects additional configuration files under `inertia/`,
+expanded fix lists and command-line overrides that bypass discovery or
+enable unsafe edits. A refusal stops the writer before it touches source.
+Restore the policy and run `make ruff-policy-check PYTHON=./.venv/bin/python`
+to verify the repair. Read-only `make ruff` remains available.
+
+Direct Ruff invocations bypass the Make preflight. Use the Make targets
+for automated edits.
+
 Review import order, re-exports, Cython decorators and type aliases manually.
 Ruff's Python safety classification cannot establish native compatibility.
 Avoid `--unsafe-fixes` and `--select RUF100 --fix`. Narrowing the rule set can

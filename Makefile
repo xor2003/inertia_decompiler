@@ -416,8 +416,18 @@ linters:
 linters-dev linters-dev-locked linters-hard:
 	+$(call run-linters,ruff,ty-dev mypyc unused-python-files lizard-dev)
 
-.PHONY: lint-iteration
-lint-iteration:
+.PHONY: lint-iteration ruff-policy-check
+ruff-policy-check:
+	$(Q)$(PYTHON) tools/dev/check_ruff_policy.py $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS)
+
+linters-hard: ruff-policy-check
+
+# A sibling prerequisite of quality-hard could race Ruff under make -j.
+ifneq ($(strip $(RUFF_FIX) $(filter --fix --fix-only,$(RUFF_OUTPUT_FLAGS))),)
+ruff ruff-files ruff-all: ruff-policy-check
+endif
+
+lint-iteration: ruff-policy-check
 	@test -n "$(strip $(FILES))" || { echo 'lint-iteration: explicit FILES required'; exit 2; }
 	@if [ -n "$(strip $(PY_FILES))" ]; then \
 		$(PYTHON) -m ruff check --fix $(RUFF_OUTPUT_FLAGS) $(PY_FILES) && \
@@ -1218,6 +1228,7 @@ QA_TYPED_FILES := \
 	tools/dev/cod_stability_sweep.py \
 	tools/dev/test_ownership_manifest.py \
 	tools/dev/check_changed_non_test_types.py \
+	tools/dev/check_ruff_policy.py \
 	tools/dev/sortdemo_decompiler_status.py \
 	inertia/cli/accepted_payload_integrity.py \
 	inertia/cli/angr_codegen_tags.py \
@@ -2042,6 +2053,7 @@ QA_RUFF_TARGETS := \
 	tools/compiler_toolchain/verify_msc_example_runtime_gate.py \
 	tools/dev/compare_ghidra_function_coverage.py \
 	tools/dev/check_changed_non_test_types.py \
+	tools/dev/check_ruff_policy.py \
 	tools/dev/check_decompiler_architecture.py \
 	tools/dev/check_sortd_sidecar_free.py \
 	tools/dev/sortd_function_gate.py \
