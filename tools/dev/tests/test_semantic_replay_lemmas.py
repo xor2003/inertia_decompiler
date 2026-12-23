@@ -184,7 +184,7 @@ def test_an_observation_the_conclusion_does_not_cover_stays_open_and_decides_the
 def test_the_copy_rule_is_decided_by_its_typed_substitution_and_a_wrong_one_is_refused() -> None:
     source = _region_8616()
     moved = source[0]
-    assert str(moved.op) == "MOV" and moved.dst is not None and moved.dst.space is MemSpace.TMP and moved.args[0].name == "ax"
+    assert str(moved.op) == "MOV" and moved.dst is not None and moved.dst.space is MemSpace.TMP and isinstance(moved.args[0], IRValue) and moved.args[0].name == "ax"
     rebound = substitute_copy_8616(source, 0)
     assert len(rebound) == len(source) - 1 and all(argument.source_tmp != moved.dst.source_tmp for item in rebound for argument in item.args if isinstance(argument, IRValue))
     names = ("ax", "dx", "flags")
@@ -244,7 +244,40 @@ def test_proof_reuse_hits_only_on_the_whole_key_and_never_stores_a_refuted_lemma
     refuted = prove_lemma_8616(false_lemma, Z3SolverSession8616(5000))
     assert refuted.status is ObligationStatus8616.COUNTEREXAMPLE and refuted.difference.status is QueryStatus8616.SAT
     reuse.store(key, refuted)
-    assert reuse.lookup(key).status is ObligationStatus8616.PROVED and reuse.hits == 2  # a refutation never replaces a proof
+    assert reuse.lookup(key) is fresh and reuse.hits == 2  # a refutation never replaces a proof
     undecided = dataclasses.replace(fresh, status=ObligationStatus8616.LIMIT)
     reuse.store(key, undecided)
-    assert reuse.lookup(key).status is ObligationStatus8616.PROVED  # nor does a limit
+    assert reuse.lookup(key) is fresh  # nor does a limit
+
+
+def test_universal_lemma_ignores_local_assumptions_without_bypassing_budget() -> None:
+    from tools.dev.semantic_replay.solver import (
+        BudgetedSolverSession8616,
+        IncrementalSolverSession8616,
+        QueryBudget8616,
+    )
+
+    ax, bx, cx, dx = z3.BitVecs("lemma_ax lemma_bx lemma_cx lemma_dx", 16)
+    dropped = dataclasses.replace(
+        ADC16_CONCATENATED_SUM_8616,
+        statement=lambda: z3.Concat(dx + cx, ax + bx) == z3.Concat(dx, ax) + z3.Concat(cx, bx),
+    )
+    local = IncrementalSolverSession8616(5000, base=[ax == 0], retain=True)
+    bounded = BudgetedSolverSession8616(local, QueryBudget8616(1, 10000))
+    assert prove_lemma_8616(dropped, bounded).status is ObligationStatus8616.COUNTEREXAMPLE
+    assert prove_lemma_8616(dropped, bounded).status is ObligationStatus8616.LIMIT
+    assert bounded.issued == local.checks == 1
+    assert local.check([ax != 0]).status is QueryStatus8616.UNSAT
+
+    source = _region_8616()
+    application = dataclasses.replace(apply_adc16_lemma_8616(source, source, LOW_8616, HIGH_8616, PAIR_8616), lemma=dropped)
+    reuse = ProofReuse8616()
+    calls: list[int] = []
+    refuted = prove_lemma_8616(dropped, Z3SolverSession8616(5000))
+    for session, count in ((bounded, 0), (local, 1), (Z3SolverSession8616(5000), 1)):
+        decision = decide_lemma_8616(
+            application, session, reuse, _direct_8616(calls, refuted), solver_version=SOLVER_8616, timeout_ms=5000,
+        )
+        assert decision.result.status is ObligationStatus8616.COUNTEREXAMPLE
+        assert not decision.cache_hit and decision.solver_queries == count
+    assert len(calls) == 3 and reuse.hits == 0

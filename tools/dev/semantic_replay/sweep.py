@@ -74,6 +74,7 @@ __all__ = [
     "SweepWorkerFailure8616",
     "barrier_hook_8616",
     "canonical_results_8616",
+    "check_inputs_8616",
     "code_digest_8616",
     "current_premise_digest_8616",
     "harness_worker_8616",
@@ -432,10 +433,12 @@ def code_digest_8616() -> str:
 
     A change in one of them cannot be shown to leave any case unaffected.
     """
+    import z3
+
     package = pathlib.Path(__file__).resolve().parent
     sources = sorted(package.glob("*.py")) + sorted((package / "capture_site").glob("*.py"))
     sources += sorted((package.parents[2] / "inertia" / "validation").glob("symbolic_*.py"))
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(z3.get_full_version().encode())
     for source in sources:
         digest.update(source.name.encode())
         digest.update(source.read_bytes())
@@ -450,24 +453,35 @@ def current_premise_digest_8616(case: str) -> str:
     return premise_digest_8616([premises_8616(views, contract)])
 
 
+def check_inputs_8616(
+    case: str, fixture_digest: str, code: str, *, stage: str, mode: str, timeout_ms: int,
+) -> tuple[tuple[str, str], ...]:
+    """Bind a check to the same dependencies at publication and resume."""
+    from .baseline import linked_inputs_8616
+
+    options = json.dumps([stage, mode, timeout_ms], separators=(",", ":"))
+    return (
+        ("dependency:harness", code),
+        ("dependency:options", _digest_8616(options)),
+        (f"fixture:{case}", fixture_digest),
+        *linked_inputs_8616(case),
+    )
+
+
 def sweep_inputs_8616(
-    cases: Sequence[str], *, fixture_digests: Mapping[str, str] | None = None, code: str | None = None
+    cases: Sequence[str], *, fixture_digests: Mapping[str, str] | None = None, code: str | None = None,
+    stage: str = "widening", timeout_ms: int = 5000, mode: str = "focused",
 ) -> SweepInputs8616:
     """Return the current inputs of each named case: the shared code, its fixture digest and what it links to."""
-    from .baseline import linked_inputs_8616
     from .check import fixture_bytes_8616
 
     shared = code_digest_8616() if code is None else code
     return SweepInputs8616(
         {
             case: CaseInputs8616(
-                (
-                    ("dependency:harness", shared),
-                    (
-                        f"fixture:{case}",
-                        (fixture_digests or {}).get(case, hashlib.sha256(fixture_bytes_8616(case)).hexdigest()),
-                    ),
-                    *linked_inputs_8616(case),
+                check_inputs_8616(
+                    case, (fixture_digests or {}).get(case, hashlib.sha256(fixture_bytes_8616(case)).hexdigest()),
+                    shared, stage=stage, mode=mode, timeout_ms=timeout_ms,
                 ),
                 current_premise_digest_8616(case),
             )
@@ -526,7 +540,8 @@ def reusable_attempt_8616(
             False, None, ReuseRefusal8616.NO_ATTEMPT, "nothing durable was published for this case"
         )
     recorded = dict(bundle.manifest.input_digests)
-    stale = sorted(name for name, digest in inputs.digests if recorded.get(name) != digest)
+    expected = dict(inputs.digests)
+    stale = sorted(name for name in recorded.keys() | expected.keys() if recorded.get(name) != expected.get(name))
     attempt = bundle.manifest.attempt
     accepted = bool(bundle.result.controls_satisfied)
     code = int(bundle.result.acceptance_exit)

@@ -38,6 +38,8 @@ from inertia.validation.symbolic_obligation import (
     expression_digest_8616,
 )
 
+from .solver import check_unrestricted_8616
+
 __all__ = [
     "ADC16_CONCATENATED_SUM_8616",
     "COPY_IDENTITY_8616",
@@ -117,7 +119,10 @@ def _concatenated_sum_8616() -> z3.BoolRef:
     ax, bx, cx, dx = (z3.BitVec(f"lemma_{name}", 16) for name in ("ax", "bx", "cx", "dx"))
     wide = z3.ZeroExt(1, ax) + z3.ZeroExt(1, bx)
     carry = z3.ZeroExt(15, z3.Extract(16, 16, wide))
-    return z3.Concat(dx + cx + carry, ax + bx) == z3.Concat(dx, ax) + z3.Concat(cx, bx)
+    statement = z3.Concat(dx + cx + carry, ax + bx) == z3.Concat(dx, ax) + z3.Concat(cx, bx)
+    if not isinstance(statement, z3.BoolRef):
+        raise TypeError("the carry lemma requires a symbolic equality")
+    return statement
 
 
 #: The ADD/ADC pair identity; its conclusion covers the concatenated register pair and nothing else.
@@ -139,8 +144,9 @@ def prove_lemma_8616(lemma: Lemma8616, session: SolverSession8616) -> Obligation
     if lemma.statement is None:
         return ObligationResult8616(ObligationStatus8616.PROVED, ComparisonMethod8616.INVARIANT, not_run, not_run)
     statement = lemma.statement()
-    query = session.check([("refutation", z3.Not(statement))])
+    query = check_unrestricted_8616(session, [("refutation", z3.Not(statement))])
     status = {
+        QueryStatus8616.NOT_RUN: ObligationStatus8616.LIMIT,
         QueryStatus8616.UNSAT: ObligationStatus8616.PROVED, QueryStatus8616.SAT: ObligationStatus8616.COUNTEREXAMPLE,
         QueryStatus8616.TIMEOUT: ObligationStatus8616.LIMIT, QueryStatus8616.UNKNOWN: ObligationStatus8616.INCONCLUSIVE,
         QueryStatus8616.UNAVAILABLE: ObligationStatus8616.INCONCLUSIVE, QueryStatus8616.ERROR: ObligationStatus8616.ERROR,
@@ -525,5 +531,5 @@ def decide_lemma_8616(
         reuse.store(proof_key_8616(application, solver_version, timeout_ms), proved)
     if proved.status is not ObligationStatus8616.PROVED:
         # A lemma that did not prove itself decides nothing: the direct query does.
-        return LemmaDecision8616(direct(), (), False, 1)
+        return LemmaDecision8616(direct(), (), False, int(proved.difference.status is not QueryStatus8616.NOT_RUN))
     return LemmaDecision8616(proved, application.covered, False, 1)

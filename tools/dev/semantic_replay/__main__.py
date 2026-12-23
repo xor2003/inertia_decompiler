@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from inertia.pipeline.pass_observers import pass_observer_scope_8616
 from inertia.validation.symbolic_obligation import Z3SolverSession8616
 
-from .baseline import linked_inputs_8616, unchecked_before_8616
+from .baseline import unchecked_before_8616
 from .bundle import (
     AttemptBundle8616,
     AttemptKind8616,
@@ -94,6 +94,7 @@ from .sweep import (
     SweepInventory8616,
     SweepMode8616,
     barrier_hook_8616,
+    check_inputs_8616,
     code_digest_8616,
     harness_worker_8616,
     inventory_from_json_8616,
@@ -133,11 +134,10 @@ def _check_8616(arguments: argparse.Namespace) -> int:
         result=records.result,
         provenance=collect_provenance_8616(_REPOSITORY_8616),
         inventory=arguments.inventory or (arguments.case,),
-        input_digests=[
-            ("dependency:harness", code_digest_8616()),
-            (f"fixture:{report.fixture_id}", report.fixture_digest),
-            *linked_inputs_8616(arguments.case),
-        ],
+        input_digests=check_inputs_8616(
+            report.fixture_id, report.fixture_digest, code_digest_8616(),
+            stage=report.stage, mode=report.mode, timeout_ms=arguments.timeout_ms,
+        ),
         bounds=[("timeout_ms", arguments.timeout_ms)],
         query_smt2=records.query_smt2,
         barrier=None if not injection else barrier_hook_8616(injection, arguments.case),
@@ -394,7 +394,7 @@ def _sweep_8616(arguments: argparse.Namespace) -> int:
     """Run one sweep of a frozen inventory over worker processes and save its typed outcome."""
     inventory = _inventory_8616(arguments.cell, arguments.case)
     output = pathlib.Path(arguments.output)
-    inputs = sweep_inputs_8616(inventory.cases())
+    inputs = sweep_inputs_8616(inventory.cases(), stage=arguments.stage, timeout_ms=arguments.timeout_ms)
     mode = SweepMode8616(arguments.mode)
     outcome = run_sweep_command_8616(
         output,

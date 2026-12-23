@@ -94,7 +94,9 @@ completed trace can disprove agreement. Internal block IDs are not observable.
    before reuse. A text fingerprint or matching opcode shape is insufficient.
 4. For frequent pure transformations, prove a parameterized lemma offline.
    Store the exact preconditions, conclusion, sorts, covered effects, model
-   versions and reproducible query. At a use site verify typed substitution
+   versions and reproducible query. A universal lemma query must exclude
+   site-local assumptions, even when it shares a budget with local queries.
+   At a use site verify typed substitution
    and every premise from existing evidence. Uncovered effects remain open.
    If premise checking itself needs expensive reasoning, measure the benefit
    before enabling the lemma. Test the actual implementation against its

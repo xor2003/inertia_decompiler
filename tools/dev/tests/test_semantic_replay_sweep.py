@@ -139,7 +139,9 @@ def _inputs_8616(template: CaseReport8616, *, fixtures: Mapping[str, str] | None
     """Return the inputs of the synthetic inventory: one fixture digest per case, one shared code digest, real premises."""
     versions = fixtures or {}
     changed = premises or {}
-    real = premise_digest_8616([item.premises for item in attempt_records_8616(template).obligations.obligations])
+    obligations = attempt_records_8616(template).obligations
+    assert obligations is not None
+    real = premise_digest_8616([item.premises for item in obligations.obligations])
     return SweepInputs8616({
         case: CaseInputs8616(
             (("dependency:code", code * 64), (f"fixture:{case}", hashlib.sha256(f"{case}:{versions.get(case, '1')}".encode()).hexdigest())),
@@ -157,8 +159,13 @@ def _support_8616(tmp_path: pathlib.Path, template: CaseReport8616, inputs: Swee
     records = attempt_records_8616(template)
     # The records carry placeholder identities until they are published; the wire decoder admits only real ones.
     identity = {"run": "run", "case": template.case, "attempt": "a0001"}
-    stamped = [dataclasses.replace(record, **identity) for record in (records.obligations, records.witness, records.result) if record is not None]
-    (directory / "template.json").write_text(json.dumps({key: record.to_json() for key, record in zip(("obligations", "witness", "result"), [stamped[0], None if records.witness is None else stamped[1], stamped[-1]], strict=True)}), encoding="utf-8")
+    assert records.obligations is not None
+    stamped = {
+        "obligations": dataclasses.replace(records.obligations, **identity).to_json(),
+        "witness": None if records.witness is None else dataclasses.replace(records.witness, **identity).to_json(),
+        "result": dataclasses.replace(records.result, **identity).to_json(),
+    }
+    (directory / "template.json").write_text(json.dumps(stamped), encoding="utf-8")
     (directory / "inputs.json").write_text(json.dumps({
         case: {"digests": inputs.cases[case].digests, "inventory": INVENTORY_8616.cases()} for case in inputs.cases
     }), encoding="utf-8")
@@ -343,7 +350,7 @@ def test_a_corrupt_payload_or_a_missing_reference_is_named_and_its_case_runs_aga
 def test_a_worker_that_left_a_damaged_payload_is_named_and_its_case_runs_again(tmp_path: pathlib.Path, template: CaseReport8616) -> None:
     checkpoint = tmp_path / "run"
     inputs = _inputs_8616(template)
-    torn = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, torn={"sbb16-borrow"}))
+    torn = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, torn=("sbb16-borrow",)))
     # The sweep reads what a worker published back from the disk, never from the worker's own report.
     assert [(failure.case, failure.kind) for failure in torn.failures] == [("sbb16-borrow", SweepFailureKind8616.WORKER)]
     assert "the worker left a0001" in torn.failures[0].detail and "result.json" in torn.failures[0].detail and sweep_exit_8616(torn) == EXIT_INCOMPLETE
@@ -357,7 +364,7 @@ def test_a_worker_that_left_a_damaged_payload_is_named_and_its_case_runs_again(t
 def test_a_worker_that_fails_on_its_own_case_leaves_it_pending_and_does_not_stop_the_sweep(tmp_path: pathlib.Path, template: CaseReport8616) -> None:
     checkpoint = tmp_path / "run"
     inputs = _inputs_8616(template)
-    crashed = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, crashing={"sbb16-borrow"}))
+    crashed = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, crashing=("sbb16-borrow",)))
     assert _calls_8616(checkpoint) == list(CASES_8616)  # the failure of one case is no reason to start no further worker
     assert [(failure.case, failure.kind) for failure in crashed.failures] == [("sbb16-borrow", SweepFailureKind8616.WORKER)]
     assert "worker exit 3" in crashed.failures[0].detail and "died before it published" in crashed.failures[0].detail
@@ -406,7 +413,7 @@ def test_changed_inputs_invalidate_each_case_on_its_own_and_a_shared_change_inva
 def test_a_failed_case_is_preserved_on_resume_and_runs_again_only_on_a_selected_retry(tmp_path: pathlib.Path, template: CaseReport8616) -> None:
     checkpoint = tmp_path / "run"
     inputs = _inputs_8616(template)
-    first = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, failing={"inc-keeps-cf"}))
+    first = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs, failing=("inc-keeps-cf",)))
     flags = next(cell for cell in first.cells if cell.cell == "flags")
     assert sweep_exit_8616(first) == EXIT_INVALID and flags.state is InventoryState8616.TERMINAL and not flags.accepted and first.failures == ()
     preserved = run_sweep_8616(checkpoint, INVENTORY_8616, inputs, _publisher_8616(tmp_path, checkpoint, template, inputs))
@@ -447,6 +454,7 @@ def test_case_identities_and_verdicts_do_not_depend_on_the_worker_count(tmp_path
     assert {case: attempt_names_8616(checkpoint, case) for case in CASES_8616} == dict.fromkeys(CASES_8616, ("a0001",))
     assert all(item.attempt == "a0001" and item.accepted and item.exit_code == EXIT_SATISFIED for item in swept.items)
     wire = sweep_json_8616(swept)
+    assert isinstance(wire["cells"], list)
     assert wire["inventory"] == INVENTORY_8616.digest() and [cell["cell"] for cell in wire["cells"]] == ["pair", "flags", "extra"]
     assert sweep_text_8616(swept)[0] == f"sweep: mode=resume executed=4 reused=0 workers={workers}" and swept.timings.artifact_bytes > 0
 
@@ -519,3 +527,31 @@ def test_the_command_line_sweeps_real_cases_in_fresh_interpreters_and_resumes_th
     # Resuming reuses what stands and brings the rest to a result.
     assert operator.main(command) == EXIT_SATISFIED
     capsys.readouterr()
+
+
+def test_removed_dependency_invalidates_only_its_case(tmp_path: pathlib.Path, template: CaseReport8616) -> None:
+    run = tmp_path / "resume"
+    current = _inputs_8616(template)
+    case = CASES_8616[0]
+    inputs = current.cases[case]
+    reduced = dataclasses.replace(inputs, digests=(*inputs.digests, ("reduced-region", "a" * 64)))
+    prior = SweepInputs8616({**current.cases, case: reduced})
+    run_sweep_8616(run, INVENTORY_8616, prior, _publisher_8616(tmp_path, run, template, prior))
+    resumed = run_sweep_8616(run, INVENTORY_8616, current, _publisher_8616(tmp_path, run, template, current))
+    assert [item[:2] for item in resumed.refusals] == [(case, ReuseRefusal8616.STALE_DIGEST)]
+    assert resumed.timings.executed == 1
+
+
+def test_changed_check_options_force_fresh_work(tmp_path: pathlib.Path) -> None:
+    from tools.dev.semantic_replay import __main__ as operator
+    from tools.dev.semantic_replay.sweep import reusable_attempt_8616, sweep_inputs_8616
+
+    output = tmp_path / "resume"
+    case = "adc16-carry"
+    assert operator.main(["check", "--output", str(output), "--case", case, "--timeout-ms", "6000"]) == EXIT_SATISFIED
+    defaults = sweep_inputs_8616([case]).cases[case]
+    assert not reusable_attempt_8616(output, case, defaults).reused
+    same = sweep_inputs_8616([case], timeout_ms=6000).cases[case]
+    assert reusable_attempt_8616(output, case, same).reused
+    changed = sweep_inputs_8616([case], timeout_ms=6000, stage="alias").cases[case]
+    assert not reusable_attempt_8616(output, case, changed).reused

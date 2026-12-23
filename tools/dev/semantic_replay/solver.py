@@ -38,7 +38,9 @@ from inertia.validation.symbolic_obligation import (
     QueryOutcome8616,
     QueryStatus8616,
     RetainedQuery8616,
+    SolverSession8616,
     SymbolicObservation8616,
+    Z3SolverSession8616,
     solver_reason_cause_8616,
     solver_reason_status_8616,
 )
@@ -49,6 +51,7 @@ __all__ = [
     "IncrementalSolverSession8616",
     "QueryBudget8616",
     "RetainingSolverSession8616",
+    "check_unrestricted_8616",
     "missing_premise_8616",
 ]
 
@@ -136,7 +139,7 @@ class _RetainingModelSession8616:
         if self._model is None:
             return None
         decoded = z3.simplify(self._model.eval(term, model_completion=True))
-        return decoded.as_long() if z3.is_bv_value(decoded) else None
+        return decoded.as_long() if isinstance(decoded, z3.BitVecNumRef) else None
 
     def _retain_8616(self, solver: z3.Solver, named: Sequence[tuple[str, object]], status: QueryStatus8616) -> None:
         """Keep the reproducible solver input of one query: text, named constraints, solver identity and bound."""
@@ -188,9 +191,20 @@ class IncrementalSolverSession8616(_RetainingModelSession8616):
 
     def check(self, constraints: Sequence[object]) -> QueryOutcome8616:
         """Decide the base conjoined with ``constraints`` under the bound, then return to the base."""
+        return self._decide(self._solver, constraints)
+
+    def check_unrestricted(self, constraints: Sequence[object]) -> QueryOutcome8616:
+        """Exclude the local base from universal queries while retaining their model and cost."""
+        if not self._base:
+            return self.check(constraints)
+        solver = z3.Solver()
+        solver.set("timeout", self._timeout_ms)
+        return self._decide(solver, constraints)
+
+    def _decide(self, solver: z3.Solver, constraints: Sequence[object]) -> QueryOutcome8616:
+        """Decide one scoped conjunction on the selected solver."""
         started = time.perf_counter()
         self._model = None
-        solver = self._solver
         solver.push()
         try:
             named = _named_8616(constraints)
@@ -260,6 +274,14 @@ class BudgetedSolverSession8616:
 
     def check(self, constraints: Sequence[object]) -> QueryOutcome8616:
         """Issue one query while every bound holds; otherwise defer it without calling the solver."""
+        return self._issue(constraints, unrestricted=False)
+
+    def check_unrestricted(self, constraints: Sequence[object]) -> QueryOutcome8616:
+        """Charge the same budget for a universal query outside local premises."""
+        return self._issue(constraints, unrestricted=True)
+
+    def _issue(self, constraints: Sequence[object], *, unrestricted: bool) -> QueryOutcome8616:
+        """Apply all resource bounds before dispatching to the chosen domain."""
         if self.issued >= self.budget.max_queries:
             return self._defer_8616(BudgetStop8616.QUERIES, f"{self.issued} of {self.budget.max_queries} queries issued")
         elapsed_ms = (self._clock() - self._started) * 1000.0
@@ -270,6 +292,8 @@ class BudgetedSolverSession8616:
             if size > self.budget.max_expression_chars:
                 return self._defer_8616(BudgetStop8616.EXPRESSION, f"{size} of {self.budget.max_expression_chars} expression characters")
         self.issued += 1
+        if unrestricted:
+            return check_unrestricted_8616(self._session, constraints)
         return self._session.check(constraints)
 
     @property
@@ -315,3 +339,12 @@ def missing_premise_8616(
         ObligationStatus8616.INCONCLUSIVE, ComparisonMethod8616.DIRECT_QUERY, not_run, not_run, first, refusal=None,
         live_gaps=live, dead_gaps=dead,
     )
+
+
+def check_unrestricted_8616(session: SolverSession8616, constraints: Sequence[object]) -> QueryOutcome8616:
+    """Only use sessions that can establish an unrestricted proof domain."""
+    if isinstance(session, (IncrementalSolverSession8616, BudgetedSolverSession8616)):
+        return session.check_unrestricted(constraints)
+    if isinstance(session, Z3SolverSession8616):
+        return session.check(constraints)
+    return QueryOutcome8616(QueryStatus8616.UNAVAILABLE, "session cannot establish an unrestricted domain")

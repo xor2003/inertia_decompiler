@@ -124,11 +124,12 @@ Introduce reusable rules only after measuring repetition.
   comparison experiment.
   Reuse stays off in `run_case`; the comparison experiment is the lemma module.
   Evidence: tools/dev/tests/test_semantic_replay_lemmas.py::test_a_site_of_another_width_is_rejected; tools/dev/tests/test_semantic_replay_lemmas.py::test_a_stale_carry_is_rejected_and_its_site_is_left_to_the_direct_query; tools/dev/tests/test_semantic_replay_lemmas.py::test_an_observation_the_conclusion_does_not_cover_stays_open_and_decides_the_obligation; tools/dev/tests/test_semantic_replay_lemmas.py::test_proof_reuse_hits_only_on_the_whole_key_and_never_stores_a_refuted_lemma.
+  The dropped-carry mutant must still fail under a local AX=0 assumption.
+  See `test_universal_lemma_ignores_local_assumptions_without_bypassing_budget`.
 - [x] **Q04** Compare fresh and incremental solvers using the same obligations
   and order permutations. Verify isolation after errors and forced timeout.
   Respect query and wall budgets, report deferred work, and issue zero SMT
   queries for the missing-premise control. Reproduce the real B0 cause.
-  Fresh and reused solvers decide the same obligations in any order, stay isolated after an error and a forced timeout, defer each query of a spent budget with its bound, and issue no solver call for the missing-premise control. Frame slots are encoded, and the real B0 cause is reproduced on the real frame path of STRVAL.EXE `main`: 19 undefined frame reads under the evidence rule against 1 under the machine credit, the three recorded identities among them.
   Fresh and reused solvers decide the same obligations in any order, stay isolated after an error and a forced timeout, defer each query of a spent budget with its bound, and issue no solver call for the missing-premise control. Frame slots are encoded, and the real B0 cause is reproduced on the real frame path of STRVAL.EXE `main`: 19 undefined frame reads under the evidence rule against 1 under the machine credit, the three recorded identities among them. The opt-in real-function placement test passes on the final tree.
   Evidence: tools/dev/tests/test_semantic_replay_solver.py; tools/dev/tests/test_semantic_replay_frames.py; tests/validation/test_x86_16_symbolic_region.py; tests/validation/test_x86_16_symbolic_obligation.py; `.cache/agent-tool-output/semantic-replay/b04/frame_views.txt`, `q04/frames_test.log`, `final4/summary.txt`, `final5/optin_summary.txt`.
 
@@ -224,7 +225,6 @@ When they disagree, follow the SDD triage table before assigning the defect.
   pre-emission view remains correct. At least one case detects a missing call.
   Run the same inputs in reverse order to detect leaked state. Check that
   changing the driver or runtime invalidates the build.
-  The five constructs and the DX:AX return the real worker emits for `01 d8 11 ca c3` compile, run unchanged and agree with the typed prediction on host gcc and three DOS profiles. Three owner defects of that return were fixed, each with a red-before test: return compatibility, carry placement, and the native C construction of a widening conversion. `msc51-large` stays blocked by EXEPACK.
   The five constructs and the DX:AX return the real worker emits for `01 d8 11 ca c3` compile, run unchanged and agree with the typed prediction on host gcc and three DOS profiles. Three owner defects of that return were fixed, each with a red-before test: return compatibility, carry placement, and the native C construction of a widening conversion. A regression of that construction on the real B0 function (it also reduced the address below loads and stores) was found by the opt-in test and fixed with five owner tests. `msc51-large` stays blocked by EXEPACK.
   Evidence: tools/dev/tests/test_semantic_replay_emitted_c.py; tests/frontend/test_x86_16_return_expression_preservation.py; tests/structuring/test_x86_16_structuring_register_dependencies.py; tests/lowering/test_x86_16_carry_borrow_bit_cfg_ownership.py::test_a_flags_word_folded_into_its_one_carry_mask_keeps_the_proven_carry; tests/frontend/test_x86_16_native_integer_operations.py; `.cache/agent-tool-output/semantic-replay/gates2/emitted_c_final.log`, `c01/mask_adc16/`, `c01/word/carry_red_summary.txt`, `c01/final2/summary.txt`, `final5/address_red.log` (3 failed before the address fix), `final5/native_green5.log`, `final5/swap_summary.txt` (attribution).
 - [x] **C02** Distinguish compile rejection, runtime failure, unavailable tool,
@@ -279,6 +279,9 @@ Start from existing suite and failed-case selection. Avoid a second scheduler.
   premise and verify invalidation of its downstream obligations. Prove that
   an old witness can still run as a regression after proof invalidation.
   Evidence: tools/dev/tests/test_semantic_replay_sweep.py::test_changed_inputs_invalidate_each_case_on_its_own_and_a_shared_change_invalidates_everything; tools/dev/tests/test_semantic_replay_sweep.py::test_a_failed_case_is_preserved_on_resume_and_runs_again_only_on_a_selected_retry.
+  Check both added and removed dependencies and changed solver bounds.
+  See `test_removed_dependency_invalidates_only_its_case` and
+  `test_changed_check_options_force_fresh_work`.
 - [x] **R03** Record cold and warm timings, first durable time, work executed versus
   reused, worker counts, cache cost and artifact size. Verify fresh mode with
   the checkpoint directory present and progress reuse disabled. Confirm independent rollback of proof reuse.

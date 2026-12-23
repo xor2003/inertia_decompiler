@@ -89,7 +89,11 @@ satisfied control, as the classifier decided it.
 `sweep` freezes an inventory of cells, runs each pending case in a fresh
 interpreter of its own (z3 state is never shared between cases) and reuses a
 durable attempt only when its recorded input digests and premises equal the
-current ones and its artifacts verify. A change to one fixture invalidates
+current ones and its artifacts verify. The dependency names must match in
+both directions. A reduced region has an extra dependency and cannot stand
+in for the original check. Stage, check mode, timeout and Z3 version also
+participate in the comparison. Older attempts without the options digest
+remain readable and will run again on resume. A change to one fixture invalidates
 its case alone; a change to the shared harness code invalidates every case.
 An interruption at a publication barrier, or a disk that fills, stops the
 sweep before any further case starts and leaves every unrun case pending with
