@@ -28,6 +28,17 @@ the diagnostics and fail on a rejected build. See the failing stage, the
 relink and the four unchanged probe images under `.cache/agent-tool-output/`
 in `merge-replay.cnh7ql`, `merge-replay.xgCI1t` and `merge-replay.1UGkys`.
 
+**Unit-test self-check on `master` at `af6f868a9` (23 December, 12:43–12:57).**
+The unit set of the harness and its owners (the "Fast check" command of
+`tools/dev/semantic_replay/README.md`, four workers) gives 457 passed,
+1 skipped, 1 failed in 834 s at host load 17–20. The failure is
+`test_semantic_replay_snapshots.py::test_capture_on_and_off_leave_the_same_output_diagnostics_and_solver_checks`:
+the control worker exits 0 and the capture run exits 3 with `status: timeout`,
+the 60-second wall-clock budget of its decompilation. Alone at host load
+20–21 the same test passes (135.6 s for both worker runs). The failure follows
+contention, not a semantic change; on a loaded host run the set with fewer
+workers. Logs: `.cache/agent-tool-output/self-check-1223/`.
+
 ### Semantic replay B0 slice: exact-width symbolic obligations, comparator defects, open families (2026-12-21)
 
 The symbolic owner for transformation checks now lives in validation:
