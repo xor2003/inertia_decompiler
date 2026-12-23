@@ -9,19 +9,18 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
 from typing import Protocol, cast
+
+import cython
 
 from inertia.semantics.string_instruction_artifact import StringInstructionArtifact, StringInstructionRecord
 
 from .core import AddressStatus, IRAddress, MemSpace, SegmentOrigin
 from .segment_state import SegmentStateArtifact
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "IRStringEffectArtifact",
@@ -57,6 +56,9 @@ class IRStringEffectRecord:
     #: holds the stack segment's identity there. The typed ``destination``
     #: keeps naming the physical register either way.
     destination_on_stack: cython.bint = False
+    #: Address of the string instruction, for consumers that read the rows of
+    #: its own block.
+    instruction_addr: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a deterministic JSON-friendly representation."""
@@ -71,6 +73,7 @@ class IRStringEffectRecord:
             "zf_sensitive": self.zf_sensitive,
             "zero_seeded_accumulator": self.zero_seeded_accumulator,
             "destination_on_stack": self.destination_on_stack,
+            "instruction_addr": self.instruction_addr,
         }
 
 
@@ -223,6 +226,7 @@ def _typed_record(
         zf_sensitive=record.zf_sensitive,
         zero_seeded_accumulator=record.zero_seeded_accumulator,
         destination_on_stack=_destination_on_stack_8616(record, segment_state_artifact),
+        instruction_addr=record.instruction_addr,
     )
 
 

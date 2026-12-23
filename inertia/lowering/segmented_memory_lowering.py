@@ -29,10 +29,16 @@ from angr.sim_type import SimType, SimTypeChar, SimTypeFunction, SimTypeLong, Si
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from archinfo import Arch
 
-from inertia.ir.core import MemSpace
+from inertia.alias.alias_model_impl import AliasStorageFacts, _StackSlotIdentity
+from inertia.ir.core import IRAddress, IRFunctionArtifact, MemSpace
 from inertia.ir.function_ssa_registry import (
     FunctionSSAArtifactVerdict8616,
     registered_function_ssa_artifact_8616,
+)
+from inertia.ir.string_effects import IRStringEffectArtifact
+from inertia.ir.string_stack_slot8616 import (
+    StringStackSlotArtifact8616,
+    build_x86_16_string_stack_slot_artifact,
 )
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616, _replace_c_children_8616, _same_c_expression_8616
 from inertia.pipeline.contracts import SemanticLaneState
@@ -2796,14 +2802,124 @@ def _prune_runtime_segment_address_self_assignments_8616(codegen: _AngrCodegenBo
 
 
 @cython.ccall
+def _string_stack_slots_8616(codegen: object) -> StringStackSlotArtifact8616 | None:
+    """Build the typed string stack slots of the function from the codegen's current IR facts.
+
+    Built here on each call, from the IR artifact and the typed string effects
+    the codegen holds now, so a refreshed artifact can never leave a stale slot
+    behind. A codegen without both facts has no slots.
+    """
+    artifact = _dynamic_angr_attr_8616(codegen, "_inertia_vex_ir_artifact", None)
+    effects = _dynamic_angr_attr_8616(codegen, "_inertia_string_effect_artifact", None)
+    if not isinstance(artifact, IRFunctionArtifact) or not isinstance(effects, IRStringEffectArtifact):
+        return None
+    return build_x86_16_string_stack_slot_artifact(artifact, effects)
+
+
+@cython.ccall
+def _string_stack_slot_for_helper_8616(
+    node: object,
+    segment_name: object,
+    string_slots: StringStackSlotArtifact8616 | None,
+) -> IRAddress | None:
+    """Return the slot proven at the helper's own instruction for its segment register.
+
+    The instruction addresses are the helper's provenance tags. Two string
+    instructions sharing one helper disagree unless they name one slot.
+    """
+    slot: object
+    first: object = None
+    if string_slots is None or not isinstance(segment_name, str):
+        return None
+    for address in instruction_addrs_from_node_8616(node):
+        slot = string_slots.slot_for(address, segment_name)
+        if slot is None:
+            continue
+        if first is not None and (slot.offset != first.offset or slot.size != first.size):
+            return None
+        first = slot
+    return typing.cast(IRAddress | None, first)
+
+
+@cython.ccall
+def _slot_shared_with_another_width_8616(codegen: object, slot: IRAddress) -> cython.bint:
+    """Return whether a stack fact of another width overlaps the slot, or whether no facts show none."""
+    facts: object
+    fact: object
+    identity: object
+    other: object
+    start = slot.offset
+    end = slot.offset + slot.size
+    facts = _dynamic_angr_attr_8616(codegen, "_inertia_semantic_alias_facts", None)
+    if not isinstance(facts, list):
+        return True
+    for fact in facts:
+        if not isinstance(fact, AliasStorageFacts):
+            continue
+        identity = fact.identity
+        if not (isinstance(identity, tuple) and len(identity) >= 2 and identity[0] == "stack"):
+            continue
+        other = identity[1]
+        if not isinstance(other, _StackSlotIdentity):
+            continue
+        if other.width != slot.size and other.offset < end and start < other.offset + int(other.width or 0):
+            return True
+    return False
+
+
+@cython.ccall
+def _whole_string_element_8616(slot: IRAddress, width: object, displacement: int, codegen: object) -> cython.bint:
+    """Return whether a helper access is exactly the element a string instruction stores.
+
+    The access must have the element's width at its offset, and no stack
+    fact of another width may overlap it. A byte lane of a word, or a slot
+    another access reaches at another width, would give one slot two storages.
+    """
+    if width != slot.size or displacement != slot.offset:
+        return False
+    return not _slot_shared_with_another_width_8616(codegen, slot)
+
+
+@cython.ccall
+def _proven_stack_displacement_8616(
+    node: object,
+    offset_expr: object,
+    segment_name: object,
+    width: object,
+    project: object,
+    codegen: object,
+    string_slots: StringStackSlotArtifact8616 | None,
+) -> int | None:
+    """Return the frame displacement a helper access is proven to address, else ``None``.
+
+    The stack register addresses the frame wherever its offset resolves to
+    it. Another segment register does so only where the typed string slots
+    prove that it holds the stack identity at the helper's own instruction
+    and the access is one whole element the instruction stores there.
+    """
+    slot: object = None
+    if segment_name != "ss":
+        slot = _string_stack_slot_for_helper_8616(node, segment_name, string_slots)
+        if slot is None:
+            return None
+    displacement = _canonical_stack_offset_8616(_stack_offset_from_expr_8616(offset_expr, project, codegen))
+    if not isinstance(displacement, int):
+        return None
+    if slot is not None and not _whole_string_element_8616(slot, width, displacement, codegen):
+        return None
+    return displacement
+
+
+@cython.ccall
 def lower_runtime_ss_segment_helper_to_stack_8616(
     node: object,
     *,
     codegen: _AngrCodegenBoundary8616,
     project: object,
     require_lvalue: cython.bint = False,
+    string_slots: StringStackSlotArtifact8616 | None = None,
 ) -> object | None:
-    """Convert a proven SS helper to a readable stack value or exact lvalue."""
+    """Convert a proven SS helper, or a stack-bound string helper, to a stack value or exact lvalue."""
     args: object
     width: object
     node = _strip_casts_8616(node)
@@ -2818,12 +2934,10 @@ def lower_runtime_ss_segment_helper_to_stack_8616(
         return None
     segment_expr, offset_expr = args
     segment_name = _segment_base_name_8616(segment_expr, project, codegen=codegen)
-    if segment_name != "ss":
-        return None
-    displacement = _stack_offset_from_expr_8616(offset_expr, project, codegen)
-    canonical_displacement = _canonical_stack_offset_8616(displacement)
-    displacement = canonical_displacement if isinstance(canonical_displacement, int) else None
-    if not isinstance(displacement, int):
+    displacement = _proven_stack_displacement_8616(
+        node, offset_expr, segment_name, width, project, codegen, string_slots,
+    )
+    if displacement is None:
         return None
     known_offsets = _known_bp_stack_offsets_8616(codegen)
     if (
@@ -2847,6 +2961,7 @@ def _lower_ss_helper_lvalues_8616(
     root: object,
     typed_codegen: _AngrCodegenBoundary8616,
     project: object,
+    string_slots: StringStackSlotArtifact8616 | None = None,
 ) -> tuple[cython.longlong, cython.longlong, cython.longlong, set[cython.longlong], cython.bint]:
     """Rewrite helper lvalue assignments; return (candidates, materialized, refused, refused_ids, changed)."""
     replacement: object
@@ -2868,6 +2983,7 @@ def _lower_ss_helper_lvalues_8616(
             codegen=typed_codegen,
             project=project,
             require_lvalue=True,
+            string_slots=string_slots,
         )
         if replacement is None:
             refused_count += 1
@@ -2886,6 +3002,7 @@ class _SSHelperLowerCtx8616:
     typed_codegen: _AngrCodegenBoundary8616
     project: object
     refused_lvalue_helper_ids: object
+    string_slots: StringStackSlotArtifact8616 | None = None
     candidate_count: cython.longlong = 0
     materialized_count: cython.longlong = 0
     refused_count: cython.longlong = 0
@@ -2908,6 +3025,7 @@ def _ss_helper_transform_8616(node: object, ctx: _SSHelperLowerCtx8616) -> objec
         node,
         codegen=ctx.typed_codegen,
         project=ctx.project,
+        string_slots=ctx.string_slots,
     )
     if cvar is None:
         ctx.refused_count += 1
@@ -2937,6 +3055,7 @@ def lower_runtime_ss_segment_helpers_to_stack_8616(
 
     typed_codegen._inertia_stack_offset_cache = {}
     typed_codegen._inertia_assignment_maps = None
+    string_slots = _string_stack_slots_8616(codegen)
 
     (
         lvalue_candidates,
@@ -2944,7 +3063,7 @@ def lower_runtime_ss_segment_helpers_to_stack_8616(
         lvalue_refused,
         refused_lvalue_helper_ids,
         lvalue_changed,
-    ) = _lower_ss_helper_lvalues_8616(root, typed_codegen, project)
+    ) = _lower_ss_helper_lvalues_8616(root, typed_codegen, project, string_slots)
 
     ctx = _SSHelperLowerCtx8616(
         typed_codegen=typed_codegen,
@@ -2954,6 +3073,7 @@ def lower_runtime_ss_segment_helpers_to_stack_8616(
         materialized_count=lvalue_materialized,
         refused_count=lvalue_refused,
         changed=lvalue_changed,
+        string_slots=string_slots,
     )
 
     new_root = _ss_helper_transform_8616(root, ctx)

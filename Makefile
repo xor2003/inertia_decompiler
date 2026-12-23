@@ -3359,6 +3359,15 @@ QA_RUFF_TARGETS += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ad
 QA_TYPED_FILES += inertia/ir/register_frame_offset8616.py
 QA_RUFF_TARGETS += inertia/ir/register_frame_offset8616.py tests/ir/test_x86_16_register_frame_offset.py
 QA_PYTEST_TARGETS += tests/ir/test_x86_16_register_frame_offset.py
+# The direction flag proven before an instruction from the rows of its block.
+QA_TYPED_FILES += inertia/ir/direction_flag_state8616.py
+# The stack slot a string instruction stores into, proven from typed IR facts.
+QA_TYPED_FILES += inertia/ir/string_stack_slot8616.py
+QA_RUFF_TARGETS += inertia/ir/direction_flag_state8616.py inertia/ir/string_stack_slot8616.py
+QA_RUFF_TARGETS += tests/ir/test_x86_16_direction_flag_state.py tests/ir/test_x86_16_string_stack_slot.py
+QA_RUFF_TARGETS += tests/lowering/test_x86_16_string_stack_slot_lowering.py
+QA_PYTEST_TARGETS += tests/ir/test_x86_16_direction_flag_state.py tests/ir/test_x86_16_string_stack_slot.py
+QA_PYTEST_TARGETS += tests/lowering/test_x86_16_string_stack_slot_lowering.py
 
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
