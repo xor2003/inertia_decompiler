@@ -52,6 +52,11 @@ class IRStringEffectRecord:
     destination: IRAddress | None
     zf_sensitive: cython.bint
     zero_seeded_accumulator: bool | None
+    #: ``True`` when the destination segment addresses the stack at this
+    #: instruction: it is the stack register, or the segment states prove it
+    #: holds the stack segment's identity there. The typed ``destination``
+    #: keeps naming the physical register either way.
+    destination_on_stack: cython.bint = False
 
     def to_dict(self) -> dict[str, object]:
         """Return a deterministic JSON-friendly representation."""
@@ -65,6 +70,7 @@ class IRStringEffectRecord:
             "destination": None if self.destination is None else self.destination.to_dict(),
             "zf_sensitive": self.zf_sensitive,
             "zero_seeded_accumulator": self.zero_seeded_accumulator,
+            "destination_on_stack": self.destination_on_stack,
         }
 
 
@@ -157,6 +163,35 @@ def _typed_address(
 
 
 @cython.ccall
+def _destination_on_stack_8616(
+    record: StringInstructionRecord,
+    segment_state_artifact: SegmentStateArtifact | None,
+) -> cython.bint:
+    """Return whether the destination segment addresses the stack at the instruction.
+
+    The stack register always does. Another register does only when the segment
+    states prove that it holds the stack segment's identity there: both states
+    are proven and share one source. An absent artifact, instruction address or
+    proof keeps the fact off; nothing is inferred from the register's name.
+    """
+    state: object
+    stack: object
+    segment = record.destination_segment
+    if _space_for_segment(segment) is MemSpace.SS:
+        return True
+    address = record.instruction_addr
+    if segment is None or segment_state_artifact is None or address is None:
+        return False
+    state = segment_state_artifact.state_before_instruction(address, segment)
+    stack = segment_state_artifact.state_before_instruction(address, "ss")
+    if state is None or stack is None or state.source is None:
+        return False
+    if state.origin is not SegmentOrigin.PROVEN or stack.origin is not SegmentOrigin.PROVEN:
+        return False
+    return operator.eq(state.source, stack.source)
+
+
+@cython.ccall
 def _typed_record(
     index: cython.longlong,
     record: StringInstructionRecord,
@@ -187,6 +222,7 @@ def _typed_record(
         ),
         zf_sensitive=record.zf_sensitive,
         zero_seeded_accumulator=record.zero_seeded_accumulator,
+        destination_on_stack=_destination_on_stack_8616(record, segment_state_artifact),
     )
 
 
