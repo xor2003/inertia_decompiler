@@ -178,6 +178,35 @@ def test_real_vex_push_pop_restores_ds_through_exact_stack_bytes() -> None:
     assert "ds" not in contract.clobbered_registers
 
 
+def test_push_ss_pop_es_proves_the_stack_segment_identity_for_es() -> None:
+    """``push ss; pop es`` gives ES the proven identity of the live-in stack segment.
+
+    MS C 5.1 builds this copy before a structure copy through ``movs`` into the frame;
+    a consumer that types an ``ES`` destination as stack storage reads this state.
+    """
+    artifact = _lift_function(bytes.fromhex("55 8b ec 16 07 c3"))
+
+    restoration = build_x86_16_segment_stack_restore_artifact(artifact)
+    facts = [fact for fact in restoration.facts if fact.restore_register == "es"]
+    assert len(facts) == 1
+    fact = facts[0]
+    assert fact.verdict is SegmentStackRestoreVerdict8616.PROVEN
+    assert fact.saved_register == "ss"
+    assert (fact.saved_instruction_addr, fact.restore_instruction_addr) == (0x1003, 0x1004)
+
+    state = build_x86_16_segment_state_artifact(
+        artifact,
+        function_ssa=build_x86_16_function_ssa(artifact),
+        restore_sources=restoration.restore_sources,
+    )
+    ss = state.state_before_instruction(0x1005, "ss")
+    es = state.state_after_instruction(0x1004, "es")
+    assert ss is not None and es is not None
+    assert ss.origin is SegmentOrigin.PROVEN and es.origin is SegmentOrigin.PROVEN
+    assert es.value_kind is SegmentValueKind8616.STACK_RESTORE
+    assert es.source == ss.source == "ss"
+
+
 def test_unknown_incoming_sp_keeps_local_ss_to_ds_byte_proof() -> None:
     """A relative proof in one block must not publish its arbitrary SP origin."""
     artifact = _lift_function(bytes.fromhex("89 c4 eb 00 16 1f c3"))
