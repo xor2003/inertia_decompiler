@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from angr import ailment
-from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.structuring.register_dependencies import (
+    expression_reads_register_8616,
     resolve_same_block_data_register_dependencies_8616,
 )
 
@@ -64,3 +65,27 @@ def test_refuses_secondary_register_after_overlapping_partial_write() -> None:
     )
 
     assert resolved == dx
+
+
+def _word(arch: Arch86_16, atom: int, name: str) -> ailment.Expr.Register:
+    return ailment.Expr.Register(atom, arch.registers[name][0], 16, reg_name=name)
+
+
+def test_an_expression_reports_the_registers_it_reads() -> None:
+    arch = Arch86_16()
+    ax = _word(arch, 1, "ax")
+    bx = _word(arch, 2, "bx")
+    al = ailment.Expr.Register(3, arch.registers["al"][0], 8, reg_name="al")
+    # A load address is a read of the register that holds it, like any other operand.
+    expression = ailment.Expr.BinaryOp(
+        5, "Add", [ailment.Expr.Convert(6, 16, 32, False, ax), ailment.Expr.Load(4, bx, 2, endness="Iend_LE")], False, bits=32
+    )
+    ax_offset, ax_size = arch.registers["ax"]
+    dx_offset, dx_size = arch.registers["dx"]
+
+    assert expression_reads_register_8616(expression, reg_offset=ax_offset, reg_size=ax_size)
+    assert expression_reads_register_8616(expression, reg_offset=arch.registers["bx"][0], reg_size=2)
+    # A byte view overlaps the word that holds it.
+    assert expression_reads_register_8616(al, reg_offset=ax_offset, reg_size=ax_size)
+    assert not expression_reads_register_8616(expression, reg_offset=dx_offset, reg_size=dx_size)
+    assert not expression_reads_register_8616(ailment.Expr.Const(7, 1, 16), reg_offset=ax_offset, reg_size=ax_size)

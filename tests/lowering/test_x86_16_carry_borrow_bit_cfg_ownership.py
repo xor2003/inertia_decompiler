@@ -9,7 +9,9 @@ import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimRegisterVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering.c_ast_utils import _same_c_expression_8616
 from inertia.lowering.carry_borrow_bit_contracts import (
     CarryBorrowBitLoweringFact8616,
     CarryBorrowBitLoweringFailure8616,
@@ -24,8 +26,6 @@ from inertia.lowering.carry_borrow_bit_predicate import (
 )
 from inertia.lowering.carry_borrow_bit_values import lower_carry_borrow_bit_values_8616
 from inertia.pipeline.errors import PipelineHardError
-
-from inertia.lowering.c_ast_utils import _same_c_expression_8616
 from inertia.semantics.carry_borrow_contracts import CarryBorrowKind8616
 from inertia.widening.carry_borrow_pipeline import CarryBorrowWideningPipeline8616
 from inertia.widening.carry_borrow_values import WideCarryBorrowValue8616
@@ -360,3 +360,53 @@ def test_production_lowering_requires_prejoin_cfg_ownership() -> None:
 
     assert error.value.layer == "lowering"
     assert str(error.value) == "carry-bit Lowering requires pre-join Structuring CFG ownership"
+
+def test_a_flags_word_folded_into_its_one_carry_mask_keeps_the_proven_carry() -> None:
+    """The native simplifier inlines a flags word that is read once: the mask still denotes the carry."""
+    codegen = _FakeCodegen()
+    lhs = _vvar(codegen, "ax", "lhs", 20)
+    rhs = _vvar(codegen, "bx", "rhs", 21)
+    low_tags = {"vex_block_addr": _ARM_A, "ins_addr": _LOW_A}
+    addition = structured_c.CBinaryOp("Add", lhs, rhs, codegen=codegen, tags=low_tags)
+    low_assignment = structured_c.CAssignment(
+        _vvar(codegen, "ax", "low_result", 22), addition, codegen=codegen, tags=low_tags
+    )
+    # The low result also reaches its reader as an inlined copy: two additions stand at the low site, so the
+    # predicate can only come from the definition the mask holds.
+    inlined_low_result = structured_c.CAssignment(
+        _vvar(codegen, "ax", "inlined_low_result", 25),
+        structured_c.CBinaryOp("Add", lhs, rhs, codegen=codegen, tags=low_tags),
+        codegen=codegen,
+        tags=low_tags,
+    )
+    high_tags = {"vex_block_addr": _ARM_A, "ins_addr": _HIGH_A}
+    # The flags word after the addition, as the clinic folds it into its single read at the high instruction:
+    # (1 & (((flags & 63274) | (((lhs + rhs) >> 16) & 1)) >> 0)) & 1
+    kept = structured_c.CBinaryOp(
+        "And", _vvar(codegen, "flags", "entry_flags", 23), _constant(codegen, 63274), codegen=codegen, tags=low_tags
+    )
+    projection = structured_c.CBinaryOp("Shr", addition, _constant(codegen, 16), codegen=codegen, tags=low_tags)
+    carry_bit = structured_c.CBinaryOp("And", projection, _constant(codegen, 1), codegen=codegen, tags=low_tags)
+    folded_word = structured_c.CBinaryOp("Or", kept, carry_bit, codegen=codegen, tags=high_tags)
+    inner_mask = structured_c.CBinaryOp(
+        "And", _constant(codegen, 1), structured_c.CBinaryOp("Shr", folded_word, _constant(codegen, 0), codegen=codegen, tags=high_tags),
+        codegen=codegen, tags=high_tags,
+    )
+    folded_mask = structured_c.CBinaryOp("And", inner_mask, _constant(codegen, 1), codegen=codegen, tags=high_tags)
+    high = structured_c.CAssignment(_vvar(codegen, "dx", "high_result", 24), folded_mask, codegen=codegen, tags=high_tags)
+    root = structured_c.CStatements([low_assignment, inlined_low_result, high], codegen=codegen)
+    fact = CarryBorrowBitLoweringFact8616(
+        function_addr=_ENTRY,
+        kind=CarryBorrowKind8616.ADD_WITH_CARRY,
+        low_block_addr=_ARM_A,
+        low_ins_addr=_LOW_A,
+        high_block_addr=_ARM_A,
+        high_ins_addr=_HIGH_A,
+    )
+
+    resolution = materialize_carry_borrow_bit_value_8616(
+        root, cast(WideCarryBorrowValue8616, object()), fact, build_test_cfg_ownership_8616({_ARM_A: (_LOW_A, _HIGH_A)})
+    )
+
+    assert resolution.verdict is CarryBorrowBitLoweringVerdict8616.MATERIALIZED, resolution
+    assert isinstance(high.rhs, structured_c.CBinaryOp) and high.rhs.op == "CmpLT"

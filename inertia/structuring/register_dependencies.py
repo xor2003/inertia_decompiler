@@ -15,6 +15,7 @@ lowering owns their conversion to typed ``Address``/stack variables.
 """
 
 from __future__ import annotations
+import builtins
 import typing
 import cython
 
@@ -62,6 +63,55 @@ def _register_views_overlap_8616(lhs: object, rhs: object) -> cython.bint:
     lhs_start, lhs_size = lhs
     rhs_start, rhs_size = rhs
     return lhs_start < rhs_start + rhs_size and rhs_start < lhs_start + lhs_size
+
+
+@cython.ccall
+def _collect_register_views_8616(
+    expr: object, views: set[tuple[cython.longlong, cython.longlong]], depth: cython.longlong = 0,
+) -> None:
+    """Add the byte view of every register leaf below one AIL expression.
+
+    Operands, conversions, selections and load addresses are traversed alike:
+    a register read below an address is a read of that register too.
+    """
+    child: object
+    attribute: object
+    if depth > 16 or expr is None or not isinstance(expr, Expression):
+        return
+    if isinstance(expr, ailment.Expr.Register):
+        view = _register_view_8616(expr)
+        if isinstance(view, tuple) and len(view) == 2:
+            views.add((int(view[0]), int(view[1])))
+        return
+    operands = getattr(expr, "operands", None)
+    if operands is not None:
+        for child in builtins.iter(operands):
+            _collect_register_views_8616(child, views, depth + 1)
+    for attribute in ("operand", "addr", "cond", "iftrue", "iffalse"):
+        # Dynamic third-party AIL boundary: an expression kind names the children it has and no others.
+        child = getattr(expr, typing.cast(str, attribute), None)
+        if isinstance(child, Expression):
+            _collect_register_views_8616(child, views, depth + 1)
+
+
+@cython.ccall
+def expression_reads_register_8616(
+    expr: object, *, reg_offset: cython.longlong, reg_size: cython.longlong,
+) -> cython.bint:
+    """Return whether ``expr`` reads a register view overlapping ``(reg_offset, reg_size)``.
+
+    A producer's source that reads the register the producer writes is an
+    in-place update: that read is the value before the statement, and at any
+    later position the same register names the value after it.
+    """
+    views: set[tuple[cython.longlong, cython.longlong]] = set()
+    _collect_register_views_8616(expr, views)
+    wanted: tuple[cython.longlong, cython.longlong] = (reg_offset, reg_size)
+    view: object
+    for view in views:
+        if _register_views_overlap_8616(wanted, view):
+            return True
+    return False
 
 
 @cython.ccall

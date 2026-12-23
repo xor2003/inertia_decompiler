@@ -70,8 +70,8 @@ def _constant_int_8616(node: object) -> int | None:
 
 
 @cython.ccall
-def _direct_masked_variable_8616(node: object) -> CVariable | None:
-    """Return the variable in an exact ``value & 1`` expression."""
+def _masked_value_8616(node: object) -> object:
+    """Return what one exact ``value & 1`` mask reads, without syntax casts or a zero shift."""
     mask: object
     value: object
     while isinstance(node, CTypeCast):
@@ -87,9 +87,84 @@ def _direct_masked_variable_8616(node: object) -> CVariable | None:
             value = value.lhs
             while isinstance(value, CTypeCast):
                 value = value.expr
-        if isinstance(value, CVariable):
-            return value
+        return value
     return None
+
+
+@cython.ccall
+def _direct_masked_variable_8616(node: object) -> CVariable | None:
+    """Return the flags variable one exact ``value & 1`` mask reads.
+
+    The value is a register version, or a flags word the native simplifier
+    folded into this mask because it was read once.
+    """
+    value: object
+    value = _masked_value_8616(node)
+    if isinstance(value, CVariable):
+        return value
+    return _folded_flags_variable_8616(value)
+
+
+@cython.ccall
+def _folded_flags_8616(value: object) -> tuple[CBinaryOp, CVariable] | None:
+    """Return a folded flags word and the flags variable its kept term reads, when ``value`` is one.
+
+    ``(flags & K) | bits`` with an even ``K`` is the flags word the low
+    instruction wrote: its term of the earlier flags clears bit 0, so a mask
+    by one keeps the value the unwrapped ``flags & 1`` had.
+    """
+    constant: object
+    mask: object
+    term: object
+    variable: object
+    while isinstance(value, CTypeCast):
+        value = value.expr
+    if not isinstance(value, CBinaryOp) or value.op != "Or":
+        return None
+    for term in (value.lhs, value.rhs):
+        while isinstance(term, CTypeCast):
+            term = term.expr
+        if not isinstance(term, CBinaryOp) or term.op != "And":
+            continue
+        for variable, constant in ((term.lhs, term.rhs), (term.rhs, term.lhs)):
+            mask = _constant_int_8616(constant)
+            if mask is None or mask & 1:
+                continue
+            while isinstance(variable, CTypeCast):
+                variable = variable.expr
+            if isinstance(variable, CVariable):
+                return value, variable
+    return None
+
+
+@cython.ccall
+def _folded_flags_variable_8616(value: object) -> CVariable | None:
+    """Return the flags variable of a word the native simplifier folded into its one carry mask.
+
+    The word is read through the variable that survived the fold, not through
+    an assignment of its own.
+    """
+    folded = _folded_flags_8616(value)
+    return None if folded is None else folded[1]
+
+
+def folded_flags_definition_8616(node: object) -> tuple[object, ...]:
+    """Return the definition nodes of a carry mask that holds its folded flags word, or an empty tuple.
+
+    The native simplifier writes a flags word that is read once into that
+    read. The word below the mask is then the reaching definition of the
+    masked value, and its nodes are what a carrier assignment would have
+    offered. A second mask may wrap the first.
+    """
+    value: object
+    folded: tuple[CBinaryOp, CVariable] | None
+    value = _masked_value_8616(node)
+    for _depth in range(2):
+        folded = _folded_flags_8616(value)
+        if folded is not None:
+            return (folded[0], *_iter_c_nodes_deep_8616(folded[0]))
+        value = _masked_value_8616(value)
+    return ()
 
 
 @cython.ccall

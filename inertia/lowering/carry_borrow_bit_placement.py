@@ -30,6 +30,7 @@ from .carry_borrow_bit_ast import (
     carry_bit_carrier_closure_8616,
     carry_bit_occurrences_8616,
     finalize_low_arithmetic_copies_8616,
+    folded_flags_definition_8616,
     inlined_carry_bit_occurrences_8616,
     prune_dead_carry_bit_carriers_8616,
 )
@@ -177,10 +178,11 @@ def _materialize_orphaned_carry_uses_8616(
     source: WideCarryBorrowValue8616,
     fact: CarryBorrowBitLoweringFact8616,
     ownership: CFGOwnershipArtifact,
-    occurrences: object,
+    occurrences: tuple[CarryBitOccurrence8616, ...],
 ) -> CarryBorrowBitLoweringResolution8616:
     """Replace exact high-site masks whose owned definitions were structured away."""
     definitions: object
+    folded: object
     key: object
     occurrence: object
     for occurrence in occurrences:
@@ -203,7 +205,13 @@ def _materialize_orphaned_carry_uses_8616(
                 fact=fact,
             )
     nodes = tuple(_iter_c_node_occurrences_8616(root))
-    predicate = carry_bit_predicate_from_arithmetic_8616(nodes, fact, ownership)
+    # A mask can hold the flags word the native simplifier folded into its single read: that word is then
+    # the reaching definition of the masked value, as a carrier assignment would have been.
+    folded = tuple(folded_flags_definition_8616(occurrence.node) for occurrence in occurrences)
+    if all(folded):
+        predicate = carry_bit_predicate_8616(folded, fact, ownership)
+    else:
+        predicate = carry_bit_predicate_from_arithmetic_8616(nodes, fact, ownership)
     if isinstance(predicate, CarryBorrowBitLoweringFailure8616):
         return refused_carry_borrow_bit_lowering_8616(
             source,

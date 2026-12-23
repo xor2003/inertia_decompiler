@@ -67,7 +67,10 @@ from inertia.semantics.callsite_summary import (
     CallerReturnUseVerdict8616,
     record_caller_return_use_evidence_8616,
 )
-from inertia.structuring.register_dependencies import resolve_same_block_data_register_dependencies_8616
+from inertia.structuring.register_dependencies import (
+    expression_reads_register_8616,
+    resolve_same_block_data_register_dependencies_8616,
+)
 from inertia.structuring.wide_return_values import combine_word_return_sources_8616
 
 from .ailment_variant_access import (
@@ -398,7 +401,15 @@ def _resolve_same_block_tmp_source_8616(
     *,
     before_index: cython.longlong,
     depth: cython.longlong = 0,
+    keep_reads_of: tuple[cython.longlong, cython.longlong] | None = None,
 ) -> object:
+    """Resolve one temporary to its source; a read of ``keep_reads_of`` stays the temporary it is.
+
+    A temporary that holds a read of the register the producer writes is the
+    value before that statement. Left as a temporary it keeps that position
+    for SSA; resolved to the register it would name the written value at the
+    return.
+    """
     src: object
     tmp_idx: object
     if depth > 8 or not isinstance(expr, ailment.Expr.Tmp):
@@ -411,7 +422,13 @@ def _resolve_same_block_tmp_source_8616(
         if src is None:
             continue
         if isinstance(src, ailment.Expr.Tmp):
-            return _resolve_same_block_tmp_source_8616(src, statements, before_index=idx, depth=depth + 1)
+            return _resolve_same_block_tmp_source_8616(
+                src, statements, before_index=idx, depth=depth + 1, keep_reads_of=keep_reads_of
+            )
+        if keep_reads_of is not None and expression_reads_register_8616(
+            src, reg_offset=keep_reads_of[0], reg_size=keep_reads_of[1]
+        ):
+            return expr
         return src
     return expr
 
@@ -423,16 +440,21 @@ def _resolve_same_block_tmps_in_expr_8616(
     *,
     before_index: cython.longlong,
     depth: cython.longlong = 0,
+    keep_reads_of: tuple[cython.longlong, cython.longlong] | None = None,
 ) -> object:
     child: object
     attr: object
     if depth > 8 or expr is None:
         return expr
     if isinstance(expr, ailment.Expr.Tmp):
-        resolved = _resolve_same_block_tmp_source_8616(expr, statements, before_index=before_index, depth=depth)
+        resolved = _resolve_same_block_tmp_source_8616(
+            expr, statements, before_index=before_index, depth=depth, keep_reads_of=keep_reads_of
+        )
         if resolved is expr:
             return expr
-        return _resolve_same_block_tmps_in_expr_8616(resolved, statements, before_index=before_index, depth=depth + 1)
+        return _resolve_same_block_tmps_in_expr_8616(
+            resolved, statements, before_index=before_index, depth=depth + 1, keep_reads_of=keep_reads_of
+        )
 
     copy = _copy_ail_expr_8616(expr)
     for attr in ("addr", "operand", "expr"):
@@ -443,7 +465,9 @@ def _resolve_same_block_tmps_in_expr_8616(
             setattr(
                 copy,
                 attr,
-                _resolve_same_block_tmps_in_expr_8616(child, statements, before_index=before_index, depth=depth + 1),
+                _resolve_same_block_tmps_in_expr_8616(
+                    child, statements, before_index=before_index, depth=depth + 1, keep_reads_of=keep_reads_of
+                ),
             )
         except Exception:
             pass
@@ -452,7 +476,9 @@ def _resolve_same_block_tmps_in_expr_8616(
             operand_view = cast(AilOperands8616, copy)
             operands = operand_view.operands
             operand_view.operands = [
-                _resolve_same_block_tmps_in_expr_8616(child, statements, before_index=before_index, depth=depth + 1)
+                _resolve_same_block_tmps_in_expr_8616(
+                    child, statements, before_index=before_index, depth=depth + 1, keep_reads_of=keep_reads_of
+                )
                 for child in iter(operands)
             ]
         except Exception:
@@ -660,17 +686,52 @@ def _terminal_candidate_blocked_8616(statements: object, idx: cython.longlong) -
 
 
 @cython.ccall
+def _register_assigned_before_8616(
+    statements: Sequence[object], before_index: cython.longlong, *, reg_offset: cython.longlong, reg_size: cython.longlong,
+) -> cython.bint:
+    """Return whether an exact assignment to one register view precedes an index of a block."""
+    index: cython.longlong
+    for index in range(before_index - 1, -1, -1):
+        if _register_assignment_source_8616(statements[index], reg_offset=reg_offset, reg_size=reg_size) is not None:
+            return True
+    return False
+
+
+@cython.ccall
+def _kept_register_read_8616(
+    statements: Sequence[object], before_index: cython.longlong, *, reg_offset: cython.longlong, reg_size: cython.longlong,
+) -> tuple[cython.longlong, cython.longlong] | None:
+    """Return the register view an inlined source keeps read as a temporary before an index of a block.
+
+    The old value of an in-place update stays the temporary that read it,
+    unless an earlier statement of the block assigned the register.
+    """
+    if _register_assigned_before_8616(statements, before_index, reg_offset=reg_offset, reg_size=reg_size):
+        return None
+    return (reg_offset, reg_size)
+
+
+@cython.ccall
 def _resolve_terminal_src_8616(
     self: object,
     src: object,
-    statements: object,
+    statements: Sequence[object],
     idx: cython.longlong,
     reg_offset: cython.longlong,
     reg_size: cython.longlong,
 ) -> object:
-    """Inline same-block tmp/register reads inside a terminal source expression."""
-    src = _resolve_same_block_tmp_source_8616(src, statements, before_index=idx)
-    src = _resolve_same_block_tmps_in_expr_8616(src, statements, before_index=idx)
+    """Inline same-block tmp/register reads inside a terminal source expression.
+
+    A temporary that reads the register the producer writes, where no earlier
+    statement of the block assigned that register, stays a temporary: it is
+    the value before the statement, and only SSA may bind it to its version
+    at the return. With an earlier assignment the read resolves to it as
+    before.
+    """
+    keep_reads_of: tuple[cython.longlong, cython.longlong] | None
+    keep_reads_of = _kept_register_read_8616(statements, idx, reg_offset=reg_offset, reg_size=reg_size)
+    src = _resolve_same_block_tmp_source_8616(src, statements, before_index=idx, keep_reads_of=keep_reads_of)
+    src = _resolve_same_block_tmps_in_expr_8616(src, statements, before_index=idx, keep_reads_of=keep_reads_of)
     return _resolve_same_block_register_reads_in_expr_8616(
         self,
         src,
@@ -689,7 +750,14 @@ def _terminal_register_candidates_8616(
     reg_size: cython.longlong,
     max_insn_distance: cython.longlong,
 ) -> tuple[list[tuple[cython.longlong, cython.longlong, object]], cython.bint]:
-    """Collect ``(ins_addr, block_id, src)`` candidates producing the register."""
+    """Collect ``(ins_addr, block_id, src)`` candidates producing the register.
+
+    A candidate's source is inlined into the return, which reads it after the
+    producer. The old register read of an in-place update is already a
+    temporary; a source whose other registers a later statement rewrites is
+    left to the return maker's dependency check, which then captures the
+    register at the return instead of moving the producer past it.
+    """
     graph_block: object
     ins_addr: object
     src: object
@@ -748,6 +816,8 @@ def _find_terminal_register_source_8616(
     return _materialize_return_stack_load_8616(self, _copy_ail_expr_8616(best[2]))
 
 
+
+
 def _find_reaching_register_source_8616(
     self: object,
     block: object,
@@ -783,8 +853,10 @@ def _find_reaching_register_source_8616(
                 pred_stmt = statements[idx]
                 src = _register_assignment_source_8616(pred_stmt, reg_offset=reg_offset, reg_size=reg_size)
                 if src is not None:
-                    src = _resolve_same_block_tmp_source_8616(src, statements, before_index=idx)
-                    src = _resolve_same_block_tmps_in_expr_8616(src, statements, before_index=idx)
+                    keep_reads_of: tuple[cython.longlong, cython.longlong] | None
+                    keep_reads_of = _kept_register_read_8616(statements, idx, reg_offset=reg_offset, reg_size=reg_size)
+                    src = _resolve_same_block_tmp_source_8616(src, statements, before_index=idx, keep_reads_of=keep_reads_of)
+                    src = _resolve_same_block_tmps_in_expr_8616(src, statements, before_index=idx, keep_reads_of=keep_reads_of)
                     src = _resolve_same_block_register_reads_in_expr_8616(
                         self,
                         src,
