@@ -451,7 +451,9 @@ minutes on this host (`gates3/`, `gates4/`); a second run on the final tree
 was stopped at the user's request (`gates5/`). The verification scope of this
 work is therefore the unit tests in four workers (450 passed, 3 skipped in
 534 s under host load, `final7/summary.txt`) and one full
-function decompilation (the opt-in test above). The commands are in the
+function decompilation (the opt-in test above). The committed tree
+`08b0eef75` alone passes that scope in a separate worktree (the unit tests in
+147 s, `final8/summary.txt`). The commands are in the
 "Fast check" section of `tools/dev/semantic_replay/README.md`. The user accepted
 this scope for G02 of the plan on 23 December 2026; the note of that item
 records it.

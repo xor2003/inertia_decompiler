@@ -209,6 +209,7 @@ on this host):
 ```sh
 # unit tests of the harness and its owners: 450 passed, 3 skipped;
 # 4 min 41 s serially at host load about 1,
+# 2 min 27 s with four workers at host load about 6,
 # 8 min 54 s with four workers under other work at host load 10-17
 ./.venv/bin/python -m pytest tools/dev/tests/test_semantic_replay*.py \
   tests/validation/test_x86_16_symbolic_region.py tests/validation/test_x86_16_symbolic_obligation.py \
@@ -222,6 +223,10 @@ on this host):
 INERTIA_SEMANTIC_REPLAY_REAL_BASELINE=1 ./.venv/bin/python -m pytest \
   tools/dev/tests/test_semantic_replay_baseline.py::test_the_real_function_places_the_recorded_cause_as_the_record_states -q
 ```
+
+Both commands need the native VEX lifter built in the checkout, as every
+decompiler test does (the main `README.md`); a fresh checkout builds it first
+with `tools/dev/build_cython_vex.py`.
 
 The real function costs the minutes itself: the same decompilation takes 452 s
 with the pass observer recording boundaries only, and the sweep of 21 December
