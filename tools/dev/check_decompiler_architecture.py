@@ -1571,6 +1571,7 @@ _PROMOTED_TYPED_FILES = (
     "inertia/ir/real16_path_memory8616.py",
     "inertia/ir/real16_initial_memory8616.py",
     "inertia/ir/real16_wide_multiply8616.py",
+    "inertia/ir/register_frame_offset8616.py",
     "inertia/ir/scoped_control_obligations.py",
     "inertia/frontend/x86_16/mz_static_boot.py",
     "inertia/alias/bp_preservation.py",

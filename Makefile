@@ -3355,6 +3355,10 @@ QA_RUFF_TARGETS += inertia/lowering/self_xor_zero_identities.py tests/lowering/t
 QA_PYTEST_TARGETS += tests/lowering/test_x86_16_self_xor_zero_identities.py
 QA_TYPED_FILES += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ada_script/signatures.py tools/ada_script/contracts.py
 QA_RUFF_TARGETS += tools/ada_script/__init__.py tools/ada_script/cli.py tools/ada_script/signatures.py tools/ada_script/contracts.py tests/integration/test_ada_signature_integration.py
+# A string instruction's index register related to the frame base from the typed rows of its block.
+QA_TYPED_FILES += inertia/ir/register_frame_offset8616.py
+QA_RUFF_TARGETS += inertia/ir/register_frame_offset8616.py tests/ir/test_x86_16_register_frame_offset.py
+QA_PYTEST_TARGETS += tests/ir/test_x86_16_register_frame_offset.py
 
 QA_TYPED_FILES +=
 QA_RUFF_TARGETS +=
