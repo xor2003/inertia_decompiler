@@ -18,6 +18,7 @@ from archinfo import arch_from_id
 from cle.backends import Blob, register_backend
 
 from .arch_86_16 import Arch86_16
+from .mz_load_source import refuse_unloadable_mz_8616
 import dataclasses
 
 __all__ = ("DOSMZ", "DOSMZHeader", "MZSegmentSpan")
@@ -99,6 +100,11 @@ class DOSMZ(Blob):  # type: ignore[misc, unused-ignore] # dynamic CLE backend ba
             raise ValueError("DOSMZ expects binary path and binary stream")
         stream = cast(BinaryIO, args[1])
         header = DOSMZHeader.from_stream(stream)
+        if offset is None:
+            # The MZ format owner refuses an unloadable file here, at the
+            # loader boundary and with a typed cause, before a byte is mapped.
+            stream.seek(0)
+            refuse_unloadable_mz_8616(stream.read())
         image_offset = header.header_paragraphs * 0x10 if offset is None else offset
         load_base = cast(int, kwargs.pop("base_addr", self.DEFAULT_LOAD_BASE))
         image_end = self._image_end_linear(stream, image_offset, load_base)

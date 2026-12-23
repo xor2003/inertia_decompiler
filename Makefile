@@ -5114,7 +5114,9 @@ vulture:
 # discovery owner lazily imports inertia/cli/borland_mangling.py. The pytest_runtime
 # hook is registered by root conftest, outside the scan roots. Scanning those
 # root scripts directly is not viable: it activates repo-root Makefile/path-name
-# reachability, which collapses the report to almost nothing.
+# reachability, which collapses the report to almost nothing. The semantic
+# replay harness runs as a Python module and its capture hook
+# (capture_site/sitecustomize.py) is loaded by the interpreter itself.
 unused-python-files:
 	$(Q)npm_config_cache="$(CURDIR)/.cache/npm-cache" $(BASTA) --categories unused-file --workers 3 --no-colors \
 		--entry '**/direct_request_fast_path.py' \
@@ -5122,6 +5124,8 @@ unused-python-files:
 		--entry '**/pytest_directory_cache.py' \
 		--entry '**/pytest_live_failures.py' \
 		--entry '**/pytest_runtime.py' \
+		--entry '**/semantic_replay/__main__.py' \
+		--entry '**/semantic_replay/capture_site/sitecustomize.py' \
 		inertia tools tests
 
 lizard:

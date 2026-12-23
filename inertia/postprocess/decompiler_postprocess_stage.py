@@ -195,6 +195,7 @@ from inertia.pipeline.call_stack_input_outcome import (
 from inertia.pipeline.contracts import assert_pipeline_contracts_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.pipeline.invariants import format_invariant_report_8616, validate_before_rewrite_8616
+from inertia.pipeline.pass_observers import observed_pass_runner_8616
 from inertia.pipeline.result_contracts import require_optional_result_type_8616, require_result_type_8616
 from inertia.pipeline.structured_ast_generation import structured_ast_generation_8616
 from inertia.postprocess import decompiler_postprocess as _post
@@ -13146,12 +13147,15 @@ def _postprocess_codegen_8616(project: StructuredAstValue, codegen: StructuredAs
                 flush=True,
             )
 
-        if not _postprocess_run_bootstrap_steps_8616(project, codegen, skip_names, run.apply_step_8616):
+        # One lookup per function: without an attached diagnostic observer the
+        # per-pass runner is handed on unchanged.
+        apply_pass = observed_pass_runner_8616("postprocess", project, codegen, run.apply_step_8616)
+        if not _postprocess_run_bootstrap_steps_8616(project, codegen, skip_names, apply_pass):
             return _complete_postprocess_8616()
-        if not _postprocess_run_optimization_step_8616(project, codegen, per_pass_validation_enabled, run.apply_step_8616):
+        if not _postprocess_run_optimization_step_8616(project, codegen, per_pass_validation_enabled, apply_pass):
             return _complete_postprocess_8616()
 
-        _postprocess_run_pass_specs_8616(project, codegen, pass_specs, trace_func_addr, run.apply_step_8616)
+        _postprocess_run_pass_specs_8616(project, codegen, pass_specs, trace_func_addr, apply_pass)
         _regenerate_final_postprocess_text_8616(codegen, transaction_state, trace_func_addr)
         return _complete_postprocess_8616()
 

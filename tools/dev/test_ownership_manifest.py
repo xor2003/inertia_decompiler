@@ -3629,6 +3629,18 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         ),
     ),
     TestOwnershipRule(
+        owner="x86-16-symbolic-region-encoding",
+        paths=(
+            "inertia/validation/symbolic_encoding.py",
+            "inertia/validation/symbolic_region.py",
+            "inertia/validation/symbolic_obligation.py",
+        ),
+        tests=(
+            "tests/validation/test_x86_16_symbolic_region.py",
+            "tests/validation/test_x86_16_symbolic_obligation.py",
+        ),
+    ),
+    TestOwnershipRule(
         owner="x86-16-call-stack-input-authority",
         paths=(
             "inertia/lowering/call_stack_inputs.py",

@@ -3784,6 +3784,9 @@ _PROMOTED_TYPED_FILES = (
     "inertia/validation/gp_capture_values.py",
     "inertia/validation/typed_constant_values.py",
     "inertia/validation/validation_call_stack_inputs.py",
+    "inertia/validation/symbolic_encoding.py",
+    "inertia/validation/symbolic_region.py",
+    "inertia/validation/symbolic_obligation.py",
     "inertia/widening/pair_type_contracts.py",
     "inertia/widening/widening_subview_copyprop_applicability_8616.py",
 )

@@ -183,6 +183,18 @@ def empty_machine_uninitialized_stack_reads_8616(
     )
 
 
+def _bit_8616(index: int) -> int:
+    """Return the mask of one byte index as an exact Python integer.
+
+    The compiled owner infers a C integer for a shift count and evaluates a
+    shifted literal as a machine ``int``: from bit 31 on that overflows, so a
+    function with many frame bytes lost the assigned bytes of its block
+    entries. The operand stays a Python object in the compiled owner (an
+    annotation does not type it), so the shift is a Python operation.
+    """
+    return 1 << index
+
+
 @cython.ccall
 def _frame_address_bytes_8616(address: object) -> tuple[cython.longlong, cython.longlong] | None:
     """Return ``(first offset, size)`` of a STABLE SS frame address.
@@ -252,7 +264,7 @@ def _classify_rows_8616(layout: _BlockLayout8616) -> _ClassifiedRows8616:
                 if index is None:
                     index = len(byte_index)
                     byte_index[current] = index
-                mask |= 1 << index
+                mask |= _bit_8616(index)
             classified_count += 1
             materialized_count += 1
             rows.append((instr.addr, instr.op == "STORE", mask))
@@ -279,7 +291,7 @@ def _assigned_at_exits_8616(
     A forward must-analysis: a byte is assigned at a block entry only when
     every reachable predecessor assigned it at that predecessor's exit.
     """
-    full = (1 << total) - 1
+    full = _bit_8616(total) - 1
     entry = layout.ordered[0]
     stores_all: dict[cython.longlong, int] = dict.fromkeys(builtins.iter(layout.ordered), 0)
     for addr in builtins.iter(layout.ordered):
@@ -317,7 +329,7 @@ def _block_spans_8616(
     open_loads: dict[cython.longlong, cython.longlong] = {}
     for instruction_addr, is_store, mask in builtins.iter(rows):
         for index in range(total):
-            bit = 1 << index
+            bit = _bit_8616(index)
             if not mask & bit:
                 continue
             offset = reverse_index[index]
@@ -352,7 +364,7 @@ def collect_machine_uninitialized_stack_reads_8616(
     classified = _classify_rows_8616(layout)
     total = len(classified.byte_index)
     out_state = _assigned_at_exits_8616(layout, classified.events, total)
-    full = (1 << total) - 1
+    full = _bit_8616(total) - 1
     reverse_index = {index: offset for offset, index in builtins.iter(classified.byte_index.items())}
     spans: dict[cython.longlong, dict[cython.longlong, list[_Span8616]]] = {}
     for addr in builtins.iter(layout.ordered):

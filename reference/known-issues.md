@@ -1,5 +1,511 @@
 # Known issues and acceptance blockers
 
+### Semantic replay B0 slice: exact-width symbolic obligations, comparator defects, open families (2026-12-21)
+
+The symbolic owner for transformation checks now lives in validation:
+`symbolic_encoding.py`, `symbolic_region.py` and `symbolic_obligation.py`
+encode a straight-line typed region over exact-width bit-vectors with a
+definedness mask, decide one obligation with typed statuses and return a
+decoded witness. The development harness `tools/dev/semantic_replay/` lifts
+raw bytes through the existing frontend, builds typed mutants, replays a
+witness through the existing Unicorn owner, compares it with a hand-written C
+reference and reduces a padded reproducer. It is not wired into pipeline
+boundaries: nothing yet extracts the before/after IR pair of a real stage.
+
+Baseline failure (B01). One clean-worker decompile of STRVAL.EXE 0x1fdf
+(msc51-small `struct_value_abi` cell, HEAD `be63aa309` plus a dirty tree) is
+recorded twice. First typed cause: `Postprocess validation changed —
+discarding postprocessed C, emitting pre-postprocess C: postprocess
+whole-tail validation [live_out] failed: def_use: uninitialized-read:stack-
+local:SS:BP-0x14:size2, SS:BP-0xe:size2, SS:BP-0x8:size2 (last_pass=
+_normalize_boolean_not_hygiene_8616, failure_pass=None)`. The isolated flag
+cleanup and the direct stack move salvage are then rejected with the same
+cause (raw 42, classified 7, materialized 7) and the render refresh replay
+refuses with `lost_stack_slots=('bp-0x24', 'bp-0xa', 'bp-0xc', 'bp-0xe')`.
+Under a 120 s budget the family is `status=timeout stage=decompilation
+validation=failed` with tail validation `uncollected`, `coverage=0 missing=2`
+(135 s at load 2.4–3.9); under 600 s it completes in 112 s at load near 1.
+Three instrumented reruns issue zero z3 solver checks (budget 120 s: 134.0 s
+and 134.3 s, timeout family; budget 600 s: 121.6 s, completing family), so
+the existing verdict on this case is reached without the SMT comparator.
+The cause is budget-sensitive and its evidence is memory (`SS:BP` locals),
+which the new symbolic owner cannot encode yet. Owner: the postprocess and
+validation boundary. Closure: a symbolic before/after pair of the postprocess
+stage that reproduces the three uninitialized reads. Evidence under
+`.cache/agent-tool-output/semantic-replay/b01/`.
+
+Comparator defects (`inertia/validation/canonicalize.py`, owner validation).
+`equivalent_expr_8616` compares C ASTs. `_structural_equal` returns equal past
+depth 16 whatever the leaves, so two different expressions deeper than 16 are
+reported EQUIVALENT, which is unsound. `_smt_equivalent` maps `True` to
+`z3.IntVal(1)`, uses unbounded `z3.Int` for fixed-width 16-bit operations and
+lets unknown, timeout and an unavailable z3 all collapse into DIFFERENT.
+Closure: typed statuses and exact-width terms. Until then an EQUIVALENT
+result deeper than 16 is not evidence. Demonstrations:
+`.cache/agent-tool-output/semantic-replay/probe/b02_solver_outcomes.log`.
+
+Open fixture families. Memory and call fixtures refuse before their effect
+instruction with `register ds cannot be read as a 2-byte view` and `register cs
+cannot be read as a 2-byte view`: segment registers have no symbolic storage.
+A conditional-branch fixture refuses with `storage size 0 is not a supported
+scalar width` on a `MOV` whose argument is a raw `Iex_ITE` left by the IR
+importer (suspected owner `inertia/ir/vex_import.py`; closed when the importer
+lowers it to a typed select or refuses it). LOAD, STORE, CJMP, CALL and RET
+stay `unsupported_effect`. Evidence:
+`.cache/agent-tool-output/semantic-replay/probe/b03_refusals.log`.
+
+Pre-existing gates at HEAD `be63aa309`. The full architecture scan reports 281
+violations, none in the new modules, so
+`test_decompiler_architecture_check.py::test_current_decompiler_architecture_contract_is_clean`
+fails. `test_components.py::test_catalog_covers_owned_modules` fails for three
+unowned tests: `tests/ir/test_callee_byte_census_settlement.py`,
+`tests/ir/test_near_call_callee_scope.py` and
+`tests/ir/test_feasibility_crossing_settlement.py`. `make quality-dev` stops
+at `ruff` and reports 20303 `ty-dev` diagnostics on the typed inventory at
+this revision plus the dirty tree; a direct `ty` run on the new modules and
+harness is clean. The angr import chain emits a
+`uefi_firmware/structs/uefi_structs.py:202` DeprecationWarning, seen as one
+pytest warning.
+
+Harness limits. A reduced reproducer is a typed slice, not runnable bytes. It
+keeps the earliest cause and lists the observations on which the reduced
+source departs from the original (`changed_observations`), so a secondary
+difference may leave the pair. Replay agreement is evidence for the executed
+state only, never a proof status.
+
+### Semantic replay: real-input placement, coverage by representation, witness replay, executed emitted C (2026-12-22)
+
+B01 corrected by the real pass capture. The opt-in seam
+`inertia/pipeline/pass_observers.py` hands the per-pass runner of the
+structuring and rewrite stages to a diagnostic observer; a normal run attaches
+none and pays one module lookup per pass body (median 0.24–0.29 µs per body at
+host load 1.4, `.cache/agent-tool-output/semantic-replay/probe/seam_overhead.log`;
+capture on and off give identical worker output). The two-stage capture of
+STRVAL.EXE 0x1fdf records 38 structuring pass bodies and 97 rewrite passes: all
+three reads (`SS:BP-0x14`, `BP-0xe`, `BP-8`) are present before the first
+structuring pass (`_cross_entry_cfg_grouping_8616`) and neither stage
+introduces them. The recorded placement is `before_checked_stages`, and the
+decompile core before the structuring loop (lift, IR import, alias, widening,
+types, lowering) is the first unchecked stage. The earlier owner hypothesis
+"postprocess and validation boundary" is withdrawn; the defect itself is open.
+The capture issues no solver check. Evidence:
+`.cache/agent-tool-output/semantic-replay/b01/capture-1fdf-b/` (`capture.jsonl`,
+`capture.json`, `placement.txt`) and the opt-in test
+`test_the_real_function_places_the_recorded_cause_as_the_record_states`
+(passed, 653 s, `b01/optin_real_capture_test.log`).
+
+F01 coverage by representation. The `coverage` command derives from the
+obligation results of every fixture whether raw bytes went through the real
+frontend, whether the typed comparison detected the mutant and whether the
+replay owner reproduced its witness; a typed-only mutant counts for typed IR
+alone. The report on this tree is `complete=True byte_lifted=16`
+(`probe/coverage_debug7.log`). Two fixture defects were found and fixed on the
+way. `ss-ds-override` bound `ds` and `ss` to one segment value, so the spaces
+shared one backing and the override changed only the space of the load; `ds` is
+now bound one window apart and both vectors hold different bytes through each
+segment. `push-pop` differs in `sp` alone and the witness replay compared
+`ax`–`dx` and the flags only; it now compares every register the owner exposes
+at the return.
+
+Witness replay. The replay owner reports registers at the return, while the
+frame is still on the stack; `at_return_8616` is the one owner of that rule for
+the vectors and for the witness predictions. A published witness prefers a
+model whose difference is a register difference (straight regions) or whose
+source path returns (path sets), because the owner cannot observe the identity
+of an event or the state at which a bounded loop is cut; the queries that chose
+the model stay with the attempt (`; obligation witness-model` in `query.smt2`)
+and the decision is published as `witness:registers:…` or
+`witness:returning-path:…`. Before that, the loop witness depended on which
+model the solver happened to return. `run_case` also raised `UnboundLocalError`
+for any case without a counterexample; fixed and covered.
+
+Lifted-IR observation for lemma sites. The imported IR computes flags lazily:
+`inc` between `add` and `adc` lifts to three instructions with no flags write
+(the carry is read from the add, which is right since INC preserves CF), and
+`or ax, ax` between them removes the add's flags write entirely, so no
+ADD/ADC pair exists in that typed region.
+
+Emitted C of the ADD/ADC fixture computes a wrong result (new defect, open).
+The real function worker on the five-byte blob `01 d8 11 ca c3`
+(`--addr 0x1000 --blob --base-addr 0x1000 --entry-point 0x1000 --c-target
+portable-flat --api-style modern`, empty signature catalog) emits
+`return ((uint32_t)((inertia_edx & 0xffff) + (inertia_ecx & 0xffff) + (carry) +
+(inertia_ecx & 0xffff) + (carry)) << 16) | ((inertia_eax & 0xffff) +
+(inertia_ebx & 0xffff) + (inertia_ebx & 0xffff));`: every operand of both
+halves is added twice. Appended with a fixed-width driver, compiled by host gcc
+and executed for ax=0xFFFF bx=1 cx=0 dx=0, it returns 196609 (`0x30001`); the
+machine result is ax=0, dx=1 (`0x00010000`), which the typed-IR comparison of
+the same bytes predicts. First failing contract: the emitted return expression
+of a function that returns a register pair. Owner not yet localized (emission:
+lowering or return-chain structuring). Evidence:
+`.cache/agent-tool-output/semantic-replay/probe/emitted/adc16_emitted.c` and
+`adc16_compile_run4.log`. The `check-c` command executes an emitted unit with a
+fixed-width driver (`tools/dev/semantic_replay/emitted_c.py`). The unit the
+worker emits for the same fixture under its published witness returns
+`0x6476fec2` where the reference is `0x09e6cff28` from the portable-flat host
+build and from the MS C 5.1 small and the Borland 3.1 small and large builds
+of the `msc-dos` unit (`probe/emitted/real_units_debug.log`), so the defect is
+in the emission and not in one compiler. The strict expected failures in
+`tools/dev/tests/test_semantic_replay_emitted_c.py` keep it visible until it
+is fixed. `msc51-large` is blocked: the existing toolchain owner refuses the
+EXEPACK program its linker produces (`exe packed with exepack`), so that
+profile stays open; its owner is the profile's link line or the toolchain's
+artifact policy, not this harness.
+
+Pre-existing at HEAD `be63aa309`, outside this work. The architecture scan
+reports three findings in modules this work does not touch:
+`inertia/cli/rizin_mz_coordinates.py` (module docstring lacks the layer header),
+`inertia/validation/tail_validation.py` (field access after `CStatements`
+narrowing must use dot access) and `inertia/structuring/return_chains.py`
+(`getattr(codegen, ...)` where `codegen.cfunc` is typed); the committed checker
+reports the same three (`.cache/agent-tool-output/semantic-replay/arch_check_head.log`). The CLI owner modules
+run 78 failed / 358 passed / 53 skipped with no MZ module in any traceback
+(`cli_owner_tests_after.log`).
+
+### Semantic replay: durable sweeps and typed reports (2026-12-22)
+
+Sweeps run each case in a fresh interpreter. The first thread-pool design
+shared z3 expressions between worker threads; concurrent formatting of one
+expression (`Z3_ast_to_string`) crashed the process, so
+`tools/dev/semantic_replay/sweep.py` runs a command per case and never shares
+solver state (`sweep.py`, module docstring). The first barrier injection also
+never fired: the sweep handed a worker only the publication point while the
+hook read `case:point[:action]`, and a mismatch returned no hook silently. An
+injection is now one typed record (`BarrierInjection8616`) with one parser; a
+specification that names another case is refused. Scheduling submits a case
+only after an earlier one settled, so nothing starts after an interruption or
+a resource failure; cancelling queued futures raced with the pool. The progress
+staging file was named after the process, so two writers in one process shared
+it; every writer now stages under a name of its own. Evidence:
+`.cache/agent-tool-output/semantic-replay/sweep/tests_full2.log` (25 passed),
+`probe/sweep_timings.log` (real sweep: cold 3 executed, first durable result
+before completion, warm 3 reused, interrupted exit 3, resumed 3 reused; host
+load 15–17, so the times are void as evidence).
+
+The `report` command (`tools/dev/semantic_replay/summary.py`) selects the
+newest verified final attempt of each case. Two rules were corrected on real
+records: a control obligation is judged by its expectation (a mutant that must
+show a counterexample and shows one is satisfied, as the classifier decided),
+and the focused cost of a group nothing of which ran is unknown, not zero, so
+a demonstrated difference ranks before a case that never ran. `undecided`
+counts terminal cases only. A final attempt that does not verify leaves its
+case without a result and the report invalid (exit 2); an older damaged
+attempt and an observing attempt are listed and decide nothing. Without a
+frozen inventory the requested totals are unavailable and nothing claims a
+missing case is required. Evidence:
+`.cache/agent-tool-output/semantic-replay/summary/tests_full2.log` (30
+passed, including a replay of the first actionable failure in a fresh
+process).
+
+The first differing observation depended on the solver's model (fixed,
+`inertia/validation/symbolic_obligation.py`). For the clobbered-carry
+candidate of `tools/dev/tests/test_semantic_replay_lemmas.py` a difference
+exists without `dx` (it can show in `flags` alone), so `first_observation`
+was whichever label the returned model made true: `dx` in one run and `flags`
+in another of the same test under host load 25
+(`gates/semantic_set.log`, 1 failed of 216). The owner now asks every
+observation before the shown one on its own and reports the earliest that can
+differ; an undecided question keeps the shown observation as the first known
+difference with its witness. Tests:
+`tests/validation/test_x86_16_symbolic_obligation.py` (`test_the_first_observation_is_the_earliest_one_that_can_differ_whatever_the_model_shows`,
+`test_a_real_counterexample_locates_its_first_observation_with_one_query_unless_an_earlier_observation_can_differ`).
+
+The first differing observation then still followed the contract order, which
+lists registers before events: the stack-cleanup mutants were reported at
+`sp`, the register that inherits the difference. It is now placed in program
+order. The typed events of `inertia/validation/symbolic_region.py` carry the
+position of their machine instruction, every observation carries an order
+(`SymbolicObservation8616.order`; the boundary follows every event) and the
+owner ranks the pairs by the source's order. Four detection points moved to
+the cause: `call-ret-cleanup` and `call-far-layout` to `load:0:offset`,
+`push-pop` to `load:2:offset` (the return address the `ret` reads from
+another slot) and `lea-address` to `load:0:data` (the added load). Two
+pairing defects surfaced under that rule and are fixed. Events were paired by
+their sequence number per kind, so an inserted load paired the `ret`'s loads
+with the new load and reported `load:0:space`: in regions that hold the same
+machine instructions (`regions_align_8616`) an event is now named by its site
+(machine instruction and number there) ranked over both sides, so an inserted
+or dropped event shifts no other; other regions keep sequence names. And the
+full contract of a pair came from the identity views, which cannot hold an
+event the candidate inserted: `paired_views_8616` builds it from the source
+encoder of the identity views and the candidate encoder. A missing access is
+one fact: its labels share one position on both sides and the contract order
+names its data. Asking one query per observation before the one the model
+shows raised the carry mutant from 2 to 12 queries (the `ret`'s six load
+labels and the exit rank before `dx`); the owner now asks one query over
+their disjunction and walks them one by one only when one of them can differ
+(`probe/costs_final.log`: 6 queries for the carry and the call case).
+Tests: `test_the_program_order_of_the_observations_decides_the_first_difference_not_the_contract_order`,
+`test_an_event_one_side_did_not_produce_is_ranked_where_the_other_side_produced_it`
+(obligation owner), `test_semantic_replay_slicing.py` (`slice versus whole`
+for every straight fixture, `a_dropped_store_keeps_every_store_event`).
+
+A reduction now decides the original pair again beside the reduced neighbor
+and mutant in one session, with the time of each (`reduce.py`,
+`reduced_records_8616`). Costs of the four fixture kinds are in
+`tools/dev/semantic_replay/README.md`; the time columns were taken at host
+load 20–23 and are void as evidence, the query counts are not.
+
+**Gates of the semantic-replay work (22 December).** On the settled tree the
+semantic-replay set passes (303 passed, 3 skipped, 4 strict expected failures;
+`.cache/agent-tool-output/semantic-replay/final/summary.txt`) with
+`make lint-iteration`, `ty`, a read-only Ruff pass over the Cython modules and
+`make test-ownership-check` at exit 0. Three integration gates are red for
+reasons outside this work and keep plan item G02 open. `make quality-fast` and
+`make quality-hard` exit 2 on repository-wide Ruff (4004 findings in 1077
+files) and ty (20312 diagnostics) debt, none in a file of this work; owners are
+the layers of the reported modules (`inertia/cli/cli_decompilation.py` alone
+carries 221 Ruff findings), to be worked through `make linters`. `make
+test-pipeline` exits 2 with 1900 passed, 41 failed and 61 errors against the
+baseline of 21 December (26 failed, 1976 passed; `gates-1221e`): the 23 extra
+failing tests (under `tools/dosunit/tests/` and three under `tests/cli/`) and
+all 61 setup errors carry a solver deadline (`JointReason.DEADLINE`,
+`PhysicalAccessReason.DEADLINE`) at host load 25–33, so they are void as
+defect evidence and need a rerun under load 2 (owners: the real16 proof owners
+under `tools/dosunit`). Six baseline failures pass today. One lizard warning
+remains in a test of this work
+(`test_semantic_replay_snapshots.py::test_capture_on_and_off_leave_the_same_output_diagnostics_and_solver_checks`,
+cyclomatic complexity 26).
+
+### Semantic replay: frame slots encode the real function, the recorded B0 cause is reproduced (2026-12-22)
+
+The validation's symbolic owner encodes frame memory now
+(`inertia/validation/symbolic_region.py`). `SymbolicFrameSlot8616` names one
+byte of the frame: the offset term is a frame register lane (`bp`, else `sp`)
+plus a constant, reached through `SS` or through a segment register the path
+loaded from `ss`; its `identity` is the validation's name form (`SS:BP-0x14`),
+the names of the register term take no part in the slot's equality and a frame
+register the path replaced starts another generation. A load event carries
+`frame` and `defined` (`True` proven stored, `False` no store can reach it,
+undecided when a store reaches it only under a condition the solver does not
+settle). A load at an offset no store resolved reads the entry array of its
+backing. A call contract may release the stack by the value of a register
+(`stack_release_view`, `_achkstk` answers in `ax`).
+
+`tools/dev/semantic_replay/frames.py` lifts the real function (STRVAL.EXE
+`main` 0x1fdf, 39 blocks) and encodes its all-equal path to the argument
+pushes as one named path (`paths.encode_named_path_8616`, 18 blocks, 73
+typed accesses, 65 of them frame accesses). The entry premises of that pair
+are part of the evidence: `cs = 0` (the frontend linear image), the direction
+flag clear at entry, `ds` on the backing of `ss` (startup 0x2144 `push ss; pop
+ds`) and a typed contract per callee. Under the credit rule of the validation's
+evidence owner (BP-relative stack stores only) 19 frame reads are undefined and
+they are exactly the recorded identities plus the padding byte no store writes:
+`SS:BP-0x8:size2` (0x2027, byte `BP-0x7`), `SS:BP-0x14:size1` (0x2047,
+0x2073), `SS:BP-0xe:size2` (0x2064, 0x208c, 0x20d1), `SS:BP-0x14:size2`
+(0x20da). In the machine-faithful view (every store counts) one read stays
+undefined, `SS:BP-0x8:size2`: the string copies stored `BP-0x14` and `BP-0xe`
+through `es` (0x2037–0x203a, 0x2043–0x2046), which the rule does not credit
+(25 stores). The IR-level evidence owner
+(`inertia/ir/machine_uninitialized_stack_reads.py`) agrees at every stack read
+it judges (unread bytes `(-7,)` at 0x2027, `(-14, -13)` at 0x20d1, `(-20, -19)`
+at 0x20da; stats raw 166, normalized 78, classified 78, materialized 78,
+failure 88, complete). The two views first disagree at 0x2036
+(`SS:BP-0x28:size2`, a segment register popped through `sp`) and first on a
+recorded slot at 0x2047. **B01/B0 is reproduced and localized; the defect
+stays open.** The cause is the frame-store credit of the IR-level evidence
+owner before the structuring loop: `_frame_address_bytes_8616` credits only a
+store addressed directly through `bp` in `SS`, so a copy through `es:di`
+after `push ss; pop es` (0x2037–0x203a) needs the alias layer to prove the
+storage identity before the owner credits it. Evidence:
+`.cache/agent-tool-output/semantic-replay/b04/frame_views.txt`, tests
+`tools/dev/tests/test_semantic_replay_frames.py` (3) and
+`tests/validation/test_x86_16_symbolic_region.py` (60).
+
+Two owner defects were found on the way and are fixed. (1) Compiled lane of
+the IR evidence owner: from 32 frame bytes on, stored bytes were reported
+unassigned while the source was right. The generated C evaluated
+`1 << total` with a C integer count (`__pyx_v_full = ((1 << __pyx_v_total) - 1)`;
+`int:` annotations are inert under the project's `annotation_typing=False`).
+The masks are built through an untyped operand now (`_bit_8616`); regression
+`tests/ir/test_machine_uninitialized_stack_reads.py::test_a_byte_stored_before_a_block_boundary_stays_assigned_with_many_frame_bytes`
+(red before, 12 passed after in the compiled lane;
+`.cache/agent-tool-output/semantic-replay/q04/owner_suite_before.log`,
+`owner_suite_after.log`, `owner_rebuild.log`), compiled-versus-source
+differential 0 differing lines of 76 scanned (was 24 of 76 failing;
+`q04/owner_compiled_lane*.txt`). The semantic set passes with this owner and
+the validation owners loaded from compiled modules and from source
+(`final4/summary.txt`). (2) The new symbolic
+owner returned the older value when a path stored a byte twice (write log
+folded newest-first); chronological fold and
+`test_the_latest_store_to_one_byte_is_what_a_read_returns`.
+
+Still open after this: the raw `Iex_ITE` importer gap above (the real
+function's blocks number temporaries per block, so the region-wide live-out
+sets of `encode_paths_8616` conflate them and keep the raw select live; the
+named-path encoding uses per-block liveness, the path-set encoding is
+unchanged); a store through `sp` and a read through `bp` of one byte stay
+`defined=None` while the two registers are not proven related.
+
+### Semantic replay: the emitted return of the ADD/ADC fixture agrees with its typed prediction (2026-12-22)
+
+The unit the real function worker emits for `01 d8 11 ca c3` (ADD AX,BX; ADC
+DX,CX; RET) disagreed with the typed prediction on host gcc and on three DOS
+profiles. At HEAD the C read each updated register twice
+(`((inertia_eax & 0xffff) + (inertia_ebx & 0xffff) + (inertia_ebx & 0xffff))`
+in the low word, the high word likewise) and the worker accepted it (exit 0,
+`status=ok`). Three owner defects, each with a red-before test:
+
+1. Return compatibility (`inertia/frontend/x86_16/decompiler_return_compat.py`,
+   the terminal source resolution): the source of an in-place register update
+   was inlined into the return and the old register read stayed a plain
+   register leaf after the defining statement, where SSA level 0 binds it to
+   the new value; the native single-use folding then exposed `old + src + src`.
+   A read of the returned register inside an inlined source now stays a
+   temporary (`inertia/structuring/register_dependencies.py`:
+   `expression_reads_register_8616`). A source whose other registers a
+   later statement rewrites stays a candidate: the return maker's
+   dependency check then captures the register at the return instead of
+   moving the producer past it, as before.
+   Tests `tests/frontend/test_x86_16_return_expression_preservation.py`,
+   `tests/structuring/test_x86_16_structuring_register_dependencies.py`; red run
+   with permissive predicates `c01/owner_tests_mutant.log` (4 failed, 4 passed).
+2. Carry placement (`inertia/lowering/carry_borrow_bit_ast.py`,
+   `carry_borrow_bit_placement.py`): once the carry was read once, the native
+   clinic folded the single-use flags word into its mask
+   (`((flags & 63274) | carry) & 1`); the matcher saw no `(flags & 1)`
+   (`carry_use_missing`), and after the matcher change the arithmetic fallback
+   found two low additions and no assigned low result (`carry_predicate_missing`,
+   exit 4, `c01/post3_adc16/`). The matcher now recognizes the folded word and
+   derives the predicate from its nodes. Test
+   `tests/lowering/test_x86_16_carry_borrow_bit_cfg_ownership.py::test_a_flags_word_folded_into_its_one_carry_mask_keeps_the_proven_carry`.
+3. Native C construction of a widening conversion
+   (`inertia/lowering/native_integer_operations.py`,
+   `lower_native_widening_conversion_8616`, installed by
+   `apply_native_widening_conversions_8616` in `native_integer_constants.py`):
+   the low word kept its carry into bit 16 (`observed 0x8001009c, reference
+   0x8000009c`). C evaluates word arithmetic on masked register lanes in a wider
+   integer, and the native cast of `Convert(16->32)` is `unsigned short ->
+   unsigned int (16 bits)`, a same-size cast of the 16-bit C type model, which
+   native cast cleanup removes (`c01/fresh27/hook.txt`). An AIL mask in the
+   return composition does not hold: the full AIL simplifier legally folds
+   `And(Convert, 0xffff)` and writes `(high + carry) * 0x10000 | (ax + bx)`
+   again, which is what the plain angr lane emits for the same bytes
+   (`c01/word/inprocess_probe.log`); production uses that lane for every
+   function that has a call, and the bounded fast-peephole lane only for leaf
+   functions without calls. Arithmetic below a wider conversion is therefore
+   reduced to its bits at C construction: an unsigned value by the all-ones
+   mask of its width (the idiom the native generator uses for a non-standard
+   width, and ordinary arithmetic for every later pass), a signed one by a
+   semantic cast that also extends the sign. A load, a variable, a literal, a
+   mask of the whole width and a shift are left as they are. Tests
+   `tests/frontend/test_x86_16_native_integer_operations.py` (red
+   `c01/word/native_red.log`, green `gates2/owner_tests.log`, one case executed
+   under host gcc), and the return of the fixture evaluated over four register
+   sets in the plain lane,
+   `tests/frontend/test_x86_16_return_expression_preservation.py::test_the_add_adc_fixture_return_evaluates_to_the_machine_result`.
+
+Two regressions of the first version of these repairs were caught by the
+pipeline gate (22:31 run, stopped when it filled the shared disk) and are
+fixed. (1) Refusing a source whose register a later statement rewrites
+pre-empted the return maker's dependency check, which captures the register at
+the return: `test_return_captures_ax_after_producer_dependencies_change` in
+`tests/semantics/test_x86_16_unobserved_return_maker.py` failed. (2) A semantic
+cast at C construction hid the loads below it from the lowering that names
+16-bit global loads: `g_2000 + g_2004` became
+`(uint16_t)(SEG_U16(...) + SEG_U16(...))` in
+`tests/frontend/test_x86_16_alu_effect_order.py`
+(`gates2/alu_probe.log` beside `gates2/alu_probe_noconvert.log`). A guarantee
+placed at C construction must use shapes the later passes already read.
+
+A third regression of that lowering was found on 23 December by the opt-in
+real-function placement test, which the default test set skips
+(`final5/optin_real_capture_test_red.log`: 1 failed). STRVAL.EXE `main`
+(0x1fdf) stopped before structuring with `GP stack-restore facts were
+classified but none materialized` (layer `stack_lowering`; 33 s instead of
+653 s). The hook reduced every unsigned wider conversion with carrying
+arithmetic, including the offset below the address of a load: the high byte
+of a saved register, addressed as `low + 1`, became `(low + 1) & 0xffff` under
+the conversion; the stack lowering then named each high byte a byte at `bp+0`
+and dropped the unsigned cast of three low bytes, and the restore matcher
+refused both restores (`final5/restore_dump_run/dump.txt` beside the HEAD
+sources in `final5/swap_native_head_dump/dump.txt`; attribution in
+`final5/swap_summary.txt`: the two native integer modules built from HEAD
+sources alone let the function run on). No wrong C was emitted: the contract
+stopped the function. Small reproducer `55 8b ec 8a 40 01 5d c3`
+(`mov al, [bx+si+1]`): the offset argument of `SEG_U8` became
+`(1 + bx + si) & 0xffff`. An address is not a value to reduce: the later
+lowerings read its shape to name the storage. The native generator now keeps
+the chain of AIL nodes it handles (`apply_native_handle_path_8616`), and a
+conversion below the address of a load or a store keeps its native shape
+while one below a stored value is still reduced
+(`_below_memory_address_8616`, both in `native_integer_constants.py`). The first shape of that wrapper forwarded untyped rest arguments, which
+the `gates4` gate showed as four new `ty` diagnostics in the module; the
+wrapper now states the parameters of the native dispatch
+(`final6/patch_dispatch_types.py`; `final6/ty_owner.log`: one pre-existing
+diagnostic left).
+
+Cost of the verification of this work (23 December). One decompilation of
+STRVAL.EXE `main` costs 452 s with the pass observer recording
+pass boundaries only and 970 s with the effects at every
+boundary, both under other work at host load 6-13 (void as timing evidence,
+`final7/capture_times.txt`); with effects it took 483 s at host load about 1
+(`final5/optin_summary.txt`). The function costs the minutes itself: the sweep
+of 21 December timed its cell out at 365 s
+(`.cache/sweep-1221b/struct_value_abi_msc51_small/case-000/coverage-result.json`).
+The timers inside the run account for about 92 s (the variable recovery of the
+clinic 62 s, the tail-validation collection 18 s, the pre-validation summary
+12 s, `final7/capture_boundaries.err`); the rest has no timer, which is a
+profiling item for the parent plan. The full pipeline gate takes about 68
+minutes on this host (`gates3/`, `gates4/`); a second run on the final tree
+was stopped at the user's request (`gates5/`). The verification scope of this
+work is therefore the unit tests in four workers (450 passed, 3 skipped in
+534 s under host load, `final7/summary.txt`) and one full
+function decompilation (the opt-in test above). The commands are in the
+"Fast check" section of `tools/dev/semantic_replay/README.md`. The user accepted
+this scope for G02 of the plan on 23 December 2026; the note of that item
+records it.
+ Tests
+`tests/frontend/test_x86_16_native_integer_operations.py::test_a_conversion_below_the_address_of_a_memory_access_keeps_its_native_shape`
+(four cases) and `::test_the_offset_of_a_segmented_read_is_not_reduced` (red
+`final5/address_red.log`: 3 failed, 2 passed; green `final5/native_green5.log`:
+55 passed). With the fix the restores read the byte pairs of the HEAD sources
+again and the opt-in test passes (1 passed, 486 s,
+`final5/optin_summary.txt`). The default gate holds no test on this real
+function: the opt-in test is the only check of that path and has to run after
+every owner change (it backs B03 and F04 of the plan).
+
+Result after the rework: `tools/dev/tests/test_semantic_replay_emitted_c.py`
+19 passed, 2 skipped (both `msc51-large`, EXEPACK), exit 0
+(`gates2/emitted_c_final.log`; before the repairs: 4 failed, 15 passed,
+`c01/emitted_c_tests_fixed.log`). The worker emits
+`((uint32_t)(((inertia_edx & 0xffff) + (inertia_ecx & 0xffff) + carry) & 0xffff) << 16) | (((inertia_eax & 0xffff) + (inertia_ebx & 0xffff)) & 0xffff)`
+(`c01/mask_adc16/`). The scoped owner regression of the reworked tree passes
+(`c01/final2/summary.txt`: carry 120; return 344 passed with the 28 failures of
+`tests/validation/test_x86_16_structuring_pass_validation.py` and the 2 of
+`tests/frontend/test_x86_16_msc_caller_cleanup.py` that the 11:15 gate log
+already held). `make test-pipeline` on the reworked tree (23:46 to 00:55, host
+load 1.0 at the start, under a disk guard): pytest 26 failed, 1976 passed, 15
+skipped, the counts of the 21 December baseline, and no failing test id is new
+against that baseline or the 11:15 gate; the DOS round-trip cells are 4 failed
+and 5 passed of 9, as at 11:15 (`gates3/test_pipeline.log`,
+`gates2/compare_failures.py`). The red run of the plain-lane evaluation against
+the HEAD sources of the conversion owner fails its three detecting register sets
+(`gates3/convert_red_summary.txt`).
+
+Open after this, none introduced by the changes above: (a) tail validation is `uncollected` for this blob
+in every recorded worker run, at HEAD and after (`validation=uncollected` in
+`c01/*/emitted.c.err`), so no pipeline check judged the wrong return; whether
+a collected tail validation would accept a return expression that reads the
+updated register twice is unknown (owner: the validation collection of the
+blob worker, not investigated); (b) the compiled long addition `55 8b ec 8b
+46 04 03 46 06 8b 56 08 13 56 0a 5d c3` fails at HEAD and now with exit 4,
+`carry/borrow facts were classified but none reached
+projection=semantics_to_alias ... source_range_mismatch` (owner
+`inertia/alias/carry_borrow_*`, `c01/head_long_add/`, `c01/long_add/`); (c)
+`01 cb 13 ca 89 16 34 12 33 c0 c3` emits `SEG_U16(inertia_ds, 4660) =
+inertia_edx & 0xffff;` for a store between two in-place updates, leaving the
+updated value of DX out of the store (`c01/store_adc/`, re-run on the reworked
+tree); (d) `msc51-large` stays blocked by EXEPACK; (e) `66 0f bf c0 c3`
+(`movsx eax, ax`; RET) emits `return inertia_eax & 0xffff;`: a signed widening
+of a register read zero-extends, because the native cast of a signed widening
+is a same-size cast of the 16-bit C type model too and is removed; the emitted
+C is the same with the HEAD sources of the conversion owner
+(`c01/movsx/`, `c01/movsx_head_sources/`). The conversion lowering above
+masks unsigned arithmetic only; a signed widening needs a sign-extending cast
+whose shape the later passes must still read (owner: the native codegen
+boundary, `inertia/lowering/native_integer_*`).
+
 ### POINT passes the MS C 5.1 whole-program gate twice (2026-12-16)
 
 Three functions refused register restoration. Their native exits now admit

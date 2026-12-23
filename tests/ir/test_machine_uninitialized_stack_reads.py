@@ -115,6 +115,35 @@ def test_read_after_a_store_on_every_path_is_not_reported() -> None:
     assert not reads.reads_uninitialized_before_8616(0x1030, 0x1030, (-14,))
 
 
+def test_a_byte_stored_before_a_block_boundary_stays_assigned_with_many_frame_bytes() -> None:
+    """The assigned set of a block entry covers every frame byte, however many the function has.
+
+    The compiled owner once evaluated that set in a machine integer: from 32
+    frame bytes on it lost the bytes an earlier block stored, and a read of
+    one of them was reported as machine-uninitialized.
+    """
+    artifact = _artifact(
+        [
+            IRBlock(
+                addr=0x1000,
+                instrs=(*(_store(0x1000 + index, -2 - index) for index in range(40)), _store(0x1040, -1)),
+                successor_addrs=(0x1100,),
+            ),
+            IRBlock(
+                addr=0x1100,
+                instrs=tuple(_load(0x1100 + index, -1 - index) for index in range(41)),
+                successor_addrs=(),
+            ),
+        ]
+    )
+
+    reads = collect_machine_uninitialized_stack_reads_8616(artifact)
+
+    assert reads.complete and reads.stats == MachineUninitializedStackReadsStats8616(82, 82, 82, 82, 0)
+    for index in range(41):
+        assert not reads.reads_uninitialized_before_8616(0x1100, 0x1100 + index, (-1 - index,)), index
+
+
 def test_loop_body_store_does_not_hide_the_first_iteration_read() -> None:
     """A store inside the loop body is not on every path to the loop head."""
     artifact = _artifact(

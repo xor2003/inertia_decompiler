@@ -240,6 +240,7 @@ from inertia.lowering.wide_call_output_assignments import (
 from inertia.lowering.wide_stack_pair_evidence import proven_wide_stack_ir_pair_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.pipeline.function_readiness import function_structuring_production_scope_8616
+from inertia.pipeline.pass_observers import observed_pass_body_8616
 from inertia.pipeline.render_authority import mark_cfunction_ast_render_authority_8616
 from inertia.postprocess import decompiler_postprocess_simplify as _simplify
 from inertia.semantics import function_interface_surface as _interface_surface
@@ -4492,7 +4493,7 @@ class _StructuringCodegenRun8616:
                 self.project, codegen, spec.name
             )
             _xpt_t1 = time.perf_counter() if _xpt_dbg else 0.0
-            spec_changed = spec.func(self.project, codegen) if spec.needs_project else spec.func(codegen)
+            spec_changed = observed_pass_body_8616("structuring", self.project, codegen, spec.name, spec.func, spec.needs_project)
             _xpt_t2 = time.perf_counter() if _xpt_dbg else 0.0
             annotate_current_span(changed=bool(spec_changed))
             if _xpt_dbg:
