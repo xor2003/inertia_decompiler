@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import pathlib
 import shutil
-import subprocess
-import sys
 
 import pytest
 
@@ -194,9 +192,10 @@ def _registry_8616() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parents[3] / "examples" / "compiler_coverage" / "toolchains.json"
 
 
-def _dos_profiles_8616() -> tuple[DosProfile8616, ...]:
+@pytest.fixture(scope="module")
+def dos_profiles_8616() -> dict[str, DosProfile8616]:
     """Return the mandatory DOS profiles that are installed on this host."""
-    return tuple(profile for profile in load_dos_profiles_8616(_registry_8616()) if profile.available() is None)
+    return {profile.name: profile for profile in load_dos_profiles_8616(_registry_8616()) if profile.available() is None}
 
 
 #: The register lanes the real worker emits after the runtime header; the compile owner's header supplies the fixed-width types.
@@ -211,11 +210,13 @@ _DOS_MUTANT_8616: str = _DOS_UNIT_8616.replace("(short)inertia_ax < (short)inert
 
 @pytest.mark.requires_kvm
 @pytest.mark.parametrize("profile_name", ["msc51-small", "msc51-large", "bc31-small", "bc31-large"])
-def test_each_mandatory_dos_profile_runs_a_positive_case_and_detects_a_mismatch(profile_name: str, tmp_path: pathlib.Path) -> None:
-    profiles = {profile.name: profile for profile in _dos_profiles_8616()}
-    if profile_name not in profiles:
+@pytest.mark.usefixtures("adc16_runs")
+def test_each_mandatory_dos_profile_runs_a_positive_case_and_detects_a_mismatch(
+    profile_name: str, tmp_path: pathlib.Path, dos_profiles_8616: dict[str, DosProfile8616],
+) -> None:
+    if profile_name not in dos_profiles_8616:
         pytest.skip(f"{profile_name} is not installed on this host; the profile stays open")
-    profile = profiles[profile_name]
+    profile = dos_profiles_8616[profile_name]
     binding = DriverBinding8616("_start", ReturnAbi8616.DX_AX, ({"ax": 0xFFFF, "bx": 1}, {"ax": 1, "bx": 0xFFFF}, {"ax": 3, "bx": 3}))
     positive, positive_run = _verdict_8616(_DOS_UNIT_8616, binding, (1, 0, 0), tmp_path / "positive", profile)
     assert positive.outcome is EmittedOutcome8616.AGREED and positive_run.commands, f"{positive}\n{positive_run.diagnostics}"
@@ -223,40 +224,6 @@ def test_each_mandatory_dos_profile_runs_a_positive_case_and_detects_a_mismatch(
     assert cached.reused and again.outcome is EmittedOutcome8616.AGREED
     mismatch, _mismatch_run = _verdict_8616(_DOS_MUTANT_8616, binding, (1, 0, 0), tmp_path / "mutant", profile)
     assert mismatch.outcome is EmittedOutcome8616.MISMATCH and mismatch.observed == (0, 1, 0) and mismatch.first_input == 0, mismatch
-
-
-_WORKER_ARGUMENTS_8616: tuple[str, ...] = (
-    "--addr", "0x1000", "--blob", "--base-addr", "0x1000", "--entry-point", "0x1000", "--timeout", "60", "--api-style", "modern",
-)
-
-
-def _emitted_by_worker_8616(blob: pathlib.Path, catalog: pathlib.Path, target: str) -> str:
-    """Return the unit the real function worker emits for ``blob`` under one C target."""
-    environment = {
-        "PATH": "/usr/bin:/bin", "PYTHONPATH": str(pathlib.Path(__file__).resolve().parents[3]), "PYTHON_JIT": "1", "PYTHONHASHSEED": "0",
-        "INERTIA_ENABLE_FORK_CLEAN_POOL": "0", "INERTIA_DEBUG_TIMING": "1", "INERTIA_IGNORE_LOCAL_SIDECAR_HINTS_8616": "1",
-    }
-    done = subprocess.run(
-        [sys.executable, "-m", "inertia.cli.serial_clean_worker_cli", str(blob), *_WORKER_ARGUMENTS_8616, "--c-target", target, "--signature-catalog", str(catalog)],
-        capture_output=True, text=True, check=False, env=environment, timeout=280,
-    )
-    assert done.returncode == 0 and done.stdout.startswith("#include"), done.stderr[-2000:]
-    return done.stdout
-
-
-def _real_unit_8616(directory: pathlib.Path, target: str) -> str:
-    """Emit only the requested ABI so a DOS tool failure cannot suppress host evidence."""
-    blob = directory / "adc16.bin"
-    blob.write_bytes(bytes.fromhex("01d811cac3"))
-    catalog = directory / "catalog.json"
-    catalog.write_text("", encoding="utf-8")
-    return _emitted_by_worker_8616(blob, catalog, target)
-
-
-@pytest.fixture(scope="module")
-def real_dos_unit_8616(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Share one validated DOS translation unit across the four native profiles."""
-    return _real_unit_8616(tmp_path_factory.mktemp("emitted"), "msc-dos")
 
 
 def test_check_c_publishes_the_verdict_of_an_emitted_unit_beside_the_attempt_it_judges(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -291,7 +258,11 @@ def test_check_c_publishes_the_verdict_of_an_emitted_unit_beside_the_attempt_it_
 _REAL_DEFINITIONS_8616: str = "char g_10;\nunsigned short xffff;\n"
 
 
-def _real_binding_8616() -> tuple[DriverBinding8616, tuple[int, ...], dict[str, int]]:
+_RealBinding = tuple[DriverBinding8616, tuple[int, ...], dict[str, int]]
+
+
+@pytest.fixture(scope="module")
+def real_binding_8616() -> _RealBinding:
     """Return the binding, the reference and the typed prediction of the ADD/ADC fixture under its published witness."""
     from tools.dev.semantic_replay.check import run_case
 
@@ -305,21 +276,25 @@ def _real_binding_8616() -> tuple[DriverBinding8616, tuple[int, ...], dict[str, 
 
 
 @pytest.mark.requires_kvm
-def test_the_unit_the_worker_emits_for_the_add_adc_fixture_agrees_with_the_typed_prediction(tmp_path: pathlib.Path) -> None:
-    binding, reference, prediction = _real_binding_8616()
+def test_the_unit_the_worker_emits_for_the_add_adc_fixture_agrees_with_the_typed_prediction(
+    tmp_path: pathlib.Path, real_host_unit_8616: str, real_binding_8616: _RealBinding,
+) -> None:
+    binding, reference, prediction = real_binding_8616
     assert (prediction["dx"] << 16) | prediction["ax"] == reference[0]  # the P0 prediction and the hand reference coincide
-    verdict, _run = _verdict_8616(_real_unit_8616(tmp_path, "portable-flat"), binding, reference, tmp_path / "real")
+    verdict, _run = _verdict_8616(real_host_unit_8616, binding, reference, tmp_path / "real")
     assert verdict.outcome is EmittedOutcome8616.AGREED, verdict.detail
 
 
 @pytest.mark.requires_kvm
 @pytest.mark.parametrize("profile_name", ["msc51-small", "msc51-large", "bc31-small", "bc31-large"])
-def test_the_unit_the_worker_emits_for_msc_dos_agrees_with_the_typed_prediction(profile_name: str, tmp_path: pathlib.Path, real_dos_unit_8616: str) -> None:
-    profiles = {profile.name: profile for profile in _dos_profiles_8616()}
-    if profile_name not in profiles:
+def test_the_unit_the_worker_emits_for_msc_dos_agrees_with_the_typed_prediction(
+    profile_name: str, tmp_path: pathlib.Path, real_dos_unit_8616: str,
+    dos_profiles_8616: dict[str, DosProfile8616], real_binding_8616: _RealBinding,
+) -> None:
+    if profile_name not in dos_profiles_8616:
         pytest.skip(f"{profile_name} is not installed on this host; the profile stays open")
-    binding, reference, _prediction = _real_binding_8616()
-    verdict, run = _verdict_8616(real_dos_unit_8616, binding, reference, tmp_path / "real", profiles[profile_name])
+    binding, reference, _prediction = real_binding_8616
+    verdict, run = _verdict_8616(real_dos_unit_8616, binding, reference, tmp_path / "real", dos_profiles_8616[profile_name])
     assert verdict.outcome is EmittedOutcome8616.AGREED, f"{verdict.detail}\n{run.diagnostics}"
 
 

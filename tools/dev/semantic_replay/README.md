@@ -240,6 +240,27 @@ for ordinary commands. The two pinned replay tests still launch a fresh
 interpreter. Read-only family assertions share one widening report per
 case within their module. Tests changing the registry obtain fresh reports.
 
+## Native ADD/ADC checks
+
+Run the two modules together so capture and emission can use the same
+plain DOS worker result. Keep one pytest process for this selection.
+
+```sh
+PYTHONHASHSEED=0 PYTHON_JIT=1 nice -n 10 ./.venv/bin/python -m pytest -q --tb=short --durations=10 \
+  tools/dev/tests/test_semantic_replay_emitted_c.py \
+  tools/dev/tests/test_semantic_replay_snapshots.py
+```
+
+The session starts up to three independent interpreters for the selected
+tests. The portable target, plain DOS target and captured DOS target have
+separate results. The two DOS workers use the same blob and empty catalog.
+Each must create its own solver log, even with zero queries. The plain
+output also feeds all four compiler profiles. Each profile still builds
+and executes its own positive, mutant and worker-generated programs.
+Only the common prediction and profile discovery are shared across models.
+With xdist each pytest process starts its own workers on demand. No result
+is reused across pytest invocations.
+
 ## Full replay and owner checks
 
 After an owner change run the complete test selection and the full function

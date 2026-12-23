@@ -54,6 +54,8 @@ def count_solver_checks_8616() -> Path | None:
             handle.write(f"{os.getpid()}\n")
         return original(self, *arguments, **keywords)
 
+    # An empty log proves the counter loaded even when no solver call was made.
+    lines.touch(exist_ok=True)
     z3.Solver.check = counted
     return lines
 

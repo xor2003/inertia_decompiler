@@ -15,9 +15,7 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -156,48 +154,7 @@ def test_effects_name_the_first_pass_that_introduced_an_undefined_read(monkeypat
     assert snapshots.effect_tokens_8616(collected[0], EffectField8616.STACK_WRITES) == ("stack",)
 
 
-_ADC16_BYTES_8616: bytes = bytes.fromhex("01d811cac3")
 _SUMMARY_PREFIXES_8616: tuple[str, ...] = ("capture: ", "def_use: ", "exit: ", "incomplete: ", "stages: ")
-
-
-def _worker_arguments_8616(catalog: pathlib.Path) -> tuple[str, ...]:
-    """Return the function worker arguments for the blob.
-
-    The catalog is empty on purpose: five bytes match a library signature by
-    name, and a named helper model runs no rewrite pass.
-    """
-    return (
-        "--addr", "0x1000", "--blob", "--base-addr", "0x1000", "--entry-point", "0x1000", "--timeout", "60", "--c-target", "msc-dos", "--api-style", "modern",
-        "--signature-catalog", str(catalog),
-    )
-
-
-def _worker_environment_8616(checks: pathlib.Path) -> dict[str, str]:
-    """Return the environment of one function worker: the repository, the counting startup hook and no sidecar evidence."""
-    site = pathlib.Path(snapshots.__file__).resolve().parent / "capture_site"
-    return {
-        "PATH": "/usr/bin:/bin",
-        "PYTHONPATH": os.pathsep.join([str(site), str(pathlib.Path(__file__).resolve().parents[3])]),
-        "PYTHON_JIT": "1",
-        "PYTHONHASHSEED": "0",
-        "INERTIA_ENABLE_FORK_CLEAN_POOL": "0",
-        "INERTIA_DEBUG_TIMING": "1",
-        "INERTIA_IGNORE_LOCAL_SIDECAR_HINTS_8616": "1",
-        "INERTIA_SEMANTIC_REPLAY_COUNT_SOLVER_CHECKS": str(checks),
-    }
-
-
-def _decompile_8616(binary: pathlib.Path, catalog: pathlib.Path, output: pathlib.Path, name: str, *, captured: bool) -> subprocess.CompletedProcess[str]:
-    """Decompile ``binary`` through the real function worker once, with the pass capture on or off."""
-    command = (
-        [sys.executable, "-m", "tools.dev.semantic_replay", "capture", "--output", str(output / name), "--effects", "--"]
-        if captured
-        else [sys.executable, "-m", "inertia.cli.serial_clean_worker_cli"]
-    )
-    return subprocess.run(
-        [*command, str(binary), *_worker_arguments_8616(catalog)], capture_output=True, text=True, check=False,
-        env=_worker_environment_8616(output / f"{name}.checks"), timeout=280,
-    )
 
 
 def _diagnostics_8616(text: str) -> list[str]:
@@ -214,8 +171,25 @@ def _diagnostics_8616(text: str) -> list[str]:
 
 
 def _solver_checks_8616(log: pathlib.Path) -> int:
-    """Return how many solver checks one run recorded; a run without any leaves no log."""
-    return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
+    """Count recorded calls, requiring a log even for zero checks."""
+    return len(log.read_text(encoding="utf-8").splitlines())
+
+
+def test_solver_counter_distinguishes_zero_from_an_absent_hook(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unattached counter must not pass as zero observed solver calls."""
+    import z3
+
+    from tools.dev.semantic_replay.capture_site import sitecustomize
+
+    log = tmp_path / "solver.checks"
+    with pytest.raises(FileNotFoundError):
+        _solver_checks_8616(log)
+    monkeypatch.setenv(sitecustomize.SOLVER_CHECKS_8616, str(log))
+    monkeypatch.setattr(z3.Solver, "check", z3.Solver.check)
+    assert sitecustomize.count_solver_checks_8616() == log
+    assert _solver_checks_8616(log) == 0
+    assert z3.Solver().check() == z3.sat
+    assert _solver_checks_8616(log) == 1
 
 
 def test_capture_needs_the_worker_arguments(tmp_path: pathlib.Path) -> None:
@@ -238,17 +212,13 @@ def test_a_capture_that_observed_no_rewrite_run_is_incomplete_and_leaves_the_env
 
 
 @pytest.mark.requires_kvm
-def test_capture_on_and_off_leave_the_same_output_diagnostics_and_solver_checks(tmp_path: pathlib.Path) -> None:
+def test_capture_on_and_off_leave_the_same_output_diagnostics_and_solver_checks(
+    adc16_directory: pathlib.Path, adc16_capture: tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]],
+) -> None:
     """Through the real command-line core: same emitted C, same diagnostics, same solver checks, artifacts only when on."""
-    binary, catalog = tmp_path / "adc16.bin", tmp_path / "empty.pat"
-    binary.write_bytes(_ADC16_BYTES_8616)
-    catalog.write_bytes(b"")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        plain = pool.submit(_decompile_8616, binary, catalog, tmp_path, "plain", captured=False)
-        taken = pool.submit(_decompile_8616, binary, catalog, tmp_path, "captured", captured=True)
-        runs = (plain.result(), taken.result())
-    off, on = runs
-    assert off.returncode == 0 and on.returncode == 0, [run.stderr[-400:] for run in runs]
+    tmp_path = adc16_directory
+    off, on = adc16_capture
+    assert off.returncode == 0 and on.returncode == 0, [run.stderr[-400:] for run in (off, on)]
     emitted = [line for line in _diagnostics_8616(on.stdout) if not line.startswith(_SUMMARY_PREFIXES_8616)]
     assert emitted == _diagnostics_8616(off.stdout) and any(line.startswith("long _start(void)") for line in emitted)
     # Diagnostics carry the pass sequence, the fact counters and the validation verdict of the run.
