@@ -3,7 +3,9 @@
 Frozen finite coverage plan for `reference/compiler-coverage-plan.md`.
 Data file: `examples/compiler_coverage/coverage-matrix.json` (`coverage-matrix-1`).
 This is planning data, not proof of completion. All sixteen first-batch round
-trips have been attempted and timed out during decompilation; acceptance is 0/16.
+trips have been attempted; acceptance is 3/16 at the sweep of 21 December 2026
+(`branches_loops`, `bitfield_neighbors` and `array_pointer_writes`, each
+`msc51-small`; not re-swept since), see the plan's dated entries.
 Other round trips remain `not_attempted`, and emitted mechanisms remain
 `unverified` unless a reviewed receipt is named.
 
@@ -47,7 +49,7 @@ Other round trips remain `not_attempted`, and emitted mechanisms remain
 | Watcom pairs | 40, all `not_started` |
 | First batch | 16 = baseline 8 + directed 6 + csmith 2 |
 
-## First batch (16 cases, acceptance 0/16)
+## First batch (16 cases, acceptance 3/16 since 21 December 2026)
 
 `word_comparisons`=compare16.c, `array_pointer_writes`=pointer_memory.c,
 `branches_loops`=simple_control.c, `call_composition`=function_pointers.c,
@@ -118,8 +120,8 @@ refuses earned claims rather than treating a runtime receipt as layout proof.
 
 Sixteen directed runtime sources and three layout/signedness probes now have host
 oracle/control checks. These establish source readiness, not DOS layout,
-emitted-pattern coverage or decompiler acceptance. First16 acceptance remains
-0/16. The complete baseline attempted all sixteen cases: every original compiled
+emitted-pattern coverage or decompiler acceptance. First16 acceptance was
+0/16 at the baseline. The complete baseline attempted all sixteen cases: every original compiled
 and ran correctly, while each decompilation reached its 120-second limit.
 The existing runner was invoked independently for each pinned row, with two
 external jobs and full accounting; no case was skipped after another timed out.
@@ -168,7 +170,7 @@ fixture behavior therefore still needs its own target check.
 The existing harness checks private copies of `compare16.c` and
 `pointer_memory.c` plus return, branch and store mutations. This is runtime
 oracle evidence only: four paired originals exit 255 and six mutants exit 1
-across the two lanes. First16 roundtrip acceptance remains **0/16**.
+across the two lanes. First16 roundtrip acceptance was **0/16** at the baseline and is **3/16** since 21 December 2026.
 The reviewed receipt is
 `.cache/compiler-coverage/first16-dos-corruption-20261007/runtime-control-receipt.json`;
 it also retains the earlier filename refusal and partial retry history.
