@@ -65,8 +65,8 @@ and native mode differences. Do not infer active usage from a helper name.
   real failure. Record setup, repeated work and unique obligations. Select
   the cheapest missing capability. If existing checks suffice, add the
   missing regression or diagnostic only and document the mapping.
-  Costs in `tools/dev/semantic_replay/README.md`: six obligations and 5 solver queries for a straight case, 38 for the bounded control-flow case, zero for the real failure; the cheapest missing capability was the placement capture, no solver path.
-  Evidence: tools/dev/tests/test_semantic_replay_solver.py::test_a_spent_budget_defers_each_query_with_its_bound_and_issues_no_solver_call; tools/dev/tests/test_semantic_replay_baseline.py::test_the_real_function_places_the_recorded_cause_as_the_record_states; `.cache/agent-tool-output/semantic-replay/probe/costs.log`, `.cache/agent-tool-output/semantic-replay/probe/seam_overhead.log`; `final5/optin_summary.txt` (opt-in test passed on the final tree, 484 s).
+  Costs in `tools/dev/semantic_replay/README.md`: six obligations and 6 solver queries for `adc16-carry`, 5 queries for `ss-ds-override`, 38 for the bounded control-flow case, zero for the real failure; the cheapest missing capability was the placement capture, no solver path.
+  Evidence: tools/dev/tests/test_semantic_replay_solver.py::test_a_spent_budget_defers_each_query_with_its_bound_and_issues_no_solver_call; tools/dev/tests/test_semantic_replay_baseline.py::test_the_real_function_places_the_recorded_cause_as_the_record_states; `.cache/agent-tool-output/semantic-replay/probe/costs_final.log`, `.cache/agent-tool-output/semantic-replay/probe/seam_overhead.log`; `final5/optin_summary.txt` (opt-in test passed on the final tree, 484 s).
 
 ## P0.1 — Define exact symbolic observations
 
@@ -233,11 +233,13 @@ When they disagree, follow the SDD triage table before assigning the defect.
   agreement with a deliberate target mismatch and retain both outcomes.
   Blocked profile `msc51-large` (EXEPACK) is recorded as open in `reference/known-issues.md`.
   Evidence: tools/dev/tests/test_semantic_replay_emitted_c.py (outcome classes, unavailable tool, runtime mismatch, build identity); `.cache/agent-tool-output/semantic-replay/probe/emitted/real_units_debug.log`.
-- [x] **C03** Run one small positive case and a detected deliberate mismatch in
+- [ ] **C03** Run one small positive case and a detected deliberate mismatch in
   each mandatory MS C 5.1 and Borland 3.1 small and large profile. Keep
   original-versus-rebuilt evidence and the classifier verdict. Record blocked
   profiles as open. Watcom and full matrix acceptance remain with the parent.
-  Evidence: tools/dev/tests/test_semantic_replay_emitted_c.py::test_check_c_publishes_the_verdict_of_an_emitted_unit_beside_the_attempt_it_judges; `.cache/agent-tool-output/semantic-replay/emitted_c_all2.log`.
+  The 23 December recheck could not open `/dev/kvm`. This leaves native
+  acceptance open across all four profiles. See [known issues](known-issues.md#semantic-replay-recheck-on-23-december-2026).
+  Evidence: tools/dev/tests/test_semantic_replay_emitted_c.py::test_each_mandatory_dos_profile_runs_a_positive_case_and_detects_a_mismatch; tools/dev/tests/test_semantic_replay_emitted_c.py::test_the_unit_the_worker_emits_for_msc_dos_agrees_with_the_typed_prediction; `.cache/agent-tool-output/semantic-replay/emitted_c_all2.log`.
 
 ## P1.2 — Resume without accepting stale work
 

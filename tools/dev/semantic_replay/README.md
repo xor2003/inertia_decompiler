@@ -48,6 +48,22 @@ demonstrated difference (a reproduced mismatch stays 1), 2 invalid input or an
 infrastructure error, 3 incomplete work, 4 the harness itself failed on a
 resource. Precedence is 2, 1, 3, 0.
 
+### Executable reuse and native prerequisites
+
+`check-c` reuses a successful build only if the executable in the build
+directory matches the SHA-256 recorded when the build succeeded. An absent
+receipt or a changed executable forces a rebuild. The host target runs
+`program` and the DOS profiles run `GEN.EXE`. Keep these directories local
+and trusted. The digest checks for accidental replacement. It does not authenticate a build.
+
+The registered kvikdos profiles require read-write KVM access. Without it,
+the command reports `unavailable_tool` before building. Run the native tests
+with `-m requires_kvm` and the independent checks with `-m 'not requires_kvm'`.
+A skip leaves native acceptance open. The real worker checks both compiler
+targets before emitting either unit. The portable-flat worker test and the
+capture comparison therefore also need KVM. The standalone GCC controls
+run without it.
+
 ## Modes and statuses
 
 `focused` runs the obligations of the selected boundary. `regression` first

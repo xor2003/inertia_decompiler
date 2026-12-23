@@ -237,6 +237,7 @@ def test_a_capture_that_observed_no_rewrite_run_is_incomplete_and_leaves_the_env
     assert (tmp_path / "absent" / "capture.jsonl").read_text(encoding="utf-8") == ""
 
 
+@pytest.mark.requires_kvm
 def test_capture_on_and_off_leave_the_same_output_diagnostics_and_solver_checks(tmp_path: pathlib.Path) -> None:
     """Through the real command-line core: same emitted C, same diagnostics, same solver checks, artifacts only when on."""
     binary, catalog = tmp_path / "adc16.bin", tmp_path / "empty.pat"

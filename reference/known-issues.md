@@ -1,5 +1,27 @@
 # Known issues and acceptance blockers
 
+### Semantic replay recheck on 23 December 2026
+
+At `05ff87a32` the opt-in `STRVAL.EXE` run at `0x1fdf` exhausted its
+1,496-second worker limit. The first and last of 21 recorded structuring
+passes both showed undefined two-byte reads at SS:BP-0x14, -0xe and -0x8.
+The input hash matches the B0 record. This partial capture cannot establish
+completion, a new introducing pass or a repair. Recheck the full worker
+on a quiet host within the original budget. The run and retained capture are
+in `.cache/agent-tool-output/replay.tXu2Qk` and
+`.cache/agent-tool-output/strval-review-05ff87a32/`.
+
+This checkout has no writable `/dev/kvm`. The DOS runner returned 252 before
+MS C could compile either profile. The replay harness now checks KVM
+availability before compilation and requests the worker's DOS unit only
+for DOS tests. Standalone GCC controls run independently. The CLI checks
+both targets in `_collect_recompilation_payloads_8616`, so the portable-flat
+worker and capture comparison still need KVM. C03 still needs
+positive and negative native results on all four profiles. The historical
+`msc51-large` EXEPACK observation was not reached here. See
+`.cache/agent-tool-output/replay.beHCAk` and the profile controls in
+`tools/dev/tests/test_semantic_replay_emitted_c.py`.
+
 ### Semantic replay B0 slice: exact-width symbolic obligations, comparator defects, open families (2026-12-21)
 
 The symbolic owner for transformation checks now lives in validation:

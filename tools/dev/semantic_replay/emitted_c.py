@@ -26,11 +26,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
-from .bundle import AttemptBundle8616, ResultRecord8616
 from .exit_codes import EXIT_DIFFERENCE, EXIT_INCOMPLETE, EXIT_SATISFIED
 
 if TYPE_CHECKING:
     from tools.compiler_toolchain.compiler_profile import CompilerToolchain
+
+    from .bundle import AttemptBundle8616, ResultRecord8616
 
 __all__ = [
     "FREE_REGISTERS_8616",
@@ -282,6 +283,7 @@ class CompilerProfile8616(Protocol):
     """One compiler profile: how it builds the unit with the driver and runs the result."""
 
     name: str
+    program_name: str
     runtime: str
     driver_signature: str
     driver_exit: str
@@ -327,6 +329,7 @@ class HostFlatProfile8616:
     """
 
     name: str = "portable-flat"
+    program_name: str = "program"
     runtime: str = (
         "uint8_t inertia_memory[0x110000];\n"
         "int32_t aNldiv(int32_t dividend, int32_t divisor) { return divisor == 0 ? 0 : dividend / divisor; }\n"
@@ -354,7 +357,7 @@ class HostFlatProfile8616:
         """Compile and link the unit in one invocation; a rejection keeps the compiler's diagnostics."""
         command = (self.compiler, *_HOST_FLAGS_8616, "-o", "program", unit.name)
         run = _run_8616(command, directory, timeout)
-        program = directory / "program"
+        program = directory / self.program_name
         built = run.exit_code == 0 and program.is_file()
         return BuildStep8616(command, run.exit_code, run.stdout, run.stderr, program if built else None)
 
@@ -371,6 +374,7 @@ class DosProfile8616:
     recorded with the build; nothing in it alters an expression.
     """
 
+    program_name: str = "GEN.EXE"
     driver_signature: str = "int main(void)"
     driver_exit: str = "return 0;"
 
@@ -384,15 +388,21 @@ class DosProfile8616:
 
     def available(self) -> str | None:
         """Return why nothing can be built, or ``None`` when the emulator and the toolchain root are present."""
+        from tools.compiler_toolchain.compiler_coverage_provenance import KVMAccessStatus, kvm_access_evidence
+
         if not self.kvikdos.is_file():
             return f"kvikdos not found at {self.kvikdos}"
         if not pathlib.Path(self.toolchain.toolchain_root).is_dir():
             return f"toolchain root not found: {self.toolchain.toolchain_root}"
+        access = kvm_access_evidence()
+        if access.status is not KVMAccessStatus.READ_WRITE:
+            return f"KVM unavailable for {self.name} ({access.status.value}, errno={access.error_number})"
         return None
 
     def identity(self) -> str:
         """Return the profile, its declared flags and the digests of its compiler and linker."""
-        return f"{self.name}:{' '.join(self.toolchain.declared_flags)}:{self.toolchain.compiler_tool.sha256}:{self.toolchain.linker_tool.sha256}"
+        # The registry also pins libraries, linker arguments, dependencies and the emulator.
+        return json.dumps(dataclasses.asdict(self.toolchain), sort_keys=True, default=str)
 
     def build(self, unit: pathlib.Path, directory: pathlib.Path, timeout: int) -> BuildStep8616:
         """Compile the prepared unit and link it with the profile's own startup and library."""
@@ -414,7 +424,7 @@ class DosProfile8616:
             command_line=spec.link_dos_command(obj_name="GEN.OBJ", exe_name="GEN.EXE", map_name="GEN.MAP"),
             path_dos=spec.linker_path_dos, environment=spec.linker_environment, required=("GEN.EXE",), timeout=timeout,
         )
-        program = directory / "GEN.EXE"
+        program = directory / self.program_name
         return BuildStep8616(
             linked.command, linked.exit_code, compiled.stdout + linked.stdout, compiled.stderr + linked.stderr,
             program if linked.passed and program.is_file() else None,
@@ -470,9 +480,21 @@ def execute_emitted_8616(
     identity = BuildIdentity8616.of(profile.identity(), emitted, driver)
     none = EmittedRun8616(EmittedOutcome8616.UNAVAILABLE_TOOL, identity, (), (), False, "", (), 0.0)
     directory = cache / identity.key()
-    program = directory / "program"
-    reused = program.is_file()
-    step = BuildStep8616((), 0, "", "", program) if reused else profile.build(_unit_8616(directory, emitted, driver), directory, timeout)
+    program = directory / profile.program_name
+    receipt = directory / "program.sha256"
+    reused = (
+        program.is_file() and receipt.is_file()
+        and receipt.read_bytes() == hashlib.sha256(program.read_bytes()).hexdigest().encode("ascii")
+    )
+    if reused:
+        step = BuildStep8616((), 0, "", "", program)
+    else:
+        # An interrupted or failed build may leave an executable. Only a successful build earns a receipt.
+        receipt.unlink(missing_ok=True)
+        program.unlink(missing_ok=True)
+        step = profile.build(_unit_8616(directory, emitted, driver), directory, timeout)
+        if step.program is not None:
+            receipt.write_bytes(hashlib.sha256(step.program.read_bytes()).hexdigest().encode("ascii"))
     if step.program is None:
         outcome = EmittedOutcome8616.COMPILE_REJECTED
         return dataclasses.replace(none, outcome=outcome, diagnostics=f"exit {step.exit_code}\n{step.stdout}{step.stderr}".strip(), commands=(step.command,))
