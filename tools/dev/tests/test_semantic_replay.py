@@ -82,6 +82,7 @@ from tools.dev.semantic_replay.replay import (
     replay_exit_code_8616,
     replay_result_8616,
 )
+from tools.dev.semantic_replay.solver import RetainingSolverSession8616
 from tools.dosunit.runtime.real16_replay import backend_available
 
 HAND_WITNESS_8616: dict[str, int] = {"ax": 0xFFFF, "bx": 0x0001, "cx": 0x0000, "dx": 0x0000, "flags": 0x0000}
@@ -162,6 +163,7 @@ def test_real_lift_proves_identity_and_detects_the_lost_carry_mutant() -> None:
 
 def test_regions_with_the_same_machine_instructions_name_an_event_by_its_site_so_an_inserted_event_shifts_no_other() -> None:
     source, mutant, views, lost, contract = case_pair_8616("lea-address")
+    assert isinstance(views, EncodedViews8616) and isinstance(lost, EncodedViews8616)
     assert regions_align_8616(source, mutant) and paired_views_8616(views, lost).aligned
     pair = paired_views_8616(views, lost)
     names = pair.observation_names()
@@ -183,6 +185,7 @@ def test_regions_with_the_same_machine_instructions_name_an_event_by_its_site_so
     assert "load:2:data" not in views.observation_names() and "load:0:data" in views.observation_names()
     # A region that lost a machine instruction holds other instructions: its events keep the sequence of each side.
     _source, _mutant, dropped, dropped_lost, _contract = case_pair_8616("undefined-stack-read")
+    assert isinstance(dropped, EncodedViews8616) and isinstance(dropped_lost, EncodedViews8616)
     assert not dropped_lost.aligned and not paired_views_8616(dropped, dropped_lost).aligned
 
 
@@ -298,7 +301,7 @@ def test_reduction_rejects_a_removal_once_the_stored_witness_stops_reproducing()
     source, candidate = _pair(padded=True)
     verified: list[int] = []
 
-    def decider(source: tuple[IRInstr, ...], candidate: tuple[IRInstr, ...], session: Z3SolverSession8616, names: tuple[str, ...] | None, pinned: dict[str, int] | None) -> tuple[ObligationResult8616, tuple[str, ...]]:
+    def decider(source: tuple[IRInstr, ...], candidate: tuple[IRInstr, ...], session: RetainingSolverSession8616, names: tuple[str, ...] | None, pinned: dict[str, int] | None) -> tuple[ObligationResult8616, tuple[str, ...]]:
         """Decide for real, then report that every trial recheck lost the stored difference."""
         result, contract = decide_reduction_pair_8616(source, candidate, session, names, pinned)
         if pinned is None:
@@ -319,7 +322,7 @@ def test_reduction_never_offers_an_instruction_the_sides_do_not_share() -> None:
     unpaired = (*candidate[:-1], dataclasses.replace(consumer, args=(consumer.args[0], IRValue(MemSpace.CONST, const=2, size=2))))
     decisions: list[int] = []
 
-    def decider(source: tuple[IRInstr, ...], candidate: tuple[IRInstr, ...], session: Z3SolverSession8616, names: tuple[str, ...] | None, pinned: dict[str, int] | None) -> tuple[ObligationResult8616, tuple[str, ...]]:
+    def decider(source: tuple[IRInstr, ...], candidate: tuple[IRInstr, ...], session: RetainingSolverSession8616, names: tuple[str, ...] | None, pinned: dict[str, int] | None) -> tuple[ObligationResult8616, tuple[str, ...]]:
         """Count every decision the reduction asks for."""
         decisions.append(1)
         return decide_reduction_pair_8616(source, candidate, session, names, pinned)
@@ -380,100 +383,84 @@ def test_exit_code_precedence_for_mixed_outcomes() -> None:
     assert exit_code_8616(dataclasses.replace(report, obligations=())) == EXIT_INVALID
 
 
-def _cli_environment() -> dict[str, str]:
-    """Return the environment of one fresh operator process: repository on its path, no inherited state."""
-    return {"PYTHONPATH": str(pathlib.Path(__file__).resolve().parents[3]), "PYTHON_JIT": "1", "PYTHONHASHSEED": "0", "PATH": "/usr/bin:/bin"}
-
-
-def _cli(*arguments: str) -> subprocess.CompletedProcess[str]:
-    """Run the operator interface in a fresh interpreter and return its captured outcome."""
-    return _cli_all(arguments)[0]
-
-
-def _cli_all(*commands: tuple[str, ...]) -> list[subprocess.CompletedProcess[str]]:
-    """Run independent operator commands concurrently, each in a fresh interpreter.
-
-    A cold interpreter costs seconds; independent commands share that cost
-    instead of adding it. Every command keeps its own process, so nothing is
-    shared with the test process or with the other commands.
-    """
-    producers = [subprocess.Popen([sys.executable, "-m", "tools.dev.semantic_replay", *command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_cli_environment()) for command in commands]
-    outcomes: list[subprocess.CompletedProcess[str]] = []
-    for producer, command in zip(producers, commands, strict=True):
-        try:
-            stdout, stderr = producer.communicate(timeout=300)
-        except subprocess.TimeoutExpired:
-            producer.kill()
-            producer.communicate()
-            raise
-        outcomes.append(subprocess.CompletedProcess(command, producer.returncode, stdout, stderr))
-    return outcomes
+def _replay_fresh(bundle: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    """Verify the published witness in a fresh interpreter with no state from the producer."""
+    environment = {
+        "PYTHONPATH": str(pathlib.Path(__file__).resolve().parents[3]),
+        "PYTHON_JIT": "1", "PYTHONHASHSEED": "0", "PATH": "/usr/bin:/bin",
+    }
+    return subprocess.run(
+        [sys.executable, "-m", "tools.dev.semantic_replay", "replay", "--bundle", str(bundle)],
+        capture_output=True, text=True, check=False, env=environment, timeout=300,
+    )
 
 
 def _attempt_of(output: str) -> pathlib.Path:
     return pathlib.Path(next(line.split(": ", 1)[1] for line in output.splitlines() if line.startswith("attempt: ")))
 
 
-def test_cli_publishes_complete_attempts_and_replays_the_stored_witness(tmp_path: pathlib.Path) -> None:
+def test_cli_publishes_complete_attempts_and_replays_the_stored_witness(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.dev.semantic_replay.__main__ import main
+
     run = tmp_path / "run"
-    checked = _cli("check", "--case", "adc16", "--stage", "widening", "--mode", "focused", "--output", str(run))
-    assert checked.returncode == EXIT_SATISFIED, checked.stdout + checked.stderr
-    attempt = _attempt_of(checked.stdout)
+    assert main(["check", "--case", "adc16", "--stage", "widening", "--mode", "focused", "--output", str(run)]) == EXIT_SATISFIED
+    attempt = _attempt_of(capsys.readouterr().out)
     assert attempt == run / "adc16" / "a0001"
     assert sorted(item.name for item in attempt.iterdir()) == ["manifest.json", "obligation.json", "query.smt2", "result.json", "witness.json"]
     progress = ProgressRecord8616.from_json(json.loads((run / "progress.json").read_text()))
     assert progress.positions[0].state is InventoryState8616.TERMINAL and progress.positions[0].selected == "a0001"
-    replayed = _cli("replay", "--bundle", str(attempt))
+    replayed = _replay_fresh(attempt)
     assert replayed.returncode == EXIT_DIFFERENCE and "source=reproduced" in replayed.stdout, replayed.stdout + replayed.stderr
     assert _attempt_of(replayed.stdout) == run / "adc16" / "a0002"
     replay_record = load_attempt_8616(run, "adc16", "a0002")
     assert replay_record.obligations is None and replay_record.manifest.parent_attempt == "a0001"
     if backend_available():
         assert replay_record.result.replay_status is ReplayStatus8616.REPRODUCED
-    outcomes = _cli_all(
-        ("reduce", "--bundle", str(attempt), "--output", str(tmp_path / "reduced"), "--budget", "3"),
-        *((("c-reference", "--bundle", str(attempt)),) if compiler_available_8616() else ()),
-    )
-    reduced, reference = outcomes[0], outcomes[1] if len(outcomes) > 1 else None
-    if reference is not None:
-        assert reference.returncode == EXIT_SATISFIED and _attempt_of(reference.stdout) == run / "adc16" / "a0003", reference.stdout + reference.stderr
-    assert reduced.returncode == EXIT_SATISFIED and _attempt_of(reduced.stdout) == tmp_path / "reduced" / "adc16" / "a0001", reduced.stdout + reduced.stderr
+    assert main(["reduce", "--bundle", str(attempt), "--output", str(tmp_path / "reduced"), "--budget", "3"]) == EXIT_SATISFIED
+    assert _attempt_of(capsys.readouterr().out) == tmp_path / "reduced" / "adc16" / "a0001"
+    if compiler_available_8616():
+        assert main(["c-reference", "--bundle", str(attempt)]) == EXIT_SATISFIED
+        assert _attempt_of(capsys.readouterr().out) == run / "adc16" / "a0003"
     reduced_record = load_attempt_8616(tmp_path / "reduced", "adc16", "a0001")
     assert dict(reduced_record.result.details)["removed"] == "146,145" and reduced_record.witness is not None
     assert reduced_record.witness.reduced_fixture == "adc16-reduced-a0001"
 
 
-def test_cli_regression_mode_replays_the_saved_witness_before_proving(tmp_path: pathlib.Path) -> None:
+def test_cli_regression_mode_replays_the_saved_witness_before_proving(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.dev.semantic_replay.__main__ import main
+
     run = tmp_path / "run"
-    assert _cli("check", "--case", "adc16", "--output", str(run)).returncode == EXIT_SATISFIED
+    assert main(["check", "--case", "adc16", "--output", str(run)]) == EXIT_SATISFIED
+    capsys.readouterr()
     assert regression_prior_8616(run, "adc16") is not None
-    second = _cli("check", "--case", "adc16", "--mode", "regression", "--output", str(run))
-    assert second.returncode == EXIT_SATISFIED, second.stdout + second.stderr
-    assert "decision: regression:a0001:counterexample:dx" in second.stdout
+    assert main(["check", "--case", "adc16", "--mode", "regression", "--output", str(run)]) == EXIT_SATISFIED
+    assert "decision: regression:a0001:counterexample:dx" in capsys.readouterr().out
     record = load_attempt_8616(run, "adc16", "a0002")
     # The regression replays the stored witness first; the witness the run publishes is then chosen by its register difference.
     assert record.result.cache_decisions == ("regression:a0001:counterexample:dx", "witness:registers:counterexample:dx")
     assert dict(record.result.proof_statuses)["lost_carry"] == "counterexample"
-    audit = _cli("check", "--case", "adc16", "--mode", "audit", "--output", str(run))
-    assert audit.returncode == EXIT_SATISFIED and "decision: audit:no-shortcuts-enabled" in audit.stdout
+    assert main(["check", "--case", "adc16", "--mode", "audit", "--output", str(run)]) == EXIT_SATISFIED
+    assert "decision: audit:no-shortcuts-enabled" in capsys.readouterr().out
 
 
-def test_cli_rejects_invalid_selections_and_bundles(tmp_path: pathlib.Path) -> None:
+def test_cli_rejects_invalid_selections_and_bundles(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.dev.semantic_replay.__main__ import main
+
     run = tmp_path / "run"
-    assert _cli("check", "--case", "adc16", "--output", str(run)).returncode == EXIT_SATISFIED
+    assert main(["check", "--case", "adc16", "--output", str(run)]) == EXIT_SATISFIED
+    capsys.readouterr()
     foreign = tmp_path / "other"
     (foreign / "adc16" / "a0001").mkdir(parents=True)
     result = json.loads((run / "adc16" / "a0001" / "result.json").read_text())
     (foreign / "adc16" / "a0001" / "result.json").write_text(json.dumps(result))
     (foreign / "adc16" / "a0001" / "manifest.json").write_text(json.dumps({"schema": SCHEMA_VERSION}))
-    unknown, missing_attempt, missing_run, bad_output, incomplete = _cli_all(
-        ("check", "--case", "nosuch", "--output", str(run)),
-        ("replay", "--bundle", str(run / "adc16" / "a0009")),
-        ("replay", "--bundle", str(run / "missing" / "adc16" / "a0001")),
-        ("reduce", "--bundle", str(run / "adc16" / "a0001"), "--output", str(tmp_path / "Bad Run")),
-        ("replay", "--bundle", str(foreign / "adc16" / "a0001")),
-    )
-    assert unknown.returncode == EXIT_INVALID and "unknown case" in unknown.stdout
-    assert missing_attempt.returncode == EXIT_INVALID and missing_run.returncode == EXIT_INVALID
-    assert bad_output.returncode == EXIT_INVALID and incomplete.returncode == EXIT_INVALID
+    assert main(["check", "--case", "nosuch", "--output", str(run)]) == EXIT_INVALID
+    assert "unknown case" in capsys.readouterr().out
+    for args in (
+        ["replay", "--bundle", str(run / "adc16" / "a0009")],
+        ["replay", "--bundle", str(run / "missing" / "adc16" / "a0001")],
+        ["reduce", "--bundle", str(run / "adc16" / "a0001"), "--output", str(tmp_path / "Bad Run")],
+        ["replay", "--bundle", str(foreign / "adc16" / "a0001")],
+    ):
+        assert main(args) == EXIT_INVALID, args
     assert not (tmp_path / "Bad Run").exists() and [item.name for item in (run / "adc16").iterdir()] == ["a0001"]

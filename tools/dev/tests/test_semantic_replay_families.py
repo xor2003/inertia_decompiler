@@ -16,6 +16,8 @@ import dataclasses
 import pathlib
 import subprocess
 import sys
+from collections.abc import Callable
+from functools import cache
 
 import pytest
 import z3
@@ -31,6 +33,7 @@ from tools.dev.semantic_replay.bundle import ReplayStatus8616
 from tools.dev.semantic_replay.check import (
     EXIT_DIFFERENCE,
     EXIT_SATISFIED,
+    CaseReport8616,
     attempt_records_8616,
     case_pair_8616,
     compare_views_8616,
@@ -62,6 +65,20 @@ UNBOUNDED_WITHOUT_CALLS: tuple[str, ...] = tuple(
 )
 
 
+@pytest.fixture(scope="module")
+def checked_case() -> Callable[[str], CaseReport8616]:
+    """Share unchanged widening reports between read-only assertions within one test module.
+
+    Controls that edit the fixture registry call run_case directly. Each replay
+    still executes the original bytes, and audit-mode comparisons run independently.
+    """
+    @cache
+    def checked(case: str) -> CaseReport8616:
+        return run_case(case, stage="widening")
+
+    return checked
+
+
 def _statuses(family: FamilyCase8616) -> dict[str, ObligationResult8616]:
     """Return the obligation statuses of one family fixture under one retained session."""
     reports, _views, _lost = evaluate_family_8616(Z3SolverSession8616(5000), family)
@@ -69,7 +86,7 @@ def _statuses(family: FamilyCase8616) -> dict[str, ObligationResult8616]:
 
 
 @pytest.mark.parametrize("case", REGISTER_CASES)
-def test_every_family_proves_identity_detects_its_mutant_and_asserts_its_vectors(case: str) -> None:
+def test_every_family_proves_identity_detects_its_mutant_and_asserts_its_vectors(case: str, checked_case: Callable[[str], CaseReport8616]) -> None:
     family = FAMILY_CASES_8616[case]
     results = _statuses(family)
     assert results["identity"].status is ObligationStatus8616.PROVED and results["identity"].first_observation is None
@@ -80,23 +97,23 @@ def test_every_family_proves_identity_detects_its_mutant_and_asserts_its_vectors
             assert name not in results
             continue
         assert results[name].status is ObligationStatus8616.PROVED, (name, results[name].first_observation)
-    report = run_case(case, stage="widening")
+    report = checked_case(case)
     assert all(item.result.status.value == item.expected for item in report.obligations)
     assert report.witness and all(0 <= value < (1 << report.widths[name]) for name, value in report.witness.items())
 
 
 @pytest.mark.skipif(not backend_available(), reason="the Unicorn real-mode backend is unavailable")
 @pytest.mark.parametrize("case", UNBOUNDED_WITHOUT_CALLS)
-def test_the_mutant_witness_reproduces_the_original_bytes(case: str) -> None:
-    report = run_case(case, stage="widening")
+def test_the_mutant_witness_reproduces_the_original_bytes(case: str, checked_case: Callable[[str], CaseReport8616]) -> None:
+    report = checked_case(case)
     outcome = compare_witness_8616(FAMILY_CASES_8616[case].source, report.witness, report.prediction, report.contract)
     assert outcome.source_status is ReplayStatus8616.REPRODUCED, (outcome.replay_status, outcome.detail)
 
 
 @pytest.mark.skipif(not backend_available(), reason="the Unicorn real-mode backend is unavailable")
-def test_the_witness_replay_compares_the_stack_pointer_as_the_owner_observes_it_at_the_return() -> None:
+def test_the_witness_replay_compares_the_stack_pointer_as_the_owner_observes_it_at_the_return(checked_case: Callable[[str], CaseReport8616]) -> None:
     family = FAMILY_CASES_8616["push-pop"]
-    report = run_case("push-pop", stage="widening")
+    report = checked_case("push-pop")
     source, candidate = report.prediction["source"], report.prediction["candidate"]
     # The mutant adjusts the stack by one more word: for this witness the stack pointer is the only differing register.
     assert {name for name, value in source.items() if candidate.get(name) != value} == {"sp"} and candidate["sp"] == source["sp"] + 2
@@ -127,8 +144,8 @@ def test_a_segment_override_fixture_binds_ds_apart_from_ss_so_the_override_reads
     assert next(item for item in equal.obligations if item.name == "mutant").result.first_observation == "load:0:space"
 
 
-def test_a_bounded_loop_publishes_a_witness_whose_source_path_returns() -> None:
-    report = run_case("loop-pretest", stage="widening")
+def test_a_bounded_loop_publishes_a_witness_whose_source_path_returns(checked_case: Callable[[str], CaseReport8616]) -> None:
+    report = checked_case("loop-pretest")
     _source, _mutant, views, _lost, contract = case_pair_8616("loop-pretest")
     assert isinstance(views, PathSetViews8616)
     inside = views.source.inside()
@@ -260,11 +277,12 @@ def _cli(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.skipif(not backend_available(), reason="the Unicorn real-mode backend is unavailable")
-def test_cli_checks_a_family_fixture_and_replays_its_witness(tmp_path: pathlib.Path) -> None:
+def test_cli_checks_a_family_fixture_and_replays_its_witness(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools.dev.semantic_replay.__main__ import main
+
     run = tmp_path / "run"
-    checked = _cli("check", "--case", "push-pop", "--output", str(run))
-    assert checked.returncode == EXIT_SATISFIED, checked.stdout + checked.stderr
-    attempt = pathlib.Path(next(line.split(": ", 1)[1] for line in checked.stdout.splitlines() if line.startswith("attempt: ")))
+    assert main(["check", "--case", "push-pop", "--output", str(run)]) == EXIT_SATISFIED
+    attempt = pathlib.Path(next(line.split(": ", 1)[1] for line in capsys.readouterr().out.splitlines() if line.startswith("attempt: ")))
     replayed = _cli("replay", "--bundle", str(attempt))
     assert replayed.returncode == EXIT_DIFFERENCE and "source=reproduced" in replayed.stdout, replayed.stdout + replayed.stderr
 

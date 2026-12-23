@@ -222,16 +222,33 @@ Both were taken at host load 20–25 and are void as timing evidence.
 
 ## Fast check
 
-A change to the owners is checked by the unit tests and one full function
-decompilation before any full gate (the pipeline gate takes about 68 minutes
-on this host):
+For a focused solver and host-C check, run these 52 tests with GCC installed.
+They cover fixed-width obligations, counterexamples, failure classification,
+cache corruption and executable controls. They do not start a function worker
+or a DOS compiler. Use the full selection below for CLI, replay, fixture,
+sweep, report and native integration coverage.
 
 ```sh
-# unit tests of the harness and its owners: 450 passed, 3 skipped;
-# 4 min 41 s serially at host load about 1,
-# 2 min 27 s with four workers at host load about 6,
-# 8 min 54 s with four workers under other work at host load 10-17
-./.venv/bin/python -m pytest tools/dev/tests/test_semantic_replay*.py \
+PYTHONHASHSEED=0 PYTHON_JIT=1 nice -n 10 ./.venv/bin/python -m pytest -q --tb=short --durations=10 \
+  tests/validation/test_x86_16_symbolic_obligation.py \
+  tools/dev/tests/test_semantic_replay_emitted_c.py \
+  -m 'not requires_kvm' -k 'not check_c_publishes'
+```
+
+CLI tests invoke the real argument parser and handler in the pytest process
+for ordinary commands. The two pinned replay tests still launch a fresh
+interpreter. Read-only family assertions share one widening report per
+case within their module. Tests changing the registry obtain fresh reports.
+
+## Full replay and owner checks
+
+After an owner change run the complete test selection and the full function
+decompilation before the project gates. Check skips separately, especially
+on hosts without KVM.
+
+```sh
+export PYTHONHASHSEED=0 PYTHON_JIT=1
+nice -n 10 ./.venv/bin/python -m pytest tools/dev/tests/test_semantic_replay*.py \
   tests/validation/test_x86_16_symbolic_region.py tests/validation/test_x86_16_symbolic_obligation.py \
   tests/ir/test_machine_uninitialized_stack_reads.py \
   tests/frontend/test_x86_16_return_expression_preservation.py tests/structuring/test_x86_16_structuring_register_dependencies.py \
@@ -240,7 +257,7 @@ on this host):
   -q -n 4 -p no:cacheprovider
 
 # one full decompilation of the real B0 function through the function worker; 484 s at host load about 1
-INERTIA_SEMANTIC_REPLAY_REAL_BASELINE=1 ./.venv/bin/python -m pytest \
+INERTIA_SEMANTIC_REPLAY_REAL_BASELINE=1 nice -n 10 ./.venv/bin/python -m pytest \
   tools/dev/tests/test_semantic_replay_baseline.py::test_the_real_function_places_the_recorded_cause_as_the_record_states -q
 ```
 
