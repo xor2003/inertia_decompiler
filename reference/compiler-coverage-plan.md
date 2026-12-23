@@ -1,5 +1,74 @@
 # Small DOS C Programs: Decompiler Round Trips
 
+## Working order for short repair cycles (2026-12-21)
+
+Keep the existing MS/Borland matrix, Watcom 11.0b lane and acceptance
+criteria. Use small, diverse compiler inputs to make each repair cheap to
+repeat. The dated entries below retain the evidence for individual cases.
+
+1. **Stabilize the test environment.** Reproduce outstanding suite and linter
+   failures by owner, checking the same inputs in source and compiled modes.
+   Separate order dependence, stale native artifacts and exhausted budgets
+   from missing semantic evidence. Fix the first broken contract in each
+   group. An unchanged failure count still leaves the gate open.
+2. **Minimize before iterating.** For each real failure keep the original
+   executable identity, compiler and memory model, function, first typed
+   refusal and elapsed time. Reduce it to the smallest fixture that reaches
+   that same refusal. Keep one passing neighbor and one deliberate mismatch
+   that must still fail. Preserve segment, flag, stack and call effects during
+   reduction. A different earlier refusal invalidates the reproducer.
+3. **Vary one fact at a time.** Start from an existing construct. Cover
+   carry chains and signed division, SS versus DS overrides, near versus far
+   returns, caller versus callee cleanup, adjacent fields, loop exits and
+   register reuse. Pair compiler versions and memory models when they expose
+   different behavior. Add combinations only after their isolated controls
+   pass. Enroll cheap regressions in the routine pipeline.
+4. **Replay on stable inputs.** After scoped lint and focused red/green tests,
+   rebuild affected native modules and freeze sources. Replay the original
+   function, affected cells, then the full gates. Check required calls and
+   their argument classes. Count a cell only under its existing proof,
+   recompile, execution and negative-control requirements. Preserve failures
+   and partial results in [known issues](known-issues.md).
+
+### Feedback time and enforcement
+
+| Measurement | Development target |
+| --- | ---: |
+| One IR operation | < 10 ms |
+| Isolated analysis | < 100 ms |
+| Small function on an initialized worker | < 1 s |
+| Small program | < 10 s |
+| Focused regression including setup | < 30 s |
+
+Record wall time, cache state, worker count and host load. Separate startup,
+catalog matching, lifting, repeated analyses and validation. A missed target
+triggers profiling. Keep acceptance deadlines unchanged. Follow the
+[troubleshooting thresholds](../AGENTS.md#fast-troubleshooting-mandatory)
+before repeating an expensive probe.
+
+Use automatic gates for observable violations. Run `make ruff-policy-check`
+before Make autofixes. Keep the changed-line type, documentation, owned
+access and loud-exception checks in `lint-iteration`. Run `quality-hard`
+and `test-pipeline` with the project interpreter at integration. Require
+negative controls for proof changes, including a classified fact without
+materialization and a case where unknown evidence must preserve live code.
+Review semantic ownership and source fidelity against the original input.
+
+### When to consider Rust
+
+Keep Cython as the default. First remove repeated work and measure cold and
+warm runs separately. Consider a Rust experiment only for an isolated,
+typed component with little Python object traffic and a reproducible cost
+of at least 15% of representative end-to-end wall time after optimization.
+This is a prioritization threshold. It grants no acceptance credit.
+
+Keep both implementations selectable under the
+[backend migration policy](frontend-backend-migration-policy.md). Compare
+identical input bytes, typed effects, refusals, counters, emitted C and
+validation outcomes, including corrupted controls. Record repeated
+end-to-end timings and peak memory on the same host. Switch defaults only
+with parity and a meaningful improvement beyond run-to-run variation.
+
 ### A captured call result keeps its name and a cast keeps its parenthesis; the first batch stays 3 of 16 (2026-12-21)
 
 Two defects are repaired on the current tree, uncommitted, each red then
