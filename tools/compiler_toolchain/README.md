@@ -13,8 +13,20 @@ outcomes. Decompiler and comparator semantics stay with their existing owners.
 
 The default registry selects `/home/xor/kvikdos/kvikdos` for compilation,
 linking and execution under MS C 5.1 and Borland 3.1, in small and large models.
-All four profiles have fresh native probes (2026-10-10, runner SHA256
-`3d75ba5d623b…`). Borland 3.1 profiles explicitly select
+The 23 December 2026 recheck used a read-only snapshot of kvikdos
+(`a720efdd4f12496413da611f748e57a13c12155dd8b3059983536ac096674942`).
+All four profiles rebuilt [the model probe](../../examples/compiler_coverage/toolchain-probe.c)
+with their recorded pointer widths. Each EXE matched its [October SHA-256](../../examples/compiler_coverage/toolchain-probes.json),
+printed the expected values and exited with the probe's success code 255.
+
+MS C 5.1 large links `LLIBCE.LIB` followed by `LIBH.LIB`. The latter
+supplies the far signed long division helper `__aFldiv` used by the replay
+driver. The model probe alone does not exercise this dependency. Run
+`tools/dev/tests/test_semantic_replay_emitted_c.py -k msc51-large` with
+KVM to check both the deliberate mismatch and the worker's generated C.
+The EXEPACK notice appears when kvikdos loads the linker, even on success.
+
+Borland 3.1 profiles explicitly select
 `kvikdos_dpmi_mode: off`: this runner's automatic DPMI handling makes their
 compiler/linker print help without producing artifacts. MS C 5.1 retains
 `auto`. The typed mode applies to compilation, linking and execution, must

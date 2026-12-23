@@ -218,10 +218,7 @@ def test_each_mandatory_dos_profile_runs_a_positive_case_and_detects_a_mismatch(
     profile = profiles[profile_name]
     binding = DriverBinding8616("_start", ReturnAbi8616.DX_AX, ({"ax": 0xFFFF, "bx": 1}, {"ax": 1, "bx": 0xFFFF}, {"ax": 3, "bx": 3}))
     positive, positive_run = _verdict_8616(_DOS_UNIT_8616, binding, (1, 0, 0), tmp_path / "positive", profile)
-    if positive.outcome is EmittedOutcome8616.COMPILE_REJECTED and "exepack" in positive_run.diagnostics:
-        # The existing toolchain owner refuses the packed program this profile's linker produces: the profile stays open.
-        pytest.skip(f"{profile_name} is blocked: {positive_run.diagnostics.strip()[-200:]}")
-    assert positive.outcome is EmittedOutcome8616.AGREED and positive_run.commands, positive
+    assert positive.outcome is EmittedOutcome8616.AGREED and positive_run.commands, f"{positive}\n{positive_run.diagnostics}"
     again, cached = _verdict_8616(_DOS_UNIT_8616, binding, (1, 0, 0), tmp_path / "positive", profile)
     assert cached.reused and again.outcome is EmittedOutcome8616.AGREED
     mismatch, _mismatch_run = _verdict_8616(_DOS_MUTANT_8616, binding, (1, 0, 0), tmp_path / "mutant", profile)
@@ -323,9 +320,7 @@ def test_the_unit_the_worker_emits_for_msc_dos_agrees_with_the_typed_prediction(
         pytest.skip(f"{profile_name} is not installed on this host; the profile stays open")
     binding, reference, _prediction = _real_binding_8616()
     verdict, run = _verdict_8616(real_dos_unit_8616, binding, reference, tmp_path / "real", profiles[profile_name])
-    if verdict.outcome is EmittedOutcome8616.COMPILE_REJECTED and "exepack" in run.diagnostics:
-        pytest.skip(f"{profile_name} is blocked: {run.diagnostics.strip()[-200:]}")
-    assert verdict.outcome is EmittedOutcome8616.AGREED, verdict.detail
+    assert verdict.outcome is EmittedOutcome8616.AGREED, f"{verdict.detail}\n{run.diagnostics}"
 
 
 def test_unavailable_kvm_stops_before_compilation(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -11,16 +11,22 @@ on a quiet host within the original budget. The run and retained capture are
 in `.cache/agent-tool-output/replay.tXu2Qk` and
 `.cache/agent-tool-output/strval-review-05ff87a32/`.
 
-This checkout has no writable `/dev/kvm`. The DOS runner returned 252 before
+During the first recheck, the DOS runner returned 252 before
 MS C could compile either profile. The replay harness now checks KVM
 availability before compilation and requests the worker's DOS unit only
 for DOS tests. Standalone GCC controls run independently. The CLI checks
 both targets in `_collect_recompilation_payloads_8616`, so the portable-flat
-worker and capture comparison still need KVM. C03 still needs
-positive and negative native results on all four profiles. The historical
-`msc51-large` EXEPACK observation was not reached here. See
-`.cache/agent-tool-output/replay.beHCAk` and the profile controls in
-`tools/dev/tests/test_semantic_replay_emitted_c.py`.
+worker and capture comparison still need KVM. The initial failure is in
+`.cache/agent-tool-output/replay.beHCAk`.
+
+**Resolved on 23 December with KVM available.** The two `msc51-large`
+skips hid LINK error L2029 for `__aFldiv` from the driver's long division.
+The EXEPACK notice came from loading LINK.EXE. Relinking the same GEN.OBJ
+with `LIBH.LIB` after `LLIBCE.LIB` produced a working executable with the
+same notice. The registry now pins both libraries. The replay tests retain
+the diagnostics and fail on a rejected build. See the failing stage, the
+relink and the four unchanged probe images under `.cache/agent-tool-output/`
+in `merge-replay.cnh7ql`, `merge-replay.xgCI1t` and `merge-replay.1UGkys`.
 
 ### Semantic replay B0 slice: exact-width symbolic obligations, comparator defects, open families (2026-12-21)
 
@@ -169,10 +175,8 @@ build and from the MS C 5.1 small and the Borland 3.1 small and large builds
 of the `msc-dos` unit (`probe/emitted/real_units_debug.log`), so the defect is
 in the emission and not in one compiler. The strict expected failures in
 `tools/dev/tests/test_semantic_replay_emitted_c.py` keep it visible until it
-is fixed. `msc51-large` is blocked: the existing toolchain owner refuses the
-EXEPACK program its linker produces (`exe packed with exepack`), so that
-profile stays open; its owner is the profile's link line or the toolchain's
-artifact policy, not this harness.
+is fixed. The `msc51-large` link failure was later
+[resolved in the profile](#semantic-replay-recheck-on-23-december-2026).
 
 Pre-existing at HEAD `be63aa309`, outside this work. The architecture scan
 reports three findings in modules this work does not touch:
@@ -520,7 +524,7 @@ projection=semantics_to_alias ... source_range_mismatch` (owner
 `01 cb 13 ca 89 16 34 12 33 c0 c3` emits `SEG_U16(inertia_ds, 4660) =
 inertia_edx & 0xffff;` for a store between two in-place updates, leaving the
 updated value of DX out of the store (`c01/store_adc/`, re-run on the reworked
-tree); (d) `msc51-large` stays blocked by EXEPACK; (e) `66 0f bf c0 c3`
+tree); (d) the `msc51-large` link failure was resolved on 23 December; (e) `66 0f bf c0 c3`
 (`movsx eax, ax`; RET) emits `return inertia_eax & 0xffff;`: a signed widening
 of a register read zero-extends, because the native cast of a signed widening
 is a same-size cast of the 16-bit C type model too and is removed; the emitted

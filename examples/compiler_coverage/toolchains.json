@@ -96,6 +96,10 @@
         {
           "dos_path": "e:\\lib\\LLIBCE.LIB",
           "sha256": "7961eafce689dbf17acc3fd6fe34be6bc000f60d0f02fb1af2602b09112f3d2e"
+        },
+        {
+          "dos_path": "e:\\lib\\LIBH.LIB",
+          "sha256": "6729e396014d37921b0b331cd0f9a3a821abb725fd2ee0e795d71b0e4b627e9c"
         }
       ],
       "compiler_path_dos": [
@@ -132,7 +136,7 @@
         "c:\\{source}"
       ],
       "cod_argument": "/Fcc:\\{cod}",
-      "link_argument": "c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\LLIBCE.LIB;",
+      "link_argument": "c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\LLIBCE.LIB+e:\\lib\\LIBH.LIB;",
       "extra_object_format": "+c:\\{extra_obj}"
     },
     {
