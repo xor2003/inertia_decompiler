@@ -106,9 +106,20 @@ follow a near CALL`); the declared-input contract covers near calls only, so a f
 contract is a named gap. `sortdemo_patterns@msc51-small` declares 14 of its 15 callees: `callee_196`
 is never entered by the original run and stays undeclared.
 
-**The first pass of the declared lane** runs under load (other sessions' jobs; load 9 to 17 on eight
-cores, machine probe 2.8 to 6.3 s against the 1.10 s quiet threshold). Under load only a semantic
-refusal is evidence; a timeout is inconclusive until a quiet rerun.
+**The first pass of the declared lane** runs under load (other sessions' jobs; load 9 to 17 on
+eight cores, machine probe 2.8 to 6.3 s against the 1.10 s quiet threshold). Under load only a
+semantic refusal is evidence; a timeout is inconclusive until a quiet rerun. **First pass (24
+December): 0 of 12 attempted cells accepted.** Four carry a first refusal
+(`enum_union_overlay@msc51-small`, `struct_array_fields` under both profiles,
+`scalar_widths@bc31-small`), `word32_comparisons@msc51-small` lost its `main` to the case
+budget, and seven timed out (inconclusive under load). The first refusal of `enum_union_overlay`
+is repaired at its owners and recorded in `known-issues.md`: `combine_bytes` fails the
+direct-stack-MOV lane because the stack byte-pair return fold consumes its two byte stores, then
+`stack_lowering` because the register restore proof is bound to an artifact the Semantics owner
+replaced. In the durable suite the function is now `conditional` under both profiles. No cell is
+accepted: both `enum_union_overlay` cells end on a `main` that reaches the stage budget under
+load (inconclusive until a quiet rerun), and `struct_array_fields@msc51-small` `sub_1f60` passes
+that lane and fails tail validation for a cause not yet read.
 
 ### `bitfield_neighbors@bc31` completes its round trip; the first batch is 4 of 16 (2026-12-24)
 
