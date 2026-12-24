@@ -319,6 +319,11 @@ from inertia.structuring.loop_break_jcc import (
     loop_header_duplicate_guard_removal_facts_8616,
 )
 from inertia.structuring.loop_carried_terminal_returns import materialize_loop_carried_terminal_return_8616
+from inertia.structuring.loop_condition_materialization import (
+    LoopContinuationEdge8616,
+    bind_rebuilt_loop_guard_8616,
+    emitted_loop_is_held_8616,
+)
 from inertia.structuring.loop_exit_return_guards import (
     default_loop_exit_return_guard_callbacks_8616,
     repair_loop_exit_return_guards_8616,
@@ -3292,13 +3297,43 @@ def _apply_structuring_pointer_memory_idioms_8616(project: AngrProjectSurface, c
         ),
     )
     try:
+        if _emitted_pointer_loop_is_held_8616(codegen):
+            # The post-Structuring replays are an idempotence guard for rebuilt ASTs. The
+            # tree still holds the materialized loop: a replay would rebuild the function
+            # body from the template and discard what Structuring refined since.
+            return False
         changed = materialize_pointer_memory_idioms_from_evidence_8616(project, codegen, callbacks)
         if changed:
             codegen._inertia_codegen_decl_refresh_required_8616 = True
             codegen._inertia_force_codegen_regeneration_8616 = True
+            _bind_rebuilt_pointer_loop_guard_8616(codegen)
         return bool(changed)
     finally:
         codegen._inertia_pointer_memory_idiom_lowering_pass_ran_8616 = True
+
+
+@cython.ccall
+def _emitted_pointer_loop_is_held_8616(codegen: AngrCodegenSurface) -> cython.bint:
+    """Return whether the word-pair accumulation loop a replay would rebuild is still in the tree."""
+    if getattr(codegen, "_inertia_pointer_memory_materialized_8616", None) != "word_pair_accumulation_loop":
+        return False
+    return emitted_loop_is_held_8616(codegen.cfunc.statements)
+
+
+@cython.ccall
+def _bind_rebuilt_pointer_loop_guard_8616(codegen: AngrCodegenSurface) -> cython.bint:
+    """Publish the branch identity of the loop guard a pointer-memory materializer rebuilt."""
+    stats = getattr(codegen, "_inertia_word_pair_pointer_accumulation_stats_8616", None)
+    if not isinstance(stats, dict) or not stats.get("materialized_count"):
+        return False
+    if stats.get("loop_guard_jcc_addr") is None:
+        return False
+    return bind_rebuilt_loop_guard_8616(
+        codegen.cfunc.statements,
+        getattr(codegen, "_inertia_typed_conditions", None),
+        stats["loop_guard_jcc_addr"],
+        LoopContinuationEdge8616.TAKEN,
+    )
 
 
 @cython.ccall

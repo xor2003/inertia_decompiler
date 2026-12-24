@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -16,7 +17,9 @@ from angr.analyses.decompiler.structured_codegen.c import (
 from angr.knowledge_plugins.functions.function import PrototypeSource
 from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.ir.condition_ir import ConditionIR
 from inertia.lowering.authoritative_function_prototypes import (
     authoritative_function_prototype_8616,
     capture_authoritative_function_prototype_8616,
@@ -32,6 +35,12 @@ from inertia.lowering.pointer_memory_idioms import (
     pointer_swap_validation_delta_is_precision_only_8616,
     splice_proven_pointer_swap_statements_8616,
 )
+from inertia.structuring.decompiler_structuring_stage import (
+    _apply_structuring_pointer_memory_idioms_8616,
+    _bind_rebuilt_pointer_loop_guard_8616,
+    _emitted_pointer_loop_is_held_8616,
+)
+from inertia.structuring.loop_condition_materialization import emitted_loop_is_held_8616
 
 
 class _SlottedCFunction:
@@ -444,3 +453,133 @@ def test_pointer_swap_splice_is_idempotent_for_exact_materialized_sequence() -> 
     assert stats.materialized_count == 1
     assert stats.idempotent_count == 1
     assert stats.failure_count == 0
+
+
+_PAIR_JCC = 0x10126  # the matched ``cmp i, count`` guard
+_PAIR_HEAD = 0x10120  # its block
+
+
+def _pair_accumulation_codegen(*, bound: bool, kind: object = "word_pair_accumulation_loop") -> SimpleNamespace:
+    """A codegen whose tree holds the loop the word-pair materializer emits (``bound``: owned guard)."""
+    codegen = SimpleNamespace(
+        cstyle_null_cmp=False,
+        next_idx=lambda _name: 0,
+        next_node_idx=lambda: 0,
+        next_ident=lambda name: f"{name}_0",
+        project=SimpleNamespace(arch=Arch86_16()),
+    )
+    guard = CBinaryOp(
+        "CmpLT",
+        CVariable(SimStackVariable(-4, 2, base="bp"), codegen=codegen),
+        CVariable(SimStackVariable(6, 2, base="bp"), codegen=codegen),
+        codegen=codegen,
+    )
+    if bound:
+        guard.tags = {
+            "ins_addr": _PAIR_JCC,
+            "vex_block_addr": _PAIR_HEAD,
+            "inertia_typed_loop_condition_bound_8616": True,
+            "inertia_typed_loop_condition_key_8616": (_PAIR_JCC, _PAIR_HEAD),
+            "inertia_typed_loop_continuation_edge_8616": "taken",
+        }
+    loop = CWhileLoop(guard, CStatements([], codegen=codegen), codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=CStatements([loop], codegen=codegen))
+    codegen._inertia_pointer_memory_materialized_8616 = kind
+    return codegen
+
+
+def _pair_typed_condition() -> ConditionIR:
+    """The typed condition of the matched guard."""
+    return ConditionIR(
+        op="slt",
+        lhs=1,
+        rhs=4,
+        src_insn=_PAIR_JCC,
+        block_addr=_PAIR_HEAD,
+        taken_target=0x1012B,
+        fallthrough_target=0x10128,
+    )
+
+
+def _replay_counter(calls: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the pointer-memory dispatcher with a recorder that reports no change."""
+    from inertia.structuring import decompiler_structuring_stage as structuring
+
+    monkeypatch.setattr(
+        structuring,
+        "materialize_pointer_memory_idioms_from_evidence_8616",
+        lambda *_arguments: calls.append("replayed") or False,
+    )
+
+
+def test_pointer_idiom_replay_is_skipped_while_the_materialized_loop_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The post-Structuring replays guard rebuilt ASTs; a held materialized loop is not rebuilt.
+
+    The word-pair materializer replaces the whole function body with its template, so a replay
+    on its own output discards what Structuring refined since: the typed guard and the ``for``
+    form. The step still records that the pointer-memory pass ran.
+    """
+    calls: list[str] = []
+    _replay_counter(calls, monkeypatch)
+    codegen = _pair_accumulation_codegen(bound=True)
+
+    assert _apply_structuring_pointer_memory_idioms_8616(SimpleNamespace(), codegen) is False
+
+    assert calls == []
+    assert codegen._inertia_pointer_memory_idiom_lowering_pass_ran_8616 is True
+
+
+@pytest.mark.parametrize("fault", ["unbound", "other_kind", "two_loops", "unmaterialized"])
+def test_pointer_idiom_replay_runs_when_the_materialized_loop_is_not_held(
+    monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """Controls: an unowned guard, another materializer's publication, two loops, or none."""
+    calls: list[str] = []
+    _replay_counter(calls, monkeypatch)
+    codegen = _pair_accumulation_codegen(bound=fault != "unbound", kind="pointer_swap" if fault == "other_kind" else "word_pair_accumulation_loop")
+    if fault == "two_loops":
+        guard = codegen.cfunc.statements.statements[0].condition
+        codegen.cfunc.statements.statements.append(CWhileLoop(guard, CStatements([], codegen=codegen), codegen=codegen))
+    elif fault == "unmaterialized":
+        del codegen._inertia_pointer_memory_materialized_8616
+
+    assert _apply_structuring_pointer_memory_idioms_8616(SimpleNamespace(), codegen) is False
+
+    assert calls == ["replayed"]
+
+
+def test_rebuilt_pointer_loop_guard_is_bound_from_the_materializer_record() -> None:
+    """The materializer reports the ``cmp``/``jl`` branch it matched; Structuring publishes it."""
+    codegen = _pair_accumulation_codegen(bound=False)
+    codegen._inertia_typed_conditions = (_pair_typed_condition(),)
+    codegen._inertia_word_pair_pointer_accumulation_stats_8616 = {"materialized_count": 1, "loop_guard_jcc_addr": _PAIR_JCC}
+    guard = codegen.cfunc.statements.statements[0].condition
+
+    assert _bind_rebuilt_pointer_loop_guard_8616(codegen) is True
+
+    assert guard.tags["inertia_typed_loop_condition_key_8616"] == (_PAIR_JCC, _PAIR_HEAD)
+    assert guard.tags["inertia_typed_loop_continuation_edge_8616"] == "taken"
+    assert emitted_loop_is_held_8616(codegen.cfunc.statements) is True
+    assert _emitted_pointer_loop_is_held_8616(codegen) is True
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {},
+        {"materialized_count": 1},
+        {"materialized_count": 0, "loop_guard_jcc_addr": _PAIR_JCC},
+        {"materialized_count": 1, "loop_guard_jcc_addr": 0x10199},
+    ],
+)
+def test_rebuilt_pointer_loop_guard_stays_unbound_without_a_materialized_claim(record: dict) -> None:
+    """Controls: no emission, no reported branch, or a branch the typed census does not claim."""
+    codegen = _pair_accumulation_codegen(bound=False)
+    codegen._inertia_typed_conditions = (_pair_typed_condition(),)
+    codegen._inertia_word_pair_pointer_accumulation_stats_8616 = record
+    guard = codegen.cfunc.statements.statements[0].condition
+
+    assert _bind_rebuilt_pointer_loop_guard_8616(codegen) is False
+
+    assert not getattr(guard, "tags", None)
+    assert _emitted_pointer_loop_is_held_8616(codegen) is False

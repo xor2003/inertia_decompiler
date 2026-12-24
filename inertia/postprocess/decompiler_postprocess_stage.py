@@ -4704,7 +4704,11 @@ def _pair_accum_header_match_8616(
     i_disp: cython.longlong,
     stats: object,
 ) -> object:
-    """Match the accumulation loop header; returns (inc_addr, body_target, exit_target)."""
+    """Match the accumulation loop header.
+
+    Returns ``(inc_addr, body_target, exit_target, header_jcc_addr)``: the counter increment,
+    the body and exit targets of the proven ``jl``/``jnge`` guard and that guard's address.
+    """
     body_target: object
     cond_target: object
     exit_target: object
@@ -4738,7 +4742,7 @@ def _pair_accum_header_match_8616(
     if body_target is None or exit_target is None:
         stats["failure_count"] += 1
         return None
-    return inc_addr, int(body_target), int(exit_target)
+    return inc_addr, int(body_target), int(exit_target), getattr(jcc, "address", None)
 
 
 @cython.ccall
@@ -4901,6 +4905,7 @@ def _materialize_word_pair_pointer_accumulation_loop_8616(
     """
     exit_expr: object
     exprs: object
+    header_jcc_addr: object
     i_disp: object
     match: object
     total_disp: object
@@ -4923,7 +4928,7 @@ def _materialize_word_pair_pointer_accumulation_loop_8616(
         match = _pair_accum_header_match_8616(project, insns, index_by_addr, init_idx, i_disp, stats)
         if match is None:
             continue
-        inc_addr, body_target, exit_target = match
+        inc_addr, body_target, exit_target, header_jcc_addr = match
 
         exit_expr = _branch_target_return_expr_8616(project, codegen, int(exit_target))
         total_expr = _named_stack_expr_from_evidence_8616(project, codegen, int(total_disp), 2)
@@ -4948,6 +4953,9 @@ def _materialize_word_pair_pointer_accumulation_loop_8616(
         stats["classified_fact_count"] += 1
         _emit_word_pair_accumulation_loop_8616(project, codegen, total_expr, i_expr, pairs_expr, count_expr)
         stats["materialized_count"] += 1
+        # The rebuilt guard re-creates the matched ``cmp``/``jl`` branch (the body is its taken
+        # edge); Structuring publishes that identity on the new node from this record.
+        stats["loop_guard_jcc_addr"] = header_jcc_addr
         codegen._inertia_pointer_memory_materialized_8616 = "word_pair_accumulation_loop"
         _mark_codegen_signature_authoritative_8616(project, codegen, "word_pair_pointer_accumulation_loop")
         return True

@@ -30,6 +30,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
     CConstant,
+    CConstruct,
     CDirtyExpression,
     CDoWhileLoop,
     CExpression,
@@ -55,7 +56,7 @@ from inertia.lowering.c_ast_utils import (
 )
 
 from .condition_lowering import lower_ir_value_to_c_expr_8616
-from .loop_condition_identity import loop_condition_keys_8616
+from .loop_condition_identity import is_owned_loop_continuation_8616, loop_condition_keys_8616
 from .loop_condition_ownership import (
     CompositeLoopExitOwnership8616,
     CompositeLoopExitOwnershipStatus8616,
@@ -864,6 +865,81 @@ def _mark_condition_binding_8616(expression: CExpression, key: object) -> None:
         }
     )
     boundary.tags = tags
+
+
+@cython.ccall
+def _typed_condition_key_for_instruction_8616(typed_conditions: object, instruction_addr: object) -> object:
+    """Return the exact ``(JCC, block)`` key of the one typed condition of one instruction.
+
+    The typed census is the only admitted source of a branch identity. An instruction
+    without a typed condition, one that two conditions claim, or an unknown address names
+    no key.
+    """
+    condition: object
+    keys: list[object] = []
+    if not isinstance(instruction_addr, int):
+        return None
+    for condition in builtins.iter(typed_conditions or ()):
+        if (
+            isinstance(condition, ConditionIR)
+            and operator.eq(condition.src_insn, instruction_addr)
+            and isinstance(condition.block_addr, int)
+        ):
+            keys.append((condition.src_insn, condition.block_addr))
+    return keys[0] if len(keys) == 1 else None
+
+
+@cython.ccall
+def bind_rebuilt_loop_guard_8616(
+    root: object,
+    typed_conditions: object,
+    instruction_addr: object,
+    edge: LoopContinuationEdge8616,
+) -> cython.bint:
+    """Publish the guard of a rebuilt loop as the owner of one typed condition.
+
+    A Structuring step that rebuilds a loop from exact binary evidence re-creates the guard
+    of the branch it matched. The rebuilt node is a new object: it carries none of the tags
+    that tied the replaced guard to its ``(JCC address, block address)`` key, the typed
+    loop-condition pass does not see the loop, the condition-evidence closure of the rebuilt
+    tree stays incomplete and the final guard refuses the function. ``instruction_addr`` is
+    the address of the matched branch and ``edge`` its proven continuation edge. Nothing is
+    claimed without a unique typed condition for that address, or without exactly one
+    ``while`` loop in ``root``; a constant guard evaluates no JCC and owns no condition.
+    """
+    loops: list[object] = []
+    key = _typed_condition_key_for_instruction_8616(typed_conditions, instruction_addr)
+    if key is None or not isinstance(root, CConstruct):
+        return False
+    for node in _iter_c_nodes_deep_8616(root):
+        if isinstance(node, CWhileLoop):
+            loops.append(node)
+    if len(loops) != 1:
+        return False
+    guard = loops[0].condition
+    if not isinstance(guard, CExpression) or isinstance(guard, CConstant):
+        return False
+    _mark_condition_binding_8616(guard, key)
+    _mark_materialization_8616(guard, key, edge)
+    return True
+
+
+@cython.ccall
+def emitted_loop_is_held_8616(root: object) -> cython.bint:
+    """Return whether ``root`` holds exactly one loop whose guard names its typed condition.
+
+    A materializer that rebuilt a loop may be replayed only for a tree that lost it: the
+    replay rebuilds the body from the template and discards what later Structuring refined.
+    The held loop is recognized by its guard's complete ownership contract, which survives
+    the typed refinement and the ``for`` form. A rebuilt AST carries no owned guard.
+    """
+    loops: list[object] = []
+    if not isinstance(root, CConstruct):
+        return False
+    for node in _iter_c_nodes_deep_8616(root):
+        if isinstance(node, (CWhileLoop, CForLoop)):
+            loops.append(node)
+    return len(loops) == 1 and is_owned_loop_continuation_8616(loops[0].condition)
 
 
 @cython.ccall

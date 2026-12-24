@@ -1,5 +1,6 @@
 """Focused tests for typed loop continuation materialization."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +18,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CWhileLoop,
 )
 from angr.sim_type import SimTypeShort
-from angr.sim_variable import SimRegisterVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir.condition_ir import (
@@ -26,7 +27,11 @@ from inertia.ir.condition_ir import (
     ConditionRegisterUpdateIR,
 )
 from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
+from inertia.structuring.condition_evidence_closure import classify_condition_evidence_closure_8616
 from inertia.structuring.loop_condition_materialization import (
+    LoopContinuationEdge8616,
+    bind_rebuilt_loop_guard_8616,
+    emitted_loop_is_held_8616,
     materialize_typed_loop_continuation_conditions_8616,
 )
 
@@ -834,3 +839,105 @@ def test_shared_constant_guard_keeps_the_inner_loop_unbound() -> None:
     assert shared.tags.get("inertia_typed_loop_condition_bound_8616") is None
     assert shared.tags.get("ins_addr") is None
     assert any(statement is inner_guard for statement in inner.body.statements)
+
+
+_REBUILT_HEAD = 0x10120  # the matched ``cmp i, count`` block
+_REBUILT_JCC = 0x10126  # its ``jl`` guard
+_REBUILT_BODY = 0x1012B  # JCC taken: the loop body
+_REBUILT_EXIT = 0x10128  # JCC fallthrough: leaves the loop
+_REBUILT_LATCH = 0x10093  # body tail returning to the condition block
+
+
+def _rebuilt_loop_fixture(*, second_loop: bool = False) -> tuple[_Codegen, CWhileLoop, CStatements, ConditionIR]:
+    """Build the loop a materializer rebuilds from binary evidence, carrying no tag at all.
+
+    ``while (i < count) {}`` re-creates the matched ``cmp``/``jl`` branch. The operands of the
+    typed condition are not read by the binding, which publishes the branch identity.
+    """
+    codegen = _Codegen()
+    value_type = SimTypeShort(False).with_arch(codegen.project.arch)
+
+    def guard() -> CBinaryOp:
+        return CBinaryOp(
+            "CmpLT",
+            CVariable(SimStackVariable(-4, 2, base="bp"), value_type, codegen=codegen),
+            CVariable(SimStackVariable(6, 2, base="bp"), value_type, codegen=codegen),
+            codegen=codegen,
+        )
+
+    loop = CWhileLoop(guard(), CStatements([], codegen=codegen), codegen=codegen)
+    statements: list[object] = [loop]
+    if second_loop:
+        statements.append(CWhileLoop(guard(), CStatements([], codegen=codegen), codegen=codegen))
+    root = CStatements(statements, codegen=codegen)
+    typed = ConditionIR(
+        op="slt",
+        lhs=1,
+        rhs=4,
+        src_insn=_REBUILT_JCC,
+        block_addr=_REBUILT_HEAD,
+        taken_target=_REBUILT_BODY,
+        fallthrough_target=_REBUILT_EXIT,
+    )
+    return codegen, loop, root, typed
+
+
+def _rebuilt_loop_successors() -> dict[int, tuple[int, ...]]:
+    """The taken edge enters the body, which returns to the condition block."""
+    return {
+        _REBUILT_HEAD: (_REBUILT_BODY, _REBUILT_EXIT),
+        _REBUILT_BODY: (_REBUILT_LATCH,),
+        _REBUILT_LATCH: (_REBUILT_HEAD,),
+        _REBUILT_EXIT: (),
+    }
+
+
+def test_rebuilt_loop_guard_is_bound_to_its_typed_condition() -> None:
+    """A Structuring step that rebuilds a loop publishes the branch identity of its guard.
+
+    The rebuilt guard is a new node without tags: the typed loop-condition pass does not even
+    collect the loop and the condition-evidence closure of the tree is incomplete. After the
+    publication the guard names the matched branch, the closure holds it and the pass accounts
+    for the loop.
+    """
+    codegen, loop, root, typed = _rebuilt_loop_fixture()
+    successors = _rebuilt_loop_successors()
+    untagged = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), successors, lambda _condition: loop.condition
+    )
+    assert untagged.raw_fact_count == 0
+    assert not classify_condition_evidence_closure_8616(root, (typed,), {}).complete
+
+    assert bind_rebuilt_loop_guard_8616(root, (typed,), _REBUILT_JCC, LoopContinuationEdge8616.TAKEN) is True
+
+    tags = loop.condition.tags
+    assert tags["inertia_typed_loop_condition_key_8616"] == (_REBUILT_JCC, _REBUILT_HEAD)
+    assert (tags["ins_addr"], tags["vex_block_addr"]) == (_REBUILT_JCC, _REBUILT_HEAD)
+    assert tags["inertia_typed_loop_condition_bound_8616"] is True
+    assert tags["inertia_typed_loop_continuation_edge_8616"] == "taken"
+    assert classify_condition_evidence_closure_8616(root, (typed,), {}).complete
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), successors, lambda _condition: loop.condition
+    )
+    assert (stats.raw_fact_count, stats.materialized_count, stats.failure_count) == (1, 1, 0)
+    assert emitted_loop_is_held_8616(root) is True
+
+
+@pytest.mark.parametrize("fault", ["unclaimed", "ambiguous", "two_loops", "constant"])
+def test_rebuilt_loop_guard_is_bound_only_for_one_looped_tree_with_one_typed_condition(fault: str) -> None:
+    """Controls: nothing is claimed without one typed condition or for one non-constant guard."""
+    codegen, loop, root, typed = _rebuilt_loop_fixture(second_loop=fault == "two_loops")
+    typed_conditions: tuple[object, ...] = (typed,)
+    if fault == "unclaimed":
+        typed_conditions = ()
+    elif fault == "ambiguous":
+        typed_conditions = (typed, replace(typed, taken_target=_REBUILT_EXIT, fallthrough_target=_REBUILT_BODY))
+    elif fault == "constant":
+        loop.condition = CConstant(1, SimTypeShort(False).with_arch(codegen.project.arch), codegen=codegen)
+    before = dict(getattr(loop.condition, "tags", None) or {})
+
+    assert bind_rebuilt_loop_guard_8616(root, typed_conditions, _REBUILT_JCC, LoopContinuationEdge8616.TAKEN) is False
+
+    assert dict(getattr(loop.condition, "tags", None) or {}) == before
+    assert emitted_loop_is_held_8616(root) is False
+    assert not classify_condition_evidence_closure_8616(root, (typed,), {}).materialized_keys
