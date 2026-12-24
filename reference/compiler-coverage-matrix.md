@@ -67,9 +67,12 @@ frozen schema-2 form with the first batch's budgets. It covers 20 cells under
 both profiles and `model.large` under its small profiles; the first batch's
 fifteen cells, `model.small` and the large, optimization and probe profiles
 stay outside it. Round-trip acceptance is **0/48**. The first pass of the
-declared lane attempted 12 cells under load: 0 accepted, 4 with a first
-refusal, 1 lost to the case budget, 7 timed out (inconclusive until a
-quiet rerun); the remaining 32 cells are not yet run. Four cells are
+declared lane attempted 16 cells under load: 0 accepted; nine cells hold a
+first refusal at a named function (three of those functions are repaired
+since: `combine_bytes` in both `enum_union_overlay` cells and
+`accumulate_pairs` in `struct_array_fields@msc51-small`), and the timeouts
+are inconclusive until a quiet rerun. The remaining 28 cells are not yet
+run. Four cells are
 blocked before decompilation: `array_init@msc51-small` (the original does
 not compile), `bitfield_signed@msc51-small` (the original exits 2) and
 `explicit_far_abi` under both profiles (the entry capture covers near
