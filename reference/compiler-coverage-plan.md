@@ -69,6 +69,48 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### `bitfield_neighbors@bc31` completes its round trip; the first batch is 4 of 16 (2026-12-24)
+
+Two sweeps on the tree of `27989c2d4` move the first batch from 3 of 16 to **4 of 16**:
+`bitfield_neighbors@bc31-small` passes its whole-file conditional round trip twice,
+once behind a quiet gate. The matrix stays 0 of 118 and strict acceptance 0 of 118.
+
+**`.cache/sweep-1224a`** (08:05–08:24, five cells). The waiter started it when the
+machine probe read 1.19 s under a load of 2.2: it parsed `1,194` as `1` under the
+Russian locale, the flaw recorded for `sweep-1207e`, so this sweep did not pass the
+quiet gate. A pass does not depend on it; a stage-budget failure in it is
+inconclusive. `.cache/agent-tool-output/quiet_sweep_1224.sh` reads the probe in the
+C locale and normalises its separator.
+
+| Cell | Verdict | Load at start | Time |
+| --- | --- | --- | ---: |
+| `bitfield_neighbors@bc31-small` | `passed` / `full_program` / `conditional` | 2.2 | 209 s |
+| `multidim_alias@bc31-small` | `decompile_failed`: `main` 0x226d at the stage budget (127.9 s) | 7.6 | 285 s |
+| `bitfield_neighbors@msc51-small` | `passed` / `full_program` / `conditional` | 13.5 | 309 s |
+| `array_pointer_writes@msc51-small` | `passed` / `full_program` / `conditional` | 3.7 | 225 s |
+| `branches_loops@msc51-small` | `passed` / `full_program` / `conditional` | 1.4 | 134 s |
+
+**`.cache/sweep-1224b`** (08:28–08:33, two cells). The quiet gate passed on a true
+reading: probe 0.995 s, load 1.46, AC power.
+
+| Cell | Verdict | Time |
+| --- | --- | ---: |
+| `bitfield_neighbors@bc31-small` | `passed` / `full_program` / `conditional` | 147 s |
+| `multidim_alias@bc31-small` | `decompile_failed`: `sub_2212` and `sub_222e` `conditional` (3.8 s, 13.5 s), `main` 0x226d `timeout` ("Timed out after 126s") | 180 s |
+
+In both passes of `bitfield_neighbors@bc31-small` the original and the rebuilt
+program exit 255, and `implementation_unchanged` and `environment_unchanged` are
+true. In the four sweeps of 21 December recorded in the entry below its `main`
+0x2273 hit the stage budget under a host load of 2.3 to 12. The three cells counted
+on 21 December pass again on this tree. `multidim_alias@bc31-small` is a cost cell:
+its `main` 0x226d reaches the stage budget on a quiet host as well.
+
+Every counted cell keeps `full_program_accepted=false`: its proof discharge is
+`conditional`, which the batch's acceptance step still has to discharge. Twelve
+cells are open; their first refusals are in known-issues. The census budget family
+is not a memo repair: the design of 23 December is withdrawn there, because the
+first crossings alone exceed the shared ledger.
+
 ### A captured call result keeps its name and a cast keeps its parenthesis; the first batch stays 3 of 16 (2026-12-21)
 
 Two defects are repaired on the current tree, uncommitted, each red then
