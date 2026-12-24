@@ -59,6 +59,20 @@ examples/compiler_coverage/*.c, `csmith_seed2`=pinned generator output.
 Each × `msc51-small` + `bc31-small`.
 
 
+## Second batch (48 cases, frozen 24 December 2026)
+
+[`second24.json`](../examples/compiler_coverage/second24.json): the 24 runtime
+witnesses outside the first batch, each × `msc51-small` + `bc31-small`, in the
+frozen schema-2 form with the first batch's budgets. It covers 20 cells under
+both profiles and `model.large` under its small profiles; the first batch's
+fifteen cells, `model.small` and the large, optimization and probe profiles
+stay outside it. Round-trip acceptance is **0/48**; the first pass of the
+declared lane is under way. Four cells are blocked before decompilation:
+`array_init@msc51-small` (the original does not compile),
+`bitfield_signed@msc51-small` (the original exits 2) and
+`explicit_far_abi` under both profiles (the entry capture covers near calls
+only).
+
 ## Small-model original executables, 2026-12-13
 
 The [original results](../examples/compiler_coverage/original-small-20261213.json)
@@ -98,6 +112,9 @@ and full-program equivalence. No round-trip or matrix status changed.
 
 - Repair the first batch's semantic/decompilation blockers, then accept all
   sixteen round trips and corruption controls under the verified profiles.
+- Attempt the second batch's 48 cases behind a quiet gate, group their first
+  refusals by cause and repair the family that closes the most cells; a far-call
+  entry capture is a named gap of `model.large`.
 - Resolve the two original MS C failures and inspect the other emitted
   mechanisms. Runtime signature resolution remains required for
   `library_call_boundary` and Csmith.

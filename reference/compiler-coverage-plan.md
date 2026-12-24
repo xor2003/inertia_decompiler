@@ -69,6 +69,47 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### The second small batch of the matrix is frozen; four cells are blocked before decompilation (2026-12-24)
+
+Step 5's first batch from the matrix. `examples/compiler_coverage/second24.json` (schema 2,
+`second24-frozen-20261224`) freezes the 24 runtime witnesses outside the first batch, each under
+`msc51-small` and `bc31-small`: 48 rows with pinned source and catalogue hashes, the exit-255
+observation and the first batch's budgets (600 s per case, 120 s per stage). Seven sources are only
+secondary witnesses (`bitfield_signed`, `enum_variants`, `long_shift`, `nested_struct`,
+`sortdemo_interactions`, `ulong_carry`, `union_widths`); a row's obligations are the covers of the
+matrix cells naming its source. The batch covers 20 matrix cells under both profiles
+(`values.byte_ops`, `values.short_ops`, `values.long_compare`, `values.conversions`, `values.shifts`,
+`values.long_arith`, `values.enums`, `storage.initializers`, `storage.pointer_ops`,
+`storage.struct_access`, `storage.unions`, `storage.globals`, `flow.loops`, `flow.goto`,
+`emitted.jump_table`, `flow.short_circuit`, `calls.recursion`, `calls.variadic`,
+`calls.compiler_helpers`, `calls.library_boundary`) and `model.large` under its small profiles. The
+large, optimization and probe profiles, `model.small` and the fifteen cells whose witnesses are in
+the first batch stay outside it. Contract:
+`tools/compiler_toolchain/tests/test_compiler_coverage_manifest.py::test_second24_frozen_manifest_pins_every_matrix_witness_row`
+(the rows against the matrix and the pinned files; the control removes an obligation from the scope
+and the loader refuses the row that still names it). No row is evidence of a passing round trip.
+
+**How a cell runs.** (1) Build: the suite with `--only-constructs X --skip-constructs X` compiles,
+links and runs the original. (2) `tools.compiler_toolchain.declared_entry_extents <exe> <cod>` (the
+MS C listing) or `--map <map>` (the Borland linker map) prints the capture arguments. (3)
+`tools.compiler_toolchain.declared_entry_capture script`, one GDB run of the debug DOSBox, then
+`build`. (4) `python -m tools.compiler_toolchain.compiler_coverage_suite --manifest
+examples/compiler_coverage/second24.json --out-dir <dir> --case <id> --real16-declared-input
+<json>`. Driver scripts and artifacts: `.cache/agent-tool-output/cov-1224/` (`matrix_cell.sh`,
+`matrix_batch.sh`, `matrix_quiet_run.sh`, `capture_reduced.sh`) and `.cache/matrix-1224a/`
+(`cell-log.txt`, `verdicts.txt`, one build, capture and run directory per cell).
+
+**Blocked before decompilation (4 of 48).** `array_init@msc51-small`: the original does not compile
+(five C2073). `bitfield_signed@msc51-small`: the original exits 2. `explicit_far_abi@msc51-small` and
+`explicit_far_abi@bc31-small`: the capture refuses (`capture callee_... return address does not
+follow a near CALL`); the declared-input contract covers near calls only, so a far-call capture
+contract is a named gap. `sortdemo_patterns@msc51-small` declares 14 of its 15 callees: `callee_196`
+is never entered by the original run and stays undeclared.
+
+**The first pass of the declared lane** runs under load (other sessions' jobs; load 9 to 17 on eight
+cores, machine probe 2.8 to 6.3 s against the 1.10 s quiet threshold). Under load only a semantic
+refusal is evidence; a timeout is inconclusive until a quiet rerun.
+
 ### `bitfield_neighbors@bc31` completes its round trip; the first batch is 4 of 16 (2026-12-24)
 
 Two sweeps on the tree of `27989c2d4` move the first batch from 3 of 16 to **4 of 16**:
