@@ -1,0 +1,1774 @@
+{
+  "schema": 2,
+  "id": "second24-frozen-20261224",
+  "batch": "second",
+  "budgets": {
+    "case_seconds": 600,
+    "stage_seconds": 120
+  },
+  "scope": {
+    "admitted": [
+      "types.signed_long",
+      "types.unsigned_long",
+      "operations.conversion",
+      "types.enum",
+      "enum.implicit_values",
+      "enum.explicit_values",
+      "enum.mixed_explicit_implicit",
+      "enum.negative",
+      "enum.sparse",
+      "enum.typedef",
+      "enum.parameter_return",
+      "enum.integer_conversion",
+      "enum.struct_member",
+      "enum.switch",
+      "types.union",
+      "union.same_member_store_load",
+      "union.character_representation_access",
+      "union.byte_word_long_members",
+      "union.nested_in_struct",
+      "union.array_member",
+      "flow.for",
+      "flow.while",
+      "flow.do_while",
+      "flow.break",
+      "flow.continue",
+      "flow.loop_carried_state",
+      "array.nested_loops",
+      "flow.goto",
+      "types.struct",
+      "struct.single_field",
+      "struct.mixed_field_widths",
+      "struct.mixed_signedness",
+      "struct.pass_by_pointer",
+      "struct.array_element",
+      "struct.local",
+      "struct.field_address",
+      "struct.nested",
+      "struct.array_member",
+      "struct.pointer_member",
+      "array.struct_elements",
+      "types.signed_short",
+      "types.unsigned_short",
+      "operations.shift",
+      "operations.long_shift",
+      "storage.global",
+      "storage.static_local",
+      "flow.short_circuit",
+      "calls.composition",
+      "calls.pending_arguments_across_call",
+      "types.signed_char",
+      "types.unsigned_char",
+      "operations.arithmetic_boundaries",
+      "operations.long_arith",
+      "operations.long_carry",
+      "calls.compiler_helpers",
+      "emitted.switch_jump_table",
+      "calls.variadic",
+      "calls.recursion",
+      "model.large",
+      "abi.far",
+      "calls.far",
+      "pointer.far_data",
+      "pointer.far_function",
+      "pointer.near_far_conversion",
+      "types.bitfield",
+      "bitfield.unsigned_int",
+      "bitfield.signed_int",
+      "bitfield.width_one",
+      "bitfield.intermediate_width",
+      "bitfield.adjacent_fields",
+      "bitfield.write_preserves_neighbors",
+      "bitfield.ordinary_field_neighbors",
+      "bitfield.compound_update",
+      "bitfield.increment_decrement",
+      "bitfield.read_sign_extension",
+      "pointer.increment_decrement",
+      "pointer.scaled_arithmetic",
+      "pointer.same_array_difference",
+      "pointer.pointer_to_pointer",
+      "pointer.null_comparison",
+      "pointer.array_decay",
+      "array.pointer_iteration",
+      "pointer.void_conversion",
+      "operations.pointer_arithmetic",
+      "array.partial_initializer",
+      "array.zero_initializer",
+      "array.string_initializer",
+      "array.static_local",
+      "struct.initializer",
+      "calls.library_boundary"
+    ],
+    "later": [
+      "types.plain_char",
+      "enum.zero",
+      "enum.duplicate_values",
+      "enum.target_representation",
+      "enum.array_element",
+      "pointer.near_data",
+      "pointer.huge_data",
+      "pointer.near_function",
+      "pointer.object_const",
+      "pointer.const_pointer",
+      "pointer.volatile_object",
+      "pointer.one_past_no_dereference",
+      "pointer.same_object_alias",
+      "pointer.disjoint_objects",
+      "pointer.partial_overlap_bytes",
+      "pointer.local_address_argument",
+      "pointer.global_address_return",
+      "pointer.static_address_return",
+      "pointer.array_of_pointers",
+      "pointer.struct_member",
+      "pointer.segment_boundary",
+      "pointer.huge_normalization",
+      "pointer.function_table_dispatch",
+      "array.single_element",
+      "array.multi_element",
+      "array.byte_elements",
+      "array.word_elements",
+      "array.long_elements",
+      "array.pointer_elements",
+      "array.local",
+      "array.global",
+      "array.parameter_decay",
+      "array.constant_index",
+      "array.first_last_valid_index",
+      "array.same_buffer_read_write",
+      "array.disjoint_buffers",
+      "array.far_storage",
+      "array.huge_storage",
+      "struct.self_referential_pointer",
+      "struct.bitfield_member",
+      "struct.union_member",
+      "struct.field_alignment_padding",
+      "struct.target_packing",
+      "struct.global",
+      "struct.static_local",
+      "struct.near_far_pointer_member",
+      "struct.copy_with_padding_ignored",
+      "union.change_member_then_read_new_member",
+      "union.struct_member",
+      "union.pointer_member",
+      "union.first_member_initializer",
+      "union.assignment_copy",
+      "union.pass_by_value",
+      "union.return_by_value",
+      "union.alignment_size",
+      "bitfield.full_storage_width",
+      "bitfield.mixed_signedness",
+      "bitfield.unnamed_padding",
+      "bitfield.unnamed_zero_width",
+      "bitfield.allocation_unit_boundary",
+      "bitfield.nested_struct",
+      "bitfield.comparison_promotion",
+      "bitfield.struct_copy",
+      "bitfield.target_layout",
+      "storage.const",
+      "storage.volatile",
+      "flow.early_return",
+      "calls.pointer_return",
+      "abi.near",
+      "model.tiny",
+      "model.small",
+      "model.compact",
+      "model.medium",
+      "model.huge",
+      "compiler.msc5",
+      "compiler.optimization_variants",
+      "abi.calling_convention_variants",
+      "workload.handwritten_assembly",
+      "workload.mixed_32bit_real_mode"
+    ],
+    "excluded": [
+      "workload.unpacking",
+      "workload.matched_library_bodies",
+      "cpu.fpu387",
+      "workload.protected_mode",
+      "workload.windows"
+    ],
+    "undecided": [
+      "types.software_float",
+      "compiler.default_memory_model",
+      "abi.default_plain_char_signedness",
+      "enum.values_outside_int_range_extension",
+      "union.inactive_member_read_extension",
+      "bitfield.plain_int_signedness",
+      "bitfield.non_int_base_extension",
+      "bitfield.signed_out_of_range_assignment",
+      "pointer.integer_roundtrip_target_rules"
+    ]
+  },
+  "cases": [
+    {
+      "id": "word32_comparisons@msc51-small",
+      "construct": "compare32",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.signed_long",
+        "types.unsigned_long"
+      ],
+      "source": {
+        "id": "word32_comparisons",
+        "path": "examples/msc6_constructs/compare32.c",
+        "sha256": "54a28bc9db3106c964a3c447bb5d199b66d39b2d484c5817c3cd1edad8d2923b"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "word32_comparisons@bc31-small",
+      "construct": "compare32",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.signed_long",
+        "types.unsigned_long"
+      ],
+      "source": {
+        "id": "word32_comparisons",
+        "path": "examples/msc6_constructs/compare32.c",
+        "sha256": "54a28bc9db3106c964a3c447bb5d199b66d39b2d484c5817c3cd1edad8d2923b"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "mixed_width_compare@msc51-small",
+      "construct": "mixwidth",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "operations.conversion"
+      ],
+      "source": {
+        "id": "mixed_width_compare",
+        "path": "examples/msc6_constructs/mixwidth.c",
+        "sha256": "668da3342c630cac0bbd50b31f02c8a95b3bba23da0cf18f9d4a03a2bc9d2a20"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "mixed_width_compare@bc31-small",
+      "construct": "mixwidth",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "operations.conversion"
+      ],
+      "source": {
+        "id": "mixed_width_compare",
+        "path": "examples/msc6_constructs/mixwidth.c",
+        "sha256": "668da3342c630cac0bbd50b31f02c8a95b3bba23da0cf18f9d4a03a2bc9d2a20"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "enum_union_overlay@msc51-small",
+      "construct": "enum_union",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.enum",
+        "enum.implicit_values",
+        "enum.explicit_values",
+        "enum.mixed_explicit_implicit",
+        "enum.negative",
+        "enum.sparse",
+        "enum.typedef",
+        "enum.parameter_return",
+        "enum.integer_conversion",
+        "enum.struct_member",
+        "enum.switch",
+        "types.union",
+        "union.same_member_store_load",
+        "union.character_representation_access",
+        "union.byte_word_long_members",
+        "union.nested_in_struct",
+        "union.array_member"
+      ],
+      "source": {
+        "id": "enum_union_overlay",
+        "path": "examples/msc6_constructs/enum_union.c",
+        "sha256": "a2efb71696e2c8a04bddbe8519dafc54eb8122553f18a35465897971a51b014b"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "enum_union_overlay@bc31-small",
+      "construct": "enum_union",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.enum",
+        "enum.implicit_values",
+        "enum.explicit_values",
+        "enum.mixed_explicit_implicit",
+        "enum.negative",
+        "enum.sparse",
+        "enum.typedef",
+        "enum.parameter_return",
+        "enum.integer_conversion",
+        "enum.struct_member",
+        "enum.switch",
+        "types.union",
+        "union.same_member_store_load",
+        "union.character_representation_access",
+        "union.byte_word_long_members",
+        "union.nested_in_struct",
+        "union.array_member"
+      ],
+      "source": {
+        "id": "enum_union_overlay",
+        "path": "examples/msc6_constructs/enum_union.c",
+        "sha256": "a2efb71696e2c8a04bddbe8519dafc54eb8122553f18a35465897971a51b014b"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "nested_loop_goto@msc51-small",
+      "construct": "loops_jumps",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "flow.for",
+        "flow.while",
+        "flow.do_while",
+        "flow.break",
+        "flow.continue",
+        "flow.loop_carried_state",
+        "array.nested_loops",
+        "flow.goto"
+      ],
+      "source": {
+        "id": "nested_loop_goto",
+        "path": "examples/msc6_constructs/loops_jumps.c",
+        "sha256": "283b0e3c06b7c64dfb2527f8d65bc89523ee8a65679de16d8143be0cc4f18e67"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "nested_loop_goto@bc31-small",
+      "construct": "loops_jumps",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "flow.for",
+        "flow.while",
+        "flow.do_while",
+        "flow.break",
+        "flow.continue",
+        "flow.loop_carried_state",
+        "array.nested_loops",
+        "flow.goto"
+      ],
+      "source": {
+        "id": "nested_loop_goto",
+        "path": "examples/msc6_constructs/loops_jumps.c",
+        "sha256": "283b0e3c06b7c64dfb2527f8d65bc89523ee8a65679de16d8143be0cc4f18e67"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "struct_array_fields@msc51-small",
+      "construct": "medium_structs",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.struct",
+        "struct.single_field",
+        "struct.mixed_field_widths",
+        "struct.mixed_signedness",
+        "struct.pass_by_pointer",
+        "struct.array_element",
+        "struct.local",
+        "struct.field_address",
+        "struct.nested",
+        "struct.array_member",
+        "struct.pointer_member",
+        "array.struct_elements"
+      ],
+      "source": {
+        "id": "struct_array_fields",
+        "path": "examples/msc6_constructs/medium_structs.c",
+        "sha256": "edc64e9e7ce936d1563e015b509daaabe2db83ba125e65f92f7330859ba14754"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "struct_array_fields@bc31-small",
+      "construct": "medium_structs",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.struct",
+        "struct.single_field",
+        "struct.mixed_field_widths",
+        "struct.mixed_signedness",
+        "struct.pass_by_pointer",
+        "struct.array_element",
+        "struct.local",
+        "struct.field_address",
+        "struct.nested",
+        "struct.array_member",
+        "struct.pointer_member",
+        "array.struct_elements"
+      ],
+      "source": {
+        "id": "struct_array_fields",
+        "path": "examples/msc6_constructs/medium_structs.c",
+        "sha256": "edc64e9e7ce936d1563e015b509daaabe2db83ba125e65f92f7330859ba14754"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "scalar_widths@msc51-small",
+      "construct": "scalar_types_io",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.signed_short",
+        "types.unsigned_short",
+        "operations.shift",
+        "operations.long_shift"
+      ],
+      "source": {
+        "id": "scalar_widths",
+        "path": "examples/msc6_constructs/scalar_types_io.c",
+        "sha256": "fd40b1f06b9343778adc134140e798d4d0417dae5957a744a140035efb7af663"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "scalar_widths@bc31-small",
+      "construct": "scalar_types_io",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.signed_short",
+        "types.unsigned_short",
+        "operations.shift",
+        "operations.long_shift"
+      ],
+      "source": {
+        "id": "scalar_widths",
+        "path": "examples/msc6_constructs/scalar_types_io.c",
+        "sha256": "fd40b1f06b9343778adc134140e798d4d0417dae5957a744a140035efb7af663"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "globals_statics@msc51-small",
+      "construct": "storage_classes",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "storage.global",
+        "storage.static_local"
+      ],
+      "source": {
+        "id": "globals_statics",
+        "path": "examples/msc6_constructs/storage_classes.c",
+        "sha256": "a16a4192dae4407276e64b65bc8020c2b940c05d32219f984ef911d187e53d49"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "globals_statics@bc31-small",
+      "construct": "storage_classes",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "storage.global",
+        "storage.static_local"
+      ],
+      "source": {
+        "id": "globals_statics",
+        "path": "examples/msc6_constructs/storage_classes.c",
+        "sha256": "a16a4192dae4407276e64b65bc8020c2b940c05d32219f984ef911d187e53d49"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "sortdemo_interactions@msc51-small",
+      "construct": "sortdemo_patterns",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "storage.global",
+        "storage.static_local",
+        "flow.for",
+        "flow.while",
+        "flow.do_while",
+        "flow.break",
+        "flow.continue",
+        "flow.loop_carried_state",
+        "array.nested_loops",
+        "flow.short_circuit",
+        "calls.composition",
+        "calls.pending_arguments_across_call"
+      ],
+      "source": {
+        "id": "sortdemo_interactions",
+        "path": "examples/msc6_constructs/sortdemo_patterns.c",
+        "sha256": "3f465839a4695908ea891a66f118cfdc7c78def801828b6cebc8efd1f831fb65"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "sortdemo_interactions@bc31-small",
+      "construct": "sortdemo_patterns",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "storage.global",
+        "storage.static_local",
+        "flow.for",
+        "flow.while",
+        "flow.do_while",
+        "flow.break",
+        "flow.continue",
+        "flow.loop_carried_state",
+        "array.nested_loops",
+        "flow.short_circuit",
+        "calls.composition",
+        "calls.pending_arguments_across_call"
+      ],
+      "source": {
+        "id": "sortdemo_interactions",
+        "path": "examples/msc6_constructs/sortdemo_patterns.c",
+        "sha256": "3f465839a4695908ea891a66f118cfdc7c78def801828b6cebc8efd1f831fb65"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "char_boundaries@msc51-small",
+      "construct": "char_boundaries",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.signed_char",
+        "types.unsigned_char"
+      ],
+      "source": {
+        "id": "char_boundaries",
+        "path": "examples/msc6_constructs/char_boundaries.c",
+        "sha256": "9a8c4b366f9ff5de7881b4b4a7b0aeeaacae87eb7408579b3d0fbd043891a9df"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "char_boundaries@bc31-small",
+      "construct": "char_boundaries",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.signed_char",
+        "types.unsigned_char"
+      ],
+      "source": {
+        "id": "char_boundaries",
+        "path": "examples/msc6_constructs/char_boundaries.c",
+        "sha256": "9a8c4b366f9ff5de7881b4b4a7b0aeeaacae87eb7408579b3d0fbd043891a9df"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "ulong_carry@msc51-small",
+      "construct": "ulong_carry",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "operations.arithmetic_boundaries",
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "ulong_carry",
+        "path": "examples/msc6_constructs/ulong_carry.c",
+        "sha256": "0c2a98560327fff0644051579fda1394ae2cbe511dd7aff9a50d4c4bc53f2afb"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "ulong_carry@bc31-small",
+      "construct": "ulong_carry",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "operations.arithmetic_boundaries",
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "ulong_carry",
+        "path": "examples/msc6_constructs/ulong_carry.c",
+        "sha256": "0c2a98560327fff0644051579fda1394ae2cbe511dd7aff9a50d4c4bc53f2afb"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "long_arith@msc51-small",
+      "construct": "long_arith",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "long_arith",
+        "path": "examples/msc6_constructs/long_arith.c",
+        "sha256": "43518a9931246e923885b4653d716d30bdb1f1f1983b347479e113b09e9f30c7"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "long_arith@bc31-small",
+      "construct": "long_arith",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "long_arith",
+        "path": "examples/msc6_constructs/long_arith.c",
+        "sha256": "43518a9931246e923885b4653d716d30bdb1f1f1983b347479e113b09e9f30c7"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "long_shift@msc51-small",
+      "construct": "long_shift",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "operations.shift",
+        "operations.long_shift",
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "long_shift",
+        "path": "examples/msc6_constructs/long_shift.c",
+        "sha256": "c74de759b61d7ec9ea10a062697a510cffb16d23245e070f31b76528257cc644"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "long_shift@bc31-small",
+      "construct": "long_shift",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "operations.shift",
+        "operations.long_shift",
+        "operations.long_arith",
+        "operations.long_carry",
+        "calls.compiler_helpers"
+      ],
+      "source": {
+        "id": "long_shift",
+        "path": "examples/msc6_constructs/long_shift.c",
+        "sha256": "c74de759b61d7ec9ea10a062697a510cffb16d23245e070f31b76528257cc644"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "dense_switch@msc51-small",
+      "construct": "dense_switch",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "emitted.switch_jump_table"
+      ],
+      "source": {
+        "id": "dense_switch",
+        "path": "examples/msc6_constructs/dense_switch.c",
+        "sha256": "41a7ead96f055047935fa416d17f94681e21b6f65aa76b20a331eee1e52340ff"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "dense_switch@bc31-small",
+      "construct": "dense_switch",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "emitted.switch_jump_table"
+      ],
+      "source": {
+        "id": "dense_switch",
+        "path": "examples/msc6_constructs/dense_switch.c",
+        "sha256": "41a7ead96f055047935fa416d17f94681e21b6f65aa76b20a331eee1e52340ff"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "cond_side_effects@msc51-small",
+      "construct": "cond_side_effects",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "flow.short_circuit"
+      ],
+      "source": {
+        "id": "cond_side_effects",
+        "path": "examples/msc6_constructs/cond_side_effects.c",
+        "sha256": "014c3cadcbcc4ea826f4e3db8fe77cd77c23ce71eb055766d0292133b334ab91"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "cond_side_effects@bc31-small",
+      "construct": "cond_side_effects",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "flow.short_circuit"
+      ],
+      "source": {
+        "id": "cond_side_effects",
+        "path": "examples/msc6_constructs/cond_side_effects.c",
+        "sha256": "014c3cadcbcc4ea826f4e3db8fe77cd77c23ce71eb055766d0292133b334ab91"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "variadic_args@msc51-small",
+      "construct": "variadic_args",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "calls.variadic"
+      ],
+      "source": {
+        "id": "variadic_args",
+        "path": "examples/msc6_constructs/variadic_args.c",
+        "sha256": "9522bf6ebf20426dda4dcaa559569d92fe8d39b1ce681503322cbd5af200511a"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "variadic_args@bc31-small",
+      "construct": "variadic_args",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "calls.variadic"
+      ],
+      "source": {
+        "id": "variadic_args",
+        "path": "examples/msc6_constructs/variadic_args.c",
+        "sha256": "9522bf6ebf20426dda4dcaa559569d92fe8d39b1ce681503322cbd5af200511a"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "bounded_recursion@msc51-small",
+      "construct": "bounded_recursion",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "calls.recursion"
+      ],
+      "source": {
+        "id": "bounded_recursion",
+        "path": "examples/msc6_constructs/bounded_recursion.c",
+        "sha256": "092db84b1284c1ccf49c13cadfacb0e14b0c1a4cd936eb227cb742c2b49ca7e3"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "bounded_recursion@bc31-small",
+      "construct": "bounded_recursion",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "calls.recursion"
+      ],
+      "source": {
+        "id": "bounded_recursion",
+        "path": "examples/msc6_constructs/bounded_recursion.c",
+        "sha256": "092db84b1284c1ccf49c13cadfacb0e14b0c1a4cd936eb227cb742c2b49ca7e3"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "explicit_far_abi@msc51-small",
+      "construct": "explicit_far_abi",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "model.large",
+        "abi.far",
+        "calls.far",
+        "pointer.far_data",
+        "pointer.far_function",
+        "pointer.near_far_conversion"
+      ],
+      "source": {
+        "id": "explicit_far_abi",
+        "path": "examples/msc6_constructs/explicit_far_abi.c",
+        "sha256": "498bd2820d368653971991eb60062df2de3fa7b9873430bb193077e7c1ccd6dd"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "explicit_far_abi@bc31-small",
+      "construct": "explicit_far_abi",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "model.large",
+        "abi.far",
+        "calls.far",
+        "pointer.far_data",
+        "pointer.far_function",
+        "pointer.near_far_conversion"
+      ],
+      "source": {
+        "id": "explicit_far_abi",
+        "path": "examples/msc6_constructs/explicit_far_abi.c",
+        "sha256": "498bd2820d368653971991eb60062df2de3fa7b9873430bb193077e7c1ccd6dd"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "nested_struct@msc51-small",
+      "construct": "nested_struct",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.struct",
+        "struct.single_field",
+        "struct.mixed_field_widths",
+        "struct.mixed_signedness",
+        "struct.pass_by_pointer",
+        "struct.array_element",
+        "struct.local",
+        "struct.field_address",
+        "struct.nested",
+        "struct.array_member",
+        "struct.pointer_member",
+        "array.struct_elements"
+      ],
+      "source": {
+        "id": "nested_struct",
+        "path": "examples/msc6_constructs/nested_struct.c",
+        "sha256": "71fcd818fa3175adb6c358f7e9cdc264a39a7fbf585a80920d34c75f1784da01"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "nested_struct@bc31-small",
+      "construct": "nested_struct",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.struct",
+        "struct.single_field",
+        "struct.mixed_field_widths",
+        "struct.mixed_signedness",
+        "struct.pass_by_pointer",
+        "struct.array_element",
+        "struct.local",
+        "struct.field_address",
+        "struct.nested",
+        "struct.array_member",
+        "struct.pointer_member",
+        "array.struct_elements"
+      ],
+      "source": {
+        "id": "nested_struct",
+        "path": "examples/msc6_constructs/nested_struct.c",
+        "sha256": "71fcd818fa3175adb6c358f7e9cdc264a39a7fbf585a80920d34c75f1784da01"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "union_widths@msc51-small",
+      "construct": "union_widths",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.union",
+        "union.same_member_store_load",
+        "union.character_representation_access",
+        "union.byte_word_long_members",
+        "union.nested_in_struct",
+        "union.array_member"
+      ],
+      "source": {
+        "id": "union_widths",
+        "path": "examples/msc6_constructs/union_widths.c",
+        "sha256": "aba71990b17f13c12aa918fe3f7ae3562020df592c4326cb592964e9c5e3b849"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "union_widths@bc31-small",
+      "construct": "union_widths",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.union",
+        "union.same_member_store_load",
+        "union.character_representation_access",
+        "union.byte_word_long_members",
+        "union.nested_in_struct",
+        "union.array_member"
+      ],
+      "source": {
+        "id": "union_widths",
+        "path": "examples/msc6_constructs/union_widths.c",
+        "sha256": "aba71990b17f13c12aa918fe3f7ae3562020df592c4326cb592964e9c5e3b849"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "bitfield_signed@msc51-small",
+      "construct": "bitfield_signed",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.bitfield",
+        "bitfield.unsigned_int",
+        "bitfield.signed_int",
+        "bitfield.width_one",
+        "bitfield.intermediate_width",
+        "bitfield.adjacent_fields",
+        "bitfield.write_preserves_neighbors",
+        "bitfield.ordinary_field_neighbors",
+        "bitfield.compound_update",
+        "bitfield.increment_decrement",
+        "bitfield.read_sign_extension"
+      ],
+      "source": {
+        "id": "bitfield_signed",
+        "path": "examples/msc6_constructs/bitfield_signed.c",
+        "sha256": "c599a15187394648549120dae8fced20ba3d2741e5d8d2763dcb8e09cbbf5507"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "bitfield_signed@bc31-small",
+      "construct": "bitfield_signed",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.bitfield",
+        "bitfield.unsigned_int",
+        "bitfield.signed_int",
+        "bitfield.width_one",
+        "bitfield.intermediate_width",
+        "bitfield.adjacent_fields",
+        "bitfield.write_preserves_neighbors",
+        "bitfield.ordinary_field_neighbors",
+        "bitfield.compound_update",
+        "bitfield.increment_decrement",
+        "bitfield.read_sign_extension"
+      ],
+      "source": {
+        "id": "bitfield_signed",
+        "path": "examples/msc6_constructs/bitfield_signed.c",
+        "sha256": "c599a15187394648549120dae8fced20ba3d2741e5d8d2763dcb8e09cbbf5507"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "enum_variants@msc51-small",
+      "construct": "enum_variants",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "types.enum",
+        "enum.implicit_values",
+        "enum.explicit_values",
+        "enum.mixed_explicit_implicit",
+        "enum.negative",
+        "enum.sparse",
+        "enum.typedef",
+        "enum.parameter_return",
+        "enum.integer_conversion",
+        "enum.struct_member",
+        "enum.switch"
+      ],
+      "source": {
+        "id": "enum_variants",
+        "path": "examples/msc6_constructs/enum_variants.c",
+        "sha256": "9f5a0a2191dcc07987c3b95c755f736c2ee54956af1a7df5eb25253fb9fc551e"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "enum_variants@bc31-small",
+      "construct": "enum_variants",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "types.enum",
+        "enum.implicit_values",
+        "enum.explicit_values",
+        "enum.mixed_explicit_implicit",
+        "enum.negative",
+        "enum.sparse",
+        "enum.typedef",
+        "enum.parameter_return",
+        "enum.integer_conversion",
+        "enum.struct_member",
+        "enum.switch"
+      ],
+      "source": {
+        "id": "enum_variants",
+        "path": "examples/msc6_constructs/enum_variants.c",
+        "sha256": "9f5a0a2191dcc07987c3b95c755f736c2ee54956af1a7df5eb25253fb9fc551e"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "pointer_ops@msc51-small",
+      "construct": "pointer_ops",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "pointer.increment_decrement",
+        "pointer.scaled_arithmetic",
+        "pointer.same_array_difference",
+        "pointer.pointer_to_pointer",
+        "pointer.null_comparison",
+        "pointer.array_decay",
+        "array.pointer_iteration",
+        "pointer.void_conversion",
+        "operations.pointer_arithmetic"
+      ],
+      "source": {
+        "id": "pointer_ops",
+        "path": "examples/msc6_constructs/pointer_ops.c",
+        "sha256": "634753fab0adf1b8e50729119244b6d58a3f627775e8d702bd0f4d5390ba0bb6"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "pointer_ops@bc31-small",
+      "construct": "pointer_ops",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "pointer.increment_decrement",
+        "pointer.scaled_arithmetic",
+        "pointer.same_array_difference",
+        "pointer.pointer_to_pointer",
+        "pointer.null_comparison",
+        "pointer.array_decay",
+        "array.pointer_iteration",
+        "pointer.void_conversion",
+        "operations.pointer_arithmetic"
+      ],
+      "source": {
+        "id": "pointer_ops",
+        "path": "examples/msc6_constructs/pointer_ops.c",
+        "sha256": "634753fab0adf1b8e50729119244b6d58a3f627775e8d702bd0f4d5390ba0bb6"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "array_init@msc51-small",
+      "construct": "array_init",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "array.partial_initializer",
+        "array.zero_initializer",
+        "array.string_initializer",
+        "array.static_local",
+        "struct.initializer"
+      ],
+      "source": {
+        "id": "array_init",
+        "path": "examples/msc6_constructs/array_init.c",
+        "sha256": "cb98c25610b45e912639acc59eb570a7f5e19d1603ffb1ec58e8806d4819148d"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "array_init@bc31-small",
+      "construct": "array_init",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "array.partial_initializer",
+        "array.zero_initializer",
+        "array.string_initializer",
+        "array.static_local",
+        "struct.initializer"
+      ],
+      "source": {
+        "id": "array_init",
+        "path": "examples/msc6_constructs/array_init.c",
+        "sha256": "cb98c25610b45e912639acc59eb570a7f5e19d1603ffb1ec58e8806d4819148d"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "library_call_boundary@msc51-small",
+      "construct": "library_call_boundary",
+      "compiler_profile": "msc51-small",
+      "obligations": [
+        "calls.library_boundary"
+      ],
+      "source": {
+        "id": "library_call_boundary",
+        "path": "examples/msc6_constructs/library_call_boundary.c",
+        "sha256": "5bd1ce2b0665ab00099e28c39202ddc600b0cfa0e542fa9f5569a511dcee8bbd"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-msc51s.pat",
+          "sha256": "6d2dd10425825b49f9ff495f1977818a8a062bc799ce4ab84fca334e7bfe389e",
+          "name": "LIB51S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    },
+    {
+      "id": "library_call_boundary@bc31-small",
+      "construct": "library_call_boundary",
+      "compiler_profile": "bc31-small",
+      "obligations": [
+        "calls.library_boundary"
+      ],
+      "source": {
+        "id": "library_call_boundary",
+        "path": "examples/msc6_constructs/library_call_boundary.c",
+        "sha256": "5bd1ce2b0665ab00099e28c39202ddc600b0cfa0e542fa9f5569a511dcee8bbd"
+      },
+      "expected": {
+        "exit_code": 255,
+        "stdout_contains": null
+      },
+      "runtime_headers": [],
+      "runtime_sources": [],
+      "signature_catalogs": [
+        {
+          "path": "examples/compiler_coverage/signatures/lib-bcc31s.pat",
+          "sha256": "6d025f4ec9938d1e5d1f17b0553c6a6a395778019188f6c5a2c58a22df4b2f33",
+          "name": "LIBB31S.PAT",
+          "provenance": "built by scripts/build_signature_catalog.py from the profile's linked libraries (OMF->PAT via omf_pat); provenance receipt .cache/compiler-coverage/csmith-boundary-20261006/receipt.json"
+        }
+      ],
+      "generated": null
+    }
+  ]
+}

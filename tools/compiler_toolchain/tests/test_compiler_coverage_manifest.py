@@ -230,6 +230,73 @@ def test_first16_frozen_manifest_pins_all_sixteen_rows():
         assert len(row.signature_catalogs) == 1
 
 
+def test_second24_frozen_manifest_pins_every_matrix_witness_row(tmp_path):
+    """The second small batch freezes each remaining matrix witness under both small profiles.
+
+    Every row's obligations are exactly the obligations of the matrix cells that name its source
+    as primary witness, or as secondary witness when no cell names it primarily; every pin matches
+    the file on disk. The control removes one obligation from the admitted scope and the loader
+    must refuse the row that still names it.
+    """
+    import hashlib
+
+    root = Path(__file__).resolve().parents[3]
+    path = root / "examples/compiler_coverage/second24.json"
+    manifest = load_manifest(path)
+    assert manifest.schema == 2
+    assert manifest.manifest_id == "second24-frozen-20261224"
+    assert manifest.batch == "second"
+    assert manifest.case_budget_seconds is not None and manifest.case_budget_seconds <= 600
+    assert manifest.stage_budget_seconds is not None and manifest.stage_budget_seconds <= 120
+    assert len(manifest.cases) == 48
+    statuses = {feature.identifier: feature.status for feature in manifest.features}
+    for identifier in ("types.signed_char", "operations.long_shift", "flow.short_circuit"):
+        assert statuses[identifier] is ScopeStatus.ADMITTED
+    assert "calls.indirect" not in statuses  # the first batch owns that obligation
+
+    matrix = json.loads((root / "examples/compiler_coverage/coverage-matrix.json").read_text(encoding="utf-8"))
+    first = set(matrix["first_batch"]["sources"])
+    primary: dict[str, set[str]] = {}
+    secondary: dict[str, set[str]] = {}
+    for cell in matrix["cells"]:
+        witness = cell["witness"]
+        if isinstance(witness, str):
+            primary.setdefault(witness, set()).update(cell["covers"])
+        for name in cell.get("secondary_witnesses") or []:
+            secondary.setdefault(name, set()).update(cell["covers"])
+    expected_sources = {
+        item["id"] for item in matrix["sources"]
+        if item["kind"] == "runtime_case" and item["id"] not in first
+    }
+    assert len(expected_sources) == 24
+    by_profile: dict[str, set[str]] = {}
+    for case in manifest.cases:
+        assert case.source is not None
+        assert case.source.identifier not in first
+        by_profile.setdefault(case.compiler_profile, set()).add(case.source.identifier)
+        expected = primary.get(case.source.identifier) or secondary[case.source.identifier]
+        assert set(case.obligations) == expected, case.identifier
+        assert case.identifier == f"{case.source.identifier}@{case.compiler_profile}"
+        assert case.expected_exit_code == 255
+        assert case.expected_stdout_contains is None
+        assert case.runtime_headers == case.runtime_sources == ()
+        assert case.generated is None
+        assert len(case.signature_catalogs) == 1
+        for pinned in (case.source, *case.signature_catalogs):
+            pinned_path = root / pinned.path
+            assert pinned_path.is_file(), f"missing pinned input {pinned.path}"
+            assert hashlib.sha256(pinned_path.read_bytes()).hexdigest() == pinned.sha256
+    assert by_profile == {"msc51-small": expected_sources, "bc31-small": expected_sources}
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    removed = payload["cases"][0]["obligations"][0]
+    payload["scope"]["admitted"].remove(removed)
+    refused = tmp_path / "refused.json"
+    refused.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="non-admitted obligation"):
+        load_manifest(refused)
+
+
 def test_repository_inventory_has_candidate_witnesses():
     root = Path(__file__).resolve().parents[3]
     manifest = load_manifest(root / "examples/compiler_coverage/pilot.json")
