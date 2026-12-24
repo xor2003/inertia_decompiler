@@ -618,3 +618,52 @@ def test_structuring_stage_runs_alias_restoration_before_segment_state() -> None
     state_index = names.index("_segment_state_artifact_8616")
     contract_index = names.index("_segment_function_contract_8616")
     assert vex_index < restoration_index < state_index < contract_index
+    assert vex_index < restoration_index < state_index < contract_index
+
+
+def test_refresh_reproves_restore_artifacts_for_the_artifact_a_codegen_carries_now() -> None:
+    """Semantics replaces a codegen's artifact; a proof it already carries is proved again.
+
+    The segment and the general-register restore proofs keep exact object lineage: after the
+    attachment changes they are stale until refreshed. The refreshed proofs are bound to the new
+    artifact and prove the same facts. A second refresh has nothing to do, and a codegen that
+    carries no proof is left alone (the structuring prefix proves them once, later).
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from inertia.alias.segment_stack_restore import (
+        apply_x86_16_segment_stack_restore_artifact,
+        apply_x86_16_stack_register_restore_artifact_8616,
+        refresh_x86_16_stack_restore_proofs_8616,
+    )
+
+    ir = _lift_function(bytes.fromhex("56 b8 00 00 5e c3"))  # push si; mov ax, 0; pop si; ret
+    codegen = SimpleNamespace(_inertia_vex_ir_artifact=ir)
+    apply_x86_16_segment_stack_restore_artifact(None, codegen)
+    apply_x86_16_stack_register_restore_artifact_8616(None, codegen)
+    before = codegen._inertia_stack_register_restore_artifact_8616
+    assert before.is_bound_to(ir)
+    assert [fact.verdict for fact in before.facts if fact.restore_register == "si"] == [
+        SegmentStackRestoreVerdict8616.PROVEN,
+    ]
+
+    regenerated = replace(ir)
+    codegen._inertia_vex_ir_artifact = regenerated
+    assert not before.is_bound_to(regenerated)
+    assert not codegen._inertia_segment_stack_restore_artifact.is_bound_to(regenerated)
+
+    assert refresh_x86_16_stack_restore_proofs_8616(codegen) is True
+    after = codegen._inertia_stack_register_restore_artifact_8616
+    assert after.is_bound_to(regenerated)
+    assert codegen._inertia_segment_stack_restore_artifact.is_bound_to(regenerated)
+    assert [(f.saved_instruction_addr, f.restore_instruction_addr, f.restore_register, f.stack_offsets)
+            for f in after.facts] == [(f.saved_instruction_addr, f.restore_instruction_addr, f.restore_register,
+                                      f.stack_offsets) for f in before.facts]
+    assert [f.verdict for f in after.facts] == [f.verdict for f in before.facts]
+    assert refresh_x86_16_stack_restore_proofs_8616(codegen) is False
+
+    bare = SimpleNamespace(_inertia_vex_ir_artifact=ir)
+    assert refresh_x86_16_stack_restore_proofs_8616(bare) is False
+    assert not hasattr(bare, "_inertia_stack_register_restore_artifact_8616")
+    assert not hasattr(bare, "_inertia_segment_stack_restore_artifact")

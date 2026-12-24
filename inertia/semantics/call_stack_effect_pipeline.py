@@ -26,6 +26,7 @@ from typing import Any, Protocol, cast
 
 import cython
 
+from inertia.alias.segment_stack_restore import refresh_x86_16_stack_restore_proofs_8616
 from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryInput8616,
@@ -1049,6 +1050,9 @@ def _attach_semantic_artifacts_8616(
     boundary._inertia_call_stack_effect_artifact_8616 = effects
     boundary._inertia_call_output_artifact_8616 = outputs
     boundary._inertia_call_semantic_projection_8616 = projection
+    # Restore proofs prove the exact artifact they were built from: the ones this codegen
+    # already carries are proved again for the artifact attached here (Alias owner).
+    refresh_x86_16_stack_restore_proofs_8616(boundary)
 
 
 @cython.ccall

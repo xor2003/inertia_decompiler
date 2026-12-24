@@ -61,7 +61,11 @@ __all__ = [
     "apply_x86_16_stack_register_restore_artifact_8616",
     "build_x86_16_segment_stack_restore_artifact",
     "build_x86_16_stack_register_restore_artifact_8616",
+    "refresh_x86_16_stack_restore_proofs_8616",
 ]
+
+#: General registers whose stack save/restore pairs the structuring prefix proves.
+GENERAL_REGISTER_STACK_RESTORE_TRACKED_8616: Final[frozenset[str]] = frozenset({"ax", "bx", "cx", "di", "dx", "si"})
 
 
 class _CodegenBoundary8616(Protocol):
@@ -793,7 +797,7 @@ def apply_x86_16_segment_stack_restore_artifact(project: object, codegen: object
     return False
 
 
-def apply_x86_16_stack_register_restore_artifact_8616(project, codegen: object) -> cython.bint:
+def apply_x86_16_stack_register_restore_artifact_8616(project: object, codegen: object) -> cython.bint:
     """Attach exact 16-bit GP save/restore evidence at the codegen boundary."""
     block: object
     del project
@@ -807,7 +811,7 @@ def apply_x86_16_stack_register_restore_artifact_8616(project, codegen: object) 
     restoration = (
         build_x86_16_stack_register_restore_artifact_8616(
             artifact,
-            tracked_registers=frozenset({"ax", "bx", "cx", "di", "dx", "si"}),
+            tracked_registers=GENERAL_REGISTER_STACK_RESTORE_TRACKED_8616,
         )
     )
     boundary._inertia_stack_register_restore_artifact_8616 = restoration
@@ -830,3 +834,44 @@ def apply_x86_16_stack_register_restore_artifact_8616(project, codegen: object) 
                 ),
             )
     return False
+
+
+@cython.ccall
+def refresh_x86_16_stack_restore_proofs_8616(codegen: object) -> cython.bint:
+    """Re-prove the restore proofs a codegen already carries for the artifact it carries now.
+
+    The Semantics owner replaces a codegen's IR artifact with the materialized
+    function of the same source. A segment or general-register restore proof
+    that an earlier structuring prefix proved on the replaced artifact keeps its
+    exact object lineage only by being proved again on the new one. A proof that
+    already names the current artifact is kept; a codegen that carries none is
+    left alone, because the prefix proves them once, later.
+    """
+    segment: object
+    registers: object
+    boundary = cast(_CodegenBoundary8616, codegen)
+    try:
+        artifact = boundary._inertia_vex_ir_artifact
+    except AttributeError:
+        return False
+    if not isinstance(artifact, IRFunctionArtifact):
+        return False
+    refreshed = False
+    try:
+        segment = boundary._inertia_segment_stack_restore_artifact
+    except AttributeError:
+        segment = None
+    if isinstance(segment, SegmentStackRestoreArtifact8616) and not segment.is_bound_to(artifact):
+        boundary._inertia_segment_stack_restore_artifact = build_x86_16_segment_stack_restore_artifact(artifact)
+        refreshed = True
+    try:
+        registers = boundary._inertia_stack_register_restore_artifact_8616
+    except AttributeError:
+        registers = None
+    if isinstance(registers, SegmentStackRestoreArtifact8616) and not registers.is_bound_to(artifact):
+        boundary._inertia_stack_register_restore_artifact_8616 = build_x86_16_stack_register_restore_artifact_8616(
+            artifact,
+            tracked_registers=GENERAL_REGISTER_STACK_RESTORE_TRACKED_8616,
+        )
+        refreshed = True
+    return refreshed

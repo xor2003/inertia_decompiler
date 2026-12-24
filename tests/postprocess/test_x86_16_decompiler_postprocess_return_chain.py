@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import inertia.postprocess.decompiler_postprocess_stage as post_stage
 from angr.ailment.statement import Return as AILReturn
 from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
@@ -15,8 +14,10 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnsupportedStatement,
     CVariable,
 )
-from angr.sim_type import SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeShort
 from angr.sim_variable import SimStackVariable
+
+import inertia.postprocess.decompiler_postprocess_stage as post_stage
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.postprocess.decompiler_postprocess_calls import CallsiteMaterializationDecision8616
 from inertia.postprocess.decompiler_postprocess_stage import (
@@ -32,7 +33,6 @@ from inertia.postprocess.decompiler_postprocess_stage import (
     _materialize_void_tail_call_guard_from_cfg_pass_8616,
     _prune_duplicate_empty_return_guard_before_cfg_suffix_8616,
 )
-
 from inertia.structuring.surplus_guard_contracts import (
     SurplusGuardCleanupEvidence8616,
     SurplusGuardCleanupStats8616,
@@ -238,6 +238,58 @@ def test_stack_byte_pair_return_postprocess_fallback_refuses_after_structuring_p
 
     assert post_stage._materialize_stack_byte_pair_return_pass_8616(object(), codegen) is False
     assert calls == []
+
+
+def _pair_insn(address, mnemonic, *operands):
+    """One decoded-instruction stand-in for the byte-pair scan (operand types as capstone's)."""
+    names = {16: "al", 0: "ax", 3: "bp"}
+    return SimpleNamespace(address=address, mnemonic=mnemonic, operands=operands, reg_name=names.get)
+
+
+def _pair_reg(name, size):
+    return SimpleNamespace(type=1, reg={"al": 16, "ax": 0}[name], size=size)
+
+
+def _pair_mem(disp, size):
+    return SimpleNamespace(type=3, size=size, mem=SimpleNamespace(base=3, disp=disp))
+
+
+def _pair_codegen():
+    """A codegen stand-in sufficient for building C constants."""
+    return SimpleNamespace(project=SimpleNamespace(arch=Arch86_16()), next_idx=lambda _name: 1, cstyle_null_cmp=False,
+                           next_ident=lambda name: f"{name}_0", next_node_idx=lambda: 1,
+                           cfunc=SimpleNamespace(statements=None))
+
+
+_PAIR_STORES = (
+    _pair_insn(0x1019, "mov", _pair_reg("al", 1), _pair_mem(4, 1)),
+    _pair_insn(0x101C, "mov", _pair_mem(-2, 1), _pair_reg("al", 1)),
+    _pair_insn(0x101F, "mov", _pair_reg("al", 1), _pair_mem(6, 1)),
+    _pair_insn(0x1022, "mov", _pair_mem(-1, 1), _pair_reg("al", 1)),
+    _pair_insn(0x1025, "mov", _pair_reg("ax", 2), _pair_mem(-2, 2)),
+)
+
+
+def test_stack_byte_pair_scan_names_the_stores_it_consumes(monkeypatch):
+    """The pair-return owner folds two adjacent byte stores into the returned word and drops them.
+
+    Its scan records each consumed store's instruction address beside its BP displacement, so
+    a later direct-stack-MOV run over the same function can account for those facts. Without
+    the returned word nothing is consumed.
+    """
+    codegen = _pair_codegen()
+    monkeypatch.setattr(post_stage._jcc, "_stack_slot_expr_8616",
+                        lambda cg, disp, size: CConstant(int(disp), SimTypeChar(False), codegen=cg))
+
+    scan = post_stage._StackBytePairScan8616(codegen)
+    scan.scan(_PAIR_STORES)
+    assert scan.returned_base == -2
+    assert scan.byte_store_addrs == {-2: 0x101C, -1: 0x1022}
+    assert scan.consumed_stores() == ((0x101C, -2), (0x1022, -1))
+
+    unfinished = post_stage._StackBytePairScan8616(codegen)
+    unfinished.scan(_PAIR_STORES[:4])
+    assert unfinished.consumed_stores() == ()
 
 
 def test_loop_idiom_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):

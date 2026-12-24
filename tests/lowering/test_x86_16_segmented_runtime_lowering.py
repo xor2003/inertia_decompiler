@@ -12134,3 +12134,97 @@ def test_recompile_check_msc51_accepts_uppercase_existing_dos_header():
     )
 
     assert payload.count("#include <DOS.H>") == 1
+
+
+def _stack_mov_run(codegen, fact, tree):
+    """Build one direct-stack-MOV pass state around a single fact and its C tree."""
+    from inertia.lowering.real_mode_linear_mov_run import _DirectStackMovRun8616
+
+    return _DirectStackMovRun8616(
+        codegen=codegen, project=None, function=None, root=tree, stats={},
+        debug_stack_noise=False, facts=(fact,), allow_stack_slot_fallback=False, materialize_reloads=False,
+        allow_unscoped_fallback_insert=False, signed_idiv_remainder_fact_count=0, materialized_fact_keys=frozenset(),
+        materialized_facts=[], source_expr_by_store_ins_addr={}, fact=fact,
+    )
+
+
+@pytest.mark.parametrize(
+    ("consumed", "record_tree", "ins_addr", "dst_offset", "width", "expected_failures"),
+    [
+        (((0x1FBA, -2), (0x1FC0, -1)), "this", 0x1FBA, -2, 1, 0),
+        (((0x1FBA, -2), (0x1FC0, -1)), "this", 0x1FC0, -1, 1, 0),
+        ((), "this", 0x1FBA, -2, 1, 1),
+        (((0x1FBA, -2),), "this", 0x1FC0, -1, 1, 1),
+        (((0x1FBA, -2), (0x1FC0, -1)), "this", 0x1FB9, -2, 1, 1),
+        (((0x1FBA, -2), (0x1FC0, -1)), "this", 0x1FBA, -3, 1, 1),
+        (((0x1FBA, -2), (0x1FC0, -1)), "this", 0x1FBA, -2, 2, 1),
+        (((0x1FBA, -2), (0x1FC0, -1)), "other", 0x1FBA, -2, 1, 1),
+        (((0x1FBA, -2), (0x1FC0, -1)), "unbound", 0x1FBA, -2, 1, 1),
+    ],
+)
+def test_direct_stack_mov_books_a_store_consumed_by_the_pair_return_as_already_materialized(
+    consumed, record_tree, ins_addr, dst_offset, width, expected_failures
+):
+    """The stack byte-pair return owner drops the two byte stores it folds into the returned word.
+
+    A later direct-stack-MOV run finds no assignment for such a fact and must book it as already
+    materialized, never as evidence loss. A fact that owner did not consume still fails: no record,
+    an unrecorded store, another instruction, another BP slot or another width. The record is
+    bound to the tree it was published for: on another tree that returns something else, or
+    without the binding, it accounts for nothing and the store is reported again. (The tree of
+    these rows is a bare namespace, so it carries no return; the next test covers a regenerated
+    tree that returns the same expression.)
+    """
+    from inertia.lowering.real_mode_linear_contracts import DirectStackMoveFact8616, DirectStackMoveSourceKind8616
+
+    tree = SimpleNamespace()
+    record = {
+        "this": (tree, None, consumed),
+        "other": (SimpleNamespace(), None, consumed),
+        "unbound": consumed,
+    }[record_tree]
+    codegen = SimpleNamespace(_inertia_stack_byte_pair_return_consumed_stores_8616=record)
+    fact = DirectStackMoveFact8616(
+        dst_offset=dst_offset, width=width, source_kind=DirectStackMoveSourceKind8616.STACK_SLOT,
+        ins_addr=ins_addr, source_offset=4,
+    )
+    run = _stack_mov_run(codegen, fact, tree)
+
+    assert run._fact_materialize_fallback_8616() is True
+    assert run.stats.get("failure_count", 0) == expected_failures
+    assert run.stats.get("already_materialized_count", 0) == (0 if expected_failures else 1)
+    assert run.stats.get("consumed_by_byte_pair_return_count", 0) == (0 if expected_failures else 1)
+
+@pytest.mark.parametrize("same_return", [True, False])
+def test_direct_stack_mov_keeps_the_record_on_a_regenerated_tree_that_returns_the_same_expression(same_return):
+    """The pipeline regenerates a C tree into equal nodes; object identity does not survive that.
+
+    The record of the stores the stack byte-pair return owner consumed holds for the exact tree
+    it was published for and for a tree whose return is structurally the same expression. A tree
+    that returns something else is not that fold: its stores are reported again.
+    """
+    from angr.analyses.decompiler.structured_codegen.c import CReturn
+
+    from inertia.lowering.real_mode_linear_contracts import DirectStackMoveFact8616, DirectStackMoveSourceKind8616
+
+    codegen = _DummyCodegen(SimpleNamespace(arch=Arch86_16()))
+
+    def returned(first: int, second: int) -> CBinaryOp:
+        """``(unsigned char)(bp + first) | ((unsigned char)(bp + second) << 8)``."""
+        low = CVariable(SimStackVariable(first, 1, base="bp"), codegen=codegen)
+        high = CBinaryOp("Shl", CVariable(SimStackVariable(second, 1, base="bp"), codegen=codegen),
+                         CConstant(8, SimTypeChar(False), codegen=codegen), codegen=codegen)
+        return CBinaryOp("Or", low, high, codegen=codegen)
+
+    record = (SimpleNamespace(), returned(4, 6), ((0x1FBA, -2), (0x1FC0, -1)))
+    tree = CStatements([CReturn(returned(4, 6) if same_return else returned(6, 4), codegen=codegen)], codegen=codegen)
+    consumer = SimpleNamespace(_inertia_stack_byte_pair_return_consumed_stores_8616=record)
+    fact = DirectStackMoveFact8616(
+        dst_offset=-2, width=1, source_kind=DirectStackMoveSourceKind8616.STACK_SLOT,
+        ins_addr=0x1FBA, source_offset=4,
+    )
+    run = _stack_mov_run(consumer, fact, tree)
+
+    assert run._fact_materialize_fallback_8616() is True
+    assert run.stats.get("failure_count", 0) == (0 if same_return else 1)
+    assert run.stats.get("consumed_by_byte_pair_return_count", 0) == (1 if same_return else 0)

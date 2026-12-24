@@ -520,3 +520,51 @@ def test_register_word_read_inside_expression(fault):
     else:
         with pytest.raises(PipelineHardError, match="GP stack-restore"):
             materialize_gp_stack_restores_8616(cg)
+
+
+def _derived_projection(source):
+    """Build the Semantics projection of one source IR with its own owners."""
+    from inertia.ir.ssa_function import build_x86_16_function_ssa
+    from inertia.semantics.call_outputs import materialize_call_outputs_8616
+    from inertia.semantics.call_stack_effect_pipeline import CallSemanticProjection8616
+    from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
+
+    effects = materialize_call_stack_effects_8616(source, {})
+    outputs = materialize_call_outputs_8616(effects.function, {})
+    return CallSemanticProjection8616(source, effects, outputs, build_x86_16_function_ssa(outputs.function))
+
+
+def test_semantics_reattach_keeps_the_restore_proof_bound_to_the_attached_artifact():
+    """The Semantics owner replaces a codegen's artifact with its materialized function.
+
+    A restore proof the codegen already carries is proved again for the attached artifact, so the
+    consumers that require exact lineage (`is_bound_to`) keep accepting it and prove the same
+    facts. Without that step the proof would stay bound to the replaced artifact.
+    """
+    from inertia.alias.segment_stack_restore import apply_x86_16_stack_register_restore_artifact_8616
+    from inertia.semantics.call_stack_effect_pipeline import _attach_semantic_artifacts_8616
+    from tests.alias.test_x86_16_segment_stack_restore import _lift_function
+
+    ir = _lift_function(bytes.fromhex("56 b8 00 00 5e c3"))  # push si; mov ax, 0; pop si; ret
+    projection = _derived_projection(ir)
+    assert projection.outputs.function is not ir
+
+    stale = _codegen()
+    stale._inertia_vex_ir_artifact = ir
+    apply_x86_16_stack_register_restore_artifact_8616(None, stale)
+    stale._inertia_vex_ir_artifact = projection.outputs.function  # the attachment without the owner's step
+    assert not stale._inertia_stack_register_restore_artifact_8616.is_bound_to(stale._inertia_vex_ir_artifact)
+
+    codegen = _codegen()
+    codegen._inertia_vex_ir_artifact = ir
+    apply_x86_16_stack_register_restore_artifact_8616(None, codegen)
+    before = codegen._inertia_stack_register_restore_artifact_8616
+    _attach_semantic_artifacts_8616(codegen, projection)
+
+    after = codegen._inertia_stack_register_restore_artifact_8616
+    assert codegen._inertia_vex_ir_artifact is projection.outputs.function
+    assert after.is_bound_to(codegen._inertia_vex_ir_artifact)
+    assert after is not before
+    assert [(f.saved_instruction_addr, f.restore_instruction_addr, f.restore_register, f.stack_offsets)
+            for f in after.facts] == [(f.saved_instruction_addr, f.restore_instruction_addr, f.restore_register,
+                                      f.stack_offsets) for f in before.facts]

@@ -8259,6 +8259,8 @@ class _StackBytePairScan8616:
 
     codegen: StructuredAstValue
     byte_stores: object = field(default_factory=dict)
+    #: BP displacement of each classified byte store -> its instruction address.
+    byte_store_addrs: object = field(default_factory=dict)
     al_source: StructuredAstValue = None
     returned_base: int | None = None
     raw_fact_count: cython.longlong = 0
@@ -8328,6 +8330,7 @@ class _StackBytePairScan8616:
             self.raw_fact_count += 1
             if self.al_source is not None:
                 self.byte_stores[int(dst_disp)] = _clone_c_value_for_codegen_tree_8616(self.al_source)
+                self.byte_store_addrs[int(dst_disp)] = int(getattr(insn, "address", 0) or 0)
                 self.classified_fact_count += 1
 
     @cython.ccall
@@ -8338,6 +8341,25 @@ class _StackBytePairScan8616:
             self.raw_fact_count += 1
             self.returned_base = int(src_disp)
             self.classified_fact_count += 1
+
+    def consumed_stores(self) -> tuple[tuple[cython.longlong, cython.longlong], ...]:
+        """Return ``(instruction address, BP displacement)`` of the two stores folded into the word.
+
+        The materializer drops every statement of the body, these stores included; their
+        values live on in the returned ``low | (high << 8)``. Another lane that re-collects
+        one of these binary stores finds no assignment and needs this record to account
+        for it; the materializer publishes it bound to the tree and the returned expression
+        it holds for. Nothing is consumed without the returned word or a recorded store
+        address.
+        """
+        if self.returned_base is None:
+            return ()
+        base = int(self.returned_base)
+        low = self.byte_store_addrs.get(base)
+        high = self.byte_store_addrs.get(base + 1)
+        if not isinstance(low, int) or not isinstance(high, int):
+            return ()
+        return ((low, base), (high, base + 1))
 
 
 @cython.ccall
@@ -8382,11 +8404,16 @@ def _materialize_stack_byte_pair_return_8616(project: StructuredAstValue, codege
         high_shift,
         codegen=codegen,
     )
-    codegen.cfunc.statements = CStatements(
+    folded = CStatements(
         statements=[CReturn(return_expr, codegen=codegen)],
         codegen=codegen,
     )
+    codegen.cfunc.statements = folded
     stats["materialized_count"] = 1
+    # The record names the tree and the returned expression it holds for. It is void on any
+    # other tree unless that tree returns the same expression (the pipeline regenerates a tree
+    # into equal nodes); a tree without the fold proves its stores again.
+    codegen._inertia_stack_byte_pair_return_consumed_stores_8616 = (folded, return_expr, scan.consumed_stores())
     codegen._inertia_stack_byte_pair_return_materialized_8616 = True
     return True
 

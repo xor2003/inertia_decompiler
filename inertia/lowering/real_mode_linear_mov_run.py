@@ -34,6 +34,7 @@ from capstone.x86_const import X86_OP_MEM, X86_REG_BP, X86_REG_INVALID
 from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616, TaggedAssignmentAddressIndex8616
 from inertia.semantics.carry_borrow_contracts import CarryBorrowKind8616
 
+from .c_ast_utils import _same_c_expression_8616, iter_c_direct_children_8616
 from .direct_stack_replay import (
     DirectStackMaterializationResult8616,
     DirectStackReplayOptions8616,
@@ -199,6 +200,72 @@ def materialize_direct_stack_mov_instructions_8616(
             ),
         )
     )
+
+
+@cython.ccall
+def _tree_returns_expression_8616(root: object, expression: object) -> cython.bint:
+    """Report whether a return statement of this C tree carries ``expression``.
+
+    The comparison is structural (storage coordinates, operators, values), not by object:
+    the pipeline regenerates a tree into equal nodes. A node that is not a C construct
+    carries no return.
+    """
+    node: object
+    if not isinstance(root, structured_c.CConstruct):
+        return False
+    seen: set[int] = set()
+    pending: list[object] = [root]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, structured_c.CReturn) and _same_c_expression_8616(node.retval, expression):
+            return True
+        pending.extend(iter_c_direct_children_8616(node))
+    return False
+
+
+@cython.ccall
+def _fact_consumed_by_stack_byte_pair_return_8616(
+    codegen: StructuredAstValue,
+    root: object,
+    fact: DirectStackMoveFact8616,
+) -> cython.bint:
+    """Report whether the stack byte-pair return owner consumed this exact byte store.
+
+    That owner rebuilds the whole body as ``low | (high << 8)`` from two adjacent
+    byte stores and publishes the tree it built, the returned expression and
+    ``(instruction address, BP displacement)`` for both stores. The stores' values then
+    live in the returned expression and their statements are gone by design, so a later
+    run of this pass finds no assignment for them. The record holds for ``root`` only
+    while ``root`` is that exact tree or a regenerated tree returning the same expression;
+    any other tree proves its stores again. Only a byte store at the recorded instruction
+    and BP slot is the consumed one.
+    """
+    record: object
+    consumed: object
+    entry: object
+    # Dynamic angr codegen boundary: the record exists only after that owner ran.
+    record = getattr(codegen, "_inertia_stack_byte_pair_return_consumed_stores_8616", None)
+    if not isinstance(record, tuple) or len(record) != 3:
+        return False
+    if record[0] is not root and not _tree_returns_expression_8616(root, record[1]):
+        return False
+    consumed = record[2]
+    if not isinstance(consumed, tuple) or not isinstance(fact.ins_addr, int) or fact.width != 1:
+        return False
+    for entry in builtins.iter(consumed):
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            continue
+        if (
+            isinstance(entry[0], int)
+            and isinstance(entry[1], int)
+            and operator.eq(entry[0], fact.ins_addr)
+            and operator.eq(entry[1], fact.dst_offset)
+        ):
+            return True
+    return False
 
 
 @cython.dataclasses.dataclass
@@ -1376,6 +1443,19 @@ class _DirectStackMovRun8616:
                 self.stats["already_materialized_count"] = int(self.stats.get("already_materialized_count", 0) or 0) + 1
                 self.materialized_facts.append(self.fact)
                 self.source_expr_by_store_ins_addr[int(self.fact.ins_addr)] = self.source_expr
+                return True
+            if _fact_consumed_by_stack_byte_pair_return_8616(self.codegen, self.root, self.fact):
+                # The pair-return owner folded this store into the returned word and
+                # dropped its statement: materialized by this pass earlier, not lost.
+                if self.debug_stack_noise:
+                    log.warning(
+                        "[direct-stack-mov] consumed-by-pair-return ins=%s dst=%s",
+                        self.fact.ins_addr, self.fact.dst_offset,
+                    )
+                self.stats["already_materialized_count"] = int(self.stats.get("already_materialized_count", 0) or 0) + 1
+                self.stats["consumed_by_byte_pair_return_count"] = (
+                    int(self.stats.get("consumed_by_byte_pair_return_count", 0) or 0) + 1
+                )
                 return True
             self.stats["failure_count"] = int(self.stats.get("failure_count", 0) or 0) + 1
             if os.environ.get("INERTIA_DEBUG_STACK_NOISE"):
