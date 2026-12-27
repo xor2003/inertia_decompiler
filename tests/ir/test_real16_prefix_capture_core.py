@@ -406,6 +406,7 @@ def _extension_world(monkeypatch, *, helper=b"\x40\xc3", targets=(0x60, 0x60, 0x
     return project, source, tuple(sites)
 
 
+@pytest.mark.usefixtures("advised_prefix_spies")
 def test_three_call_native_extension_matches_ordinary_full_census(monkeypatch, record_property):
     """Actual prefix transfer preserves full native census and transported state."""
     from inertia.ir import entry_domain_call_preservation as entry_owner
@@ -527,6 +528,7 @@ def test_terminal_resume_does_not_lend_scalar_maps_to_foreign_producer(producer,
 
 
 @pytest.mark.parametrize("target", [0x1032, 0x0FF0])
+@pytest.mark.usefixtures("advised_prefix_spies")
 def test_terminal_resume_executes_authenticated_interior_callee_afresh(monkeypatch, target):
     """Native RET restores the already pushed frame without another push."""
     boot = _boot(entry_ip=0)

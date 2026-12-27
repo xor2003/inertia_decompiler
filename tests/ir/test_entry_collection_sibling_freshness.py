@@ -38,6 +38,7 @@ def _native_chain():
 
 
 @pytest.mark.parametrize('boundary', ['sibling', 'public_root'])
+@pytest.mark.usefixtures("invocation_spies")
 def test_public_collection_rechecks_changed_descendant(monkeypatch, boundary):
     """Budget/prefix sharing cannot extend successful dependency verdict lifetime."""
     project, root, closure = _native_chain()

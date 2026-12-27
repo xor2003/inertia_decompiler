@@ -356,6 +356,7 @@ def test_foreign_extent_cannot_skip_full_refusals(extent):
     assert admit(artifact, extent=extent).failure is PrefixCutFailure8616.IDENTITY
 
 
+@pytest.mark.usefixtures("invocation_owner")
 def test_executor_rejects_future_reentry_scope_before_callbacks(monkeypatch):
     """Absorbing structure alone cannot authorize the executor's future cone."""
     from types import SimpleNamespace

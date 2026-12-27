@@ -1,7 +1,7 @@
 """Real typed call proofs authenticate register projection once per use."""
 import time
 from dataclasses import replace
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -87,31 +87,35 @@ def _world(no_cs: bool = False) -> tuple:
 
 
 def test_single_projection_keeps_selection_and_post_simulation_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Registry selection and both projections retain their three freshness checks."""
-    _project,artifact,call,proof=_world()
-    calls=[]
-    original=SegmentCallPreservationResult8616.complete_for
+    """Identity selection precedes authentication at projection and on return."""
+    _project, artifact, call, proof = _world()
+    events = []
+    original = SegmentCallPreservationResult8616.complete_for
+
     def complete(self: SegmentCallPreservationResult8616, scope: object) -> bool:
-        calls.append(1)
-        return original(self,scope)
-    monkeypatch.setattr(SegmentCallPreservationResult8616,"complete_for",complete)
-    selected=[]
-    selector=owner.bound_call_preservation_at_instruction_8616
+        assert self is proof and scope is None
+        events.append("authenticate")
+        return original(self, scope)
+
+    monkeypatch.setattr(SegmentCallPreservationResult8616, "complete_for", complete)
+    selector = owner.bound_call_preservation_at_instruction_8616
+
     def select(*args: object) -> object:
-        result=selector(*args)
-        selected.append(len(calls))
+        result = selector(*args)
+        assert result is proof
+        events.append("selected")
         return result
-    monkeypatch.setattr(owner,"bound_call_preservation_at_instruction_8616",select)
-    simulated=[]
+
+    monkeypatch.setattr(owner, "bound_call_preservation_at_instruction_8616", select)
+
     def simulate(ctx: object, actual: object, state: owner._PathState8616) -> dict:
-        simulated.append(len(calls))
-        return {0x2000:state}
-    monkeypatch.setattr(owner,"_simulate_callee_8616",simulate)
+        events.append("simulate")
+        return {0x2000: state}
+
+    monkeypatch.setattr(owner, "_simulate_callee_8616", simulate)
     ctx=_call_context(callsite_addr=0x1003,call_preservations=(proof,),entry_call_preservations=(),selector=0x100,chain=None)
     assert owner._cross_call_8616(ctx,artifact,artifact.blocks[0],call,{"cs":0x100,"sp":0x80},owner.PathMemory8616()) is None
-    assert selected == [0]
-    assert simulated == [2]
-    assert len(calls) == 3
+    assert events == ["selected", "authenticate", "simulate", "authenticate"]
 
 
 @pytest.mark.parametrize("mode", ["foreign", "foreign_scope", "no_cs", "mutation_after"])
@@ -164,34 +168,34 @@ def test_malformed_closure_coverage_refuses_before_field_access(malformed: objec
 
 
 @pytest.mark.parametrize("offset", [0, -1, 1])
-def test_shared_budget_boundary_preserves_existing_limit(offset: int, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shared_budget_boundary_preserves_existing_limit(offset: int, monkeypatch: pytest.MonkeyPatch, invocation_owner: ModuleType) -> None:
     """Exhausted requests avoid body work; equality keeps the canonical path."""
     calls = []
-    expected = owner._early_derivation_8616(owner.Real16InvocationFailure8616.CALLSITE_UNREACHABLE)
+    expected = invocation_owner._early_derivation_8616(invocation_owner.Real16InvocationFailure8616.CALLSITE_UNREACHABLE)
     def body(*args: object, **kwargs: object) -> owner._Derivation8616:
         calls.append(1)
         return expected
-    monkeypatch.setattr(owner, "_derive_invocation_domain_body_8616", body)
+    monkeypatch.setattr(invocation_owner, "_derive_invocation_domain_body_8616", body)
     with segment_call_dependency_traversal_scope_8616() as traversal:
         traversal.census_deadline = time.monotonic() + 100.0
-        traversal.census_work_units = owner._CENSUS_WORK_LIMIT_8616 + offset
-        result = owner._derive_invocation_domain_8616(object(), None, 0, object(), None, ())
-        assert traversal.census_work_units == owner._CENSUS_WORK_LIMIT_8616 + offset
+        traversal.census_work_units = invocation_owner._CENSUS_WORK_LIMIT_8616 + offset
+        result = invocation_owner._derive_invocation_domain_8616(object(), None, 0, object(), None, ())
+        assert traversal.census_work_units == invocation_owner._CENSUS_WORK_LIMIT_8616 + offset
     if offset > 0:
         assert calls == []
-        assert result.failure is owner.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+        assert result.failure is invocation_owner.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
         assert (result.raw_fact_count, result.classified_fact_count, result.materialized_count, result.failure_count) == (0,0,0,0)
     else:
         assert calls == [1] and result is expected
 
 
-def test_expired_deadline_keeps_precedence_over_exhausted_work(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_expired_deadline_keeps_precedence_over_exhausted_work(monkeypatch: pytest.MonkeyPatch, invocation_owner: ModuleType) -> None:
     """Existing deadline refusal wins and no body work begins."""
     def unexpected(*args: object, **kwargs: object) -> object:
         pytest.fail("expired request entered expensive derivation body")
-    monkeypatch.setattr(owner, "_derive_invocation_domain_body_8616", unexpected)
+    monkeypatch.setattr(invocation_owner, "_derive_invocation_domain_body_8616", unexpected)
     with segment_call_dependency_traversal_scope_8616() as traversal:
         traversal.census_deadline = 0.0
-        traversal.census_work_units = owner._CENSUS_WORK_LIMIT_8616 + 1
-        result = owner._derive_invocation_domain_8616(object(), None, 0, object(), None, ())
-    assert result.failure is owner.Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
+        traversal.census_work_units = invocation_owner._CENSUS_WORK_LIMIT_8616 + 1
+        result = invocation_owner._derive_invocation_domain_8616(object(), None, 0, object(), None, ())
+    assert result.failure is invocation_owner.Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED

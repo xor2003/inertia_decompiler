@@ -145,6 +145,35 @@ the parent still exhausted the 120 s limit under host load (121.45 s and
 Keep this resource outcome separate from the selector proof below. Replay
 the strict row on a quiet machine before attributing any end-to-end speedup.
 
+### Native test pipeline and invocation controls, 27 December 2026
+
+On `25d72eaff`, `make test-pipeline PYTHON=./.venv/bin/python
+PYTEST_WORKERS=2 PIPELINE_WORKERS=1` exited 2 after 3:31:22. See the
+unabridged `.cache/agent-tool-output/handoff-1227.vS4SkA`. The initial
+315 tests passed. The comparator had 4 failures and 296 passes, the
+main unit lane 29 failures and 17,619 passes. Two later groups had
+23 failures with 3 passes and 32 failures with 1,912 passes and 58
+setup errors respectively. The final MS C 6 group reported 4 of 10
+passed. These are historical results of that tree. Review resource
+deadlines separately from incorrect results.
+
+Twenty IR failures in the later group reproduced on the staged tree
+in 54.44 s (`handoff-1227.6ImVMe`). Direct Cython calls bypass Python
+module replacements. The affected observers now request the source
+owner explicitly. Tests for final replay and identity selection still
+observe native code. Selection by identity performs no proof check.
+Immediate register projection authenticates once, and returning from
+simulation authenticates again. The mutation controls still require
+a refusal with no caller effects. Changing the direction producer
+uses a new subclass with the same block and instruction inputs.
+
+All 151 cases in the eight affected modules passed in 81.72 s
+(`handoff-1227.aNChsV`). The prefix controls also passed with the
+direction tracker loaded from source (`cov-1227/warm-ircorr5.log`).
+Scoped ty reported 66 findings against 69 before, with no new messages
+(`handoff-1227.3v98fR`, `handoff-1227.RyY05M`). The complete pipeline
+and quality gates remain open.
+
 ### Fast pipeline on the shared host, 27 December 2026
 
 Two `test_list_loop_allocation_and_zero_setup` cases in

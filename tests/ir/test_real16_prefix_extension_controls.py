@@ -31,12 +31,14 @@ def _corrupt_prefix(data, mutation, patch):
         data.seed.registers["ax"] = data.seed.registers.get("ax", 0) ^ 1
     else:
         assert mutation == "producer"
-        original = owner.DirectionTracker8616.step
 
-        def equivalent_step(self, instruction, registers, tmps):
-            return original(self, instruction, registers, tmps)
+        class ReboundDirectionTracker(owner.DirectionTracker8616):
+            """Replace the step producer without mutating the native extension type."""
 
-        patch.setattr(owner.DirectionTracker8616, "step", equivalent_step)
+            def step(self, instruction, registers, tmps, block=None, index=-1):
+                return super().step(instruction, registers, tmps, block, index)
+
+        patch.setattr(owner, "DirectionTracker8616", ReboundDirectionTracker)
 
 
 def _assert_derived_equal(actual, expected):
@@ -51,6 +53,7 @@ def _assert_derived_equal(actual, expected):
 
 
 @pytest.mark.parametrize("mutation", ("facts", "seed", "producer"))
+@pytest.mark.usefixtures("advised_prefix_spies")
 def test_changed_native_prefix_falls_back_to_exact_ordinary_census(monkeypatch, mutation):
     """Same-cardinality facts, old seeds and changed producers cannot be reused."""
     project, source, sites = _extension_world(monkeypatch)
@@ -104,6 +107,7 @@ def test_changed_native_prefix_falls_back_to_exact_ordinary_census(monkeypatch, 
     assert state["ax"] == 13 and state["sp"] == 0x7e
 
 
+@pytest.mark.usefixtures("advised_prefix_spies")
 def test_native_extension_does_not_invoke_future_call_callback(monkeypatch):
     """Current stop excludes future CALLs while a later request actually resumes."""
     import sys

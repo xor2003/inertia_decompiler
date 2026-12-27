@@ -55,6 +55,7 @@ def test_later_public_complete_reauthenticates(mutation):
 
 
 @pytest.mark.parametrize("guard", ["budget", "depth", "deadline"])
+@pytest.mark.usefixtures("invocation_spies")
 def test_fresh_consumer_preserves_traversal_admission(monkeypatch, guard):
     project, boot, link = _world()
     with segment_call_dependency_traversal_scope_8616() as traversal:
@@ -88,6 +89,7 @@ def _prove_boot_once(project, boot, link, recompute=_recompute):
         project, link, 0x1023, boot=boot, boot_recompute=recompute,
     )
 
+@pytest.mark.usefixtures("invocation_spies")
 def test_one_source_extraction_per_fresh_derivation(monkeypatch):
     project, boot, link = _world()
     original = domain._invocation_boot_evidence_8616

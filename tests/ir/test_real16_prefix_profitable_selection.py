@@ -55,6 +55,7 @@ def test_estimate_resources_are_honest(limit, deadline, expected_work):
 
 
 @pytest.mark.parametrize("high_advice,corrupt", [(False, False), (True, False), (True, True)])
+@pytest.mark.usefixtures("prefix_spies")
 def test_native_selection_advice_preserves_full_ordinary_census(monkeypatch, high_advice, corrupt):
     if high_advice:
         _install_high_capture_advice(monkeypatch)

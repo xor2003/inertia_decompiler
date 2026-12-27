@@ -127,12 +127,17 @@ def test_mutation_during_final_invocation_replay_refuses(monkeypatch: pytest.Mon
     invocation, decoded = _fixture(2)
     original = census.Real16InvocationDomain8616.complete.fget
     assert original is not None
-    import inspect
+    replays = 0
+    mutate_at = None
 
     def complete(self):
+        nonlocal replays
         result = original(self)
-        caller = inspect.currentframe().f_back
-        if self is invocation and caller.f_code is owner._seal.__code__:
+        if self is not invocation:
+            return result
+        replays += 1
+        if replays == mutate_at:
+            assert result
             if mutation == "native":
                 self.project.loader.memory.store(0x1319, b"\x90")
             else:
@@ -140,4 +145,11 @@ def test_mutation_during_final_invocation_replay_refuses(monkeypatch: pytest.Mon
         return result
 
     monkeypatch.setattr(census.Real16InvocationDomain8616, "complete", property(complete))
+    # Cython does not create a Python caller frame. Locate the last
+    # successful replay on the same intact input, including inner checks.
+    assert discover_invocation_indirect_target_8616(invocation, decoded) is not None
+    assert replays >= 2
+    mutate_at = replays
+    replays = 0
     assert discover_invocation_indirect_target_8616(invocation, decoded) is None
+    assert replays == mutate_at
