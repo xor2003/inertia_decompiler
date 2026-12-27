@@ -69,6 +69,69 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Preserving a loop accumulator and its register versions, 27 December 2026
+
+Three failures in Borland `struct_array_fields` had different owners.
+The captured `MEDIUM.EXE` has SHA-256
+`9944ca6af201ab25170f127702c526d4d8ce9c1f6225cc67465ae0f8e2385cdb`.
+The loop function starts at 13C2h under strict intake and 2212h under
+declared intake.
+
+* Lowering now captures the initialized value and updates before a
+  distinct register version replaces the lane. Each write updates one
+  typed temporary exactly once. The initializer must dominate all uses,
+  including a zero-trip exit. Ambiguous owners, incompatible storage
+  and bypasses cannot prove initialization.
+* The virtual inliner counted only the preheader assignment. It replaced
+  the return with zero, pruned the initializer and triggered the absolute
+  def-use check. The traversal now vetoes keys referenced in control
+  subtrees the transformer cannot visit. A GCC regression runs zero and
+  three iterations.
+* Widening copied the most recent BX definition into the high lane of
+  the first field load. Alias identity still governs clobbers. Reuse
+  additionally needs the same register value, including definition
+  identity and function region across separate variable objects.
+  The read-only applicability probe and normal execution publish the
+  same guard and refusals.
+
+The three focused suites reproduced three, two and two failures before
+repair. The combined run passed 260 checks in 9.40 s from source and
+5.15 s with compiled modules (one pytest worker). Scoped lint and startup
+architecture passed. Scoped ty and Pyright passed for register capture.
+For the other two modules ty went from 108 to 60 diagnostics and Pyright
+from 146 to 95, with no new diagnostic text. The test runner passed 106
+checks including routine enrollment of these regressions.
+
+Retained receipts under `.cache/agent-tool-output/cov-1227/` use prefix
+`run-medium_structs-` for these rows. Implementation and environment
+were stable in each run.
+
+| Receipt suffix | Seconds | Original / rebuilt DOS exits | Result |
+| --- | ---: | ---: | --- |
+| bc31-small-s4 | 60.24 | 255 / 2 | `behavior_failed` before widening repair |
+| bc31-small-s5 | 56.47 | 255 / 255 | `validation_failed`, conditional main |
+| bc31-small-v4 | 95.31 | 255 / 255 | declared full program, conditional |
+| msc51-small-s6 | 50.05 | 255 / 255 | full program, unconditional |
+
+The separate `controls-med3` observations for each compiler report
+`behavior_failed` for all five corruptions. MEDOMIT returned 1,
+MEDCLIP, MEDIDX and MEDZERO returned 2, and MEDSTOP returned 3.
+The original control and a wider input (258 with expected total 541)
+both returned 255 in both builds. Only the MS case has unconditional
+evidence here. Emitted matrix coverage still needs independent review.
+
+Integration remains open. The six-worker `test-pipeline` started at
+03:17 UTC and was interrupted at 07:08 UTC under severe memory pressure.
+Elapsed wall time includes a long host clock gap. It is unsuitable as a
+speed measurement. The first two groups passed 315 and 300 checks. The
+unit group logged 37 live failures before interruption, including large
+CLI timeouts. No final count or downstream lane result is inferred. After
+interrupting only this job, no members remained in its process group.
+`quality-hard LINT_JOBS=1` exited 2 in 21.44 s with 3,926 Python Ruff
+findings and 20,152 ty diagnostics. Compiled import smoke passed for
+39 mypyc modules. Logs under `.cache/agent-tool-output/` are
+`handoff-1227.rotLQ3` and `handoff-1227.p3aOva` respectively.
+
 ### Batch declarations for conditional functions, 27 December 2026
 
 The CLI now rechecks the worker source, retained conditional artifact

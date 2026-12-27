@@ -77,7 +77,11 @@ corruptions at runtime. The Borland main remains open.
 The [MS C indexed search](compiler-coverage-plan.md#indexed-word-search-27-december-2026)
 in `struct_array_fields` then passed unconditionally, giving **4/48
 distinct round trips**. Its separate declared run stayed conditional.
-The paired corruption controls passed. No matrix cell is promoted.
+The paired corruption controls passed. The
+[Borland rebuild](compiler-coverage-plan.md#preserving-a-loop-accumulator-and-its-register-versions-27-december-2026)
+now passes under declared intake, giving **5/48 distinct round trips**,
+two unconditional and three conditional. Its strict run matched the
+original exit but main remains conditional. No matrix cell is promoted.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

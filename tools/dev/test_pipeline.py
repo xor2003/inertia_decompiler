@@ -594,6 +594,8 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/validation/test_x86_16_observed_frame_object_members.py",
     "tests/validation/test_x86_16_validation_owned_condition_precision.py",
     "tests/postprocess/test_x86_16_trivial_copy_optimization.py",
+    "tests/postprocess/test_virtual_inline_memory_snapshot.py",
+    "tests/widening/test_widening_applicability_8616.py",
     "tests/widening/test_x86_16_widening_copyprop.py",
     "tests/widening/test_x86_16_widening_copyprop_width.py",
     "tests/lowering/test_x86_16_linear_global_decomposition_cache.py",

@@ -10,17 +10,22 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable, MutableMapping
-from dataclasses import dataclass, field
+import builtins
+import dataclasses
+import operator
+import typing
+from collections.abc import Callable, Container, MutableMapping
+from dataclasses import field
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CDirtyExpression,
     CExpression,
+    CGoto,
+    CLabel,
     CStatements,
     CVariable,
 )
@@ -37,12 +42,9 @@ from inertia.pipeline.errors import PipelineHardError
 
 from .stack_value_projection import project_pointer_storage_value_8616
 from .terminal_return_expressions import contains_effectful_call_8616
-import dataclasses
-import operator
-import builtins
 
-RegisterIdentity8616 = typing.TypeAliasType("RegisterIdentity8616", tuple[int, int, int | str | None, int | None])
-RegisterClassifier8616 = typing.TypeAliasType("RegisterClassifier8616", Callable[[object], tuple[RegisterIdentity8616, str] | None])
+RegisterIdentity8616 = typing.TypeAliasType("RegisterIdentity8616", tuple[int, int, int | str | None, int | None])  # noqa: UP040 - Cython rejects PEP 695 type statements.
+RegisterClassifier8616 = typing.TypeAliasType("RegisterClassifier8616", Callable[[object], tuple[RegisterIdentity8616, str] | None])  # noqa: UP040 - Cython rejects PEP 695 type statements.
 _CAPTURE_TAG: str = "inertia_gp_version_capture_8616"
 _POINTER_WORD_BYTES: cython.longlong = 2
 _STATEMENT_CENSUS_OCCURRENCE_MULTIPLIER: cython.longlong = 2
@@ -94,7 +96,7 @@ class GPVersionCaptureStats8616:
 
 @dataclasses.dataclass(frozen=True, )
 class _CapturePlan8616:
-    """One uniquely defined version and its dominating statement group."""
+    """One write and its owning group. Updates share storage by exact identity."""
 
     identity: RegisterIdentity8616
     assignment: CAssignment
@@ -105,7 +107,7 @@ class _CapturePlan8616:
 @cython.ccall
 def _occurrence_histogram(
     root: object, classify: RegisterClassifier8616,
-) -> object:
+) -> dict[RegisterIdentity8616, int]:
     """Count classify-positive identities across every AST edge occurrence."""
     fact: object
     node: object
@@ -135,16 +137,16 @@ class _CaptureScan8616:
 
     root: object
     classify: RegisterClassifier8616
-    groups: object
-    _occurrences: object = None
-    _owners: object = None
-    _statement_occurrences: object = field(
+    groups: tuple[CStatements, ...]
+    _occurrences: dict[RegisterIdentity8616, int] | None = None
+    _owners: dict[int, list[CStatements]] | None = None
+    _statement_occurrences: dict[int, tuple[object, dict[RegisterIdentity8616, int]]] = field(
         default_factory=dict,
     )
     _statement_identity_entries: cython.longlong = 0
     _statement_identity_limit: cython.longlong = 0
-    _effectful: object = field(default_factory=dict)
-    _overwrites: object = field(default_factory=dict)
+    _effectful: dict[int, tuple[object, bool]] = field(default_factory=dict)
+    _overwrites: dict[tuple[int, object], tuple[object, bool]] = field(default_factory=dict)
 
     @cython.ccall
     def total(self, identity: RegisterIdentity8616) -> cython.longlong:
@@ -159,8 +161,6 @@ class _CaptureScan8616:
     @cython.ccall
     def owner_groups(self, assignment: CAssignment) -> tuple[CStatements, ...]:
         """Return deep-ordered statement groups directly listing the assignment."""
-        group: object
-        statement: object
         if self._owners is None:
             owners: dict[cython.longlong, list[CStatements]] = {}
             for group in self.groups:
@@ -177,7 +177,6 @@ class _CaptureScan8616:
     @cython.ccall
     def statement_reads(self, statement: object, identity: RegisterIdentity8616) -> cython.longlong:
         """Count a subtree with bounded temporary reuse of overlapping censuses."""
-        cached: object
         marker = id(statement)
         cached = self._statement_occurrences.get(marker)
         if cached is None or cached[0] is not statement:
@@ -197,7 +196,6 @@ class _CaptureScan8616:
     @cython.ccall
     def clobbers(self, statement: object) -> cython.bint:
         """Return whether the subtree holds an effectful call, memoized per node."""
-        cached: object
         marker = id(statement)
         cached = self._effectful.get(marker)
         if cached is None or cached[0] is not statement:
@@ -208,7 +206,6 @@ class _CaptureScan8616:
     @cython.ccall
     def overwrites(self, statement: object, parent: object) -> cython.bint:
         """Return whether the subtree may write the lane, memoized per node."""
-        cached: object
         key = (id(statement), parent)
         cached = self._overwrites.get(key)
         if cached is None or cached[0] is not statement:
@@ -305,8 +302,52 @@ def _linear_sequence(root: object) -> tuple[object, ...]:
     return (root,)
 
 
+def _read_after_lane_reuse(
+    scan: _CaptureScan8616, assignments: list[CAssignment], identity: RegisterIdentity8616, parent: str,
+) -> bool:
+    """Find a use after a distinct straight-line write following the last update."""
+    definitions = {id(node) for node in assignments}
+    used = False
+    for statement in reversed(_linear_sequence(scan.root)):
+        if used and isinstance(statement, CAssignment):
+            destination = scan.classify(statement.lhs)
+            if destination is not None and destination[1] == parent and destination[0] != identity:
+                return True
+        if scan.statement_reads(statement, identity):
+            if any(id(node) in definitions for node in _iter_c_nodes_deep_8616(statement)):
+                return False
+            used = True
+    return False
+
+
+def _mutable_capture_plans(
+    scan: _CaptureScan8616, assignments: list[CAssignment], identity: RegisterIdentity8616, parent: str,
+) -> tuple[_CapturePlan8616, ...]:
+    """Keep one initialized local across updates, publishing each write in its own scope."""
+    if not _read_after_lane_reuse(scan, assignments, identity, parent):
+        return ()
+    total = scan.total(identity)
+    root = scan.root
+    if not isinstance(root, CStatements) or not any(
+        _dominates_reads(scan, root, assignment, identity, total) for assignment in assignments
+    ):
+        raise PipelineHardError(f"GP version capture: identity={identity!r}: initializer does not dominate every use")
+    if any(isinstance(node, (CGoto, CLabel)) for node in _iter_c_nodes_deep_8616(root)):
+        raise PipelineHardError(f"GP version capture: identity={identity!r}: unproven entry to mutable value")
+    plans: list[_CapturePlan8616] = []
+    for assignment in assignments:
+        source = assignment.lhs
+        owners = scan.owner_groups(assignment)
+        if len(owners) != 1 or sum(child is assignment for child in owners[0].statements) != 1:
+            raise PipelineHardError(f"GP version capture: identity={identity!r}: ambiguous definition owner")
+        if not isinstance(source, CVariable) or source.variable_type != assignments[0].lhs.variable_type:
+            raise PipelineHardError(f"GP version capture: identity={identity!r}: incompatible mutable storage")
+        plans.append(_CapturePlan8616(identity, assignment, owners[0], source))
+    return tuple(plans)
+
+
 def _plans(
-    root: object, state_names: object, classify: RegisterClassifier8616,
+    root: object, state_names: Container[str], classify: RegisterClassifier8616,
 ) -> tuple[_CapturePlan8616, ...]:
     """Select distinct defined versions sharing an architectural state lane."""
     fact: object
@@ -331,6 +372,8 @@ def _plans(
     for identity, assignments in definitions.items():
         shares_lane = any(key != identity and operator.eq(parent, parents[identity]) for key, parent in builtins.iter(parents.items()))
         if len(assignments) != 1:
+            if shares_lane:
+                selected.extend(_mutable_capture_plans(scan, assignments, identity, parents[identity]))
             continue
         if not shares_lane and not isinstance(assignments[0].lhs, CDirtyExpression):
             continue
@@ -345,6 +388,8 @@ def _plans(
 def _capture_storage_type_8616(plan: _CapturePlan8616, codegen: _Codegen8616) -> SimType:
     """Consume a typed C variable or the exact machine width of a dirty SSA value."""
     if isinstance(plan.source, CVariable):
+        if plan.source.variable_type is None:
+            raise PipelineHardError(f"GP version capture: identity={plan.identity!r}: missing storage type")
         return plan.source.variable_type
     types: dict[cython.longlong, SimType] = {
         1: SimTypeChar(False), 2: SimTypeShort(False), 4: SimTypeLong(False),
@@ -356,7 +401,7 @@ def _capture_storage_type_8616(plan: _CapturePlan8616, codegen: _Codegen8616) ->
 
 
 def capture_gp_register_versions_8616(
-    codegen: object, state_names: object, classify: RegisterClassifier8616,
+    codegen: object, state_names: Container[str], classify: RegisterClassifier8616,
 ) -> cython.bint:
     """Keep local values and publish each original register write exactly once."""
     position: object
@@ -396,10 +441,14 @@ def capture_gp_register_versions_8616(
         return replacements.get(fact[0], node) if fact is not None else node
 
     for plan in plans:
-        capture_type = _capture_storage_type_8616(plan, boundary)
-        temporary = SimTemporaryVariable(next_id, plan.identity[1])
-        next_id += 1
-        value = CVariable(temporary, variable_type=capture_type, codegen=codegen)
+        value = replacements.get(plan.identity)
+        if value is None:
+            capture_type = _capture_storage_type_8616(plan, boundary)
+            temporary = SimTemporaryVariable(next_id, plan.identity[1])
+            next_id += 1
+            value = CVariable(temporary, variable_type=capture_type, codegen=codegen)
+            function.variables_in_use[temporary] = value
+            function.variable_manager.set_variable_type(temporary, capture_type)
         # A scalar register snapshot stores guest offset bits, not a host C
         # pointer. Reuse the architectural-write owner's exact projection.
         # Earlier captures must already be visible to this RHS's type query.
@@ -418,8 +467,6 @@ def capture_gp_register_versions_8616(
         publication = CAssignment(plan.source, value, codegen=codegen, tags=dict(plan.assignment.tags))
         plan.assignment.tags[_CAPTURE_TAG] = True
         publications.append((plan, publication))
-        function.variables_in_use[temporary] = value
-        function.variable_manager.set_variable_type(temporary, capture_type)
     _replace_c_children_8616(root, replace_version)
     for plan, publication in publications:
         position = next(index for index, statement in builtins.iter(enumerate(plan.group.statements)) if statement is plan.assignment)

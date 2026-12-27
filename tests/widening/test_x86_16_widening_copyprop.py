@@ -26,7 +26,10 @@ from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVa
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.c_ast_utils import _c_ast_cycle_path_8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
-from inertia.widening.widening_copyprop_8616 import _widening_copy_propagation_8616
+from inertia.widening.widening_copyprop_8616 import (
+    _widening_copy_propagation_8616,
+    widening_copy_propagation_probe_8616,
+)
 
 
 class _DummyCodegen:
@@ -770,3 +773,59 @@ def test_widening_copyprop_keeps_near_match_definition_behavior():
     guard_stats = codegen._inertia_widening_call_push_definition_guard_8616
     assert guard_stats.classified_fact_count == 0
     assert guard_stats.materialized_count == 0
+
+
+def _word_register(codegen, register, ident, region=0x4010):
+    offset, size = codegen.project.arch.registers[register]
+    variable = SimRegisterVariable(offset, size, name=register, ident=ident, region=region)
+    return CVariable(variable, variable_type=SimTypeShort(False), codegen=codegen)
+
+
+def test_copyprop_does_not_replace_scaled_bx_with_later_unscaled_copy():
+    """A high byte still reads the scaled version even after BX has been reused."""
+    codegen = _DummyCodegen()
+    index = _word_register(codegen, "dx", "index")
+    raw, scaled, later = (_word_register(codegen, "bx", version) for version in ("raw", "scaled", "later"))
+    first = CAssignment(raw, index, codegen=codegen)
+    shift = CAssignment(scaled, CBinaryOp(
+        "Shl", raw, CConstant(2, SimTypeShort(False), codegen=codegen), codegen=codegen,
+    ), codegen=codegen)
+    second = CAssignment(later, index, codegen=codegen)
+    high = CBinaryOp("Add", CConstant(1, SimTypeShort(False), codegen=codegen), scaled, codegen=codegen)
+    offsets = CBinaryOp("Add", high, later, codegen=codegen)
+    use = CAssignment(_word_register(codegen, "ax", "sum"), offsets, codegen=codegen)
+    root = CStatements([first, shift, second, use], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
+    assert _widening_copy_propagation_8616(codegen, enable_nested=True)
+    assert shift.rhs.lhs.variable is index.variable
+    assert offsets.rhs.variable is index.variable
+    assert high.rhs.variable is scaled.variable
+    assert codegen.widening_copyprop_register_version_refused_8616 == 1
+    guard = codegen._inertia_widening_register_version_guard_8616
+    assert guard.raw == guard.normalized == guard.classified == guard.materialized == 3
+    assert guard.failures == 0
+
+
+def test_copyprop_requires_register_definition_identity_across_distinct_nodes():
+    """A repeated label or unversioned register in another scope proves no value."""
+    for ident, region, expected in (
+        ("stored", 0x4010, True), ("other", 0x4010, False),
+        ("stored", 0x4020, False), (None, 0x4010, False),
+    ):
+        codegen = _DummyCodegen()
+        source = _word_register(codegen, "dx", "source")
+        defined = _word_register(codegen, "bx", "stored" if ident else None)
+        read = _word_register(codegen, "bx", ident, region)
+        copy = CAssignment(defined, source, codegen=codegen)
+        use = CAssignment(_word_register(codegen, "ax", "result"), read, codegen=codegen)
+        root = CStatements([copy, use], codegen=codegen)
+        codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
+        probe = widening_copy_propagation_probe_8616(codegen)
+        assert use.rhs is read
+        if expected:
+            assert probe is None
+        else:
+            assert probe.diagnostics.widening_copyprop_register_version_refused_8616 == 1
+            assert probe.diagnostics._inertia_widening_register_version_guard_8616.materialized == 1
+        assert _widening_copy_propagation_8616(codegen, enable_nested=True) is expected
+        assert use.rhs.variable is (source.variable if expected else read.variable)

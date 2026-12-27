@@ -4,7 +4,14 @@ import shutil
 import subprocess
 
 import pytest
-from angr.analyses.decompiler.structured_codegen.c import CAssignment, CBinaryOp, CReturn, CVariable
+from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
+    CBinaryOp,
+    CForLoop,
+    CReturn,
+    CStatements,
+    CVariable,
+)
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimTemporaryVariable
 
@@ -107,3 +114,57 @@ def test_inline_still_consumes_constant_virtual_value():
     assert _inline_single_assignment_virtual_expressions_8616(codegen)
     assert codegen.cfunc.statements.statements == [returned]
     assert returned.retval.value == 7
+
+
+def test_inline_respects_loop_carried_updates(tmp_path):
+    """A preheader constant reaches the exit only for a zero-trip loop."""
+    compiler = shutil.which("gcc")
+    if compiler is None:
+        pytest.skip("host gcc is required to execute the cleaned loop")
+    codegen = _codegen([])
+    codegen.display_block_addrs = False
+    codegen.display_vvar_ids = False
+    codegen.use_compound_assignments = False
+    codegen.show_casts = False
+    codegen.const_formats = {}
+    codegen.braces_on_own_lines = False
+    codegen.indent_delta = 4
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    limit = CVariable(SimMemoryVariable(0x2000, 2, name="limit"), variable_type=word, codegen=codegen)
+    temporary = CVariable(SimTemporaryVariable(1, 2), variable_type=word, codegen=codegen)
+    temporary.variable.name = "tmp_1"
+    initial = CAssignment(temporary, _const(0, codegen), codegen=codegen)
+    update = CAssignment(temporary, CBinaryOp("Add", temporary, _const(1, codegen), codegen=codegen), codegen=codegen)
+    loop = CForLoop(
+        None, CBinaryOp("CmpLT", temporary, limit, codegen=codegen), None,
+        CStatements([update], codegen=codegen), codegen=codegen,
+    )
+    returned = CReturn(temporary, codegen=codegen)
+    codegen.cfunc.statements.statements = [initial, loop, returned]
+    _inline_single_assignment_virtual_expressions_8616(codegen)
+    assert returned.retval is temporary
+    assert codegen.cfunc.statements.statements == [initial, loop, returned]
+    rendered = "".join(text for text, _ in codegen.cfunc.statements.c_repr_chunks())
+    source = tmp_path / "accumulator.c"
+    source.write_text(
+        "unsigned short run(unsigned short limit) { unsigned short tmp_1;\n" + rendered + "}\n"
+        "int main(void) { return run(0)!=0 || run(3)!=3; }\n"
+    )
+    executable = tmp_path / "accumulator"
+    subprocess.run([compiler, str(source), "-o", str(executable)], check=True, capture_output=True, timeout=15)
+    subprocess.run([str(executable)], check=True, capture_output=True, timeout=5)
+
+
+def test_inline_retains_preheader_value_used_only_inside_loop_body():
+    """A shared AST leaf is still a read when reached through another edge."""
+    codegen = _codegen([])
+    word = SimTypeShort(False).with_arch(codegen.project.arch)
+    temporary = CVariable(SimTemporaryVariable(1, 2), variable_type=word, codegen=codegen)
+    temporary.variable.name = "tmp_1"
+    initial = CAssignment(temporary, _const(37, codegen), codegen=codegen)
+    use = CReturn(temporary, codegen=codegen)
+    loop = CForLoop(None, _const(1, codegen), None, CStatements([use], codegen=codegen), codegen=codegen)
+    codegen.cfunc.statements.statements = [initial, loop]
+    _inline_single_assignment_virtual_expressions_8616(codegen)
+    assert initial in codegen.cfunc.statements.statements
+    assert use.retval is temporary

@@ -468,3 +468,63 @@ def test_dirty_definition_keeps_ambiguous_multiple_writes_unlowered():
     assert isinstance(returned.retval, CDirtyExpression)
     assert isinstance(definition.lhs, CDirtyExpression)
     assert codegen.cfunc.statements.statements == [definition, duplicate, returned]
+
+
+def _loop_accumulator(limit):
+    """Keep a distinct SI version live across an epilogue restore."""
+    codegen, returned, _ = _fixture("si")
+    initial, restore, _ = codegen.cfunc.statements.statements
+    value = initial.lhs
+    initial.rhs = CConstant(0, value.type, codegen=codegen)
+    update = CAssignment(value, CBinaryOp(
+        "Add", value, CConstant(1, value.type, codegen=codegen), codegen=codegen,
+    ), codegen=codegen)
+    body = CStatements([update], codegen=codegen)
+    condition = CBinaryOp("CmpLT", value, CConstant(limit, value.type, codegen=codegen), codegen=codegen)
+    loop = CWhileLoop(condition, body, codegen=codegen)
+    codegen.cfunc.statements.statements = [initial, loop, restore, returned]
+    return codegen, body, condition
+
+
+@pytest.mark.parametrize("limit", [0, 3])
+def test_loop_accumulator_survives_distinct_restore(limit):
+    """Both paths return the initialized or updated value and publish every SI write."""
+    codegen, body, condition = _loop_accumulator(limit)
+    assert lower_architectural_gp_register_state_8616(codegen)
+    returned = codegen.cfunc.statements.statements[-1]
+    assert isinstance(returned.retval, CVariable)
+    assert isinstance(returned.retval.variable, SimTemporaryVariable)
+    initial, publish, _, restore, _ = codegen.cfunc.statements.statements
+    update, publish_update = body.statements
+    assert initial.lhs is update.lhs is returned.retval is condition.lhs
+    assert update.rhs.lhs is returned.retval
+    for publication in (publish, publish_update, restore):
+        assert publication.rhs.op == "Or"
+        assert publication.rhs.lhs.rhs.value == 0xffff0000
+        assert publication.rhs.rhs.rhs.value == 0xffff
+    assert publish.rhs.rhs.lhs is publish_update.rhs.rhs.lhs is returned.retval
+    assert publish.lhs.variable == publish_update.lhs.variable == restore.lhs.variable
+    assert initial.rhs.value == 0 and update.rhs.rhs.value == 1
+    assert condition.rhs.value == limit and restore.rhs.rhs.lhs.value == 0x5678
+    assert codegen._inertia_gp_register_version_capture_stats_8616.materialized_count == 2
+    lower_architectural_gp_register_state_8616(codegen)
+    assert returned.retval is initial.lhs and len(body.statements) == 2
+
+
+def test_loop_accumulator_refuses_initialization_only_in_loop():
+    """An incoming read and a zero-trip exit cannot use an iteration-local definition."""
+    codegen, body, _ = _loop_accumulator(3)
+    group = codegen.cfunc.statements.statements
+    body.statements.insert(0, group.pop(0))
+    with pytest.raises(PipelineHardError, match="does not dominate"):
+        lower_architectural_gp_register_state_8616(codegen)
+    assert isinstance(group[-1].retval.variable, SimRegisterVariable)
+    assert codegen._inertia_gp_register_version_capture_stats_8616.failure_count == 1
+
+
+def test_loop_accumulator_consumed_before_restore_uses_lane():
+    """No extra publication is needed when all reads precede restoration."""
+    codegen, _, _ = _loop_accumulator(3)
+    codegen.cfunc.statements.statements.pop()
+    assert lower_architectural_gp_register_state_8616(codegen)
+    assert codegen._inertia_gp_register_version_capture_stats_8616.materialized_count == 0

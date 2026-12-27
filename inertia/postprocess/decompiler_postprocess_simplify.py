@@ -61,6 +61,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CForLoop,
     CFunctionCall,
     CIfElse,
+    CIncompleteSwitchCase,
     CIndexedVariable,
     CStatements,
     CSwitchCase,
@@ -77,6 +78,7 @@ from inertia.lowering.stack_lowering_from_facts import (
 )
 from inertia.postprocess.decompiler_postprocess_utils import (
     _c_constant_value_8616,
+    _iter_c_nodes_deep_8616,
     _replace_c_children_8616,
     _same_c_expression_8616,
     _structured_codegen_node_8616,
@@ -260,7 +262,9 @@ def _virtual_expr_key_8616(node: object) -> object:
     return None
 
 
-def _virtual_inline_identity_keys_8616(keys: object) -> object:
+def _virtual_inline_identity_keys_8616(
+    keys: tuple[tuple[str, object], ...],
+) -> tuple[tuple[str, object], ...]:
     """Return keys that identify one virtual value, not the register it occupies.
 
     A CDirtyExpression often carries both SSA-like identity (varid/tmp/name) and
@@ -338,6 +342,20 @@ def _expr_contains_virtual_key_8616(node: object, target_key: object) -> cython.
     return False
 
 
+def _opaque_control_keys_8616(
+    control: CForLoop | CWhileLoop | CDoWhileLoop | CSwitchCase | CIncompleteSwitchCase,
+) -> set[tuple[str, object]]:
+    """Keep definitions and reads across bodies the local transformer cannot visit.
+
+    Inspect the full control subtree, including loop headers and switch arms.
+    A leaf shared with the preheader is still an occurrence inside this scope.
+    """
+    keys: set[tuple[str, object]] = set()
+    for node in _iter_c_nodes_deep_8616(control):
+        keys.update(_virtual_inline_identity_keys_8616(_virtual_expr_keys_8616(node)))
+    return keys
+
+
 @cython.dataclasses.dataclass
 class _VirtualInlineRun8616:
     """Inline pure SSA-like virtual definitions by structural AST evidence.
@@ -350,8 +368,8 @@ class _VirtualInlineRun8616:
     codegen: object
     cfunc: object = None
     root: object = None
-    definitions: object = field(default_factory=dict)
-    replacements: object = field(default_factory=dict)
+    definitions: dict[tuple[str, object], object | None] = field(default_factory=dict)
+    replacements: dict[tuple[str, object], object] = field(default_factory=dict)
     changed: cython.bint = False
     protected_refused_count: cython.longlong = 0
     candidate_count: cython.longlong = 0
@@ -405,9 +423,7 @@ class _VirtualInlineRun8616:
 
     def _collect_virtual_definitions_8616(self) -> None:
         """Collect unique pure virtual definitions keyed by identity."""
-        key: object
-        node: object
-        for node in self._walk(self.root):
+        for node in self._walk_candidates(self.root):
             if not isinstance(node, CAssignment):
                 continue
             raw_keys = _virtual_expr_keys_8616(node.lhs)
@@ -457,21 +473,26 @@ class _VirtualInlineRun8616:
             int(getattr(self.codegen, "_inertia_virtual_inline_refused", 0) or 0) + self.refused_count
         )
 
-    def _walk(self, node: object) -> Iterator[object]:
-        _attr: object
-        child: object
+    def _walk_candidates(self, node: object) -> Iterator[object]:
+        """Visit transformable syntax and veto keys crossing unsupported control scopes."""
         if node is None:
+            return
+        if isinstance(node, (CForLoop, CWhileLoop, CDoWhileLoop, CSwitchCase, CIncompleteSwitchCase)):
+            for key in _opaque_control_keys_8616(node):
+                if self.definitions.get(key) is not None:
+                    self.refused_count += 1
+                self.definitions[key] = None
             return
         yield node
         for _attr, child in _iter_structured_children_8616(node):
-            yield from self._walk(child)
+            yield from self._walk_candidates(child)
 
     def _transform_replacement(
         self,
         node: object,
         *,
         protected_address_context: cython.bint,
-        resolving_keys: object,
+        resolving_keys: set[tuple[str, object]],
     ) -> object:
         """Resolve a virtual-key replacement for the node or fall through."""
         key: object
@@ -529,7 +550,7 @@ class _VirtualInlineRun8616:
         *,
         assignment_lhs: cython.bint = False,
         protected_address_context: cython.bint = False,
-        resolving_keys: object = None,
+        resolving_keys: set[tuple[str, object]] | None = None,
     ) -> object:
         attr: object
         if node is None:

@@ -17,6 +17,17 @@ def test_unit_lane_promotes_postprocess_inventory_contract():
     assert "tests/integration/test_x86_16_package_exports.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
 
 
+def test_unit_lane_runs_register_lifetime_regressions_once():
+    """Exercise the full register capture, substitution and cleanup sequence."""
+    for path in (
+        "tests/lowering/test_x86_16_gp_register_versions.py",
+        "tests/widening/test_x86_16_widening_copyprop.py",
+        "tests/widening/test_widening_applicability_8616.py",
+        "tests/postprocess/test_virtual_inline_memory_snapshot.py",
+    ):
+        assert test_pipeline.FOCUSED_PYTEST_TARGETS.count(path) == 1
+
+
 def test_unit_lane_promotes_condition_transfer_contract():
     assert "tests/ir/test_x86_16_condition_transfer.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
 

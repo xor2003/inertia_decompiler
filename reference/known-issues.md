@@ -1,5 +1,25 @@
 # Known issues and acceptance blockers
 
+### Borland struct array calls still require a selector premise, 27 December 2026
+
+For `struct_array_fields@bc31-small`, the strict rebuild now returns 255
+like the original, after the accumulator and widening repairs in the
+[plan](compiler-coverage-plan.md). All three application helpers pass.
+Main at 1440h is conditional, so the strict verdict is `validation_failed`.
+
+The focused near-call check at 1258h → 1440h, continuation 125Bh, refuses
+with `terminal_jump_selector_window_unproved` at 14C2h, 14CDh and 14D2h
+(5.635 s, `cov-1227/bcscall1.json` under `.cache/agent-tool-output/`).
+The 4.425 s diagnostic repeat (`bcsdebug1.json`, log
+`handoff-1227.G0smSi`) also shows `entry_domain_call_selector_window_unproved`
+for outgoing calls at 147Ch, 1488h and 149Ch. For example, CS = 0144h
+can enter main, but the relative transfer at 147Ch then wraps to 113F3h
+instead of 13F3h. The incoming call constrains the selector only under its
+own entry premise. A bare MZ header cannot establish the launch registers
+and live DOS service bindings through startup. Keep that boundary explicit.
+Closure requires independently authenticated reachability and branch
+destinations, unchanged arguments and an unconditional full-program repeat.
+
 ### Semantic replay recheck on 23 December 2026
 
 At `05ff87a32` the opt-in `STRVAL.EXE` run at `0x1fdf` exhausted its

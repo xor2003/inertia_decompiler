@@ -10,15 +10,18 @@ CLI/reporting evidence.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
 import logging
+import operator
 import os
-from dataclasses import dataclass, field
+import typing
+from dataclasses import field
 from typing import Protocol, cast
 
-from angr.sim_variable import SimTemporaryVariable
+import cython
+from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
 
 from inertia.alias.alias_model_impl import AliasStorageFacts
 from inertia.lowering.c_ast_utils import (
@@ -36,9 +39,7 @@ from inertia.semantics.expression_analysis import (
     VirtualValueIdentity8616,
     describe_virtual_value_identity_8616,
 )
-import dataclasses
-import operator
-import builtins
+
 structured_c = typing.TypeVar("structured_c")
 
 __all__ = [
@@ -98,9 +99,11 @@ class _WideningCopypropCodegen8616(Protocol):
     widening_copyprop_recursive_definitions_refused_8616: cython.longlong
     widening_copyprop_typed_cast_definitions_refused_8616: cython.longlong
     widening_copyprop_unknown_identity_refused_8616: cython.longlong
+    widening_copyprop_register_version_refused_8616: cython.longlong
     widening_copyprop_width_mismatch_refused_8616: cython.longlong
     _inertia_widening_call_push_definition_guard_8616: SemanticLaneState
     _inertia_widening_nontrivial_definition_guard_8616: SemanticLaneState
+    _inertia_widening_register_version_guard_8616: SemanticLaneState
     _inertia_widening_copy_width_guard_8616: SemanticLaneState
 
 
@@ -110,6 +113,20 @@ class _ReusableDefinition8616:
 
     expression: object
     condition_only: cython.bint
+    register_definition: SimRegisterVariable | None
+
+    def matches_register_use(self, variable: object) -> bool:
+        """Require the same value in addition to the already proven physical lane."""
+        origin = self.register_definition
+        if origin is None:
+            return not isinstance(variable, SimRegisterVariable)
+        if variable is origin:
+            return True
+        if not isinstance(variable, SimRegisterVariable) or origin.ident is None or origin.region is None:
+            return False
+        return (origin.reg, origin.size, origin.ident, origin.region) == (
+            variable.reg, variable.size, variable.ident, variable.region,
+        )
 
 
 class _ConditionNode8616(Protocol):
@@ -160,12 +177,13 @@ class _CopypropRun8616:
     call_push_instruction_addrs: object
     call_push_definition_guard: SemanticLaneState
     nontrivial_definition_guard: SemanticLaneState
+    register_version_guard: SemanticLaneState
     copy_width_guard: SemanticLaneState
     mutate: cython.bint = True
     changed: cython.bint = False
     guarded_call_push_assignment_ids: object = field(default_factory=set)
-    block_defs: object = field(default_factory=dict)
-    virtual_defs: object = field(default_factory=dict)
+    block_defs: dict[object, _ReusableDefinition8616] = field(default_factory=dict)
+    virtual_defs: dict[VirtualValueIdentity8616, object] = field(default_factory=dict)
 
     @staticmethod
     def _lhs_writes_memory(lhs: object) -> cython.bint:
@@ -200,7 +218,7 @@ class _CopypropRun8616:
 
     @cython.ccall
     def _replacement_for_variable(self, node: object, *, condition_use: cython.bint = False) -> object | None:
-        definition: object
+        """Replace a copy only for the same SSA value or exact live register definition."""
         storage_key: object
         virtual_identity: object
         virtual_replacement: object
@@ -217,6 +235,15 @@ class _CopypropRun8616:
         definition = self.block_defs.get(storage_key) if storage_key is not None else None
         if definition is None:
             return None
+        if definition.register_definition is not None or isinstance(node.variable, SimRegisterVariable):
+            self.register_version_guard.raw += 1
+            self.register_version_guard.normalized += 1
+            allowed = definition.matches_register_use(node.variable)
+            self.register_version_guard.classified += 1
+            self.register_version_guard.materialized += 1
+            if not allowed:
+                self.typed_codegen.widening_copyprop_register_version_refused_8616 += 1
+                return None
         if definition.condition_only and not condition_use:
             self.typed_codegen.widening_copyprop_nontrivial_assignment_uses_refused_8616 = (
                 int(self.typed_codegen.widening_copyprop_nontrivial_assignment_uses_refused_8616 or 0) + 1
@@ -297,7 +324,11 @@ class _CopypropRun8616:
             self.nontrivial_definition_guard.classified += 1
             self.nontrivial_definition_guard.materialized += 1
         stored = _clone_c_ast_tree_8616(rhs) if self.mutate else rhs
-        return _ReusableDefinition8616(stored, condition_only=nontrivial)
+        register = lhs.variable if isinstance(lhs, structured_c.CVariable) else None
+        return _ReusableDefinition8616(
+            stored, condition_only=nontrivial,
+            register_definition=register if isinstance(register, SimRegisterVariable) else None,
+        )
 
     @cython.ccall
     def _expression_reads_storage_key(self, expr: object, storage_key: object) -> cython.bint:
@@ -305,7 +336,7 @@ class _CopypropRun8616:
         nested: object
         from angr.analyses.decompiler.structured_codegen import c as structured_c
 
-        for nested in (expr, ) + tuple(_iter_c_nodes_deep_8616(expr)):
+        for nested in _iter_c_nodes_deep_8616(expr):
             if not isinstance(nested, structured_c.CVariable):
                 continue
             nested_key = self._block_def_key(describe_alias_storage(nested))
@@ -599,8 +630,8 @@ class _CopypropRun8616:
     def walk_statements(
         self,
         statements_obj: object,
-        inherited_defs: object = None,
-        inherited_virtual_defs: object = None,
+        inherited_defs: dict[object, _ReusableDefinition8616] | None = None,
+        inherited_virtual_defs: dict[VirtualValueIdentity8616, object] | None = None,
     ) -> None:
         """Walk statements through the dynamic third-party angr C AST boundary."""
         stmt: object
@@ -701,6 +732,7 @@ _WIDENING_COPYPROP_COUNTERS_8616: tuple[str, ...] = (
     "widening_copyprop_recursive_definitions_refused_8616",
     "widening_copyprop_typed_cast_definitions_refused_8616",
     "widening_copyprop_unknown_identity_refused_8616",
+    "widening_copyprop_register_version_refused_8616",
     "widening_copyprop_width_mismatch_refused_8616",
 )
 
@@ -765,7 +797,9 @@ def _prepare_copyprop_run_8616(
     counter_surface._inertia_widening_nontrivial_definition_guard_8616 = (
         nontrivial_definition_guard
     )
+    register_version_guard = SemanticLaneState(name="widening_register_version_guard")
     copy_width_guard = SemanticLaneState(name="widening_copy_width_guard")
+    counter_surface._inertia_widening_register_version_guard_8616 = register_version_guard
     counter_surface._inertia_widening_copy_width_guard_8616 = copy_width_guard
     for counter_name in _WIDENING_COPYPROP_COUNTERS_8616:
         # Dynamic-name init at the angr codegen boundary (no owned container).
@@ -778,6 +812,7 @@ def _prepare_copyprop_run_8616(
         call_push_instruction_addrs=call_push_instruction_addrs,
         call_push_definition_guard=call_push_definition_guard,
         nontrivial_definition_guard=nontrivial_definition_guard,
+        register_version_guard=register_version_guard,
         copy_width_guard=copy_width_guard,
         mutate=mutate,
     )
@@ -824,6 +859,7 @@ def _widening_copy_propagation_8616(codegen: object, *, enable_nested: cython.bi
     _walk_copyprop_roots_8616(cfunc, run)
     run.call_push_definition_guard.assert_closed_loop(layer="widening")
     run.nontrivial_definition_guard.assert_closed_loop(layer="widening")
+    run.register_version_guard.assert_closed_loop(layer="widening")
     run.copy_width_guard.assert_closed_loop(layer="widening")
     return run.changed
 
@@ -847,11 +883,15 @@ class _CopypropProbeDiagnostics8616:
     widening_copyprop_recursive_definitions_refused_8616: cython.longlong = 0
     widening_copyprop_typed_cast_definitions_refused_8616: cython.longlong = 0
     widening_copyprop_unknown_identity_refused_8616: cython.longlong = 0
+    widening_copyprop_register_version_refused_8616: cython.longlong = 0
     widening_copyprop_width_mismatch_refused_8616: cython.longlong = 0
     _inertia_widening_call_push_definition_guard_8616: SemanticLaneState = field(
         default_factory=SemanticLaneState
     )
     _inertia_widening_nontrivial_definition_guard_8616: SemanticLaneState = field(
+        default_factory=SemanticLaneState
+    )
+    _inertia_widening_register_version_guard_8616: SemanticLaneState = field(
         default_factory=SemanticLaneState
     )
     _inertia_widening_copy_width_guard_8616: SemanticLaneState = field(
@@ -871,6 +911,7 @@ class _CopypropProbeDiagnostics8616:
             ("widening_copyprop_recursive_definitions_refused_8616", self.widening_copyprop_recursive_definitions_refused_8616),
             ("widening_copyprop_typed_cast_definitions_refused_8616", self.widening_copyprop_typed_cast_definitions_refused_8616),
             ("widening_copyprop_unknown_identity_refused_8616", self.widening_copyprop_unknown_identity_refused_8616),
+            ("widening_copyprop_register_version_refused_8616", self.widening_copyprop_register_version_refused_8616),
             ("widening_copyprop_width_mismatch_refused_8616", self.widening_copyprop_width_mismatch_refused_8616),
         )
 
@@ -930,6 +971,7 @@ def widening_copy_propagation_probe_8616(codegen: object) -> CopypropApplicabili
         return None
     run.call_push_definition_guard.assert_closed_loop(layer="widening")
     run.nontrivial_definition_guard.assert_closed_loop(layer="widening")
+    run.register_version_guard.assert_closed_loop(layer="widening")
     run.copy_width_guard.assert_closed_loop(layer="widening")
     return CopypropApplicabilityProbe8616(diagnostics=diagnostics)
 
@@ -963,6 +1005,9 @@ def publish_copyprop_probe_diagnostics_8616(
     )
     codegen_attrs._inertia_widening_nontrivial_definition_guard_8616 = (
         diagnostics._inertia_widening_nontrivial_definition_guard_8616
+    )
+    codegen_attrs._inertia_widening_register_version_guard_8616 = (
+        diagnostics._inertia_widening_register_version_guard_8616
     )
     codegen_attrs._inertia_widening_copy_width_guard_8616 = (
         diagnostics._inertia_widening_copy_width_guard_8616

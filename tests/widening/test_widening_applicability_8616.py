@@ -502,6 +502,7 @@ def test_applicable_false_for_already_normalized_ast() -> None:
         "_inertia_widening_call_push_definition_guard_8616",
         "_inertia_widening_nontrivial_definition_guard_8616",
         "_inertia_widening_copy_width_guard_8616",
+        "_inertia_widening_register_version_guard_8616",
         "widening_copyprop_nested_replacements_8616",
         "widening_copyprop_address_context_refused_8616",
         "widening_copyprop_memory_kills_8616",
@@ -511,6 +512,7 @@ def test_applicable_false_for_already_normalized_ast() -> None:
         "widening_copyprop_typed_cast_definitions_refused_8616",
         "widening_copyprop_unknown_identity_refused_8616",
         "widening_copyprop_width_mismatch_refused_8616",
+        "widening_copyprop_register_version_refused_8616",
     }
     assert published == expected
     stats = codegen._inertia_stack_subview_last_stats_8616
@@ -695,12 +697,14 @@ def test_copyprop_probe_publish_matches_executed_noop_diagnostics() -> None:
         "widening_copyprop_typed_cast_definitions_refused_8616",
         "widening_copyprop_unknown_identity_refused_8616",
         "widening_copyprop_width_mismatch_refused_8616",
+        "widening_copyprop_register_version_refused_8616",
     ):
         assert getattr(probed, name) == getattr(executed, name), name
     for guard_name in (
         "_inertia_widening_call_push_definition_guard_8616",
         "_inertia_widening_nontrivial_definition_guard_8616",
         "_inertia_widening_copy_width_guard_8616",
+        "_inertia_widening_register_version_guard_8616",
     ):
         assert getattr(probed, guard_name).to_dict() == getattr(executed, guard_name).to_dict()
 
