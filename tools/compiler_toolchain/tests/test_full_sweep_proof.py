@@ -44,6 +44,24 @@ def sweep(tmp_path: Path) -> tuple[Path, str, dict]:
     return tmp_path, unit, profile
 
 
+def test_clean_sweep_does_not_override_a_failed_decompile_flag(sweep):
+    """Body validation alone cannot supply a missing fallback receipt."""
+    from tools.compiler_toolchain.compiler_coverage_sweep import bind_sweep, collect_sweep
+
+    folder, unit, profile = sweep
+    verified = collect_sweep(folder, unit, 1)
+    assert verified is not None
+    bind_sweep(profile, verified)
+    assert verdict._validated_functions(json.dumps(profile))
+    row = {
+        "name": "sample", "build_ok": True, "run_ok": True,
+        "decompile_skipped": False, "decompile_ok": False, "decompile_profile": json.dumps(profile),
+    }
+    result = verdict.classify_roundtrip_verdict([row], "sample", 0)
+    assert result.outcome is verdict.CoverageOutcome.DECOMPILE_FAILED
+    assert result.proof is verdict.ProofDischarge.MISSING
+
+
 def test_full_sweep_proof_needs_authenticated_records(sweep):
     from tools.compiler_toolchain.compiler_coverage_sweep import bind_sweep, collect_sweep
 

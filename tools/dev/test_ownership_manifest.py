@@ -861,6 +861,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
     TestOwnershipRule(
         owner="conditional-case-composition",
         paths=("tools/compiler_toolchain/conditional_case_composition.py",
+               "tools/compiler_toolchain/conditional_case_status.py",
                "tools/compiler_toolchain/conditional_case_request.py",
                "tools/compiler_toolchain/conditional_case_inventory.py",
                "tools/compiler_toolchain/conditional_function_receipt.py"),

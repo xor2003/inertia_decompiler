@@ -6,7 +6,10 @@ import pytest
 
 from tools.compiler_toolchain.compiler_coverage_result import (
     CoverageOutcome,
+    CoverageScope,
+    ProofDischarge,
     classify_roundtrip_report,
+    classify_roundtrip_verdict,
     roundtrip_diagnostics,
 )
 
@@ -279,3 +282,59 @@ def test_conditional_without_verified_premises_is_not_clean(overrides):
     profile["fallback_rebuild"]["function_debug"][0][3].update(overrides)
     row["decompile_profile"] = json.dumps(profile)
     assert classify_roundtrip_report([row], "sample", 0) is CoverageOutcome.VALIDATION_FAILED
+
+
+def _ready_profile() -> dict[str, object]:
+    """Only the declared path records this composition without a fallback."""
+    return {
+        "conditional_case": {
+            "status": "conditional_ready",
+            "functions": [0x1000],
+            "premises": [{"address": 0x1000}],
+            "unconditional_acceptance": False,
+        },
+    }
+
+
+@pytest.mark.parametrize("harness_exit", [0, 1])
+def test_conditional_generation_retains_rebuild_failure(harness_exit: int) -> None:
+    """The conditional driver folds failed compilation into its legacy decompile flag."""
+    profile = _ready_profile()
+    payload: list[dict[str, object]] = [{**_row(), "decompile_profile": json.dumps(profile)}]
+    payload[0].update(
+        decompile_ok=False, decompile_recompiled=True, decompile_recompile_ok=False,
+        decompile_run_ok=False, decompile_run_exit_code=None,
+    )
+    verdict = classify_roundtrip_verdict(payload, "sample", harness_exit)
+    assert verdict.outcome is CoverageOutcome.RECOMPILE_FAILED
+    assert verdict.scope is CoverageScope.UNPROVEN
+    assert verdict.proof is ProofDischarge.MISSING
+
+
+@pytest.mark.parametrize("patch", [
+    {"decompile_recompiled": False, "decompile_recompile_ok": False},
+    {"decompile_recompiled": 1, "decompile_recompile_ok": False},
+    {"decompile_recompiled": True, "decompile_recompile_ok": True},
+    {},
+])
+def test_conditional_profile_cannot_override_failed_generation(patch: dict[str, object]) -> None:
+    """A ready composition is never a fallback success receipt."""
+    profile = _ready_profile()
+    payload: list[dict[str, object]] = [{**_row(), "decompile_profile": json.dumps(profile)}]
+    payload[0].update(decompile_ok=False, **patch)
+    verdict = classify_roundtrip_verdict(payload, "sample", 0)
+    assert verdict.outcome is CoverageOutcome.DECOMPILE_FAILED
+    assert verdict.proof is ProofDischarge.MISSING
+
+
+@pytest.mark.parametrize("corrupt", [None, [], {"decompile_ok": True, "source_contracts_passed": True}])
+def test_mixed_profile_cannot_inherit_a_conditional_proof(corrupt: object) -> None:
+    """Reject conflicting kinds even when both aggregate stage flags look successful."""
+    profile = _ready_profile()
+    profile["fallback_rebuild"] = corrupt
+    for generated in (False, True):
+        payload: list[dict[str, object]] = [{**_row(), "decompile_profile": json.dumps(profile)}]
+        payload[0]["decompile_ok"] = generated
+        verdict = classify_roundtrip_verdict(payload, "sample", 0)
+        assert verdict.outcome is not CoverageOutcome.PASSED
+        assert verdict.proof is ProofDischarge.MISSING

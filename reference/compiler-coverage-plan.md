@@ -69,6 +69,22 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Distinguish generation from a failed rebuild, 27 December 2026
+
+A conditional composition may have a complete function inventory and
+premises even when the DOS link fails. The legacy producer records false
+in both generation and rebuild fields in that case. The result reader
+now reports the failed rebuild when the composition is ready and a real
+attempt is recorded. Only a separately validated fallback can recover
+a failed generation flag to continue toward a pass. Refusal, missing
+stage data and mixed evidence stay ineligible.
+
+The saved STORE report reproduced a missing `fallback_rebuild` key in
+0.51 s and classified in 0.37 s after repair. The focused suites passed
+209 tests in 16.82 s. A fresh MS C 5.10 run took 222.94 s and preserved
+the real LINK failure in the matrix. See [known issues](known-issues.md).
+No program gained acceptance.
+
 ### Avoiding a redundant Alias census in direct workers, 27 December 2026
 
 For `globals_statics@msc51-small`, the STORE entry at 11E8h completed

@@ -11,6 +11,8 @@ import json
 from dataclasses import dataclass
 from enum import StrEnum
 
+from tools.compiler_toolchain.conditional_case_status import CaseCompositionStatus
+
 
 class CoverageOutcome(StrEnum):
     """Terminal outcomes for a selected compiler-coverage case."""
@@ -132,21 +134,29 @@ def _validated_functions(profile_text: object) -> bool:
         return False
     if "full_sweep" in profile:
         return _verified_sweep(profile)
-    fallback = profile.get("fallback_rebuild")
-    if not isinstance(fallback, dict):
-        conditional = profile.get("conditional_case")
-        if isinstance(conditional, dict) and conditional.get("status") == "conditional_ready":
-            functions = conditional.get("functions")
-            premises = conditional.get("premises")
-            return (
-                isinstance(functions, list) and bool(functions)
-                and all(isinstance(name, int) for name in functions)
-                and len(set(functions)) == len(functions)
-                and isinstance(premises, list)
-                and len(premises) == len(functions)
-            )
+    if "fallback_rebuild" in profile:
+        fallback = profile["fallback_rebuild"]
+        return (
+            "conditional_case" not in profile
+            and isinstance(fallback, dict)
+            and _fallback_discharge(fallback) is not ProofDischarge.MISSING
+        )
+    return _ready_composition(profile.get("conditional_case"))
+
+
+def _ready_composition(conditional: object) -> bool:
+    """Require a unique application inventory with one premise per emitted body."""
+    if not isinstance(conditional, dict) or conditional.get("status") != CaseCompositionStatus.CONDITIONAL_READY:
         return False
-    return _fallback_discharge(fallback) is not ProofDischarge.MISSING
+    functions = conditional.get("functions")
+    premises = conditional.get("premises")
+    if not isinstance(functions, list) or not functions or not isinstance(premises, list):
+        return False
+    return (
+        all(type(address) is int for address in functions)
+        and len(set(functions)) == len(functions)
+        and len(premises) == len(functions)
+    )
 
 
 def _fallback_discharge(fallback: dict[str, object]) -> ProofDischarge:
@@ -216,13 +226,31 @@ def _matching_observations(row: dict[str, object]) -> CoverageOutcome:
     return CoverageOutcome.PASSED
 
 
-def _fallback_decompilation_succeeded(profile_text: object) -> bool:
-    """Separate legacy aggregate failure from successful function generation."""
-    if not _validated_functions(profile_text) or not isinstance(profile_text, str):
-        return False
-    profile = json.loads(profile_text)
-    fallback = profile["fallback_rebuild"]
-    return fallback.get("decompile_ok") is True and fallback.get("source_contracts_passed") is True
+def _legacy_generation_failure(row: dict[str, object]) -> CoverageOutcome | None:
+    """Recover the failed stage without treating a composition as fallback evidence.
+
+    The conditional builder reports the compile result in both legacy flags.
+    It can explain a failed rebuild, but cannot override a failed flag to pass.
+    Only a validated fallback with independent source checks can resume.
+    """
+    profile = _decompile_profile(row)
+    if profile is not None and "full_sweep" not in profile:
+        fallback = profile.get("fallback_rebuild")
+        if isinstance(fallback, dict) and "conditional_case" not in profile:
+            if (
+                fallback.get("decompile_ok") is True
+                and fallback.get("source_contracts_passed") is True
+                and _fallback_discharge(fallback) is not ProofDischarge.MISSING
+            ):
+                return None
+        elif (
+            "fallback_rebuild" not in profile
+            and _ready_composition(profile.get("conditional_case"))
+            and row.get("decompile_recompiled") is True
+            and row.get("decompile_recompile_ok") is False
+        ):
+            return CoverageOutcome.RECOMPILE_FAILED
+    return _decompilation_failure(row.get("decompile_profile"))
 
 
 def _decompilation_failure(profile_text: object) -> CoverageOutcome:
@@ -254,13 +282,8 @@ def _decompilation_failure(profile_text: object) -> CoverageOutcome:
     return CoverageOutcome.DECOMPILE_FAILED
 
 
-def classify_roundtrip_report(payload: object, case: str, returncode: int) -> CoverageOutcome:
-    """Require one matching case and complete stage evidence before acceptance."""
-    if not isinstance(payload, list) or len(payload) != 1:
-        return CoverageOutcome.HARNESS_FAILED
-    row = payload[0]
-    if not isinstance(row, dict) or row.get("name") != case:
-        return CoverageOutcome.HARNESS_FAILED
+def _stage_failure(row: dict[str, object]) -> CoverageOutcome | None:
+    """Inspect the recorded stages in execution order, stopping on the first failure."""
     stages = (
         ("build_ok", CoverageOutcome.BUILD_FAILED),
         ("run_ok", CoverageOutcome.ORIGINAL_RUN_FAILED),
@@ -273,14 +296,27 @@ def classify_roundtrip_report(payload: object, case: str, returncode: int) -> Co
             return CoverageOutcome.NOT_ATTEMPTED
         value = row.get(field)
         if field == "decompile_ok" and value is False:
-            value = _fallback_decompilation_succeeded(row.get("decompile_profile"))
+            generation_failure = _legacy_generation_failure(row)
+            if generation_failure is not None:
+                return generation_failure
+            continue
         if type(value) is not bool:
             return CoverageOutcome.HARNESS_FAILED
         if value is False:
-            return (
-                _decompilation_failure(row.get("decompile_profile"))
-                if failure is CoverageOutcome.DECOMPILE_FAILED else failure
-            )
+            return failure
+    return None
+
+
+def classify_roundtrip_report(payload: object, case: str, returncode: int) -> CoverageOutcome:
+    """Require one matching case and complete stage evidence before acceptance."""
+    if not isinstance(payload, list) or len(payload) != 1:
+        return CoverageOutcome.HARNESS_FAILED
+    row = payload[0]
+    if not isinstance(row, dict) or row.get("name") != case:
+        return CoverageOutcome.HARNESS_FAILED
+    failed_stage = _stage_failure(row)
+    if failed_stage is not None:
+        return failed_stage
     if not _validated_functions(row.get("decompile_profile")):
         return CoverageOutcome.VALIDATION_FAILED
     if returncode != 0:
@@ -496,8 +532,8 @@ def _roundtrip_scope(row: dict[str, object]) -> tuple[CoverageScope, str]:
             "premise-adapter wrapper discards the callee result and returns the "
             "expected exit code; this is declared-function evidence only",
         )
-    if isinstance(profile.get("conditional_case"), dict):
-        conditional = profile["conditional_case"]
+    conditional = profile.get("conditional_case")
+    if isinstance(conditional, dict):
         emitted = _conditional_functions(profile)
         image_sha256 = conditional.get("image_sha256")
         scope, detail = _main_provenance_scope(

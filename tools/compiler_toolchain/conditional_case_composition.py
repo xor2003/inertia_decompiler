@@ -10,7 +10,6 @@ import hashlib
 import json
 import operator
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 from inertia.cli.accepted_payload_integrity import verify_function_work_result_payload_integrity_8616
@@ -18,20 +17,12 @@ from inertia.cli.work_items import FunctionWorkResult, WorkItemStatus
 from inertia.frontend.x86_16.declared_entry_document import parse_declared_function_entry_spec_8616
 from inertia.validation.tail_validation import x86_16_tail_validation_snapshot_passed
 from tools.compiler_toolchain.compiler_profile import FrozenCompilerContext
+from tools.compiler_toolchain.conditional_case_status import CaseCompositionStatus as CaseCompositionStatus
 from tools.compiler_toolchain.conditional_function_receipt import (
     ConditionalTransportOrigin,
     bind_conditional_function_artifact,
 )
 from tools.compiler_toolchain.msc6_function_targets import BinaryFunctionTarget
-
-
-class CaseCompositionStatus(StrEnum):
-    """Readiness and specific refusal categories; none denotes acceptance."""
-    CONDITIONAL_READY = 'conditional_ready'
-    INVENTORY_REFUSED = 'inventory_refused'
-    INPUT_CHANGED = 'input_changed'
-    FUNCTION_REFUSED = 'function_refused'
-    PREMISE_REFUSED = 'premise_refused'
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +81,11 @@ def _declarations_coherent(contract: FrozenCaseCompositionInput) -> bool:
                 or spec.range_start != address
                 or (spec.entry_segment << 4) + spec.entry_offset != address):
             return False
-        coordinates.add((spec.relocated_sha256, spec.load_segment, spec.environment_sha256))
+        relocated = spec.relocated_sha256
+        environment = spec.environment_sha256
+        if not isinstance(relocated, str) or not isinstance(environment, str):
+            return False
+        coordinates.add((relocated, spec.load_segment, environment))
     return len(coordinates) == 1
 
 

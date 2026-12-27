@@ -31,6 +31,13 @@ The prior run (`-solo1`) timed out with only the helper result missing.
 The three application fragments agree byte for byte across those runs.
 The rebuilt executable has no execution or comparison evidence.
 
+The conditional route also failed to classify this link error in
+`cov-1227/run-storage_classes-msc51-small-decl1`. Replaying that report
+now returns `recompile_failed`. The fresh `-decl2` summary preserves the
+same outcome, unproven scope, missing proof and no acceptance. See
+`case-000/report.json` for LINK output and the recorded stage flags.
+The reporting repair leaves both undefined symbols open.
+
 Check Lowering's global bindings and the DOS runtime's initialized data
 together. In the emitted 1110h function, the store to `g_0048` and
 the read through DS:0048 must alias. A separate C variable would split

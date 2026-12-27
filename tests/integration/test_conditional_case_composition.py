@@ -30,7 +30,7 @@ def case(tmp_path):
     digest = hashlib.sha256(payload.encode()).hexdigest()
     snapshot = _conditional_stage_snapshot()
     result = FunctionWorkResult(0, 'conditional', payload, '', SimpleNamespace(addr=target.address), None,
-                               tail_validation=snapshot, validated_payload_hash=digest, gcc_checked_payload_hash=digest)
+                               tail_validation=dict(snapshot), validated_payload_hash=digest, gcc_checked_payload_hash=digest)
     context = FrozenCompilerContext('test', 'small', '/test', '/test/evidence', 'd'*64, 'e'*64)
     attempts = [FinalFunctionAttempt(target, result, context, artifacts, 5)]
     for index in range(1, 7):
@@ -45,11 +45,41 @@ def case(tmp_path):
                                       0x10000, "86_16", 32, 1, "f"*64, code_hash, (),
                                       ScalarType8616(2, True, ScalarKind8616.SHORT)))
         attempts.append(FinalFunctionAttempt(leaf, work, context))
-    spec = snapshot['structuring']['entry_premise']['payload']['declaration']['spec']
+    premise = snapshot['structuring']['entry_premise']
+    assert isinstance(premise, dict)
+    spec = premise['payload']['declaration']['spec']
     contract = FrozenCaseCompositionInput(tuple(a.target for a in attempts), target,
                                          hashlib.sha256(image.read_bytes()).hexdigest(),
                                          ((target.address, json.dumps(spec, sort_keys=True)),), b'exit=255', context, 0x10000)
     return image, contract, tuple(attempts)
+
+
+@pytest.mark.parametrize("key", ["relocated_sha256", "environment_sha256"])
+def test_composition_refuses_unusable_native_coordinates(case, monkeypatch, key):
+    """A malformed field from the native parser cannot enter the coordinate set."""
+    from tools.compiler_toolchain import conditional_case_composition as composition
+
+    image, contract, attempts = case
+    parse = composition.parse_declared_function_entry_spec_8616
+
+    def malformed(document):
+        spec = parse(document)
+        fields = {
+            "source_sha256": spec.source_sha256, "range_start": spec.range_start,
+            "entry_segment": spec.entry_segment, "entry_offset": spec.entry_offset,
+            "load_segment": spec.load_segment, "relocated_sha256": spec.relocated_sha256,
+            "environment_sha256": spec.environment_sha256,
+        }
+        fields[key] = []
+        return SimpleNamespace(**fields)
+
+    monkeypatch.setattr(composition, "parse_declared_function_entry_spec_8616", malformed)
+    result = prepare_conditional_case_composition(
+        contract, attempts, image=image, observations=contract.observations,
+        compiler_context=contract.compiler_context,
+    )
+    assert result.status is CaseCompositionStatus.PREMISE_REFUSED
+    assert not result.payloads
 
 
 def test_ready_retains_conditional_premise_without_acceptance(case):
