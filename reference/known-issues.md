@@ -1,5 +1,28 @@
 # Known issues and acceptance blockers
 
+### STORE call result and stack assignment, 27 December 2026
+
+`globals_statics@msc51-small` produced STORE.EXE with SHA-256
+`5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
+At 116Ch the stack probe and five no-argument calls initially bound.
+Later, both callee prototypes narrowed from unsigned int to unsigned
+short on the 16-bit target. Reusing the int temporaries refused all
+six facts. The before/after logs under `.cache/agent-tool-output/`
+are `handoff-1227.8WF81O` and `handoff-1227.Mmebek`. The diagnostic
+type observations are in `cov-1227/store-w1/types.log`. That instrumented
+process reached the same refusal and exited 124.
+
+Fresh lowering now rebuilds all five contexts. The direct-stack-MOV
+lane then refuses one classified, unmaterialized fact. Inspect the
+store at 117Ah and its value consumers before replaying 116Ch. The
+retained report is `cov-1227/store-116c-b/diagnostic.json`.
+The reduced failure `handoff-1227.PaVFJV` and the six passing controls
+in `handoff-1227.VUr6xI` cover the return-type change. Five modules
+passed 87 tests each with the owners loaded from source and compiled
+(`cov-1227/warm-csref2.log`, `handoff-1227.G4yRGF`). The full case
+remains open. Existing lint and typing findings remain in
+`call_stack_inputs.py`.
+
 ### EUNION startup and replay, 27 December 2026
 
 The Borland executable with SHA-256

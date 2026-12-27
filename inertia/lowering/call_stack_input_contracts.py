@@ -17,7 +17,15 @@ from typing import Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen import c
-from angr.sim_type import SimType, SimTypeArray, SimTypeBottom, SimTypeFunction, SimTypePointer
+from angr.sim_type import (
+    SimType,
+    SimTypeArray,
+    SimTypeBottom,
+    SimTypeFunction,
+    SimTypeInt,
+    SimTypePointer,
+    SimTypeShort,
+)
 from angr.sim_variable import SimTemporaryVariable
 from archinfo import Arch
 
@@ -271,10 +279,29 @@ class CallStackContextLayout8616:
     post_write: c.CAssignment
 
 
+def _preserves_word_result_8616(stored: object, returned: object) -> cython.bint:
+    """Prove a conversion between plain int and short with identical value ranges.
+
+    A callee may have acquired its word prototype since the old context
+    captured the default int return. Replaying that call is lossless only
+    when both integer types have the same signedness and both occupy a word.
+    Exclude pointers, named types, qualifiers and custom integer subclasses.
+    """
+    if type(stored) is not SimTypeInt or type(returned) is not SimTypeShort:
+        return False
+    if stored.label or returned.label or stored.qualifier or returned.qualifier:
+        return False
+    if type(stored.signed) is not bool or stored.signed is not returned.signed:
+        return False
+    return call_stack_value_size_8616(stored) == 2 and call_stack_value_size_8616(returned) == 2
+
+
 @cython.ccall
-def _layout_call(wrapper: c.CMultiStatementExpression, marker: CallStackInputBinding8616,
-                 invoked: object) -> c.CFunctionCall | None:
-    """Preserve the call result's exact declared type and local storage."""
+def _layout_call(
+    wrapper: c.CMultiStatementExpression, marker: CallStackInputBinding8616,
+    invoked: object, republishing: cython.bint,
+) -> c.CFunctionCall | None:
+    """Require exact result storage, allowing a lossless refinement only for replay."""
     if marker.result_tmp_id is None:
         if not isinstance(invoked, c.CFunctionCall) or call_stack_value_size_8616(invoked.type) is None:
             return None
@@ -290,7 +317,12 @@ def _layout_call(wrapper: c.CMultiStatementExpression, marker: CallStackInputBin
         return None
     if not call_stack_temporary_8616(invoked.lhs, marker.result_tmp_id) or not call_stack_temporary_8616(wrapper.expr, marker.result_tmp_id):
         return None
-    if operator.ne(invoked.lhs.type, call.type) or operator.ne(wrapper.expr.type, call.type):
+    stored = invoked.lhs.type
+    if operator.ne(wrapper.expr.type, stored):
+        return None
+    if operator.ne(stored, call.type) and not (
+        republishing and _preserves_word_result_8616(stored, call.type)
+    ):
         return None
     return call
 
@@ -332,6 +364,25 @@ def call_stack_context_layout_8616(
     Omitting use information gives syntax inspection only, never validation
     authority. Source identity and register equations still require reproof.
     """
+    return _inspect_context_layout_8616(wrapper, value_use, False)
+
+
+@cython.ccall
+def call_stack_republication_layout_8616(
+    wrapper: object, *, value_use: CallStackValueUse8616,
+) -> CallStackContextLayout8616 | None:
+    """Recover inputs of an authenticated old publication for fresh lowering only.
+
+    This is not a validation result. The new result capture and all its
+    consumers must match the current prototype exactly after rematerialization.
+    """
+    return _inspect_context_layout_8616(wrapper, value_use, True)
+
+
+def _inspect_context_layout_8616(
+    wrapper: object, value_use: CallStackValueUse8616 | None, republishing: cython.bint,
+) -> CallStackContextLayout8616 | None:
+    """Bind every marker, call, argument and write in a stack context."""
     arguments: object
     call: object
     marker: object
@@ -352,7 +403,7 @@ def call_stack_context_layout_8616(
     pre, post = statements[count], statements[-1]
     if not isinstance(pre, c.CAssignment) or not isinstance(post, c.CAssignment):
         return None
-    call = _layout_call(wrapper, marker, statements[count + 1])
+    call = _layout_call(wrapper, marker, statements[count + 1], republishing)
     if call is None:
         return None
     if value_use is CallStackValueUse8616.UNKNOWN:

@@ -50,6 +50,7 @@ from .call_stack_input_contracts import (
     call_stack_authority_position_8616,
     call_stack_context_layout_8616,
     call_stack_has_runtime_sp_8616,
+    call_stack_republication_layout_8616,
     call_stack_value_size_8616,
     current_call_stack_source_8616,
     direct_call_target_8616,
@@ -272,9 +273,9 @@ def _unwrap_stale_publications_8616(
 ) -> tuple[_CallPlan8616, ...] | None:
     """Unwrap this owner's stale publications to the calls and arguments they retained.
 
-    Every wrapper is a recorded publication whose entry identity drifted when a
-    regeneration renumbered temporaries. Each is replaced by the call node it
-    retained, and that call goes back to the arguments the wrapper evaluated —
+    Every wrapper is a recorded publication. Regeneration may renumber
+    temporaries or refine a word prototype without changing the value.
+    Each retained call goes back to the arguments the wrapper evaluated —
     the projection the replay uses. The wrapper's argument temporaries are this
     publication's own carriers: their assignments leave with the wrapper, so as
     arguments of the fresh context they would leave the callee reading
@@ -291,7 +292,7 @@ def _unwrap_stale_publications_8616(
     originals: dict[int, tuple[c.CExpression, ...]] = {}
     uses = typing.cast(typing.Mapping[int, CallStackValueUse8616], value_uses)
     for wrapper in iter(wrappers):
-        layout = call_stack_context_layout_8616(
+        layout = call_stack_republication_layout_8616(
             wrapper, value_use=uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
         if layout is None:
             return None
@@ -1025,12 +1026,9 @@ def _lower_call_stack_inputs_under_request_8616(
             and operator.eq(len(wrappers), len(plans))
             and _csi_contexts_are_authentic_8616(codegen, wrappers)
         ):
-            # Every wrapper is this owner's recorded publication whose entry
-            # identity drifted when a regeneration renumbered temporaries; the
-            # stale publications are unwrapped and fresh contexts are
-            # materialized over the current capture below, re-proving every
-            # plan. A marker that matches no recorded publication is refused
-            # above instead.
+            # Replay only authenticated publications whose full layout still
+            # binds their arguments. Build new temporaries from current types
+            # and re-prove each plan against the current entry capture.
             unwrapped = _unwrap_stale_publications_8616(function, wrappers, value_uses, plans)
             if unwrapped is not None:
                 plans = unwrapped

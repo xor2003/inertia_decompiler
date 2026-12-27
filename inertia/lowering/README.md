@@ -74,3 +74,12 @@ returns a distinct `ScopedCallStackInputValidation8616` verdict sharing
 only the neutral observation base — a scope-restricted report, never a
 universal pass.
 Controls: `tests/lowering/test_scoped_call_stack_inputs.py`.
+
+A call may acquire a word return prototype after stack inputs were first
+lowered. An authenticated publication can supply its original call and
+arguments again when plain C int becomes plain short, both occupy two
+bytes, and their signedness is identical. Named, qualified and pointer
+types cannot use this conversion. The old capture remains invalid. The
+materializer replays the call plan with a fresh result temporary and
+validation requires its exact declared type on both writes and reads.
+See `tests/lowering/test_call_stack_result_refinement.py`.
