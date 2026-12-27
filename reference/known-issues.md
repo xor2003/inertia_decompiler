@@ -13,8 +13,7 @@ type observations are in `cov-1227/store-w1/types.log`. That instrumented
 process reached the same refusal and exited 124.
 
 Fresh lowering now rebuilds all five contexts. The direct-stack-MOV
-lane then refuses one classified, unmaterialized fact. Inspect the
-store at 117Ah and its value consumers before replaying 116Ch. The
+lane then refused one classified fact at 117Ah. The
 retained report is `cov-1227/store-116c-b/diagnostic.json`.
 The reduced failure `handoff-1227.PaVFJV` and the six passing controls
 in `handoff-1227.VUr6xI` cover the return-type change. Five modules
@@ -22,6 +21,26 @@ passed 87 tests each with the owners loaded from source and compiled
 (`cov-1227/warm-csref2.log`, `handoff-1227.G4yRGF`). The full case
 remains open. Existing lint and typing findings remain in
 `call_stack_inputs.py`.
+
+The matcher now recognizes the saved word from the call at 1177h in
+the assignment to SS:BP-2. The reduced test failed on the original
+matcher, then all 47 controls passed with the source owner (29.73 s)
+and the compiled owner (31.07 s). See `cov-1227/warm-wrapped-store-red1.log`,
+`cov-1227/warm-wrapped-store-green2.log` and `handoff-1227.tIZ7je`.
+The compiler-independent control for dynamic objects compares the
+generation before and after field changes in both traversal orders.
+Scoped ty reports the same 26 findings in the existing low-half module
+before and after the change (`AcHTkF`, `erwsCH`).
+
+The direct replay of 116Ch progressed from the MOV refusal
+(`handoff-1227.PJ36r3`, 59.49 s with stack tracing) to validation passed
+and both portable and MS C recompilation (`handoff-1227.czf8rY`, 142.37 s).
+The emitted function in `cov-1227/store-116c-c` retains the five
+no-argument calls in source order (112Ch, 1110h twice, 112Ch twice).
+Full runs `cov-1227/run-storage_classes-msc51-small-s2` and `-s3`
+both hit the 120 s decompiler deadline. The second recorded per-worker
+pass timings in `cov-1227/store-s3.passes.*`. No executable comparison
+was reached in those runs.
 
 ### EUNION startup and replay, 27 December 2026
 

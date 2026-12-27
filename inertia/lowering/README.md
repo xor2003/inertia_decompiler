@@ -83,3 +83,11 @@ types cannot use this conversion. The old capture remains invalid. The
 materializer replays the call plan with a fresh result temporary and
 validation requires its exact declared type on both writes and reads.
 See `tests/lowering/test_call_stack_result_refinement.py`.
+
+A direct stack MOV may already be represented by a local assignment
+whose right side saves a call result between the two SP updates. For a
+zero-argument call the store matcher requires the complete value layout,
+the marker and call at the original site and target, and the stored
+width. Recognition leaves the original call and both updates in place.
+The independent call-stack validator still proves their effects.
+See `tests/lowering/test_call_stack_result_stores.py`.

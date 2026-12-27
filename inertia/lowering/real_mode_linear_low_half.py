@@ -27,6 +27,8 @@ from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
 from .call_return_bridge_projection import word_call_bridge_projection_8616
+from .call_stack_input_contracts import call_stack_context_layout_8616, call_stack_value_size_8616
+from .call_stack_value_uses import CallStackValueUse8616
 from .condition_stack_operands import materialize_typed_condition_stack_operand_8616
 from .real_mode_linear_contracts import (
     AngrProjectValue,
@@ -899,6 +901,27 @@ def _wide_call_return_assignment_matches_fact_8616(
 
 
 @cython.ccall
+def _saved_call_store_matches_8616(
+    value: StructuredAstValue,
+    project: AngrProjectValue,
+    fact: DirectStackMoveFact8616,
+) -> cython.bint:
+    """Recognize a saved value without replacing the call or either SP write."""
+    layout = call_stack_context_layout_8616(value, value_use=CallStackValueUse8616.VALUE)
+    if layout is None or layout.call.args or fact.source_call_ins_addr is None:
+        return False
+    position = layout.marker.position
+    if position is None or position.callsite_addr != fact.source_call_ins_addr:
+        return False
+    return (
+        position.target_addr == fact.source_call_target
+        and call_stack_value_size_8616(layout.call.type) == fact.width
+        and _node_has_instruction_address_8616(layout.call, project, position.callsite_addr)
+        and _function_call_target_matches_8616(layout.call, project, position.target_addr)
+    )
+
+
+@cython.ccall
 def _zero_arg_call_return_assignment_matches_fact_8616(
     node: StructuredAstValue,
     project: AngrProjectValue,
@@ -914,6 +937,10 @@ def _zero_arg_call_return_assignment_matches_fact_8616(
         dst_cvar,
     ):
         return False
+    if isinstance(carrier, structured_c.CAssignment) and isinstance(
+        carrier.rhs, structured_c.CMultiStatementExpression,
+    ):
+        return _saved_call_store_matches_8616(carrier.rhs, project, fact)
     call = _wide_call_return_direct_call_8616(carrier)
     return (
         isinstance(call, structured_c.CFunctionCall)
@@ -1221,7 +1248,7 @@ def _record_direct_stack_move_evidence_8616(
         getattr(codegen, "_inertia_direct_stack_move_evidence_8616", ()) or ()
     )
     codegen._inertia_direct_stack_move_evidence_8616 = tuple(
-        dict.fromkeys(tuple(evidence) + (record,))
+        dict.fromkeys((*evidence, record))
     )
 
 

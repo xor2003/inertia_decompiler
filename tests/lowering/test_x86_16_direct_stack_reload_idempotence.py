@@ -259,7 +259,7 @@ def test_structured_ast_generation_does_not_evaluate_opaque_properties() -> None
     assert generation.structured_node_count == 0
 
 
-def test_generation_dispatch_observes_each_dynamic_boundary_instance(monkeypatch) -> None:
+def test_generation_dispatch_observes_each_dynamic_boundary_instance() -> None:
     """Equal concrete Python types need not share an isinstance classification."""
     from inertia.pipeline import structured_ast_generation as generation
 
@@ -277,19 +277,16 @@ def test_generation_dispatch_observes_each_dynamic_boundary_instance(monkeypatch
         def items(self):
             return [("value", 1)]
 
-    first = BoundaryProxy(True)
-    second = BoundaryProxy(False)
-    visited = []
-    builder_type = generation._StructuredAstGenerationBuilder8616
-    original = builder_type._object_value
-
-    def observe(self, value):
-        visited.append(value)
-        return original(self, value)
-
-    monkeypatch.setattr(builder_type, "_object_value", observe)
-    builder_type().build([first, second])
-    assert visited == [second]
+    mapping = BoundaryProxy(True)
+    regular = BoundaryProxy(False)
+    for values in ([mapping, regular], [regular, mapping]):
+        mapping.extra = regular.extra = 1
+        initial = generation._StructuredAstGenerationBuilder8616().build(values)
+        # The mapping exposes just items(), the ordinary object its own fields.
+        mapping.extra = 2
+        assert generation._StructuredAstGenerationBuilder8616().build(values) == initial
+        regular.extra = 2
+        assert generation._StructuredAstGenerationBuilder8616().build(values) != initial
 
 
 def test_structuring_stage_delegates_replay_stability_to_lowering_owner(monkeypatch) -> None:
