@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import CStatements, CWhileLoop
@@ -34,8 +34,17 @@ from inertia.validation.tail_validation import (
 from tests.lowering.x86_16_real_mode_linear_modules import patch_real_mode_linear
 
 
-def test_loop_free_canonical_pass_needs_no_validation_baseline(monkeypatch):
+@pytest.fixture(scope="module")
+def source_stage() -> ModuleType:
+    """Use one source owner for spies on internal calls compiled to direct C calls."""
+    from tests.ir.source_module import load_source_module
+
+    return load_source_module(stage.__name__)
+
+
+def test_loop_free_canonical_pass_needs_no_validation_baseline(source_stage, monkeypatch):
     """A proven inapplicable pass executes neither a transform nor its proof."""
+    stage = source_stage
     codegen = SimpleNamespace(next_ident=lambda name: name, next_node_idx=iter(range(10)).__next__)
     codegen.cfunc = SimpleNamespace(statements=CStatements([], codegen=codegen))
     project = SimpleNamespace()
@@ -55,8 +64,9 @@ def test_loop_free_canonical_pass_needs_no_validation_baseline(monkeypatch):
 
 
 @pytest.mark.parametrize("with_loop,force_all", [(True, False), (False, False), (False, True)])
-def test_applicable_and_default_passes_keep_validation(monkeypatch, with_loop, force_all):
+def test_applicable_and_default_passes_keep_validation(source_stage, monkeypatch, with_loop, force_all):
     """Real loop candidates and arbitrary passes keep before/body/after ordering."""
+    stage = source_stage
     events = []
     codegen = SimpleNamespace(next_ident=lambda name: name, next_node_idx=iter(range(10)).__next__)
     root = CStatements([], codegen=codegen)
@@ -124,7 +134,8 @@ def test_structuring_return_shape_materializes_void_return_ast_after_classificat
     assert calls == [("classify", project, codegen), ("materialize", project, codegen)]
 
 
-def test_structuring_stage_records_validation_for_semantic_passes(monkeypatch):
+def test_structuring_stage_records_validation_for_semantic_passes(source_stage, monkeypatch):
+    stage = source_stage
     project = SimpleNamespace(
         _inertia_tail_validation_enabled=True,
         _inertia_decompiler_stage=None,
@@ -447,7 +458,8 @@ def test_structuring_stable_stack_semantics_prefers_memory_ssa_lowering(monkeypa
     ]
 
 
-def test_structuring_codegen_replays_only_consumers_invalidated_by_rebuild(monkeypatch):
+def test_structuring_codegen_replays_only_consumers_invalidated_by_rebuild(source_stage, monkeypatch):
+    stage = source_stage
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -505,7 +517,8 @@ def test_structuring_codegen_replays_only_consumers_invalidated_by_rebuild(monke
     ]
 
 
-def test_structuring_codegen_skips_lowering_replay_without_rebuild(monkeypatch):
+def test_structuring_codegen_skips_lowering_replay_without_rebuild(source_stage, monkeypatch):
+    stage = source_stage
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -547,7 +560,8 @@ def test_structuring_codegen_skips_lowering_replay_without_rebuild(monkeypatch):
     assert calls == ["codegen", "call-stack", "carrier"]
 
 
-def test_structuring_codegen_refuses_unclosed_condition_refresh(monkeypatch):
+def test_structuring_codegen_refuses_unclosed_condition_refresh(source_stage, monkeypatch):
+    stage = source_stage
     project = SimpleNamespace()
     codegen = SimpleNamespace()
     monkeypatch.setattr(stage._codegen, "apply_structuring_codegen_8616", lambda *_args: True)
@@ -662,7 +676,8 @@ def test_structuring_callsite_prototypes_owner_records_pass(monkeypatch):
     assert codegen._inertia_callsite_prototypes_structuring_pass_ran_8616 is True
 
 
-def test_final_structuring_callsite_closure_requires_published_inventory(monkeypatch):
+def test_final_structuring_callsite_closure_requires_published_inventory(source_stage, monkeypatch):
+    stage = source_stage
     project = SimpleNamespace()
     codegen = SimpleNamespace()
     monkeypatch.setattr(
@@ -675,7 +690,8 @@ def test_final_structuring_callsite_closure_requires_published_inventory(monkeyp
 
 
 @pytest.mark.parametrize("materialized,pruned", [(False, False), (False, True), (True, False), (True, True)])
-def test_final_structuring_callsite_closure_replays_published_inventory(monkeypatch, materialized, pruned):
+def test_final_structuring_callsite_closure_replays_published_inventory(source_stage, monkeypatch, materialized, pruned):
+    stage = source_stage
     import inertia.lowering.consumed_stack_address_setup as consumed_stack_address_setup
 
     project = SimpleNamespace()
@@ -845,7 +861,8 @@ def test_structuring_loop_break_jcc_owner_records_pass(monkeypatch):
     )
 
 
-def test_structuring_stage_transfers_typed_conditions_before_final_validation_baseline(monkeypatch):
+def test_structuring_stage_transfers_typed_conditions_before_final_validation_baseline(source_stage, monkeypatch):
+    stage = source_stage
     calls = []
     function = SimpleNamespace(addr=0x4010, name="fn", info={})
 
@@ -1029,8 +1046,9 @@ def test_structuring_stage_transfers_typed_conditions_before_final_validation_ba
 
 @pytest.mark.parametrize(("prime_changed", "return_chain_changed"), ((False, True), (True, False)))
 def test_structuring_return_chain_materialization_triggers_regeneration_before_final_validation(
-    monkeypatch, prime_changed, return_chain_changed
+    source_stage, monkeypatch, prime_changed, return_chain_changed
 ):
+    stage = source_stage
     calls = []
     function = SimpleNamespace(addr=0x4010, name="fn", info={})
 
@@ -1364,11 +1382,12 @@ def test_condition_refresh_replays_after_in_place_branch_surface_mutation(monkey
     ],
 )
 def test_condition_refresh_gates_structuring_lowering_replay(
-    monkeypatch,
+    source_stage, monkeypatch,
     refresh_result,
     expected_changed,
     expected_calls,
 ):
+    stage = source_stage
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -1389,7 +1408,8 @@ def test_condition_refresh_gates_structuring_lowering_replay(
     assert calls == expected_calls
 
 
-def test_typed_switch_finalizer_replays_after_replacement(monkeypatch):
+def test_typed_switch_finalizer_replays_after_replacement(source_stage, monkeypatch):
+    stage = source_stage
     calls = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -1430,7 +1450,8 @@ def test_typed_switch_finalizer_replays_after_replacement(monkeypatch):
     }
 
 
-def test_typed_switch_finalizer_skips_replay_when_replacement_unchanged(monkeypatch):
+def test_typed_switch_finalizer_skips_replay_when_replacement_unchanged(source_stage, monkeypatch):
+    stage = source_stage
     calls = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -1456,7 +1477,8 @@ def test_typed_switch_finalizer_skips_replay_when_replacement_unchanged(monkeypa
     assert not hasattr(codegen, "_inertia_force_codegen_regeneration_8616")
 
 
-def test_seqnode_switch_replay_finalizer_sequences_replay_and_guarded_dce(monkeypatch):
+def test_seqnode_switch_replay_finalizer_sequences_replay_and_guarded_dce(source_stage, monkeypatch):
+    stage = source_stage
     calls = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -1542,7 +1564,8 @@ def test_seqnode_switch_replay_finalizer_sequences_replay_and_guarded_dce(monkey
     }
 
 
-def test_seqnode_switch_replay_finalizer_leaves_refresh_clear_when_unchanged(monkeypatch):
+def test_seqnode_switch_replay_finalizer_leaves_refresh_clear_when_unchanged(source_stage, monkeypatch):
+    stage = source_stage
     calls = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -1575,7 +1598,8 @@ def test_seqnode_switch_replay_finalizer_leaves_refresh_clear_when_unchanged(mon
     assert codegen._inertia_seqnode_switch_replay_finalize_8616["changed"] is False
 
 
-def test_seqnode_switch_replay_finalizer_rejects_malformed_dce_result(monkeypatch):
+def test_seqnode_switch_replay_finalizer_rejects_malformed_dce_result(source_stage, monkeypatch):
+    stage = source_stage
     project = SimpleNamespace()
     codegen = SimpleNamespace()
 
@@ -1980,12 +2004,17 @@ def test_direct_instruction_materialization_records_global_owner_run_without_cha
     assert codegen._inertia_direct_global_incdec_materialization_structuring_pass_ran_8616 is True
 
 
-def test_structuring_direct_stack_materialization_records_owner_run_flag(monkeypatch):
+@pytest.mark.parametrize("timed", [False, True], ids=["ordinary", "timed"])
+def test_structuring_direct_stack_materialization_records_owner_run_flag(monkeypatch, tmp_path, timed):
+    if timed:
+        monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(tmp_path / "passes.log"))
+    else:
+        monkeypatch.delenv("INERTIA_DEBUG_PASS_TIMES", raising=False)
     calls: list[str] = []
     cod_metadata = object()
     project = SimpleNamespace(_inertia_cod_metadata_by_func_addr_8616={0x4010: cod_metadata})
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x4010))
-    function = object()
+    function = SimpleNamespace(addr=codegen.cfunc.addr)
 
     def transfer_conditions(owner, address, target):
         assert owner is project and address == 0x4010 and target is codegen
@@ -2023,7 +2052,6 @@ def test_structuring_direct_stack_materialization_records_owner_run_flag(monkeyp
         calls.append("branch")
         return True
 
-    monkeypatch.setattr(stage, "_current_structuring_function_8616", lambda *_args: function)
     monkeypatch.setattr(stage, "_bind_direct_stack_move_branch_ownership_8616", lambda *_args: None)
     monkeypatch.setattr(stage, "materialize_direct_stack_mov_instructions_8616", stack_mov)
     monkeypatch.setattr(stage, "materialize_direct_stack_incdec_instructions_8616", stack_incdec)
@@ -2032,7 +2060,8 @@ def test_structuring_direct_stack_materialization_records_owner_run_flag(monkeyp
     monkeypatch.setattr(stage, "materialize_direct_stack_move_loop_entry_ownership_8616", loop_entry)
     monkeypatch.setattr(stage, "materialize_direct_stack_move_branch_ownership_8616", branch)
 
-    assert stage._apply_structuring_direct_stack_materialization_8616(project, codegen) is True
+    with stage.active_structuring_function_8616(project, function):
+        assert stage._apply_structuring_direct_stack_materialization_8616(project, codegen) is True
     assert calls == [
         "conditions",
         "callee_saved",
@@ -2047,11 +2076,16 @@ def test_structuring_direct_stack_materialization_records_owner_run_flag(monkeyp
     assert codegen._inertia_codegen_decl_refresh_required_8616 is True
 
 
-def test_structuring_direct_stack_materialization_does_not_repeat_callback_ownership(monkeypatch):
+@pytest.mark.parametrize("timed", [False, True], ids=["ordinary", "timed"])
+def test_structuring_direct_stack_materialization_does_not_repeat_callback_ownership(monkeypatch, tmp_path, timed):
+    if timed:
+        monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(tmp_path / "passes.log"))
+    else:
+        monkeypatch.delenv("INERTIA_DEBUG_PASS_TIMES", raising=False)
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x4010))
-    function = object()
+    function = SimpleNamespace(addr=codegen.cfunc.addr)
 
     def transfer_conditions(owner, address, target):
         assert owner is project and address == 0x4010 and target is codegen
@@ -2070,7 +2104,6 @@ def test_structuring_direct_stack_materialization_does_not_repeat_callback_owner
 
         return operation
 
-    monkeypatch.setattr(stage, "_current_structuring_function_8616", lambda *_args: function)
     monkeypatch.setattr(stage, "prune_callee_saved_stack_spills_8616", record("callee_saved"))
     monkeypatch.setattr(stage, "materialize_direct_stack_mov_instructions_8616", stack_mov)
     monkeypatch.setattr(stage, "materialize_direct_stack_incdec_instructions_8616", record("incdec"))
@@ -2079,7 +2112,8 @@ def test_structuring_direct_stack_materialization_does_not_repeat_callback_owner
     monkeypatch.setattr(stage, "materialize_direct_stack_move_loop_entry_ownership_8616", record("loop_entry", True))
     monkeypatch.setattr(stage, "materialize_direct_stack_move_loop_tail_ownership_8616", record("loop_tail"))
 
-    assert stage._apply_structuring_direct_stack_materialization_8616(project, codegen) is True
+    with stage.active_structuring_function_8616(project, function):
+        assert stage._apply_structuring_direct_stack_materialization_8616(project, codegen) is True
     assert calls == [
         "conditions",
         "callee_saved",
@@ -2151,8 +2185,9 @@ def test_structuring_segment_global_prime_uses_stage_owned_order_before_validati
 
 
 def test_structuring_validation_prime_refreshes_conditions_after_final_lowering_replay(
-    monkeypatch,
+    source_stage, monkeypatch,
 ):
+    stage = source_stage
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x4010))
@@ -2327,8 +2362,9 @@ def test_late_structuring_gp_state_replay_is_explicit_and_repeatable(monkeypatch
 
 
 def test_structuring_lowering_replay_orders_call_and_pointer_consumers_before_consumed_pushes(
-    monkeypatch,
+    source_stage, monkeypatch,
 ):
+    stage = source_stage
     calls: list[str] = []
     project = SimpleNamespace()
     codegen = SimpleNamespace()
@@ -2444,7 +2480,8 @@ def test_structuring_lowering_replay_orders_call_and_pointer_consumers_before_co
     ]
 
 
-def test_structuring_stage_skips_per_pass_validation_for_large_functions(monkeypatch):
+def test_structuring_stage_skips_per_pass_validation_for_large_functions(source_stage, monkeypatch):
+    stage = source_stage
     class _Functions:
         def function(self, addr, create=False):
             del addr, create
@@ -2483,7 +2520,8 @@ def test_structuring_stage_skips_per_pass_validation_for_large_functions(monkeyp
     assert not hasattr(codegen, "_inertia_structuring_pass_validation")
 
 
-def test_structuring_stage_skips_per_pass_validation_for_byte_heavy_functions(monkeypatch):
+def test_structuring_stage_skips_per_pass_validation_for_byte_heavy_functions(source_stage, monkeypatch):
+    stage = source_stage
     class _Functions:
         def function(self, addr, create=False):
             del addr, create
@@ -2525,7 +2563,8 @@ def test_structuring_stage_skips_per_pass_validation_for_byte_heavy_functions(mo
     assert not hasattr(codegen, "_inertia_structuring_pass_validation")
 
 
-def test_structuring_stage_records_non_stable_per_pass_validation_without_aborting(monkeypatch):
+def test_structuring_stage_records_non_stable_per_pass_validation_without_aborting(source_stage, monkeypatch):
+    stage = source_stage
     project = SimpleNamespace(
         _inertia_tail_validation_enabled=True,
         _inertia_decompiler_stage=None,
@@ -2606,10 +2645,11 @@ def test_structuring_stage_records_non_stable_per_pass_validation_without_aborti
     ),
 )
 def test_structuring_pass_validation_closes_only_reported_ast_mutations(
-    monkeypatch,
+    source_stage, monkeypatch,
     pass_changed,
     expected_prefix,
 ):
+    stage = source_stage
     events: list[str] = []
     project = SimpleNamespace(_inertia_tail_validation_enabled=True)
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x4010))

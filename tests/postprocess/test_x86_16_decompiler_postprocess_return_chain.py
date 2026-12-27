@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
+import pytest
 from angr.ailment.statement import Return as AILReturn
 from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
@@ -22,21 +23,26 @@ from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.postprocess.decompiler_postprocess_calls import CallsiteMaterializationDecision8616
 from inertia.postprocess.decompiler_postprocess_stage import (
     _collapse_unsupported_ail_return_before_materialized_return_8616,
-    _flatten_conditional_return_chain_8616,
-    _is_cfg_return_chain_callsite_materialization_delta_8616,
     _is_cfg_return_expr_chain_materialization_delta_8616,
     _is_proven_surplus_empty_guard_cleanup_delta_8616,
     _materialize_cfg_mask_accumulator_8616,
     _materialize_cfg_selector_return_branches_pass_8616,
     _materialize_empty_if_return_branches_pass_8616,
     _materialize_missing_terminal_ax_return_8616,
-    _materialize_void_tail_call_guard_from_cfg_pass_8616,
     _prune_duplicate_empty_return_guard_before_cfg_suffix_8616,
 )
 from inertia.structuring.surplus_guard_contracts import (
     SurplusGuardCleanupEvidence8616,
     SurplusGuardCleanupStats8616,
 )
+
+
+@pytest.fixture(scope="module")
+def source_post_stage() -> ModuleType:
+    """Use one source owner for spies on internal calls compiled to direct C calls."""
+    from tests.ir.source_module import load_source_module
+
+    return load_source_module(post_stage.__name__)
 
 
 def test_materialized_terminal_return_supersedes_adjacent_unsupported_ail_return():
@@ -145,7 +151,8 @@ def test_pointer_arg_indirect_postprocess_slot_never_recovers_semantics(monkeypa
     assert calls == []
 
 
-def test_pointer_memory_idiom_postprocess_fallback_refuses_after_lowering_pass(monkeypatch):
+def test_pointer_memory_idiom_postprocess_fallback_refuses_after_lowering_pass(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = SimpleNamespace(_inertia_pointer_memory_idiom_lowering_pass_ran_8616=True)
     calls: list[str] = []
 
@@ -173,7 +180,8 @@ def test_callsite_prototypes_postprocess_fallback_refuses_after_structuring_pass
     assert calls == []
 
 
-def test_callsite_stack_argument_postprocess_fallbacks_refuse_after_structuring_pass(monkeypatch):
+def test_callsite_stack_argument_postprocess_fallbacks_refuse_after_structuring_pass(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = SimpleNamespace(_inertia_callsite_stack_arguments_structuring_pass_ran_8616=True)
     calls: list[str] = []
 
@@ -226,7 +234,8 @@ def test_stdlib_call_chains_postprocess_fallback_refuses_after_structuring_pass(
     assert calls == []
 
 
-def test_stack_byte_pair_return_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):
+def test_stack_byte_pair_return_postprocess_fallback_refuses_after_structuring_pass(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = SimpleNamespace(_inertia_stack_byte_pair_return_structuring_pass_ran_8616=True)
     calls: list[str] = []
 
@@ -395,7 +404,8 @@ def test_missing_terminal_ax_return_postprocess_fallback_refuses_after_structuri
     assert changed is False
 
 
-def test_void_tail_call_guard_postprocess_fallback_refuses_after_structuring_pass(monkeypatch):
+def test_void_tail_call_guard_postprocess_fallback_refuses_after_structuring_pass(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     codegen._inertia_void_tail_call_guard_structuring_pass_ran_8616 = True
@@ -405,12 +415,13 @@ def test_void_tail_call_guard_postprocess_fallback_refuses_after_structuring_pas
 
     monkeypatch.setattr(post_stage, "_materialize_void_tail_call_guard_from_cfg_8616", fail_materialization)
 
-    changed = _materialize_void_tail_call_guard_from_cfg_pass_8616(project, codegen)
+    changed = post_stage._materialize_void_tail_call_guard_from_cfg_pass_8616(project, codegen)
 
     assert changed is False
 
 
-def test_flatten_conditional_return_chain_is_idempotent(monkeypatch):
+def test_flatten_conditional_return_chain_is_idempotent(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond_one = _const(1, codegen)
@@ -446,7 +457,7 @@ def test_flatten_conditional_return_chain_is_idempotent(monkeypatch):
     codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
     monkeypatch.setattr(post_stage, "_last_ax_return_value_8616", lambda _project, _codegen: 11)
 
-    changed = _flatten_conditional_return_chain_8616(project, codegen, [(cond_one, 7), (cond_two, 9)])
+    changed = post_stage._flatten_conditional_return_chain_8616(project, codegen, [(cond_one, 7), (cond_two, 9)])
 
     assert changed is False
     assert codegen.cfunc.statements is root
@@ -481,7 +492,8 @@ def test_prune_duplicate_empty_return_accepts_single_statement_wrapper_before_cf
     assert codegen.cfunc.statements.statements[0] is not wrapped_empty_return
 
 
-def test_duplicate_return_guard_probe_uses_value_only_cfg_evidence(monkeypatch):
+def test_duplicate_return_guard_probe_uses_value_only_cfg_evidence(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     root = CStatements(statements=[], addr=0x4010, codegen=codegen)
@@ -507,13 +519,14 @@ def test_duplicate_return_guard_probe_uses_value_only_cfg_evidence(monkeypatch):
         reject_expression_materialization,
     )
 
-    assert _prune_duplicate_empty_return_guard_before_cfg_suffix_8616(
+    assert post_stage._prune_duplicate_empty_return_guard_before_cfg_suffix_8616(
         project,
         codegen,
     ) is False
 
 
-def test_cfg_return_chain_delta_accepts_suffix_materialization_with_refused_full_flatten(monkeypatch):
+def test_cfg_return_chain_delta_accepts_suffix_materialization_with_refused_full_flatten(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = SimpleNamespace(
         _inertia_return_chain_flattened_8616=False,
         _inertia_return_chain_suffix_materialized_8616=True,
@@ -539,7 +552,7 @@ def test_cfg_return_chain_delta_accepts_suffix_materialization_with_refused_full
     )
     monkeypatch.setattr(post_stage, "_last_ax_return_value_8616", lambda _project, _codegen: 255)
 
-    assert _is_cfg_return_chain_callsite_materialization_delta_8616(
+    assert post_stage._is_cfg_return_chain_callsite_materialization_delta_8616(
         SimpleNamespace(arch=Arch86_16()),
         SimpleNamespace(),
         codegen,
@@ -547,7 +560,8 @@ def test_cfg_return_chain_delta_accepts_suffix_materialization_with_refused_full
     )
 
 
-def test_cfg_return_chain_delta_refuses_helper_call_changes(monkeypatch):
+def test_cfg_return_chain_delta_refuses_helper_call_changes(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = SimpleNamespace(
         _inertia_return_chain_flattened_8616=False,
         _inertia_return_chain_suffix_materialized_8616=True,
@@ -574,7 +588,7 @@ def test_cfg_return_chain_delta_refuses_helper_call_changes(monkeypatch):
     )
     monkeypatch.setattr(post_stage, "_last_ax_return_value_8616", lambda _project, _codegen: 255)
 
-    assert not _is_cfg_return_chain_callsite_materialization_delta_8616(
+    assert not post_stage._is_cfg_return_chain_callsite_materialization_delta_8616(
         SimpleNamespace(arch=Arch86_16()),
         SimpleNamespace(),
         codegen,
@@ -679,7 +693,8 @@ def test_surplus_empty_guard_delta_refuses_fingerprint_count_mismatch() -> None:
     )
 
 
-def test_empty_if_return_materialization_refuses_unsafe_effect_function(monkeypatch):
+def test_empty_if_return_materialization_refuses_unsafe_effect_function(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     codegen = _DummyCodegen()
     empty_body = CStatements(statements=[], codegen=codegen)
     root = CStatements(
@@ -744,7 +759,8 @@ def test_selector_effect_scan_ignores_stale_rewrite_function_cache() -> None:
     assert post_stage._selector_function_has_unsafe_effects_8616(project, codegen) is False
 
 
-def test_cfg_selector_return_scans_explicit_return_ast(monkeypatch):
+def test_cfg_selector_return_scans_explicit_return_ast(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -774,7 +790,8 @@ def test_cfg_selector_return_scans_explicit_return_ast(monkeypatch):
     assert not hasattr(codegen, "_inertia_cfg_selector_return_skipped_explicit_return_ast_8616")
 
 
-def test_cfg_selector_return_scans_dirty_return_artifact(monkeypatch):
+def test_cfg_selector_return_scans_dirty_return_artifact(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     dirty_return = CReturn(CDirtyExpression("vvar_10", codegen=codegen), codegen=codegen)
@@ -797,7 +814,8 @@ def test_cfg_selector_return_scans_dirty_return_artifact(monkeypatch):
     assert not hasattr(codegen, "_inertia_cfg_selector_return_skipped_explicit_return_ast_8616")
 
 
-def test_cfg_selector_return_allows_calls_consumed_as_condition_evidence(monkeypatch):
+def test_cfg_selector_return_allows_calls_consumed_as_condition_evidence(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     root = CStatements(statements=[], codegen=codegen)
@@ -826,7 +844,8 @@ def test_cfg_selector_return_allows_calls_consumed_as_condition_evidence(monkeyp
     assert codegen._inertia_return_expr_chain_materialized_8616 is True
 
 
-def test_void_tail_call_guard_repair_moves_cfg_proven_call_into_if_body(monkeypatch):
+def test_void_tail_call_guard_repair_moves_cfg_proven_call_into_if_body(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -862,7 +881,8 @@ def test_void_tail_call_guard_repair_moves_cfg_proven_call_into_if_body(monkeypa
     }
 
 
-def test_void_tail_call_guard_repair_handles_else_node_tail_call(monkeypatch):
+def test_void_tail_call_guard_repair_handles_else_node_tail_call(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -893,7 +913,8 @@ def test_void_tail_call_guard_repair_handles_else_node_tail_call(monkeypatch):
     assert [statement.expr for statement in repaired_body.statements] == [tail_call]
 
 
-def test_void_tail_call_guard_repair_handles_wrapped_else_tail_call(monkeypatch):
+def test_void_tail_call_guard_repair_handles_wrapped_else_tail_call(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -930,7 +951,8 @@ def test_void_tail_call_guard_repair_handles_wrapped_else_tail_call(monkeypatch)
     assert [statement.expr for statement in repaired_body.statements] == [tail_call]
 
 
-def test_void_tail_call_guard_repair_preserves_setup_sequence(monkeypatch):
+def test_void_tail_call_guard_repair_preserves_setup_sequence(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -986,7 +1008,8 @@ def test_void_tail_call_guard_repair_preserves_setup_sequence(monkeypatch):
     assert any(isinstance(stmt, CExpressionStatement) for stmt in repaired_body.statements)
 
 
-def test_void_tail_call_guard_repair_accepts_exact_condition_with_unmaterialized_args(monkeypatch):
+def test_void_tail_call_guard_repair_accepts_exact_condition_with_unmaterialized_args(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -1017,7 +1040,8 @@ def test_void_tail_call_guard_repair_accepts_exact_condition_with_unmaterialized
     assert [statement.expr for statement in repaired_body.statements] == [tail_call]
 
 
-def test_void_tail_call_guard_repair_inverts_cfg_proven_suffix_diamond(monkeypatch):
+def test_void_tail_call_guard_repair_inverts_cfg_proven_suffix_diamond(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -1067,7 +1091,8 @@ def test_void_tail_call_guard_repair_inverts_cfg_proven_suffix_diamond(monkeypat
     assert repaired_if.else_node is false_body
 
 
-def test_void_tail_call_guard_suffix_diamond_refuses_non_void_return(monkeypatch):
+def test_void_tail_call_guard_suffix_diamond_refuses_non_void_return(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     project = SimpleNamespace(arch=Arch86_16())
     codegen = _DummyCodegen()
     cond = _const(1, codegen)
@@ -1350,7 +1375,8 @@ def test_after_call_stack_lowering_rerun_is_single_round(monkeypatch):
     assert not hasattr(codegen, "_inertia_stack_lowering_canonicalize_max_depth_8616")
 
 
-def test_pre_validation_stack_prime_refuses_materialized_pointer_memory(monkeypatch):
+def test_pre_validation_stack_prime_refuses_materialized_pointer_memory(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     def unexpected_alias_transfer(*_args, **_kwargs):
         raise AssertionError("postprocess priming must not reverse typed pointer lowering")
 
@@ -1365,7 +1391,8 @@ def test_pre_validation_stack_prime_refuses_materialized_pointer_memory(monkeypa
     assert codegen._inertia_pre_validation_stack_semantics_primed is True
 
 
-def test_pre_validation_segment_global_replay_runs_after_ast_regeneration(monkeypatch):
+def test_pre_validation_segment_global_replay_runs_after_ast_regeneration(source_post_stage, monkeypatch):
+    post_stage = source_post_stage
     calls: list[tuple[object, object, object, object | None, bool]] = []
     order: list[str] = []
     invalidated: list[object] = []

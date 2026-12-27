@@ -2888,9 +2888,9 @@ def _apply_structuring_direct_stack_materialization_8616(project: AngrProjectSur
             codegen,
             function,
         )
-    if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-        with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
-            _pt_file.write("[pass] DS branch-own wall=%.2f\n" % time.perf_counter())
+        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
+            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _pt_file:
+                _pt_file.write(f"[pass] DS branch-own wall={time.perf_counter():.2f}\n")
         changed = branch_changed or changed
         loop_entry_changed = materialize_direct_stack_move_loop_entry_ownership_8616(
             project,

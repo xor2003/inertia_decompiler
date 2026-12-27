@@ -1,11 +1,22 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+
+import pytest
 
 import inertia.structuring.decompiler_structuring_stage as stage
 
 
-def test_typed_switch_replacement_prepares_artifacts_without_leaking_environment(monkeypatch) -> None:
+@pytest.fixture(scope="module")
+def source_stage() -> ModuleType:
+    """Use one source owner for spies on internal calls compiled to direct C calls."""
+    from tests.ir.source_module import load_source_module
+
+    return load_source_module(stage.__name__)
+
+
+def test_typed_switch_replacement_prepares_artifacts_without_leaking_environment(source_stage, monkeypatch) -> None:
+    stage = source_stage
     forced: list[bool] = []
     monkeypatch.setenv("INERTIA_ENABLE_TYPED_SWITCH_AST_REPLACEMENT", "1")
     monkeypatch.delenv("INERTIA_ENABLE_TYPED_SWITCH_AST_ARTIFACTS", raising=False)
@@ -22,7 +33,6 @@ def test_typed_switch_replacement_prepares_artifacts_without_leaking_environment
     assert "INERTIA_ENABLE_TYPED_SWITCH_AST_ARTIFACTS" not in stage.os.environ
 
 
-import pytest
 
 from inertia.validation.tail_validation import (
     collect_x86_16_tail_validation_summary,
@@ -34,8 +44,9 @@ from tests.validation.test_declared_entry_tail import attached as attached
 
 
 @pytest.mark.parametrize("outcome", ["conditional", "refused", "changed", "damaged", "semantic_failure", "premise_failure"])
-def test_structuring_retains_only_preserved_conditional_result(attached, monkeypatch, outcome):
+def test_structuring_retains_only_preserved_conditional_result(source_stage, attached, monkeypatch, outcome):
     """A real entry premise admits a local equal transform, never global success."""
+    stage = source_stage
     project, codegen = attached
     summary = collect_x86_16_tail_validation_summary(project, codegen)
     result = compare_x86_16_tail_validation_summaries(summary, summary)
@@ -57,8 +68,9 @@ def test_structuring_retains_only_preserved_conditional_result(attached, monkeyp
 
 
 @pytest.mark.parametrize("encoded", [True, False])
-def test_terminal_refresh_sees_canonical_guard_and_original_origin(monkeypatch, encoded: bool) -> None:
+def test_terminal_refresh_sees_canonical_guard_and_original_origin(source_stage, monkeypatch, encoded: bool) -> None:
     """Normalize once before refresh; stable input must not request replay."""
+    stage = source_stage
     from angr.rustylib.ailment import Tags
 
     from tests.structuring.test_x86_16_boolean_condition_ites import (
