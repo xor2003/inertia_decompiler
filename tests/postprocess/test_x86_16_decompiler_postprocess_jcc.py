@@ -185,7 +185,7 @@ def test_flag_cleanup_postprocess_fallbacks_refuse_after_structuring(monkeypatch
 
 
 class _FakeMem:
-    def __init__(self, *, base: int = 0, index: int = 0, disp: int = 0):
+    def __init__(self, base: int = 0, disp: int = 0, *, index: int = 0):
         self.base = base
         self.index = index
         self.disp = disp
@@ -2757,17 +2757,12 @@ def test_translate_cmp_jcc_guard_supports_all_alias_mnemonics(monkeypatch, mnemo
     codegen.cfunc.statements = CStatements([stale_al], addr=0x4010, codegen=codegen)
     codegen.cfunc.body = codegen.cfunc.statements
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -2787,14 +2782,14 @@ def test_translate_cmp_jcc_guard_supports_all_alias_mnemonics(monkeypatch, mnemo
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, 4), size=2))),
-        _Insn(0x4002, "mov", (_Operand(3, mem=_Mem(5, -4), size=2), _Operand(1, reg=1, size=2))),
-        _Insn(0x4004, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, 4), size=2))),
+        _Insn(0x4002, "mov", (_Operand(3, mem=_FakeMem(5, -4), size=2), _Operand(1, reg=1, size=2))),
+        _Insn(0x4004, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4006, "shl", (_Operand(1, reg=2, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4008, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x4008, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x400A, "shl", (_Operand(1, reg=3, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x400C, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_Mem(3, 0), size=1))),
-        _Insn(0x400E, "cmp", (_Operand(3, mem=_Mem(2, 0), size=1), _Operand(1, reg=4, size=1))),
+        _Insn(0x400C, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_FakeMem(3, 0), size=1))),
+        _Insn(0x400E, "cmp", (_Operand(3, mem=_FakeMem(2, 0), size=1), _Operand(1, reg=4, size=1))),
         _Insn(0x4010, mnemonic, (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -2826,17 +2821,12 @@ def test_translate_cmp_jcc_guard_supports_flag_variants(monkeypatch, mnemonic, e
     project = _project()
     codegen = _codegen([])
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, imm=0, size=2):
             self.type = type_
             self.reg = 0
             self.imm = imm
-            self.mem = _Mem()
+            self.mem = _FakeMem()
             self.size = size
 
     class _Insn:
@@ -2875,17 +2865,12 @@ def test_translate_cmp_jcc_guard_decodes_test_mask_on_bp_argument():
     codegen.cfunc.variables_in_use = {arg_x.variable: arg_x}
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -2901,7 +2886,7 @@ def test_translate_cmp_jcc_guard_decodes_test_mask_on_bp_argument():
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "test", (_Operand(3, mem=_Mem(5, 4), size=1), _Operand(2, imm=1, size=1))),
+        _Insn(0x4000, "test", (_Operand(3, mem=_FakeMem(5, 4), size=1), _Operand(2, imm=1, size=1))),
         _Insn(0x4003, "jne", (_Operand(2, imm=0x4010, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -2935,17 +2920,12 @@ def test_translate_cmp_jcc_guard_uses_existing_bp_slot_variables_for_stack_loads
     }
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -2965,14 +2945,14 @@ def test_translate_cmp_jcc_guard_uses_existing_bp_slot_variables_for_stack_loads
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, 4), size=2))),
-        _Insn(0x4002, "mov", (_Operand(3, mem=_Mem(5, -4), size=2), _Operand(1, reg=1, size=2))),
-        _Insn(0x4004, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, 4), size=2))),
+        _Insn(0x4002, "mov", (_Operand(3, mem=_FakeMem(5, -4), size=2), _Operand(1, reg=1, size=2))),
+        _Insn(0x4004, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4006, "shl", (_Operand(1, reg=2, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4008, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x4008, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x400A, "shl", (_Operand(1, reg=3, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x400C, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_Mem(3, 0), size=1))),
-        _Insn(0x400E, "cmp", (_Operand(3, mem=_Mem(2, 0), size=1), _Operand(1, reg=4, size=1))),
+        _Insn(0x400C, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_FakeMem(3, 0), size=1))),
+        _Insn(0x400E, "cmp", (_Operand(3, mem=_FakeMem(2, 0), size=1), _Operand(1, reg=4, size=1))),
         _Insn(0x4010, "jg", (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -2999,17 +2979,12 @@ def test_translate_cmp_jcc_guard_keeps_distinct_bp_slot_operands():
     }
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3029,12 +3004,12 @@ def test_translate_cmp_jcc_guard_keeps_distinct_bp_slot_operands():
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4002, "shl", (_Operand(1, reg=2, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4004, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x4004, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x4006, "shl", (_Operand(1, reg=3, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4008, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_Mem(3, 0), size=1))),
-        _Insn(0x400A, "cmp", (_Operand(3, mem=_Mem(2, 0), size=1), _Operand(1, reg=4, size=1))),
+        _Insn(0x4008, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_FakeMem(3, 0), size=1))),
+        _Insn(0x400A, "cmp", (_Operand(3, mem=_FakeMem(2, 0), size=1), _Operand(1, reg=4, size=1))),
         _Insn(0x400C, "jg", (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3055,17 +3030,12 @@ def test_translate_cmp_jcc_guard_synthesizes_distinct_bp_slots_when_locals_missi
     codegen.cfunc.variables_in_use = {}
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3084,12 +3054,12 @@ def test_translate_cmp_jcc_guard_synthesizes_distinct_bp_slots_when_locals_missi
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4002, "shl", (_Operand(1, reg=2, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4004, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x4004, "mov", (_Operand(1, reg=3, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x4006, "shl", (_Operand(1, reg=3, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4008, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_Mem(3, 0), size=1))),
-        _Insn(0x400A, "cmp", (_Operand(3, mem=_Mem(2, 0), size=1), _Operand(1, reg=4, size=1))),
+        _Insn(0x4008, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_FakeMem(3, 0), size=1))),
+        _Insn(0x400A, "cmp", (_Operand(3, mem=_FakeMem(2, 0), size=1), _Operand(1, reg=4, size=1))),
         _Insn(0x400C, "jg", (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3110,17 +3080,12 @@ def test_translate_cmp_jcc_guard_promotes_al_load_through_cwde():
     codegen.cfunc.variables_in_use = {}
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3139,11 +3104,11 @@ def test_translate_cmp_jcc_guard_promotes_al_load_through_cwde():
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -6), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -6), size=2))),
         _Insn(0x4003, "shl", (_Operand(1, reg=2, size=2), _Operand(2, imm=1, size=1))),
-        _Insn(0x4005, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_Mem(2, 0xB4C), size=1))),
+        _Insn(0x4005, "mov", (_Operand(1, reg=4, size=1), _Operand(3, mem=_FakeMem(2, 0xB4C), size=1))),
         _Insn(0x4009, "cwde", ()),
-        _Insn(0x400A, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x400A, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x400D, "jle", (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3166,17 +3131,12 @@ def test_translate_cmp_jcc_guard_supports_cmp_reg_mem_operand_order():
     codegen.cfunc.variables_in_use = {}
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3194,8 +3154,8 @@ def test_translate_cmp_jcc_guard_supports_cmp_reg_mem_operand_order():
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
-        _Insn(0x4002, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
+        _Insn(0x4002, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4004, "jle", (_Operand(2, imm=0x4010, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3219,17 +3179,12 @@ def test_translate_cmp_jcc_guard_tracks_register_inc_before_cmp():
     codegen.cfunc.variables_in_use = {arg.variable: arg, child.variable: child}
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3246,9 +3201,9 @@ def test_translate_cmp_jcc_guard_tracks_register_inc_before_cmp():
             }.get(reg, "")
 
     insns = (
-        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x4000, "mov", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x4002, "inc", (_Operand(1, reg=1, size=2),)),
-        _Insn(0x4003, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, 4), size=2))),
+        _Insn(0x4003, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, 4), size=2))),
         _Insn(0x4005, "jle", (_Operand(2, imm=0x4010, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3273,17 +3228,12 @@ def test_tail_validation_condition_context_prefers_direct_cmp_immediate_evidence
     local = _stack(-4, codegen, "i")
     codegen.cfunc.variables_in_use = {local.variable: local}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3297,7 +3247,7 @@ def test_tail_validation_condition_context_prefers_direct_cmp_immediate_evidence
             return {5: "bp"}.get(reg, "")
 
     insns = (
-        _Insn(0x4010, "cmp", (_Operand(3, mem=_Mem(5, -4), size=2), _Operand(2, imm=0, size=2))),
+        _Insn(0x4010, "cmp", (_Operand(3, mem=_FakeMem(5, -4), size=2), _Operand(2, imm=0, size=2))),
         _Insn(0x4014, "jne", (_Operand(2, imm=0x4020, size=2),)),
     )
     project.factory = SimpleNamespace(
@@ -3402,17 +3352,12 @@ def test_translate_cmp_jcc_guard_decodes_32bit_le_chain():
     }
     codegen.cfunc.unified_local_vars = {}
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3430,12 +3375,12 @@ def test_translate_cmp_jcc_guard_decodes_32bit_le_chain():
             }.get(reg, "")
 
     block_hi = (
-        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x5002, "jle", (_Operand(2, imm=0x5010, size=2),)),
     )
     block_mid = (_Insn(0x5010, "jge", (_Operand(2, imm=0x5020, size=2),)),)
     block_lo = (
-        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x5022, "jbe", (_Operand(2, imm=0x5030, size=2),)),
     )
     blocks = {
@@ -3470,17 +3415,12 @@ def test_translate_cmp_jcc_guard_decodes_32bit_call_return_stack_pair():
     codegen.cfunc.unified_local_vars = {}
     codegen._func = SimpleNamespace(info={ANNOTATION_KEY: {"stack_vars": {-4: {"name": "goal"}}}})
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3500,12 +3440,12 @@ def test_translate_cmp_jcc_guard_decodes_32bit_call_return_stack_pair():
 
     call_insn = _Insn(0x4FFE, "call", (_Operand(2, imm=0x6000, size=2),))
     block_hi = (
-        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x5002, "jle", (_Operand(2, imm=0x5010, size=2),)),
     )
     block_mid = (_Insn(0x5010, "jge", (_Operand(2, imm=0x5020, size=2),)),)
     block_lo = (
-        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x5022, "jbe", (_Operand(2, imm=0x5030, size=2),)),
     )
     blocks = {
@@ -3558,17 +3498,12 @@ def test_translate_cmp_jcc_guard_decodes_call_return_from_previous_linear_block(
     codegen.cfunc.unified_local_vars = {}
     codegen._func = SimpleNamespace(info={ANNOTATION_KEY: {"stack_vars": {-4: {"name": "goal"}}}})
 
-    class _Mem:
-        def __init__(self, base=0, disp=0):
-            self.base = base
-            self.disp = disp
-
     class _Operand:
         def __init__(self, type_, *, reg=0, imm=0, mem=None, size=2):
             self.type = type_
             self.reg = reg
             self.imm = imm
-            self.mem = mem if mem is not None else _Mem()
+            self.mem = mem if mem is not None else _FakeMem()
             self.size = size
 
     class _Insn:
@@ -3586,16 +3521,16 @@ def test_translate_cmp_jcc_guard_decodes_call_return_from_previous_linear_block(
                 5: "bp",
             }.get(reg, "")
 
-    store_lo = _Insn(0x4FFA, "mov", (_Operand(3, mem=_Mem(5, -4), size=2), _Operand(1, reg=1, size=2)), size=2)
-    store_hi = _Insn(0x4FFC, "mov", (_Operand(3, mem=_Mem(5, -2), size=2), _Operand(1, reg=2, size=2)), size=2)
+    store_lo = _Insn(0x4FFA, "mov", (_Operand(3, mem=_FakeMem(5, -4), size=2), _Operand(1, reg=1, size=2)), size=2)
+    store_hi = _Insn(0x4FFC, "mov", (_Operand(3, mem=_FakeMem(5, -2), size=2), _Operand(1, reg=2, size=2)), size=2)
     call_insn = _Insn(0x4FFE, "call", (_Operand(2, imm=0x6000, size=2),), size=2)
     block_hi = (
-        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_Mem(5, -2), size=2))),
+        _Insn(0x5000, "cmp", (_Operand(1, reg=2, size=2), _Operand(3, mem=_FakeMem(5, -2), size=2))),
         _Insn(0x5002, "jle", (_Operand(2, imm=0x5010, size=2),)),
     )
     block_mid = (_Insn(0x5010, "jge", (_Operand(2, imm=0x5020, size=2),)),)
     block_lo = (
-        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_Mem(5, -4), size=2))),
+        _Insn(0x5020, "cmp", (_Operand(1, reg=1, size=2), _Operand(3, mem=_FakeMem(5, -4), size=2))),
         _Insn(0x5022, "jbe", (_Operand(2, imm=0x5030, size=2),)),
     )
     blocks = {

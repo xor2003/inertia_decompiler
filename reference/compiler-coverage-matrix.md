@@ -7,7 +7,7 @@ trips have been attempted; round-trip acceptance is 4/16 at the sweeps of 24 Dec
 2026 (`branches_loops`, `bitfield_neighbors` and `array_pointer_writes` under
 `msc51-small`, and `bitfield_neighbors` under `bc31-small`), see the plan's dated
 entries.
-The second batch has two conditional round trips and one unconditional pass. Emitted mechanisms
+The second batch has two conditional round trips and two unconditional passes. Emitted mechanisms
 remain `unverified` unless a reviewed receipt is named.
 
 ## How to read it
@@ -74,6 +74,10 @@ The [MS C union case](compiler-coverage-plan.md#ax-byte-pair-returns-and-stack-r
 also passed both declared and unconditional runs, giving **3/48 distinct
 round trips**. Both compilers rejected the selector and byte-order
 corruptions at runtime. The Borland main remains open.
+The [MS C indexed search](compiler-coverage-plan.md#indexed-word-search-27-december-2026)
+in `struct_array_fields` then passed unconditionally, giving **4/48
+distinct round trips**. Its separate declared run stayed conditional.
+The paired corruption controls passed. No matrix cell is promoted.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

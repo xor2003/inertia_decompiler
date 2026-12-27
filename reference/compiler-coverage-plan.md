@@ -69,6 +69,45 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Indexed word search, 27 December 2026
+
+`struct_array_fields@msc51-small` passed its strict full-program run in
+49.69 s (728316 KiB peak RSS, initial one-minute load 1.16). The original
+and rebuilt programs both returned 255. The previous rebuild returned 3.
+The frozen source and original hashes match the old failing case. Original
+SHA-256 `1fdf948efc7e9de4feaad959f5f2134eff2d6495c5e3dc6438073972bbded48e`,
+rebuilt `085add5cb83deb389327418a45506574c750d45adee4ec0e931f3c923dcdb926`.
+Receipt `.cache/agent-tool-output/cov-1227/run-medium_structs-msc51-small-s4/case-000/coverage-result.json`
+has unconditional proof, stable inputs and no alternate recovery.
+
+The search at 0x119f passed validation. At CMP 0x11c5, BX holds twice
+the index, SI the near pointer and AX the threshold. The old guard read
+only BX. The frontend now binds all three word values to their reaching
+definitions within a contiguous suffix and builds a signed or unsigned
+ConditionIR. Structuring requires proven BP projections. It takes the
+pointer's guest bits, wraps the sum to a word and keeps DS explicit.
+A gap, partial write, unknown operation, unsupported segment or unbound
+slot refuses this projection. Cleanup alone cannot enable it.
+The main kept the pointer to values for rotation, the pointer to pairs
+and count 3 for accumulation, and the pointer to values, count 4 and
+threshold 10 for the search. The search contains no application calls.
+
+Ten checks initially failed. All 162 selected tests now pass in isolated
+source (9.30 s) and compiled mode (5.09 s). The scoped iteration and startup
+architecture passed, as did ty and Pyright on new files. The two older
+owners have the same 373 ty diagnostics as the previous revision.
+Under `controls-med2` each original returned 255. Both compilers produced
+1 for broken rotation, 2 for swapped fields and 3 for each of two search
+changes (fixed index and inverted predicate). The comparator rejected
+all eight mismatches. The wider storage cell still needs its other
+witnesses and its emitted-layout audit.
+
+The separately declared rerun `run-medium_structs-msc51-small-v2` took
+112.51 s (766996 KiB peak). All four functions retained conditional
+premises at both stages. DOS returned 255 twice, the suite exited 1
+and full-program acceptance stayed false on that receipt. Only the
+strict run above discharged the unconditional requirement.
+
 ### Near calls inside displacement bytes, 27 December 2026
 
 The strict `struct_array_fields` scans treated the same E8 operand byte

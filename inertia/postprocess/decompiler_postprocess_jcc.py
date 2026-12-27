@@ -1611,6 +1611,9 @@ def _cmp_mem_operand_expr_8616(
     base_expr: object
     mem = operand.mem
     size = int(getattr(operand, "size", 0) or 2)
+    if mem.index:
+        # An indexed guard needs both definitions at the comparison.
+        return None
     if mem.base:
         base_reg_name = reg_name_fn(mem.base).lower()
         if base_reg_name == "bp":
@@ -1629,16 +1632,7 @@ def _cmp_mem_operand_expr_8616(
             int(mem.disp),
             size,
         )
-    if not getattr(mem, "index", 0):
-        return _memory_load_expr_8616(
-            project,
-            codegen,
-            ds_var,
-            None,
-            int(mem.disp),
-            size,
-        )
-    return None
+    return _memory_load_expr_8616(project, codegen, ds_var, None, int(mem.disp), size)
 
 
 def _resolve_cmp_operand_expr_8616(
@@ -2061,13 +2055,26 @@ def _decode_cmp_operands_guard_8616(
     op: object
     rhs: object
     insn: object
+    lhs_op = cmp_insn.operands[0]
+    rhs_op = cmp_insn.operands[1]
+    if (lhs_op.type == 3 and lhs_op.mem.index) or (rhs_op.type == 3 and rhs_op.mem.index):
+        # Only Structuring supplies the typed comparison owner. A standalone
+        # cleanup pass must preserve the existing guard.
+        materialize = getattr(codegen, "_inertia_indexed_word_comparison_8616", None)
+        if materialize is None:
+            return None
+        pair = materialize(
+            codegen, insns, jcc_index, int(cmp_insn.address), block_addr, jcc_addr, ds_var,
+        )
+        op = _JCC_COMPARE_OPS_8616.get(jcc_mnemonic)
+        if pair is None or op is None:
+            return None
+        return _DecodedCmpGuard8616(lhs=pair[0], rhs=pair[1], op=op)
     reg_state: dict[str, object] = {}
     stack_slots: dict[tuple[cython.longlong, cython.longlong], object] = {}
     for insn in insns[:jcc_index]:
         _apply_cmp_state_update_8616(project, codegen, insn, reg_state, stack_slots, reg_exprs, ds_var)
 
-    lhs_op = cmp_insn.operands[0]
-    rhs_op = cmp_insn.operands[1]
     lhs = _resolve_cmp_operand_expr_8616(
         project, codegen, lhs_op, reg_state, ds_var, cmp_insn.reg_name, reg_exprs, int(cmp_insn.address)
     )
@@ -3141,6 +3148,17 @@ def _walk_unstable_stack_arg_placeholder_8616(node: object, seen: object) -> cyt
     )
 
 
+def _is_guard_projection_8616(call: CFunctionCall) -> bool:
+    """A guest pointer conversion requires the lowering owner's projection tag."""
+    callee = call.callee_target
+    if isinstance(callee, str) and callee in _DECODED_GUARD_HELPER_CALLEES_8616:
+        return True
+    return (
+        callee == "PTR_U16" and isinstance(call.tags, dict)
+        and call.tags.get("inertia_x86_16_runtime_pointer_helper") == callee
+    )
+
+
 @cython.dataclasses.dataclass
 class _JccRewriteRun8616:
     """Drive the decoded-JCC condition rewrite across one structured function.
@@ -3540,8 +3558,7 @@ class _JccRewriteRun8616:
             for child in _iter_c_nodes_deep_8616(root):
                 if not isinstance(child, CFunctionCall):
                     continue
-                callee = child.callee_target
-                if isinstance(callee, str) and callee in _DECODED_GUARD_HELPER_CALLEES_8616:
+                if _is_guard_projection_8616(child):
                     continue
                 return True
         return False
@@ -3550,7 +3567,6 @@ class _JccRewriteRun8616:
     def _decoded_guard_unbound_call_8616(self, decoded: _DecodedCmpGuard8616) -> cython.bint:
         """Return whether a decoded guard carries a machine call without its callsite identity."""
         child: object
-        callee: object
         tags: object
         roots: tuple[object, ...]
         roots = (decoded.expr,) if decoded.expr is not None else (decoded.lhs, decoded.rhs)
@@ -3558,8 +3574,7 @@ class _JccRewriteRun8616:
             for child in _iter_c_nodes_deep_8616(root):
                 if not isinstance(child, CFunctionCall):
                     continue
-                callee = child.callee_target
-                if isinstance(callee, str) and callee in _DECODED_GUARD_HELPER_CALLEES_8616:
+                if _is_guard_projection_8616(child):
                     continue
                 tags = getattr(child, "tags", None)
                 if isinstance(tags, dict) and isinstance(tags.get("ins_addr"), int):

@@ -8468,3 +8468,11 @@ peak). Borland reaches the recompiler (645192 KiB peak). DMEDI01.C
 declares 13c2, 13f3 and 1418 twice with conflicting return or argument
 types on lines 103–105 and 113–115. Check prototype ownership before
 retesting the accumulator. Neither strict cell is accepted.
+
+The [indexed word search](compiler-coverage-plan.md#indexed-word-search-27-december-2026)
+now retains both BX and SI, consumes a signed word and passes the MS C
+strict run. The separate declared receipt still has explicit premises.
+The Borland declaration conflict and accumulator remain open. Missing
+index, unsupported segment, stale register, unbound stack or incomplete
+decoding still require refusal. An application call named PTR_U16 alone
+does not prove a machine pointer conversion.

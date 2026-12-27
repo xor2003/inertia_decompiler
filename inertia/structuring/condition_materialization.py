@@ -109,6 +109,7 @@ from inertia.postprocess import decompiler_postprocess_typed_conditions as _lega
 from inertia.postprocess import flags_cleanup as _flags_cleanup
 from inertia.semantics.callsite_summary import callsite_machine_frame_kind_8616
 from inertia.structuring.condition_call_effects import classify_condition_call_effects_8616
+from inertia.structuring.indexed_word_comparison import materialize_indexed_word_comparison_8616
 from inertia.validation.validation_condition_precision import record_condition_precision_evidence_8616
 
 from .branch_return_expressions import (
@@ -351,6 +352,7 @@ def _debug_condition_chain_8616(event: object, **fields: object) -> None:
 class _ConditionMaterializationCodegen8616(Protocol):
     """Dynamic codegen metadata slots written by structuring condition materialization."""
 
+    _inertia_indexed_word_comparison_8616: Callable[..., object] | None
     _inertia_structuring_condition_materialization_8616: object
     _inertia_structuring_condition_materialization_result_8616: StructuringConditionMaterializationResult8616
     _inertia_structuring_condition_replay_cleanup_8616: object
@@ -3990,12 +3992,16 @@ def materialize_structuring_conditions_8616(
         )
         _record_condition_timing_8616("typed")
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:jcc"
-        jcc_changed = bool(
-            _legacy_jcc._rewrite_decoded_jcc_conditions_8616(
-                legacy_project,
-                legacy_codegen,
+        metadata_codegen._inertia_indexed_word_comparison_8616 = materialize_indexed_word_comparison_8616
+        try:
+            jcc_changed = bool(
+                _legacy_jcc._rewrite_decoded_jcc_conditions_8616(
+                    legacy_project,
+                    legacy_codegen,
+                )
             )
-        )
+        finally:
+            metadata_codegen._inertia_indexed_word_comparison_8616 = None
         _record_condition_timing_8616("jcc")
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:chains"
         chains_changed = materialize_structuring_condition_chains_8616(project, codegen)
