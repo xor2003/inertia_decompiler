@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
+import inertia
 import inertia.cli.architecture_runtime_guard as architecture_runtime_guard
 import tools.dev.check_decompiler_architecture as architecture_check
+from inertia import postprocess
 
 
 def _actual_pipeline_lanes() -> dict[str, tuple[str, ...]]:
@@ -48,6 +50,15 @@ def test_full_guard_rejects_unit_pool_before_binary_admission(tier: str) -> None
     first, second, *rest = lanes[tier]
     assert (first, second) == ("binary-budgeted", "unit-focused")
     lanes[tier] = (second, first, *rest)
+    assert any(repr(tier) in detail for detail in _lane_contract_errors(lanes))
+
+
+@pytest.mark.parametrize("tier", ["default", "expanded"])
+def test_full_guard_rejects_missing_decompiler_binary_lane(tier: str) -> None:
+    """Default and expanded validation must retain CLI subprocess checks."""
+    lanes = _actual_pipeline_lanes()
+    assert "binary-decompiler" in lanes[tier]
+    lanes[tier] = tuple(lane for lane in lanes[tier] if lane != "binary-decompiler")
     assert any(repr(tier) in detail for detail in _lane_contract_errors(lanes))
 
 
@@ -182,21 +193,26 @@ def test_startup_main_uses_default_tree_import_attestation(
 ) -> None:
     root = tmp_path / "X86_16"
     cli_path = tmp_path / "cli_decompilation.py"
-    violation = architecture_check.ArchitectureViolation(
-        path="semantic.py",
-        rule="semantic-layer-postprocess-import",
-        detail="wrong-layer import",
-    )
+    # Exercise the attestation itself. A compiled internal call bypasses
+    # replacement of the exported Python function.
+    # Canonical layer discovery follows the package roots too.
+    package = tmp_path / "inertia"
+    (package / "postprocess").mkdir(parents=True)
+    monkeypatch.setattr(inertia, "__file__", str(package / "__init__.py"))
+    monkeypatch.setattr(postprocess, "__file__", str(package / "postprocess" / "__init__.py"))
+    root.mkdir()
+    semantic = package / "ir" / "semantic.py"
+    semantic.parent.mkdir(parents=True)
+    semantic.write_text("from inertia.postprocess.flags_cleanup import cleanup\n", encoding="utf-8")
+    cli_path.write_text('"""CLI must not become the owner of decompiler semantics."""\n', encoding="utf-8")
     observed: list[tuple[architecture_check.ArchitectureViolation, ...] | None] = []
 
     monkeypatch.setattr(architecture_check, "X86_16_ROOT", root)
     monkeypatch.setattr(architecture_check, "CLI_DECOMPILATION", cli_path)
     monkeypatch.setattr(architecture_check, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        architecture_runtime_guard,
-        "cached_decompiler_architecture_import_violations",
-        lambda: (violation,),
-    )
+    monkeypatch.setattr(architecture_runtime_guard, "_ARCHITECTURE_GUARD_VERIFIED_PROCESS_PID", None)
+    monkeypatch.setattr(architecture_runtime_guard, "_ARCHITECTURE_GUARD_CACHE_PATH", tmp_path / "guard.json")
+    monkeypatch.setattr(architecture_runtime_guard, "_ARCHITECTURE_STARTUP_CACHE_PATH", tmp_path / "startup.json")
 
     def record_startup_check(
         _root: Path,
@@ -215,7 +231,10 @@ def test_startup_main_uses_default_tree_import_attestation(
     )
 
     assert architecture_check.main(["--startup-only"]) == 1
-    assert observed == [(violation,)]
+    assert len(observed) == 1 and observed[0] is not None
+    assert [(item.path, item.rule) for item in observed[0]] == [
+        ("inertia/ir/semantic.py", "semantic-layer-postprocess-import"),
+    ]
     assert "semantic-layer-postprocess-import" in capsys.readouterr().err
 
 

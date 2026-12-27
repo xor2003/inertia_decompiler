@@ -51,6 +51,32 @@ BUDGETED_BINARY_PYTEST_TARGETS: tuple[str, ...] = (
     "tests/ir/test_scoped_callee_surface.py",
 )
 
+# CLI processes may each launch a decompiler worker. Keep them out of the
+# in-process unit pool while retaining the original function budgets.
+DECOMPILER_BINARY_WORKERS: int = 2
+SPLIT_DECOMPILER_TEST_FILES: tuple[str, ...] = (
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py",
+    "tests/cli/test_x86_16_bios_strict_compilation.py",
+    "tests/cli/test_x86_16_rep_store_codegen.py",
+)
+DECOMPILER_BINARY_PYTEST_TARGETS: tuple[str, ...] = (
+    "tests/cli/test_rendered_call_preservation.py",
+    "tests/cli/test_x86_16_cod_samples.py::test_dosfunc_cod_sample_process_helpers_stay_empty",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_runmenu_sidecar_free_preserves_binary_escape_exit",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_drawtime_sidecar_free_materializes_wide_delay_arguments",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_initmenu_pause_zero_guard_has_no_raw_flag_carrier",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_initbars_preserves_binary_stack_array",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_insertionsort_sidecar_free_splits_header_and_rebases_source",
+    "tests/cli/test_x86_16_envsize_behavior.py",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_sortd_percolateup_caller_cleanup_has_no_opaque_sp_expression",
+    "tests/cli/test_x86_16_cli.py::test_decompile_cli_can_extract_and_name_cod_procedure",
+    "tests/cli/test_x86_16_bios_strict_compilation.py::test_binary_bios_store_compiles_without_unused_stack_carriers",
+    "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_stosw_generated_c_keeps_loop_carried_store_state",
+    "tests/cli/test_x86_16_cod_regressions.py::test_cod_dos_loadprogram_wrapper_keeps_err_guard_and_segment_stores",
+    "tests/cli/test_x86_16_cod_regressions.py::test_cod_loadprog_preserves_binary_arguments_and_recompiles",
+    "tests/cli/test_x86_16_cli.py::test_decompile_cli_recovers_setgear_guard_logic",
+    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_swapbars_recovers_binary_stack_arguments",
+)
 SPLIT_CONTROL_TEST_FILES: tuple[str, ...] = (
     "tools/dev/tests/test_fork_owner_death.py",
     "tools/dev/tests/test_pytest_live_failures.py",
@@ -273,7 +299,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/cli/test_cli_semantic_rollback.py",
     "tests/cli/test_cli_retry_outcome.py",
     "tests/cli/test_cli_c_text_postprocess.py::test_known_helper_signature_text_preserves_recovered_signature",
-    "tests/cli/test_x86_16_cod_samples.py::test_dosfunc_cod_sample_process_helpers_stay_empty",
     "tests/cli/test_cod_stability_sweep.py",
     "tests/lowering/test_x86_16_interprocedural_discarded_return.py",
     "tests/frontend/test_x86_16_frontend_boundary_transport.py",
@@ -460,11 +485,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/structuring/test_x86_16_switch_definition_coverage.py",
     "tests/integration/test_x86_16_dead_local_structured_reads.py",
     "tests/frontend/test_x86_16_stack_aggregate_coordinate_replay.py",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_runmenu_sidecar_free_preserves_binary_escape_exit",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_drawtime_sidecar_free_materializes_wide_delay_arguments",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_initmenu_pause_zero_guard_has_no_raw_flag_carrier",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_initbars_preserves_binary_stack_array",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_insertionsort_sidecar_free_splits_header_and_rebases_source",
     "tests/postprocess/test_x86_16_decompiler_postprocess_typed_conditions.py",
     "tests/ir/test_x86_16_condition_register_definition.py",
     "tests/integration/test_x86_16_runtime_condition_projection.py",
@@ -652,7 +672,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/ir/test_x86_16_scalar_value_projection.py",
     "tests/ir/test_x86_16_ir_instruction_origin.py",
     "tests/widening/test_x86_16_segmented_load_origins.py",
-    "tests/cli/test_x86_16_envsize_behavior.py",
     "tests/lowering/test_x86_16_gp_restore_word_views.py",
     "tests/lowering/test_x86_16_gp_constant_restore.py",
     "tests/alias/test_x86_16_stack_restore_value_identity.py",
@@ -742,7 +761,13 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "test_quality_compatibility_exports_retain_canonical_identity",
     "tests/frontend/test_x86_16_alu_effect_order.py",
     "tests/lowering/test_x86_16_carry_predicate_execution.py",
-    "tests/frontend/test_x86_16_msc_caller_cleanup.py",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_msc_c_conventions_leave_argument_cleanup_to_caller",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_group83_immediate_sign_extension_is_exact",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_stack_cleanup_immediate_lifts_as_typed_word_constant",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_caller_cleanup_loop_preserves_affine_stack_pointer",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_push_store_width_requires_one_complete_architectural_value",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_push_store_width_refuses_missing_typed_lvalue",
+    "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_caller_cleanup_does_not_split_one_push_into_two_arguments",
     "tests/cli/test_x86_16_segment_call_effects.py",
     "tests/frontend/test_x86_16_native_segment_live_out.py",
     "tests/frontend/test_x86_16_native_terminal_return_values.py",
@@ -751,7 +776,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/integration/test_x86_16_configcrts_behavior.py",
     "tests/integration/test_x86_16_mset_pos_behavior.py",
     "tests/integration/test_x86_16_changeweather_behavior.py",
-    "tests/cli/test_x86_16_cli.py::test_decompile_cli_can_extract_and_name_cod_procedure",
     "tests/integration/test_x86_16_mouse_position_behavior.py",
     "tests/frontend/test_x86_16_native_integer_operations.py",
     "tests/integration/test_x86_16_ail_remainder.py",
@@ -773,8 +797,12 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/ir/test_x86_16_ssa_register_displacements.py",
     "tests/alias/test_x86_16_stack_coordinate_conflicts.py",
     "tests/validation/test_x86_16_escaped_stack_validation.py",
-    "tests/cli/test_x86_16_bios_strict_compilation.py",
-    "tests/cli/test_x86_16_rep_store_codegen.py",
+    "tests/cli/test_x86_16_bios_strict_compilation.py::test_bios_behavior_oracle_accepts_exact_write",
+    "tests/cli/test_x86_16_bios_strict_compilation.py::test_bios_behavior_oracle_rejects_corruption",
+    "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_store_execution_oracle_accepts_complete_effects",
+    "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_store_execution_oracle_accepts_an_optional_symbol_label",
+    "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_store_execution_oracle_refuses_ambiguous_public_entry",
+    "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_store_execution_oracle_rejects_corrupt_effects",
     "tests/cli/test_x86_16_string_timeout_fallback.py",
     "tests/ir/test_x86_16_ir_memory_byte_ssa.py",
     "tests/lowering/test_x86_16_string_codegen_override.py",
@@ -789,8 +817,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/frontend/test_x86_16_concrete_loop_conditions.py",
     "tests/frontend/test_x86_16_lifting_opcode_tables.py",
     "tests/validation/test_x86_16_callsite_completeness_validation.py",
-    "tests/cli/test_x86_16_cod_regressions.py::test_cod_dos_loadprogram_wrapper_keeps_err_guard_and_segment_stores",
-    "tests/cli/test_x86_16_cod_regressions.py::test_cod_loadprog_preserves_binary_arguments_and_recompiles",
     "tests/cli/test_cod_openfilewrapper_consolidation.py",
     "tests/lowering/test_x86_16_near_pointer_argument_evidence.py",
     "tests/lowering/test_x86_16_near_pointer_index_binding.py",
@@ -811,7 +837,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/structuring/test_x86_16_wide_return_condition_coverage.py",
     "tests/integration/test_x86_16_setgear_behavior.py",
     "tests/integration/test_x86_16_tidshowrange_behavior.py",
-    "tests/cli/test_x86_16_cli.py::test_decompile_cli_recovers_setgear_guard_logic",
     "tests/lowering/test_x86_16_direct_stack_access_widths.py",
     "tests/lowering/test_x86_16_stack_address_coordinates.py",
     "tests/frontend/test_x86_16_native_stack_anchor.py",
@@ -838,7 +863,6 @@ _UNIT_PYTEST_CANDIDATES: tuple[str, ...] = tuple(dict.fromkeys((
     "tests/lowering/test_x86_16_gp_word_runtime.py::test_runtime_header_recognizes_verified_borland_dos_order_and_refuses_unknown_target",
     "tests/lowering/test_x86_16_gp_word_runtime.py::test_runtime_header_rejects_misdetected_narrow_dword",
     "tests/lowering/test_x86_16_gp_word_assignment.py",
-    "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_swapbars_recovers_binary_stack_arguments",
     "tests/integration/test_x86_16_reinitbars_execution.py",
     "tools/dev/tests/test_test_ownership_validation.py",
     "tests/ir/test_x86_16_address_base_snapshots.py",
@@ -1042,7 +1066,8 @@ RELATIONAL_BINARY_PYTEST_TARGETS: tuple[str, ...] = (
 # enrollment cannot run the same deadline-sensitive proof in both worker pools.
 FOCUSED_PYTEST_TARGETS: tuple[str, ...] = tuple(
     target for target in _UNIT_PYTEST_CANDIDATES
-    if target.partition("::")[0] not in (
+    if target not in DECOMPILER_BINARY_PYTEST_TARGETS
+    and target.partition("::")[0] not in (
         *BUDGETED_BINARY_PYTEST_TARGETS, *RELATIONAL_BINARY_PYTEST_TARGETS
     )
 )
@@ -1063,6 +1088,7 @@ MSC6_TINY_NEXT_CONSTRUCTS: tuple[str, ...] = ()
 LANE_BUDGET_SECONDS: dict[str, float] = {
     "binary-budgeted": 120.0,
     "unit-focused": 30.0,
+    "binary-decompiler": 30.0,
     "binary-relational": 300.0,
     "msc6-tiny-smoke": 90.0,
     "msc6-tiny-full-pipeline": 300.0,
@@ -1076,7 +1102,7 @@ LANE_BUDGET_SECONDS: dict[str, float] = {
 
 PIPELINE_TIERS: dict[str, tuple[str, ...]] = {
     "fast": ("binary-budgeted", "unit-focused", "pytest-serial", "linux-process-controls"),
-    "default": ("binary-budgeted", "unit-focused", "pytest-serial", "linux-process-controls", "makefile-gnu-oracle", "gp-word-native", "binary-relational", "ultra-quickc-fixtures", "msc6-tiny-full-pipeline"),
+    "default": ("binary-budgeted", "unit-focused", "pytest-serial", "linux-process-controls", "makefile-gnu-oracle", "gp-word-native", "binary-decompiler", "binary-relational", "ultra-quickc-fixtures", "msc6-tiny-full-pipeline"),
     "expanded": (
         "binary-budgeted",
         "unit-focused",
@@ -1084,6 +1110,7 @@ PIPELINE_TIERS: dict[str, tuple[str, ...]] = {
         "linux-process-controls",
         "makefile-gnu-oracle",
         "gp-word-native",
+        "binary-decompiler",
         "binary-relational",
         "ultra-quickc-fixtures",
         "msc6-tiny-full-pipeline",
@@ -1238,16 +1265,29 @@ def _ultra_quickc_tools_available(kvikdos: Path, quickc_root: Path) -> tuple[boo
     return True, None
 
 
-def _budgeted_binary_lane(workers: int = PYTEST_WORKER_COUNT) -> LaneResult:
-    """Keep wall-budgeted proofs outside the broad worker pool without raising limits."""
+def _bounded_binary_lane(name: str, targets: tuple[str, ...], workers: int) -> LaneResult:
+    """Run binary controls with the pool size chosen for their resource limits."""
     return _run_command(
-        "binary-budgeted",
+        name,
         [
             sys.executable, "-m", "pytest", "-p", "tools.dev.pytest_live_failures",
-            "-q", "--tb=short", "-n", str(min(workers, BUDGETED_BINARY_WORKERS)),
-            "--dist", "loadgroup", "--durations=10",
-            *BUDGETED_BINARY_PYTEST_TARGETS,
+            "-q", "--tb=short", "-n", str(workers),
+            "--dist", "loadgroup", "--durations=10", *targets,
         ],
+    )
+
+
+def _budgeted_binary_lane(workers: int = PYTEST_WORKER_COUNT) -> LaneResult:
+    """Protect wall-budgeted proofs from contention without changing deadlines."""
+    return _bounded_binary_lane(
+        "binary-budgeted", BUDGETED_BINARY_PYTEST_TARGETS, min(workers, BUDGETED_BINARY_WORKERS),
+    )
+
+
+def _decompiler_binary_lane(workers: int = PYTEST_WORKER_COUNT) -> LaneResult:
+    """Limit the simultaneous CLI processes and their native analysis workers."""
+    return _bounded_binary_lane(
+        "binary-decompiler", DECOMPILER_BINARY_PYTEST_TARGETS, min(workers, DECOMPILER_BINARY_WORKERS),
     )
 
 
@@ -1787,6 +1827,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "linux-process-controls",
             "makefile-gnu-oracle",
             "gp-word-native",
+            "binary-decompiler",
             "binary-relational",
             "ultra-quickc-fixtures",
             "msc6-tiny-smoke",
@@ -1899,6 +1940,7 @@ def main(argv: list[str] | None = None) -> int:
         "linux-process-controls": lambda: _linux_process_lane(_selected_control_targets(args.control_target, LINUX_PROCESS_PYTEST_TARGETS)),
         "makefile-gnu-oracle": lambda: _makefile_gnu_oracle_lane(args, tuple(target for target in args.control_target or () if target.partition("::")[0] == GNU_MAKE_ORACLE_TEST_FILE) or GNU_MAKE_ORACLE_PYTEST_TARGETS),
         "gp-word-native": lambda: _gp_word_native_lane(args, _selected_control_targets(args.control_target, GP_NATIVE_PYTEST_TARGETS)),
+        "binary-decompiler": lambda: _decompiler_binary_lane(args.pytest_workers),
         "binary-relational": lambda: _relational_binary_lane(args.pytest_workers),
         "ultra-quickc-fixtures": lambda: _ultra_quickc_fixtures_lane(args),
         "msc6-tiny-smoke": lambda: _msc6_tiny_lane(args, name="msc6-tiny-smoke", constructs=MSC6_TINY_SMOKE_CONSTRUCTS),

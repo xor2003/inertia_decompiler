@@ -1,5 +1,15 @@
 # Known issues and acceptance blockers
 
+### Fast pipeline on the shared host, 27 December 2026
+
+Two `test_list_loop_allocation_and_zero_setup` cases in
+`tools/dosunit/tests/test_flat32_native_constants.py` (msc8 and bc5,
+literal-none) returned `refused` instead of `passed`. The three-worker
+fast run was interrupted after a clock gap. Keep the full proof deadlines
+and repeat the same nodes on a quiet host before assigning a cause.
+See `.cache/agent-tool-output/cov-1227/fast1.log` and the
+[CLI test inventory](compiler-coverage-plan.md#isolating-real-cli-processes-27-december-2026).
+
 ### Borland struct array calls still require a selector premise, 27 December 2026
 
 For `struct_array_fields@bc31-small`, the strict rebuild now returns 255

@@ -104,7 +104,9 @@ def test_unit_lane_promotes_type_ratchet_contract():
 
 def test_unit_lane_promotes_segmented_runtime_and_cache_contracts():
     assert "tests/frontend/test_x86_16_alu_effect_order.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
-    assert "tests/cli/test_x86_16_cod_regressions.py::test_cod_dos_loadprogram_wrapper_keeps_err_guard_and_segment_stores" in test_pipeline.FOCUSED_PYTEST_TARGETS
+    assert "tests/integration/test_x86_16_loadprogram_behavior.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
+    assert "tests/semantics/test_projected_call_consumption.py" in test_pipeline.RELATIONAL_BINARY_PYTEST_TARGETS
+    assert "tests/cli/test_x86_16_cod_regressions.py::test_cod_dos_loadprogram_wrapper_keeps_err_guard_and_segment_stores" in test_pipeline.DECOMPILER_BINARY_PYTEST_TARGETS
     assert "tests/lowering/test_x86_16_segment_access_policy.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
     assert "tests/lowering/test_x86_16_segment_address_policy.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
     assert "tests/integration/test_x86_16_segment_state.py" in test_pipeline.FOCUSED_PYTEST_TARGETS
@@ -148,6 +150,7 @@ def test_default_tier_keeps_full_msc6_tiny_pipeline():
         "linux-process-controls",
         "makefile-gnu-oracle",
         "gp-word-native",
+        "binary-decompiler",
         "binary-relational",
         "ultra-quickc-fixtures",
         "msc6-tiny-full-pipeline",
@@ -173,6 +176,49 @@ def test_unit_lane_excludes_broad_slow_corpus_pytest_targets():
     assert forbidden_targets.isdisjoint(test_pipeline.FOCUSED_PYTEST_TARGETS)
 
 
+def test_real_decompiler_runs_leave_the_unit_pool():
+    """Retain every selected integrated case in both full tiers, including node selectors."""
+    units = test_pipeline.FOCUSED_PYTEST_TARGETS
+    assert not any(target.partition("::")[0] == "tests/cli/test_x86_16_sortdemo_regressions.py" for target in units)
+    expected = {
+        "tests/cli/test_rendered_call_preservation.py",
+        "tests/cli/test_x86_16_cod_samples.py::test_dosfunc_cod_sample_process_helpers_stay_empty",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_runmenu_sidecar_free_preserves_binary_escape_exit",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_drawtime_sidecar_free_materializes_wide_delay_arguments",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_initmenu_pause_zero_guard_has_no_raw_flag_carrier",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_initbars_preserves_binary_stack_array",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_insertionsort_sidecar_free_splits_header_and_rebases_source",
+        "tests/cli/test_x86_16_envsize_behavior.py",
+        "tests/frontend/test_x86_16_msc_caller_cleanup.py::test_sortd_percolateup_caller_cleanup_has_no_opaque_sp_expression",
+        "tests/cli/test_x86_16_cli.py::test_decompile_cli_can_extract_and_name_cod_procedure",
+        "tests/cli/test_x86_16_bios_strict_compilation.py::test_binary_bios_store_compiles_without_unused_stack_carriers",
+        "tests/cli/test_x86_16_rep_store_codegen.py::test_rep_stosw_generated_c_keeps_loop_carried_store_state",
+        "tests/cli/test_x86_16_cod_regressions.py::test_cod_dos_loadprogram_wrapper_keeps_err_guard_and_segment_stores",
+        "tests/cli/test_x86_16_cod_regressions.py::test_cod_loadprog_preserves_binary_arguments_and_recompiles",
+        "tests/cli/test_x86_16_cli.py::test_decompile_cli_recovers_setgear_guard_logic",
+        "tests/cli/test_x86_16_sortdemo_regressions.py::test_sortd_sidecar_free_swapbars_recovers_binary_stack_arguments",
+    }
+    actual = test_pipeline.DECOMPILER_BINARY_PYTEST_TARGETS
+    assert len(actual) == len(expected) and set(actual) == expected
+    assert all(target not in units and target.partition("::")[0] not in units for target in actual)
+    for tier, lanes in test_pipeline.PIPELINE_TIERS.items():
+        assert lanes.count("binary-decompiler") == int(tier != "fast")
+
+
+@pytest.mark.parametrize(("workers", "expected"), [(1, 1), (3, 2), (6, 2)])
+def test_decompiler_subprocesses_have_a_separate_pool(monkeypatch, workers, expected):
+    """The CLI runs may spawn their own workers and must not inherit a broad pool."""
+    def capture(name, command):
+        return test_pipeline.LaneResult(name, test_pipeline.LaneStatus.PASSED, command, 0.0, returncode=0)
+
+    monkeypatch.setattr(test_pipeline, "_run_command", capture)
+    result = test_pipeline._decompiler_binary_lane(workers)
+    assert result.name == "binary-decompiler"
+    assert result.command[result.command.index("-n") + 1] == str(expected)
+    assert "tools.dev.pytest_live_failures" in result.command
+    assert all(result.command.count(target) == 1 for target in test_pipeline.DECOMPILER_BINARY_PYTEST_TARGETS)
+
+
 def test_near_pointer_native_runtime_is_default_execution_only():
     """The new MS C/KVM representation control must not add a fast DOS dependency."""
     target = "tests/frontend/test_x86_16_near_pointer_native_runtime.py"
@@ -193,6 +239,7 @@ def test_expanded_tier_adds_sidecar_free_and_sortdemo_status_lanes():
         "linux-process-controls",
         "makefile-gnu-oracle",
         "gp-word-native",
+        "binary-decompiler",
         "binary-relational",
         "ultra-quickc-fixtures",
         "msc6-tiny-full-pipeline",
@@ -251,6 +298,7 @@ def test_migrated_component_targets_are_in_routine_lane() -> None:
     inventories = (
         *test_pipeline.FOCUSED_PYTEST_TARGETS,
         *test_pipeline.BUDGETED_BINARY_PYTEST_TARGETS,
+        *test_pipeline.DECOMPILER_BINARY_PYTEST_TARGETS,
         *test_pipeline.RELATIONAL_BINARY_PYTEST_TARGETS,
     )
     assert all(inventories.count(target) == 1 for target in targets)
@@ -1282,8 +1330,9 @@ def test_guarded_controls_partition_complete_source_inventory():
     all_targets = (*test_pipeline.FOCUSED_PYTEST_TARGETS,
                    *test_pipeline.SERIAL_PYTEST_TARGETS,
                    *test_pipeline.LINUX_PROCESS_PYTEST_TARGETS,
+                   *test_pipeline.DECOMPILER_BINARY_PYTEST_TARGETS,
                    *test_pipeline.GP_NATIVE_PYTEST_TARGETS)
-    for path in test_pipeline.SPLIT_CONTROL_TEST_FILES:
+    for path in (*test_pipeline.SPLIT_CONTROL_TEST_FILES, *test_pipeline.SPLIT_DECOMPILER_TEST_FILES):
         expected = {
             f"{path}::{node.name}"
             for node in ast.parse((REPO_ROOT / path).read_text()).body

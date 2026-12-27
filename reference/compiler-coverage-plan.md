@@ -69,6 +69,36 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Isolating real CLI processes, 27 December 2026
+
+The unit inventory launched full compiler samples through individual
+pytest nodes, including six SORTD / SORTDEMO commands. At six workers
+the interrupted run saturated swap. The earlier uninterrupted 23 December
+report in `semantic-replay/gates4/test_pipeline.log` measured 180–291 s
+per SORTD node. Run these CLI subprocess tests in the `binary-decompiler`
+lane with at most two workers in the default and expanded pipelines.
+The mixed files retain their in-process tests in the fast tier, including
+the independent BIOS and REP corruption oracles. Per-case deadlines and
+the 30 s reporting threshold are unchanged.
+
+The pipeline and architecture checks first reproduced ten missing
+partition obligations and a native-only test failure. The latter patched
+a Python name bypassed by a compiled internal call. Its isolated tree
+now actually imports Rewrite from IR and must report precisely that
+violation. Scoped lint, startup architecture, ty and Pyright passed.
+150 focused tests passed in 2.61 s and the isolated source test passed
+in 0.22 s. For the nine affected files, sorted pytest collection before
+and after is identical, including repeats and parameter IDs (61 items,
+SHA-256 `caf96d61771bc0131ff3fd290bc81e0ed4def1882a52ca06f593d60eb10412c3`).
+The 1,007 other unit selectors are unchanged. Receipts are in
+`.cache/agent-tool-output/cov-1227/pipeline-{before,after}.collected`.
+
+The three-worker fast run passed the initial 315, 1,518 and 300 tests.
+The unit phase recorded two flat32 allocation refusals and a large
+clock gap interrupted the timing interval. The run was stopped to
+prioritize the frozen DOS examples (`cov-1227/fast1.log`, Make exit 2).
+There is no whole-suite pass or end-to-end speed measurement yet.
+
 ### Preserving a loop accumulator and its register versions, 27 December 2026
 
 Three failures in Borland `struct_array_fields` had different owners.

@@ -1515,7 +1515,7 @@ _PIPELINE_TIER_CONTRACT: dict[str, tuple[str, ...]] = {
     "fast": ("binary-budgeted", "unit-focused", "pytest-serial", "linux-process-controls"),
     "default": (
         "binary-budgeted", "unit-focused", "pytest-serial", "linux-process-controls",
-        "makefile-gnu-oracle", "gp-word-native", "binary-relational",
+        "makefile-gnu-oracle", "gp-word-native", "binary-decompiler", "binary-relational",
         "ultra-quickc-fixtures", "msc6-tiny-full-pipeline",
     ),
     "expanded": (
@@ -1525,6 +1525,7 @@ _PIPELINE_TIER_CONTRACT: dict[str, tuple[str, ...]] = {
         "linux-process-controls",
         "makefile-gnu-oracle",
         "gp-word-native",
+        "binary-decompiler",
         "binary-relational",
         "ultra-quickc-fixtures",
         "msc6-tiny-full-pipeline",

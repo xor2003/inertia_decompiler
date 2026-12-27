@@ -98,7 +98,7 @@ closed:
 - `make quality-hard PYTHON=./.venv/bin/python` adds the full repository
   architecture scan and remains the mandatory pre-PR/incremental gate.
 - `make test-pipeline-fast PYTHON=./.venv/bin/python` runs the fast curated pipeline tier used by `quality-fast`. Its `binary-budgeted` phase runs transitive-call controls with at most two workers before `unit-focused` uses the requested pool. Proof budgets stay unchanged; local checks still require no external compiler/decompiler lane.
-- `make test-pipeline PYTHON=./.venv/bin/python` runs the curated pipeline and writes `.cache/frontend/test_pipeline/summary.json`.
+- `make test-pipeline PYTHON=./.venv/bin/python` runs the curated pipeline and writes `.cache/frontend/test_pipeline/summary.json`. The default and expanded tiers run the real CLI subprocess tests in `binary-decompiler` with at most two pytest workers. The in-process oracles in those files stay in `unit-focused`.
 - `make test-pipeline-expanded PYTHON=./.venv/bin/python` runs the expanded curated tier, including the executable-only sidecar-free SORTD ratchet and the long SORTDEMO status lane.
 - `make msc6-examples PYTHON=./.venv/bin/python` runs the MS C tiny compile, decompile, recompile, return-code, and exit-code lane.
 

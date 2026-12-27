@@ -7,7 +7,7 @@ trips have been attempted; round-trip acceptance is 4/16 at the sweeps of 24 Dec
 2026 (`branches_loops`, `bitfield_neighbors` and `array_pointer_writes` under
 `msc51-small`, and `bitfield_neighbors` under `bc31-small`), see the plan's dated
 entries.
-The second batch has two conditional round trips and two unconditional passes. Emitted mechanisms
+The second batch has three conditional round trips and two unconditional passes. Emitted mechanisms
 remain `unverified` unless a reviewed receipt is named.
 
 ## How to read it
