@@ -20,6 +20,40 @@ architecture pass is outstanding. The earlier inventory includes
 dynamic access to owned data, untracked modules and missing ownership
 headers. Keep the full checker and both type scopes mandatory.
 
+### STORE entry data and direct stores, 27 December 2026
+
+The segment guard prevents a DS declaration from consuming a separate
+ES or SS store. Before the fix, nine negative controls failed in 23.57 s.
+The four-file suite passed in source (20.14 s) and native (19.24 s)
+modes. The native build took 27 min 23 s. Logs in the integration
+checkout's `.cache/agent-tool-output/` include `handoff-1227.OaBFHc`,
+`ANF6aL`, `XTYAk5` and `JWZYSS`. The changed-line ratchet passed.
+The owner still has 17 Ruff findings. With the focused test, ty reported
+742 diagnostics. Those gates remain open.
+
+The full run `cov-1227/run-storage_classes-msc51-small-sgu1` reached
+the 120 s deadline with only the helper recorded. Direct 1110h from
+the same input finished in 74.04 s with validation passed. Its C in
+`cov-1227/store-1110-sgu1` is byte-identical to the prior full sweep.
+It still writes a named scalar and reads through DS. The declared
+`-sgd1` replay timed out at the 360 s stage budget with two of three
+function records present. Their validated C hashes match `-decl2`.
+Main has no result. The process timeout profile loses the artifact
+directory outside of the attempt and cannot identify completed functions.
+
+An isolated startup request using the unchanged `-solo2` executable
+and its launch receipt requests DS at 1275h, the call to 116Ch. The
+ordinary request exhausted work at 125Ch (20,415/20,000). The raw
+surface alone stopped at the same instruction with 669 raw, normalized
+and classified facts, 668 materialized and one failure. The separate
+declared-entry scope exhausted its deadline at that site. No request
+authorized initial bytes. In the saved declarations, the explicit
+stack bytes and selector value do not authorize unrelated DS contents.
+Keep unknowns and startup writes distinct from initialized loader bytes.
+See `cov-1227/ds-startup2.py`, `ds-raw-cost1.py`, `ds-declared-control1.py`
+and logs `tbBIkF`, `3Hgw7E`, `pSUdiS`. These diagnostic scripts exit
+zero on a recorded refusal.
+
 ### STORE rebuild lacks data definitions, 27 December 2026
 
 The single-case second24 run `globals_statics@msc51-small`

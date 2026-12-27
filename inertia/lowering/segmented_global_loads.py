@@ -3870,7 +3870,7 @@ def _direct_global_boolean_rhs_matches_evidence_8616(
     """Return whether an RHS is the explicit comparison proven by evidence."""
     if not isinstance(rhs, CBinaryOp) or rhs.op != "CmpLT":
         return False
-    source_identity = _direct_global_lvalue_identity_8616(rhs.lhs)
+    source_identity = _direct_global_lvalue_identity_8616(rhs.lhs, access_kind=SegmentAccessKind.READ)
     return (
         source_identity == (evidence.source_offset & 0xFFFF, evidence.source_width)
         and operator.eq(_constant_int_8616(rhs.rhs), (evidence.compare_value & 0xFFFF))
@@ -5949,7 +5949,7 @@ def _normalize_direct_global_word_update_rhs_8616(
     direct_expr = _make_direct_global_symbol_expr_8616(codegen, ref, 2)
     if direct_expr is None:
         return None
-    identity = _direct_global_lvalue_identity_8616(expr)
+    identity = _direct_global_lvalue_identity_8616(expr, access_kind=SegmentAccessKind.READ)
     if identity == (ref.offset & 0xFFFF, 2):
         return cast(object, direct_expr)
     if _direct_global_word_byte_pair_source_8616(expr, ref):
@@ -6001,7 +6001,7 @@ def _is_direct_global_low_byte_ref_8616(
     *,
     dirty_assignments: object = None,
 ) -> cython.bint:
-    identity = _direct_global_lvalue_identity_8616(expr, dirty_assignments=dirty_assignments)
+    identity = _direct_global_lvalue_identity_8616(expr, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ)
     return identity == (ref.offset & 0xFFFF, 1)
 
 
@@ -6017,7 +6017,7 @@ def _is_direct_global_shifted_high_byte_ref_8616(
         return False
     lhs = expr.lhs
     rhs = expr.rhs
-    identity = _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments)
+    identity = _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ)
     if identity != (((ref.offset + 1) & 0xFFFF), 1):
         return False
     if expr.op == "Shl":
@@ -6080,9 +6080,9 @@ def _debug_direct_global_load_pair_candidate_8616(
         matched,
         expr_text,
         type(lhs).__name__,
-        _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments),
+        _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ),
         type(rhs).__name__,
-        _direct_global_lvalue_identity_8616(rhs, dirty_assignments=dirty_assignments),
+        _direct_global_lvalue_identity_8616(rhs, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ),
     )
 
 
@@ -6093,7 +6093,7 @@ def _is_direct_global_low_word_ref_8616(
     *,
     dirty_assignments: object = None,
 ) -> cython.bint:
-    identity = _direct_global_lvalue_identity_8616(expr, dirty_assignments=dirty_assignments)
+    identity = _direct_global_lvalue_identity_8616(expr, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ)
     return identity == (ref.offset & 0xFFFF, 2)
 
 
@@ -6109,7 +6109,7 @@ def _is_direct_global_shifted_high_word_ref_8616(
         return False
     lhs = expr.lhs
     rhs = expr.rhs
-    identity = _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments)
+    identity = _direct_global_lvalue_identity_8616(lhs, dirty_assignments=dirty_assignments, access_kind=SegmentAccessKind.READ)
     if identity != (((ref.offset + 2) & 0xFFFF), 2):
         return False
     if expr.op == "Shl":
@@ -6483,7 +6483,7 @@ def _direct_global_update_delta_8616(ref: DirectGlobalSymbolRef8616, expr: objec
     if rhs_const is None:
         return None
     lhs = expr.lhs
-    identity = _direct_global_lvalue_identity_8616(lhs)
+    identity = _direct_global_lvalue_identity_8616(lhs, access_kind=SegmentAccessKind.READ)
     if identity != (ref.offset & 0xFFFF, 2):
         return None
     delta = int(rhs_const)
@@ -6520,11 +6520,9 @@ def _direct_global_lvalue_identity_8616(
     node: object,
     *,
     dirty_assignments: object = None,
+    access_kind: SegmentAccessKind = SegmentAccessKind.WRITE,
 ) -> object:
-    helper: object
-    identity: object
-    indexed_identity: object
-    offset: object
+    """Match a direct object or a proven entry-DS helper of the requested access kind."""
     node = _resolve_dirty_global_carrier_8616(node, dirty_assignments)
     identity = _direct_memory_cvar_identity_8616(node)
     if identity is not None:
@@ -6534,16 +6532,32 @@ def _direct_global_lvalue_identity_8616(
         return indexed_identity
     if not isinstance(node, CFunctionCall):
         return None
+    return _direct_helper_identity_8616(node, access_kind)
+
+
+@cython.ccall
+def _direct_helper_identity_8616(
+    node: CFunctionCall,
+    access_kind: SegmentAccessKind,
+) -> tuple[int, int] | None:
+    """Keep the selector until both the architectural segment and physical source agree."""
     helper = _segment_load_helper_8616(node)
-    if helper is None:
-        return None
     args = tuple(node.args or ())
-    if len(args) != 2:
+    if helper is None or len(args) != 2:
+        return None
+    project = _codegen_project_optional_8616(node.codegen)
+    if project is None or not _is_ds_segment_expr_8616(project, args[0]):
         return None
     offset = _constant_int_8616(args[1])
     if offset is None:
         return None
-    return int(offset) & 0xFFFF, int(helper.width)
+    address = int(offset) & 0xFFFF
+    width = int(helper.width)
+    if not may_lower_codegen_access_to_entry_ds_object_8616(
+        node.codegen, node, access_kind=access_kind, segment_register="ds", offset=address, width=width,
+    ):
+        return None
+    return address, width
 
 
 @cython.ccall
@@ -15581,18 +15595,14 @@ def _segment_pointer_helper_8616(node: object) -> SegmentPointerHelper8616 | Non
 
 @cython.ccall
 def _is_ds_segment_expr_8616(project: ProjectBoundary8616, node: object) -> cython.bint:
-    if isinstance(node, CVariable):
-        variable = node.variable
-        if runtime_segment_name_for_variable_8616(variable) == "ds":
-            return True
-        if isinstance(variable, SimRegisterVariable):
-            reg = variable.reg
-            if isinstance(reg, int):
-                # Dynamic boundary: angr arch register tables are runtime project metadata.
-                return getattr(project.arch, "register_names", {}).get(reg) == "ds"
-        raw_name = node.name or variable.name
-        return isinstance(raw_name, str) and raw_name.lower() == "ds"
-    return False
+    """Require a typed DS register or the owned runtime state, independent of display names."""
+    if not isinstance(node, CVariable):
+        return False
+    variable = node.variable
+    if isinstance(variable, SimRegisterVariable):
+        # Dynamic boundary: angr architecture register tables come from the project.
+        return getattr(project.arch, "registers", {}).get("ds") == (variable.reg, variable.size)
+    return runtime_segment_name_for_variable_8616(variable) == "ds"
 
 
 @cython.ccall

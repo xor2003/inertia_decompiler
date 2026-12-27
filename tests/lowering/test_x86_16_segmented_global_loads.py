@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-# pyright: reportAttributeAccessIssue=false
 from types import SimpleNamespace
 
 import pytest
@@ -152,6 +151,8 @@ def _bind_binary_fixture_function(project: SimpleNamespace, *, addr: int, size: 
 
 
 class _DummyCodegen:
+    _inertia_segment_function_contract: SegmentFunctionContract
+
     def __init__(self):
         self._idx = 0
         self.cfunc = None
@@ -7550,6 +7551,104 @@ def test_direct_global_word_assignment_uses_exact_identity_before_expression_fal
 
     assert matched_ref is ref
     assert matched_rhs is rhs
+
+
+@pytest.mark.parametrize(
+    ("register", "source", "kind", "width", "expected"),
+    (
+        ("ds", "ds", SegmentAccessKind.WRITE, 2, True),
+        ("runtime_ds", "ds", SegmentAccessKind.WRITE, 2, True),
+        ("name_only", "ds", SegmentAccessKind.WRITE, 2, False),
+        ("es", "ds", SegmentAccessKind.WRITE, 2, False),
+        ("ss", "ds", SegmentAccessKind.WRITE, 2, False),
+        ("ds", "es", SegmentAccessKind.WRITE, 2, False),
+        ("ds", "ds", SegmentAccessKind.READ, 2, False),
+        ("ds", "ds", SegmentAccessKind.WRITE, 1, False),
+        ("ds", None, SegmentAccessKind.WRITE, 2, False),
+    ),
+)
+def test_direct_store_needs_matching_entry_ds_write(register, source, kind, width, expected):
+    """An offset match cannot promote another segment or an unrelated access."""
+    codegen = _DummyCodegen()
+    if register == "runtime_ds":
+        segment = runtime_segment_push_source_cvar_8616(
+            "ds", codegen=codegen, variable_type=SimTypeShort(False), function_addr=0x4010,
+        )
+        assert segment is not None
+    elif register == "name_only":
+        segment = CVariable(SimMemoryVariable(0x22, 2, name="ds"), codegen=codegen)
+    else:
+        segment = _reg(codegen.project, codegen, register)
+        # A presentation rename must not override the architectural register.
+        segment.variable.name = "ds"
+    destination = CFunctionCall(
+        "SEG_U16", None, [segment, _const(0x4E, codegen)], codegen=codegen, tags={"ins_addr": 0x4010},
+    )
+    value = _const(0x1234, codegen)
+    store = CAssignment(destination, value, codegen=codegen)
+    root = CStatements([store], addr=0x4010, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
+    codegen._inertia_segment_function_contract = SegmentFunctionContract(
+        function_addr=0x4010,
+        accesses=(
+            SegmentAccessFact(
+                block_addr=0x4010,
+                instruction_addr=0x4010,
+                kind=kind,
+                address=IRAddress(
+                    space=MemSpace.DS, offset=0x4E, size=width,
+                    status=AddressStatus.STABLE, segment_origin=SegmentOrigin.PROVEN,
+                ),
+                segment_register="ds",
+                physical_source=source,
+                verdict=SegmentFactVerdict.PROVEN if source else SegmentFactVerdict.UNKNOWN_REFUSE,
+            ),
+        ),
+    )
+    stats = SegmentedGlobalLoadStats8616()
+    changed = materialize_direct_global_symbol_stores_from_evidence_8616(
+        codegen, (DirectGlobalSymbolRef8616(0x4E, "counter", 0, 2, 0),), stats=stats,
+    )
+    assert changed is expected
+    assert root.statements == [store]
+    assert store.rhs is value
+    assert stats.direct_symbol_store_materialized_count == int(expected)
+    if expected:
+        assert isinstance(store.lhs, CVariable)
+        assert store.lhs.variable.name == "counter"
+    else:
+        assert store.lhs is destination
+
+
+@pytest.mark.parametrize("other_segment", ("es", "ss"))
+def test_segment_helper_projection_keeps_cross_segment_write(other_segment):
+    """A projected high byte written to another segment is a separate live store."""
+    codegen = _DummyCodegen()
+    ds = _reg(codegen.project, codegen, "ds")
+    other = _reg(codegen.project, codegen, other_segment)
+    value = CBinaryOp(
+        "Add", CFunctionCall("SEG_U16", None, [ds, _const(0xFE, codegen)], codegen=codegen),
+        _const(1, codegen), codegen=codegen,
+    )
+    word = CAssignment(
+        CFunctionCall("SEG_U16", None, [ds, _const(0xFE, codegen)], codegen=codegen), value, codegen=codegen,
+    )
+    destination = CFunctionCall("SEG_U8", None, [other, _const(0xFF, codegen)], codegen=codegen)
+    projection = CBinaryOp("Shr", value, _const(8, codegen), codegen=codegen)
+    high = CAssignment(destination, projection, codegen=codegen)
+    root = CStatements([word, high], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(statements=root, body=root)
+    stats = SegmentedGlobalLoadStats8616()
+
+    assert materialize_direct_global_symbol_stores_from_evidence_8616(
+        codegen, (DirectGlobalSymbolRef8616(0xFE, "counter", 0, 2, 0),), stats=stats,
+    )
+    assert root.statements == [word, high]
+    assert isinstance(word.lhs, CVariable)
+    assert word.lhs.variable.name == "counter"
+    assert high.lhs is destination
+    assert high.rhs is projection
+    assert stats.direct_symbol_store_materialized_count == 1
 
 
 def test_direct_global_symbol_store_materializes_segment_helper_lvalue_and_drops_high_byte_projection():

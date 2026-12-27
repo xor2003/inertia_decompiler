@@ -69,6 +69,23 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Preserve cross-segment stores during DS projection, 27 December 2026
+
+A word at DS:00FEh and its projected high byte written to ES:00FFh
+or SS:00FFh are distinct writes. Lowering previously discarded the
+selector while matching helper expressions. That let a write disappear
+as a duplicate. The matcher now checks the register and its size, or
+the owned runtime segment state. It uses the local segment contract
+with the access kind before returning a direct offset and width. A
+read cannot justify a write. A display name is insufficient.
+
+Nine of twelve targeted checks failed on the old native code, including
+both lost stores. All 215 focused tests passed in source and compiled
+modes. The independent STORE 1110h replay passed tail validation and
+kept its C byte for byte. The case still needs coherent storage and
+authenticated initial contents. See [known issues](known-issues.md).
+This change adds no accepted case.
+
 ### Distinguish generation from a failed rebuild, 27 December 2026
 
 A conditional composition may have a complete function inventory and
