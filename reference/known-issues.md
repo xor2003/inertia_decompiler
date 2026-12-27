@@ -18,6 +18,17 @@ tails and a fresh full-program round trip. Receipts under
 `.cache/agent-tool-output/` are `cov-1227/eunear1.json`,
 `cov-1227/eu-boot1.py` and `handoff-1227.05bk6O`.
 
+With the [CH transfer](compiler-coverage-plan.md#register-cancellation-at-a-byte-guard-27-december-2026),
+the first visit to 1335h is precise. On re-entry to 1323h the two BX
+values 0286h and 028Ch meet at mask FFF5h, value 0284h. The path to
+the far callback at 1351h still has an unresolved CS effect. Replaying
+the launch-bound native startup again returned False at 20473/20000 in
+34.15 s (`handoff-1227.1HGNBU`). The separate strict suite rerun timed
+out after the two helpers, exit 1 in 142.20 s
+(`handoff-1227.udOuhi`, `cov-1227/run-enum_union-bc31-small-kb1`).
+It has no fresh main or DOS comparison. Reduce the loop to a single
+record and retain an unknown selector as the refusal control.
+
 ### MEDIUM.EXE decompilation budget, 27 December 2026
 
 The CLI's indexed Alias consumer now skips discovery work that cannot

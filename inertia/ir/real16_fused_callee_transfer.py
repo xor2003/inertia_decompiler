@@ -236,7 +236,7 @@ def _transfer_bound_rows_8616(
             assert effect_failure is not None
             return effect_failure
         if effect_failure is None:
-            direction.step(row, registers, tmps)
+            direction.step(row, registers, tmps, block, index)
     if effect_failure is not None:
         return effect_failure
     return ops.make_state(registers, memory, direction.direction())

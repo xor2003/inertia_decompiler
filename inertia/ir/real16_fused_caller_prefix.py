@@ -48,10 +48,10 @@ class FusedCallerPrefix8616:
     """Private scalar state resumable only after every consumed row is bound."""
 
     next_index: cython.longlong
-    registers: object
+    registers: dict[str, int]
     memory: PathMemory8616
     direction: DirectionTracker8616
-    tmps: object
+    tmps: dict[int, int]
     dirty: object
     instruction_entry: object
     current_addr: int | None
@@ -142,7 +142,7 @@ def _transfer_prefix_row_8616(
     failure = ops.transfer(ctx, artifact, block, row, state.registers, state.tmps,
                            state.instruction_entry, state.dirty, state.memory, (block.addr, index))
     if failure is None:
-        state.direction.step(row, state.registers, state.tmps)
+        state.direction.step(row, state.registers, state.tmps, block, index)
     return failure
 
 

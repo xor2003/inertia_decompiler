@@ -30,7 +30,9 @@ from inertia.frontend.x86_16.mz_static_boot import (
     mz_static_boot_8616,
     recompute_mz_static_boot_8616,
 )
+from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageResult8616
 from inertia.ir.real16_invocation_domain import (
+    Real16InvocationDomain8616,
     Real16InvocationFailure8616,
     Real16InvocationRefusalSite8616,
     prove_real16_invocation_domain_8616,
@@ -214,7 +216,7 @@ def _make_project(mz: bytes, tmp_path: Path) -> angr.Project:
     return project
 
 
-def _coverage(project: angr.Project, head: int) -> object:
+def _coverage(project: angr.Project, head: int) -> IRBoundaryCoverageResult8616:
     """Import, publish, and prove coverage for one closed head surface."""
     boundary = mapped_entry_function_boundary_8616(project, head)
     assert boundary is not None and boundary.addr == head
@@ -247,8 +249,8 @@ def _prove(
     *,
     declared: bool = True,
     stack_sp: int = 0x100,
-    coverage: object | None = None,
-) -> object:
+    coverage: IRBoundaryCoverageResult8616 | None = None,
+) -> Real16InvocationDomain8616:
     """Prove the entry domain at the live-branch callsite."""
     project = _make_project(mz, tmp_path)
     if coverage is None:
@@ -284,6 +286,71 @@ def test_bound_prefix_prunes_dead_call_edge(tmp_path: Path) -> None:
     assert leg.infeasible_edges == ((layout["jcc_block"], layout["dead"]),)
     assert layout["dead"] not in leg.path_block_addrs
     assert leg.failure_count == 0
+
+
+def _unknown_high_byte_guard(opcode: bytes, tmp_path: Path) -> tuple[Real16InvocationDomain8616, int]:
+    """Raw MZ entry leaves CH unknown. The low byte and bound are constants."""
+    prefix = bytes.fromhex("b8 00 01 b1 02") + opcode + bytes.fromhex("3b c8 72 03")
+    dead = BASE + len(prefix)
+    live = dead + 3
+    code = prefix + _near_call(dead, DEADCALLEE) + _near_call(live, PENDING) + b"\xc3"
+    image = _build_image(((BASE, code), (PENDING, bytes.fromhex("59 ff e1")), (DEADCALLEE, b"\xc3")))
+    return _prove(_build_mz(image, entry_ip=0), tmp_path, live, declared=False), dead
+
+
+def test_native_byte_self_xor_decides_a_word_guard(tmp_path: Path) -> None:
+    """Two independent reads of CH at one XOR clear it without changing CL."""
+    # MOV AX,100h / MOV CL,2 / XOR CH,CH / CMP CX,AX / JB live.
+    # Entry CH is unknown. A failure to prove it zero retains the dead call.
+    leg, dead = _unknown_high_byte_guard(bytes.fromhex("32 ed"), tmp_path)
+    assert leg.complete, (leg.failure, leg.refusal_site)
+    assert leg.infeasible_edges == ((BASE, dead),)
+    assert isinstance(leg.path_block_addrs, tuple) and dead not in leg.path_block_addrs
+    assert leg.raw_fact_count == leg.normalized_fact_count == leg.classified_fact_count
+    assert leg.materialized_count == leg.raw_fact_count > 0
+    assert leg.failure_count == 0
+
+
+def test_native_different_byte_xor_retains_the_unknown_word_guard(tmp_path: Path) -> None:
+    """XOR CH,CL must not yield zero on the same abstract unknown high byte."""
+    leg, dead = _unknown_high_byte_guard(bytes.fromhex("32 e9"), tmp_path)
+    assert not leg.complete
+    assert leg.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    assert leg.refusal_site is not None and leg.refusal_site.instruction_addr == dead
+
+
+def test_register_cancellation_keeps_capture_identity() -> None:
+    """A borrowed pin or intervening effect invalidates a syntactically equal pair."""
+    from inertia.ir.core import IRBlock, IRInstr, IRValue, MemSpace
+    from inertia.ir.real16_edge_feasibility8616 import DirectionTracker8616
+
+    def temporary(number: int) -> IRValue:
+        return IRValue(MemSpace.TMP, name=f"t{number}", size=1, source_tmp=number)
+
+    ch = IRValue(MemSpace.REG, name="ch", size=1)
+    reads = tuple(IRInstr("MOV", temporary(n), (ch,), 1, BASE) for n in (14, 15))
+    first, second = reads
+    left, right = (dataclasses.replace(ch, source_tmp=n) for n in (14, 15))
+    xor = IRInstr("Iop_Xor8", temporary(16), (left, right), 1, BASE)
+
+    def result(rows: tuple[IRInstr, ...]) -> int | None:
+        tracker = DirectionTracker8616({}, None)
+        block = IRBlock(addr=BASE, instrs=rows)
+        values: dict[int, int] = {}
+        for index, instruction in enumerate(rows):
+            tracker.step(instruction, {}, values, block, index)
+        return values.get(16)
+
+    assert result((*reads, xor)) == 0
+    assert result((*reads, dataclasses.replace(xor, op="Iop_Sub8"))) == 0
+    assert result((*reads, dataclasses.replace(xor, op="Iop_Add8"))) is None
+    write = IRInstr("MOV", ch, (IRValue(MemSpace.CONST, const=5, size=1),), 1, BASE)
+    assert result((first, write, second, xor)) is None
+    assert result((dataclasses.replace(first, addr=BASE - 1), second, xor)) is None
+    assert result((first, dataclasses.replace(second, args=(left,)), xor)) is None
+    assert result((*reads, dataclasses.replace(xor, args=(dataclasses.replace(left, source_tmp=8), right)))) is None
+    assert result((*reads, dataclasses.replace(xor, args=(left, dataclasses.replace(right, offset=1))))) is None
+    assert result((first, dataclasses.replace(second, args=(dataclasses.replace(ch, name="cl"),)), xor)) is None
 
 
 def test_add_immediate_carry_keeps_edge(tmp_path: Path) -> None:

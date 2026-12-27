@@ -69,6 +69,32 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Register cancellation at a byte guard, 27 December 2026
+
+In the strict Borland union startup, the lift at 1331h reads CH twice
+into distinct temporaries. At 1335h the known mask and value for CX were
+00FFh and 0002h. The transfer now proves FFFFh and 0002h, selecting 1337h.
+Only adjacent, same-instruction plain reads of the same scalar view with
+matching capture identities prove this cancellation. XOR and subtraction
+use the same evidence. A different register, a stale capture or a changed
+source leaves the value unknown. The direction tracker and both fused
+transfers consume the same block and row coordinates. This proof belongs
+to IR, before any jump can be ruled out in the invocation census.
+
+The byte guard failed before the change. Its two controls passed. The
+focused IR suites subsequently passed in source and native modes (61 in
+each). The four-module native build was verified before activation. The
+scoped ratchet passed. Existing Ruff and typing diagnostics remain open.
+The [startup issue](known-issues.md#borland-union-startup-27-december-2026)
+remains open too. This improves the branch proof only, with no new
+accepted case. Keep the pure transfer observation and full census separate.
+
+Evidence under `.cache/agent-tool-output/` includes
+`handoff-1227.nu52wp`, `handoff-1227.vtX7F6`,
+`handoff-1227.lMu23N`, `handoff-1227.BEzG48`,
+`cov-1227/eurid3.diag` and `cov-1227/eurid5.diag`.
+The last two are instrumented source runs, excluded from timing claims.
+
 ### Byte inputs in padded word slots, 27 December 2026
 
 The two Borland `enum_union_overlay` runs both compile the generated C

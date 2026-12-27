@@ -6457,7 +6457,7 @@ def _resume_path_block_8616(
         elif returned_state is not None and returned_state.direction is not None:
             state.direction.after_call(state.registers, returned_state.direction)
         else:
-            state.direction.step(instruction, state.registers, state.tmps)
+            state.direction.step(instruction, state.registers, state.tmps, block, index)
     return _PathState8616(state.registers, state.memory, state.direction.direction())
 
 
@@ -12846,7 +12846,8 @@ def _fused_callee_producers_8616() -> tuple[object, ...]:
         kb_owner_8616._kb_dirty_all_8616,
         kb_owner_8616._kb_eval_base_8616,
         kb_owner_8616._kb_eval_base_plain_8616,
-        kb_owner_8616._kb_data_row_8616,
+        kb_owner_8616._kb_data_row_8616, kb_owner_8616._KB_CANCEL_OPS_8616,
+        kb_owner_8616._kb_cancel_register_reads_8616, kb_owner_8616._kb_plain_register_read_8616,
         kb_owner_8616._kb_tmp_write_8616,
         kb_owner_8616._kb_select_value_8616,
         kb_owner_8616.scalar_select_result_bits_8616,

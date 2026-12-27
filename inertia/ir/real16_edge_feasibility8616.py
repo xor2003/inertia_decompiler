@@ -1816,6 +1816,71 @@ def _observe_snapshot_cut_8616(
     )
 
 
+_KB_CANCEL_OPS_8616 = ("Iop_Xor8", "Iop_Xor16", "Iop_Xor32", "Iop_Sub8", "Iop_Sub16", "Iop_Sub32")
+
+
+def _kb_plain_register_read_8616(read: IRInstr, operand: object, width: int) -> bool:
+    """Match a direct scalar register read to the exact temporary it defined."""
+    tmp = read.dst
+    if (
+        read.op != "MOV" or read.size != width or len(read.args) != 1
+        or not isinstance(tmp, IRValue) or tmp.space is not MemSpace.TMP
+    ):
+        return False
+    if (
+        not isinstance(operand, IRValue) or type(tmp.source_tmp) is not int
+        or type(operand.source_tmp) is not int or tmp.source_tmp != operand.source_tmp
+    ):
+        return False
+    source = read.args[0]
+    if not isinstance(source, IRValue) or source.space is not MemSpace.REG or not isinstance(source.name, str):
+        return False
+    projection = register_value_projection_8616(source.name, source.name)
+    if projection is None or projection[1] != width * 8:
+        return False
+    # IRValue equality excludes source_tmp and access-site provenance.
+    plain = IRValue(MemSpace.REG, name=source.name, size=width)
+    return (
+        source == plain and source.source_tmp is None and source.memory_access_insn is None
+        and operand == plain and operand.memory_access_insn is None
+        and scalar_instruction_effect_8616(read).kind is ScalarInstructionEffectKind8616.CLOSED_DESTINATION
+    )
+
+
+@cython.ccall
+def _kb_cancel_register_reads_8616(
+    block: IRBlock | None, index: int, instruction: IRInstr, tmps: _KbTmps8616,
+) -> None:
+    """Prove x XOR x or x - x from adjacent captures of one unchanged register.
+
+    Equal known-bit masks say nothing about correlation. The two definitions
+    must belong to this instruction, with no intervening state change.
+    """
+    if block is None or instruction.op not in _KB_CANCEL_OPS_8616:
+        return
+    if index < 2 or index >= len(block.instrs) or block.instrs[index] is not instruction:
+        return
+    first, second = block.instrs[index - 2], block.instrs[index - 1]
+    if type(instruction.addr) is not int or first.addr != instruction.addr or second.addr != instruction.addr:
+        return
+    dst = instruction.dst
+    if (
+        not isinstance(dst, IRValue) or dst.space is not MemSpace.TMP or type(dst.source_tmp) is not int
+        or len(instruction.args) != 2 or instruction.size not in (1, 2, 4)
+    ):
+        return
+    effect = scalar_instruction_effect_8616(instruction)
+    if effect.kind is not ScalarInstructionEffectKind8616.CLOSED_DESTINATION:
+        return
+    left, right = instruction.args
+    if not isinstance(left, IRValue) or not isinstance(right, IRValue) or left.name != right.name:
+        return
+    if left.source_tmp == right.source_tmp or dst.source_tmp in (left.source_tmp, right.source_tmp):
+        return
+    if _kb_plain_register_read_8616(first, left, dst.size) and _kb_plain_register_read_8616(second, right, dst.size):
+        tmps[dst.source_tmp] = ((1 << (dst.size * 8)) - 1, 0)
+
+
 @cython.ccall
 def _kb_block_exit_8616(
     block: IRBlock,
@@ -1864,7 +1929,7 @@ def _kb_block_exit_8616(
     instruction_entry = dict(registers)
     dirty: set[str] = set()
     current_addr: int | None = None
-    for instruction in block.instrs:
+    for index, instruction in enumerate(block.instrs):
         if type(instruction.addr) is not int:
             registers.clear()
             memory.taint()
@@ -1893,6 +1958,7 @@ def _kb_block_exit_8616(
         registers = _kb_transfer_effect_8616(
             instruction, registers, memory, tmps, dirty, instruction_entry, apply_service, read_load, apply_call,
         )
+        _kb_cancel_register_reads_8616(block, index, instruction, tmps)
     return _KbPathState8616(registers, memory)
 
 
@@ -2828,7 +2894,10 @@ class DirectionTracker8616:
         self.address: int | None = None
 
     @cython.ccall
-    def step(self, instruction: IRInstr, registers: Mapping[str, cython.longlong], tmps: MutableMapping[cython.longlong, cython.longlong]) -> None:
+    def step(
+        self, instruction: IRInstr, registers: Mapping[str, cython.longlong],
+        tmps: MutableMapping[cython.longlong, cython.longlong], block: IRBlock | None = None, index: int = -1,
+    ) -> None:
         """Consume a bound row and publish a temporary only when every result bit is known."""
         mask: object
         if operator.ne(instruction.addr, self.address):
@@ -2842,6 +2911,7 @@ class DirectionTracker8616:
         if instruction.op in ("STORE", "CJMP", "JMP", "RET"):
             return
         _kb_data_row_8616(instruction, self.registers, self.tmps, self.dirty, self.entry)
+        _kb_cancel_register_reads_8616(block, index, instruction, self.tmps)
         dst = instruction.dst
         if not isinstance(dst, IRValue) or dst.space is not MemSpace.TMP or dst.source_tmp is None:
             return
