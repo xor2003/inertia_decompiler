@@ -52,9 +52,9 @@ import heapq
 import operator
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Sequence
 from enum import Enum
-from typing import Protocol
+from typing import Protocol, cast
 
 import cython
 
@@ -63,6 +63,7 @@ from inertia.semantics.register_value_preservation import (
     register_value_projection_8616,
 )
 
+from . import real16_guarded_loop8616 as guarded_owner_8616
 from .condition_ir import normalize_condition_op_8616
 from .core import (
     IRAddress,
@@ -220,8 +221,8 @@ def _capture_call_cut_8616(
         return None
     return Real16CallCutState8616(
         request.artifact, request.block, request.index, request.instruction,
-        tuple(sorted(tuple(_kb_known_registers_8616(registers).items()))),
-        tuple(sorted(tuple(memory.known.items()))), tuple(sorted(memory.unknown)),
+        tuple(sorted(_kb_known_registers_8616(registers).items())),
+        tuple(sorted(memory.known.items())), tuple(sorted(memory.unknown)),
         direction_fact_8616(registers), memory.initial_device_environment_sha256,
     )
 
@@ -2060,7 +2061,7 @@ def _kb_data_row_8616(
 class _BranchTransferObservation8616:
     """Provisional edge verdict from one block's latest entry state."""
 
-    infeasible_edges: object
+    infeasible_edges: tuple[tuple[int, int], ...]
     evaluated_cjmps: cython.longlong
 
 
@@ -2069,8 +2070,8 @@ class _BranchTransferCollector8616:
     """Consume a terminal branch immediately without retaining machine-state maps."""
 
     block: IRBlock
-    observations: object
-    budget: object
+    observations: MutableMapping[int, _BranchTransferObservation8616]
+    budget: list[int]
 
     def __call__(self, instruction: IRInstr, registers: _KbRegs8616, tmps: _KbTmps8616) -> None:
         """Record only the first, terminal branch admitted by the normal walker."""
@@ -2085,8 +2086,8 @@ class _BranchTransferCollector8616:
 
 @cython.ccall
 def _branch_transfer_collector_8616(
-    observations: object,
-    block: IRBlock, budget: object,
+    observations: MutableMapping[int, _BranchTransferObservation8616] | None,
+    block: IRBlock, budget: list[int],
 ) -> _BranchTransferCollector8616 | None:
     """Replace provisional observations whenever the block entry changes."""
     if observations is None:
@@ -2096,13 +2097,13 @@ def _branch_transfer_collector_8616(
 
 
 def _kb_entry_chain_edges_8616(
-    blocks: Mapping[cython.longlong, IRBlock], scope: object,
+    blocks: Mapping[cython.longlong, IRBlock], scope: Collection[int],
     predecessors: Mapping[cython.longlong, Iterable[cython.longlong]], head: cython.longlong, terminal: cython.longlong,
     stop: cython.longlong, seed: _KbPathState8616,
     apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None,
-    deadline: cython.double, budget: object,
-) -> object:
+    deadline: cython.double, budget: list[int],
+) -> frozenset[tuple[int, int]] | None:
     """Evaluate an entry chain with no joins or backedges under pure effects.
 
     The entry must have no in-scope predecessors. Every subsequent block must
@@ -2146,22 +2147,20 @@ def _kb_entry_chain_edges_8616(
 
 @cython.ccall
 def _kb_entry_chain_scope_8616(
-    blocks: Mapping[cython.longlong, IRBlock], scope: object,
+    blocks: Mapping[cython.longlong, IRBlock], scope: Collection[int],
     predecessors: Mapping[cython.longlong, Iterable[cython.longlong]], head: cython.longlong, terminal: cython.longlong,
     stop: cython.longlong, seed: _KbPathState8616,
     apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None,
-    deadline: cython.double, budget: object, dead: object,
+    deadline: cython.double, budget: list[int], dead: frozenset[tuple[int, int]],
     *, enabled: cython.bint,
-) -> object:
+) -> tuple[Collection[int], frozenset[tuple[int, int]]] | None:
     """Restrict the first pure transfer by independently final entry guards.
 
     Three-block and smaller callees retain the single transfer to avoid
     adding a cone walk to the common short leaf path.
     Refined rounds already exclude the guard edges and need no extra replay.
     """
-    entry_dead: object
-    surviving: object
     if not enabled or dead or len(scope) <= 3:
         return scope, dead
     entry_dead = _kb_entry_chain_edges_8616(
@@ -2181,7 +2180,7 @@ def _kb_entry_chain_scope_8616(
 @cython.ccall
 def _kb_ready_entry_8616(
     predecessors: Sequence[cython.longlong], exits: Mapping[cython.longlong, _KbPathState8616],
-    seed: object,
+    seed: _KbPathState8616 | None,
 ) -> _KbPathState8616 | None:
     """Meet ready predecessors and an optional entry seed; defer pending nodes."""
     ready = [exits[pred] for pred in iter(predecessors) if pred in exits]
@@ -2202,14 +2201,14 @@ class _KbFixpointResult8616:
     No record escapes an incomplete round or survives this feasibility call.
     """
 
-    entries: object
-    live_blocks: object
-    infeasible_edges: object
+    entries: Mapping[int, _KbPathState8616]
+    live_blocks: Collection[int]
+    infeasible_edges: frozenset[tuple[int, int]]
     withheld_edges: frozenset[tuple[int, int]] = frozenset()
 
 
 def _completed_transfer_inputs_8616(
-    entries: dict[int, _KbPathState8616], dangerous: object, infeasible_edges: frozenset[tuple[int, int]],
+    entries: dict[int, _KbPathState8616], dangerous: Collection[int], infeasible_edges: frozenset[tuple[int, int]],
     withheld: frozenset[tuple[int, int]], schedule_executable: bool, budget: list[int], deadline: float,
 ) -> _KbFixpointResult8616 | None:
     """Record the actual meet inputs, subject to independent confirmation of withheld edges."""
@@ -2221,9 +2220,56 @@ def _completed_transfer_inputs_8616(
     return _KbFixpointResult8616(entries, dangerous, infeasible_edges, withheld)
 
 
+def _fixpoint_branch_sink_8616(
+    block: IRBlock,
+    budget: list[int],
+    transfers: dict[int, _BranchTransferObservation8616] | None,
+    retained: dict[int, _BranchTransferObservation8616] | None,
+    repeat_noop: Callable[[IRBlock], bool] | None,
+) -> _BranchTransferCollector8616 | None:
+    """Keep fresh transfer observations separate from optional terminal replay."""
+    sink = _branch_transfer_collector_8616(transfers, block, budget)
+    if sink is not None or retained is None:
+        return sink
+    retained.pop(block.addr, None)
+    if not block.instrs or block.instrs[-1].op != "CJMP" or repeat_noop is None or not repeat_noop(block):
+        return None
+    if _kb_snapshot_observed_8616(block, has_load_hook=True, retained_branch=block.instrs[-1]):
+        return None
+    return _branch_transfer_collector_8616(retained, block, budget)
+
+
+def _changed_entry_8616(
+    addr: int,
+    head: int,
+    seed: _KbPathState8616,
+    predecessor_map: Mapping[int, Iterable[int]],
+    scope: Collection[int],
+    excluded: frozenset[tuple[int, int]],
+    executable: set[tuple[int, int]] | None,
+    guarded: guarded_owner_8616.GuardedExitPlan8616 | None,
+    entries: Mapping[int, _KbPathState8616],
+    exits: Mapping[int, _KbPathState8616],
+) -> _KbPathState8616 | None:
+    """Use the exiting visit only on its own live edge. Defer unchanged or pending blocks."""
+    predecessors = [
+        pred for pred in predecessor_map.get(addr, ())
+        if pred in scope and (pred, addr) not in excluded
+    ]
+    if executable is not None:
+        predecessors = [pred for pred in predecessors if (pred, addr) in executable]
+        if not predecessors and addr != head:
+            return None
+    incoming = exits if guarded is None else guarded.incoming(addr, predecessors, exits)
+    entry = _kb_ready_entry_8616(predecessors, incoming, seed if addr == head else None)
+    if entry is None or (entries.get(addr) == entry and addr in exits):
+        return None
+    return entry
+
+
 def _kb_fixpoint_8616(
     blocks_by_addr: Mapping[cython.longlong, IRBlock],
-    dangerous: object,
+    dangerous: Collection[int],
     predecessor_map: Mapping[cython.longlong, Iterable[cython.longlong]],
     head_addr: cython.longlong,
     call_block_addr: cython.longlong,
@@ -2237,11 +2283,12 @@ def _kb_fixpoint_8616(
     apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     infeasible_edges: frozenset[tuple[int, int]] = frozenset(),
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
-    transfer_order: object = None,
-    branch_snapshots: object = None,
+    transfer_order: Sequence[int] | None = None,
+    branch_snapshots: dict[int, _BranchTransferObservation8616] | None = None,
     schedule_executable: bool = False,
     retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
     repeat_consult_noop: Callable[[IRBlock], bool] | None = None,
+    load_reader_readonly: Callable[[], bool] | None = None,
 ) -> _KbFixpointResult8616 | None:
     """Iterate the must-meet transfer to convergence, or ``None``.
 
@@ -2253,11 +2300,7 @@ def _kb_fixpoint_8616(
     returns ``None`` — no partial state. Only earlier fully proved dead
     edges may be excluded from predecessor meets during refinement.
     """
-    entry: object
-    initial: object
-    order: object
-    addr: object
-    order = invocation_transfer_order_8616(dangerous, transfer_order)
+    order = cast(Sequence[int] | None, invocation_transfer_order_8616(dangerous, transfer_order))
     if order is None:
         return None
     if branch_snapshots is not None:
@@ -2282,36 +2325,26 @@ def _kb_fixpoint_8616(
     )
     executable: set[tuple[int, int]] = set()
     transfers = {} if track_executable_edges and branch_snapshots is None else branch_snapshots
+    guarded = guarded_owner_8616.guarded_exit_plan_8616(
+        blocks_by_addr, dangerous, head_addr, call_block_addr, infeasible_edges, budget, deadline,
+        iteration_limit, executable=schedule_executable, read_load=read_load,
+        repeat_noop=repeat_consult_noop, load_readonly=load_reader_readonly,
+    )
     for _ in range(iteration_limit):
         if time.monotonic() > deadline or budget[0] <= 0:
             return None
         changed = False
         for addr in order:
-            predecessors = [
-                pred for pred in builtins.iter(predecessor_map.get(addr, ()))
-                if pred in dangerous and (pred, addr) not in infeasible_edges
-            ]
-            if track_executable_edges:
-                predecessors = [pred for pred in predecessors if (pred, addr) in executable]
-                if not predecessors and addr != head_addr:
-                    continue
-            entry = _kb_ready_entry_8616(
-                predecessors, exits, seed_state if addr == head_addr else None,
+            entry = _changed_entry_8616(
+                addr, head_addr, seed_state, predecessor_map, dangerous, infeasible_edges,
+                executable if track_executable_edges else None, guarded, entries, exits,
             )
             if entry is None:
                 continue
-            if operator.eq(entries.get(addr), entry) and addr in exits:
-                continue
             entries[addr] = entry
-            sink = _branch_transfer_collector_8616(transfers, blocks_by_addr[addr], budget)
-            if retained_terminal is not None and sink is None:
-                block = blocks_by_addr[addr]
-                retained_terminal.pop(addr, None)
-                if (block.instrs and block.instrs[-1].op == "CJMP" and repeat_consult_noop is not None
-                        and repeat_consult_noop(block) and not _kb_snapshot_observed_8616(
-                            block, has_load_hook=True, retained_branch=block.instrs[-1]
-                        )):
-                    sink = _branch_transfer_collector_8616(retained_terminal, block, budget)
+            sink = _fixpoint_branch_sink_8616(
+                blocks_by_addr[addr], budget, transfers, retained_terminal, repeat_consult_noop,
+            )
             exits[addr] = _kb_block_exit_8616(
                 blocks_by_addr[addr],
                 entry,
@@ -2324,6 +2357,7 @@ def _kb_fixpoint_8616(
                 apply_call=apply_call,
             )
             if track_executable_edges:
+                assert transfers is not None
                 blocked = transfers[addr].infeasible_edges
                 executable.update((addr, succ) for succ in blocks_by_addr[addr].successor_addrs
                                   if succ in dangerous and (addr, succ) not in blocked)
@@ -2392,8 +2426,8 @@ def _kb_snapshot_observed_8616(
 @cython.ccall
 def _snapshot_terminal_exemption_8616(
     block: IRBlock, call_block_addr: cython.longlong, callsite_addr: cython.longlong,
-    terminal_call_noop: object,
-    call_cut: object,
+    terminal_call_noop: Callable[[IRInstr], bool] | None,
+    call_cut: Real16CallCutRequest8616 | None,
 ) -> IRInstr | None:
     """Select one inert last CALL without losing a requested pre-CALL cut."""
     if (terminal_call_noop is None or operator.ne(block.addr, call_block_addr)
@@ -2408,15 +2442,30 @@ def _snapshot_terminal_exemption_8616(
     return instruction if terminal_call_noop(instruction) else None
 
 
+_BranchSnapshot8616 = tuple[int, IRInstr, _KbRegs8616, _KbTmps8616]
+
+
+@dataclasses.dataclass(frozen=True)
+class _BranchSnapshotCollector8616:
+    """Bind each fresh branch snapshot to the block currently being replayed."""
+
+    address: int
+    snapshots: list[_BranchSnapshot8616]
+
+    def __call__(self, instruction: IRInstr, regs: _KbRegs8616, tmps: _KbTmps8616) -> None:
+        """Retain the same pre-branch state as the original transfer."""
+        self.snapshots.append((self.address, instruction, regs, tmps))
+
+
 def _kb_cjmp_snapshots_8616(
     blocks_by_addr: Mapping[cython.longlong, IRBlock],
-    dangerous: object,
+    dangerous: Collection[int],
     entries: Mapping[cython.longlong, _KbPathState8616],
     call_block_addr: cython.longlong,
     callsite_addr: cython.longlong,
     apply_service: Callable[[IRInstr, dict[str, int], PathMemory8616], bool | DeclaredServiceFlags8616],
     deadline: cython.double,
-    budget: object,
+    budget: list[int],
     read_load: Callable[[IRInstr, tuple[int, int] | None, PathMemory8616], int | None] | None = None,
     apply_repeat: Callable[[IRBlock, dict[str, int], PathMemory8616, bool | None], RepeatedStoreStatus8616 | RepeatedComparisonEffect8616] | None = None,
     apply_call: Callable[[IRInstr, dict[str, int], PathMemory8616], bool] | None = None,
@@ -2430,7 +2479,7 @@ def _kb_cjmp_snapshots_8616(
     reused_terminal: list[_BranchTransferObservation8616] | None = None,
     retained_terminal: dict[int, _BranchTransferObservation8616] | None = None,
     cut_states: object = None,
-) -> object:
+) -> list[_BranchSnapshot8616] | None:
     """Freshly replay branch/hook blocks, discarding unobserved pure exits.
 
     An explicit ``captured_terminal_call_unobserved`` verdict may omit only
@@ -2498,21 +2547,12 @@ def _kb_cjmp_snapshots_8616(
                 call_replay_unobserved=None if cut_block else call_replay_unobserved,
             ):
                 continue
-        def collect_snapshot(
-            instruction: IRInstr,
-            regs: _KbRegs8616,
-            tmps: _KbTmps8616,
-            at: cython.longlong = addr,
-        ) -> None:
-            """Retain a branch state with its current block's address."""
-            snapshots.append((at, instruction, regs, tmps))
-
         _kb_block_exit_8616(
             blocks_by_addr[addr],
             entries[addr],
             apply_service,
             stop_after=callsite_addr if addr == call_block_addr else None,
-            sink=collect_snapshot,
+            sink=_BranchSnapshotCollector8616(addr, snapshots),
             budget=budget,
             read_load=read_load,
             apply_repeat=apply_repeat,
@@ -2529,7 +2569,7 @@ def _kb_cjmp_snapshots_8616(
 def _kb_infeasible_edges_8616(
     snapshots: Iterable[tuple[cython.longlong, IRInstr, _KbRegs8616, _KbTmps8616]],
     blocks_by_addr: Mapping[cython.longlong, IRBlock],
-) -> object:
+) -> list[tuple[int, int]]:
     """Publish per-edge verdicts only from terminal single-CJMP blocks.
 
     An earlier CJMP cannot decide edges a later exit may still take, and
@@ -2565,19 +2605,19 @@ def _kb_infeasible_edges_8616(
 @cython.ccall
 def _kb_surviving_cone_8616(
     blocks_by_addr: Mapping[cython.longlong, IRBlock],
-    dangerous: object,
+    dangerous: Collection[int],
     predecessor_map: Mapping[cython.longlong, Iterable[cython.longlong]],
     head_addr: cython.longlong,
     call_block_addr: cython.longlong,
-    dead: object,
+    dead: Collection[tuple[int, int]],
     deadline: cython.double,
-    budget: object,
-) -> object:
+    budget: list[int],
+) -> frozenset[int] | None:
     """Live scope = entry-reachable ∩ backward callsite cone, minus
     proven-dead edges. ``None`` on budget/deadline exhaustion."""
-    addr: object
-    predecessor: object
-    successor: object
+    addr: int
+    predecessor: int
+    successor: int
     reachable = {head_addr}
     pending = [head_addr]
     while pending:
@@ -2614,11 +2654,11 @@ def _kb_surviving_cone_8616(
 
 @cython.ccall
 def _kb_refinement_inputs_changed_8616(
-    previous_live: object,
-    surviving: object,
-    new_dead: object,
+    previous_live: Collection[int],
+    surviving: Collection[int],
+    new_dead: Collection[tuple[int, int]],
     deadline: cython.double,
-    budget: object,
+    budget: list[int],
 ) -> bool | None:
     """Require another transfer only for changed cone blocks or internal edges.
 
@@ -2644,10 +2684,60 @@ def _kb_refinement_inputs_changed_8616(
     return False
 
 
+@dataclasses.dataclass(frozen=True)
+class _FeasibilityPublication8616:
+    """One census authority and budget for all committed refinement rounds."""
+
+    artifact: IRFunctionArtifact
+    request: Real16CallCutRequest8616 | None
+    head: int
+    budget: list[int]
+    limit: int
+    deadline: float
+
+    def finish(
+        self, live: frozenset[int], dead: frozenset[tuple[int, int]], evaluated: int,
+        converged: bool, cut: Real16CallCutState8616 | None = None, *, target_unreachable: bool = False,
+    ) -> Real16EdgeFeasibility8616:
+        """Publish a complete round. Recheck ownership and expiry before sharing a call cut."""
+        if cut is not None and self.request is not None and not _call_cut_owned_8616(
+            self.request, self.artifact, live, self.head, self.budget, self.deadline, dead,
+        ):
+            cut = None
+        ordered_dead = tuple(sorted(dead))
+        cut = _current_call_cut_8616(cut, self.budget, self.deadline)
+        return Real16EdgeFeasibility8616(
+            live_blocks=live,
+            infeasible_edges=ordered_dead,
+            evaluated_cjmps=evaluated,
+            proven_edges=len(dead),
+            converged=converged,
+            work_units=self.limit - self.budget[0],
+            call_cut=cut,
+            target_unreachable=target_unreachable,
+        )
+
+
+def _round_observations_8616(
+    blocks: Mapping[int, IRBlock],
+    snapshots: Sequence[_BranchSnapshot8616],
+    transfers: Mapping[int, _BranchTransferObservation8616] | None,
+    reused: Sequence[_BranchTransferObservation8616],
+) -> tuple[frozenset[tuple[int, int]], int]:
+    """Count each evaluated guard in the same projection that provided its verdict."""
+    if transfers is not None:
+        edges = frozenset(edge for row in transfers.values() for edge in row.infeasible_edges)
+        return edges, sum(row.evaluated_cjmps for row in transfers.values())
+    edges = frozenset(_kb_infeasible_edges_8616(snapshots, blocks))
+    if reused:
+        edges |= frozenset(edge for row in reused for edge in row.infeasible_edges)
+    return edges, len(snapshots) + len(reused)
+
+
 def invocation_feasible_scope_8616(
     *,
     artifact: IRFunctionArtifact,
-    dangerous: object,
+    dangerous: Collection[int],
     predecessor_map: Mapping[cython.longlong, Iterable[cython.longlong]],
     head_addr: cython.longlong,
     call_block_addr: cython.longlong,
@@ -2722,11 +2812,10 @@ def invocation_feasible_scope_8616(
     It requires a current confinement verdict and never suppresses the cut
     prefix, capture, branch observations or mandatory fixpoint transfer.
     """
-    branch_snapshots: object
-    completed: object
-    requested_order: object
-    snapshots: object
-    surviving: object
+    branch_snapshots: dict[int, _BranchTransferObservation8616] | None
+    completed: _KbFixpointResult8616 | None
+    requested_order: Sequence[int] | None
+    snapshots: list[_BranchSnapshot8616] | None
     blocks_by_addr = {block.addr: block for block in iter(artifact.blocks)}
     budget = [work_limit]
 
@@ -2735,28 +2824,10 @@ def invocation_feasible_scope_8616(
     evaluated = 0
     call_cut = _admit_call_cut_8616(call_cut, artifact, dangerous, head_addr, budget, deadline)
 
-    def finish(converged: cython.bint, cut: Real16CallCutState8616 | None = None, *, target_unreachable: bool = False) -> Real16EdgeFeasibility8616:
-        """Publish only fully committed rounds, including their consumed work."""
-        if cut is not None and call_cut is not None and not _call_cut_owned_8616(
-            call_cut, artifact, live, head_addr, budget, deadline, dead,
-        ):
-            cut = None
-        ordered_dead = tuple(sorted(dead))
-        cut = _current_call_cut_8616(cut, budget, deadline)
-        return Real16EdgeFeasibility8616(
-            live_blocks=live,
-            infeasible_edges=ordered_dead,
-            evaluated_cjmps=evaluated,
-            proven_edges=len(dead),
-            converged=converged,
-            work_units=work_limit - budget[0],
-            call_cut=cut,
-            target_unreachable=target_unreachable,
-        )
-
-    requested_order = invocation_transfer_order_8616(dangerous, transfer_order)
+    publication = _FeasibilityPublication8616(artifact, call_cut, head_addr, budget, work_limit, deadline)
+    requested_order = cast(Sequence[int] | None, invocation_transfer_order_8616(dangerous, transfer_order))
     if requested_order is None or any(addr not in blocks_by_addr for addr in iter(dangerous)):
-        return finish(False)
+        return publication.finish(live, dead, evaluated, False)
     for _ in range(_EDGE_REFINEMENT_ROUND_LIMIT_8616):
         branch_snapshots = (
             {} if branch_snapshot_replay is BranchSnapshotReplay8616.PURE_TRANSFER
@@ -2785,10 +2856,11 @@ def invocation_feasible_scope_8616(
             transfer_order=tuple(addr for addr in iter(requested_order) if addr in live),
             branch_snapshots=branch_snapshots, retained_terminal=retained_terminal,
             schedule_executable=branch_snapshot_replay is BranchSnapshotReplay8616.EXECUTABLE_EDGES,
+            load_reader_readonly=load_reader_readonly,
             repeat_consult_noop=repeat_consult_noop,
         )
         if completed is None:
-            return finish(bool(dead))
+            return publication.finish(live, dead, evaluated, bool(dead))
         cut_states: list[Real16CallCutState8616] = []
         snapshots = (
             []
@@ -2815,21 +2887,16 @@ def invocation_feasible_scope_8616(
             )
         )
         if snapshots is None or time.monotonic() > deadline or budget[0] < 0:
-            return finish(bool(dead))
-        observed_dead = (
-            frozenset(edge for observation in builtins.iter(branch_snapshots.values()) for edge in iter(observation.infeasible_edges))
-            if branch_snapshots is not None else frozenset(_kb_infeasible_edges_8616(snapshots, blocks_by_addr))
+            return publication.finish(live, dead, evaluated, bool(dead))
+        observed_dead, observations = _round_observations_8616(
+            blocks_by_addr, snapshots, branch_snapshots, reused_terminal,
         )
-        if reused_terminal:
-            observed_dead |= frozenset(e for observation in reused_terminal for e in observation.infeasible_edges)
         if not completed.withheld_edges <= observed_dead:
-            return finish(bool(dead))
+            return publication.finish(live, dead, evaluated, bool(dead))
         candidate = dead | observed_dead
-        observations = (sum(row.evaluated_cjmps for row in builtins.iter(branch_snapshots.values()))
-                        if branch_snapshots is not None else len(snapshots) + len(reused_terminal))
         if candidate == dead:
             evaluated += observations
-            return finish(True, cut_states[0] if len(cut_states) == 1 else None)
+            return publication.finish(live, dead, evaluated, True, cut_states[0] if len(cut_states) == 1 else None)
         surviving = _kb_surviving_cone_8616(
             blocks_by_addr,
             dangerous,
@@ -2841,11 +2908,11 @@ def invocation_feasible_scope_8616(
             budget,
         )
         if surviving is None:
-            return finish(bool(dead))
+            return publication.finish(live, dead, evaluated, bool(dead))
         if not surviving:
             dead = candidate
             evaluated += observations
-            return finish(True, target_unreachable=True)
+            return publication.finish(live, dead, evaluated, True, target_unreachable=True)
         # Neither a provisional fixpoint nor a partial cone may publish
         # evidence. Commit the entire round, then restart from the same seed
         # under only the dead edges proved by these completed rounds.
@@ -2856,8 +2923,9 @@ def invocation_feasible_scope_8616(
         dead, live = candidate, surviving
         evaluated += observations
         if inputs_changed is not True:
-            return finish(True, cut_states[0] if inputs_changed is False and len(cut_states) == 1 else None)
-    return finish(bool(dead))
+            stable_cut = cut_states[0] if inputs_changed is False and len(cut_states) == 1 else None
+            return publication.finish(live, dead, evaluated, True, stable_cut)
+    return publication.finish(live, dead, evaluated, bool(dead))
 
 
 @cython.ccall

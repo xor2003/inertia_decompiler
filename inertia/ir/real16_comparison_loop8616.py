@@ -1,4 +1,10 @@
-"""Layer: IR.
+"""Exit-sensitive state for bounded comparison, counted and read-only loops.
+
+Layer: IR (invocation/control proof).
+Owns typed Value, Address, Condition, instruction facts, and lossless normalization.
+Do not perform alias-state ownership, widening, lowering/materialization,
+structuring, rewrite, postprocess, or CLI/reporting work here.
+
 Responsibility: preserve visit-specific state in bounded comparison and counted loops.
 """
 
@@ -13,6 +19,7 @@ from inertia.frontend.x86_16.frontend_repeated_compare8616 import repeated_compa
 from inertia.ir import real16_edge_feasibility8616 as edge
 from inertia.ir import real16_invocation_domain as domain
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr
+from inertia.ir.real16_guarded_loop8616 import GuardedWalkBudget8616, guarded_loops_8616
 from inertia.ir.real16_path_memory8616 import PathMemory8616, path_load_value_8616
 from inertia.ir.real16_repeated_compare8616 import RepeatedComparisonEffect8616
 from inertia.ir.real16_repeated_store8616 import RepeatedStoreStatus8616
@@ -30,6 +37,7 @@ class ComparisonLoop8616:
     header: int
     outgoing: frozenset[tuple[int, int]]
     counted: bool = False
+    visit_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +82,10 @@ def counted_loop_8616(
         rows = blocks[addr].instrs
         if not rows or rows[-1].op != "CJMP" or any(addr in members for members in owned):
             continue
-        encoding = ctx.machine_bytes.get(rows[-1].addr, b"")
+        branch_site = rows[-1].addr
+        if branch_site is None:
+            continue
+        encoding = ctx.machine_bytes.get(branch_site, b"")
         if len(encoding) == 2 and encoding[0] == 0xe2 and encoding[1] >= 0x80:
             return _loop_component_8616(ctx, blocks, scope, head, stop, excluded, addr, counted=True)
     return None
@@ -116,7 +127,7 @@ def _counted_member_8616(ctx: domain._PathCensusContext8616, block: IRBlock) -> 
     stored = False
     ctx.work_units += len(block.instrs)
     for index, row in enumerate(block.instrs):
-        if row.addr not in ctx.machine_bytes or row.op in ("CALL", "RET"):
+        if row.addr is None or row.addr not in ctx.machine_bytes or row.op in ("CALL", "RET"):
             return False
         if row.op == "LOAD" and stored:
             return False
@@ -137,8 +148,8 @@ def _read_only_member(ctx: domain._PathCensusContext8616, block: IRBlock, stop: 
         if not repeated_comparison_encoding_8616(encoded) or not domain.repeated_store_candidate_shape_8616(block, encoded):
             return False
     return all(
-        row.addr in ctx.machine_bytes and row.op not in ("STORE", "CALL", "RET")
-        and (block.addr != ctx.stop_block_addr or (row.addr is not None and row.addr <= stop))
+        row.addr is not None and row.addr in ctx.machine_bytes and row.op not in ("STORE", "CALL", "RET")
+        and (block.addr != ctx.stop_block_addr or row.addr <= stop)
         for row in rows
     )
 
@@ -171,7 +182,7 @@ def _branch_successors(
     def load(row: IRInstr, span: tuple[int, int] | None, mem: PathMemory8616) -> int | None:
         # The scalar transfer above binds the complete native block before
         # the known-bits transfer queries its LOAD rows.
-        encoded = ctx.machine_bytes.get(row.addr)
+        encoded = None if row.addr is None else ctx.machine_bytes.get(row.addr)
         if encoded is None or not domain._address_domain16_8616(encoded):
             return None
         return path_load_value_8616(row, span, mem, ctx.initial_memory)
@@ -248,7 +259,16 @@ def _walk_visits_8616(
     address = loop.header
 
     step = 0
+    allowance = (
+        GuardedWalkBudget8616.start(ctx.work_limit - ctx.work_units, loop.visit_limit)
+        if loop.visit_limit is not None else None
+    )
     while address in loop.members:
+        # Optional read-only scans have no count witness. Match the known-bits
+        # walk and leave ordinary convergence available after a long prefix.
+        if allowance is not None and not allowance.admits(step, blocks[address], ctx.work_limit - ctx.work_units):
+            return None
+        step += 1
         ctx.work_units += 1
         failure = domain._census_resource_failure_8616(ctx)
         if failure is not None:
@@ -265,7 +285,6 @@ def _walk_visits_8616(
         if failure is not None:
             return failure
         if visits is not None:
-            step += 1
             if step >= len(visits) or successors != [visits[step]]:
                 return domain.Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
             bits = edge._KbPathState8616(bits.registers, transfer.memory.copy())
@@ -391,10 +410,34 @@ def loop_replays_8616(
     replays = () if comparison is None else (ComparisonLoopReplay8616(comparison),)
     owned = [region.members for region in (comparison, service) if region is not None]
     counted = counted_loop_8616(ctx, blocks, scope, head, stop, excluded, owned)
-    if counted is None:
-        return replays
-    for other in (comparison, service):
-        if other is not None and (counted.members.intersection(other.members)
-                or other.predecessor in counted.members or counted.predecessor in other.members):
-            return replays
-    return (*replays, ComparisonLoopReplay8616(counted))
+    existing = [region for region in (comparison, service) if region is not None]
+    if counted is not None and _independent_8616(counted, existing):
+        existing.append(counted)
+        replays = (*replays, ComparisonLoopReplay8616(counted))
+    remaining = ctx.work_limit - ctx.work_units
+    budget = [remaining]
+    scans = guarded_loops_8616(blocks, scope, head, ctx.stop_block_addr, excluded, budget)
+    ctx.work_units += remaining - budget[0]
+    for scan in scans:
+        candidate = ComparisonLoop8616(
+            scan.members, scan.predecessor, scan.header, frozenset(((scan.header, scan.destination),)),
+            visit_limit=domain._PATH_STATE_ITERATION_LIMIT_8616 * len(scan.members),
+        )
+        if _independent_8616(candidate, existing) and all(
+            _read_only_member(ctx, blocks[a], stop) for a in sorted(candidate.members)
+        ):
+            existing.append(candidate)
+            replays = (*replays, ComparisonLoopReplay8616(candidate))
+    return replays
+
+
+def _independent_8616(
+    candidate: ComparisonLoop8616, existing: Sequence[ComparisonLoop8616 | ServiceLoop8616],
+) -> bool:
+    """Never feed another replay from the must state of an interior block."""
+    return all(
+        candidate.members.isdisjoint(other.members)
+        and other.predecessor not in candidate.members
+        and candidate.predecessor not in other.members
+        for other in existing
+    )

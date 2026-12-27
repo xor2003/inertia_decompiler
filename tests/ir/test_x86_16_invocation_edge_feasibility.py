@@ -275,6 +275,70 @@ def _prove(
     )
 
 
+def _record_scan_guard(
+    tmp_path: Path, *, known: bool, scan: bool, end: int = 0x186,
+) -> tuple[Real16InvocationDomain8616, int]:
+    """Select a record by index, then use its discriminator to guard an opaque call."""
+    # MOV ES,AX / MOV SI,0180 / MOV DI,0186 / MOV BX,SI / MOV DX,DI.
+    setup = b"\xb8" + LOAD_SEGMENT.to_bytes(2, "little")
+    setup += bytes.fromhex("8e c0 be 80 01 bf") + end.to_bytes(2, "little") + bytes.fromhex("8b de 8b d7")
+    # Keep the back edge inside one paragraph under every entry CS.
+    setup += b"\x90"
+    # CMP BX,DI / JE end / MOV DX,BX / ADD BX,6 / JMP test.
+    step = bytes.fromhex("8b d3 83 c3 06")
+    loop = bytes.fromhex("3b df 74 07") + step + bytes.fromhex("eb f5") if scan else step
+    # MOV BX,DX / CMP BYTE PTR ES:[BX],0 / JE live.
+    prefix = setup + loop + bytes.fromhex("8b da 26 80 3f 00 74 03")
+    dead = BASE + len(prefix)
+    live = dead + 3
+    code = prefix + _near_call(dead, DEADCALLEE) + _near_call(live, PENDING) + b"\xc3"
+    image = _build_image((
+        (BASE, code), (BASE + 0x180, bytes.fromhex("00 02 87 04 00 00")),
+        (PENDING, bytes.fromhex("59 ff e1")), (DEADCALLEE, b"\xc3"),
+    ))
+    return _prove(_build_mz(image, entry_ip=0), tmp_path, live, declared=known), dead
+
+
+def test_single_record_direct_guard_keeps_selected_index(tmp_path: Path) -> None:
+    """The straight-line equivalent provides the expected selector and register facts."""
+    leg, dead = _record_scan_guard(tmp_path, known=True, scan=False)
+    assert leg.complete, (leg.failure, leg.refusal_site)
+    assert dict(leg.callsite_call_state)["bx"] == dict(leg.callsite_call_state)["dx"] == 0x180
+    assert any(target == dead for _, target in leg.infeasible_edges)
+
+
+def test_single_record_scan_guard_keeps_exiting_index(tmp_path: Path) -> None:
+    """The exiting visit must use the record selected before advancing BX."""
+    leg, dead = _record_scan_guard(tmp_path, known=True, scan=True)
+    assert leg.complete, (leg.failure, leg.refusal_site)
+    assert dict(leg.callsite_call_state)["bx"] == dict(leg.callsite_call_state)["dx"] == 0x180
+    assert any(target == dead for _, target in leg.infeasible_edges)
+    assert leg.failure_count == 0 and leg.materialized_count == leg.raw_fact_count > 0
+
+
+def test_single_record_scan_with_unknown_byte_keeps_both_edges(tmp_path: Path) -> None:
+    """An exact loop count cannot prove an unknown table byte."""
+    leg, dead = _record_scan_guard(tmp_path, known=False, scan=True)
+    assert not leg.complete
+    assert leg.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+    assert leg.refusal_site is not None and leg.refusal_site.instruction_addr == dead
+
+
+def test_single_record_unreachable_end_preserves_the_census_budget(tmp_path: Path) -> None:
+    """An even stride cannot reach an odd sentinel. Both calls are unreachable."""
+    leg, _ = _record_scan_guard(tmp_path, known=True, scan=True, end=0x183)
+    assert not leg.complete
+    assert leg.failure is Real16InvocationFailure8616.CALLSITE_UNREACHABLE
+
+
+def test_single_record_long_scan_abandons_optional_replay(tmp_path: Path) -> None:
+    """A long even scan needs ordinary convergence with an unproven byte guard."""
+    leg, dead = _record_scan_guard(tmp_path, known=False, scan=True, end=0x780)
+    assert not leg.complete
+    assert leg.failure is Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN, leg.failure
+    assert leg.refusal_site is not None and leg.refusal_site.instruction_addr == dead
+
+
 def test_bound_prefix_prunes_dead_call_edge(tmp_path: Path) -> None:
     """The authentic bound prefix skips only the proven-dead call branch."""
     mz, layout = _bound_mz()

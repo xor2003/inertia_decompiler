@@ -69,6 +69,40 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Selecting a record on a loop exit, 27 December 2026
+
+A six-byte table scan lost the index selected on its final iteration.
+The instruction at the subsequent indirect call could then see a different
+record. The reduced native fixture in
+`tests/ir/test_x86_16_invocation_edge_feasibility.py` first refused the
+direct discriminator and its looped version with `call_boundary_unproven`.
+Both now prove BX and DX equal to 0180h. An unknown discriminator still
+refuses the call. An odd end point with an even stride reports an
+unreachable site. A 256-record unknown scan must retain the unproved
+boundary instead of exhausting the budget on optional precision.
+
+The IR owner recognizes an inner read-only loop with one external entry
+and one exit from its header. It transfers the exterior state along
+proved edges and projects only the observed exit state onto the
+appropriate predecessor. It keeps ordinary snapshots and all other
+predecessors. Both scalar and known-bit walks reserve convergence work
+before each visit. Rebound producers invalidate the snapshot shortcut.
+
+The raw logs are under `.cache/agent-tool-output/handoff-1227.*`.
+The red inputs are `P6ocrr`, `zICaT4`, `hG2Xrr` and `EGUiPm`. Source tests
+passed 142 checks in 47.33 s (`TlfoCT`). Four native artifacts were
+rebuilt, verified and installed together (`1vTQ0G`). The same eight
+modules passed 142 checks in 50.32 s (`8uZqLZ`). Pyright reported zero
+errors or warnings for both loop owners (`JnLxI0`). Scope-wide ty
+still reports 112 edge and 535 invocation diagnostics, previously 165
+and 540 (`xq7hxj`, `UEcVfD`). Ruff reports 19 existing invocation
+diagnostics (`YJx6n4`).
+
+The native Borland replay in `d4PaK5` still exhausted the census at
+20,054 of 20,000. The separate MS C run `Dtkmxn` timed out. Neither
+result earns acceptance. The [remaining blockers](known-issues.md)
+distinguish the two compilers.
+
 ### Reclaiming the guest after a replay, 27 December 2026
 
 The DOSUnit runners held cycles through Unicorn callbacks. A full heap

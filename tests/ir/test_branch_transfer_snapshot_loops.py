@@ -117,3 +117,29 @@ def test_loop_pruning_requires_final_load_observation() -> None:
     assert len(reads) >= 2
     assert not result.infeasible_edges
     assert result.live_blocks == frozenset((0, 10, 40))
+
+
+@pytest.mark.parametrize("variant", ["valid", "interior_entry", "bypass", "write", "call", "stop", "budget"])
+def test_read_only_natural_loop_requires_one_header_exit(variant):
+    """Keep a second incoming edge, side effect or incomplete walk outside the replay."""
+    from dataclasses import replace
+
+    from inertia.ir.real16_guarded_loop8616 import guarded_loops_8616
+
+    blocks = {block.addr: block for block in _inner_branch_loop(1).blocks}
+    if variant == "interior_entry":
+        blocks[0] = replace(blocks[0], successor_addrs=(10, 30))
+    if variant == "bypass":
+        blocks[30] = replace(blocks[30], successor_addrs=(20, 40))
+    if variant in {"write", "call"}:
+        effect = replace(blocks[30].instrs[0], op="STORE" if variant == "write" else "CALL")
+        blocks[30] = replace(blocks[30], instrs=(effect,))
+    budget = [0 if variant == "budget" else 100]
+    loops = guarded_loops_8616(blocks, set(blocks), 0, 30 if variant == "stop" else 40, (), budget)
+    if variant == "valid":
+        assert len(loops) == 1
+        loop = loops[0]
+        assert (loop.header, loop.predecessor, loop.destination) == (20, 10, 40)
+        assert loop.members == {20, 30}
+    else:
+        assert not loops

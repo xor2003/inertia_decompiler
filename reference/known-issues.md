@@ -1,5 +1,22 @@
 # Known issues and acceptance blockers
 
+### EUNION startup and replay, 27 December 2026
+
+The Borland executable with SHA-256
+`ac2478ba1b96dc72781b9b0ccc10a25df4918960f2840bd780a487356cfc9043`
+still fails to prove the startup prefix to 1258h. The focused native
+replay consumed 20,054 of 20,000 units in 13.73 s after setup.
+See `.cache/agent-tool-output/handoff-1227.d4PaK5`. The short read-only
+scan now returns the selected register pair. Closing the startup prefix
+also requires proving conditional callbacks and subsequent visits,
+including the selector after a possible far call.
+
+For MS C the strict suite built and executed the original. Only 115Ch
+and 1110h completed before the decompilation deadline. The earlier
+positive run needs a stable rerun. See
+`.cache/agent-tool-output/cov-1227/run-enum_union-msc51-small-scan1/`. Retain all four function checks,
+the generated rebuild, DOS execution and comparator verdict.
+
 ### DOSUnit replay type checks, 27 December 2026
 
 On the seven guest-lifetime paths, ty returned the same 11 diagnostics

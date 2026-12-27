@@ -1440,6 +1440,8 @@
   "focus": [],
   "consumers": [],
   "quality_sources": [
+    "inertia/ir/real16_comparison_loop8616.py",
+    "inertia/ir/real16_guarded_loop8616.py",
     "inertia/validation/def_use_direct_edges.py",
     "inertia/postprocess/label_snapshot.py",
     "inertia/ir/function_lifecycle.py",

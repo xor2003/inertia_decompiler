@@ -1592,6 +1592,19 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
                "tests/ir/test_real16_prefix_identical_native_rebind.py"),
     ),
     TestOwnershipRule(
+        owner="x86-16-read-only-loop-exit",
+        paths=(
+            "inertia/ir/real16_guarded_loop8616.py",
+            "inertia/ir/real16_comparison_loop8616.py",
+            "inertia/ir/real16_edge_feasibility8616.py",
+        ),
+        tests=(
+            "tests/ir/test_branch_transfer_snapshot_loops.py",
+            "tests/ir/test_x86_16_invocation_edge_feasibility.py",
+            "tests/ir/test_root_load_snapshot.py",
+        ),
+    ),
+    TestOwnershipRule(
         owner="x86-16-feasibility-call-cut",
         paths=("inertia/ir/real16_edge_feasibility8616.py",),
         tests=("tests/ir/test_feasibility_call_cut_state.py",),

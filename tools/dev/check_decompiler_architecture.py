@@ -3723,6 +3723,8 @@ _PROMOTED_TYPED_FILES = (
     "inertia/ir/declared_selector_scoped_callee.py",
     "inertia/ir/entry_jump_transport.py",
     "inertia/ir/entry_projection_mode.py",
+    "inertia/ir/real16_comparison_loop8616.py",
+    "inertia/ir/real16_guarded_loop8616.py",
     "inertia/ir/function_lifecycle.py",
     "inertia/ir/function_readiness_contracts.py",
     "inertia/ir/invocation_indirect_target.py",

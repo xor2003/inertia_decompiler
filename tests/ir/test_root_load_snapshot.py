@@ -484,6 +484,7 @@ def test_ctx_field_replacement_declines_per_call(tmp_path: Path) -> None:
 @pytest.mark.parametrize("source_spies", [False, True], ids=["native-bindings", "source-methods"])
 def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, source_spies: bool) -> None:
     """Every rebound consulted binding keeps the generic observable path."""
+    from inertia.ir import real16_guarded_loop8616 as guard
     from tests.ir.source_module import install_snapshot_spies
     ctx = _world_ctx(tmp_path)
     owner = install_snapshot_spies(monkeypatch, request.module) if source_spies else _domain()
@@ -516,6 +517,18 @@ def test_rebound_binding_declines_per_call(tmp_path: Path, monkeypatch: pytest.M
         (edge, "scalar_instruction_effect_8616"),
         (edge, "_kb_block_exit_8616"),
         (edge, "_completed_transfer_inputs_8616"),
+        (edge, "_changed_entry_8616"),
+        (edge._BranchSnapshotCollector8616, "__call__"),
+        (edge, "_round_observations_8616"),
+        (edge._FeasibilityPublication8616, "finish"),
+        (edge, "_fixpoint_branch_sink_8616"),
+        (guard, "guarded_exit_plan_8616"),
+        (guard, "guarded_loops_8616"),
+        (guard, "_read_only_8616"),
+        (guard, "_backward_body_8616"),
+        (guard.GuardedExitPlan8616, "incoming"),
+        (guard.GuardedExit8616, "replay"),
+        (guard.GuardedWalkBudget8616, "admits"),
         (edge, "_kb_repeat_exit_8616"),
         (edge, "_kb_transfer_effect_8616"),
     ]

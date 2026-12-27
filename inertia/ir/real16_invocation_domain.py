@@ -120,7 +120,7 @@ import operator
 import re
 import time
 import typing
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import field, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
@@ -1528,7 +1528,7 @@ class _PathCensusContext8616:
     #: state was proven under.
     callsite_memory: PathMemory8616 | None
     manifest: object
-    machine_bytes: object
+    machine_bytes: MutableMapping[int, bytes]
     native_blocks: object
     checked_stores: cython.longlong
     # One memo and one identity-keyed verdict cache serve every block
@@ -13386,6 +13386,7 @@ def _snapshot_omission_producers_8616() -> tuple[object, ...]:
     repeated-store decoder boundary. It widens no authority: every name is
     checked, never trusted.
     """
+    guarded = kb_owner_8616.guarded_owner_8616
     return (
         *_CANONICAL_FUSED_PRODUCER_BUILDER_8616(),
         _apply_repeated_store_8616,
@@ -13408,6 +13409,23 @@ def _snapshot_omission_producers_8616() -> tuple[object, ...]:
         kb_owner_8616._BranchTransferObservation8616.__init__,
         kb_owner_8616._kb_fixpoint_8616,
         kb_owner_8616._completed_transfer_inputs_8616,
+        kb_owner_8616._changed_entry_8616,
+        kb_owner_8616._BranchSnapshotCollector8616,
+        kb_owner_8616._BranchSnapshotCollector8616.__init__,
+        kb_owner_8616._BranchSnapshotCollector8616.__call__,
+        kb_owner_8616._round_observations_8616,
+        kb_owner_8616._FeasibilityPublication8616,
+        kb_owner_8616._FeasibilityPublication8616.__init__,
+        kb_owner_8616._FeasibilityPublication8616.finish,
+        kb_owner_8616._fixpoint_branch_sink_8616,
+        guarded, guarded.guarded_exit_plan_8616, guarded.guarded_loops_8616,
+        guarded._read_only_8616, guarded._backward_body_8616, guarded._no_service_8616,
+        guarded.GuardedLoop8616, guarded.GuardedLoop8616.__init__,
+        guarded.GuardedExitPlan8616, guarded.GuardedExitPlan8616.__init__,
+        guarded.GuardedExitPlan8616.incoming,
+        guarded.GuardedExit8616, guarded.GuardedExit8616.__init__, guarded.GuardedExit8616.replay,
+        guarded.GuardedWalkBudget8616, guarded.GuardedWalkBudget8616.__init__,
+        guarded.GuardedWalkBudget8616.start, guarded.GuardedWalkBudget8616.admits,
         kb_owner_8616._KbFixpointResult8616,
         kb_owner_8616._KbFixpointResult8616.__init__,
         kb_owner_8616._kb_ready_entry_8616,
