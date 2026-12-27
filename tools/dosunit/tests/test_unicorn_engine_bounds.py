@@ -218,3 +218,29 @@ def test_nonpositive_bound_refuses_before_construction() -> None:
     """A zero bound is a typed refusal; no engine is constructed."""
     with pytest.raises(EngineArenaRefusal, match="must be positive"):
         make_guest(UC_ARCH_X86, UC_MODE_16, tcg_buffer_bytes=0)
+
+
+@pytest.mark.parametrize("promote", [False, True])
+@pytest.mark.parametrize("mode", [UC_MODE_16, UC_MODE_32])
+def test_collect_guest_cycles_retains_fallback_for_promoted_hooks(mode, promote):
+    """Release the exact engine even if an intervening collection aged its hooks."""
+    import gc
+    import weakref
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        guest = make_guest(UC_ARCH_X86, mode)
+        guest.hook_add(UC_HOOK_CODE, lambda *_: None)
+        if promote:
+            gc.collect()
+        reference = weakref.ref(guest)
+        del guest
+        before = gc.get_stats()[-1]["collections"]
+        unicorn_engine.collect_guest_cycles(reference)
+        assert reference() is None
+        if not promote:
+            assert gc.get_stats()[-1]["collections"] == before
+    finally:
+        if enabled:
+            gc.enable()

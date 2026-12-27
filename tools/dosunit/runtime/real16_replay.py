@@ -12,7 +12,7 @@ test evidence and never promotes any proof status.
 
 from __future__ import annotations
 
-import gc
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -51,6 +51,7 @@ from tools.dosunit.runtime.replay_capture_model import (
     resolve_capture_status,
 )
 from tools.dosunit.runtime.replay_machine_inputs import MACHINE_INPUT_INSTRUCTION_IDS, ReplayInstructionReason
+from tools.dosunit.runtime.unicorn_engine import collect_guest_cycles
 
 if TYPE_CHECKING:
     import capstone
@@ -613,8 +614,9 @@ def replay(
     # Hook trampolines reference the guest; without a collection cycle each
     # live guest keeps a large translator reservation and replay runs exhaust
     # the address-space limit after a few vectors.
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result
 
 
@@ -688,6 +690,7 @@ def capture(
         state.instructions, tuple(capture_state.trace), trap, state.detail, mask,
     )
     # Same guest-lifetime rule as replay: release the translator reservation.
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result

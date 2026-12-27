@@ -1,6 +1,6 @@
-"""Layer: dosunit native guest engine construction.
+"""Layer: dosunit native guest engine lifecycle.
 
-Responsibility: create Unicorn engines whose TCG translation arena is bounded
+Responsibility: reclaim replay hook cycles and create Unicorn engines whose TCG translation arena is bounded
 before the first lazy engine operation; refuse loudly when the installed
 binding cannot honour the bound instead of silently keeping the default
 ~1 GiB virtual reservation.
@@ -8,7 +8,9 @@ binding cannot honour the bound instead of silently keeping the default
 
 from __future__ import annotations
 
+import gc
 from typing import TYPE_CHECKING
+from weakref import ReferenceType
 
 if TYPE_CHECKING:
     from unicorn.unicorn_py3.unicorn import Uc, UcError
@@ -69,3 +71,16 @@ def make_guest(arch: int, mode: int, *, tcg_buffer_bytes: int = DEFAULT_TCG_BUFF
     if tcg_buffer_bytes <= 0:
         raise EngineArenaRefusal(f"tcg_buffer_bytes must be positive, got {tcg_buffer_bytes}")
     return _apply_arena_bound(Uc(arch, mode), tcg_buffer_bytes)
+
+
+def collect_guest_cycles(reference: ReferenceType[Uc]) -> None:
+    """Reclaim hook cycles after the replay owner drops its last guest reference.
+
+    Unicorn callbacks can keep the translator arena alive via a cycle. Most
+    engines survive only one short replay. Stop once this engine is gone,
+    escalating to a full collection if the callbacks have been promoted.
+    """
+    for generation in (0, 1, 2):
+        if reference() is None:
+            return
+        gc.collect(generation)

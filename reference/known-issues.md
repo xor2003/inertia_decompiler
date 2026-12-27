@@ -1,5 +1,17 @@
 # Known issues and acceptance blockers
 
+### DOSUnit replay type checks, 27 December 2026
+
+On the seven guest-lifetime paths, ty returned the same 11 diagnostics
+before and after the change (logs `handoff-1227.elTrP5` and
+`handoff-1227.N0JKaO` in `.cache/agent-tool-output/`). Ten concern
+frontend effect payloads declared as object. One concerns an optional
+string-read register. Pyright also reports the ten payload uses and
+three deliberately incomplete arena-control doubles
+(`handoff-1227.a9X8i6`). Keep the malformed-control checks. Closure
+requires typed effect boundaries, the optional register contract and
+a clean run of both checkers. The replay tests pass independently.
+
 ### Mixed width comparison, 27 December 2026
 
 The [nested guard and AX repairs](compiler-coverage-plan.md#nested-guard-entries-and-shared-ax-definitions-27-december-2026)

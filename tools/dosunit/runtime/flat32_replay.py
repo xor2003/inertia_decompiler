@@ -7,7 +7,7 @@ explicit observations; agreement is test evidence and never a symbolic proof.
 
 from __future__ import annotations
 
-import gc
+import weakref
 from dataclasses import dataclass, field
 
 import capstone
@@ -68,6 +68,7 @@ from tools.dosunit.runtime.replay_capture_model import (
     resolve_capture_status,
 )
 from tools.dosunit.runtime.replay_machine_inputs import MACHINE_INPUT_INSTRUCTION_IDS as UNDECLARED_MACHINE_INPUTS
+from tools.dosunit.runtime.unicorn_engine import collect_guest_cycles
 
 UNMODELED_REGISTER_GROUPS: frozenset[int] = frozenset(
     {
@@ -317,8 +318,9 @@ def replay(
     # guest owns a large translator reservation that ordinary Python object
     # counts do not reflect. Finish all observations, then collect before the
     # next independent vector, as the real16 backend already requires.
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result
 
 
@@ -374,8 +376,9 @@ def capture(
         vector.observations,
     )
     # Same guest-lifetime rule as replay: release the translator reservation.
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result
 
 

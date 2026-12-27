@@ -9,8 +9,8 @@ Windows API or a complete Windows loader. Replay never establishes a Z3 proof.
 
 from __future__ import annotations
 
-import gc
 import hashlib
+import weakref
 from dataclasses import dataclass, field
 
 import capstone
@@ -32,7 +32,7 @@ from tools.dosunit.runtime.flat32_replay import _instruction_scope, _written_byt
 from tools.dosunit.runtime.flat32_replay_model import OBSERVABLE_REGISTER_IDS, REGISTER_IDS, MemoryRange
 from tools.dosunit.runtime.pe32_program_boot import PeProgramBoot, _environment_identity
 from tools.dosunit.runtime.real16_program_model import ProgramEvent, ProgramEventKind, ProgramResult, ProgramStatus
-from tools.dosunit.runtime.unicorn_engine import EngineArenaRefusal, make_guest
+from tools.dosunit.runtime.unicorn_engine import EngineArenaRefusal, collect_guest_cycles, make_guest
 
 UNDECLARED_EXTERNAL_IDS: frozenset[int] = frozenset({
     decoded_ids.X86_INS_IN, decoded_ids.X86_INS_OUT,
@@ -262,6 +262,7 @@ def replay_pe_program(
         tuple((item.name, item.region.size) for item in observations), _written_bytes(guest, state.writes),
         tuple(state.events), state.instructions, boot.boot_sha256, identity, state.detail,
     )
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result

@@ -69,6 +69,32 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Reclaiming the guest after a replay, 27 December 2026
+
+The DOSUnit runners held cycles through Unicorn callbacks. A full heap
+collection for every guest also scanned long-lived analysis data. Each
+real16, flat32 and PE replay now keeps a weak reference to its own guest,
+drops the strong reference and stops collecting once that guest is gone.
+The full collection remains available for hooks promoted during execution.
+Neither the translation arena bound nor any replay observation changed.
+
+For a warm, serial source test on Python 3.15, keep 180,000 single-item
+lists live across 14 alternating success and failure DOS resize replays.
+After one warm-up replay and a collection, the measured loop went from
+6.494 s and 14 full collections to 1.341 s and 14 generation-zero
+collections. These times exclude pytest setup. This measures guest
+lifetime cost only. It gives no credit for DOS round trips.
+
+Under `.cache/agent-tool-output/cov-1227/`, the five new lifetime controls
+failed in `warm-ucred.log` and passed in `warm-ucgreen.log`.
+`warm-ucbefore.log` and `warm-ucafter.log` retain the timing counters.
+The wider source selection passed 190 tests in 57.73 s. With CLI coverage,
+the working build passed 224 tests in 97.66 s, including the two child
+address-space pressure controls. One upstream ctypes deprecation warning
+remains. The latter log is `.cache/agent-tool-output/handoff-1227.4wUWcp`.
+Scoped iteration lint exited 0. The type checks remain open as recorded
+in [known issues](known-issues.md).
+
 ### Collecting the architecture checks without starting the CLI, 27 December 2026
 
 Seven static promotion checks loaded the complete decompiler for two

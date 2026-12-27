@@ -11,8 +11,8 @@ No caller frame, return trap, or proof promotion is installed.
 
 from __future__ import annotations
 
-import gc
 import hashlib
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -138,7 +138,7 @@ from tools.dosunit.runtime.real16_video_state_boundary import (
     VIDEO_STATE_BYTES,
     video_state_buffer_refusal,
 )
-from tools.dosunit.runtime.unicorn_engine import make_guest
+from tools.dosunit.runtime.unicorn_engine import collect_guest_cycles, make_guest
 
 if TYPE_CHECKING:
     import capstone
@@ -966,6 +966,7 @@ def replay_program(
                            boot_identity, environment_identity, state.detail, streams, requested_files,
                            () if state.input_runtime is None else tuple(sorted(state.input_runtime.cursors.items())),
                            tuple(state.file_receipts))
+    reference = weakref.ref(guest)
     del guest
-    gc.collect()
+    collect_guest_cycles(reference)
     return result

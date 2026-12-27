@@ -48,6 +48,36 @@ def test_resize_effects_retain_verified_event(paragraphs, ax, bx, carry):
     assert result.exit_code == 0
 
 
+def test_replay_reclaims_new_guest_without_collecting_unrelated_old_cycles(monkeypatch):
+    """A single DOS service call must release its engine without sweeping the whole suite."""
+    import gc
+    import weakref
+
+    import tools.dosunit.runtime.real16_program_replay as replay
+
+    created = []
+    factory = replay.make_guest
+
+    def observe_guest(arch, mode):
+        guest = factory(arch, mode)
+        created.append(weakref.ref(guest))
+        return guest
+
+    monkeypatch.setattr(replay, "make_guest", observe_guest)
+    boot = program_from_mz_bytes(mz(bytes.fromhex("b8004ccd21")), _environment())
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        before = gc.get_stats()[-1]["collections"]
+        result = replay_program(boot)
+        assert result.status is ProgramStatus.TERMINATED
+        assert len(created) == 1 and created[0]() is None
+        assert gc.get_stats()[-1]["collections"] == before
+    finally:
+        if enabled:
+            gc.enable()
+
+
 def test_changed_chain_refuses_instead_of_emitting_success():
     # The PSP owner is 1000h; changing its low byte from zero to one is
     # a real metadata mutation, rather than writing its existing value.
