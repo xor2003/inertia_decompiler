@@ -10,9 +10,9 @@ from collections.abc import Callable
 from types import CodeType
 from typing import cast
 
-from monkeytype.config import DefaultConfig  # pyright: ignore[reportMissingImports]
-from monkeytype.db.base import CallTraceStore  # pyright: ignore[reportMissingImports]
-from monkeytype.db.sqlite import SQLiteStore  # pyright: ignore[reportMissingImports]
+from monkeytype.config import DefaultConfig
+from monkeytype.db.base import CallTraceStore
+from monkeytype.db.sqlite import SQLiteStore
 
 from inertia.cli.monkeytype_tools import MONKEYTYPE_DB_PATH, ensure_monkeytype_dirs, monkeytype_code_filter
 
