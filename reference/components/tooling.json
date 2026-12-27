@@ -16,7 +16,7 @@
   "dependencies": [],
   "guide": "tools/dev/README.md",
   "tests": [
-    "tests/integration/test_mypyc_vex_bundle.py",
+    "tests/integration/test_cython_vex_bundle.py",
     "tools/dev/tests/test_agent_context_check.py",
     "tools/dev/tests/test_agent_test_focus.py",
     "tools/dev/tests/test_architecture_import_attestation.py",

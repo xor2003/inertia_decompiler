@@ -796,14 +796,23 @@ Run the MS C tiny pipeline examples:
 make test-pipeline PYTHON=./.venv/bin/python
 ```
 
-Optional native speedups are available for selected pure-Python modules:
+Cython also supports an isolated build of the measured hotspot modules.
+To check one module and its VEX backend, run the following commands.
 
 ```bash
-python -m pip install ".[mypyc]"
-python tools/dev/build_mypyc.py build_ext --inplace
+nice -n 10 env PYTHON_JIT=1 .venv/bin/python tools/dev/build_cython_vex.py
+nice -n 10 env PYTHON_JIT=1 make cython-smoke PYTHON=.venv/bin/python CYTHON_JOBS=2 CYTHON_MODULES=inertia.cli.sidecar_policy
 ```
 
-If `mypyc` is unavailable, normal `.py` execution is unchanged.
+Omit `CYTHON_MODULES` to build the whole cohort. The import check stages
+an isolated package, verifies the native paths and reuses a successful
+check only for matching inputs. Use `make cython-hotspots` for compilation
+alone. The linter targets run ty and keep native compilation separate.
+
+For reviewed automatic edits use `make lint-iteration FILES="..."` with
+the changed Python paths. The [Ruff policy](reference/ruff-policy.md)
+limits Cython source edits to splitting imports and removing redundant
+parentheses. Review remaining findings manually.
 
 Optimization changes must not reduce semantic quality.
 Use the quality gate before enabling any speed-up path:

@@ -71,8 +71,7 @@ class TerminalDecompileFailure8616:
     message: str
     layer: str
     function_addr: int | None
-    # mypyc resolves unqualified object annotations through module globals.
-    # Qualifying the builtin keeps native and Python dataclass contracts equal.
+    # Keep the builtin unambiguous across native and Python dataclass imports.
     details: builtins.object
 
 
@@ -94,11 +93,8 @@ def normalize_tail_validation_status(
 ) -> TailValidationDisplayOutcome:
     """Normalize a raw tail-validation status string to the owned display outcome.
 
-    Unrecognized, missing, and malformed statuses fail closed to UNCOLLECTED. This
-    is the single owned conversion entry point; callers in other compiled
-    modules must use it instead of the enum constructor because mypyc cannot
-    emit a direct constructor call for a non-native enum across modules when
-    the defining module's IR is loaded from cache.
+    Unrecognized, missing, and malformed statuses fail closed to UNCOLLECTED.
+    Use this entry point so Python and compiled callers share the same fallback.
     """
     if raw_status == "" or raw_status is None:
         return TailValidationDisplayOutcome.UNCOLLECTED

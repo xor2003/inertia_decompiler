@@ -1815,7 +1815,7 @@
   ],
   "lifter": [
     "tools/dev/tests/test_cython_vex_report.py",
-    "tests/integration/test_mypyc_vex_bundle.py",
+    "tests/integration/test_cython_vex_bundle.py",
     "tests/frontend/test_x86_16_aam_fault.py",
     "tests/frontend/test_x86_16_alu_effect_order.py",
     "tests/frontend/test_x86_16_borrow_80286_lifter_corpus.py",
@@ -2032,7 +2032,7 @@
     "tools/compiler_toolchain/tests/test_capture_real16_entry.py"
   ],
   "tooling": [
-    "tests/integration/test_mypyc_vex_bundle.py",
+    "tests/integration/test_cython_vex_bundle.py",
     "tools/dev/tests/test_agent_context_check.py",
     "tools/dev/tests/test_agent_test_focus.py",
     "tools/dev/tests/test_architecture_import_attestation.py",

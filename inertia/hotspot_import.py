@@ -2,7 +2,7 @@
 """Layer: IR import boundary.
 
 Responsibility: select verified native builds for the compiled hotspot cohort
-(the modules listed by ``tools/dev/build_mypyc.TARGET_MODULES``) only when each
+(the modules listed by ``tools.dev.build_cython_hotspots.TARGET_MODULES``) only when each
 module is requested. The authoritative Python sources remain interpretable;
 compiled use is optional acceleration through the shared bundle verifier.
 Owns typed Value, Address, Condition, instruction facts, and lossless normalization

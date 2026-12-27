@@ -45,7 +45,7 @@ never a flag-day rewrite.
   and compact arrays over large polymorphic object graphs.
 - Keep decode and execution tables immutable and module-level. Separate cold
   setup from hot per-instruction paths and avoid repeated parsing or allocation.
-- Make hot loops friendly to the CPython JIT and mypyc: stable value types,
+- Make hot loops friendly to the CPython JIT and Cython with stable value types,
   predictable branches, direct calls, typed collections, and no dependence on
   interpreter frame inspection or unsupported dynamic Python behavior.
 - Keep multiprocessing inputs and results small, immutable, serializable, and

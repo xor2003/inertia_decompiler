@@ -1,4 +1,4 @@
-"""Isolated mypyc trees stage a byte-verified Cython VEX extension bundle."""
+"""Isolated native trees stage a byte-verified Cython VEX extension bundle."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.dev import build_mypyc, mypyc_build_cache
+from tools.dev import cython_import_smoke, native_extensions
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_FILE = REPO_ROOT / "inertia/frontend/x86_16/lifter_backend.py"
@@ -21,6 +21,7 @@ BACKEND_FILE = REPO_ROOT / "inertia/frontend/x86_16/lifter_backend.py"
 
 def _backend():
     spec = importlib.util.spec_from_file_location("vex_backend_contract_bundle_test", BACKEND_FILE)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -72,7 +73,7 @@ def test_stage_isolated_vex_extension_binds_to_copied_source(tmp_path: Path) -> 
     artifact = _write_repo_build(repo_root)
     package_dir = _isolated_package(artifact_root)
 
-    directory = mypyc_build_cache.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root)
+    directory = native_extensions.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root)
 
     bundle = package_dir / BACKEND.PACKAGE_BUNDLE
     staged_extension = bundle / BUNDLE_RELATIVE
@@ -94,7 +95,7 @@ def test_stage_isolated_vex_extension_fails_closed_without_verified_build(tmp_pa
     (bundle / "active.json").write_text("{}")
     (bundle / f"stale{EXTENSION_SUFFIXES[0]}").write_bytes(b"stale")
 
-    assert mypyc_build_cache.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
+    assert native_extensions.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
     assert not bundle.exists()
 
 
@@ -105,7 +106,7 @@ def test_stage_isolated_vex_extension_rejects_diverged_copied_source(tmp_path: P
     _write_repo_build(repo_root, source_bytes=b"# repository source\n")
     package_dir = _isolated_package(artifact_root, source_bytes=b"# diverged copy\n")
 
-    assert mypyc_build_cache.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
+    assert native_extensions.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
     assert BACKEND.verified_packaged_extension_directory(package_dir) is None
 
 
@@ -116,7 +117,7 @@ def test_stage_isolated_vex_extension_refuses_foreign_extension_path(tmp_path: P
     _write_repo_build(repo_root, extension=str(tmp_path / "outside.so"))
     package_dir = _isolated_package(artifact_root)
 
-    assert mypyc_build_cache.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
+    assert native_extensions.stage_isolated_vex_extension(repo_root=repo_root, artifact_root=artifact_root) is None
     assert not (package_dir / BACKEND.PACKAGE_BUNDLE).exists()
 
 
@@ -134,7 +135,7 @@ def test_package_sync_clears_stale_bundle_manifest_but_keeps_native(tmp_path: Pa
     native = bundle / f"stale{EXTENSION_SUFFIXES[0]}"
     native.write_bytes(b"native")
 
-    mypyc_build_cache.sync_isolated_package_sources(
+    native_extensions.sync_isolated_package_sources(
         output_root=artifact_root,
         package_sources={"inertia": source_root},
     )
@@ -158,7 +159,7 @@ def test_import_smoke_identity_tracks_bundle_manifest_and_extension(tmp_path: Pa
     staged_extension.write_bytes(b"native")
 
     def identity() -> str:
-        return mypyc_build_cache.build_mypyc_import_smoke_identity(
+        return native_extensions.build_import_smoke_identity(
             modules=("inertia.frontend.x86_16.lift_86_16",),
             package_sources={"inertia": source_root},
             artifact_root=artifact_root,
@@ -180,8 +181,8 @@ def test_import_smoke_identity_tracks_bundle_manifest_and_extension(tmp_path: Pa
 
 def test_native_smoke_snapshots_migrated_owner_packages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Isolated native imports must carry their canonical frontend/tool owners."""
-    monkeypatch.setattr(build_mypyc, "REPO_ROOT", tmp_path)
-    sources = build_mypyc._isolated_package_sources()
+    monkeypatch.setattr(cython_import_smoke, "REPO_ROOT", tmp_path)
+    sources = cython_import_smoke._isolated_package_sources()
     assert set(sources) == {"inertia", "tools"}
     assert sources["inertia"] == tmp_path / "inertia"
     assert sources["tools"] == tmp_path / "tools"
@@ -189,16 +190,15 @@ def test_native_smoke_snapshots_migrated_owner_packages(tmp_path: Path, monkeypa
 
 def test_native_smoke_identity_tracks_canonical_verifier_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A same-size verifier change invalidates cached native smoke acceptance."""
-    monkeypatch.setattr(build_mypyc, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cython_import_smoke, "REPO_ROOT", tmp_path)
     source = tmp_path / "inertia/frontend/x86_16/lifter_backend.py"
     source.parent.mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'smoke-fixture'\n")
     (tmp_path / "tools" / "dev").mkdir(parents=True)
-    (tmp_path / "tools/dev/mypyc_build_cache.py").write_text("# smoke control fixture\n")
     source.write_bytes(b"# verifier a\n")
-    before = build_mypyc._import_smoke_identity(())
+    before = cython_import_smoke._import_smoke_identity((), tmp_path / "artifacts")
     source.write_bytes(b"# verifier b\n")
-    assert build_mypyc._import_smoke_identity(()) != before
+    assert cython_import_smoke._import_smoke_identity((), tmp_path / "artifacts") != before
 
 
 @pytest.mark.parametrize("package", ["inertia", "tools"])
@@ -207,4 +207,28 @@ def test_migrated_native_artifacts_are_in_source_isolation_scope(tmp_path: Path,
     artifact = tmp_path / package / ("native_owner" + EXTENSION_SUFFIXES[0])
     artifact.parent.mkdir(parents=True)
     artifact.write_bytes(b"native fixture identity")
-    assert mypyc_build_cache.iter_importable_project_extensions(tmp_path) == (artifact,)
+    assert native_extensions.iter_importable_project_extensions(tmp_path) == (artifact,)
+
+
+def test_cython_smoke_requires_exact_current_extension(tmp_path: Path) -> None:
+    """Changing source, native bytes or selected path must prevent smoke admission."""
+    _write_repo_build(tmp_path)
+    output = tmp_path / "copy"
+    source = _isolated_package(output) / "lift_86_16.py"
+    cache = tmp_path / "cache"
+    module = "inertia.frontend.x86_16.lift_86_16"
+    module_cache = cache.joinpath(*module.split("."))
+    module_cache.parent.mkdir(parents=True)
+    (tmp_path / ".cache" / "cython-vex").rename(module_cache)
+    artifact = module_cache / BUNDLE_RELATIVE
+    cython_import_smoke._stage_extension(module, artifact, cache, output)
+    assert (source.parent / artifact.name).read_bytes() == EXTENSION_BYTES
+    with pytest.raises(ValueError, match="Unexpected Cython artifact"):
+        cython_import_smoke._stage_extension(module, tmp_path / artifact.name, cache, output)
+    source.write_bytes(b"# modified source")
+    with pytest.raises(ValueError, match="stale"):
+        cython_import_smoke._stage_extension(module, artifact, cache, output)
+    source.write_bytes(SOURCE_BYTES)
+    artifact.write_bytes(b"different extension")
+    with pytest.raises(ValueError, match="stale"):
+        cython_import_smoke._stage_extension(module, artifact, cache, output)

@@ -393,7 +393,7 @@ def test_changed_public_module_assignment_with_annotation_is_allowed(monkeypatch
 
 
 def test_changed_explicit_type_alias_assignment_is_allowed(monkeypatch, tmp_path):
-    """A ``typing.TypeAliasType`` call is the alias's type: annotating it hides the alias from mypy."""
+    """Keep the explicit ``typing.TypeAliasType`` declaration visible to the type checker."""
     module = _write_module(
         tmp_path / "module.py",
         '"""Module contract."""\n\n'
@@ -411,7 +411,7 @@ def test_changed_explicit_type_alias_assignment_is_allowed(monkeypatch, tmp_path
 
 
 def test_only_simple_named_typevar_declarations_supply_their_own_type(monkeypatch, tmp_path):
-    """Preserve mypyc-compatible TypeVar declarations and reject lookalike values."""
+    """Preserve simple TypeVar declarations and reject lookalike values."""
     module = _write_module(
         tmp_path / "module.py",
         "import typing\n"

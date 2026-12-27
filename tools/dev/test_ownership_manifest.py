@@ -183,7 +183,16 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         owner="required-cython-lifter-backend",
         paths=('inertia/frontend/x86_16/lifter_backend.py', 'inertia/frontend/x86_16/lifter_backend_selection.py'),
         tests=("tests/frontend/test_lifter_backend.py",
-               "tests/integration/test_mypyc_vex_bundle.py",),
+               "tests/integration/test_cython_vex_bundle.py",),
+    ),
+    TestOwnershipRule(
+        owner="cython-native-imports",
+        paths=(
+            "tools/dev/build_cython_hotspots.py",
+            "tools/dev/cython_import_smoke.py",
+            "tools/dev/native_extensions.py",
+        ),
+        tests=("tools/dev/tests/test_parallel_job_defaults.py", "tests/integration/test_cython_vex_bundle.py"),
     ),
     TestOwnershipRule(
         owner="dosunit-native-strict-policy",

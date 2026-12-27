@@ -209,8 +209,7 @@ def _selector_failure_8616(
     """
     if type(selector) is not structured_c.CVariable:
         return _F8616.SELECTOR_IDENTITY_MISMATCH
-    # Preserve exact-class admission at the foreign codegen boundary; MyPy
-    # does not narrow an object from a type(...) identity comparison.
+    # Preserve exact-class admission at the foreign codegen boundary.
     checked_selector = cast(structured_c.CVariable, selector)
     if (
         checked_selector.codegen is not codegen

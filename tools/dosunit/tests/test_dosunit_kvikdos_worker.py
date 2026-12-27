@@ -9,10 +9,8 @@ continues per vector.
 The protocol surface is exercised against ``fake_vm_worker.py``, a real child
 process speaking the same wire protocol with scripted crash/hang/garbage
 modes -- containment is proven by an actual process exit, not by mocks.
-Real libkvikdos coverage is marked ``requires_kvm`` and deferred to the
-parent's native acceptance run (/dev/kvm absent in this sandbox).
+Real libkvikdos coverage runs separately under the ``requires_kvm`` marker.
 """
-# mypy: disable-error-code="untyped-decorator"
 
 from __future__ import annotations
 

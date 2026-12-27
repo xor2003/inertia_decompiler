@@ -1,10 +1,45 @@
 # Known issues and acceptance blockers
 
+### Native builds and Python isolation, 27 December 2026
+
+Cython builds are explicit. The two ty scopes and the read-only lint
+gates remain separate. A warm Cython build previously republished
+`active.json` without the extension path or digest. The A → B → A test
+now asks the runtime verifier to admit the artifact and compares the
+complete manifest with the cold build. Invalid JSON shapes, non-UTF-8
+bytes and Boolean receipt versions cannot authorize reuse.
+
+The source quality guard also inherited native VEX and hotspot settings.
+Four controls failed before repair. The child now explicitly selects
+Python, and a possible cached backend prevents folding both runs into
+one. The isolated import check rejects inputs changed during the run.
+An initial rejection recorded no changed-file identity. A repeat on
+stable sources imported the verified VEX bundle and
+`inertia.cli.sidecar_policy`. Checking the same cohort took 8.17 s after
+a 53.76 s import. The final single-module recheck passed in 64.71 s.
+The remaining 38 hotspot builds were not certified by this check.
+
+The native subset passed 231 tests after all nine touched modules were
+rebuilt. In the intermediate source configuration the deployment test
+that blocks the Cython package failed while loading a Python annotation
+module. The source runtime requires the package. The deployment check
+remains mandatory. The nine files retain 13 Ruff and 73 ty findings.
+The 18 modules with automatic edits passed 129 and 157 focused checks
+in both source and compiled modes. Their syntax trees matched after
+normalizing split imports. Ruff dropped from 158 to 136 findings, with
+all 20 permitted automatic fixes consumed. The same 624 ty diagnostics
+remain. These are tooling checks and do not close any DOS matrix row.
+
+Integration logs in `.cache/agent-tool-output/` include
+`handoff-1227.X3wpOQ`, `EFyKP5`, `Vzaboz`, `8Huesr`, `NtsqDr`,
+`uLBn1d`, `Hj2rn9`, `OR6vzX`, `IwzB3C`, `zLZ9zn`, `GgD4MZ`,
+`GTQ0XR`, `NrcDC5`, `hDT4Or`, `uYzF1m` and `I8BPGH`.
+
 ### Type checking and architecture gates, 27 December 2026
 
 Make and CI now use ty for both scopes. The project interpreter is
-explicit in every recipe. The promoted set includes DCE. The separate
-compiler check still builds with mypyc. With ty 1.4.0 and warnings fatal,
+explicit in every recipe. The promoted set includes DCE. Native
+builds use Cython separately. With ty 1.4.0 and warnings fatal,
 `make ty` reported 20,060 diagnostics in 30.16 s and `make ty-all`
 reported 21,882 in 43.36 s. Both exited 2. These scopes overlap.
 The broadest concentrations are in Lowering, CLI and IR. Logs

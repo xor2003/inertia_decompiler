@@ -635,8 +635,8 @@ def _implementation_constant_8616(value: object, depth: cython.longlong = 0) -> 
     if isinstance(value, FunctionType):
         return _function_implementation_constant_8616(value, depth + 1)
     if callable(value) and not isinstance(value, type):
-        # Compiled extension callables (Cython/mypyc) carry no code object;
-        # closure cells over them bind through the implementation digest.
+        # Native callables can lack a Python code object.
+        # Closure cells over them bind through the implementation digest.
         encoded = _implementation_digest_8616(value)
         if isinstance(encoded, str):
             return "impl:" + encoded
@@ -719,11 +719,9 @@ def _implementation_collection_8616(value: object, depth: cython.longlong) -> ob
 def _implementation_digest_8616(producer: object) -> object:
     """Bind Python code/defaults or a defining module; unknown is not proof.
 
-    Compiled extension callables (Cython ``ccall``/``cpdef`` and mypyc
-    builders) have no Python code object; their identity binds the defining
-    module's loaded file bytes — the exact unit that executes — together
-    with the qualified name, exactly as the class digest already binds a
-    class through its module file.
+    For Cython extension callables, bind the defining module's loaded
+    bytes and the qualified name. This also covers native callables
+    without a Python code object.
     """
     payload: object
     if isinstance(producer, FunctionType):

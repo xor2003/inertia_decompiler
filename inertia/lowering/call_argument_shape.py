@@ -282,7 +282,7 @@ def exact_call_return_pair_shape_evidence_8616(
             and high_source[2:3] == ("ax",)
         )
         if is_return_pair:
-            # Narrow the two optional sources together for mypyc.
+            # Narrow the two optional sources together before consuming either.
             assert low_source is not None and high_source is not None
             push_order_widths.append(4)
             push_order_sources.append((low_source, high_source))

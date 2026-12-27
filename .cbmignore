@@ -1,2 +1,2 @@
-# Generated mypyc/native build outputs duplicate their Python source owners.
+# Generated Cython/native build outputs duplicate their Python source owners.
 build/

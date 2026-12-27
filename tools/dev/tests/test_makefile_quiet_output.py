@@ -297,7 +297,7 @@ def test_parallel_lint_gates(tmp_path: Path, target: str) -> None:
         f"\t@test $@ != {ruff}\n"
         f"{other}:\n\t@touch {tmp_path}/continued\n"
         f"vulture: ; @touch {tmp_path}/vulture\n"
-        "mypyc lizard lizard-dev: ; @true\n",
+        "lizard lizard-dev: ; @true\n",
         encoding="utf-8",
     )
     result = subprocess.run(

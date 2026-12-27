@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
@@ -21,30 +22,51 @@ from tools.dev.benchmark_optimization_quality_guard import (
 )
 
 
-def test_makefile_serializes_mypyc_artifact_mutators() -> None:
+def test_makefile_serializes_native_artifact_mutators() -> None:
+    """Building extensions and parking them must share a process lock."""
     makefile = (Path(__file__).parents[2] / "Makefile").read_text(encoding="utf-8")
+    assert "NATIVE_ARTIFACT_LOCK ?= $(CURDIR)/.cache/locks/native-artifacts.lock" in makefile
+    for tool in ("build_cython_hotspots", "benchmark_optimization_quality_guard"):
+        commands = [line for line in makefile.splitlines() if f"$(PYTHON) tools/dev/{tool}.py" in line]
+        assert commands
+        assert all('flock "$(NATIVE_ARTIFACT_LOCK)"' in line for line in commands)
 
-    assert "MYPYC_ARTIFACT_LOCK ?= $(CURDIR)/.cache/locks/mypyc-artifacts.lock" in makefile
-    assert makefile.count('\tmkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"') == 5
-    assert (
-        makefile.count(
-            'flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/build_mypyc.py'
-        )
-        == 2
+
+@pytest.mark.parametrize("cache", ["cython-vex", "cython-hotspots/inertia/cli/work_items"])
+def test_quality_guard_distinguishes_cached_native_modules(tmp_path: Path, cache: str) -> None:
+    """A potential cached extension cannot justify skipping the source run."""
+    manifest = tmp_path / ".cache" / cache / "active.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}", encoding="utf-8")
+    assert not _execution_modes_are_equivalent(DecompileMode.PURE_PYTHON, DecompileMode.DEFAULT, tmp_path)
+
+
+@pytest.mark.parametrize("mode", [DecompileMode.PURE_PYTHON, DecompileMode.DEFAULT])
+def test_quality_guard_selects_backends_in_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: DecompileMode,
+) -> None:
+    """Cached Cython extensions must not contaminate the Python baseline."""
+    script = tmp_path / "record_backends.py"
+    script.write_text(
+        'import os\nprint(os.environ["INERTIA_VEX_BACKEND"], os.environ["INERTIA_HOTSPOT_BACKEND"])\n',
+        encoding="utf-8",
     )
-    assert (
-        makefile.count(
-            'flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py'
-        )
-        == 3
-    )
+    monkeypatch.setattr(quality_guard, "DECOMPILE_SCRIPT", script)
+    monkeypatch.setenv("INERTIA_VEX_BACKEND", "cython")
+    monkeypatch.setenv("INERTIA_HOTSPOT_BACKEND", "auto")
+    request = quality_guard.DecompileRunRequest(tmp_path / "prog.exe", (), 15, tmp_path, Path(sys.executable), tmp_path)
+    result = quality_guard._run_decompile(mode=mode, request=request)
+    assert result.returncode == 0
+    assert result.diagnostics_directory is not None
+    stdout = (result.diagnostics_directory / "decompiler.stdout.log").read_text(encoding="utf-8")
+    assert stdout.strip() == ("python python" if mode is DecompileMode.PURE_PYTHON else "cython auto")
 
 
 def test_quality_guard_scopes_and_restores_python_extensions(tmp_path) -> None:
     suffix = EXTENSION_SUFFIXES[0]
     root_extension = tmp_path / f"root{suffix}"
     package_extension = tmp_path / "inertia" / "cli" / f"package{suffix}"
-    cache_extension = tmp_path / ".cache" / "mypyc" / "lib" / f"cached{suffix}"
+    cache_extension = tmp_path / ".cache" / "cython-tree" / "inactive" / f"cached{suffix}"
     unrelated_library = tmp_path / "borrow" / "libcapstone.so"
     stale_neighbor = root_extension.with_name(f"{root_extension.name}.disabled")
     for path in (root_extension, package_extension, cache_extension, unrelated_library):
@@ -68,7 +90,7 @@ def test_quality_guard_scopes_and_restores_python_extensions(tmp_path) -> None:
 
 
 def test_quality_guard_reuses_modes_only_without_importable_extensions(tmp_path) -> None:
-    cache_extension = tmp_path / ".cache" / "mypyc" / "lib" / f"cached{EXTENSION_SUFFIXES[0]}"
+    cache_extension = tmp_path / ".cache" / "cython-tree" / "inactive" / f"cached{EXTENSION_SUFFIXES[0]}"
     cache_extension.parent.mkdir(parents=True)
     cache_extension.write_bytes(b"cached")
 

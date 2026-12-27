@@ -353,12 +353,17 @@ def test_type_checks_use_ty_for_promoted_files_and_the_whole_tree() -> None:
     dependencies = {Requirement(spec).name.lower() for spec in config["project"]["optional-dependencies"]["dev"]}
     assert "ty" in dependencies
     assert "inertia" in config["tool"]["ty"]["src"]["include"]
-    assert "pyright" not in config["tool"]
-    assert "pyright" not in dependencies
+    groups = config["project"]["optional-dependencies"]
+    assert "cython" in {Requirement(spec).name.lower() for spec in groups["cython"]}
+    retired = {"pyright", "mypy", "mypyc"}
+    assert retired.isdisjoint(groups)
+    assert retired.isdisjoint(config["tool"])
+    assert retired.isdisjoint(dependencies)
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     workflow = (REPO_ROOT / ".github/workflows/ci-x86-16.yml").read_text(encoding="utf-8")
-    assert "pyright" not in makefile.lower()
-    assert "pyright" not in workflow.lower()
+    for name in retired:
+        assert name not in makefile.lower()
+        assert name not in workflow.lower()
     matrix = yaml.safe_load(workflow)["jobs"]["x86_16_tests"]["strategy"]["matrix"]
     assert {"ty", "ty-all"} <= set(matrix["target"])
 

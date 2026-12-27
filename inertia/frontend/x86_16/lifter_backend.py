@@ -58,7 +58,7 @@ def verified_extension_directory(root: Path) -> Path | None:
 def verified_packaged_extension_directory(package_dir: Path) -> Path | None:
     """Return a verified extension bundled beside an isolated copied lifter.
 
-    Flat package copies such as the isolated mypyc import tree carry no
+    Flat package copies such as the isolated Cython import tree carry no
     repository ``.cache`` layout. A staged bundle mirrors the same manifest
     contract inside the copied package directory, and ``source_sha256`` must
     match the copied ``lift_86_16.py`` bytes rather than the repository source.

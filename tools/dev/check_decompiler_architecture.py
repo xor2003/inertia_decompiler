@@ -1481,7 +1481,7 @@ _DECOMPILER_MAP_FORBIDDEN_MARKERS = (
 
 _MAKEFILE_MARKERS = (
     "check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files",
-    "$(call run-linters,ruff-all,ty-all mypyc type-ratchet-changed)",
+    "$(call run-linters,ruff-all,ty-all type-ratchet-changed)",
     "check-all: linters-all architecture-check agent-context-check test-ownership-check pytest-all",
     "$(PYTHON) tools/dev/check_changed_non_test_types.py $(TYPE_RATCHET_SELECTED_FILES)",
     "QA_CHANGED_TYPED_FILES := $(filter $(QA_TYPED_FILES),$(PY_CHANGED_FILES))",

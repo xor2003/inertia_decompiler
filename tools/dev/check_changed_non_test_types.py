@@ -280,8 +280,7 @@ def _changed_enum_members_missing_string_values(path: Path, review: _ModuleRevie
 def _is_explicit_type_alias(stmt: ast.Assign) -> bool:
     """Return whether the assignment declares a type alias through ``TypeAliasType``.
 
-    Annotating such an assignment turns the alias into a plain variable for
-    mypy, so the explicit call is its type annotation.
+    Type checkers use the explicit call to distinguish an alias from a variable.
     """
 
     call = stmt.value
@@ -296,7 +295,7 @@ def _is_explicit_type_alias(stmt: ast.Assign) -> bool:
 def _is_explicit_type_variable(stmt: ast.Assign) -> bool:
     """Recognize a named typing.TypeVar declaration that must be unannotated.
 
-    Both ty and mypyc require a simple assignment. A factory on another
+    ty requires a simple assignment. A factory on another
     object, a mismatched declared name or an unpacking is not a declaration.
     """
     match stmt:

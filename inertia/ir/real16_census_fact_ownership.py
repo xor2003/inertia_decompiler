@@ -122,9 +122,8 @@ class _OwnedFacts8616(set[CensusFact8616]):
         self._edit()
         super().symmetric_difference_update(other)
 
-    # Builtin in-place operators return this same instance. MyPy additionally
-    # compares them with the widening non-mutating operators, whose generic
-    # result cannot describe that identity. Preserve the runtime set contract.
+    # In-place set operations preserve this instance and its ownership hooks.
+    # The wider result type of a non-mutating union cannot capture that identity.
     def __ior__(self, other: Set[object]) -> Self:  # type: ignore[override]
         """Preserve builtin operator admission and invalidate on mutation."""
         self._edit()

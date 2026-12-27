@@ -87,8 +87,7 @@ __all__ = [
 
 
 # The node is an angr structured-codegen object.  Keep this dynamic only at
-# the third-party AST boundary; mypyc cannot import a dataclass field typed as
-# the builtin ``object`` in this package.
+# the third-party AST boundary.
 OpaqueValidationNode8616 = typing.TypeAliasType("OpaqueValidationNode8616", Any)  # noqa: UP040 - Cython cannot parse PEP 695 type statements.
 
 

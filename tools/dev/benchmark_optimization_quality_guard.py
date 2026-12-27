@@ -31,10 +31,10 @@ from inertia.cli.acceptance_scorecard import (  # noqa: E402
     measure_x86_16_codegen_quality_8616,
     measure_x86_16_function_quality_8616,
 )
-from tools.dev.mypyc_build_cache import (  # noqa: E402
+from tools.dev.native_extensions import (  # noqa: E402
     disable_importable_project_extensions as _disable_repo_extension_modules,
 )
-from tools.dev.mypyc_build_cache import (  # noqa: E402
+from tools.dev.native_extensions import (  # noqa: E402
     iter_importable_project_extensions as _iter_repo_extension_modules,
 )
 
@@ -202,7 +202,12 @@ def _execution_modes_are_equivalent(
     compared_modes = frozenset((baseline_mode, candidate_mode))
     if compared_modes != frozenset((DecompileMode.DEFAULT, DecompileMode.PURE_PYTHON)):
         return False
-    return not _iter_repo_extension_modules(repo_root)
+    if _iter_repo_extension_modules(repo_root):
+        return False
+    cache = repo_root / ".cache"
+    if (cache / "cython-vex" / "active.json").is_file():
+        return False
+    return not any((cache / "cython-hotspots" / "inertia").rglob("active.json"))
 
 
 def _persist_run_streams_8616(
@@ -244,6 +249,8 @@ def _run_decompile(
     start = time.perf_counter()
     context: contextlib.AbstractContextManager[None]
     if mode is DecompileMode.PURE_PYTHON:
+        env["INERTIA_VEX_BACKEND"] = "python"
+        env["INERTIA_HOTSPOT_BACKEND"] = "python"
         context = _disable_repo_extension_modules(request.repo_root)
     else:
         context = contextlib.nullcontext()

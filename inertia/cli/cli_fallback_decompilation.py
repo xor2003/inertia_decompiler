@@ -124,10 +124,8 @@ _SIDECAR_SLICE_DECOMPILE_TIMEOUT_CAP_8616 = 24
 _SIDECAR_SLICE_RUNNER_TIMEOUT_CAP_8616 = 30
 _SIDECAR_SLICE_MAX_INSTRUCTION_BYTES_8616 = 0x800
 
-# Imported decompilation entry point: keep its public result contract explicit
-# when global mypy checks this CLI module without following every import. The
-# forwarding function intentionally resolves the module global on each call so
-# tests and integrations can replace the decompilation boundary.
+# Keep the imported result contract explicit. Resolve the module global on
+# each call so tests and integrations can replace the decompilation boundary.
 _DecompileFunctionWithStats = Callable[
     ..., tuple[str, str, str | None, int, int, float, TerminalDecompileFailure8616 | None]
 ]

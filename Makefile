@@ -42,8 +42,8 @@ PY_FILES := $(filter %.py,$(FILES))
 PYTEST_FILES := $(filter tests/%.py,$(PY_FILES)) $(foreach f,$(filter tools/%.py,$(PY_FILES)),$(if $(findstring /tests/,$(f)),$(f)))
 PY_CHANGED_FILES := $(shell { git diff --name-only -- '*.py'; git ls-files --others --exclude-standard -- '*.py'; } | sort -u)
 LINT_JOBS ?= $(PARALLEL_JOBS)
-MYPYC_JOBS ?= $(PARALLEL_JOBS)
-MYPYC_ARTIFACT_LOCK ?= $(CURDIR)/.cache/locks/mypyc-artifacts.lock
+CYTHON_JOBS ?= $(PARALLEL_JOBS)
+NATIVE_ARTIFACT_LOCK ?= $(CURDIR)/.cache/locks/native-artifacts.lock
 TEST_PIPELINE_LOCK ?= $(CURDIR)/.cache/locks/test-pipeline.lock
 PIPELINE_WORKERS ?= $(PARALLEL_JOBS)
 INERTIA_ALLOW_PARALLEL_MSC6_WORKERS ?= 1
@@ -376,7 +376,7 @@ LINTERS_DEV_TY_FILES += \
 LINTERS_DEV_LIZARD_PATHS ?= inertia/cli/decompile_file_summary.py
 BASTA ?= npx --yes basta@0.3.0
 
-.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix ty ty-dev ty-files ty-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev lizard-ada test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
+.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix ty ty-dev ty-files ty-all cython-hotspots cython-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev lizard-ada test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
 
 quality: linters type-ratchet-changed decompiler-check decomp-opt-regression-suite
 
@@ -401,10 +401,10 @@ $(MAKE) -k -j$(LINT_JOBS) $(if $(strip $(RUFF_FIX)),,$(1)) $(2) PYTHON="$(PYTHON
 endef
 
 linters:
-	+$(call run-linters,ruff,ty mypyc unused-python-files lizard)
+	+$(call run-linters,ruff,ty unused-python-files lizard)
 
 linters-dev linters-dev-locked linters-hard:
-	+$(call run-linters,ruff,ty-dev mypyc unused-python-files lizard-dev)
+	+$(call run-linters,ruff,ty-dev unused-python-files lizard-dev)
 
 .PHONY: lint-iteration ruff-policy-check
 ruff-policy-check:
@@ -431,7 +431,7 @@ linters-files:
 
 .PHONY: linters-all
 linters-all:
-	+$(call run-linters,ruff-all,ty-all mypyc type-ratchet-changed)
+	+$(call run-linters,ruff-all,ty-all type-ratchet-changed)
 
 check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files
 
@@ -1197,10 +1197,12 @@ QA_TYPED_FILES := \
 	tools/dev/collect_monkeytype_pytest.py \
 	tools/dev/apply_monkeytype_annotations.py \
 	tools/dev/export_monkeytype_stubs.py \
-	tools/dev/build_mypyc.py \
+	tools/dev/build_cython_hotspots.py \
 	tools/dev/build_cython_vex.py \
 	tools/dev/benchmark_cython_vex.py \
-	tools/dev/mypyc_build_cache.py \
+	tools/dev/benchmark_optimization_quality_guard.py \
+	tools/dev/cython_import_smoke.py \
+	tools/dev/native_extensions.py \
 	tools/dev/agent_context_check.py \
 	tools/dev/agent_test_focus.py \
 	tools/dev/batch_decompile_procs.py \
@@ -2032,10 +2034,12 @@ QA_RUFF_TARGETS := \
 	tools/dev/collect_monkeytype_pytest.py \
 	tools/dev/apply_monkeytype_annotations.py \
 	tools/dev/export_monkeytype_stubs.py \
-	tools/dev/build_mypyc.py \
+	tools/dev/build_cython_hotspots.py \
 	tools/dev/build_cython_vex.py \
 	tools/dev/benchmark_cython_vex.py \
-	tools/dev/mypyc_build_cache.py \
+	tools/dev/benchmark_optimization_quality_guard.py \
+	tools/dev/cython_import_smoke.py \
+	tools/dev/native_extensions.py \
 	tools/dev/agent_context_check.py \
 	tools/dev/agent_test_focus.py \
 	tools/dev/batch_decompile_procs.py \
@@ -2222,6 +2226,7 @@ QA_RUFF_TARGETS := \
 	tests/cli/test_function_work_item_contract.py \
 	tools/dev/tests/test_pytest_profile.py \
 	tools/dev/tests/test_parallel_job_defaults.py \
+	tools/dev/tests/test_build_cython_vex_receipts.py \
 	tools/dev/tests/test_pytest_partitioned.py \
 	tools/dev/tests/test_pytest_dynamic_schedule.py \
 	tools/dev/tests/test_pytest_process_metrics.py \
@@ -2951,6 +2956,7 @@ QA_PYTEST_TARGETS := \
 	tests/lowering/test_x86_16_near_pointer_index_binding.py \
 	tests/lowering/test_x86_16_annotation_argument_identity.py \
 	tools/dev/tests/test_parallel_job_defaults.py \
+	tools/dev/tests/test_build_cython_vex_receipts.py \
 	tools/dev/tests/test_pytest_partitioned.py \
 	tools/dev/tests/test_pytest_process_metrics.py \
 	tools/dev/tests/test_pytest_resource_scheduler.py \
@@ -4657,8 +4663,8 @@ QA_RUFF_TARGETS += tools/dosunit/compare/real16_control_targets.py tools/dosunit
 QA_PYTEST_TARGETS += tools/dosunit/tests/test_real16_control_boundary.py tools/dosunit/tests/test_real16_control_target_proof.py
 
 # Source-bound native lifter bundles and initialized MZ boot provenance.
-QA_RUFF_TARGETS += tests/integration/test_mypyc_vex_bundle.py tools/dosunit/tests/test_real16_boot_provenance.py
-QA_PYTEST_TARGETS += tests/integration/test_mypyc_vex_bundle.py tools/dosunit/tests/test_real16_boot_provenance.py
+QA_RUFF_TARGETS += tests/integration/test_cython_vex_bundle.py tools/dosunit/tests/test_real16_boot_provenance.py
+QA_PYTEST_TARGETS += tests/integration/test_cython_vex_bundle.py tools/dosunit/tests/test_real16_boot_provenance.py
 
 # Checked flat32 call-loop owner and bounded capture controls.
 QA_TYPED_FILES += tools/dosunit/compare/flat32_loop_calls.py
@@ -5080,13 +5086,11 @@ ty-files:
 ty-all:
 	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) --python "$(TY_PYTHON)"
 
-mypyc:
-	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
-	flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/build_mypyc.py --jobs $(MYPYC_JOBS)
+# Cython builds are explicit. A lint run must not modify native imports.
+cython-hotspots cython-smoke:
+	mkdir -p "$(dir $(NATIVE_ARTIFACT_LOCK))"
+	flock "$(NATIVE_ARTIFACT_LOCK)" $(PYTHON) tools/dev/build_cython_hotspots.py --jobs $(CYTHON_JOBS) $(foreach mod,$(CYTHON_MODULES),--module $(mod)) $(if $(filter cython-smoke,$@),--smoke)
 
-mypyc-smoke:
-	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
-	flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/build_mypyc.py --jobs $(MYPYC_JOBS)
 
 vulture:
 	$(Q)$(PYTHON) -m vulture $(QA_TYPED_FILES)
@@ -5175,7 +5179,7 @@ sortdemo-selftest:
 	$(PYTHON) tools/dev/build_sortdemo_selftest.py --clean
 
 # Compare one deterministic validated artifact per corpus binary. Functional
-# coverage belongs to test-pipeline; this gate isolates pure-Python vs mypyc quality.
+# coverage belongs to test-pipeline; this gate isolates pure-Python vs Cython quality.
 DECOMP_OPT_REGRESSION_ARGS ?= --max-functions 1 -q
 DECOMP_OPT_REGRESSION_TIMEOUT ?= 180
 DECOMP_OPT_REGRESSION_BINARIES ?= \
@@ -5198,24 +5202,24 @@ decomp-opt-regression-inputs:
 	fi
 
 decomp-opt-regression:
-	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
-	flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py examples/build_msc6/CMP16.EXE -- $(DECOMP_OPT_REGRESSION_ARGS)
+	mkdir -p "$(dir $(NATIVE_ARTIFACT_LOCK))"
+	flock "$(NATIVE_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py examples/build_msc6/CMP16.EXE -- $(DECOMP_OPT_REGRESSION_ARGS)
 
 decomp-opt-regression-suite: decomp-opt-regression-inputs
-	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
+	mkdir -p "$(dir $(NATIVE_ARTIFACT_LOCK))"
 	@for binary in $(DECOMP_OPT_REGRESSION_BINARIES); do \
 		echo "/* decompilation quality guard: $$binary */"; \
-		flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py "$$binary" \
+		flock "$(NATIVE_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py "$$binary" \
 			--mode-timeout $(DECOMP_OPT_REGRESSION_TIMEOUT) \
 			-- $(DECOMP_OPT_REGRESSION_ARGS) \
 			|| exit $$?; \
 	done
 
 decomp-opt-regression-thread:
-	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"
+	mkdir -p "$(dir $(NATIVE_ARTIFACT_LOCK))"
 	@for binary in $(DECOMP_OPT_REGRESSION_BINARIES); do \
 		echo "/* decompilation quality guard (thread timeout lanes): $$binary */"; \
-		INERTIA_FORCE_TIMEOUT_LANES_THREAD=1 flock "$(MYPYC_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py "$$binary" \
+		INERTIA_FORCE_TIMEOUT_LANES_THREAD=1 flock "$(NATIVE_ARTIFACT_LOCK)" $(PYTHON) tools/dev/benchmark_optimization_quality_guard.py "$$binary" \
 			--mode-timeout $(DECOMP_OPT_REGRESSION_TIMEOUT) \
 			-- $(DECOMP_OPT_REGRESSION_ARGS) \
 			|| exit $$?; \

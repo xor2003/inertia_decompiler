@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer: Tooling/build.
 
-Responsibility: compile the mypyc hotspot cohort (``build_mypyc.TARGET_MODULES``)
+Responsibility: compile the measured hotspot cohort
 in pure Python mode through the shared ``build_cython_vex`` machinery. Generated
 C, objects, extensions and manifests stay under ignored
 ``.cache/cython-hotspots/<module-path>/``; every Python source remains
@@ -23,6 +23,47 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 CACHE_ROOT: Path = ROOT / ".cache/cython-hotspots"
 COHORT_SCHEMA: int = 1
+TARGET_MODULES: list[str] = [
+    "inertia.lowering.callsite_prototype_declarations",
+    "inertia.lowering.callsite_prototype_seeding",
+    "inertia.lowering.stack_prototype_materialization",
+    "inertia.lowering.terminal_return_expressions",
+    "inertia.lowering.terminal_call_return_types",
+    "inertia.lowering.terminal_register_return_types",
+    "inertia.lowering.terminal_register_return_values",
+    "inertia.lowering.unused_void_return_types",
+    "inertia.structuring.call_return_conditions",
+    "inertia.lowering.call_argument_shape",
+    "inertia.lowering.call_argument_state",
+    "inertia.lowering.call_return_selectors",
+    "inertia.lowering.call_return_stack_stores",
+    "inertia.validation.validation_calls",
+    "inertia.validation.validation_dataflow",
+    "inertia.lowering.return_type_evidence",
+    "inertia.validation.validation_predicates",
+    "inertia.validation.validation_control_flow",
+    "inertia.validation.validation_required_memory_effects",
+    "inertia.lowering.callee_pointer_contracts",
+    "inertia.lowering.callee_pointer_evidence",
+    "inertia.lowering.callee_argument_count_evidence",
+    "inertia.lowering.callee_argument_width_evidence",
+    "inertia.lowering.callee_global_object_type_surface",
+    "inertia.lowering.callee_argument_interface",
+    "inertia.semantics.function_evidence_inventory",
+    "inertia.lowering.near_pointer_argument",
+    "inertia.lowering.near_pointer_type",
+    "inertia.cli.decompile_file_summary",
+    "inertia.cli.work_items",
+    "inertia.cli.function_worker_policy",
+    "inertia.cli.acceptance_scorecard",
+    "inertia.cli.decompilation_quality",
+    "inertia.cli.discovery_cache_contract",
+    "inertia.cli.generated_c_artifacts",
+    "inertia.cli.generated_c_function_extraction",
+    "inertia.cli.generated_translation_unit_assembly",
+    "inertia.cli.recompile_check",
+    "inertia.cli.sidecar_policy",
+]
 
 
 def _module_source(module: str, root: Path) -> Path:
@@ -32,7 +73,10 @@ def _module_source(module: str, root: Path) -> Path:
 
 def _module_cache(module: str, cache_root: Path) -> Path:
     """Return the per-module confinement directory mirroring the package path."""
-    return cache_root.joinpath(*module.split("."))
+    directory = cache_root.joinpath(*module.split("."))
+    if not directory.resolve().is_relative_to(cache_root.resolve()):
+        raise ValueError(f"Cython module cache escapes build root: {directory}")
+    return directory
 
 
 def _build_one(module: str, cache_root: str, force: bool) -> str:
@@ -65,25 +109,34 @@ def _write_cohort_manifest(cache_root: Path, modules: list[str]) -> Path:
     return target
 
 
-def _run_cohort_build(modules: list[str], cache_root: Path, jobs: int, force: bool) -> int:
+def _run_cohort_build(
+    modules: list[str], cache_root: Path, jobs: int, force: bool, *, smoke: bool,
+) -> int:
     """Compile every cohort module and report per-module failures."""
     failures: dict[str, str] = {}
+    artifacts: dict[str, Path] = {}
     with ProcessPoolExecutor(max_workers=max(1, jobs)) as pool:
         futures = {
             pool.submit(_build_one, module, str(cache_root), force): module
             for module in modules
         }
         for future, module in futures.items():
-            try:
-                artifact = future.result()
-            except Exception as exc:
-                failures[module] = str(exc)[:200]
-            else:
-                print(f"{module} -> {artifact}")
+            error = future.exception()
+            if error is not None:
+                failures[module] = f"{type(error).__name__}: {error}"
+                continue
+            artifacts[module] = Path(future.result())
+            print(f"{module} -> {artifacts[module]}")
     if failures:
         for module, reason in sorted(failures.items()):
             print(f"FAILED {module}: {reason}", file=sys.stderr)
         return 1
+    if smoke:
+        from tools.dev.cython_import_smoke import verify_cohort
+
+        status = verify_cohort(artifacts, cache_root)
+        if status:
+            return status
     print(_write_cohort_manifest(cache_root, modules))
     return 0
 
@@ -107,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         "--module", action="append", default=[],
         help="Build only the named module(s) instead of the full cohort.",
     )
+    parser.add_argument("--smoke", action="store_true", help="Verify isolated native imports before publication.")
     args = parser.parse_args(argv)
 
     for dependency in ("Cython", "setuptools"):
@@ -116,7 +170,6 @@ def main(argv: list[str] | None = None) -> int:
             )
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from tools.dev.build_mypyc import TARGET_MODULES
 
     modules = list(dict.fromkeys(args.module)) or list(TARGET_MODULES)
     unknown = [module for module in modules if module not in TARGET_MODULES]
@@ -130,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     cache_root.mkdir(parents=True, exist_ok=True)
     with (cache_root / "build.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        return _run_cohort_build(modules, cache_root, args.jobs, args.force)
+        return _run_cohort_build(modules, cache_root, args.jobs, args.force, smoke=args.smoke)
 
 
 if __name__ == "__main__":

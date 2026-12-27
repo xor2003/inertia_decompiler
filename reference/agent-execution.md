@@ -100,7 +100,9 @@ in the existing issue, test or handoff. No separate planning file is required.
 - Use ty for type checking. Make passes the selected Python interpreter
   to every ty target. For files outside the promoted set, run
   `nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m ty check --python .venv/bin/python --output-format concise --error-on-warning path.py`.
-  The mypyc gate builds native modules.
+  Cython owns native compilation. Build the affected modules explicitly.
+  For the isolated cohort, use `make cython-smoke CYTHON_MODULES="..."`
+  after building VEX as described in the [README](../README.md).
 - Prefer the existing parallel Make linter targets. Avoid overlapping broad test
   gates or concurrent tools writing the same mutable cache.
 - Batch related test nodes in one pytest invocation. Start a fresh interpreter
@@ -142,7 +144,7 @@ use `--no-fix` until the policy is restored. Do not bypass discovery with
 | Python edit iteration | `make lint-iteration FILES="path.py test_path.py"`: Ruff autofix, then the type/doc/owned-access/loud-exception ratchet. Includes new and unpromoted files. A new or touched broad `except` or `contextlib.suppress` must re-raise, exit, or catch a specific type. Run the relevant focused regression. |
 | Completed implementation or changed interfaces | Run scoped ty (`ty-files`). Check skipped files directly with the shared configuration, including new owners and third-party boundaries. |
 | CLI or layer-boundary import changes | Run `architecture-check-fast` before native or xdist tests; scoped lint/type checks do not validate the architecture import policy. |
-| Compiled Python/Cython changes | Applicable mypyc/Cython build and smoke tests after source stabilizes, before proof tests. No rebuild for unrelated Python or documentation edits. |
+| Compiled Python/Cython changes | Applicable Cython build and smoke tests after source stabilizes, before proof tests. No rebuild for unrelated Python or documentation edits. |
 | Module removal, moves, import/entry-point changes | Basta unused-file scan; Vulture for dead-code changes. These need repository context, not a per-edit loop. |
 | Complexity refactors | Scoped Lizard when its metric is relevant; Ruff already checks configured complexity rules every iteration. |
 | Documentation-only edits | Review links/content and applicable context checks; no Python linters or compiler smoke. |
@@ -155,7 +157,7 @@ Substitute your owned paths before running the fixer.
 rtk proxy nice -n 10 make lint-iteration PYTHON=./.venv/bin/python FILES="tools/dev/compact_paths.py tools/dev/tests/test_compact_paths.py"
 ```
 
-Do not run broad ty, mypyc, Vulture, Basta, or Lizard after every
+Do not run broad ty, full Cython builds, Vulture, Basta, or Lizard after every
 small edit. Do not rerun an unchanged successful check merely to report it;
 rerun when its inputs or dependencies change, a failure remains, or an
 integration gate requires it. Finish Ruff autofixes before parallel read-only
@@ -252,8 +254,8 @@ Required four-question review:
   or development bottleneck. Correctness remains first; optimization need not
   wait for every other plan step to finish.
 - Profile current HEAD before selecting work. Preserve accepted optimizations and
-  consult rejected experiments before repeating them. Consider mypyc only for a
-  measured residual Python hotspot, with controlled end-to-end evidence.
+  consult rejected experiments before repeating them. Expand Cython coverage only for
+  measured Python hotspots with controlled end-to-end evidence.
 - Record cache state, worker count, timing conditions, before/after results and
   semantic acceptance. A faster microbenchmark or fewer scans is not an
   end-to-end improvement. Keep plan-specific gain thresholds and memory limits.

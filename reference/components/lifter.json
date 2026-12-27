@@ -20,7 +20,7 @@
   "guide": "inertia/frontend/x86_16/README.md",
   "tests": [
     "tools/dev/tests/test_cython_vex_report.py",
-    "tests/integration/test_mypyc_vex_bundle.py",
+    "tests/integration/test_cython_vex_bundle.py",
     "tests/frontend/test_x86_16_aam_fault.py",
     "tests/frontend/test_x86_16_alu_effect_order.py",
     "tests/frontend/test_x86_16_borrow_80286_lifter_corpus.py",
@@ -53,7 +53,7 @@
   ],
   "consumers": [
     "inertia/frontend/x86_16/lifter_backend_selection.py",
-    "tools/dev/mypyc_build_cache.py",
+    "tools/dev/native_extensions.py",
     "setup.py",
     "tools/dev/build_cython_vex.py"
   ],
