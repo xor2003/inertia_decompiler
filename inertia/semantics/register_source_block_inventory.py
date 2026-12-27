@@ -14,22 +14,22 @@ postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from typing import Protocol, cast
 
+import cython
 from angr.errors import SimEngineError
+
+from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
 from .function_evidence_inventory import (
     FunctionEvidenceKind8616,
     collect_function_binary_evidence_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 __all__ = [
     "RegisterSourceBlockEvidence8616",
@@ -102,7 +102,7 @@ class RegisterSourceBlockInventory8616:
     """Closed per-function input census for register-source recovery."""
 
     function_addr: cython.longlong
-    blocks: object
+    blocks: tuple[RegisterSourceBlockEvidence8616, ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -136,11 +136,23 @@ def _node_addr_8616(node: object) -> int | None:
 
 
 def _graph_rows_8616(
-    function: _Function8616,
+    function: _Function8616 | ExactFunctionRangeBoundary8616,
 ) -> tuple[tuple[cython.longlong, cython.longlong, tuple[cython.longlong, ...]], ...]:
     """Project deterministic block bounds and predecessor edges."""
     node: object
     block_addr: object
+    if isinstance(function, ExactFunctionRangeBoundary8616):
+        # The Frontend partition can have more entries than the original
+        # graph. Use it for both cache generation and instruction decoding.
+        predecessors_by_block = function.predecessors_by_block
+        sizes: dict[int, int] = {}
+        for block in function.blocks:
+            decoded = cast(_GraphNode8616, block)
+            sizes[decoded.addr] = decoded.size
+        exact_rows = []
+        for address in sorted(function.block_addrs_set):
+            exact_rows.append((address, sizes.get(address, -1), tuple(sorted(predecessors_by_block[address]))))
+        return tuple(exact_rows)
     try:
         block_addrs = tuple(sorted(function.block_addrs_set))
         graph_nodes = tuple(function.graph.nodes)

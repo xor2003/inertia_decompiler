@@ -40,7 +40,7 @@ __all__ = [
 
 import logging
 import os
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 
 from angr.errors import AngrError, SimEngineError
@@ -59,7 +59,10 @@ from inertia.frontend.x86_16.frontend_block_inventory import (
     DecodedBlockStatus8616,
     collect_decoded_block_evidence_8616,
 )
-from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_function_boundary import (
+    ExactFunctionRangeBoundary8616,
+    partitioned_function_boundary_8616,
+)
 from inertia.ir.condition_cache_relift import (
     ConditionCacheReliftStats8616,
     ConditionReliftBlock8616,
@@ -817,110 +820,113 @@ def _process_pending_fallthrough_source_8616(
             )
 
 
+def _condition_function_inputs_8616(
+    project: object, func: object, address: int,
+) -> tuple[object, list[int], tuple[object, ...]]:
+    """Select one owner for instruction bounds, relifting and reaching definitions."""
+    partition = partitioned_function_boundary_8616(project, func, address)
+    if partition is not None:
+        return partition, sorted(partition.block_addrs_set), ()
+    membership = authenticated_function_block_addrs_8616(project, func)
+    if not membership:
+        # An unauthenticated function claim cannot admit extra decoded blocks.
+        return func, sorted(_dynamic_boundary_attr_8616(func, "block_addrs_set", set()) or ()), ()
+    addresses = sorted(membership)
+    return func, addresses, _authenticated_membership_extra_blocks_8616(project, func, addresses)
+
+
+def _resolve_condition_function_8616(project: object, address: int, function: object | None) -> object | None:
+    """Prefer the retained owner over a potentially different knowledge-base function."""
+    kb = _dynamic_boundary_attr_8616(project, "kb", None)
+    if kb is None:
+        return None
+    return function if function is not None else kb.functions.function(addr=address, create=False)
+
+
 def _collect_typed_condition_artifacts_8616(
     project: object,
     func_addr: cython.longlong,
     *,
     function: object | None = None,
-) -> object:
-    def _impl() -> tuple[
-        list[ConditionIR],
-        list[ConditionEdgeEvidence],
-        _ConditionOwnershipStats8616,
-        ConditionCacheReliftStats8616 | None,
-    ]:
-        """Collect function-owned ConditionIR objects from exact lifted bytes.
+) -> tuple[
+    list[ConditionIR],
+    list[ConditionEdgeEvidence],
+    _ConditionOwnershipStats8616,
+    ConditionCacheReliftStats8616 | None,
+]:
+    """Collect function-owned ConditionIR objects from exact lifted bytes.
 
-        The lifter's module cache is keyed only by rebased block address, so it
-        cannot prove ownership when separate extracted functions share addresses.
-        Real projects therefore use an isolated relift artifact; the ambient
-        cache remains only for synthetic fixtures without loader bytes.
+    The lifter's module cache is keyed only by rebased block address, so it
+    cannot prove ownership when separate extracted functions share addresses.
+    Real projects therefore use an isolated relift artifact; the ambient
+    cache remains only for synthetic fixtures without loader bytes.
 
-        Returns a deduplicated, deterministically sorted list of ConditionIR.
-        """
-        func: object
-        kb: object
-        relift_artifact: object
-        kb = _dynamic_boundary_attr_8616(project, "kb", None) if project is not None else None
-        if kb is None:
-            return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
+    Returns a deduplicated, deterministically sorted list of ConditionIR.
+    """
+    func: object
+    relift_artifact: object
+    func = _resolve_condition_function_8616(project, func_addr, function)
+    if func is None:
+        return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
 
-        func = function or kb.functions.function(addr=func_addr, create=False)
-        if func is None:
-            return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
+    func, block_addrs, extra_blocks = _condition_function_inputs_8616(project, func, func_addr)
+    if not block_addrs:
+        return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
+    ownership = _current_function_condition_ownership_8616(
+        func,
+        extra_blocks,
+    )
 
-        membership = frozenset(
-            authenticated_function_block_addrs_8616(project, func) or ()
-        )
-        authenticated_membership = bool(membership)
-        if not membership:
-            membership = frozenset(
-                _dynamic_boundary_attr_8616(func, "block_addrs_set", set()) or set()
+    # Seed loader-less fixtures from the ambient lifter compatibility cache.
+    module_cache, pending_sources, lifter_available = _seed_lifter_condition_caches_8616()
+    condition_block_addrs = sorted(ownership.conditional_owners) or block_addrs
+
+    import os as _ct_os
+    import time as _ct_time
+    _ct_probe = _ct_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    _ct_t0 = _ct_time.perf_counter()
+    relift_artifact, relift_stats = _resolve_condition_relift_artifact_8616(
+        project, func_addr, ownership, condition_block_addrs
+    )
+    if _ct_probe:
+        with open(_ct_probe, "a") as _ct_f:
+            now = _ct_time.perf_counter()
+            _ct_f.write(
+                f"[pass] CT resolve-artifact wall={now:.2f} relift_blocks={len(ownership.relift_blocks)} "
+                f"expected={len(condition_block_addrs)} elapsed={now - _ct_t0:.2f}\n"
             )
-        block_addrs = sorted(membership)
-        if not block_addrs:
-            return [], [], _ConditionOwnershipStats8616(0, 0, 0, 0, 0), None
-        # Extra-block admission requires the authenticated census: the
-        # block_addrs_set fallback is an unauthenticated func claim, so its
-        # extras neither join ownership nor enter the merge domain.
-        extra_blocks = (
-            _authenticated_membership_extra_blocks_8616(project, func, block_addrs)
-            if authenticated_membership
-            else ()
+    if relift_artifact is not None:
+        module_cache = relift_artifact.condition_cache()
+        pending_sources = relift_artifact.pending_source_cache()
+    elif any(
+        not has_typed_condition_cache_evidence_8616(module_cache, pending_sources, block_addr)
+        for block_addr in iter(condition_block_addrs)
+    ):
+        if lifter_available:
+            reset_lifter_condition_state_8616()
+        relift_cached_project_blocks_8616(project, tuple(block_addrs))
+    _debug_condition_transfer_cache_8616(func_addr, block_addrs, module_cache, pending_sources)
+
+    all_conditions = _cached_block_conditions_8616(block_addrs, module_cache)
+    edge_evidence: list[ConditionEdgeEvidence] = []
+    if isinstance(pending_sources, dict):
+        pending_conditions, pending_edges = _collect_pending_fallthrough_conditions_8616(
+            project, block_addrs, pending_sources
         )
-        ownership = _current_function_condition_ownership_8616(
-            func,
-            extra_blocks,
-        )
+        all_conditions.extend(pending_conditions)
+        edge_evidence.extend(pending_edges)
 
-        # Seed loader-less fixtures from the ambient lifter compatibility cache.
-        module_cache, pending_sources, lifter_available = _seed_lifter_condition_caches_8616()
-        condition_block_addrs = sorted(ownership.conditional_owners) or block_addrs
+    if _ct_probe:
+        with open(_ct_probe, "a") as _ct_f:
+            _ct_f.write(f"[pass] CT post-cache wall={_ct_time.perf_counter():.2f}\n")
+    conditions, ownership_stats = _bind_and_filter_conditions_8616(
+        func, all_conditions, ownership, relift_stats
+    )
+    if _ct_probe:
+        with open(_ct_probe, "a") as _ct_f:
+            _ct_f.write(f"[pass] CT bind-filter wall={_ct_time.perf_counter():.2f}\n")
+    return conditions, edge_evidence, ownership_stats, relift_stats
 
-        import os as _ct_os
-        import time as _ct_time
-        _ct_probe = _ct_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
-        _ct_t0 = _ct_time.perf_counter()
-        relift_artifact, relift_stats = _resolve_condition_relift_artifact_8616(
-            project, func_addr, ownership, condition_block_addrs
-        )
-        if _ct_probe:
-            with open(_ct_probe, "a") as _ct_f:
-                _ct_f.write("[pass] CT resolve-artifact wall=%.2f relift_blocks=%d expected=%d elapsed=%.2f\n"
-                            % (_ct_time.perf_counter(), len(ownership.relift_blocks), len(condition_block_addrs), _ct_time.perf_counter() - _ct_t0))
-        if relift_artifact is not None:
-            module_cache = relift_artifact.condition_cache()
-            pending_sources = relift_artifact.pending_source_cache()
-        elif any(
-            not has_typed_condition_cache_evidence_8616(module_cache, pending_sources, block_addr)
-            for block_addr in iter(condition_block_addrs)
-        ):
-            if lifter_available:
-                reset_lifter_condition_state_8616()
-            relift_cached_project_blocks_8616(project, tuple(block_addrs))
-        _debug_condition_transfer_cache_8616(func_addr, block_addrs, module_cache, pending_sources)
-
-        all_conditions = _cached_block_conditions_8616(block_addrs, module_cache)
-        edge_evidence: list[ConditionEdgeEvidence] = []
-        if isinstance(pending_sources, dict):
-            pending_conditions, pending_edges = _collect_pending_fallthrough_conditions_8616(
-                project, block_addrs, pending_sources
-            )
-            all_conditions.extend(pending_conditions)
-            edge_evidence.extend(pending_edges)
-
-        if _ct_probe:
-            with open(_ct_probe, "a") as _ct_f:
-                _ct_f.write("[pass] CT post-cache wall=%.2f\n" % _ct_time.perf_counter())
-        conditions, ownership_stats = _bind_and_filter_conditions_8616(
-            func, all_conditions, ownership, relift_stats
-        )
-        if _ct_probe:
-            with open(_ct_probe, "a") as _ct_f:
-                _ct_f.write("[pass] CT bind-filter wall=%.2f\n" % _ct_time.perf_counter())
-        return conditions, edge_evidence, ownership_stats, relift_stats
-
-    return _impl()
 
 
 

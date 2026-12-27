@@ -69,6 +69,45 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Borland interior loop entry, 27 December 2026
+
+The first red check finished at 23:36:11 UTC on 26 December. The final
+two-function replay finished at 00:09:06 UTC on 27 December. The 32 min 55 s
+interval includes investigation, tests, native builds and the suite attempt.
+
+The 11-byte fixture in `test_x86_16_condition_transfer_function_owner.py`
+reproduces an interior branch target. Changing the displacement to jump to
+the return restores the single-entry control. The binary census splits the
+prefix from the header, and both register proof consumers use that same
+partition. The tests cover recovered bytes without an entry declaration,
+an incomplete range, an unrelated owner and an extra retained block.
+`test_x86_16_condition_lowering.py` exercises a stack-sourced mutable counter
+and a distinct temporary from OR or AND. A different native operand, byte
+write, wrong C operand or operator, missing update or clobber still refuses.
+The guard reads the counter before the temporary is assigned.
+
+For `nested_loop_goto@bc31-small` the LOOPS.EXE SHA-256 is
+`8fe58a502e972d27aaba12d271f5c52780f72f6872112c2ce9f2fa4a2645bc4e`.
+The old 0x224c result under `.cache/agent-tool-output/sv-1221/`
+(`lj224c_base.result.json`) reported a missing branch surface at 0x2256.
+The new C loads the argument once, tests the signed, updated DX counter,
+accumulates it, decrements and tests parity as in `goto_accumulate`.
+There are no source calls. Structuring and postprocess both report
+`conditional`. No function or cell acceptance follows.
+
+Local evidence under `.cache/agent-tool-output/` uses the prefix
+`handoff-1227.` for logs. The red checks include `LI8mY1`, `5zNdun`,
+`qvjLkP`, `2Kp2d9`, `iP3nbz` and `lgUn9v`. The last source check
+(`F2bJln`) passed scoped lint and 211 tests in 10.56 s. The native check
+(`yAmPIl`) passed 272 tests across twelve modules in 7.66 s, one worker,
+479428 KiB peak RSS. Both recorded one dependency warning. Startup
+architecture passed. Eight private native builds with two workers took
+69.13 s. Rechecking all eight and replacing the changed frontend took 5.40 s.
+`cov-1227/native-lj2/activation.json` records the artifacts. The fresh
+compiled replay (`kleOKk`, `cov-1227/lj-native2/result.json`) took 11.39 s
+wall, 4.84 s in the worker, 595000 KiB peak RSS. The distinct nested-loop
+failure and gate limitations remain in [known issues](known-issues.md).
+
 ### The second small batch of the matrix is frozen; four cells are blocked before decompilation (2026-12-24)
 
 Step 5's first batch from the matrix. `examples/compiler_coverage/second24.json` (schema 2,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import operator
+from bisect import bisect_right
 from dataclasses import field
 from typing import Protocol, cast
 
@@ -33,6 +34,7 @@ __all__ = [
     "bounded_entry_function_boundary_8616",
     "exact_function_range_boundary_8616",
     "mapped_entry_function_boundary_8616",
+    "partitioned_function_boundary_8616",
 ]
 
 
@@ -78,6 +80,81 @@ class ExactFunctionRangeBoundary8616:
             )
             for block_addr in iter(self.block_addrs_set)
         }
+
+    @property
+    def successors_by_block(self) -> dict[int, tuple[int, ...]]:
+        """Keep terminal blocks and the directed edges of the same closed census."""
+        targets: dict[int, list[int]] = {address: [] for address in self.block_addrs_set}
+        for source, target in self.successor_edges:
+            targets[source].append(target)
+        return {address: tuple(dict.fromkeys(values)) for address, values in targets.items()}
+
+
+class _RecoveredBlock8616(Protocol):
+    """Block bounds supplied by a recovered angr function."""
+
+    addr: int
+    size: int
+
+
+class _RecoveredFunction8616(Protocol):
+    """Recovered function membership before normalizing internal entries."""
+
+    addr: int
+    block_addrs_set: set[int]
+    blocks: tuple[_RecoveredBlock8616, ...]
+
+
+def partitioned_function_boundary_8616(
+    project: object, function: object, entry: int,
+) -> ExactFunctionRangeBoundary8616 | None:
+    """Select a complete prefix/suffix partition for a recovered multi-entry block.
+
+    Bound decoding by a declared range or verified recovered block bytes.
+    Only the binary census establishes an interior entry. Never drop a retained block or combine conflicting
+    bounds. Ordinary single-entry functions keep their original graph.
+    """
+    from .declared_function_entry import declared_function_extent_regions_8616
+
+    if isinstance(function, ExactFunctionRangeBoundary8616):
+        return function if function.addr == entry else None
+    regions = set(declared_function_extent_regions_8616(project, entry))
+    if len(regions) > 1:
+        return None
+    if regions:
+        start, end = regions.pop()
+        boundary = bounded_entry_function_boundary_8616(project, entry, start, end)
+    else:
+        from .frontend_boundary_transport import capture_function_boundary_8616, restore_function_boundary_8616
+
+        witness = capture_function_boundary_8616(project, function)
+        if witness is None or witness.entry != entry:
+            return None
+        boundary = restore_function_boundary_8616(project, witness)
+    if boundary is None:
+        return None
+    return _verified_interior_partition_8616(function, boundary)
+
+
+def _verified_interior_partition_8616(
+    function: object, boundary: ExactFunctionRangeBoundary8616,
+) -> ExactFunctionRangeBoundary8616 | None:
+    """Preserve the recovered owner and all its existing nodes before splitting."""
+    recovered = cast(_RecoveredFunction8616, function)
+    addresses = sorted(boundary.block_addrs_set)
+    try:
+        if recovered.addr != boundary.addr:
+            return None
+        if not boundary.block_addrs_set.issuperset(recovered.block_addrs_set):
+            return None
+        for block in recovered.blocks:
+            next_index = bisect_right(addresses, block.addr)
+            if next_index < len(addresses) and addresses[next_index] < block.addr + block.size:
+                return boundary
+    except AttributeError:
+        # A partial angr function may lack its block inventory.
+        return None
+    return None
 
 
 @cython.ccall

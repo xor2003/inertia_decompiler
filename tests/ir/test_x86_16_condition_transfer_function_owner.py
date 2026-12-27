@@ -147,3 +147,111 @@ def test_register_binding_rejects_foreign_retained_function():
         condition_register_expression_8616(
             project, codegen, {}, instruction_addr=0x1000, register="ax", size=2,
         )
+
+
+def _entry_branch_fixture(back_edge: bool) -> tuple[angr.Project, object]:
+    """The default graph misses an entry into the middle of the first block."""
+    # mov dx,[bp+4]; or dx,dx; jle done; dec dx; jmp test (or done); ret
+    code = bytes.fromhex("8b5604 09d2 7e03 4a eb") + (b"\xf9" if back_edge else b"\x00") + b"\xc3"
+    project = angr.Project(
+        io.BytesIO(code),
+        main_opts={"backend": "blob", "arch": Arch86_16(), "base_addr": 0x1000, "entry_point": 0x1000},
+        auto_load_libs=False,
+    )
+    function = project.kb.functions.function(addr=0x1000, create=True)
+    entry, body, done = (
+        project.factory.block(addr, size=size).codenode for addr, size in ((0x1000, 7), (0x1007, 3), (0x100A, 1))
+    )
+    for node in (entry, body, done):
+        function._register_node(True, node)
+    function.graph.add_edges_from(((entry, body), (entry, done)))
+    spec = SimpleNamespace(entry_segment=0x100, entry_offset=0, range_start=0x1000, range_end=0x100B)
+    project._inertia_real16_invocation_source_8616 = SimpleNamespace(function_entries=(SimpleNamespace(spec=spec),))
+    return project, function
+
+
+@pytest.mark.parametrize("back_edge", [True, False])
+@pytest.mark.parametrize("declared", [False, True])
+def test_branch_entry_controls_the_reaching_value_of_dx(back_edge: bool, declared: bool) -> None:
+    """Only a single-entry compare may read the original argument on every visit."""
+    project, function = _entry_branch_fixture(back_edge)
+    if not declared:
+        del project._inertia_real16_invocation_source_8616
+    codegen = SimpleNamespace(project=project, _func=function, cfunc=SimpleNamespace(addr=0x1000))
+    count = transfer_typed_conditions_to_codegen_8616(project, 0x1000, codegen)
+    assert count == 1, codegen._inertia_typed_conditions
+    [condition] = codegen._inertia_typed_conditions
+    assert condition.src_insn == 0x1005
+    if back_edge:
+        assert condition.block_addr == 0x1003
+        assert condition.lhs.name == "dx"
+        assert not condition.register_bindings
+    else:
+        assert condition.block_addr == 0x1000
+        [binding] = condition.register_bindings
+        assert binding.register_name == "dx"
+        assert condition.lhs == binding.value
+
+
+def test_exact_partition_keeps_both_loop_predecessors() -> None:
+    """The dec-bearing back edge and prefix must reach the split register source block."""
+    from inertia.frontend.x86_16.frontend_function_boundary import bounded_entry_function_boundary_8616
+
+    project, _function = _entry_branch_fixture(True)
+    boundary = bounded_entry_function_boundary_8616(project, 0x1000, 0x1000, 0x100B)
+    assert boundary is not None
+    assert boundary.predecessors_by_block[0x1003] == {0x1000, 0x1007}
+    inventory = register_source_block_inventory.collect_register_source_block_inventory_8616(boundary)
+    assert inventory.complete
+    blocks = {row.block_addr: row for row in inventory.blocks}
+    assert set(blocks[0x1003].predecessors) == {0x1000, 0x1007}
+    assert len(blocks[0x1000].instructions) == 1
+
+
+def test_loop_register_projection_refuses_prefix_only_definition() -> None:
+    """An expression for the initial load cannot cover the decrement back edge."""
+    project, function = _entry_branch_fixture(True)
+    codegen = SimpleNamespace(project=project, _func=function, cfunc=SimpleNamespace(addr=0x1000))
+    expression = object()
+    result = condition_register_expression_8616(
+        project, codegen, {(0x1000, "dx", 2): expression},
+        instruction_addr=0x1003, register="dx", size=2,
+    )
+    assert result is None
+
+
+def test_loop_successors_use_the_same_split_as_the_guard() -> None:
+    """The body jumps to the comparison, skipping the initial load."""
+    from inertia.structuring.condition_materialization import condition_chain_successors_8616
+
+    project, function = _entry_branch_fixture(True)
+    codegen = SimpleNamespace(project=project, _func=function, cfunc=SimpleNamespace(addr=0x1000))
+    successors = condition_chain_successors_8616(project, codegen)
+    assert successors[0x1000] == (0x1003,)
+    assert set(successors[0x1003]) == {0x1007, 0x100A}
+    assert successors[0x1007] == (0x1003,)
+
+
+
+def test_partition_rejects_foreign_owner_and_dropped_blocks() -> None:
+    """An interior entry cannot justify replacing another function or omitting a retained node."""
+    from inertia.frontend.x86_16.frontend_function_boundary import partitioned_function_boundary_8616
+
+    project, function = _entry_branch_fixture(True)
+    partition = partitioned_function_boundary_8616(project, function, 0x1000)
+    assert partition is not None
+    assert partitioned_function_boundary_8616(project, partition, 0x1003) is None
+    extra = SimpleNamespace(addr=0x1000, block_addrs_set={*function.block_addrs_set, 0x1006}, blocks=function.blocks)
+    assert partitioned_function_boundary_8616(project, extra, 0x1000) is None
+    wrong = SimpleNamespace(addr=0x1003, block_addrs_set=function.block_addrs_set, blocks=function.blocks)
+    assert partitioned_function_boundary_8616(project, wrong, 0x1000) is None
+
+
+def test_incomplete_native_partition_does_not_replace_function() -> None:
+    """The same retained graph loses partition authority when the declaration excludes RET."""
+    from inertia.frontend.x86_16.frontend_function_boundary import partitioned_function_boundary_8616
+
+    project, function = _entry_branch_fixture(True)
+    assert partitioned_function_boundary_8616(project, function, 0x1000) is not None
+    project._inertia_real16_invocation_source_8616.function_entries[0].spec.range_end = 0x100A
+    assert partitioned_function_boundary_8616(project, function, 0x1000) is None

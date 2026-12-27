@@ -9,16 +9,17 @@ rewrite cleanup, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
-from dataclasses import dataclass
+import dataclasses
+import operator
+import typing
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from inertia.alias.condition_register_definition import resolve_condition_register_storage_8616
-from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict8616
+import cython
+
 from inertia.ir.condition_ir import (
     ConditionIR,
     condition_compare_symbol_8616,
@@ -34,24 +35,19 @@ from inertia.ir.core import (
     MemSpace,
     SegmentOrigin,
 )
-from inertia.ir.vex_import import codegen_function_8616
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.condition_stack_operands import materialize_typed_condition_stack_operand_8616
 from inertia.lowering.condition_stack_value import condition_stack_operand_tags_8616
 from inertia.lowering.gp_register_state import (
     runtime_gp_name_for_variable_8616,
-    runtime_gp_state_expr_8616,
 )
 from inertia.lowering.stack_variable_binding import StackVariableBinding, stable_stack_binding_tags_8616
-from inertia.semantics import register_source_block_inventory as register_inventory_owner
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
 
 from .condition_binary_value import materialize_binary_ir_value_8616
 from .condition_stack_views import materialize_condition_stack_declaration_view_8616
 from .indexed_condition_values import materialize_indexed_segmented_condition_value_8616
-import dataclasses
-import operator
-import builtins
+
 CConstant = typing.TypeVar("CConstant")
 CExpression = typing.TypeVar("CExpression")
 
@@ -150,7 +146,7 @@ class SameBlockRegisterAssignment8616:
 class SameBlockRegisterAssignmentIndex8616:
     """Immutable per-AST index of tagged register assignments by CFG block."""
 
-    assignments_by_block: object
+    assignments_by_block: tuple[tuple[int, tuple[SameBlockRegisterAssignment8616, ...]], ...]
 
     def assignments_for_block(
         self,
@@ -251,7 +247,7 @@ def build_same_block_register_assignment_index_8616(
     return SameBlockRegisterAssignmentIndex8616(
         assignments_by_block=tuple(
             (block_addr, tuple(assignments))
-            for block_addr, assignments in builtins.iter(sorted(tuple(indexed.items())))
+            for block_addr, assignments in builtins.iter(sorted(indexed.items()))
         )
     )
 
@@ -582,7 +578,7 @@ def _reaching_lane_expression_8616(
 @cython.ccall
 def _reaching_register_candidates_8616(
     index: SameBlockRegisterAssignmentIndex8616,
-    register_name: object,
+    register_name: str,
     requested_offset: cython.longlong,
     requested_size: cython.longlong,
     project: object,
@@ -621,121 +617,6 @@ def _reaching_register_candidates_8616(
     return raw_count, classified_count, candidates
 
 
-@dataclasses.dataclass(frozen=True, )
-class RegisterStorageCarrier8616:
-    """One C storage identity assigned by every represented write of a register lane."""
-
-    #: ``SimMemoryVariable`` in the runtime GP state, or a mutable ``SimRegisterVariable``.
-    variable: object
-    #: Architectural GP name of a runtime-state carrier; ``None`` for a register local.
-    runtime_name: object
-    #: Declared C type of a register local, retained for its returned view.
-    variable_type: object = None
-
-
-@cython.ccall
-def _runtime_storage_write_census_8616(
-    index: SameBlockRegisterAssignmentIndex8616, offset: cython.longlong, size: cython.longlong,
-) -> object:
-    """Require represented assignments to one exact owned carrier of the lane.
-
-    The carrier is either the runtime-state variable of a GP register or a
-    mutable register local: a variable that different writes keep assigning,
-    such as a loop counter held in one register across the whole loop. A
-    register local must own exactly the requested lane; a wider local would
-    need a projection this census does not prove.
-    """
-    parent: object
-    _block: object
-    assignment: object
-    assignments: object
-    from angr.analyses.decompiler.structured_codegen.c import CVariable
-    from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
-
-    writes: set[cython.longlong] = set()
-    carriers: dict[object, RegisterStorageCarrier8616] = {}
-    duplicates: set[cython.longlong] = set()
-    for _block, assignments in index.assignments_by_block:
-        for assignment in assignments:
-            if operator.ne(assignment.register_offset, offset) or assignment.register_size < size:
-                continue
-            if not isinstance(assignment.lhs, CVariable):
-                continue
-            variable = assignment.lhs.variable
-            parent = runtime_gp_name_for_variable_8616(variable)
-            if parent is not None and isinstance(variable, SimMemoryVariable) and assignment.use_stored_value:
-                key: object = (parent, variable.addr, variable.size, variable.region)
-            elif (
-                isinstance(variable, SimRegisterVariable) and not assignment.use_stored_value
-                and operator.eq(assignment.register_size, size)
-            ):
-                key = variable
-            else:
-                continue
-            carriers.setdefault(key, RegisterStorageCarrier8616(
-                variable, parent, assignment.lhs.variable_type,
-            ))
-            if assignment.instruction_addr in writes:
-                duplicates.add(assignment.instruction_addr)
-            writes.add(assignment.instruction_addr)
-    if len(carriers) != 1 or not writes or duplicates:
-        return None
-    return next(iter(builtins.iter(carriers.values()))), frozenset(writes)
-
-
-@cython.ccall
-def _materialized_register_storage_8616(
-    index: SameBlockRegisterAssignmentIndex8616,
-    value: IRValue, condition: ConditionIR, project: object, codegen: object,
-) -> object | None:
-    """Read retained register state only after Alias proves all-path write coverage."""
-    carrier: object
-    census: object
-    resolved: object
-    from angr.analyses.decompiler.structured_codegen.c import CVariable
-    from angr.sim_variable import SimMemoryVariable, SimRegisterVariable
-
-    resolved = codegen_function_8616(project, codegen)
-    if resolved is None or not isinstance(value.name, str):
-        return None
-    function, _ = resolved
-    offset, size = _register_offset_size_for_value_8616(value, project)
-    census = _runtime_storage_write_census_8616(index, offset, size)
-    if census is None:
-        return None
-    carrier, writes = census
-    bind = condition.operand_bind_insn if condition.operand_bind_insn is not None else condition.producer_insn
-    if not isinstance(bind, int) or not isinstance(condition.src_insn, int):
-        return None
-    inventory = register_inventory_owner.collect_register_source_block_inventory_8616(function)
-    proof = resolve_condition_register_storage_8616(
-        inventory, instruction_addr=bind,
-        consumption_addr=condition.src_insn, register=value.name, size=size,
-        materialized_writes=frozenset(writes),
-    )
-    if proof.verdict is not RegisterReachingSourceVerdict8616.PROVEN:
-        return None
-    if carrier.runtime_name is None:
-        # A mutable register local: the proven carrier is the lane's own view.
-        if not isinstance(carrier.variable, SimRegisterVariable):
-            return None
-        return cast(object, CVariable(
-            carrier.variable, variable_type=carrier.variable_type, codegen=codegen,
-        ))
-    # Return the existing carrier's view, retaining its function storage region.
-    region = carrier.variable.region
-    if not isinstance(region, int) or operator.ne(region, inventory.function_addr):
-        return None
-    parent_expression = runtime_gp_state_expr_8616(str(carrier.runtime_name), codegen=codegen, function_addr=region)
-    if not isinstance(parent_expression, CVariable) or not isinstance(parent_expression.variable, SimMemoryVariable):
-        return None
-    canonical = parent_expression.variable
-    if operator.ne((canonical.addr, canonical.size, canonical.region),
-                   (carrier.variable.addr, carrier.variable.size, carrier.variable.region)):
-        return None
-    return cast(object, runtime_gp_state_expr_8616(value.name, codegen=codegen, function_addr=region))
-
-
 def materialize_reaching_register_projection_8616(
     value: IRValue,
     condition: ConditionIR,
@@ -763,6 +644,7 @@ def materialize_reaching_register_projection_8616(
     )
 
     from .condition_register_expression import condition_register_expression_8616
+    from .condition_register_storage import materialized_register_storage_8616
 
     if (
         value.space is not MemSpace.REG
@@ -797,23 +679,25 @@ def materialize_reaching_register_projection_8616(
         requested_size,
         project,
     )
-    if not candidates:
+    expression = None
+    if candidates:
+        expression = condition_register_expression_8616(
+            project, codegen, candidates, instruction_addr=bind_addr,
+            register=value.name, size=requested_size,
+        )
+    if expression is None:
+        expression = materialized_register_storage_8616(
+            active_index, value.name, requested_offset, requested_size, condition, bind_addr, project, codegen,
+        )
+        if expression is not None:
+            # Retained storage is a distinct proof even without a replayable RHS.
+            raw_count += 1
+            classified_count += 1
+    if expression is None and not candidates:
         return SameBlockRegisterProjectionResult8616(
             None,
             SameBlockRegisterProjectionVerdict8616.NO_CANDIDATE,
             SameBlockRegisterProjectionStats8616(raw_fact_count=raw_count),
-        )
-    expression = condition_register_expression_8616(
-        project,
-        codegen,
-        candidates,
-        instruction_addr=bind_addr,
-        register=value.name,
-        size=requested_size,
-    )
-    if expression is None:
-        expression = _materialized_register_storage_8616(
-            active_index, value, condition, project, codegen,
         )
     if (
         not isinstance(expression, CExpression)

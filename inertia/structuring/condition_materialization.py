@@ -68,6 +68,7 @@ from angr.sim_type import SimType
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
 from inertia.alias.condition_register_bindings import condition_operand_storage_binding_8616
+from inertia.frontend.x86_16.frontend_function_boundary import partitioned_function_boundary_8616
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 from inertia.ir.function_ssa_registry import registered_function_ssa_artifact_8616
@@ -321,7 +322,6 @@ def _semantic_arm_stamp_fact_8616(
     ``producer_insn`` equals that tag identifies the surface; an ambiguous or
     absent census refuses to stamp (never a guess).
     """
-    candidate: object
     tagged_ins = None if key is None else key[0]
     if semantic_root_fact is not None and operator.eq(
         key, (semantic_root_fact.src_insn, semantic_root_fact.block_addr)
@@ -344,7 +344,7 @@ def _debug_condition_chain_8616(event: object, **fields: object) -> None:
     """Log one structuring condition-chain decision when diagnostics are enabled."""
     if os.environ.get("INERTIA_DEBUG_CONDITION_MATERIALIZATION") != "1":
         return
-    details = " ".join(f"{key}={value!r}" for key, value in builtins.iter(sorted(tuple(fields.items()))))
+    details = " ".join(f"{key}={value!r}" for key, value in builtins.iter(sorted(fields.items())))
     log.warning("[condition-materialization] event=%s %s", event, details)
 
 
@@ -557,6 +557,9 @@ def condition_chain_successors_8616(project: object, codegen: object) -> object:
         resolved = codegen_function_8616(project, codegen)
         if resolved is None:
             return {}
+        partition = partitioned_function_boundary_8616(project, resolved[0], resolved[1])
+        if partition is not None:
+            return partition.successors_by_block
         function = cast(_ConditionMaterializationFunction8616, resolved[0])
         graph = cast(_ConditionMaterializationGraph8616, function.transition_graph)
         block_addrs = set(function.block_addrs_set)
@@ -1033,7 +1036,7 @@ def _boolean_shaped_8616(expression: object) -> cython.bint:
     """Whether an expression already evaluates to a boolean in C semantics."""
     if isinstance(expression, CBinaryOp):
         op = str(expression.op)
-        return op.startswith("Cmp") or op.startswith("Logical")
+        return op.startswith(("Cmp", "Logical"))
     if isinstance(expression, CUnaryOp):
         return str(expression.op) == "Not"
     return False
@@ -1882,7 +1885,7 @@ def _proven_single_return_orientation_8616(
         "single-return-wide-proof",
         exit_tokens=tuple(
             (target, _condition_structure_token_8616(expression))
-            for target, expression in builtins.iter(sorted(tuple(exit_expressions.items())))
+            for target, expression in builtins.iter(sorted(exit_expressions.items()))
             if expression is not None
         ),
         expected_token=(
@@ -3685,9 +3688,9 @@ class _ConditionChainRun8616:
                 replay_true_target,
                 replay_false_target,
                 required_conditions=(
-                    tuple((arm.condition_fact,))
+                    (arm.condition_fact,)
                     if arm.composite_root_selected and arm.condition_fact is not None
-                    else tuple(())
+                    else ()
                 ),
             )
         if replacement is not None:
@@ -3842,7 +3845,7 @@ def materialize_structuring_condition_chains_8616(project: object, codegen: obje
             )
             for item in iter(targeted)
         ),
-        successors=tuple(sorted(tuple(successors.items()))),
+        successors=tuple(sorted(successors.items())),
     )
     conditions_by_src, conditions_by_block = _condition_chain_indexes_8616(targeted)
     condition_blocks = frozenset(
@@ -3938,6 +3941,14 @@ def materialize_structuring_condition_chains_8616(project: object, codegen: obje
     return changed
 
 
+def _record_condition_timing_8616(phase: str) -> None:
+    """Append the phase timestamp only when pass timing was requested."""
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        with open(path, "a") as timings:
+            timings.write(f"[pass] CM {phase} wall={time.perf_counter():.2f}\n")
+
+
 def materialize_structuring_conditions_8616(
     project: object,
     codegen: object,
@@ -3977,9 +3988,7 @@ def materialize_structuring_conditions_8616(
                 legacy_codegen,
             )
         )
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
-                _cm_f.write("[pass] CM typed wall=%.2f\n" % time.perf_counter())
+        _record_condition_timing_8616("typed")
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:jcc"
         jcc_changed = bool(
             _legacy_jcc._rewrite_decoded_jcc_conditions_8616(
@@ -3987,14 +3996,10 @@ def materialize_structuring_conditions_8616(
                 legacy_codegen,
             )
         )
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
-                _cm_f.write("[pass] CM jcc wall=%.2f\n" % time.perf_counter())
+        _record_condition_timing_8616("jcc")
         stage_project._inertia_decompiler_stage = "structuring:condition_materialization:chains"
         chains_changed = materialize_structuring_condition_chains_8616(project, codegen)
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
-                _cm_f.write("[pass] CM chains wall=%.2f\n" % time.perf_counter())
+        _record_condition_timing_8616("chains")
         stage_project._inertia_decompiler_stage = (
             "structuring:condition_materialization:register_projections"
         )
@@ -4004,9 +4009,7 @@ def materialize_structuring_conditions_8616(
             codegen,
             typed_conditions,
         )
-        if os.environ.get("INERTIA_DEBUG_PASS_TIMES"):
-            with open(os.environ["INERTIA_DEBUG_PASS_TIMES"], "a") as _cm_f:
-                _cm_f.write("[pass] CM reg-projections wall=%.2f\n" % time.perf_counter())
+        _record_condition_timing_8616("reg-projections")
         typed_changed = bool(projection_stats.changed_count) or typed_changed
     stage_project._inertia_decompiler_stage = "structuring:condition_materialization:loops"
     function_addr = cast(_ConditionMaterializationCFunction8616, metadata_codegen.cfunc).addr if root is not None else None
@@ -4125,21 +4128,14 @@ def cleanup_structuring_conditions_after_replay_8616(
     detail, but keeps the sequencing and evidence accounting at the
     structuring condition boundary instead of in CLI orchestration.
     """
-    import os as _cm_os
-    import time as _cm_time
-    _cm_probe = _cm_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     materialization = materialize_structuring_conditions_8616(project, codegen)
-    if _cm_probe:
-        with open(_cm_probe, "a") as _cm_f:
-            _cm_f.write("[pass] CM materialize wall=%.2f\n" % _cm_time.perf_counter())
+    _record_condition_timing_8616("materialize")
     legacy_project = cast(SimpleNamespace, project)
     legacy_codegen = cast(SimpleNamespace, codegen)
     flag_condition_pairs_changed = bool(_flags_cleanup._rewrite_flag_condition_pairs_8616(legacy_codegen))
     flag_bit_values_changed = bool(_flags_cleanup._rewrite_flag_bit_value_uses_8616(legacy_codegen))
     interval_guards_changed = bool(_flags_cleanup._fix_interval_guard_conditions_8616(legacy_codegen))
-    if _cm_probe:
-        with open(_cm_probe, "a") as _cm_f:
-            _cm_f.write("[pass] CM flag-cleanups wall=%.2f\n" % _cm_time.perf_counter())
+    _record_condition_timing_8616("flag-cleanups")
     unused_flag_assignments_pruned = False
     overwritten_flag_assignments_pruned = False
     if materialization.condition_evidence_complete:

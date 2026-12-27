@@ -10,17 +10,23 @@ Do not perform lowering, structuring, rewrite, postprocess, or CLI/reporting wor
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import builtins
+import dataclasses
+import operator
+from enum import StrEnum
 from typing import cast
 
+import cython
+from capstone.x86_const import X86_OP_REG
+
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
+from inertia.ir.condition_ir import ConditionIR
 from inertia.semantics.callsite_register_instruction_facts import DecodedInstructionFactSurface8616
 from inertia.semantics.register_source_block_inventory import RegisterSourceBlockInventory8616
 from inertia.semantics.register_value_preservation import decoded_register_bit_effects_8616
 
+from .condition_register_bindings import condition_self_test_register_binding_8616
 from .register_reaching_source import (
     RegisterBlockTransfer8616,
     RegisterBlockTransferKind8616,
@@ -28,9 +34,6 @@ from .register_reaching_source import (
     RegisterReachingSourceVerdict8616,
     resolve_register_reaching_source_8616,
 )
-import dataclasses
-import operator
-import builtins
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -44,14 +47,14 @@ class ConditionRegisterDefinition8616:
 @cython.ccall
 def _transfer_kind(
     instruction: DecodedInstructionFactSurface8616,
-    register: object,
+    register: str,
     size: cython.longlong,
-    candidate_addrs: object,
+    candidate_addrs: frozenset[int],
 ) -> RegisterBlockTransferKind8616:
     """Refuse unknown/partial writes; calls need an explicit result candidate."""
     effects: object
     effects = decoded_register_bit_effects_8616(instruction, register)
-    is_call = is_x86_16_call_mnemonic_8616(instruction.mnemonic.lower())
+    is_call = is_x86_16_call_mnemonic_8616(str(instruction.mnemonic).lower())
     full_write = effects is not None and operator.eq(effects[1], (1 << (size * 8)) - 1)
     represented_definition = instruction.address in candidate_addrs
     if represented_definition and (full_write or is_call):
@@ -78,14 +81,30 @@ def _result(evidence: RegisterReachingSourceResult8616) -> ConditionRegisterDefi
     )
 
 
+def _transfer_source_8616(
+    effect: RegisterBlockTransferKind8616,
+    instruction: DecodedInstructionFactSurface8616,
+    register: str, size: int, shared_storage: bool,
+) -> tuple[RegisterBlockTransferKind8616, tuple[object, ...] | None]:
+    """Join storage tokens across definitions, but refuse implicit call clobbers."""
+    if shared_storage and is_x86_16_call_mnemonic_8616(str(instruction.mnemonic).lower()):
+        return RegisterBlockTransferKind8616.KILL, None
+    if effect is not RegisterBlockTransferKind8616.REPLACE:
+        return effect, None
+    if shared_storage:
+        return effect, ("storage", register.lower(), size)
+    return effect, ("definition", instruction.address)
+
+
 def _resolve_definition_tokens_8616(
     inventory: RegisterSourceBlockInventory8616,
     *,
     instruction_addr: cython.longlong,
-    register: object,
+    register: str,
     size: cython.longlong,
-    candidate_addrs: object,
+    candidate_addrs: frozenset[int],
     shared_storage: cython.bint = False,
+    preserve_self_test: bool = False,
 ) -> RegisterReachingSourceResult8616:
     """Resolve a represented full-register definition, never nearest address.
 
@@ -114,17 +133,13 @@ def _resolve_definition_tokens_8616(
                 if operator.eq(block.block_addr, inventory.function_addr):
                     # The first entry has unknown state even when a backedge exists.
                     entry_addr = sink_addr
+                if preserve_self_test:
+                    # The full block also feeds later iterations of the same loop.
+                    continue
             effect = _transfer_kind(instruction, register, size, candidate_addrs)
             if effect is RegisterBlockTransferKind8616.PRESERVE:
                 continue
-            kind = effect
-            if shared_storage and is_x86_16_call_mnemonic_8616(instruction.mnemonic.lower()):
-                kind = RegisterBlockTransferKind8616.KILL
-            source = (
-                (tuple(("storage", register.lower(), size)) if shared_storage else tuple(("definition", instruction.address)))
-                if kind is RegisterBlockTransferKind8616.REPLACE
-                else None
-            )
+            kind, source = _transfer_source_8616(effect, instruction, register, size, shared_storage)
         transfers.append(RegisterBlockTransfer8616(block.block_addr, block.predecessors, kind, source))
     if prefix is None:
         return refused
@@ -137,8 +152,8 @@ def _resolve_definition_tokens_8616(
 @cython.ccall
 def resolve_condition_register_definition_8616(
     inventory: RegisterSourceBlockInventory8616,
-    *, instruction_addr: cython.longlong, register: object, size: cython.longlong,
-    candidate_addrs: object,
+    *, instruction_addr: cython.longlong, register: str, size: cython.longlong,
+    candidate_addrs: frozenset[int],
 ) -> ConditionRegisterDefinition8616:
     """Prove one unchanged value definition reaches the condition producer."""
     return _result(_resolve_definition_tokens_8616(
@@ -147,10 +162,66 @@ def resolve_condition_register_definition_8616(
     ))
 
 
+class LogicalRegisterIdentity8616(StrEnum):
+    """A word-sized logical producer whose two inputs refer to the same register."""
+
+    AND = "and"
+    OR = "or"
+
+
+def logical_register_identity_8616(
+    condition: ConditionIR, register: str, size: int, bind: int,
+) -> LogicalRegisterIdentity8616 | None:
+    """Identify the tested lane before admitting any C or decoded identity witness."""
+    binding = condition_self_test_register_binding_8616(condition)
+    if not isinstance(binding, tuple) or size != 2 or bind != condition.producer_insn or binding[0] != register.lower():
+        return None
+    semantics = condition.producer_semantics
+    if not isinstance(semantics, tuple):
+        return None
+    return {"and_reg_reg16": LogicalRegisterIdentity8616.AND, "or_reg_reg16": LogicalRegisterIdentity8616.OR}.get(
+        semantics[0],
+    )
+
+
+def _decoded_self_test_8616(
+    instruction: DecodedInstructionFactSurface8616,
+    identity: LogicalRegisterIdentity8616,
+    register: str,
+    size: int,
+) -> bool:
+    """Cross-check a logical identity against both operands of the native instruction."""
+    if size != 2 or str(instruction.mnemonic).lower() != identity.value:
+        return False
+    operands = instruction.insn.operands
+    return len(operands) == 2 and all(
+        operand.type == X86_OP_REG and operand.size == size
+        and instruction.insn.reg_name(operand.reg) == register.lower()
+        for operand in operands
+    )
+
+
+def _unchanged_to_consumer_8616(
+    instructions: tuple[DecodedInstructionFactSurface8616, ...],
+    register: str, size: int, identity: LogicalRegisterIdentity8616 | None,
+) -> bool:
+    """Allow only a verified identity at the producer and no subsequent clobber."""
+    if identity is not None:
+        if not _decoded_self_test_8616(instructions[0], identity, register, size):
+            return False
+        instructions = instructions[1:]
+    for instruction in instructions:
+        effects = decoded_register_bit_effects_8616(instruction, register)
+        if is_x86_16_call_mnemonic_8616(str(instruction.mnemonic).lower()) or effects is None or effects[1]:
+            return False
+    return True
+
+
 def resolve_condition_register_storage_8616(
     inventory: RegisterSourceBlockInventory8616,
-    *, instruction_addr: cython.longlong, consumption_addr: cython.longlong, register: object, size: cython.longlong,
-    materialized_writes: object,
+    *, instruction_addr: cython.longlong, consumption_addr: cython.longlong, register: str, size: cython.longlong,
+    materialized_writes: frozenset[int],
+    identity: LogicalRegisterIdentity8616 | None = None,
 ) -> RegisterReachingSourceResult8616:
     """Prove a single retained mutable lane is current on every incoming path.
 
@@ -159,8 +230,6 @@ def resolve_condition_register_storage_8616(
     Unlike a value-definition proof, different writes to that storage may join.
     Its live read is valid only with an unchanged lane from CMP through JCC.
     """
-    effects: object
-    instruction: object
     refused = resolve_register_reaching_source_8616((), entry_addr=0, sink_addr=0)
     containing = tuple(
         block for block in iter(inventory.blocks)
@@ -178,11 +247,9 @@ def resolve_condition_register_storage_8616(
     first, last = addresses.index(instruction_addr), addresses.index(consumption_addr)
     if last <= first:
         return refused
-    for instruction in instructions[first:last]:
-        effects = decoded_register_bit_effects_8616(instruction, register)
-        if is_x86_16_call_mnemonic_8616(instruction.mnemonic.lower()) or effects is None or effects[1]:
-            return refused
+    if not _unchanged_to_consumer_8616(instructions[first:last], register, size, identity):
+        return refused
     return _resolve_definition_tokens_8616(
         inventory, instruction_addr=instruction_addr, register=register, size=size,
-        candidate_addrs=materialized_writes, shared_storage=True,
+        candidate_addrs=materialized_writes, shared_storage=True, preserve_self_test=identity is not None,
     )

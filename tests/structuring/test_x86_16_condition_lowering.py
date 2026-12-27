@@ -13,7 +13,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
 )
 from angr.sim_type import SimTypeLong, SimTypeShort
-from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 import inertia.semantics.register_source_block_inventory as register_inventory_owner
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
@@ -657,11 +657,12 @@ def test_loop_guard_reads_proven_runtime_storage(monkeypatch, damage):
 
 
 @pytest.mark.parametrize("damage", [None, "missing", "partial", "call", "foreign", "late_write", "split"])
-def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
+@pytest.mark.parametrize("stack_input", [False, True])
+def test_loop_guard_reads_proven_register_local(monkeypatch, damage, stack_input):
     """A mutable register local carries a loop counter under the same coverage proof.
 
     BC++ keeps the induction variable in a register: one local is assigned by
-    the entry clear and by the body increment, and the header compares it.
+    the entry clear or stack load and by the body increment, and the header compares it.
     The lane is current at the compare only when those represented writes
     cover every path and nothing else touches the register in between.
     """
@@ -676,7 +677,11 @@ def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
     other = SimRegisterVariable(12, 2) if damage == "foreign" else updated
     first = CVariable(carrier, variable_type=SimTypeShort(False), codegen=codegen)
     second = CVariable(other, variable_type=SimTypeShort(False), codegen=codegen)
-    statements = [CAssignment(first, CConstant(0, SimTypeShort(False), codegen=codegen),
+    initial = (
+        CVariable(SimStackVariable(4, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen)
+        if stack_input else CConstant(0, SimTypeShort(False), codegen=codegen)
+    )
+    statements = [CAssignment(first, initial,
                              codegen=codegen, tags={"ins_addr": entry, "vex_block_addr": entry})]
     if damage != "missing":
         statements.append(CAssignment(second, CBinaryOp("Add", second, CConstant(1, SimTypeShort(False), codegen=codegen), codegen=codegen),
@@ -685,7 +690,7 @@ def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
     update_bytes = {"partial": b"\xfe\xc2", "call": b"\xe8\x00\x00"}.get(damage, b"\x42")
     late = b"\xba\x63\x00" if damage == "late_write" else b""
     _install_reach_inventory(monkeypatch, project, codegen, (
-        (entry, (), b"\x31\xd2"),
+        (entry, (), b"\x8b\x56\x04" if stack_input else b"\x31\xd2"),
         (update, (compare,), update_bytes),
         (compare, (entry, update), b"\x3b\x56\x04" + late + b"\x7c\x00"),
     ))
@@ -699,6 +704,72 @@ def test_loop_guard_reads_proven_register_local(monkeypatch, damage):
     assert isinstance(result.expression, CVariable)
     assert result.expression.variable == carrier
     assert result.verdict is SameBlockRegisterProjectionVerdict8616.MATERIALIZED
+
+
+@pytest.mark.parametrize(
+    "operation, producer, damage",
+    [
+        ("Or", b"\x0b\xd2", None),
+        ("And", b"\x23\xd2", None),
+        ("Or", b"\x0b\xd1", "other_native_operand"),
+        ("Or", b"\x0a\xd2", "partial_native_write"),
+        ("Or", b"\x33\xd2", "different_native_op"),
+        ("Or", b"\x0b\xd2", "other_operand"),
+        ("Or", b"\x0b\xd2", "other_op"),
+        ("Or", b"\x0b\xd2", "clobber"),
+        ("Or", b"\x0b\xd2", "missing_update"),
+        ("Or", b"\x0b\xd2", "unproved_producer"),
+    ],
+)
+def test_loop_guard_reads_live_input_before_logical_self_test(monkeypatch, operation, producer, damage):
+    """A hoisted guard must read the updated counter even before its temporary is assigned."""
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, header, update, back = REACH_FUNC_ADDR, 0x3100, 0x3200, 0x3300
+
+    def local(ident):
+        return CVariable(SimRegisterVariable(8, 2, ident=ident), variable_type=SimTypeShort(False), codegen=codegen)
+
+    def assign(target, source, address):
+        return CAssignment(
+            target, source, codegen=codegen, tags={"ins_addr": address, "vex_block_addr": address},
+        )
+
+    counter, temporary = local(1), local(2)
+    initial = CVariable(SimStackVariable(4, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen)
+    identity = CBinaryOp(
+        "Xor" if damage == "other_op" else operation,
+        counter, temporary if damage == "other_operand" else counter, codegen=codegen,
+    )
+    statements = [assign(counter, initial, entry), assign(temporary, identity, header)]
+    if damage != "missing_update":
+        decrement = CBinaryOp("Sub", temporary, CConstant(1, SimTypeShort(False), codegen=codegen), codegen=codegen)
+        statements.append(assign(counter, decrement, update))
+    codegen.cfunc.statements = CStatements(statements, codegen=codegen)
+    clobber = b"\x4a" if damage == "clobber" else b""
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (), b"\x8b\x56\x04"),
+        (header, (entry, update, back), producer + clobber + b"\x7f\x02"),
+        (update, (header,), b"\x4a"),
+        (back, (update,), b"\x83\xc3\x02"),
+    ))
+    semantics = None if damage == "unproved_producer" else (operation.lower() + "_reg_reg16", "dx", "dx")
+    condition = ConditionIR(
+        "sgt", IRValue(MemSpace.REG, name="dx", size=2), IRValue(MemSpace.CONST, const=0, size=2),
+        width_bits=16, producer_insn=header, src_insn=header + len(producer + clobber), block_addr=header,
+        producer_semantics=semantics,
+    )
+    result = materialize_reaching_register_projection_8616(condition.lhs, condition, project, codegen)
+    if damage is not None:
+        assert result.expression is None
+        return
+    assert result.verdict is SameBlockRegisterProjectionVerdict8616.MATERIALIZED
+    assert result.stats.materialized_count == result.stats.classified_fact_count == 1
+    assert result.stats.failure_count == 0
+    assert isinstance(result.expression, CVariable)
+    # On entry a counter of zero must exit even if the old temporary holds one.
+    values = {counter.variable: 0, temporary.variable: 1}
+    assert values[result.expression.variable] == 0
 
 
 def test_masked_register_test_reads_proven_register_local(monkeypatch):
