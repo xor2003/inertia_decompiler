@@ -215,7 +215,8 @@ def apply_instruction_fragment_placement_8616(project: object, codegen: object) 
         root = surface.cfunc.statements
     except AttributeError:
         return False
-    import os as _ifp_os, time as _ifp_time
+    import os as _ifp_os
+    import time as _ifp_time
     _ifp_probe = _ifp_os.environ.get("INERTIA_DEBUG_PASS_TIMES")
     successors = condition_chain_successors_8616(project, codegen)
     if _ifp_probe:

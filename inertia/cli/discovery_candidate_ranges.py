@@ -27,7 +27,7 @@ def pre_entry_candidate_ranges(
     starts = sorted(tuple(set(selected)))
     if any(start >= end for start in iter(starts)):
         raise ValueError("Selected pre-entry candidate must precede its end bound")
-    boundaries = sorted(set(starts) | set((addr for addr in iter(signature_entries) if addr < end)) | {end})
+    boundaries = sorted(set(starts) | set(addr for addr in iter(signature_entries) if addr < end) | {end})
     return {start: (start, boundaries[bisect_right(boundaries, start)]) for start in iter(starts)}
 
 

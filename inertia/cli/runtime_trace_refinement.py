@@ -68,7 +68,7 @@ def summarize_x86_16_runtime_trace_refinement(source: IRRecoverySource) -> Runti
     segment_registers = trace.get("segment_registers", {})
     segment_values = {
         str(name).lower(): int(value)
-        for name, value in iter((segment_registers.items() if isinstance(segment_registers, Mapping) else ()))
+        for name, value in iter(segment_registers.items() if isinstance(segment_registers, Mapping) else ())
         if str(name).lower() in _SEGMENT_REGS and isinstance(value, int)
     }
     memory_reads = tuple(trace.get("memory_reads", ()) or ())

@@ -226,7 +226,7 @@ def build_x86_16_segment_control_transfers(function: object) -> tuple[SegmentCon
         for addr in iter(callsites)
         if addr not in seed_callsites
     )
-    return tuple(sorted(tuple((_transfer_from_seed(seed) for seed in iter(seeds))) + tuple(unresolved), key=lambda fact: fact.instruction_addr))
+    return tuple(sorted(tuple(_transfer_from_seed(seed) for seed in iter(seeds)) + tuple(unresolved), key=lambda fact: fact.instruction_addr))
 
 
 def _local_effect_census_complete_8616(

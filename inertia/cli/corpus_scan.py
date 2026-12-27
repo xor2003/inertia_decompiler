@@ -385,7 +385,7 @@ def _classify_semantic_family_from_failure(result: FunctionScanResult) -> object
             part.lower()
             for part in iter((result.failure_class,
                 result.reason,
-                ) + tuple((stage.reason or "" for stage in iter(result.stages))) + tuple((stage.detail or "" for stage in iter(result.stages))))
+                ) + tuple(stage.reason or "" for stage in iter(result.stages)) + tuple(stage.detail or "" for stage in iter(result.stages)))
             if part
         )
         if not parts:

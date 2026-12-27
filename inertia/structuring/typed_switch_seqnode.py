@@ -254,7 +254,7 @@ def _validated_case_plan_8616(
     raw_case_paths = materialization_plan.get("case_paths")
     case_paths = tuple(
         path
-        for value in iter((raw_case_paths if isinstance(raw_case_paths, (list, tuple)) else ()))
+        for value in iter(raw_case_paths if isinstance(raw_case_paths, (list, tuple)) else ())
         if (path := _int_path_8616(value)) is not None
     )
     if not case_values or operator.ne(len(case_values), len(case_paths)):
@@ -311,7 +311,7 @@ def _break_default_8616(
     raw_break_paths = materialization_plan.get("break_paths")
     break_paths = tuple(
         path
-        for value in iter((raw_break_paths if isinstance(raw_break_paths, (list, tuple)) else ()))
+        for value in iter(raw_break_paths if isinstance(raw_break_paths, (list, tuple)) else ())
         if (path := _int_path_8616(value)) is not None
     )
     if len(break_paths) != 1:

@@ -297,7 +297,7 @@ def _lower_prepared_structuring_stack_semantics_8616(
             producer="x86_16_stack_memory_lowering",
             upstream=tuple(
                 (FunctionLifecycleStage8616.WIDENING, artifact)
-                for artifact in iter((widening_outputs or ()))
+                for artifact in iter(widening_outputs or ())
             ),
             outputs=(memory_ssa_lowering, wide_call_output_lowering, numeric_return_lowering,
                      call_stack_input_lowering, render_projection),

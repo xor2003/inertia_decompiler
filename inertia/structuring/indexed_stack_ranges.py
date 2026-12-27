@@ -1179,11 +1179,11 @@ class _IndexedReadProofScan8616:
             )
             global_bounds = {
                 bound
-                for bound in iter((
+                for bound in iter(
                     tuple(state.prefixes.values())
                     + tuple(state.predecessors.values())
                     + tuple(state.ranges.values())
-                ))
+                )
                 if bound.kind in {
                     _ScalarStorageKind8616.MEMORY,
                     _ScalarStorageKind8616.REGISTER,

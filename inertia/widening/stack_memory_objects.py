@@ -211,7 +211,7 @@ def _candidate_for_component_8616(
     if owner_storage is None or any(
         member.storage is None
         or (operator.ne(member.address, owner.address) and not owner_storage.contains(member.storage))
-        for member in iter((evidence[key] for key in iter(component)))
+        for member in iter(evidence[key] for key in iter(component))
     ):
         return _component_refusal_8616(
             StackMemoryObjectWideningRefusalKind8616.INCONSISTENT_STORAGE,

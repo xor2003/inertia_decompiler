@@ -53,7 +53,7 @@ SegmentStackFragments8616 = typing.TypeAliasType("SegmentStackFragments8616", fr
 
 def _expr_narrows_to_byte(value: IRValue) -> cython.bint:
     """Return whether typed conversion metadata keeps only value byte zero."""
-    return any(token.endswith("to8") for token in iter((value.expr or ())))
+    return any(token.endswith("to8") for token in iter(value.expr or ()))
 
 
 @cython.ccall

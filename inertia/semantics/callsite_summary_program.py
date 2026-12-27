@@ -200,7 +200,7 @@ def retained_program_callsite_summary_inventory_8616(
     evidence = program_callsite_summary_evidence_8616(project)
     return {
         fact.callsite_addr: fact.summary
-        for fact in iter((() if evidence is None else evidence.facts))
+        for fact in iter(() if evidence is None else evidence.facts)
         if operator.eq(fact.caller_addr, function_addr)
         and fact.callsite_addr in requested
         and fact.summary is not None

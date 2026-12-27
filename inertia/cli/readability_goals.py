@@ -215,7 +215,7 @@ def summarize_readability_goals(
         goal: object
         cluster_counts = {
             str(item.get("cluster")): _record_count(item)
-            for item in iter((readability_clusters or top_ugly_clusters))
+            for item in iter(readability_clusters or top_ugly_clusters)
             if item.get("cluster") is not None
         }
         family_clusters = {

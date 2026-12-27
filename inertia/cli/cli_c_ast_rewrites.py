@@ -799,8 +799,8 @@ def _structured_slot_names_8616(value: StructuredAstValue) -> object:
     dynamic_attrs = getattr(value, "__dict__", None)
     if not dynamic_attrs:
         return base_attrs
-    return tuple(dict.fromkeys(tuple(base_attrs) + tuple((attr for attr in iter(dynamic_attrs)
-          if isinstance(attr, str) and not attr.startswith("_") and attr != "codegen"))))
+    return tuple(dict.fromkeys(tuple(base_attrs) + tuple(attr for attr in iter(dynamic_attrs)
+          if isinstance(attr, str) and not attr.startswith("_") and attr != "codegen")))
 
 
 @cython.ccall

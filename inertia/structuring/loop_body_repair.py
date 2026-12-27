@@ -1676,7 +1676,7 @@ def repair_synthetic_internal_calls_from_evidence_8616(project: object, codegen:
         return False
     summary_node_ids = {
         int(node_id)
-        for node_id in iter((getattr(codegen, "_inertia_callsite_summaries", {}) or {}))
+        for node_id in iter(getattr(codegen, "_inertia_callsite_summaries", {}) or {})
         if isinstance(node_id, int)
     }
     function_addr = getattr(function, "addr", None)

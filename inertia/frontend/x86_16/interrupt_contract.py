@@ -101,7 +101,7 @@ def record_software_interrupt_service_target_8616(
     existing = _software_interrupt_service_target_registry_8616(owner)
     facts_by_key = {
         (item.function_addr, item.callsite_addr): item
-        for item in iter((existing.facts if existing is not None else ()))
+        for item in iter(existing.facts if existing is not None else ())
     }
     key = (fact.function_addr, fact.callsite_addr)
     previous = facts_by_key.get(key)

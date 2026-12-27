@@ -355,7 +355,7 @@ def store_function_ir_ssa_catalog_8616(
         raise ValueError("cannot retain hydrated IR/SSA cache with open accounting")
     hydrated_hits = {
         result.function_addr: result
-        for result in iter((() if already_hydrated is None else already_hydrated.results))
+        for result in iter(() if already_hydrated is None else already_hydrated.results)
         if result.verdict is FunctionIRSSACacheVerdict8616.HIT
         and result.bundle is not None
     }

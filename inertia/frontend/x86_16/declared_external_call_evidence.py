@@ -486,7 +486,7 @@ def _declaration_digest_8616(
             hex(spec.callsite_addr),
             hex(spec.target_addr),
             "far" if spec.is_far else "near",
-            ) + tuple((relation.value for relation in builtins.iter(sorted(spec.relations))))
+            ) + tuple(relation.value for relation in builtins.iter(sorted(spec.relations)))
     )
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 

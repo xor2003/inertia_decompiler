@@ -254,7 +254,8 @@ def apply_x86_16_function_interface_surface(project: _ProjectSurface, codegen: _
 
     def _render_text_with_interface(_cfunc: object) -> object:
         # Runtime contract: facts produced must be consumed before C emission.
-        import os as _fis_os, time as _fis_time
+        import os as _fis_os
+        import time as _fis_time
         _fis_t0 = _fis_time.perf_counter()
         from inertia.pipeline.contracts import assert_pipeline_contracts_8616
         from inertia.pipeline.function_readiness import function_render_required_stage_8616
