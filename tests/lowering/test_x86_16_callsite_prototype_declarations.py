@@ -1,6 +1,8 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+from angr.ailment import Const
 from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CFunctionCall,
@@ -8,7 +10,6 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnaryOp,
     CVariable,
 )
-from angr.rustylib.ailment import Tags
 from angr.sim_type import (
     SimStruct,
     SimTypeChar,
@@ -45,6 +46,7 @@ from inertia.lowering.callsite_prototype_declarations import (
     CallsiteArgumentProof8616,
     CallsiteDeclarationProof8616,
     CallsitePointeeState8616,
+    CallTargetIdentityStats8616,
     canonicalize_callsite_target_identities_8616,
     materialize_callsite_prototype_declarations_8616,
 )
@@ -58,13 +60,15 @@ from inertia.semantics.callsite_summary import (
 
 
 class _Codegen:
+    _inertia_call_target_identity_stats_8616: CallTargetIdentityStats8616
+
     def __init__(self) -> None:
         self._next_index = 0
         self.project = SimpleNamespace(arch=Arch86_16())
         self.cfunc = None
         self._inertia_callsite_summaries = {}
         self._inertia_callsite_summary_inventory_8616 = {}
-        self._inertia_callsite_prototype_decls = ()
+        self._inertia_callsite_prototype_decls: tuple[str, ...] = ()
 
     def next_idx(self, _kind: str) -> int:
         index = self._next_index
@@ -111,6 +115,38 @@ def _summary(callsite_addr: int, *, arg_count: int = 2) -> CallsiteSummary8616:
         return_register="ax",
         return_used=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("count", "physical", "logical", "expected"),
+    (
+        (0, (), (), ()),
+        (None, (), (), None),
+        (1, (2,), (), (2,)),
+        (2, (2, 2), (4,), (4,)),
+        (False, (), (), None),
+        (True, (2,), (), None),
+        (1, (True,), (), None),
+        (1, (2,), (True,), None),
+        (2, (2,), (), None),
+    ),
+)
+def test_declaration_slots_distinguish_empty_missing_and_invalid_evidence(
+    count: int | None, physical: tuple[int, ...], logical: tuple[int, ...], expected: tuple[int, ...] | None,
+) -> None:
+    """Unknown arity refuses, zero is exact, and flags never carry byte counts."""
+    codegen = _Codegen()
+    call = CFunctionCall("indirect", None, [], codegen=codegen)
+    summary = replace(
+        _summary(0x1020, arg_count=len(physical)), target_addr=None, kind="indirect_near",
+        arg_count=count, arg_widths=physical, logical_arg_widths=logical,
+    )
+    slots = declaration_lowering._declaration_slots_8616(codegen.project, codegen, call, summary)
+    if expected is None:
+        assert slots is None
+    else:
+        assert slots is not None
+        assert slots.widths == slots.value_widths == expected
 
 
 def test_canonicalizes_padding_alias_call_to_typed_summary_target() -> None:
@@ -260,7 +296,7 @@ def test_call_target_identity_uses_exact_far_summary_over_offset_only_callee() -
         "sub_15d5",
         offset_only,
         [],
-        tags=Tags({"ins_addr": 0x1051}),
+        tags=Const(0, 0x15D5, 16, ins_addr=0x1051).tags,
         codegen=codegen,
     )
     root = CStatements([call], codegen=codegen)

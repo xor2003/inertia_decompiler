@@ -781,16 +781,16 @@ def _canonical_target_identity_8616(
 
 def _summary_arg_widths_8616(summary: CallsiteSummary8616) -> tuple[int, ...] | None:
     """Return exact logical argument widths or refuse an incomplete summary."""
-    if not isinstance(summary.arg_count, int) or summary.arg_count < 0:
+    if type(summary.arg_count) is not int or summary.arg_count < 0:
         return None
     logical = summary.logical_arg_widths
     if logical:
-        normalized_logical = tuple(width for width in iter(logical) if isinstance(width, int) and width > 0)
+        normalized_logical = tuple(width for width in iter(logical) if type(width) is int and width > 0)
         if operator.ne(len(normalized_logical), len(logical)):
             return None
         return normalized_logical
     widths = summary.arg_widths
-    normalized_widths = tuple(width for width in iter(widths) if isinstance(width, int) and width > 0)
+    normalized_widths = tuple(width for width in iter(widths) if type(width) is int and width > 0)
     if operator.ne(len(normalized_widths), summary.arg_count) or operator.ne(len(normalized_widths), len(widths)):
         return None
     return normalized_widths
@@ -1493,8 +1493,7 @@ def _declaration_slots_8616(
         evidence = collect_callee_argument_width_evidence_8616(project, summary.target_addr)
         if evidence.raw_fact_count > 0:
             if evidence.closes_census:
-                widths = evidence.argument_widths
-                return None if widths is None else _DeclarationSlots8616(widths)
+                return _DeclarationSlots8616(evidence.argument_widths)
             byte_census = prove_stack_byte_census_8616(
                 project, codegen, node, summary, evidence.required_count_evidence,
             )
