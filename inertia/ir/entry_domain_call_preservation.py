@@ -95,6 +95,7 @@ from .function_ir_registry import (
     registered_function_ir_artifact_8616,
 )
 from .ir_boundary_cfg import (
+    IRBoundaryCoverageFailure8616,
     IRBoundaryCoverageResult8616,
     prove_ir_boundary_coverage_8616,
 )
@@ -4429,6 +4430,37 @@ def _return_site_coverage_8616(
     return None
 
 
+def _closed_callee_coverage_8616(
+    project: object, artifact: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616, scope: Real16InvocationDomain8616,
+) -> IRBoundaryCoverageResult8616 | None:
+    """Keep registered bodies universal and private census artifacts scope-bound."""
+    if not scope.complete:
+        return None
+    universal = prove_ir_boundary_coverage_8616(project, boundary, artifact)
+    if universal.failure is not IRBoundaryCoverageFailure8616.IR_NOT_PROJECT_OWNED:
+        return universal
+
+    # The private body has no outstanding jumps. Rebind its exact rows to the
+    # consuming entry without recursively collecting its own callbacks.
+    from .ir_boundary_cfg import consume_scoped_ir_boundary_projection_8616
+    from .vex_import import (
+        prove_scoped_x86_16_ir_function_view_8616,
+        raw_x86_16_import_bundle_for_artifact_8616,
+    )
+
+    bundle = raw_x86_16_import_bundle_for_artifact_8616(project, boundary, artifact)
+    if bundle is None or bundle.artifact is not artifact:
+        return None
+    view = prove_scoped_x86_16_ir_function_view_8616(
+        project, bundle, boundary, invocation_scope=scope, call_preservations=(),
+    )
+    consumed = consume_scoped_ir_boundary_projection_8616(
+        project, boundary, artifact, view, scope,
+    )
+    return consumed.coverage if consumed.coverage.failure is None and consumed.projection is not None else None
+
+
 def _scoped_callee_coverage_8616(
     project: object,
     artifact: IRFunctionArtifact,
@@ -4462,9 +4494,7 @@ def _scoped_callee_coverage_8616(
     if returned is not None:
         return returned
     if not artifact.refusals and not any(block.refusals for block in iter(artifact.blocks)):
-        # A closed native CFG needs no conditional rewrite. Its effect
-        # closure still consumes the separately authenticated entry scope.
-        return prove_ir_boundary_coverage_8616(project, boundary, artifact) if scope.complete else None
+        return _closed_callee_coverage_8616(project, artifact, boundary, scope)
     view: ScopedNearReturnContinuationView8616 | ScopedFunctionIRView8616 | ScopedIndirectTargetView8616
     if boundary.conditional_edges:
         indirect_view = _indirect_callee_view_8616(project, artifact, boundary, scope)

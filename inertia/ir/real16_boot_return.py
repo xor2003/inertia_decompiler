@@ -44,6 +44,8 @@ from .real16_invocation_domain import (
 
 if TYPE_CHECKING:
     from .entry_domain_call_preservation import EntryDomainCallPreservation8616, Real16InvocationSource8616
+    from .segment_call_preservation import SegmentCallPreservationResult8616
+    from .segment_effect_closure import SegmentEffectClosureResult8616
 
 
 def _consumed_interrupt_sites(scope: Real16InvocationDomain8616) -> set[int]:
@@ -186,6 +188,7 @@ def _descend(
 def _derive(
     project: object, link: Real16CallChainLink8616, target: int,
     records: tuple[EntryDomainCallPreservation8616, ...],
+    proofs: tuple[SegmentCallPreservationResult8616, ...] = (),
 ) -> Real16InvocationDomain8616 | None:
     """Retain the original launch and proof budget for every prefix."""
     if owner.direct_evidence_deadline_expired_8616(project):
@@ -193,7 +196,7 @@ def _derive(
     parent = link.parent
     return prove_fresh_real16_chained_invocation_domain_8616(
         project, None, target, boot=parent.boot, boot_recompute=parent.boot_recompute,
-        chain=link, declared_services=parent.declared_services, entry_call_preservations=records,
+        chain=link, declared_services=parent.declared_services, entry_call_preservations=records, call_preservations=proofs,
     )
 
 
@@ -358,6 +361,44 @@ def _return_suffix(
     return ()
 
 
+def _conditional_call_proofs(
+    project: object, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
+    suffix: tuple[int, ...],
+) -> tuple[SegmentCallPreservationResult8616, ...]:
+    """Offer exact proofs for calls bypassed on some paths to the return.
+
+    A branch-local call does not establish a mandatory prefix. Let the existing
+    nested call solver bind its operand and the final census decide which proofs
+    the feasible paths actually require.
+    """
+    body = link.callee_artifact
+    pending = {
+        row.addr for block in body.blocks for row in block.instrs
+        if row.op == "CALL" and type(row.addr) is int and row.addr not in suffix
+        and interrupt_call_vector_8616(row) is None
+    }
+    if not pending:
+        return ()
+    scope = _derive(project, link, body.function_addr, ())
+    if scope is None:
+        return ()
+    resolution = owner._active_resolution_8616(project)
+    if resolution is None:
+        resolution = owner._CalleeResolution8616(
+            resolver=resolver, deadline=owner._active_direct_evidence_deadline_8616(project),
+        )
+    result = owner._callee_closure_8616(
+        project, body.function_addr, resolution, invocation_scope=scope, callsite=link.callsite,
+    )
+    closure, _failure = cast("tuple[SegmentEffectClosureResult8616 | None, object]", result)
+    if closure is None:
+        return ()
+    return tuple(
+        proof for proof in closure.state.call_preservations
+        if proof.callsite_addr in pending and proof.failure is None
+    )
+
+
 def prove_nested_boot_return_8616(
     project: object, link: Real16CallChainLink8616, resolver: DirectCallTargetResolver8616,
 ) -> Real16InvocationDomain8616 | None:
@@ -367,12 +408,14 @@ def prove_nested_boot_return_8616(
     if target is None:
         return None
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
-    for site in _return_suffix(body, target):
+    suffix = _return_suffix(body, target)
+    for site in suffix:
         record = _child_record(project, link, site, resolver, records)
         if record is None:
             return None
         records += (record,)
-    return _derive(project, link, target, records)
+    proofs = _conditional_call_proofs(project, link, resolver, suffix)
+    return _derive(project, link, target, records, proofs)
 
 
 def boot_return_record_8616(

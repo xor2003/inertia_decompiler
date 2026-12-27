@@ -11,6 +11,25 @@ scan now returns the selected register pair. Closing the startup prefix
 also requires proving conditional callbacks and subsequent visits,
 including the selector after a possible far call.
 
+A reduced branch can now bypass a near memory callback and still reach a
+shared return. The proof carries the original scoped view for private
+native rows, binds the target word, and rechecks the target bytes. An
+unknown target is still refused. See `tests/ir/test_nested_boot_callback.py`.
+The red cases are in `cov-1227/warm-cb-red0.log` and `warm-cb-red1.log`
+under `.cache/agent-tool-output/`. Five related modules passed 135 checks
+with the IR owners loaded from source and 135 with the native owners
+(`cov-1227/warm-cb-reg1.log`, `handoff-1227.k9C5ML`). The final cast cleanup
+passed the two source controls and 45 native checks
+(`cov-1227/warm-ret-clean.log`, `handoff-1227.Ygj3TH`).
+
+The original native input still refused after 20,199 units against 20,000
+(`handoff-1227.HHyfCP`). A separate diagnostic to 1358h reached
+`cs_path_unproven` at 1351h (`cov-1227/eu-first1.diag`).
+The entry selector alone cannot authorize a later return through a
+backedge. Distinguish first arrival from subsequent visits and retain
+every feasible call obligation. The MS rerun in `handoff-1227.39kelz`
+also timed out at the original 120-second decompilation limit.
+
 For MS C the strict suite built and executed the original. Only 115Ch
 and 1110h completed before the decompilation deadline. The earlier
 positive run needs a stable rerun. See
