@@ -10,15 +10,14 @@ from angr import ailment
 import inertia.ir.stack_pointer_provenance as provenance
 
 
-def _graph(operation="Sub", width=16):
-    source_tags = {"ins_addr": 0x1010, "vex_block_addr": 0x1000, "vex_stmt_idx": 8}
+def _graph(operation="Sub", width=16, *, ins_addr=0x1010, producer_index=8, write_index=15):
     value = ailment.Expr.BinaryOp(
         1, operation, [ailment.Expr.Tmp(0, 7, width), ailment.Expr.Const(1, 2, width)],
-        False, bits=width, **source_tags,
+        False, bits=width, ins_addr=ins_addr, vex_block_addr=0x1000, vex_stmt_idx=producer_index,
     )
     write = ailment.Stmt.Assignment(
         4, ailment.Expr.Register(2, 16, width), value,
-        **{**source_tags, "vex_stmt_idx": 15},
+        ins_addr=ins_addr, vex_block_addr=0x1000, vex_stmt_idx=write_index,
     )
     block = ailment.Block(0x1000, 20, statements=[write])
     graph = nx.DiGraph()
@@ -34,6 +33,7 @@ def test_nonadjacent_producer_and_write_keep_exact_identity(operation, width):
     assert result.raw_fact_count == result.normalized_fact_count == 1
     assert result.classified_fact_count == result.materialized_count == 1
     assert result.failure_count == 0
+    assert isinstance(result.projections, tuple)
     [fact] = result.projections
     assert fact.producer_index == 8 and fact.write_index == 15
     assert fact.instruction_addr == 0x1010 and fact.vex_block_addr == 0x1000
@@ -46,6 +46,7 @@ def test_duplicate_source_keys_keep_separate_cfg_occurrences():
     graph, block, write = _graph()
     graph.add_node(ailment.Block(0x2000, 20, statements=[write.copy()], idx=1))
     result = provenance.collect_stack_pointer_provenance_8616(graph, sp_offset=16)
+    assert isinstance(result.projections, tuple)
     assert len(result.projections) == 2
     assert {(fact.block_addr, fact.block_index) for fact in result.projections} == {(block.addr, None), (0x2000, 1)}
     assert {fact.write_index for fact in result.projections} == {15}
@@ -91,25 +92,69 @@ def test_unrelated_register_write_is_not_a_stack_candidate():
     assert not result.projections
 
 
-def test_native_stage_publishes_provenance_after_call_frame_consumption(monkeypatch):
+@pytest.mark.parametrize("returns", [True, False])
+def test_native_stage_publishes_provenance_after_call_frame_consumption(monkeypatch, returns):
+    """Only updates surviving the real frame consumer may reach provenance."""
     from angr.analyses.decompiler.clinic import Clinic
 
     import inertia.frontend.x86_16.call_frame_compat as adapter
+    from inertia.semantics.call_return_frame_effects import (
+        CallReturnFrameEffectCollection8616,
+        CallReturnFrameEffectFact8616,
+        CallReturnFrameEffectKey8616,
+        CallReturnFrameEffectRole8616,
+    )
+    from inertia.semantics.call_return_frame_projections import CallReturnFrameProjectionCollection8616
 
     graph, block, write = _graph()
+    value = ailment.Expr.Const(0, 0, 16)
+    store = ailment.Stmt.Store(
+        5, value, value, 2, "Iend_LE", ins_addr=0x1010, vex_block_addr=0x1000, vex_stmt_idx=16,
+    )
+    call = ailment.Stmt.SideEffectStatement(
+        6, ailment.Expr.Call(6, value, args=(), bits=16),
+        ins_addr=0x1010, vex_block_addr=0x1000, vex_stmt_idx=-2,
+    )
+    # Distinguish a legitimate earlier adjustment from the CPU return frame.
+    _, _, local = _graph(ins_addr=0x1004, producer_index=1, write_index=5)
+    block.statements[:] = [local, write, store, call]
+    if returns:
+        graph.add_edge(block, ailment.Block(0x1014, 1, statements=[]))
+    effects = tuple(
+        CallReturnFrameEffectFact8616(CallReturnFrameEffectKey8616(0x1010, 0x1000, index), role)
+        for index, role in (
+            (15, CallReturnFrameEffectRole8616.STACK_POINTER_UPDATE),
+            (16, CallReturnFrameEffectRole8616.STACK_STORE),
+        )
+    )
+    collection = CallReturnFrameEffectCollection8616(
+        1, 1, 2, 2, 0, effects, CallReturnFrameProjectionCollection8616(0, 0, 0, 0, 0, (), ()),
+    )
+
+    def collect(project, function, calls):
+        assert returns and calls == {0x1010: 0x1014}
+        return collection
+
     monkeypatch.setattr(Clinic, "_stage_pre_ssa_level0_fixups", lambda _: None)
     monkeypatch.setattr(adapter, "_apply_return_cleanup_compatibility_8616", lambda: None)
-
-    def consume(*args, **kwargs):
-        block.statements.append(write.copy())
-        return adapter.CallFrameBoundaryStats8616()
-
-    monkeypatch.setattr(adapter, "consume_returning_call_frames_8616", consume)
+    monkeypatch.setattr(adapter, "collect_call_return_frame_effects_8616", collect)
     adapter.apply_call_frame_compatibility_8616()
     clinic = SimpleNamespace(
         project=SimpleNamespace(arch=SimpleNamespace(name="86_16", sp_offset=16)),
         function=None, _ail_graph=graph, _ail_manager=ailment.Manager(),
     )
     Clinic._stage_pre_ssa_level0_fixups(cast(Clinic, clinic))
-    assert clinic._inertia_stack_pointer_provenance_8616.materialized_count == 2
-    assert {fact.statement_index for fact in clinic._inertia_stack_pointer_provenance_8616.projections} == {0, 1}
+    stats = clinic._inertia_call_frame_boundary_stats_8616
+    result = clinic._inertia_stack_pointer_provenance_8616
+    assert result.failure_count == 0
+    assert result.raw_fact_count == result.materialized_count
+    expected = [(0, 0x1004)]
+    if returns:
+        assert stats.accepted_calls == (0x1010,)
+        assert block.statements == [local, call]
+    else:
+        assert not stats.accepted_calls
+        assert block.statements == [local, write, store, call]
+        expected.append((1, 0x1010))
+    assert result.materialized_count == len(expected)
+    assert [(fact.statement_index, fact.instruction_addr) for fact in result.projections] == expected

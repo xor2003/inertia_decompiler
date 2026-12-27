@@ -8,6 +8,7 @@ import pyvex
 from angr import options as o
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.instruction import InstrData
 from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
 from inertia.ir import IRBinaryValue, IRValue, MemSpace
 from inertia.ir.condition_ir import ConditionIR
@@ -24,6 +25,7 @@ def test_new_block_rejects_stale_index_provenance_for_repeated_incdec(monkeypatc
     address = 0x4000
     pyvex.lift(bytes([opcode, opcode, 0x75, 1, 0x90, 0xC3]), address, Arch86_16(), opt_level=0)
     condition = Instruction_ANY._inertia_module_condition_cache[address][0]
+    assert isinstance(condition, ConditionIR)
     assert condition.op == "nonzero"
     assert condition.lhs.space is MemSpace.REG
     assert condition.lhs.name == "ax"
@@ -40,6 +42,7 @@ def test_unbound_incdec_condition_reads_the_post_update_register(monkeypatch, op
     pyvex.lift(bytes([opcode, jcc, 2, 0x90, 0x90, 0xC3]), address, Arch86_16(), opt_level=0)
 
     condition = Instruction_ANY._inertia_module_condition_cache[address][0]
+    assert isinstance(condition, ConditionIR)
     assert condition.op == expected_op
     assert condition.lhs.space is MemSpace.REG
     assert condition.lhs.name == "cx"
@@ -171,6 +174,10 @@ def test_simple_inc_preserves_exact_stack_value_for_following_cmp(monkeypatch) -
     )
     instruction = Instruction_ANY.__new__(Instruction_ANY)
     instruction.arch = Arch86_16()
+    # A non-repeated instruction with no proved overwrite must keep its flags.
+    instruction.instr = InstrData()
+    assert instruction.instr.repeat_class == "none"
+    instruction._future_instructions = ()
     instruction.addr = 0x400D
     instruction.cs = SimpleNamespace(size=3)
     flag_inputs = []
@@ -202,7 +209,7 @@ def test_simple_inc_preserves_exact_stack_value_for_following_cmp(monkeypatch) -
         operands = instruction._condition_operands_from_cmp_semantics_8616(
             ("cmp_reg_mem16", "ax", ("bp", 4, 4)),
         )
-        assert operands is not None
+        assert isinstance(operands, tuple)
         lhs, rhs = operands
     finally:
         Instruction_ANY._inertia_condition_index_reg_state_8616 = (

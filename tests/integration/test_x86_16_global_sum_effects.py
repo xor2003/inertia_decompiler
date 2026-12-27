@@ -1,6 +1,6 @@
 """Whole-body sum reconstruction must not erase unrelated storage effects."""
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import capstone
 import pytest
@@ -8,15 +8,27 @@ from angr.analyses.decompiler.structured_codegen.c import CAssignment, CFunction
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimStackVariable
 
-import inertia.postprocess.decompiler_postprocess_stage as stage
+from tests.ir.source_module import load_source_module
 from tests.structuring.test_x86_16_structuring_return_chains import _const, _DummyCodegen
 
 _FUNCTION_ADDR = 0x1000
 
 
+class _SumCodegen(_DummyCodegen):
+    """Give the stage an explicit mutable function body for effect preservation."""
+
+    cfunc: SimpleNamespace
+
+
+@pytest.fixture(scope="module")
+def stage() -> ModuleType:
+    """Keep synthetic instruction and storage observers on their Python owner."""
+    return load_source_module("inertia.postprocess.decompiler_postprocess_stage")
+
+
 @pytest.mark.parametrize("extra", [None, "stack", "runtime", "call", "same-offset"])
-def test_global_sum_reconstruction_keeps_unconsumed_effects(monkeypatch, extra):
-    codegen = _DummyCodegen()
+def test_global_sum_reconstruction_keeps_unconsumed_effects(stage, monkeypatch, extra):
+    codegen = _SumCodegen()
     total = CVariable(SimStackVariable(-2, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen)
     index = CVariable(SimStackVariable(-4, 2, base="bp"), variable_type=SimTypeShort(False), codegen=codegen)
     statements = [CAssignment(total, _const(0, codegen), codegen=codegen)]

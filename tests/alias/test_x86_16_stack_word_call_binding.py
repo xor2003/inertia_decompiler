@@ -54,6 +54,7 @@ def _fixture(*, omit_frame_lane: bool = False) -> tuple[IRBoundaryCoverageResult
     coverage = prove_ir_boundary_coverage_8616(project, boundary, raw)
     ssa = build_x86_16_function_ssa(raw)
     assert ssa.logical_memory is not None
+    assert isinstance(ssa.logical_memory.accesses, tuple)
     access = next(item for item in ssa.logical_memory.accesses
                   if item.kind is IRMemoryAccessKind8616.WRITE and item.key.insn_addr == 0x1003)
     word = prove_logical_constant_word_write_8616(ssa, access)
@@ -70,7 +71,15 @@ def test_real_near_call_binds_input_without_proving_callee_load() -> None:
     assert proof.constant == 3 and proof.callee_entry_offsets == (4, 5)
     assert not replace(proof, target_addr=0x100A).complete
     assert not replace(proof, stats=replace(proof.stats, materialized_count=0)).complete
-    publish_function_ir_artifact_8616(coverage.boundary.project, replace(coverage.artifact))
+    project = coverage.boundary.project
+    assert isinstance(project, angr.Project)
+    redundant = publish_function_ir_artifact_8616(project, replace(coverage.artifact))
+    assert redundant.artifact is coverage.artifact
+    assert proof.complete
+
+    # Same instruction shape, different stack argument. No publication can
+    # keep an old constant proof valid after its native producer changes.
+    project.loader.memory.store(0x1001, b"\x04")
     assert not proof.complete
 
 
