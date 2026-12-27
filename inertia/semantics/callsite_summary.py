@@ -3032,41 +3032,38 @@ def _zero_extended_byte_push_source_8616(
 def _scan_byte_composed_push_8616(
     insns: tuple[object, ...], idx: cython.longlong, pushed_reg: str, low_reg: str, high_reg: str,
 ) -> _CallsiteTuple8616 | None:
-    """Scan backward over the byte writes of one pushed word; refuse on any unproven byte."""
-    low_source: _CallsiteTuple8616 | None
+    """Use the nearest byte writes and stop at an unaccounted register effect."""
+    low_source: _CallsiteTuple8616 | None = None
     high_zeroed = False
-    low_source = None
-    scan = idx - 1
-    skipped = 0
-    while scan >= 0 and skipped < 8:
+    for scan in range(idx - 1, max(-1, idx - 9), -1):
         insn = insns[scan]
-        operands = _instruction_operands(insn)
         mnemonic = _mnemonic(insn)
-        if mnemonic.startswith("push"):
-            scan -= 1
-            skipped += 1
-            continue
+        operands = _instruction_operands(insn)
         destination = _destination_reg_8616(insn, operands)
+        # An older MOV to the same low byte cannot affect the missing high byte.
+        overwritten_mov = low_source is not None and mnemonic == "mov" and destination == low_reg
+        if overwritten_mov or mnemonic.startswith("push"):
+            continue
         if destination == pushed_reg:
             return _word_definition_source_8616(insn, operands, pushed_reg, low_source)
-        if destination == high_reg and _zeroing_register_source_8616(insn, {high_reg}) is None:
-            return None
         if destination == high_reg:
+            if _zeroing_register_source_8616(insn, {high_reg}) is None:
+                return None
             high_zeroed = True
-        elif destination == low_reg:
+        elif destination == low_reg and mnemonic == "mov":
             low_source = _low_byte_mov_source_8616(insns, scan, insn, operands)
             if low_source is None:
                 return None
+        elif mnemonic.startswith(("pop", "ret", "j", "loop")) or not decoded_instruction_leaves_register_untouched_8616(
+            insn, pushed_reg,
+        ):
+            return None
         if low_source is not None and high_zeroed:
             return (
                 CallsitePushSourceKind8616.EXPR.value,
                 low_source,
                 ((CallsitePushExprOp8616.AND.value, 0xFF),),
             )
-        if is_x86_16_call_mnemonic_8616(mnemonic) or mnemonic.startswith(("pop", "ret", "jmp")):
-            return None
-        scan -= 1
-        skipped += 1
     return None
 
 

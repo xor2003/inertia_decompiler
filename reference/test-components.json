@@ -15,6 +15,7 @@
     "tests/ir/test_selector_native_callee_record.py",
     "tests/ir/test_selector_nested_deadline.py",
     "tests/lowering/test_call_stack_argument_values.py",
+    "tests/lowering/test_call_stack_byte_arguments.py",
     "tests/lowering/test_call_stack_inputs.py",
     "tests/lowering/test_scoped_call_stack_inputs.py",
     "tests/lowering/test_entry_stack_pointer_capture.py",

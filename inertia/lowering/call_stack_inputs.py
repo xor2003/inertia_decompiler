@@ -56,6 +56,7 @@ from .call_stack_input_contracts import (
     saved_call_context_result_8616,
 )
 from .call_stack_value_uses import CallStackValueUse8616, call_stack_value_uses_8616
+from .call_stack_byte_arguments import project_call_stack_byte_arguments_8616
 from .call_stack_word_arguments import project_call_stack_word_arguments_8616
 from .entry_stack_pointer_capture import (
     EntryStackPointerCapture8616,
@@ -96,7 +97,7 @@ class _CallPlan8616:
 
     call: c.CFunctionCall
     authority: CallStackInputAuthority8616
-    arguments: object
+    arguments: tuple[object, ...]
     value_use: CallStackValueUse8616
 
     @property
@@ -684,7 +685,7 @@ def _site_authority_8616(
 
 
 def _bind_site_callee_from_ledger_8616(
-    codegen: object, call: object, callsite_addr: cython.longlong,
+    codegen: object, call: c.CFunctionCall, callsite_addr: cython.longlong,
 ) -> cython.bint:
     """Bind the CLI ledger callee for the position authority's site.
 
@@ -747,11 +748,29 @@ def _consumed_probe_callsites_8616(codegen: object) -> frozenset:
     return record
 
 
+def _call_arguments_8616(
+    codegen: object, call: c.CFunctionCall, block: IRBlock, nodes: tuple[object, ...],
+    position: CallStackPosition8616, scoped_context: ScopedCallStackContext8616 | None,
+) -> tuple[object, ...]:
+    """Project proved bytes before capturing outgoing stack carriers in temporaries."""
+    if call.callee_func is None:
+        return tuple(call.args or ())
+    partial = project_call_stack_byte_arguments_8616(codegen, call, block, position)
+    if partial:
+        return partial
+    if call.args or scoped_context is None:
+        return tuple(call.args or ())
+    summary = callsite_summary_inventory_8616(codegen).get(position.callsite_addr)
+    if summary is None:
+        return ()
+    return project_call_stack_word_arguments_8616(codegen, call, nodes, position, summary) or ()
+
+
 @cython.ccall
 def _collect_plans_8616(
-    codegen: object, source: IRFunctionArtifact, nodes: object,
-    sites: object,
-    value_uses: object,
+    codegen: object, source: IRFunctionArtifact, nodes: tuple[object, ...],
+    sites: list[tuple[IRBlock, int, IRInstr]],
+    value_uses: dict[int, CallStackValueUse8616],
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
 ) -> tuple[tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None, cython.longlong]:
@@ -766,13 +785,15 @@ def _collect_plans_8616(
     failure: object
     position: object
     value_use: object
-    block: object
-    index: object
-    instruction: object
+    block: IRBlock
+    index: int
+    instruction: IRInstr
     plans: list[_CallPlan8616] = []
     probe_consumed: cython.longlong = 0
     consumed = _consumed_probe_callsites_8616(codegen)
     for block, index, instruction in sites:
+        if instruction.addr is None:
+            return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY, probe_consumed
         matches = [node for node in iter(nodes) if isinstance(node, c.CFunctionCall)
                    and operator.eq(structured_callsite_addr_8616(node), instruction.addr)]
         if len(matches) != 1:
@@ -817,18 +838,15 @@ def _collect_plans_8616(
             return tuple(plans), CallStackInputFailure8616.RESULT_USE_UNPROVEN, probe_consumed
         if value_use is CallStackValueUse8616.VALUE and call_stack_value_size_8616(call.type) == 0:
             return tuple(plans), CallStackInputFailure8616.TYPE_UNPROVEN, probe_consumed
-        arguments = tuple(call.args or ())
-        if not arguments and scoped_context is not None:
-            summary = callsite_summary_inventory_8616(codegen).get(position.callsite_addr)
-            if summary is not None and call.callee_func is not None:
-                arguments = project_call_stack_word_arguments_8616(codegen, call, nodes, position, summary) or ()
+        arguments = _call_arguments_8616(codegen, call, block, nodes, position, scoped_context)
         plans.append(_CallPlan8616(call, authority, arguments, value_use))
     return tuple(plans), None, probe_consumed
 
 
 def _rescue_unproven_positions_8616(
-    codegen: object, source: IRFunctionArtifact, nodes: object, sites: object,
-    value_uses: object, plans: tuple[_CallPlan8616, ...], failure: CallStackInputFailure8616, probe_consumed: cython.longlong,
+    codegen: object, source: IRFunctionArtifact, nodes: tuple[object, ...],
+    sites: list[tuple[IRBlock, int, IRInstr]], value_uses: dict[int, CallStackValueUse8616],
+    plans: tuple[_CallPlan8616, ...], failure: CallStackInputFailure8616 | None, probe_consumed: cython.longlong,
 ) -> tuple[ScopedCallStackContext8616 | None, Real16InvocationDomain8616 | None, tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None, cython.longlong]:
     """Collect the plans again under the rescue overlay a declared-lane codegen can build.
 
@@ -922,7 +940,7 @@ def _lower_call_stack_inputs_under_request_8616(
     source = current_call_stack_source_8616(codegen)
     if function is None or source is None:
         return None
-    sites = [(block, index, instruction) for block in iter(cast("tuple[IRBlock, ...]", source.blocks)) for index, instruction in builtins.iter(enumerate(block.instrs))
+    sites = [(block, index, instruction) for block in iter(source.blocks) for index, instruction in builtins.iter(enumerate(block.instrs))
              if instruction.op == "CALL"]
     if not sites:
         return None

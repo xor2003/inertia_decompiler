@@ -69,6 +69,58 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Byte inputs in padded word slots, 27 December 2026
+
+The two Borland `enum_union_overlay` runs both compile the generated C
+and return 255 under DOS. The input SHA-256 is
+`ac2478ba1b96dc72781b9b0ccc10a25df4918960f2840bd780a487356cfc9043`.
+Both rebuilt executables have SHA-256
+`33d487b58ffbcb082e0fb91949f3772db6cac255a094ca987291d8e092305441`.
+All three application bodies survive. Main passes the scalar bytes
+52 and 18 to the combining function and 2 and 3 to the enum function.
+The previously recorded selector and byte-order corruptions remain
+negative controls.
+
+| Original intake | Main | Elapsed wall | Outcome |
+| --- | --- | ---: | --- |
+| Declared | 2258h | 94.35 s | Full-program conditional, all three functions conditional |
+| Strict | 1408h | 93.97 s | Two helpers stable, main conditional, suite `validation_failed` |
+
+Both suite commands exit 1. The conditional result adds one observed
+round trip, giving **6/48** in the second batch, two unconditional and
+four conditional. Neither run earns an unconditional pass or matrix
+credit. Both stages of main report no observable changes under their
+respective premises. The strict [startup refusal](known-issues.md#borland-union-startup-27-december-2026)
+remains open.
+
+The first caller had no arguments at binding. The second already had
+word reads of the uninitialized outgoing slots. The semantics owner
+retains the nearest byte definition and rejects unaccounted register
+writes. Alias proves the low-byte stores and the complete callee input
+set at entry SP +2 and +4. Lowering checks the exact outgoing variables
+or empty input, then binds the bytes before saving any arguments. The
+physical pushes remain two words with unknown upper halves. Declaration
+recovery can refine an open word census only after checking every known
+site, its cleanup, and the independent callee proof. A missing site,
+mismatched storage or a word read leaves the original refusal intact.
+
+Reproduce the small cases in
+`tests/lowering/test_call_stack_byte_arguments.py` with
+`-k 'byte_projection or byte_census or byte_declaration'`.
+The strict carrier and declaration regressions failed before the repairs
+(logs `lZg1v3`, `vzdZlI`). Scoped lints for the new owners, declaration
+and range tests passed, with the earlier findings in
+`call_stack_inputs.py` still open. The type/access ratchet and startup
+architecture passed. The declaration and range tests passed in the
+source mirror (99 checks, `sAT7Yg`). The combined native selection
+passed 296 checks in 47.98 s (`nwBi9h`). These selections overlap.
+A separate control replaces three ineffective Cython decoder mocks with
+immediate operand records. They first failed in `zJ0jHD`.
+Log names use the prefix `.cache/agent-tool-output/handoff-1227.`.
+Case receipts are under `.cache/agent-tool-output/cov-1227/` at
+`run-enum_union-bc31-small-{byte-d2,byte3}/case-000`. Commands
+`hrq43C` and `ofNdht` preserve the launch and compiler inputs.
+
 ### Request only usable discovery evidence, 27 December 2026
 
 The indexed Alias consumer needs a complete binary source-region census.

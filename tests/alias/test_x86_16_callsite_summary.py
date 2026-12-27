@@ -6,7 +6,12 @@ import networkx
 import pytest
 from angr import ailment
 from angr.sim_type import SimTypeBottom, SimTypeFunction, SimTypeLong, SimTypePointer, SimTypeShort
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
+
+from inertia.alias.callsite_stack_merge import CallsitePredecessorStackMerge8616
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.lowering.analysis_helpers import CallTargetSeed, resolve_direct_call_target_from_block
+from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.callsite_summary import (
     CallerReturnUseVerdict8616,
     CallsitePushExprOp8616,
@@ -28,11 +33,6 @@ from inertia.semantics.callsite_summary import (
     structured_callsite_target_addr_8616,
     summarize_x86_16_callsite,
 )
-from inertia.pipeline.errors import PipelineHardError
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
-
-from inertia.alias.callsite_stack_merge import CallsitePredecessorStackMerge8616
-from inertia.lowering.analysis_helpers import CallTargetSeed, resolve_direct_call_target_from_block
 
 MSC_ANCHKSTK_BYTES = bytes.fromhex("59 8b dc 2b d8 72 0a 3b 1e b6 00 72 04 8b e3 ff e1")
 
@@ -1395,6 +1395,17 @@ def test_callsite_summary_records_live_callee_saved_register_argument(monkeypatc
     assert summary.push_arg_instruction_addrs == (0x1000,)
 
 
+def _helper_kb(target, name):
+    """Expose the helper only at the inner address through the angr lookup boundary."""
+    callee = SimpleNamespace(name=name, addr=target, block_addrs_set={target})
+
+    def lookup(*, addr, create=False):
+        assert not create
+        return callee if addr == target else None
+
+    return SimpleNamespace(functions=SimpleNamespace(function=lookup))
+
+
 @pytest.mark.parametrize(
     ("callee_ret_operands", "helper_name"),
     [((_Operand(imm=8),), None), ((), "aNldiv")],
@@ -1456,10 +1467,7 @@ def test_callsite_summary_keeps_outer_pushes_across_exact_nested_call(
         lambda _function: [CallTargetSeed(0x101F, 0x3000, 0x1022, "direct_near")],
     )
     if helper_name is not None:
-        monkeypatch.setattr(
-            "inertia.semantics.callsite_summary._lookup_target_name_8616",
-            lambda _function, _target_addr: helper_name,
-        )
+        project.kb = _helper_kb(0x2000, helper_name)
 
     summary = summarize_x86_16_callsite(function, 0x101F)
 
@@ -1524,10 +1532,7 @@ def test_callsite_summary_bounds_inner_helper_from_callee_or_known_abi(
         lambda _function: [CallTargetSeed(0x1014, 0x2000, 0x1017, "direct_near")],
     )
     if helper_name is not None:
-        monkeypatch.setattr(
-            "inertia.semantics.callsite_summary._lookup_target_name_8616",
-            lambda _function, _target_addr: helper_name,
-        )
+        project.kb = _helper_kb(0x2000, helper_name)
 
     summary = summarize_x86_16_callsite(function, 0x1014)
 

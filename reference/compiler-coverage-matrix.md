@@ -2,13 +2,17 @@
 
 Frozen finite coverage plan for `reference/compiler-coverage-plan.md`.
 Data file: `examples/compiler_coverage/coverage-matrix.json` (`coverage-matrix-1`).
-This is planning data, not proof of completion. All sixteen first-batch round
-trips have been attempted; round-trip acceptance is 4/16 at the sweeps of 24 December
-2026 (`branches_loops`, `bitfield_neighbors` and `array_pointer_writes` under
-`msc51-small`, and `bitfield_neighbors` under `bc31-small`), see the plan's dated
-entries.
-The second batch has three conditional round trips and two unconditional passes. Emitted mechanisms
-remain `unverified` unless a reviewed receipt is named.
+All sixteen first-batch cases have been attempted. The 24 December
+sweeps recorded four round trips. The subsequent
+[MS C comparison pass](compiler-coverage-plan.md#deep-comparison-guards-on-ms-c-51-27-december-2026)
+brings the historical count to **5/16** across increments. The four
+unconditional MS C cases are `word_comparisons`, `branches_loops`,
+`bitfield_neighbors` and `array_pointer_writes`. The Borland
+`bitfield_neighbors` case has conditional evidence.
+
+The second batch has four conditional round trips and two unconditional
+passes. Emitted mechanisms remain `unverified` unless a reviewed receipt
+is named.
 
 ## How to read it
 
@@ -73,7 +77,7 @@ Neither receipt carries unconditional proof or matrix credit.
 The [MS C union case](compiler-coverage-plan.md#ax-byte-pair-returns-and-stack-replay-27-december-2026)
 also passed both declared and unconditional runs, giving **3/48 distinct
 round trips**. Both compilers rejected the selector and byte-order
-corruptions at runtime. The Borland main remains open.
+corruptions at runtime. The Borland main was still open at that point.
 The [MS C indexed search](compiler-coverage-plan.md#indexed-word-search-27-december-2026)
 in `struct_array_fields` then passed unconditionally, giving **4/48
 distinct round trips**. Its separate declared run stayed conditional.
@@ -82,6 +86,11 @@ The paired corruption controls passed. The
 now passes under declared intake, giving **5/48 distinct round trips**,
 two unconditional and three conditional. Its strict run matched the
 original exit but main remains conditional. No matrix cell is promoted.
+
+The [Borland union run](compiler-coverage-plan.md#byte-inputs-in-padded-word-slots-27-december-2026)
+now matches under both intakes. The declared result gives **6/48
+distinct round trips**, two unconditional and four conditional. The strict
+run still has a conditional entry premise for main.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

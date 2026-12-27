@@ -62,6 +62,7 @@ from .c_runtime_header import (
     is_lowered_runtime_macro_8616,
     runtime_helper_declaration_8616,
 )
+from .call_stack_byte_arguments import StackByteCensus8616, prove_stack_byte_census_8616
 from .callee_argument_width_evidence import collect_callee_argument_width_evidence_8616
 from .callee_global_object_type_surface import resolved_type_8616
 from .callee_pointer_evidence import callee_pointer_argument_is_proven_8616
@@ -272,6 +273,7 @@ class CallsiteDeclarationProof8616:
     name: str
     return_type: str
     arguments: tuple[CallsiteArgumentProof8616, ...]
+    byte_census: StackByteCensus8616 | None = None
 
     @property
     def declaration(self) -> str:
@@ -508,7 +510,8 @@ def _constant_register_indirect_target_addr_8616(
         return None
     if len(register_shape) < 2 or register_shape[1] != 2:
         return None
-    normalized_target = normalize_x86_16_call_target_addr_8616(project, target_value)
+    # A matched indirect branch requires a numeric, in-range target above.
+    normalized_target = normalize_x86_16_call_target_addr_8616(project, cast(int, target_value))
     return normalized_target if isinstance(normalized_target, int) else None
 
 
@@ -1211,7 +1214,8 @@ def _select_call_declaration_8616(
     ):
         declaration = _declaration_with_call_name_8616(known_helper_declaration, call_name)
     if declaration is None and return_type is not None:
-        declaration = inferred_declaration if summary.logical_arg_widths else None
+        byte_inputs = proof is not None and proof.byte_census is not None
+        declaration = inferred_declaration if summary.logical_arg_widths or byte_inputs else None
         if declaration is None:
             declaration = (
                 _program_arity_fallback_decl_8616(
@@ -1456,6 +1460,51 @@ def _scalar_declaration_types_8616(
     return scalar_signedness, return_type, spellings
 
 
+@dataclasses.dataclass(frozen=True)
+class _DeclarationSlots8616:
+    """Keep machine storage distinct from the bytes observed by the callee."""
+
+    widths: tuple[int, ...]
+    storage_contract: FunctionStorageContract8616 | None = None
+    byte_census: StackByteCensus8616 | None = None
+
+    @property
+    def value_widths(self) -> tuple[int, ...]:
+        """Only independent callee input evidence can narrow a scalar."""
+        return self.widths if self.byte_census is None else (1,) * len(self.widths)
+
+
+def _declaration_slots_8616(
+    project: object, codegen: object, node: CFunctionCall, summary: CallsiteSummary8616,
+) -> _DeclarationSlots8616 | None:
+    """Honor resolved storage, then require a closed census of observed callers."""
+    storage_resolution: FunctionStorageResolution8616 | None
+    binding: CallsiteStorageBinding8616 | None
+    if isinstance(summary.target_addr, int):
+        storage_resolution = function_storage_resolution_8616(project, summary.target_addr)
+        if storage_resolution is not None:
+            contract = storage_resolution.contract
+            if contract is None:
+                return None
+            binding = accepted_callsite_storage_binding_8616(project, summary.target_addr, summary.callsite_addr)
+            if binding is None:
+                return None
+            return _DeclarationSlots8616(tuple(slot.width for slot in iter(contract.inputs)), contract)
+        evidence = collect_callee_argument_width_evidence_8616(project, summary.target_addr)
+        if evidence.raw_fact_count > 0:
+            if evidence.closes_census:
+                widths = evidence.argument_widths
+                return None if widths is None else _DeclarationSlots8616(widths)
+            byte_census = prove_stack_byte_census_8616(
+                project, codegen, node, summary, evidence.required_count_evidence,
+            )
+            if byte_census is None:
+                return None
+            return _DeclarationSlots8616(byte_census.slot_widths, byte_census=byte_census)
+    widths = _summary_arg_widths_8616(summary)
+    return None if widths is None else _DeclarationSlots8616(widths)
+
+
 def _declaration_proof_8616(
     project: object,
     codegen: object,
@@ -1464,50 +1513,33 @@ def _declaration_proof_8616(
     return_type: str,
 ) -> CallsiteDeclarationProof8616 | None:
     """Prove one call site's declaration when name, arity, widths, and arguments agree."""
-    binding: CallsiteStorageBinding8616 | None
-    name: str | None
     scalar_spellings: tuple[str, ...] | None
     scalar_types: tuple[tuple[StorageTrialSignedness8616, ...], str, tuple[str, ...] | None] | None
-    storage_contract: FunctionStorageContract8616 | None
-    storage_resolution: FunctionStorageResolution8616 | None
-    widths: tuple[int, ...] | None
     name = _call_name_8616(node)
-    widths = _summary_arg_widths_8616(summary)
-    storage_contract = None
-    if isinstance(summary.target_addr, int):
-        storage_resolution = function_storage_resolution_8616(project, summary.target_addr)
-        if storage_resolution is not None and storage_resolution.contract is None:
-            return None
-        storage_contract = None if storage_resolution is None else storage_resolution.contract
-        if storage_contract is not None:
-            binding = accepted_callsite_storage_binding_8616(
-                project,
-                summary.target_addr,
-                summary.callsite_addr,
-            )
-            if binding is None:
-                return None
-            widths = tuple(slot.width for slot in iter(storage_contract.inputs))
-        else:
-            width_contract = collect_callee_argument_width_evidence_8616(
-                project, summary.target_addr
-            )
-            if width_contract.raw_fact_count > 0:
-                widths = (
-                    width_contract.argument_widths if width_contract.closes_census else None
-                )
+    slots = _declaration_slots_8616(project, codegen, node, summary)
+    if slots is None or name is None:
+        return None
+    widths, storage_contract, byte_census = slots.widths, slots.storage_contract, slots.byte_census
     arguments = tuple(cast(Sequence[object], node.args or ()))
-    if name is None or widths is None or operator.ne(len(arguments), len(widths)):
+    if operator.ne(len(arguments), len(widths)):
         return None
     scalar_types = _scalar_declaration_types_8616(
         project, summary.target_addr if _scalar_storage_compatible_8616(storage_contract) else None,
-        widths, return_type, name, _scalar_return_width_8616(storage_contract),
+        slots.value_widths,
+        return_type, name, _scalar_return_width_8616(storage_contract),
     )
     if scalar_types is None:
         return None
     scalar_signedness, return_type, scalar_spellings = scalar_types
     if not isinstance(name, str) or not isinstance(return_type, str):
         return None
+    if byte_census is not None:
+        if any(callee_pointer_argument_is_proven_8616(project, name, index) for index in range(len(widths))):
+            return None
+        if scalar_spellings is None:
+            scalar_spellings = tuple(
+                _scalar_decl_for_width_8616(1, "", signedness).strip() for signedness in scalar_signedness
+            )
     proven: list[CallsiteArgumentProof8616] = []
     for index, (argument, width) in enumerate(zip(arguments, widths, strict=True)):
         proven.append(
@@ -1523,7 +1555,7 @@ def _declaration_proof_8616(
                 scalar_spellings,
             )
         )
-    return CallsiteDeclarationProof8616(name, return_type, tuple(proven))
+    return CallsiteDeclarationProof8616(name, return_type, tuple(proven), byte_census)
 
 
 @cython.ccall

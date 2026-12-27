@@ -1,5 +1,23 @@
 # Known issues and acceptance blockers
 
+### Borland union startup, 27 December 2026
+
+`enum_union_overlay@bc31-small` retains a conditional native near-call
+premise at 1258h → 1408h, continuation 125Bh, allowable CS 0..0125h.
+The [DOS comparisons](compiler-coverage-plan.md#byte-inputs-in-padded-word-slots-27-december-2026)
+now match. The raw image alone still refuses
+`terminal_jump_selector_window_unproved` at 143Bh, 1447h and 144Ch
+(`tools.dev.repro_near_call_stack_effect` with `--linear-base 0x1100
+--call 0x1258 0x125b 0x1408`, exit 4, 3.769 s). Separate launch-bound
+startup replay from 1100h reaches `census_work_exceeded` at 20473/20000
+in 8.95 s. The diagnostic script exits 0 even for result False.
+Keep the universal refusal separate from the exhausted work limit.
+Inspect repeated feasibility and call effects in the invocation census.
+Closure requires the authenticated startup proof, stable unconditional
+tails and a fresh full-program round trip. Receipts under
+`.cache/agent-tool-output/` are `cov-1227/eunear1.json`,
+`cov-1227/eu-boot1.py` and `handoff-1227.05bk6O`.
+
 ### MEDIUM.EXE decompilation budget, 27 December 2026
 
 The CLI's indexed Alias consumer now skips discovery work that cannot

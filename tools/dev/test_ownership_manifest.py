@@ -3641,6 +3641,20 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         ),
     ),
     TestOwnershipRule(
+        owner="x86-16-pushed-byte-arguments",
+        paths=(
+            "inertia/alias/pushed_byte_immediates.py",
+            "inertia/lowering/call_stack_byte_arguments.py",
+            "inertia/alias/callee_stack_input_prefix.py",
+            "inertia/semantics/callsite_summary.py",
+            "inertia/lowering/call_stack_inputs.py",
+        ),
+        tests=(
+            "tests/alias/test_callee_stack_input_prefix.py",
+            "tests/lowering/test_call_stack_byte_arguments.py",
+        ),
+    ),
+    TestOwnershipRule(
         owner="x86-16-call-stack-input-authority",
         paths=(
             "inertia/lowering/call_stack_inputs.py",

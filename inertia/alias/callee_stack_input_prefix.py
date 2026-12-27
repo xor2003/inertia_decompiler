@@ -21,7 +21,7 @@ _OFFSET_LIMIT = 0x8000
 
 
 class CalleeStackInputPrefixFailure8616(StrEnum):
-    """Why the word prefix cannot bound this callee's stack inputs."""
+    """Why the expected byte set cannot bound this callee's stack inputs."""
 
     RETURN_EFFECT = "return_effect"
     BLOCK_ENTRY = "block_entry"
@@ -97,7 +97,14 @@ class _StackInputObserver:
 def prove_callee_stack_input_prefix_8616(
     body: CalleeStackPointerResult8616, byte_count: int,
 ) -> CalleeStackInputPrefixEvidence8616:
-    """Check exact incoming reads and refuse any write into caller-owned bytes."""
+    """Require a contiguous read-only prefix following the near return frame."""
+    return prove_callee_stack_input_bytes_8616(body, tuple(range(_RETURN_BYTES, _RETURN_BYTES + byte_count)))
+
+
+def prove_callee_stack_input_bytes_8616(
+    body: CalleeStackPointerResult8616, expected_reads: tuple[int, ...],
+) -> CalleeStackInputPrefixEvidence8616:
+    """Match every callee-entry SP byte, including gaps, and reject caller writes."""
     if body.return_sp_delta != _RETURN_BYTES:
         return CalleeStackInputPrefixEvidence8616(
             failure=CalleeStackInputPrefixFailure8616.RETURN_EFFECT, failure_count=1,
@@ -117,7 +124,7 @@ def prove_callee_stack_input_prefix_8616(
                         value_observer=observer.observe)
     reads = tuple(sorted(observer.incoming_reads))
     failure = observer.failure
-    if failure is None and reads != tuple(range(_RETURN_BYTES, _RETURN_BYTES + byte_count)):
+    if failure is None and reads != expected_reads:
         failure = CalleeStackInputPrefixFailure8616.INPUT_PREFIX_MISMATCH
     return CalleeStackInputPrefixEvidence8616(
         incoming_reads=reads,

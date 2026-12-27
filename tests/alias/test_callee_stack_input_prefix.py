@@ -86,7 +86,8 @@ def test_rewind_keeps_older_words_across_proven_call_path(caller_write, alternat
     write = bytes.fromhex("89 46 06") if caller_write else b""
     first = bytes.fromhex("55 8b ec 8b 46 04") + write + bytes.fromhex("eb 00 5d c3")
     second = bytes.fromhex("55 8b ec 8b 46 04 03 46 06 03 46 08 5d c3")
-    graph = networkx.DiGraph([(0x1000, 0x1008), (0x1008, 0x100D)])
+    edges: list[tuple[int, int]] = [(0x1000, 0x1008), (0x1008, 0x100D)]
+    graph = networkx.DiGraph(edges)
     if alternate_entry:
         graph.add_edge(0x1012, 0x1008)
     function = SimpleNamespace(
@@ -132,3 +133,66 @@ def test_pushed_word_recovers_full_width_register_copy(copy, source):
     assert summary is not None
     assert summary.arg_widths == (2,)
     assert summary.push_arg_sources == (source,)
+
+
+def _byte_pair_project(prefix="", callee_read="8a 46 04", between=""):
+    """Two complete word pushes whose low bytes come from separate reaching definitions."""
+    caller = bytes.fromhex(f"{prefix} b0 12 50 {between} b0 34 50 e8 07 00 59 59 c3 90 90 90 90")
+    callee = bytes.fromhex(
+        f"55 8b ec 83 ec 02 {callee_read} 88 46 fe 8a 46 06 88 46 ff 8b 46 fe eb 00 8b e5 5d c3"
+    )
+    target = 0x1000 + len(caller)
+    function = SimpleNamespace(
+        project=_blob_project(caller + callee), addr=0x1000, block_addrs_set={0x1000, target - 7},
+    )
+    return function, target
+
+
+@pytest.mark.parametrize(
+    ("prefix", "sources"),
+    [
+        ("31 c0", (("imm", 0x12), ("imm", 0x34))),  # XOR AX, AX
+        ("b8 cc ab", (("imm", 0xAB12), ("imm", 0xAB34))),
+        ("30 e4", (("expr", ("imm", 0x12), (("and", 0xff),)), ("expr", ("imm", 0x34), (("and", 0xff),)))),
+        ("", (None, None)),  # AH unknown
+        ("b8 cc ab 98", (None, None)),  # CBW overwrites AH
+        ("b8 cc ab f6 e1", (None, None)),  # MUL CL overwrites AX
+    ],
+)
+def test_each_pushed_word_uses_its_nearest_byte_definition(prefix, sources):
+    """Walking through an older PUSH cannot replace a later MOV or skip implicit writes."""
+    function, target = _byte_pair_project(prefix)
+    summary = summarize_x86_16_callsite(function, target - 10)
+    assert summary is not None
+    assert summary.arg_widths == (2, 2)
+    assert summary.push_arg_sources == sources
+
+
+@pytest.mark.parametrize(
+    ("operation", "reads", "failure"),
+    [
+        ("8a 46 04", (2, 4), None),
+        ("8b 46 04", (2, 3, 4), CalleeStackInputPrefixFailure8616.INPUT_PREFIX_MISMATCH),
+        ("8a 46 05", (3, 4), CalleeStackInputPrefixFailure8616.INPUT_PREFIX_MISMATCH),
+        ("8a 46 04 88 46 07", (2, 4), CalleeStackInputPrefixFailure8616.CALLER_STORAGE_WRITE),
+        ("8a 46 04 8a 56 08", (2, 4, 6), CalleeStackInputPrefixFailure8616.INPUT_PREFIX_MISMATCH),
+    ],
+)
+def test_exact_incoming_byte_reads_bound_partial_arguments(operation, reads, failure):
+    """Neither an adjacent high byte nor a hidden later access is padding."""
+    from inertia.alias.callee_stack_input_prefix import prove_callee_stack_input_bytes_8616
+
+    function, target = _byte_pair_project(callee_read=operation)
+    body, cause, refusals = _body_stack_proof_8616(function.project, target)
+    assert body is not None and body.complete, (cause, refusals)
+    evidence = prove_callee_stack_input_bytes_8616(body, (2, 4))
+    assert evidence.incoming_reads == reads
+    assert evidence.failure is failure
+    assert evidence.complete == (failure is None)
+    assert evidence.raw_fact_count >= 4
+    assert evidence.failure_count == int(failure is not None)
+    if failure is None:
+        assert evidence.materialized_count == evidence.raw_fact_count
+    else:
+        assert evidence.materialized_count == 0
+    assert not prove_callee_stack_input_prefix_8616(body, 4).complete
