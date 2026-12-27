@@ -1,12 +1,11 @@
 """Layer: tests. Responsibility: preserve native CFG partitions and byte census."""
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-import pytest
+from dataclasses import replace
+from pathlib import Path
 
 import inertia.ir.real16_invocation_domain as dom
-from inertia.ir.core import IRBlock, IRInstr
+from tests.ir.test_callee_local_feasibility import world
 from tests.ir.test_x86_16_invocation_domain_boundaries import (
     _assert_ledger_closed,
     _assert_proven,
@@ -26,17 +25,16 @@ def test_invocation_census_accepts_native_split_before_branch_target() -> None:
     _assert_ledger_closed(premise)
 
 
-def test_census_rejects_dropped_suffix_with_unchanged_frontend_extent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Claiming fewer IR rows must never shrink the independent byte obligation."""
-    machine = {0x1000: (1, b"\x90"), 0x1001: (1, b"\x90")}
-    monkeypatch.setattr(dom, "_machine_census_8616", lambda *args: machine)
-    boundary = SimpleNamespace(blocks=(SimpleNamespace(addr=0x1000, size=2),))
-    block = IRBlock(
-        addr=0x1000, instrs=(IRInstr(op="NOP", dst=None, args=(), size=1, addr=0x1000),),
-        refusals=(), successor_addrs=(),
-    )
-    ctx = SimpleNamespace(selector=0x100)
-    failure = dom._census_block_bytes_8616(ctx, block, stop_after=None, boundary=boundary)
+def test_census_rejects_dropped_suffix_with_unchanged_frontend_extent(tmp_path: Path) -> None:
+    """Removing the final IR row must leave the two-byte frontend obligation intact."""
+    ctx, proof = world(tmp_path, bytes.fromhex("90 c3"))
+    coverage = proof.callee.coverage
+    block, = coverage.artifact.blocks
+    boundary = coverage.boundary
+    assert boundary is not None
+    assert {row.addr for row in block.instrs} == {block.addr, block.addr + 1}
+    assert dom._census_block_bytes_8616(ctx, block, stop_after=None, boundary=boundary) is None
+
+    shorter = replace(block, instrs=tuple(row for row in block.instrs if row.addr == block.addr))
+    failure = dom._census_block_bytes_8616(ctx, shorter, stop_after=None, boundary=boundary)
     assert failure is dom.Real16InvocationFailure8616.PATH_DECODE_MISMATCH

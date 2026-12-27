@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import io
-from types import SimpleNamespace
 
 import angr
 
 from inertia.alias.indexed_address_program import (
     IndexedAliasFunctionSelection8616,
+    IndexedAliasProgramEvidence8616,
     build_indexed_alias_program_evidence_8616,
 )
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
 from inertia.ir.core import (
     AddressStatus,
     IRAddress,
@@ -46,7 +47,9 @@ INDEXED_WORD_LOOP = bytes.fromhex(
 )
 
 
-def _program(*, include_missing: bool = False) -> tuple[object, object]:
+def _program(*, include_missing: bool = False) -> tuple[angr.Project, IndexedAliasProgramEvidence8616]:
+    """Use a live function so the project can attest the source bytes and CFG."""
+    apply_x86_16_bootstrap()
     project = angr.Project(
         io.BytesIO(INDEXED_WORD_LOOP),
         main_opts={
@@ -57,16 +60,9 @@ def _program(*, include_missing: bool = False) -> tuple[object, object]:
         },
         auto_load_libs=False,
     )
-    selections = [
-        IndexedAliasFunctionSelection8616(
-            0x1000,
-            SimpleNamespace(
-                addr=0x1000,
-                block_addrs_set={0x1000, 0x100B, 0x1011, 0x101F},
-                info={},
-            ),
-        )
-    ]
+    function = project.analyses.CFGFast(normalize=True).functions[0x1000]
+    assert project.loader.memory.load(function.addr, len(INDEXED_WORD_LOOP)) == INDEXED_WORD_LOOP
+    selections = [IndexedAliasFunctionSelection8616(0x1000, function)]
     if include_missing:
         selections.append(IndexedAliasFunctionSelection8616(0x1100, None))
     return project, build_indexed_alias_program_evidence_8616(project, selections)
@@ -99,7 +95,8 @@ def test_complete_program_census_materializes_one_exact_extent() -> None:
     assert result.closed
     assert result.refusals == ()
     assert result.stats.raw_fact_count == result.stats.materialized_count == 1
-    object_range = result.ranges[0]
+    assert isinstance(result.ranges, tuple)
+    object_range, = result.ranges
     assert (object_range.lower_inclusive, object_range.upper_exclusive) == (0, 4)
     assert object_range.element_width == 2
     assert object_range.byte_extent == 8
@@ -136,7 +133,9 @@ def test_missing_function_refuses_the_project_extent() -> None:
     assert result.closed
     assert result.ranges == ()
     assert result.stats.raw_fact_count == result.stats.failure_count == 1
+    assert isinstance(result.refusals, tuple)
+    refusal, = result.refusals
     assert (
-        result.refusals[0].failure
+        refusal.failure
         is BoundedGlobalObjectRangeFailureKind8616.PROGRAM_CENSUS_INCOMPLETE
     )

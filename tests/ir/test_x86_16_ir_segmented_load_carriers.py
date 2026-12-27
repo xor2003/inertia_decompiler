@@ -8,6 +8,7 @@ from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimRegisterVariable
 
 import inertia.lowering.ir_segmented_load_carriers as carriers
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir.core import (
     AddressStatus,
     IRAddress,
@@ -19,7 +20,8 @@ from inertia.ir.core import (
 from inertia.ir.function_ir_registry import FunctionIRArtifactVerdict8616
 from inertia.ir.function_ssa_registry import FunctionSSAArtifactVerdict8616
 from inertia.ir.ssa import SSABlock
-from inertia.ir.ssa_function import SSAFunctionArtifact
+from inertia.ir.ssa_function import SSAFunctionArtifact, build_x86_16_function_ssa
+from tests.fixtures.x86_16_logical_memory_fixtures import lift_ir_artifact
 
 
 class _Codegen(SimpleNamespace):
@@ -90,6 +92,38 @@ def test_materializes_same_instruction_register_segmented_load(monkeypatch):
     assert stats.failure_count == 0
 
 
+def _constant_ds_load(monkeypatch, codegen, address, *, write_register):
+    """Resolve the real typed load and its optional register write from one IR block."""
+    temp = IRValue(MemSpace.TMP, name="t7", size=2, source_tmp=7)
+    rows = [
+        IRInstr(
+            "MOV", IRValue(MemSpace.REG, name="ds", size=2),
+            (IRValue(MemSpace.CONST, const=0x245A, size=2),), 2, 0x143,
+        ),
+        IRInstr("LOAD", temp, (address,), 2, 0x145),
+    ]
+    if write_register:
+        rows.append(IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2), (temp,), 2, 0x145))
+    resolution = SimpleNamespace(
+        verdict=FunctionIRArtifactVerdict8616.PROVEN,
+        artifact=SimpleNamespace(blocks=(SimpleNamespace(addr=0x100, instrs=tuple(rows)),)),
+    )
+    monkeypatch.setattr(carriers, "registered_function_ir_artifact_8616", lambda *_args: resolution)
+    loads = carriers._load_facts_8616(codegen)
+    assert loads[7, 0x145].segment_constant == 0x245A
+    assert (("cx", 0x145) in carriers._register_write_facts_8616(codegen, loads)) is write_register
+
+
+def _logical_reload(monkeypatch, codegen, code, register, site, offset):
+    """Feed lifted instructions to SSA so native and source collectors see the same access."""
+    artifact = build_x86_16_function_ssa(lift_ir_artifact(bytes.fromhex(code)))
+    resolution = SimpleNamespace(verdict=FunctionSSAArtifactVerdict8616.PROVEN, artifact=artifact)
+    monkeypatch.setattr(carriers, "registered_function_ssa_artifact_8616", lambda *_args: resolution)
+    fact = carriers._logical_register_write_facts_8616(codegen)[register, site]
+    assert fact.instruction_addr == site and fact.block_addr == artifact.function_addr
+    assert fact.address.space is MemSpace.DS and fact.address.offset == offset
+
+
 def test_materializes_constant_segment_linear_register_load(monkeypatch):
     """An IR-proven constant DS base replaces a retained integer dereference."""
     arch = SimpleNamespace(registers={"bx": (0x0C, 2), "cx": (0x10, 2), "ds": (0x30, 2)})
@@ -130,20 +164,7 @@ def test_materializes_constant_segment_linear_register_load(monkeypatch):
         segment_origin=SegmentOrigin.PROVEN,
         base_values=(IRValue(MemSpace.REG, name="bx", size=2),),
     )
-    load = carriers._SegmentedLoadFact8616(7, 0x145, address, 0x245A)
-    write = carriers._RegisterWriteFact8616(
-        "cx",
-        0x145,
-        IRValue(MemSpace.TMP, name="t7", size=2, source_tmp=7),
-        {7: load},
-    )
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {(7, 0x145): load})
-    monkeypatch.setattr(
-        carriers,
-        "_register_write_facts_8616",
-        lambda _codegen, _facts: {("cx", 0x145): write},
-    )
-    monkeypatch.setattr(carriers, "_logical_register_write_facts_8616", lambda _codegen: {})
+    _constant_ds_load(monkeypatch, codegen, address, write_register=True)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is True
     assert isinstance(assignment.rhs, structured_c.CFunctionCall)
@@ -191,10 +212,7 @@ def test_refuses_unproven_constant_linear_dereference(monkeypatch):
         segment_origin=SegmentOrigin.PROVEN,
         base_values=(IRValue(MemSpace.REG, name="bx", size=2),),
     )
-    load = carriers._SegmentedLoadFact8616(7, 0x145, address, 0x245A)
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {(7, 0x145): load})
-    monkeypatch.setattr(carriers, "_register_write_facts_8616", lambda _codegen, _facts: {})
-    monkeypatch.setattr(carriers, "_logical_register_write_facts_8616", lambda _codegen: {})
+    _constant_ds_load(monkeypatch, codegen, address, write_register=False)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is False
     assert assignment.rhs is dereference
@@ -202,7 +220,7 @@ def test_refuses_unproven_constant_linear_dereference(monkeypatch):
 
 def test_materializes_proven_logical_word_reload(monkeypatch):
     """A byte-safe logical reload is emitted as one proven SEG_U16 expression."""
-    arch = SimpleNamespace(registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
+    arch = SimpleNamespace(sizeof=Arch86_16().sizeof, registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
     project = SimpleNamespace(arch=arch)
     codegen = _Codegen(project=project)
     lhs = structured_c.CVariable(
@@ -214,39 +232,23 @@ def test_materializes_proven_logical_word_reload(monkeypatch):
         lhs,
         structured_c.CConstant(0, SimTypeShort(False), codegen=codegen),
         codegen=codegen,
-        tags={"ins_addr": 0x104},
+        tags={"ins_addr": 0x1004},
     )
     codegen.cfunc = SimpleNamespace(
-        addr=0x100,
-        statements=structured_c.CStatements([assignment], addr=0x100, codegen=codegen),
+        addr=0x1000,
+        statements=structured_c.CStatements([assignment], addr=0x1000, codegen=codegen),
     )
-    address = IRAddress(
-        MemSpace.DS,
-        base=("di",),
-        offset=0x1A85,
-        size=2,
-        status=AddressStatus.STABLE,
-        segment_origin=SegmentOrigin.PROVEN,
-        base_values=(IRValue(MemSpace.REG, name="di", size=2),),
-    )
-    logical_fact = carriers._LogicalRegisterWriteFact8616("si", 0x100, 0x104, address)
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {})
-    monkeypatch.setattr(carriers, "_register_write_facts_8616", lambda _codegen, _facts: {})
-    monkeypatch.setattr(
-        carriers,
-        "_logical_register_write_facts_8616",
-        lambda _codegen: {("si", 0x104): logical_fact},
-    )
+    _logical_reload(monkeypatch, codegen, "90909090 8bb5851a c3", "si", 0x1004, 0x1a85)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is True
     assert isinstance(assignment.rhs, structured_c.CFunctionCall)
     assert assignment.rhs.callee_target == "SEG_U16"
-    assert assignment.rhs.tags["inertia_source_instruction_addrs"] == (0x104,)
+    assert assignment.rhs.tags["inertia_source_instruction_addrs"] == (0x1004,)
 
 
 def test_preserves_earlier_typed_object_lowering(monkeypatch):
     """A resolved object expression outranks the lower-level register reload."""
-    arch = SimpleNamespace(registers={"bx": (0x16, 2), "ax": (0, 2), "ds": (0x30, 2)})
+    arch = SimpleNamespace(sizeof=Arch86_16().sizeof, registers={"bx": (0x16, 2), "ax": (0, 2), "ds": (0x30, 2)})
     project = SimpleNamespace(arch=arch)
     codegen = _Codegen(project=project)
     lhs = structured_c.CVariable(
@@ -264,29 +266,13 @@ def test_preserves_earlier_typed_object_lowering(monkeypatch):
         lhs,
         lowered_object,
         codegen=codegen,
-        tags={"ins_addr": 0x102},
+        tags={"ins_addr": 0x1002},
     )
     codegen.cfunc = SimpleNamespace(
-        addr=0x100,
-        statements=structured_c.CStatements([assignment], addr=0x100, codegen=codegen),
+        addr=0x1000,
+        statements=structured_c.CStatements([assignment], addr=0x1000, codegen=codegen),
     )
-    address = IRAddress(
-        MemSpace.DS,
-        base=("bx",),
-        offset=0xB4C,
-        size=2,
-        status=AddressStatus.STABLE,
-        segment_origin=SegmentOrigin.PROVEN,
-        base_values=(IRValue(MemSpace.REG, name="bx", size=2),),
-    )
-    fact = carriers._LogicalRegisterWriteFact8616("ax", 0x100, 0x102, address)
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {})
-    monkeypatch.setattr(carriers, "_register_write_facts_8616", lambda _codegen, _facts: {})
-    monkeypatch.setattr(
-        carriers,
-        "_logical_register_write_facts_8616",
-        lambda _codegen: {("ax", 0x102): fact},
-    )
+    _logical_reload(monkeypatch, codegen, "9090 8b874c0b c3", "ax", 0x1002, 0xb4c)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is False
     assert assignment.rhs is lowered_object
@@ -297,63 +283,29 @@ def test_preserves_earlier_typed_object_lowering(monkeypatch):
 
 def test_materializes_exact_same_block_ssa_read(monkeypatch):
     """A stable same-block reload defines and preserves its SSA carrier."""
-    arch = SimpleNamespace(registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
+    arch = SimpleNamespace(sizeof=Arch86_16().sizeof, registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
     project = SimpleNamespace(arch=arch)
     codegen = _Codegen(project=project)
     read = structured_c.CVariable(
-        SimRegisterVariable(0x18, 2, ident="ir_4", region=0x100),
+        SimRegisterVariable(0x18, 2, ident="ir_4", region=0x1000),
         variable_type=SimTypeShort(False),
         codegen=codegen,
     )
     assignment = structured_c.CAssignment(
         structured_c.CVariable(
-            SimRegisterVariable(0x40, 2, ident="out", region=0x100),
+            SimRegisterVariable(0x40, 2, ident="out", region=0x1000),
             variable_type=SimTypeShort(False),
             codegen=codegen,
         ),
         read,
         codegen=codegen,
-        tags={"ins_addr": 0x108},
+        tags={"ins_addr": 0x1008},
     )
     codegen.cfunc = SimpleNamespace(
-        addr=0x100,
-        statements=structured_c.CStatements([assignment], addr=0x100, codegen=codegen),
+        addr=0x1000,
+        statements=structured_c.CStatements([assignment], addr=0x1000, codegen=codegen),
     )
-    address = IRAddress(
-        MemSpace.DS,
-        base=("di",),
-        offset=0x44D,
-        size=2,
-        status=AddressStatus.STABLE,
-        segment_origin=SegmentOrigin.PROVEN,
-        base_values=(IRValue(MemSpace.REG, name="di", size=2),),
-    )
-    block = SSABlock(
-        0x100,
-        (
-            IRInstr("MOV", IRValue(MemSpace.REG, name="si", size=2), (), 2, 0x104),
-            IRInstr("MOV", IRValue(MemSpace.REG, name="ax", size=2), (), 2, 0x108),
-        ),
-        (),
-    )
-    artifact = SSAFunctionArtifact(0x100, (block,), predecessor_map={0x100: ()})
-    ssa_resolution = SimpleNamespace(
-        verdict=FunctionSSAArtifactVerdict8616.PROVEN,
-        artifact=artifact,
-    )
-    logical_fact = carriers._LogicalRegisterWriteFact8616("si", 0x100, 0x104, address)
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {})
-    monkeypatch.setattr(carriers, "_register_write_facts_8616", lambda _codegen, _facts: {})
-    monkeypatch.setattr(
-        carriers,
-        "_logical_register_write_facts_8616",
-        lambda _codegen: {("si", 0x104): logical_fact},
-    )
-    monkeypatch.setattr(
-        carriers,
-        "registered_function_ssa_artifact_8616",
-        lambda *_args: ssa_resolution,
-    )
+    _logical_reload(monkeypatch, codegen, "90909090 8bb54d04 89f0 c3", "si", 0x1004, 0x44d)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is True
     statements = codegen.cfunc.statements.statements
@@ -366,60 +318,26 @@ def test_materializes_exact_same_block_ssa_read(monkeypatch):
 
 def test_refuses_reload_assignment_without_pre_mutation_boundary(monkeypatch):
     """A base mutation without an earlier AST boundary makes insertion unsafe."""
-    arch = SimpleNamespace(registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
+    arch = SimpleNamespace(sizeof=Arch86_16().sizeof, registers={"di": (0x24, 2), "si": (0x18, 2), "ds": (0x30, 2)})
     project = SimpleNamespace(arch=arch)
     codegen = _Codegen(project=project)
     read = structured_c.CVariable(
-        SimRegisterVariable(0x18, 2, ident="ir_4", region=0x100),
+        SimRegisterVariable(0x18, 2, ident="ir_4", region=0x1000),
         variable_type=SimTypeShort(False),
         codegen=codegen,
-        tags={"ins_addr": 0x108},
+        tags={"ins_addr": 0x100A},
     )
     assignment = structured_c.CAssignment(
-        structured_c.CVariable(SimRegisterVariable(0x40, 2, ident="out", region=0x100), codegen=codegen),
+        structured_c.CVariable(SimRegisterVariable(0x40, 2, ident="out", region=0x1000), codegen=codegen),
         read,
         codegen=codegen,
-        tags={"ins_addr": 0x108},
+        tags={"ins_addr": 0x100A},
     )
     codegen.cfunc = SimpleNamespace(
-        addr=0x100,
-        statements=structured_c.CStatements([assignment], addr=0x100, codegen=codegen),
+        addr=0x1000,
+        statements=structured_c.CStatements([assignment], addr=0x1000, codegen=codegen),
     )
-    address = IRAddress(
-        MemSpace.DS,
-        base=("di",),
-        offset=0,
-        size=2,
-        status=AddressStatus.STABLE,
-        segment_origin=SegmentOrigin.PROVEN,
-        base_values=(IRValue(MemSpace.REG, name="di", size=2),),
-    )
-    block = SSABlock(
-        0x100,
-        (
-            IRInstr("MOV", IRValue(MemSpace.REG, name="si", size=2), (), 2, 0x104),
-            IRInstr("MOV", IRValue(MemSpace.REG, name="di", size=2), (), 2, 0x106),
-            IRInstr("MOV", IRValue(MemSpace.REG, name="ax", size=2), (), 2, 0x108),
-        ),
-        (),
-    )
-    artifact = SSAFunctionArtifact(0x100, (block,), predecessor_map={0x100: ()})
-    logical_fact = carriers._LogicalRegisterWriteFact8616("si", 0x100, 0x104, address)
-    monkeypatch.setattr(carriers, "_load_facts_8616", lambda _codegen: {})
-    monkeypatch.setattr(carriers, "_register_write_facts_8616", lambda _codegen, _facts: {})
-    monkeypatch.setattr(
-        carriers,
-        "_logical_register_write_facts_8616",
-        lambda _codegen: {("si", 0x104): logical_fact},
-    )
-    monkeypatch.setattr(
-        carriers,
-        "registered_function_ssa_artifact_8616",
-        lambda *_args: SimpleNamespace(
-            verdict=FunctionSSAArtifactVerdict8616.PROVEN,
-            artifact=artifact,
-        ),
-    )
+    _logical_reload(monkeypatch, codegen, "90909090 8bb54d04 89c7 89f0 c3", "si", 0x1004, 0x44d)
 
     assert carriers.materialize_ir_segmented_load_carriers_8616(codegen) is False
     assert assignment.rhs is read

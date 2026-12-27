@@ -192,6 +192,12 @@ class _DummyVariableManager:
 
 
 def test_indexed_materializer_exposes_typed_validation_evidence(monkeypatch):
+    """Count consumption twice even when the second pass reuses the same site."""
+    from tests.ir.source_module import load_source_module
+
+    # This accounting test replaces the entire same-module consumer. Native
+    # provenance is exercised separately by the binary subword replay tests.
+    owner = load_source_module("inertia.lowering.segmented_global_loads")
     evidence = (IndexedSegmentedGlobalEvidence8616(0x132, "clPause", 0, 2),)
     load_site = IndexedSegmentedGlobalLoadSiteEvidence8616(
         0x132,
@@ -204,40 +210,40 @@ def test_indexed_materializer_exposes_typed_validation_evidence(monkeypatch):
     )
     project = SimpleNamespace()
     codegen = _DummyCodegen()
-    monkeypatch.setattr(segmented_global_loads_module, "_active_function_8616", lambda *_args: None)
+    monkeypatch.setattr(owner, "_active_function_8616", lambda *_args: None)
     monkeypatch.setattr(
-        segmented_global_loads_module,
+        owner,
         "recover_indexed_segmented_global_evidence_8616",
         lambda *_args, **_kwargs: evidence,
     )
-    monkeypatch.setattr(segmented_global_loads_module, "_collect_direct_global_symbol_refs_8616", lambda *_args: ())
-    monkeypatch.setattr(segmented_global_loads_module, "_collect_global_address_symbol_refs_8616", lambda *_args: ())
-    monkeypatch.setattr(segmented_global_loads_module, "_collect_global_address_literal_evidence_8616", lambda *_args: ())
+    monkeypatch.setattr(owner, "_collect_direct_global_symbol_refs_8616", lambda *_args: ())
+    monkeypatch.setattr(owner, "_collect_global_address_symbol_refs_8616", lambda *_args: ())
+    monkeypatch.setattr(owner, "_collect_global_address_literal_evidence_8616", lambda *_args: ())
     monkeypatch.setattr(
-        segmented_global_loads_module,
+        owner,
         "recover_indexed_segmented_global_load_site_evidence_8616",
         lambda *_args: (load_site,),
     )
     monkeypatch.setattr(
-        segmented_global_loads_module,
+        owner,
         "recover_indexed_segmented_global_store_evidence_8616",
         lambda *_args: (),
     )
 
     def _materialize(*_args, stats, consumed_load_sites, **_kwargs):
-        stats.record_indexed(segmented_global_loads_module.IndexedSegmentedGlobalDecision8616.MATERIALIZED)
+        stats.record_indexed(owner.IndexedSegmentedGlobalDecision8616.MATERIALIZED)
         stats.indexed_load_site_materialized_count += 1
         consumed_load_sites.append(load_site)
         return True
 
     monkeypatch.setattr(
-        segmented_global_loads_module,
+        owner,
         "materialize_indexed_segmented_global_loads_from_evidence_8616",
         _materialize,
     )
 
-    changed = segmented_global_loads_module.materialize_indexed_segmented_global_loads_8616(project, codegen)
-    replay_changed = segmented_global_loads_module.materialize_indexed_segmented_global_loads_8616(project, codegen)
+    changed = owner.materialize_indexed_segmented_global_loads_8616(project, codegen)
+    replay_changed = owner.materialize_indexed_segmented_global_loads_8616(project, codegen)
 
     assert changed is True
     assert replay_changed is True
@@ -1391,8 +1397,26 @@ def test_segmented_global_assignment_treats_lvalue_address_as_read(materializer)
     assert offset.rhs.name == "Rp3D"
 
 
-def test_indexed_direct_subword_replay_retains_exact_segment_access_provenance(monkeypatch):
-    project = SimpleNamespace(arch=Arch86_16(), kb=_empty_test_knowledge_base())
+def _word_replay_project(*, paired):
+    """Provide two high-word reads and optionally a matching low-word operand."""
+    high = bytes.fromhex("833e340100")
+    other = bytes.fromhex("833e320100") if paired else bytes.fromhex("9090909090")
+    code = high + other + bytes.fromhex("909090909090") + high
+
+    class Memory:
+        def load(self, addr, size):
+            assert addr == 0x4010
+            return code[:size]
+
+    project = SimpleNamespace(
+        arch=Arch86_16(), kb=_empty_test_knowledge_base(), loader=SimpleNamespace(memory=Memory()),
+    )
+    _bind_binary_fixture_function(project, addr=0x4010, size=len(code))
+    return project
+
+
+def test_indexed_direct_subword_replay_retains_exact_segment_access_provenance():
+    project = _word_replay_project(paired=False)
     codegen = _DummyCodegen()
     helper = CFunctionCall(
         "SEG_U16",
@@ -1403,7 +1427,7 @@ def test_indexed_direct_subword_replay_retains_exact_segment_access_provenance(m
     )
     condition = CBinaryOp("CmpLE", helper, _const(0, codegen), codegen=codegen)
     root = CStatements([condition], addr=0x4010, codegen=codegen)
-    codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
+    codegen.cfunc = SimpleNamespace(addr=0x4010, size=21, statements=root, body=root)
     codegen._inertia_segment_function_contract = SegmentFunctionContract(
         function_addr=0x4010,
         accesses=tuple(
@@ -1436,23 +1460,9 @@ def test_indexed_direct_subword_replay_retains_exact_segment_access_provenance(m
     assert isinstance(condition.lhs, CIndexedVariable)
     assert condition.lhs.tags["inertia_source_instruction_addrs"] == (0x4010,)
 
-    refs = (
-        DirectGlobalSymbolRef8616(0x134, "clPause", 2, 2, 2),
-        DirectGlobalSymbolRef8616(0x132, "clPause", 0, 4, 0),
+    replay_changed = materialize_named_segmented_global_loads_8616(
+        _word_replay_project(paired=True), codegen, {0x132: ("clPause", 4)},
     )
-    monkeypatch.setattr(
-        segmented_global_loads_module,
-        "_collect_direct_global_symbol_refs_8616",
-        lambda *_args: refs,
-    )
-    monkeypatch.setattr(
-        segmented_global_loads_module,
-        "_collect_synthetic_direct_global_symbol_refs_8616",
-        lambda *_args: (),
-    )
-
-    replay_changed = materialize_named_segmented_global_loads_8616(project, codegen, {})
-
     assert replay_changed is True
     assert isinstance(condition.lhs, CBinaryOp)
     assert condition.lhs.op == "Shr"
@@ -4903,8 +4913,8 @@ def test_direct_dword_subword_cvariables_materialize_as_scalar_projections_from_
     assert codegen._inertia_global_declaration_specs_8616 == (("unsigned long", "clPause", None),)
 
 
-def test_direct_dword_subword_replay_retains_exact_segment_access_provenance(monkeypatch):
-    project = SimpleNamespace(arch=Arch86_16(), kb=_empty_test_knowledge_base())
+def test_direct_dword_subword_replay_retains_exact_segment_access_provenance():
+    project = _word_replay_project(paired=False)
     codegen = _DummyCodegen()
     high_word = CVariable(
         SimMemoryVariable(0x134, 2, name="mem_0134"),
@@ -4914,7 +4924,7 @@ def test_direct_dword_subword_replay_retains_exact_segment_access_provenance(mon
     )
     condition = CBinaryOp("CmpLE", high_word, _const(0, codegen), codegen=codegen)
     root = CStatements([condition], addr=0x4010, codegen=codegen)
-    codegen.cfunc = SimpleNamespace(addr=0x4010, statements=root, body=root)
+    codegen.cfunc = SimpleNamespace(addr=0x4010, size=21, statements=root, body=root)
     codegen._inertia_segment_function_contract = SegmentFunctionContract(
         function_addr=0x4010,
         accesses=tuple(
@@ -4936,41 +4946,14 @@ def test_direct_dword_subword_replay_retains_exact_segment_access_provenance(mon
             for instruction_addr in (0x4010, 0x4020)
         ),
     )
-    high_ref = DirectGlobalSymbolRef8616(
-        offset=0x134,
-        name="clPause",
-        relative_disp=2,
-        width=2,
-        max_relative_disp=2,
-    )
-    scalar_ref = DirectGlobalSymbolRef8616(
-        offset=0x132,
-        name="clPause",
-        relative_disp=0,
-        width=4,
-        max_relative_disp=0,
-    )
-    refs = [high_ref]
-    monkeypatch.setattr(
-        segmented_global_loads_module,
-        "_collect_direct_global_symbol_refs_8616",
-        lambda *_args: tuple(refs),
-    )
-    monkeypatch.setattr(
-        segmented_global_loads_module,
-        "_collect_synthetic_direct_global_symbol_refs_8616",
-        lambda *_args: (),
-    )
-
-    first_changed = materialize_named_segmented_global_loads_8616(project, codegen, {})
-
+    first_changed = materialize_named_segmented_global_loads_8616(project, codegen, {0x132: ("clPause", 4)})
     assert first_changed is True
     assert isinstance(condition.lhs, CIndexedVariable)
     assert condition.lhs.tags["inertia_source_instruction_addrs"] == (0x4010,)
 
-    refs.append(scalar_ref)
-    replay_changed = materialize_named_segmented_global_loads_8616(project, codegen, {})
-
+    replay_changed = materialize_named_segmented_global_loads_8616(
+        _word_replay_project(paired=True), codegen, {0x132: ("clPause", 4)},
+    )
     assert replay_changed is True
     assert isinstance(condition.lhs, CBinaryOp)
     assert condition.lhs.op == "Shr"
@@ -7478,28 +7461,24 @@ def test_direct_global_symbol_store_drops_redundant_high_byte_projection():
     assert stats.direct_symbol_store_materialized_count == 1
 
 
-def test_direct_global_high_byte_cleanup_visits_shared_ast_node_once(monkeypatch):
+def test_direct_global_high_byte_cleanup_visits_shared_ast_node_once():
+    """Two paths to one statement list must consume it just once."""
     codegen = _DummyCodegen()
-    shared_statement = SimpleNamespace()
-    shared_body = CStatements([shared_statement, SimpleNamespace()], codegen=codegen)
+
+    class SharedBody:
+        def __init__(self):
+            self.reads = 0
+            self.rows = [SimpleNamespace(), SimpleNamespace()]
+
+        @property
+        def statements(self):
+            self.reads += 1
+            return self.rows
+
+    shared_body = SharedBody()
     root = CStatements(
-        [SimpleNamespace(body=shared_body), SimpleNamespace(body=shared_body)],
-        codegen=codegen,
+        [SimpleNamespace(body=shared_body), SimpleNamespace(body=shared_body)], codegen=codegen,
     )
-    visits = 0
-
-    def record_visit(stmt, _codegen, _direct_by_offset, **_kwargs):
-        nonlocal visits
-        if stmt is shared_statement:
-            visits += 1
-        return None, None
-
-    monkeypatch.setattr(
-        segmented_global_loads_module,
-        "_direct_global_word_assignment_8616",
-        record_visit,
-    )
-
     changed = segmented_global_loads_module._remove_direct_global_redundant_high_byte_stores_8616(
         root,
         codegen,
@@ -7508,7 +7487,7 @@ def test_direct_global_high_byte_cleanup_visits_shared_ast_node_once(monkeypatch
     )
 
     assert changed is False
-    assert visits == 1
+    assert shared_body.reads == 1
 
 
 def test_direct_global_high_byte_cleanup_reuses_comparison_expressions(monkeypatch):
