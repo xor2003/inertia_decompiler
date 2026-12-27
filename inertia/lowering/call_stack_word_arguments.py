@@ -15,6 +15,7 @@ from inertia.alias.call_stack_positions import CallStackPosition8616
 from inertia.semantics.callsite_summary import CallsiteSummary8616
 
 from .call_stack_input_contracts import call_stack_argument_is_stable_8616, call_stack_value_size_8616
+from .stack_value_projection import compose_stack_word_8616
 
 
 def _stack_storage_is_current_8616(value: cg.CVariable, variable: SimStackVariable) -> bool:
@@ -90,18 +91,5 @@ def project_call_stack_word_arguments_8616(
     lanes = _recover_argument_lanes_8616(statements, stop, sites_at_offsets, position.function_addr)
     if lanes is None:
         return None
-    return tuple(_stack_word_8616(codegen, lanes[slot], lanes[slot + 1], ty)
+    return tuple(compose_stack_word_8616(codegen, lanes[slot], lanes[slot + 1], ty)
                  for slot, ty in zip(slots, arg_types, strict=True))
-
-
-def _stack_word_8616(codegen: object, low: cg.CVariable, high: cg.CVariable, ty: SimTypeShort) -> object:
-    """Compose two byte lanes in 8086 little-endian order with unsigned shifts."""
-    arch = low.codegen.project.arch
-    word = SimTypeShort(signed=False).with_arch(arch)
-    low_word = cg.CTypeCast(None, word, low, codegen=codegen)
-    high_word = cg.CTypeCast(None, word, high, codegen=codegen)
-    low_value = cg.CBinaryOp("And", low_word, cg.CConstant(0xff, word, codegen=codegen), codegen=codegen)
-    high_value = cg.CBinaryOp("And", high_word, cg.CConstant(0xff, word, codegen=codegen), codegen=codegen)
-    high_part = cg.CBinaryOp("Shl", high_value, cg.CConstant(8, word, codegen=codegen), codegen=codegen)
-    composed = cg.CBinaryOp("Or", low_value, high_part, codegen=codegen)
-    return cg.CTypeCast(None, ty, composed, codegen=codegen)

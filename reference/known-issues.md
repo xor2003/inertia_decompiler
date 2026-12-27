@@ -8378,3 +8378,34 @@ Scoped ty retained 300 diagnostics against 306 before this change
 instruction tuple exposed four diagnostics on existing `reg_name` calls
 in `decompiler_postprocess_jcc.py` where the instruction type is still
 `object`. The type gate remains open.
+
+### Union and stack replay follow-up, 27 December 2026
+
+The [AX word repair](compiler-coverage-plan.md#ax-byte-pair-returns-and-stack-replay-27-december-2026)
+closes the MS C 5.1 runtime mismatch. In Borland's EUNION.EXE
+(`ac2478ba1b96dc72781b9b0ccc10a25df4918960f2840bd780a487356cfc9043`)
+the strict helper bodies are present. Main 0x1408 reports failed
+postprocess validation before a retry exhausts the stage budget.
+Its declared counterpart 0x2258 loses the byte arguments to 0x223d.
+Keep the call-interface and branch checks active. The smaller receipt
+is `.cache/agent-tool-output/cov-1227/eub-main1/result.json`.
+
+The working-environment unit run initially had 42 failures in 293
+tests. Direct calls compiled by Cython bypassed same-module test spies.
+Using real active function binding in the timing controls and explicit
+source fixtures for those spies cleared all 42. The added cast control
+brings the group to 294. The full repository suite remains unverified.
+The two existing stage modules still report 98 scoped Ruff findings
+and the four production modules 801 ty diagnostics. Changed-line and
+architecture checks passed. Logs under `.cache/agent-tool-output/`
+are `handoff-1227.{06WSZ0,knVPxy,U1TRW9,3tQOz9,mOkuHF}`.
+The repository `quality-hard` run stopped in linters with 20,294 ty
+diagnostics. Parallel Ruff failed with OS error 11. A standalone
+`make ruff` completed and reported 3,943 findings. Both Make exits
+were 2 (`handoff-1227.v4hl4T` and `handoff-1227.cf6wpk`).
+
+The [strict CMP16 rerun](compiler-coverage-plan.md#ms-c-strict-reruns-27-december-2026)
+also exposes a retry hazard. The original failure remains in
+`.cache/inertia-diagnostics/run-2582385.json`. Signature labels by
+themselves do not supply fresh sidecar evidence. An incomplete retry
+must not supersede a refusal for the complete body.

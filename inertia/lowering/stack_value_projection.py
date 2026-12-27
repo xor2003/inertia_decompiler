@@ -660,6 +660,30 @@ def _value_projection_8616(
     )
 
 
+def compose_stack_word_8616(
+    codegen: object,
+    low: structured_c.CExpression,
+    high: structured_c.CExpression,
+    ty: SimTypeShort | None = None,
+) -> CSemanticCast8616:
+    """Join proved little-endian byte lanes in a word before applying the caller's type.
+
+    C integer promotions differ from the AST's operand-based type inference.
+    Explicitly widen before masking so a signed low byte cannot fill the high
+    lane, and shift an unsigned word even when bit 15 is set. These conversions
+    belong to the returned value even after contextual cast cleanup.
+    """
+    arch = low.codegen.project.arch
+    word = SimTypeShort(signed=False).with_arch(arch)
+    low_word = CSemanticCast8616(None, word, low, codegen=codegen)
+    high_word = CSemanticCast8616(None, word, high, codegen=codegen)
+    low_value = structured_c.CBinaryOp("And", low_word, structured_c.CConstant(0xff, word, codegen=codegen), codegen=codegen)
+    high_value = structured_c.CBinaryOp("And", high_word, structured_c.CConstant(0xff, word, codegen=codegen), codegen=codegen)
+    high_part = structured_c.CBinaryOp("Shl", high_value, structured_c.CConstant(8, word, codegen=codegen), codegen=codegen)
+    composed = structured_c.CBinaryOp("Or", low_value, high_part, codegen=codegen)
+    return CSemanticCast8616(None, ty if ty is not None else word, composed, codegen=codegen)
+
+
 __all__ = [
     "StackAggregateMember8616",
     "StackValueOwnerHint8616",
@@ -667,6 +691,7 @@ __all__ = [
     "StackValueProjectionStats8616",
     "StackValueProjectionStatus8616",
     "aggregate_member_lvalue_8616",
+    "compose_stack_word_8616",
     "declared_aggregate_type_8616",
     "project_pointer_storage_value_8616",
     "project_stack_value_range_8616",

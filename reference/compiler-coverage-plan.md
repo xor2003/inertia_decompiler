@@ -69,6 +69,103 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### AX byte-pair returns and stack replay, 27 December 2026
+
+For `enum_union_overlay@msc51-small` the original exited 255 and the
+earlier rebuild exited 3. At 0x1fac the binary stores AL twice through
+SS:BP and reloads the adjacent bytes into AX. The old expression had
+type char despite consuming a word. Lowering now joins the proved lanes
+in the same place for stack arguments and returns. Both operands are
+converted to unsigned words and masked before the high byte shifts.
+Required casts survive contextual C cleanup. Ordinary casts disappeared
+after regeneration, which correctly stopped direct MOV accounting at
+two classified and zero materialized facts. The repair preserves the
+expression that consumed the two stores. No store-matching rule changed.
+
+The red byte-width test finished at 00:50:01 UTC. The first green
+declared DOS comparison finished at 01:06:36 UTC. The MS executable
+SHA-256 is `f8679b71bfebd6d5666cad7f2ec1b2f462fefac560237a1ae80a5fb433db5717`.
+Its original and rebuild now exit 255. The declared run took 77.61 s
+and reported conditional proof. Without the optional declaration the
+same program passed full-program unconditional validation in 40.40 s
+(suite exit 0). Both mains pass 52 and 18 as values to the word helper
+and 2 and 3 to the selector. The word helper has no source calls.
+The native replay took 4.49 s and remained conditional in the declared
+lane. Borland's strict replay emitted the word helper at 0x13ed but
+timed out after 120.17 s during decompilation. The first 0x1408 result
+reported a postprocess failure before retry.
+
+Independent corruption controls use the frozen source hash. Private
+copies replace `token_cost(TOK_TWO)` with `token_cost(TOK_ONE)` at the
+caller, or swap the stored byte values. Under the pinned MS and Borland
+profiles all six builds ran. Each original exited 255, each selector
+mutation exited 1 and each swapped union exited 3. Both harness exits
+were 1 as expected. These controls cover the original oracle. Neither
+secondary witnesses nor matrix mechanisms earn credit from this check.
+
+A focused regression also showed that timing output changed the stack
+ownership pass. With timing off the branch change was dropped and
+loop entry skipped. With timing on a callback could be replayed twice.
+Both modes now use the same owner guard. The regression binds the
+active function through the standard context in both source and native
+modes. Tests that spy on direct Cython calls explicitly load the source
+owner once per test module. They retain all call-count and order checks.
+
+Evidence under `.cache/agent-tool-output/cov-1227/` includes
+`eu-native{0,1,2}/result.json`, `eupat1.diag`,
+`run-enum_union-msc51-small-{v1,s1}/case-000`,
+`run-enum_union-bc31-small-s1/case-000` and `controls-eu1`.
+Log suffixes under `.cache/agent-tool-output/handoff-1227.` are
+`JDsRUR`, `lHkCLf`, `IoSS6H` and `BvsohM` for the red checks,
+`YYWHKF` and `FEcVJs` for native builds, `U1TRW9` for architecture,
+`X3o4Vf` and `wMhaQG` for 148 source and native checks,
+`3tQOz9` and `mOkuHF` for 294 tests in the working and source
+environments (12.14 and 16.80 s pytest). Those selections overlap.
+The suite and mutation logs are `LEl5u1`, `N0z72e`, `QYcHKv`
+and `M9WMQZ`. Scope remains limited by the recorded failures.
+
+The Borland paired check also fails in the declared lane. A focused
+0x2258 native run took 25.18 s in the worker. At 0x2264 the call to
+0x223d has zero arguments instead of two stack words. Branch operands
+at 0x2277 and 0x2289 also fail validation. Keep these failures separate
+from the word-return repair. See `eub-main1/result.json` and log
+`rMphN7`. The second batch has three observed positive round trips
+including the paired loop runs. Only the MS enum case has unconditional
+proof in this set. No matrix cell gains credit.
+
+### MS C strict reruns, 27 December 2026
+
+The unmodified first batch manifest, without the optional declared
+input, gives two more unconditional full-program passes. Both were
+already counted as conditional round trips. The new checks do not
+verify feature coverage. All four strict runs including the bitfield
+case below retain the original stage budgets and signature catalog.
+
+| Case | Source stem | Original / rebuilt exit | Seconds | Log |
+| --- | --- | --- | ---: | --- |
+| branches_loops | simple_control | 255 / 255 | 48.14 | `UUvgPU` |
+| array_pointer_writes | pointer_memory | 255 / 255 | 96.84 | `Pi9Lsm` |
+| word_comparisons | compare16 | 255 / link failure | 110.28 | `ucWhpf` |
+
+SIMPLE main 0x11fa passes the values 7, 6, 2, 0xfffc and 0 to the five
+calls in source order. POINT main 0x120d keeps twelve calls. Both swap
+arguments name the same word for the self-alias check. The two copy
+calls use opposing offset and base pointers. The checks retain zero
+counts and both pointer-return calls. Original SHA-256 values are
+`2e64f356c059aab8448b1d11387e8afbf90918b6aa4aa7c313334d41d43b056b`
+and `d6d874a20a9ccd084f65ccb67271a6b2bb4e23ce7572604e351e7f859464fb05`.
+
+The first CMP16 attempt saw 79 blocks and 565 bytes in main 0x12cd.
+After 70.48 s the worker returned `validation_failed` without the cause.
+A retry reported stable deltas on 2 blocks and 22 bytes. It retained
+only the first call and emitted a void fragment. The entry binder
+refused it, and LINK reported unresolved `_main`. The same EXE has a
+complete historical result in `recheck.rxO3zr.suite`. Keep the current
+failure open. See diagnostic IDs `2582385:1:15` and `2582385:1:16`.
+
+Local evidence is under `.cache/agent-tool-output/` in
+`cov-1227/run-<stem>-msc51-small-s1/case-000/` and `handoff-1227.<log>`.
+
 ### MS C bitfield neighbors without declared input, 27 December 2026
 
 The frozen `first16.json` run of `bitfield_neighbors@msc51-small`

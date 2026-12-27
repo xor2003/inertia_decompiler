@@ -7,7 +7,7 @@ trips have been attempted; round-trip acceptance is 4/16 at the sweeps of 24 Dec
 2026 (`branches_loops`, `bitfield_neighbors` and `array_pointer_writes` under
 `msc51-small`, and `bitfield_neighbors` under `bc31-small`), see the plan's dated
 entries.
-The second batch now has two conditional round trips. Emitted mechanisms
+The second batch has two conditional round trips and one unconditional pass. Emitted mechanisms
 remain `unverified` unless a reviewed receipt is named.
 
 ## How to read it
@@ -70,6 +70,10 @@ stay outside it. On 27 December 2026 `nested_loop_goto` passed on both
 profiles, giving **2/48 conditional round trips**. See the
 [paired DOS comparisons](compiler-coverage-plan.md#nested-loops-under-both-compilers-27-december-2026).
 Neither receipt carries unconditional proof or matrix credit.
+The [MS C union case](compiler-coverage-plan.md#ax-byte-pair-returns-and-stack-replay-27-december-2026)
+also passed both declared and unconditional runs, giving **3/48 distinct
+round trips**. Both compilers rejected the selector and byte-order
+corruptions at runtime. The Borland main remains open.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

@@ -174,6 +174,7 @@ from inertia.lowering.stack_prototype_materialization import (
 )
 from inertia.lowering.stack_value_projection import (
     StackValueProjectionStatus8616,
+    compose_stack_word_8616,
     project_stack_value_range_8616,
     unified_entry_type_8616,
 )
@@ -8384,6 +8385,7 @@ def _materialize_stack_byte_pair_return_8616(project: StructuredAstValue, codege
 
     stats = {
         "raw_fact_count": scan.raw_fact_count,
+        "normalized_fact_count": scan.raw_fact_count,
         "classified_fact_count": scan.classified_fact_count,
         "materialized_count": 0,
         "failure_count": 0,
@@ -8400,17 +8402,10 @@ def _materialize_stack_byte_pair_return_8616(project: StructuredAstValue, codege
         stats["failure_count"] = 1
         return False
 
-    high_shift = CBinaryOp(
-        "Shl",
-        _clone_c_value_for_codegen_tree_8616(high_expr),
-        CConstant(8, SimTypeChar(False), codegen=codegen),
-        codegen=codegen,
-    )
-    return_expr = CBinaryOp(
-        "Or",
+    return_expr = compose_stack_word_8616(
+        codegen,
         _clone_c_value_for_codegen_tree_8616(low_expr),
-        high_shift,
-        codegen=codegen,
+        _clone_c_value_for_codegen_tree_8616(high_expr),
     )
     folded = CStatements(
         statements=[CReturn(return_expr, codegen=codegen)],
