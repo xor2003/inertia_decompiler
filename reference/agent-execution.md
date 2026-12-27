@@ -97,9 +97,10 @@ in the existing issue, test or handoff. No separate planning file is required.
   `./.venv/bin/python tools/dev/test_pipeline.py --pytest-workers 6`
   with the environment above. The pipeline accepts 1-6 and defaults to three;
   `--msc6-workers` controls external compiler constructs, not pytest workers.
-- Pass the selected project interpreter to Pyright, for example
-  `.venv/bin/pyright --pythonpath .venv/bin/python`; the executable's location
-  alone does not ensure it resolves dependencies from that environment.
+- Use ty for type checking. Make passes the selected Python interpreter
+  to every ty target. For files outside the promoted set, run
+  `nice -n 10 env PYTHON_JIT=1 .venv/bin/python -m ty check --python .venv/bin/python --output-format concise --error-on-warning path.py`.
+  The mypyc gate builds native modules.
 - Prefer the existing parallel Make linter targets. Avoid overlapping broad test
   gates or concurrent tools writing the same mutable cache.
 - Batch related test nodes in one pytest invocation. Start a fresh interpreter
@@ -139,7 +140,7 @@ use `--no-fix` until the policy is restored. Do not bypass discovery with
 | When | Checks |
 | --- | --- |
 | Python edit iteration | `make lint-iteration FILES="path.py test_path.py"`: Ruff autofix, then the type/doc/owned-access/loud-exception ratchet. Includes new and unpromoted files. A new or touched broad `except` or `contextlib.suppress` must re-raise, exit, or catch a specific type. Run the relevant focused regression. |
-| Completed implementation or changed interfaces | Scoped ty (`ty-files`); inspect skipped-file notices and check new owners directly with shared configuration. Add scoped Pyright for inference, third-party boundaries, or its existing diagnostics; disable watch mode. |
+| Completed implementation or changed interfaces | Run scoped ty (`ty-files`). Check skipped files directly with the shared configuration, including new owners and third-party boundaries. |
 | CLI or layer-boundary import changes | Run `architecture-check-fast` before native or xdist tests; scoped lint/type checks do not validate the architecture import policy. |
 | Compiled Python/Cython changes | Applicable mypyc/Cython build and smoke tests after source stabilizes, before proof tests. No rebuild for unrelated Python or documentation edits. |
 | Module removal, moves, import/entry-point changes | Basta unused-file scan; Vulture for dead-code changes. These need repository context, not a per-edit loop. |
@@ -154,7 +155,7 @@ Substitute your owned paths before running the fixer.
 rtk proxy nice -n 10 make lint-iteration PYTHON=./.venv/bin/python FILES="tools/dev/compact_paths.py tools/dev/tests/test_compact_paths.py"
 ```
 
-Do not run broad ty, Pyright, mypyc, Vulture, Basta, or Lizard after every
+Do not run broad ty, mypyc, Vulture, Basta, or Lizard after every
 small edit. Do not rerun an unchanged successful check merely to report it;
 rerun when its inputs or dependencies change, a failure remains, or an
 integration gate requires it. Finish Ruff autofixes before parallel read-only
@@ -357,8 +358,8 @@ continue independent work without claiming that delegation occurred.
 - View saved logs with `rtk proxy nice -n 10 env PYTHON_JIT=1 .venv/bin/python tools/dev/compact_paths.py --legend < run.log`. One pass abbreviates all supported paths: `X16/`, `TEST/`, `DU/`, `REF/`, `SCRIPTS/`, and repository-root `./`. These are display aliases, not filesystem paths. Keep full raw logs and use canonical paths in commands, links and proof receipts; never feed compact output into machine validation.
 
 - Keep Make's quiet recipe mode enabled; use `make Q=` only when the expanded command itself is needed for diagnosis.
-- Keep `RUFF_OUTPUT_FLAGS`, `TY_OUTPUT_FLAGS`, `PYRIGHT_OUTPUT_FLAGS`, `PYTEST_OUTPUT_FLAGS`, and `LIZARD_OUTPUT_FLAGS` compact by default; override one explicitly only when deeper diagnostics are needed.
-- Prefer tool-native compact modes that preserve findings: Ruff quiet/concise, ty concise with warnings treated as errors, Pyright warning-level, pytest short-traceback/no-header, and Lizard warnings-only. Never use Ruff silent, pytest no-summary/warning suppression, Vulture confidence filtering, or similar flags that hide actionable diagnostics.
+- Keep `RUFF_OUTPUT_FLAGS`, `TY_OUTPUT_FLAGS`, `PYTEST_OUTPUT_FLAGS`, and `LIZARD_OUTPUT_FLAGS` compact by default; override one explicitly only when deeper diagnostics are needed.
+- Prefer tool-native compact modes that preserve findings: Ruff quiet/concise, ty concise with warnings treated as errors, pytest short-traceback/no-header, and Lizard warnings-only. Never use Ruff silent, pytest no-summary/warning suppression, Vulture confidence filtering, or similar flags that hide actionable diagnostics.
 - For broad gates, retain complete stdout/stderr in a temporary log and report only the exit status, pass/fail/skip counts, failure tracebacks, and slowest tests.
 - Capture both streams with `set -o pipefail; tool 2>&1 | tee file.log | tail -n 40`, or redirect both to the log and inspect it afterward. Preserve the producer's exit status. Do not pipe a required long-running command into `head`: its early exit can terminate the producer through SIGPIPE. Use `head` only on an already saved log. Inspect existing logs instead of rerunning a command merely to recover omitted output.
 - On success, do not load the full log. On failure, search or tail only the relevant failure section before widening the read. Parse JSON/JSONL reports for the required fields rather than dumping large profile records.
@@ -370,7 +371,7 @@ continue independent work without claiming that delegation occurred.
   disable warning collection or use this display grouping as proof evidence.
 - Prefer scoped `git diff --stat`, changed-path filters, and narrow file ranges over dumping the shared worktree or large inventories.
 - Output reduction must never suppress diagnostics, skip checks, weaken gates, or replace exact test evidence. Optimize noisy test/tool output when encountered without concealing actionable information.
-- For fail-fast batched checks, report which batches actually ran; the first failing batch's count is not a repository total. Use `CI=1 make pyright-all PYRIGHT_WATCH=0` for the configured whole-scope audit, state its scope, and separate static diagnostics from failing pytest counts.
+- For fail-fast batched checks, report which batches actually ran; the first failing batch's count is not a repository total. Use `make ty-all PYTHON=./.venv/bin/python` for the configured whole-scope audit, state its scope, and separate static diagnostics from failing pytest counts.
 
 ### Progress And Checkpoints
 

@@ -15,7 +15,9 @@ A failed check leaves the aggregate target red while independent jobs finish.
 Run `make vulture` separately for dead code. CI runs each tool in its own job.
 
 Use `make ty` for the promoted inventory or `make ty-all` for the configured
-source roots. Both treat warnings as failures. The compiler gate still uses
+source roots. Both treat warnings as failures. CI runs both scopes. All four ty
+targets pass the interpreter selected by `PYTHON` explicitly, so a caller
+can select the project environment without activating it. The compiler gate still uses
 mypyc. Cython pure mode needs module-level TypeVar and ParamSpec declarations
 because the native compiler cannot parse inline generic parameter lists.
 The shared stub in `typings/cython.pyi` describes Python-facing scalar types.

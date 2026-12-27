@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ruff, ty, pyright, lizard, vulture, pytest]
+        target: [ruff, ty, ty-all, lizard, vulture, pytest]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -26,4 +26,4 @@ jobs:
           pip install ".[dev]"
 
       - name: Run ${{ matrix.target }}
-        run: make ${{ matrix.target }} PYRIGHT_WATCH=0
+        run: make ${{ matrix.target }}

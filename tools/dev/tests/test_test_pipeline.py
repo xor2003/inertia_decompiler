@@ -4,9 +4,12 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
+from packaging.requirements import Requirement
 
 from tools.dev import test_pipeline
 
@@ -344,16 +347,20 @@ def test_makefile_focused_type_ratchet_is_fatal():
     assert "type-ratchet-files:" in makefile
 
 
-def test_makefile_dce_type_batch_is_mandatory_and_bounded():
+def test_type_checks_use_ty_for_promoted_files_and_the_whole_tree() -> None:
+    """CI and local gates must retain both scopes without a second checker."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dependencies = {Requirement(spec).name.lower() for spec in config["project"]["optional-dependencies"]["dev"]}
+    assert "ty" in dependencies
+    assert "inertia" in config["tool"]["ty"]["src"]["include"]
+    assert "pyright" not in config["tool"]
+    assert "pyright" not in dependencies
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-
-    assert "PYRIGHT_DCE_TIMEOUT ?= 600" in makefile
-    assert (
-        "$(TIMEOUT) --foreground $(PYRIGHT_DCE_TIMEOUT) $(PYTHON) -m pyright "
-        "inertia/postprocess/optimization/dce.py"
-        in makefile
-    )
-    assert "split its oversized function instead of suppressing types" in makefile
+    workflow = (REPO_ROOT / ".github/workflows/ci-x86-16.yml").read_text(encoding="utf-8")
+    assert "pyright" not in makefile.lower()
+    assert "pyright" not in workflow.lower()
+    matrix = yaml.safe_load(workflow)["jobs"]["x86_16_tests"]["strategy"]["matrix"]
+    assert {"ty", "ty-all"} <= set(matrix["target"])
 
 
 def test_msc6_workers_default_to_serial_until_shared_state_is_isolated():
@@ -682,6 +689,7 @@ def test_msc6_tiny_lane_uses_build_examples_full_pipeline(monkeypatch, tmp_path)
 
     def fake_run_captured_command(name, cmd, *, env=None):
         captured.append((name, cmd))
+        assert env is not None
         assert env["INERTIA_ENABLE_TAIL_VALIDATION"] == "1"
         assert env["INERTIA_DISABLE_TIMING"] == "1"
         assert env["INERTIA_DISABLE_SIGNATURES"] == "1"
@@ -1512,6 +1520,7 @@ def test_native_word_control_missing_device_is_accounted(monkeypatch, required, 
     args = test_pipeline._parse_args(["--require-external"] if required else [])
     result = test_pipeline._gp_word_native_lane(args)
     assert result.status.value == status
+    assert result.reason is not None
     assert "denied" in result.reason
 
 
@@ -1529,6 +1538,7 @@ def test_make_focused_coverage_sequences_guarded_controls():
 def test_native_control_accounts_for_runtime_skip_after_precheck(monkeypatch, required, status):
     """A race after prerequisite checks cannot turn skipped DOS coverage green."""
     def capture(name, command, *, env=None):
+        assert env is not None
         assert "PYTEST_XDIST_WORKER" not in env
         assert env["PYTEST_ADDOPTS"] == ""
         Path(command[command.index("--junitxml") + 1]).write_text(
@@ -1542,6 +1552,7 @@ def test_native_control_accounts_for_runtime_skip_after_precheck(monkeypatch, re
         "gp-word-native", test_pipeline.GP_NATIVE_PYTEST_TARGETS, require_available=required,
     )
     assert result.status.value == status
+    assert result.details is not None
     assert result.details["skipped"] == 1
     assert result.details["skip_reasons"] == ["runtime unavailable"]
 

@@ -1481,7 +1481,7 @@ _DECOMPILER_MAP_FORBIDDEN_MARKERS = (
 
 _MAKEFILE_MARKERS = (
     "check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files",
-    "$(call run-linters,ruff-all,ty-all pyright-all mypyc type-ratchet-changed PYRIGHT_WATCH=0)",
+    "$(call run-linters,ruff-all,ty-all mypyc type-ratchet-changed)",
     "check-all: linters-all architecture-check agent-context-check test-ownership-check pytest-all",
     "$(PYTHON) tools/dev/check_changed_non_test_types.py $(TYPE_RATCHET_SELECTED_FILES)",
     "QA_CHANGED_TYPED_FILES := $(filter $(QA_TYPED_FILES),$(PY_CHANGED_FILES))",
@@ -3802,8 +3802,6 @@ _PROMOTED_TYPED_FILES = (
 _INERTIA_TYPED_PROMOTION_DEBT_FILES = ()
 
 _X86_16_TYPED_PROMOTION_DEBT_FILES = ()
-
-_PYRIGHT_ONLY_TYPED_PROMOTION_FILES: tuple[str, ...] = ()
 
 # This is an exact debt ratchet, not an exemption. The fingerprint locks every
 # qualified private/nested annotation gap so debt cannot move or grow invisibly.
@@ -8669,18 +8667,9 @@ def _makefile_promoted_file_violations_8616(
                     f"promoted typed file {filename!r} must be included in QA_RUFF_TARGETS",
                 )
             )
-    for filename in _PYRIGHT_ONLY_TYPED_PROMOTION_FILES:
-        if filename not in typed_targets:
-            violations.append(
-                ArchitectureViolation(
-                    _relative(makefile_path, repo_root),
-                    "makefile-pyright-only-typed-file",
-                    f"Pyright-only promoted file {filename!r} must be included in QA_TYPED_FILES",
-                )
-            )
     full_promotion_debt_files: frozenset[str] = (
         frozenset(_INERTIA_TYPED_PROMOTION_DEBT_FILES) | frozenset(_X86_16_TYPED_PROMOTION_DEBT_FILES)
-    ) - frozenset(_PYRIGHT_ONLY_TYPED_PROMOTION_FILES)
+    )
     for filename in sorted(full_promotion_debt_files & typed_targets):
         violations.append(
             ArchitectureViolation(
@@ -8788,54 +8777,29 @@ def _check_inertia_decompiler_typed_promotion_coverage(
         return ()
     promoted = frozenset(filename for filename in _PROMOTED_TYPED_FILES if filename.startswith("inertia/cli/"))
     debt: frozenset[str] = frozenset(_INERTIA_TYPED_PROMOTION_DEBT_FILES)
-    pyright_only = frozenset(_PYRIGHT_ONLY_TYPED_PROMOTION_FILES)
     violations: list[ArchitectureViolation] = []
-    violations.extend(_inertia_stale_entry_violations_8616(repo_root, promoted, debt, pyright_only))
+    violations.extend(_inertia_stale_entry_violations_8616(repo_root, promoted, debt))
     violations.extend(_inertia_uncovered_module_violations_8616(package_root, repo_root, promoted | debt))
     return tuple(violations)
 
 def _inertia_stale_entry_violations_8616(
-    repo_root: Path, promoted: frozenset[str], debt: frozenset[str], pyright_only: frozenset[str]
+    repo_root: Path, promoted: frozenset[str], debt: frozenset[str]
 ) -> list[ArchitectureViolation]:
-    """Flag stale or untracked inertia_decompiler promotion-debt entries."""
-    violations: list[ArchitectureViolation] = []
-    stale_groups = (
-        (
-            sorted(debt & promoted),
-            "inertia-typed-promotion-debt-stale",
-            "typed promotion debt entries must be removed once the module is promoted",
-        ),
-        (
-            sorted(pyright_only & promoted),
-            "inertia-pyright-only-promotion-stale",
-            "Pyright-only promotion entries must be removed once the module is fully promoted",
-        ),
-        (
-            sorted(pyright_only - debt),
-            "inertia-pyright-only-promotion-untracked-debt",
-            "Pyright-only promotion entries must remain explicit full-promotion debt until Ruff/docs/dynamic-attribute cleanup is complete",
-        ),
-    )
-    for filenames, rule, message in stale_groups:
-        for filename in filenames:
-            violations.append(ArchitectureViolation(filename, rule, message))
-    missing_groups = (
-        (
-            sorted(debt),
-            "inertia-typed-promotion-debt-stale",
-            "typed promotion debt entries must reference existing modules",
-        ),
-        (
-            sorted(pyright_only),
-            "inertia-pyright-only-promotion-stale",
-            "Pyright-only promotion entries must reference existing modules",
-        ),
-    )
-    for filenames, rule, message in missing_groups:
-        for filename in filenames:
-            if not (repo_root / filename).exists():
-                violations.append(ArchitectureViolation(filename, rule, message))
+    """Require each outstanding CLI module to exist and remain outside promotion."""
+    rule = "inertia-typed-promotion-debt-stale"
+    violations = [
+        ArchitectureViolation(
+            filename, rule, "typed promotion debt entries must be removed once the module is promoted",
+        )
+        for filename in sorted(debt & promoted)
+    ]
+    for filename in sorted(debt):
+        if not (repo_root / filename).exists():
+            violations.append(ArchitectureViolation(
+                filename, rule, "typed promotion debt entries must reference existing modules",
+            ))
     return violations
+
 
 def _inertia_uncovered_module_violations_8616(
     package_root: Path, repo_root: Path, covered: frozenset[str]

@@ -4646,7 +4646,7 @@ def test_architecture_check_rejects_oversized_agents_md(tmp_path):
 def test_architecture_check_requires_promoted_typed_file_docstrings(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         "from __future__ import annotations\n",
         encoding="utf-8",
@@ -4660,7 +4660,7 @@ def test_architecture_check_requires_promoted_typed_file_docstrings(tmp_path):
 def test_architecture_check_requires_promoted_typed_file_layer_marker(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration.\n\nResponsibility: configure traces.\n"""\n\n'
         "from __future__ import annotations\n",
@@ -4677,7 +4677,7 @@ def test_architecture_check_requires_promoted_typed_file_layer_marker(tmp_path):
 def test_architecture_check_requires_promoted_typed_file_responsibility_marker(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration.\n\nLayer: Tooling/gates.\n"""\n\n'
         "from __future__ import annotations\n",
@@ -4695,7 +4695,7 @@ def test_architecture_check_requires_promoted_typed_file_responsibility_marker(t
 def test_architecture_check_requires_promoted_typed_future_annotations(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n\n'
         "def public_filter() -> bool:\n"
@@ -4780,7 +4780,7 @@ def test_owned_contract_scan_uses_sources_when_runtime_modules_are_extensions(tm
 def test_architecture_check_requires_promoted_typed_public_assignment_annotations(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4796,7 +4796,7 @@ def test_architecture_check_requires_promoted_typed_public_assignment_annotation
 def test_architecture_check_requires_promoted_typed_public_definition_docstrings(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4813,7 +4813,7 @@ def test_architecture_check_requires_promoted_typed_public_definition_docstrings
 def test_architecture_check_requires_promoted_typed_public_function_annotations(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4831,7 +4831,7 @@ def test_architecture_check_requires_promoted_typed_public_function_annotations(
 def test_architecture_check_requires_promoted_dataclass_field_annotations(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4851,7 +4851,7 @@ def test_architecture_check_requires_promoted_dataclass_field_annotations(tmp_pa
 def test_architecture_check_requires_promoted_enum_string_values(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4870,7 +4870,7 @@ def test_architecture_check_requires_promoted_enum_string_values(tmp_path):
 def test_architecture_check_rejects_promoted_typed_computed_dunder_all(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     (tmp_path / "monkeytype_config.py").write_text(
         '"""MonkeyType configuration."""\n'
         "from __future__ import annotations\n\n"
@@ -4890,7 +4890,7 @@ def test_architecture_check_rejects_promoted_typed_computed_dunder_all(tmp_path)
 def test_architecture_check_rejects_promoted_typed_file_dynamic_attr(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -4951,7 +4951,7 @@ def test_architecture_check_rejects_dynamic_attr_boundary_term_drift(tmp_path):
 def test_architecture_check_allows_promoted_typed_file_documented_dynamic_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -4979,7 +4979,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_dynamic_bounda
 def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_comment(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5008,7 +5008,7 @@ def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_com
 def test_architecture_check_allows_promoted_typed_file_docstring_dynamic_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5049,7 +5049,7 @@ def test_module_dynamic_boundary_docstring_short_circuits_scope_walk(monkeypatch
 def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_docstring(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5077,7 +5077,7 @@ def test_architecture_check_rejects_promoted_typed_file_dynamic_non_boundary_doc
 def test_architecture_check_allows_promoted_typed_file_documented_builtins_dynamic_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5105,7 +5105,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_builtins_dynam
 def test_architecture_check_rejects_promoted_typed_file_undocumented_builtins_dynamic_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5134,7 +5134,7 @@ def test_architecture_check_rejects_promoted_typed_file_undocumented_builtins_dy
 def test_architecture_check_rejects_promoted_typed_file_detached_dynamic_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5165,7 +5165,7 @@ def test_architecture_check_rejects_promoted_typed_file_detached_dynamic_boundar
 def test_architecture_check_rejects_promoted_typed_file_setattr_without_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5192,7 +5192,7 @@ def test_architecture_check_rejects_promoted_typed_file_setattr_without_boundary
 def test_architecture_check_allows_promoted_typed_file_documented_setattr_boundary(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5220,7 +5220,7 @@ def test_architecture_check_allows_promoted_typed_file_documented_setattr_bounda
 def test_architecture_check_rejects_promoted_typed_file_documented_static_setattr(tmp_path):
     root, cli = _write_minimal_tree(tmp_path)
     _write_project_awareness_docs(tmp_path)
-    (tmp_path / "Makefile").write_text("pyright:\n\tpython -m pyright\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text("ty:\n\tpython -m ty check\n", encoding="utf-8")
     scripts = tmp_path / "tools" / "dev"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "check_changed_non_test_types.py").write_text(
@@ -5588,7 +5588,7 @@ def test_architecture_check_requires_check_all_project_guards(tmp_path):
                 "QA_CHANGED_TYPED_FILES := $(filter $(QA_TYPED_FILES),$(PY_CHANGED_FILES))",
                 "TYPE_RATCHET_SELECTED_FILES := $(PY_FILES)",
                 "check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files",
-                "check-all: ruff-all pyright-all architecture-check agent-context-check test-ownership-check pytest-all",
+                "check-all: ruff-all ty-all architecture-check agent-context-check test-ownership-check pytest-all",
                 "\t$(PYTHON) tools/dev/check_changed_non_test_types.py $(TYPE_RATCHET_SELECTED_FILES)",
                 "quality: linters type-ratchet-changed decompiler-check",
                 "quality-fast: linters type-ratchet-changed decompiler-check-fast",
@@ -5868,68 +5868,11 @@ def test_architecture_check_rejects_stale_x86_16_typed_promotion_debt(tmp_path, 
     )
 
 
-def test_architecture_check_tracks_pyright_only_promotion_as_full_promotion_debt(tmp_path, monkeypatch):
-    package_root = tmp_path / "inertia" / "cli"
-    package_root.mkdir(parents=True)
-    partial_file = package_root / "partial.py"
-    partial_file.write_text('"""Partial."""\nfrom __future__ import annotations\n', encoding="utf-8")
-    monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", ())
-    monkeypatch.setattr(arch_check, "_INERTIA_TYPED_PROMOTION_DEBT_FILES", ())
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", ("inertia/cli/partial.py",))
-
-    violations = arch_check._check_inertia_decompiler_typed_promotion_coverage(tmp_path)
-
-    assert any(
-        item.rule == "inertia-pyright-only-promotion-untracked-debt"
-        and item.path == "inertia/cli/partial.py"
-        for item in violations
-    )
-
-
-def test_architecture_check_rejects_stale_pyright_only_promotion_after_full_promotion(tmp_path, monkeypatch):
-    package_root = tmp_path / "inertia" / "cli"
-    package_root.mkdir(parents=True)
-    promoted_file = package_root / "promoted.py"
-    promoted_file.write_text('"""Promoted."""\nfrom __future__ import annotations\n', encoding="utf-8")
-    monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", ("inertia/cli/promoted.py",))
-    monkeypatch.setattr(arch_check, "_INERTIA_TYPED_PROMOTION_DEBT_FILES", ())
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", ("inertia/cli/promoted.py",))
-
-    violations = arch_check._check_inertia_decompiler_typed_promotion_coverage(tmp_path)
-
-    assert any(
-        item.rule == "inertia-pyright-only-promotion-stale" and item.path == "inertia/cli/promoted.py"
-        for item in violations
-    )
-
-
-def test_architecture_check_requires_pyright_only_promotion_in_typed_makefile_set(tmp_path, monkeypatch):
-    partial_file = "inertia/cli/partial.py"
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", (partial_file,))
-    makefile_text = "\n".join(
-        (
-            *arch_check._MAKEFILE_MARKERS,
-            "QA_TYPED_FILES := \\",
-            "\tinertia/cli/other.py",
-            "QA_RUFF_TARGETS := \\",
-            "\tinertia/cli/other.py",
-        )
-    )
-    (tmp_path / "Makefile").write_text(makefile_text, encoding="utf-8")
-    (tmp_path / "inertia" / "cli").mkdir(parents=True)
-    (tmp_path / "inertia" / "cli" / "other.py").write_text('"""Other."""\n', encoding="utf-8")
-
-    violations = arch_check._check_makefile_gate_targets(tmp_path)
-
-    assert any(item.rule == "makefile-pyright-only-typed-file" and partial_file in item.detail for item in violations)
-
-
 def test_architecture_check_rejects_full_promotion_debt_in_makefile_typed_targets(tmp_path, monkeypatch):
     debt_file = "angr_platforms/angr_platforms/X86_16/debt.py"
     monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", ())
     monkeypatch.setattr(arch_check, "_X86_16_TYPED_PROMOTION_DEBT_FILES", (debt_file,))
     monkeypatch.setattr(arch_check, "_INERTIA_TYPED_PROMOTION_DEBT_FILES", ())
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", ())
     makefile_text = "\n".join(
         (
             *arch_check._MAKEFILE_MARKERS,
@@ -5957,7 +5900,6 @@ def test_architecture_check_rejects_full_promotion_debt_in_makefile_ruff_targets
     monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", ())
     monkeypatch.setattr(arch_check, "_X86_16_TYPED_PROMOTION_DEBT_FILES", ())
     monkeypatch.setattr(arch_check, "_INERTIA_TYPED_PROMOTION_DEBT_FILES", (debt_file,))
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", ())
     makefile_text = "\n".join(
         (
             *arch_check._MAKEFILE_MARKERS,
@@ -5980,12 +5922,11 @@ def test_architecture_check_rejects_full_promotion_debt_in_makefile_ruff_targets
     )
 
 
-def test_architecture_check_allows_pyright_only_debt_in_makefile_typed_targets(tmp_path, monkeypatch):
+def test_architecture_check_rejects_partial_inertia_promotion_in_typed_targets(tmp_path, monkeypatch):
     partial_file = "inertia/cli/partial.py"
     monkeypatch.setattr(arch_check, "_PROMOTED_TYPED_FILES", ())
     monkeypatch.setattr(arch_check, "_X86_16_TYPED_PROMOTION_DEBT_FILES", ())
     monkeypatch.setattr(arch_check, "_INERTIA_TYPED_PROMOTION_DEBT_FILES", (partial_file,))
-    monkeypatch.setattr(arch_check, "_PYRIGHT_ONLY_TYPED_PROMOTION_FILES", (partial_file,))
     makefile_text = "\n".join(
         (
             *arch_check._MAKEFILE_MARKERS,
@@ -6002,7 +5943,7 @@ def test_architecture_check_allows_pyright_only_debt_in_makefile_typed_targets(t
 
     violations = arch_check._check_makefile_gate_targets(tmp_path)
 
-    assert not any(
+    assert any(
         item.rule == "makefile-full-promotion-debt-typed-target" and partial_file in item.detail
         for item in violations
     )

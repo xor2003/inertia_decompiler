@@ -109,16 +109,16 @@ rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 TMPDIR=.cache \
 Comparator regression commands:
 
 ```sh
-rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 PYRIGHT_WATCH=0 \
+rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 \
   make comparator-check-fast PYTHON=./.venv/bin/python \
   PYTEST_WORKERS=2 COMPARATOR_PYTEST_WORKERS=2
-rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 PYRIGHT_WATCH=0 \
+rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 \
   ./.venv/bin/python -m pytest -q -n 2 \
   tools/dosunit/tests/test_dosunit_tool.py
-rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 PYRIGHT_WATCH=0 \
+rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 \
   ./.venv/bin/python -m pytest -q -n 2 \
   tools/comparator/tests/test_msc8_driver.py
-rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 PYRIGHT_WATCH=0 \
+rtk proxy nice -n 10 env PYTHON_JIT=1 PYTHONHASHSEED=0 CI=1 \
   ./.venv/bin/python -m pytest -q -n 2 \
   tools/comparator/tests/test_bc5_driver.py
 ```

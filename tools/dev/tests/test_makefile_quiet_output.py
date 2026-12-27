@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import subprocess
@@ -13,6 +14,13 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+def _recipe_arguments(line: str) -> list[str]:
+    """Split Make dry-run commands without treating shell punctuation as filename text."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
 @pytest.mark.parametrize(("owner", "test"), (
     ("tools/dosunit/ssa/vex_cache_identity.py", "tools/dosunit/tests/test_dosunit_vex_cache_identity.py"),
     ("tools/dosunit/ssa/ssa_selection.py", "tools/dosunit/tests/test_real16_selected_lowering.py"),
@@ -22,22 +30,17 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def test_scoped_cache_linters_select_the_promoted_owner(owner: str, test: str) -> None:
     """Late inventory additions must not silently disappear from scoped checks."""
     result = subprocess.run(
-        ["make", "-n", "ruff-files", "ty-files", "pyright-files",
+        ["make", "-n", "ruff-files", "ty-files",
          f"PYTHON={sys.executable}", f"FILES={owner} {test}"],
         cwd=REPO_ROOT, capture_output=True, text=True, check=True,
     )
     lines = result.stdout.replace("\\\n", " ").splitlines()
 
-    def arguments(line: str) -> list[str]:
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        return list(lexer)
-
-    for tool in ("ruff", "ty", "pyright"):
+    for tool in ("ruff", "ty"):
         recipes = [line for line in lines if f"-m {tool} " in line]
-        assert recipes and any(owner in arguments(line) for line in recipes), result.stdout
+        assert recipes and any(owner in _recipe_arguments(line) for line in recipes), result.stdout
     ruff = next(line for line in lines if "-m ruff " in line)
-    assert test in arguments(ruff)
+    assert test in _recipe_arguments(ruff)
 
 
 def test_comparator_admission_includes_freshness_and_public_accounting() -> None:
@@ -214,22 +217,35 @@ def test_ty_dev_checks_each_inventory_file_once_without_dropping_scope(override)
 
 
 @pytest.mark.parametrize("use_path", (False, True))
-def test_pyright_recipes_resolve_selected_python_environment(use_path: bool) -> None:
-    """Every Pyright batch must inspect dependencies from Make's interpreter."""
+def test_ty_recipes_resolve_selected_python_environment(tmp_path: Path, use_path: bool) -> None:
+    """Observe actual tool arguments after Make, the shell and PATH resolution."""
     interpreter = Path(sys.executable)
     python = interpreter.name if use_path else sys.executable
     env = dict(os.environ, PATH=f"{interpreter.parent}{os.pathsep}{os.environ.get('PATH', '')}")
-    result = subprocess.run(
-        [
-            "make", "-n", "pyright", "pyright-all", "pyright-files",
-            f"PYTHON={python}", "PYRIGHT_WATCH=0",
-            "FILES=inertia/frontend/x86_16/access.py",
-        ],
+    env.pop("VIRTUAL_ENV", None)
+    env["PYTHONPATH"] = str(tmp_path)
+    (tmp_path / "ty.py").write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "with Path(__file__).with_suffix('.jsonl').open('a', encoding='utf-8') as output:\n"
+        "    print(json.dumps([sys.executable, *sys.argv[1:]]), file=output)\n",
+        encoding="utf-8",
+    )
+    dce = "inertia/postprocess/optimization/dce.py"
+    targets = ("ty", "ty-dev", "ty-all", "ty-files")
+    subprocess.run(
+        ["make", "-j1", *targets, f"PYTHON={python}", f"FILES={dce}"],
         cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=True,
     )
-    commands = [line for line in result.stdout.splitlines() if " -m pyright " in line]
-    assert commands
-    assert all(f"--pythonpath {sys.executable}" in line for line in commands)
+    records = (tmp_path / "ty.jsonl").read_text(encoding="utf-8").splitlines()
+    for target, record in zip(targets, records, strict=True):
+        executable, command, *argv = json.loads(record)
+        assert (executable, command) == (sys.executable, "check")
+        assert "--error-on-warning" in argv
+        assert argv.count("--python") == 1
+        assert argv[argv.index("--python") + 1] == sys.executable
+        if target != "ty-all":
+            assert argv.count(dce) == 1
 
 
 def test_makefile_quiets_inventory_expanded_tool_recipes() -> None:
@@ -240,15 +256,11 @@ def test_makefile_quiets_inventory_expanded_tool_recipes() -> None:
     assert "MAKEFLAGS += --no-print-directory" in makefile
     assert "RUFF_OUTPUT_FLAGS ?= --quiet --output-format concise" in makefile
     assert "TY_OUTPUT_FLAGS ?= --output-format concise --error-on-warning" in makefile
-    assert "PYRIGHT_OUTPUT_FLAGS ?= --level warning" in makefile
     assert "PYTEST_OUTPUT_FLAGS ?= --tb=short --no-header" in makefile
     assert "LIZARD_OUTPUT_FLAGS ?= --warnings_only" in makefile
     assert "\nruff:\n\t$(Q)$(PYTHON) -m ruff check $(RUFF_FIX) $(RUFF_OUTPUT_FLAGS)" in makefile
     assert "\nty:\n\t$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)" in makefile
     assert "\nty-dev:\n\t$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)" in makefile
-    assert "PYRIGHT_CMD_BASE := $(PYTHON) -m pyright $(PYRIGHT_OUTPUT_FLAGS)" in makefile
-    assert "\npyright:\n\t$(Q)$(PYRIGHT_CMD_BASE)" in makefile
-    assert "\npyright-all:\n\t$(Q)$(PYRIGHT_CMD_BASE)" in makefile
     assert "\npytest:\n\t$(Q)INERTIA_TEST_DECOMPILE_TIMEOUT_SCALE=" in makefile
     assert "\nagent-context-check:\n\t$(Q)$(PYTHON) tools/dev/agent_context_check.py --compact" in makefile
 
@@ -285,7 +297,7 @@ def test_parallel_lint_gates(tmp_path: Path, target: str) -> None:
         f"\t@test $@ != {ruff}\n"
         f"{other}:\n\t@touch {tmp_path}/continued\n"
         f"vulture: ; @touch {tmp_path}/vulture\n"
-        "mypyc lizard lizard-dev pyright-all: ; @true\n",
+        "mypyc lizard lizard-dev: ; @true\n",
         encoding="utf-8",
     )
     result = subprocess.run(

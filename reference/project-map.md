@@ -90,8 +90,8 @@ closed:
   codebase-memory MCP graph is available to the agent and prints the fallback
   discovery flow above when it is not confirmed available.
 - `tools/dev/check_decompiler_architecture.py` tracks legacy `Responsibility:` header debt explicitly; remove entries from those lists as soon as the owning module docstring is fixed.
-- `tools/dev/check_decompiler_architecture.py` requires every inertia module to be in the promoted typed/ruff gates or explicit promotion debt; it also distinguishes full promoted typed files from Pyright-only partial promotions, which must remain explicit full-promotion debt until Ruff/docs/dynamic-attribute cleanup is complete.
-- Full-promotion debt files stay out of `QA_TYPED_FILES` and `QA_RUFF_TARGETS`; only Pyright-only partial promotion debt may appear in `QA_TYPED_FILES`.
+- `tools/dev/check_decompiler_architecture.py` requires every inertia module to be in the promoted typed/ruff gates or explicit promotion debt. The type checker is ty.
+- Full-promotion debt files stay out of `QA_TYPED_FILES` and `QA_RUFF_TARGETS` until they qualify for both checks.
 - `make test-ownership-check PYTHON=./.venv/bin/python` validates that changed-file ownership rules point at existing pytest targets.
 - Ownership-manifest tests are fast-only; slower/default/expanded coverage belongs in `tools/dev/test_pipeline.py` tiers.
 - `make quality-fast PYTHON=./.venv/bin/python` runs linters, the changed-file module/doc/type/dot-access/loud-exception ratchet, startup architecture/context checks, ownership-manifest validation, and the fast decompiler gate for regular local checks.

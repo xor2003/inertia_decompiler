@@ -6,18 +6,14 @@ export PYTHONHASHSEED
 Q ?= @
 MAKEFLAGS += --no-print-directory
 TIMEOUT ?= timeout
-PYRIGHT_DCE_TIMEOUT ?= 600
 FILES ?=
 CPU_COUNT ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1)
 PARALLEL_JOBS ?= $(shell count=$(CPU_COUNT); if [ "$$count" -gt 1 ]; then expr "$$count" - 1; else echo 1; fi)
-PYRIGHT_WATCH ?= $(if $(CI),0,1)
-PYRIGHT_STATS ?= 0
 RUFF_OUTPUT_FLAGS ?= --quiet --output-format concise
 # Quality gates run Ruff read-only; source edits require an explicit
 # `make <target> RUFF_FIX=--fix` or the `*-fix` targets / `lint-iteration`.
 RUFF_FIX ?=
 TY_OUTPUT_FLAGS ?= --output-format concise --error-on-warning
-PYRIGHT_OUTPUT_FLAGS ?= --level warning
 PYTEST_OUTPUT_FLAGS ?= --tb=short --no-header
 LIZARD_OUTPUT_FLAGS ?= --warnings_only
 PYTEST_WORKERS ?= 3
@@ -39,14 +35,8 @@ FOCUSED_TEST_DECOMPILE_TIMEOUT_SCALE ?= 1.5
 FULL_TEST_DECOMPILE_TIMEOUT_SCALE ?= 4
 AGENT_TEST_JSON ?=
 AGENT_TEST_JSON_ONLY ?=
-ifeq ($(strip $(PYRIGHT_WATCH)),1)
-PYRIGHT_WATCH_FLAG := --watch
-endif
-ifeq ($(strip $(PYRIGHT_STATS)),1)
-PYRIGHT_STATS_FLAG := --stats
-endif
-PYRIGHT_PYTHON_PATH := $(shell $(PYTHON) -c 'import sys; print(sys.executable)')
-PYRIGHT_CMD_BASE := $(PYTHON) -m pyright $(PYRIGHT_OUTPUT_FLAGS) --pythonpath $(PYRIGHT_PYTHON_PATH) $(PYRIGHT_STATS_FLAG) $(PYRIGHT_WATCH_FLAG)
+# Keep virtualenv identity for both a PATH command and an explicit executable.
+TY_PYTHON = $(shell $(PYTHON) -c 'import sys; print(sys.executable)')
 PY_FILES_ALL := $(shell git ls-files '*.py')
 PY_FILES := $(filter %.py,$(FILES))
 PYTEST_FILES := $(filter tests/%.py,$(PY_FILES)) $(foreach f,$(filter tools/%.py,$(PY_FILES)),$(if $(findstring /tests/,$(f)),$(f)))
@@ -386,7 +376,7 @@ LINTERS_DEV_TY_FILES += \
 LINTERS_DEV_LIZARD_PATHS ?= inertia/cli/decompile_file_summary.py
 BASTA ?= npx --yes basta@0.3.0
 
-.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix pyright pyright-files pyright-all ty ty-dev ty-files ty-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev lizard-ada test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
+.PHONY: quality quality-dev quality-fast quality-hard decompiler-check decompiler-check-fast decompiler-check-expanded architecture-check architecture-check-fast agent-context-check test-ownership-check linters linters-hard linters-dev linters-dev-locked linters-files check-files check-all pytest pytest-profile pytest-inventory pytest-inventory-check pytest-files pytest-all ruff ruff-files ruff-all ruff-fix ruff-files-fix ruff-all-fix ty ty-dev ty-files ty-all mypyc mypyc-smoke type-ratchet-files type-ratchet-changed vulture unused-python-files lizard lizard-dev lizard-ada test-pipeline test-pipeline-fast test-pipeline-expanded test-layer test-agent-confidence msc6-examples sortdemo-selftest monkeytype-trace monkeytype-stubs monkeytype-apply decomp-opt-regression decomp-opt-regression-inputs decomp-opt-regression-suite decomp-opt-regression-thread types
 
 quality: linters type-ratchet-changed decompiler-check decomp-opt-regression-suite
 
@@ -441,7 +431,7 @@ linters-files:
 
 .PHONY: linters-all
 linters-all:
-	+$(call run-linters,ruff-all,ty-all pyright-all mypyc type-ratchet-changed PYRIGHT_WATCH=0)
+	+$(call run-linters,ruff-all,ty-all mypyc type-ratchet-changed)
 
 check-files: linters-files architecture-check-fast agent-context-check test-ownership-check pytest-files
 
@@ -4741,8 +4731,6 @@ QA_PYTEST_TARGETS += tests/cli/test_direct_indexed_alias_local_cache.py
 
 include reference/components.mk
 
-PYRIGHT_SELECTED_FILES := $(filter $(QA_TYPED_FILES),$(PY_FILES))
-PYRIGHT_SKIPPED_FILES := $(filter-out $(QA_TYPED_FILES),$(PY_FILES))
 TY_SELECTED_FILES := $(filter $(QA_TYPED_FILES),$(PY_FILES))
 # Keep the worker facade's owned error and integer-parsing contracts visible.
 ifneq ($(filter tools/dosunit/runtime/kvikdos_backend.py tools/dosunit/runtime/kvikdos_vm_worker.py,$(PY_FILES)),)
@@ -5049,36 +5037,6 @@ ruff-files-fix:
 ruff-all-fix:
 	$(Q)$(MAKE) ruff-all RUFF_FIX=--fix PYTHON="$(PYTHON)"
 
-pyright:
-	$(Q)$(PYRIGHT_CMD_BASE) $(wordlist 1,55,$(wildcard inertia/frontend/x86_16/*.py))
-	$(Q)$(PYRIGHT_CMD_BASE) $(wordlist 56,110,$(wildcard inertia/frontend/x86_16/*.py))
-	$(Q)$(PYRIGHT_CMD_BASE) $(wordlist 111,10000,$(wildcard inertia/frontend/x86_16/*.py))
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/alias inertia/ir/analysis inertia/ir inertia/pipeline
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/lowering
-	$(Q)$(PYRIGHT_CMD_BASE) $(filter-out inertia/postprocess/optimization/dce.py,$(wildcard inertia/postprocess/*.py) $(wildcard inertia/postprocess/optimization/*.py))
-	# Legacy hardening check expects this exact DCE command form in makefile text.
-	$(Q)$(if $(strip $(PYRIGHT_WATCH_FLAG)),,$(TIMEOUT) --foreground $(PYRIGHT_DCE_TIMEOUT) $(PYTHON) -m pyright inertia/postprocess/optimization/dce.py $(PYRIGHT_OUTPUT_FLAGS) --pythonpath $(PYRIGHT_PYTHON_PATH)) || { \
-		status=$$?; \
-		if [ $$status -eq 124 ]; then echo "pyright: DCE batch exceeded $(PYRIGHT_DCE_TIMEOUT)s; split its oversized function instead of suppressing types"; fi; \
-		exit $$status; \
-	}
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/semantics
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/structuring
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/validation
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/widening
-	$(Q)$(PYRIGHT_CMD_BASE) inertia/cli $(filter-out inertia/% inertia/cli/%,$(QA_TYPED_FILES))
-
-pyright-files:
-	@test -n "$(strip $(PY_FILES))" || (echo 'pyright-files: no Python files selected'; exit 0)
-	@if [ -n "$(strip $(PYRIGHT_SELECTED_FILES))" ]; then \
-		$(PYRIGHT_CMD_BASE) $(PYRIGHT_SELECTED_FILES); \
-	else \
-		echo "pyright-files: no promoted typed files selected"; \
-	fi
-	@if [ -n "$(strip $(PYRIGHT_SKIPPED_FILES))" ]; then \
-		echo "pyright-files: skipped legacy files not in QA_TYPED_FILES: $(PYRIGHT_SKIPPED_FILES)"; \
-	fi
-
 type-ratchet-files:
 	@if [ -z "$(strip $(PY_FILES))" ]; then \
 		echo 'type-ratchet-files: no Python files selected'; \
@@ -5093,22 +5051,19 @@ type-ratchet-changed:
 		echo "type-ratchet-changed: no changed promoted typed Python files selected"; \
 	fi
 
-pyright-all:
-	$(Q)$(PYRIGHT_CMD_BASE)
-
 ty:
-	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(sort $(QA_TYPED_FILES))
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) --python "$(TY_PYTHON)" $(sort $(QA_TYPED_FILES))
 
 # Check the complete promoted type inventory by default.
 # Explicit command-line file selections still override this default context.
 ty-dev: LINTERS_DEV_TY_FILES += $(QA_TYPED_FILES)
 ty-dev:
-	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(sort $(LINTERS_DEV_TY_FILES))
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) --python "$(TY_PYTHON)" $(sort $(LINTERS_DEV_TY_FILES))
 
 ty-files:
 	@test -n "$(strip $(PY_FILES))" || (echo 'ty-files: no Python files selected'; exit 0)
 	@if [ -n "$(strip $(TY_SELECTED_FILES))" ]; then \
-		$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) $(TY_SELECTED_FILES); \
+		$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) --python "$(TY_PYTHON)" $(TY_SELECTED_FILES); \
 	else \
 		echo "ty-files: no promoted typed files selected"; \
 	fi
@@ -5117,7 +5072,7 @@ ty-files:
 	fi
 
 ty-all:
-	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS)
+	$(Q)$(PYTHON) -m ty check $(TY_OUTPUT_FLAGS) --python "$(TY_PYTHON)"
 
 mypyc:
 	mkdir -p "$(dir $(MYPYC_ARTIFACT_LOCK))"

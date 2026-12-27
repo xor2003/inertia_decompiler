@@ -60,8 +60,9 @@ code and let validation report the missing fact.
 ## Gate Tiers
 
 During an edit, follow the [bounded repair loop](agent-execution.md#bounded-repairs)
-and [linter cadence](agent-execution.md#linter-cadence). Run the focused
-regression before broader checks. Once the change is ready for integration,
+and [linter cadence](agent-execution.md#linter-cadence). Keep the first
+red/green loop unit-focused only. Check changed interfaces with ty and
+replay the original input. Once the change is ready for integration,
 run the fast tier before handoff. It includes budgeted proof checks.
 External compiler/decompiler smoke lanes belong to the default and expanded tiers.
 

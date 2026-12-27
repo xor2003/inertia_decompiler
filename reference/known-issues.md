@@ -1,5 +1,25 @@
 # Known issues and acceptance blockers
 
+### Type checking and architecture gates, 27 December 2026
+
+Make and CI now use ty for both scopes. The project interpreter is
+explicit in every recipe. The promoted set includes DCE. The separate
+compiler check still builds with mypyc. With ty 1.4.0 and warnings fatal,
+`make ty` reported 20,060 diagnostics in 30.16 s and `make ty-all`
+reported 21,882 in 43.36 s. Both exited 2. These scopes overlap.
+The broadest concentrations are in Lowering, CLI and IR. Logs
+`handoff-1227.9Q8sbF` and `vRLzMU` retain the findings. The architecture
+checker and its three affected test files passed direct ty after explicit
+checks for missing test environment and runtime receipts.
+
+The three-module integration run had 566 passes and one repository
+contract failure (`handoff-1227.zO8S9D`). The 301 findings included two
+project-map markers that the migration initially removed. Both are
+restored. The focused Make contract and 26 focused tests passed. A full
+architecture pass is outstanding. The earlier inventory includes
+dynamic access to owned data, untracked modules and missing ownership
+headers. Keep the full checker and both type scopes mandatory.
+
 ### STORE rebuild lacks data definitions, 27 December 2026
 
 The single-case second24 run `globals_statics@msc51-small`
