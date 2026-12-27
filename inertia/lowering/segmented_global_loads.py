@@ -12739,7 +12739,7 @@ def _direct_store_evidence_from_insn_8616(
     memory: object
     space: object
 
-    if operator.ne(insn.instruction_id, X86_INS_MOV) or len(insn.operands) != 2:
+    if insn.instruction_id not in {X86_INS_MOV, X86_INS_ADD} or len(insn.operands) != 2:
         return None
     destination = insn.operands[0]
     memory = destination.memory
@@ -12755,7 +12755,10 @@ def _direct_store_evidence_from_insn_8616(
         return None
     if not isinstance(insn.address, int):
         return None
+    # ADD proves the write address. Its operand is an addend, so the
+    # structured assignment must retain the computed right-hand side.
     source = insn.operands[1]
+    is_immediate_move = insn.instruction_id == X86_INS_MOV and source.kind == X86_OP_IMM
     segment_name = _direct_stack_move_segment_name_8616(insn.raw, memory.segment)
     space = MemSpace.DS if segment_name == "ds" else MemSpace.ES if segment_name == "es" else None
     if space is None:
@@ -12767,7 +12770,7 @@ def _direct_store_evidence_from_insn_8616(
         ins_addr=int(insn.address),
         immediate_value=(
             int(source.immediate)
-            if operator.eq(source.kind, X86_OP_IMM) and isinstance(source.immediate, int)
+            if is_immediate_move and isinstance(source.immediate, int)
             else None
         ),
         segment_source=segment_sources.get((int(insn.address), space.value)),

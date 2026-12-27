@@ -62,6 +62,7 @@ from inertia.lowering.storage_identity_facts import (
     global_storage_identity_facts_8616,
 )
 from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616
+from inertia.validation.runtime_global_update import has_runtime_global_update_8616
 import dataclasses
 import operator
 import builtins
@@ -1188,7 +1189,7 @@ class _StorageValidationRun8616:
     """Shared context and issue counters for storage-identity validation."""
 
     codegen: object
-    nodes: object
+    nodes: tuple[object, ...]
     root_variables: object
     declaration_variables: object
     named_global_facts: object
@@ -1281,6 +1282,8 @@ class _StorageValidationRun8616:
                     actual_widths=actual_widths,
                 )
             )
+        elif has_runtime_global_update_8616(self.codegen, self.nodes, fact):
+            self.materialized_count += 1
         else:
             self.issues.append(
                 StorageIdentityIssue8616(

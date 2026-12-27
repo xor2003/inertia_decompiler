@@ -151,6 +151,7 @@ def _bind_binary_fixture_function(project: SimpleNamespace, *, addr: int, size: 
 
 
 class _DummyCodegen:
+    _inertia_required_direct_segmented_global_stores_8616: tuple[DirectSegmentedGlobalStoreEvidence8616, ...]
     _inertia_segment_function_contract: SegmentFunctionContract
 
     def __init__(self):
@@ -452,6 +453,86 @@ def test_direct_segmented_global_store_evidence_tracks_constant_register_address
     assert evidence == (
         DirectSegmentedGlobalStoreEvidence8616(0x0417, 2, MemSpace.ES, 0x1007, 0, 0),
     )
+
+
+@pytest.mark.parametrize(
+    ("encoded", "space"),
+    [
+        ("83 06 48 00 02", MemSpace.DS),
+        ("26 83 06 48 00 02", MemSpace.ES),
+        ("36 83 06 48 00 02", None),
+        ("83 07 02", None),  # indexed by BX
+        ("83 3e 48 00 02", None),  # compare, no write
+        ("03 06 48 00", None),  # register destination
+    ],
+)
+def test_direct_add_store_preserves_computed_rhs(encoded, space):
+    """An ADD immediate is an input to the computation, never the stored value."""
+    from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    insn, = decoder.disasm(bytes.fromhex(encoded), 0x111B)
+    block = SimpleNamespace(capstone=SimpleNamespace(insns=(insn,)))
+    project = SimpleNamespace(arch=Arch86_16())
+    evidence = recover_direct_segmented_global_store_evidence_8616(project, SimpleNamespace(blocks=(block,)))
+    if space is None:
+        assert evidence == ()
+        return
+    assert evidence == (DirectSegmentedGlobalStoreEvidence8616(0x48, 2, space, 0x111B, None),)
+
+    codegen = _DummyCodegen()
+    rhs = CBinaryOp("Add", _mem_word(0x48, codegen), _const(2, codegen), codegen=codegen)
+    assignment = CAssignment(_mem_word(0x48, codegen), rhs, codegen=codegen, tags={"ins_addr": 0x111B})
+    root = CStatements([assignment], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x1110, statements=root, body=root)
+    stats = SegmentedGlobalLoadStats8616()
+    assert materialize_direct_global_symbol_stores_from_evidence_8616(
+        codegen, (), anonymous_direct_stores=evidence, project=project, stats=stats,
+    )
+    assert assignment.rhs is rhs
+    assert assignment.lhs.callee_target == "SEG_U16"
+    assert assignment.lhs.args[1].value == 0x48
+    assert stats.anonymous_direct_store_materialized_count == 1
+
+
+@pytest.mark.parametrize("mutation", ["none", "selector", "address", "width", "site", "read", "missing"])
+def test_runtime_ds_update_storage_identity(mutation):
+    """Check both runtime operands at the update site, including stale tags."""
+    from inertia.lowering.storage_identity_facts import record_global_storage_identity_fact_8616
+    from inertia.validation.validation_storage import validate_storage_identities_8616
+
+    codegen = _DummyCodegen()
+    root = CStatements([], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x1110, statements=root, body=root)
+    fact = GlobalStorageIdentityFact8616(
+        MemSpace.DS, 72, 2, "counter", 0x111B, StorageIdentityEvidenceKind8616.DIRECT_GLOBAL_UPDATE,
+    )
+    record_global_storage_identity_fact_8616(codegen, fact)
+    codegen._inertia_required_direct_segmented_global_stores_8616 = (
+        DirectSegmentedGlobalStoreEvidence8616(72, 2, MemSpace.DS, 0x111B, None),
+    ) if mutation != "missing" else ()
+
+    def access():
+        return segmented_global_loads_module._make_direct_segmented_global_access_expr_8616(
+            codegen.project, codegen, offset=72, width=2, space=MemSpace.DS, source_insn=0x111B,
+        )
+
+    lhs, read = access(), access()
+    if mutation == "selector":
+        lhs.args[0] = _reg(codegen.project, codegen, "es")
+    if mutation == "address":
+        lhs.args[1] = _const(73, codegen)
+    if mutation == "width":
+        lhs.callee_target = "SEG_U8"
+    if mutation == "read":
+        read.args[1] = _const(70, codegen)
+    rhs = CBinaryOp("Add", read, _const(2, codegen), codegen=codegen)
+    tags = {"ins_addr": 0x111A if mutation == "site" else 0x111B}
+    root.statements.append(CAssignment(lhs, rhs, codegen=codegen, tags=tags))
+    report = validate_storage_identities_8616(codegen, root)
+    assert report.passed == (mutation == "none")
+    assert report.materialized_count == int(mutation == "none")
 
 
 def test_anonymous_direct_immediate_store_replaces_misidentified_function_symbol():
