@@ -1,78 +1,73 @@
-# Handoff — 23 December 2026
+# Inertia handoff, 27 December 2026
 
-## Semantic replay on master
+The user asked to finish the work in flight, replace this file and stop.
+The compiler coverage goal is paused. Resume only on the user's request.
+Work in English and report in Russian. The checkout is `/home/xor/vextest`
+on `master`. The last implementation commit before this handoff is
+`364f50616`. No test, build or sweep from this session is still running.
 
-The [design](reference/semantic-replay-sdd.md) and [plan](reference/semantic-replay-plan.md)
-cover 34 completed items at the scope recorded in G02. The replay branch
-through `26d83ca20` is on `master`. The review isolated universal proofs,
-rejected stale replay attempts and executables, distinguished unavailable
-KVM from compiler failures, and cut repeated CLI startup in the tests.
+## Current state
 
-Validation owns symbolic encoding, regions and obligations over the existing
-typed IR. The [replay tools](tools/dev/semantic_replay/README.md) own
-orchestration. The original ADD/ADC repairs covered return compatibility,
-carry placement and widening conversion at C construction. Keep the five
-address-preservation tests when changing conversions. AIL can simplify away
-redundant masks. Check the emitted C after simplification. Keep Z3 cases in
-separate interpreter processes.
+The [plan](reference/compiler-coverage-plan.md) remains open. The
+[matrix](reference/compiler-coverage-matrix.md) records 5/16 first-batch
+round trips across revisions, including one conditional result. The second
+batch has 6/48, two unconditional and four conditional. Strict acceptance
+remains 0/118. These counts come from saved evidence across increments.
+The latest work did not rerun the matrix or earn a new accepted cell.
+[Semantic replay](reference/semantic-replay-sdd.md) is already on master.
 
-**Native recheck at `2ce0d8396`.** All four mandatory DOS profiles ran the
-positive case, detected the deliberate mismatch and matched the typed ADD/ADC
-prediction for the worker's generated C. MS C 5.1 large needs `LIBH.LIB` for
-`__aFldiv`. The EXEPACK notice also appears when the linker succeeds.
-All four standard toolchain probes reproduced their recorded EXE hashes.
-The emitted-C, snapshot and compiler-profile suites passed 177 tests with
-no skips. Logs in `.cache/agent-tool-output/` are `merge-replay.wNPX91`
-and `merge-replay.1UGkys`.
+The last increments removed the retired compiler and checker configuration.
+Use ty for typing and Cython for native builds. `4c41aad4d` restores the
+extension path and digest on a verified cache hit. `364f50616` keeps VEX
+and hotspot extensions out of the source baseline and checks isolated
+Cython imports. The lockfile retains `mypy-extensions` for MonkeyType.
+`54a5bd701` applied all 20 allowed Ruff edits in 18 Cython modules.
+Use `make lint-iteration` with explicit paths and keep the nested Ruff
+policy in force. The [known issues](reference/known-issues.md) record
+the checks, residual debt and the earlier DOS failures.
 
-**Limits.** The opt-in STRVAL.EXE test passed on the original implementation.
-The later recheck at `05ff87a32` ran out of time after 1,496 seconds.
-See the [recheck and evidence](reference/known-issues.md#semantic-replay-recheck-on-23-december-2026).
-The last completed broad pipeline run had 26 failures, 1,976 passes and
-15 skips. Repository-wide Ruff and ty checks also remain open. The latest
-focused checks do not establish a passing full pipeline.
+## Verification
 
-## Compiler coverage checkpoint from 21 December
+Local evidence is under `/home/xor/vextest/.cache/agent-tool-output/cov-1227/`.
+Selected logs and exit codes are in `verified-logs/`. The prior local
+handoff is preserved as `HANDOFF.before-1227.md`.
 
-The [compiler coverage plan](reference/compiler-coverage-plan.md) remains
-paused at 3 of 16 first-batch round trips and 0 of 118 matrix cells.
-Watcom 11.0b follows the matrix. The earlier 4 December handoff is available
-with `git show 26d83ca20:HANDOFF.md`.
+- The automatic edits preserved normalized syntax trees. The two focused
+  selections passed 129 and 157 tests each in Python and Cython. Their
+  624 ty diagnostics were unchanged. Ruff findings fell from 158 to 136.
+- Native build and policy tests passed 50 checks. Tooling selections passed
+  164 and 131 checks with overlap. All 231 native checks passed after the
+  rebuild. The deployment test had failed with a Python backend module
+  present while the test deliberately blocked the Cython package.
+- The isolated smoke verified VEX and `inertia.cli.sidecar_policy` only.
+  The other 38 hotspots have no new isolated smoke receipt.
+- Startup architecture, agent context, ownership, scoped tooling ty and
+  the offline lock check passed. `cyonly-hard1.log` records `quality-hard`
+  exit 2 on Ruff and 20,058 ty diagnostics, with 89 dead-code findings.
+  There is no fresh green full pipeline.
 
-- **Passing:** `branches_loops@msc51`, `bitfield_neighbors@msc51`, `array_pointer_writes@msc51`. Two Csmith cells lack declared input.
-- **Landed in `be63aa309`:** machine-read gcc tolerance; macro-argument refusal; negated-guard view; typed recompile timeout; the AX selector keeping a captured call result (`tmp_9`); text cleanup keeping a cast's parenthesis. Each red then green in both lanes, mutants caught, A/B, SORTDEMO, ruff and ty at baseline.
-- **`gates-1221e`** (13:12–14:55) is clean for both repairs and the helpers' typing: ruff 4004, ty 20298 (was 20310), comparator unchanged, failed nodes 113 against 116, none new. The later scanner split still needs its gate.
-- **Cost of large `main`s:** each needs 80 to 100 s of the 120 s stage budget on a quiet host, so a host burst fails a passing cell (`sub_1ff2`: 127 s timeout in `sweep-1221i`; 0x2273: 84.7 s at load 1.6). Sharing an invocation-domain verdict across snapshots is refused with evidence; the remaining cuts are proof-core design changes (known-issues, last entry), none landed.
-- **`call_composition` (both compilers):** stops at the unbound indirect CALL through a function-pointer argument.
-- **Other first refusals:** `struct_value_abi@msc51` 0x1fdf (`ES` store equals `SS`); `array_pointer_writes@bc31` 0x22aa and `word_comparisons@msc51` 0x211d (census); `multidim_alias@msc51` 0x1ab8.
-- Debt: 19 source-lane-only tests; retained `_INSERT` forms; any-base `_INSERT` cleanup; bogus `xffff0000` externs.
+## First unfinished case on resume
 
-### Next coverage checks
+Use `globals_statics@msc51-small` in `examples/compiler_coverage/second24.json`.
+The source is `examples/msc6_constructs/storage_classes.c`. The original
+`run-storage_classes-msc51-small-solo2/case-000/STORE.EXE` exited 255.
+The rebuild failed at LINK L2029 for `_g_0044` and `_g_0048`. The
+`-decl2` report preserves that failure. The later `-sgu1` and `-sgd1`
+runs timed out at 120 s and 360 s. No rebuilt comparison is admissible.
 
-1. `sweep-1221i` stopped after six cells at load 4 to 7; `bitfield_neighbors@bc31` not reached. On a quiet host run `sweep-1218/run.sh <root>`; if that cell passes, run its negative controls (`cov-1217/cells/ap31/run.py`, mutants as in `cells-a/mut-bitnbr-msc51`) and record 4 of 16.
-2. A proof-core cost cut (candidates in known-issues), the unbound indirect CALL, then the refusals above.
-3. One gate pair for everything since `gates-1221e`; `gates-1221j/run_gates.sh` is prepared, not run.
-
-### Reproducers
-
-The paths below are local evidence under `.cache/agent-tool-output/`.
-
-- Capture with `bfb-1221/capture_bitnbr.sh` or `cc-1221/capture_fptr.sh`.
-- Replay with `bfb-1221/one_func_cap_trace.py <cap> <tag> 0x<addr> 900`
-  and `CAP_NO_EVIDENCE=1`. Use the project Python with nice 10 and
-  `PYTHON_JIT=1`. For the source lane use `-P` and check the paths in
-  `bfb-1221/fix/source_lane_pytest.py`.
-- Check native freshness with `tools/dev/build_cython_module.py --only-stale <module>`
-  from the repository. The A/B and gate scripts are `mr-1220c/ab.sh` and
-  `gates-1221j/run_gates.sh`. Check free disk space first. A previous
-  `make test-pipeline` run used about 1 GB.
-
-### Open evidence
-
-For STRVAL.EXE `0x1fdf`, prove the storage identity of the copy through
-`es:di` after `push ss; pop es` in alias before crediting it in IR. Run
-the opt-in placement test with `INERTIA_SEMANTIC_REPLAY_REAL_BASELINE=1`
-after changing the owner. Blob runs still report `uncollected` tail
-validation. The long-addition fixture starting `55 8b ec 8b 46 04` reaches
-an alias refusal. The emitted C for `movsx eax, ax` zero-extends the value.
-These findings remain in [known issues](reference/known-issues.md).
+1. Start with the 1110h helper. At 111Bh the bytes `83 06 48 00 02`
+   update a word at DS offset 0048h. In `sg-diag-1110-b/evidence.log`
+   the assignment has a two-byte memory variable at offset 72. The read
+   becomes a DS helper but the anonymous store phase receives no evidence.
+   The two diagnostic replays have the same validated payload hash.
+   This is a localization result only. The direct store classifier in
+   `inertia/lowering/segmented_global_loads.py` currently admits MOV.
+2. Isolate the read-modify-write case at the decoded evidence boundary.
+   Prove the read and write share storage while keeping SS, ES, ambiguous
+   selectors and unrelated reads distinct. Preserve both calls in main.
+   The 112Ch indexed byte access and the initial DS bytes are separate
+   obligations. Stack declarations and selector values cannot supply them.
+3. After focused red/green tests and a native rebuild, replay the helper
+   and the full case on frozen inputs. Retain decompiled C, validation,
+   actual compiler and linker results, DOS observations and negative
+   controls. Keep any missing proof or deadline visible.
