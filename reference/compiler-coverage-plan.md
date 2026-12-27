@@ -69,6 +69,54 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Deep comparison guards on MS C 5.1, 27 December 2026
+
+The strict `word_comparisons@msc51-small` case passed at 01:38:37 UTC
+on the same input as the 01:26:28 rejection. The original executable
+SHA-256 is `be15d9c8d6bcd5d3b148efab0de1b404bf51839af6bfd3db53a9d0d4e6a381f0`.
+Both DOS observations were 255. The suite took 99.54 s with peak RSS
+895672 KiB and reported full-program unconditional proof. This gives
+four distinct first-batch MS cases with strict passes in this series.
+These are individual replays across increments.
+
+The compiler rejected the old result with C1026. Empty statement lists
+before nested conditionals made the C printer allocate a compound scope
+for each guard. A transparent group now retains each empty block and
+its address while exposing a single matched guard to the printer.
+An unmatched inner guard still requires explicit braces. No condition
+or branch body moved. The main kept 79 blocks and 565 bytes and both
+validation stages reported no observable changes.
+
+An independent Clang AST check retained 20 scalar calls to the six
+application helpers in counts 3, 5, 5, 2, 2 and 3 by increasing address.
+The window predicate took three values and the others took two each.
+Decoded bytes checked against the recorded interface hashes show JL,
+JLE, JG and JGE at 0x115a versus JB, JBE, JA and JAE at 0x11d6.
+Each has six OR instructions and one common prologue call to 0x174a.
+On both compiler lanes, inverting the first comparison returned 1,
+changing the unsigned mask inputs to signed returned 15 and changing
+the last wrap boundary returned 16. The observation comparator rejected
+all six mismatches against 255.
+
+Borland's strict sibling still timed out (125.10 s overall, six of
+seven results saved, log `qgLYdz`). No new matrix acceptance.
+
+The compiler test reduces the failure to 24 simple guards and checks
+both results in the actual MS C parser. Two static controls protect
+statement identity and dangling else behavior. Ten pre-existing snapshot
+test failures reproduced with the saved previous extension. Their
+same-module call spies now explicitly use the source owner. All 125
+selected tests passed in 7.68 s with isolated sources and 4.61 s in
+the working build. Scoped lint and architecture passed. The brace
+owner and its tests passed ty. The snapshot test file still reports
+44 diagnostics against 45 before.
+
+Local evidence under `.cache/agent-tool-output/` uses `handoff-1227.`
+logs `Vj8LBO`, `nnATT1`, `hnxIpa`, `Rhd5mn`, `xcIvNn`, `y7zUIF`,
+`Ef0vxl`, `EPfpPr`, `CnctmK` and `4CdlLC`. See
+`cov-1227/run-compare16-msc51-small-s3/case-000/` and
+`cov-1227/controls-cmp1/<profile>/observed-comparisons.json`.
+
 ### Signature-only sweep retries, 27 December 2026
 
 A clean sweep already used its binary signature catalog. Counting that same

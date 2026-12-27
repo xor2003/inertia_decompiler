@@ -1,32 +1,32 @@
 # cython: language_level=3, infer_types=True
-"""Prevent nested statement wrappers from producing unsafe braceless C.
+"""Keep structured C branches unambiguous within DOS compiler parser limits.
 
 Layer: Rewrite/Postprocess cleanup.
-Responsibility: normalize only the rendering policy of structured ``if``
-nodes whose direct or transparently nested bodies contain multiple statements.
-Consumes already-proven IR, alias, widening, typed, and structuring facts.
-Do not recover new semantics, storage identity, types, call signatures, control
-flow, or facts from rendered text, COD, source, or CLI/reporting evidence here.
-
-The structured AST already owns the correct control-flow semantics. This pass
-does not move statements, recover conditions, inspect rendered C, or change
-observable effects; it only prevents angr's direct-child heuristic from
-mistaking a multi-statement body for one C statement.
+Responsibility: Choose braces and transparent grouping for already structured
+branches. Preserve statements, conditions, source anchors and their order.
+Only a matched inner if may appear without braces before an outer else.
+No semantic recovery or inspection of rendered text is permitted here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
+from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol, cast
 
-from angr.analyses.decompiler.structured_codegen.c import CIfElse, CStatements
+import cython
+from angr.analyses.decompiler.structured_codegen.c import (
+    CAssignment,
+    CExpressionStatement,
+    CIfBreak,
+    CIfElse,
+    CReturn,
+    CStatements,
+)
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
-import dataclasses
-import operator
-import builtins
 
 __all__ = (
     "StructuredBraceNormalizationStats8616",
@@ -47,7 +47,7 @@ class _StructuredBraceCodegen8616(Protocol):
     _inertia_structured_brace_normalization_stats_8616: StructuredBraceNormalizationStats8616
 
 
-@dataclasses.dataclass(frozen=True, )
+@dataclass(frozen=True)
 class StructuredBraceNormalizationStats8616:
     """Closed evidence census for structured brace normalization."""
 
@@ -59,7 +59,7 @@ class StructuredBraceNormalizationStats8616:
 
     @property
     def changed(self) -> cython.bint:
-        """Return whether at least one branch was made explicitly braced."""
+        """Return whether at least one branch changed its rendering policy."""
         return self.materialized_count > 0
 
     @property
@@ -71,31 +71,64 @@ class StructuredBraceNormalizationStats8616:
         )
 
 
-def _transparent_statement_count_8616(node: object) -> cython.longlong:
-    """Count rendered statements through transparent statement-list wrappers."""
-    if not isinstance(node, CStatements):
-        return int(node is not None)
-    return sum(
-        _transparent_statement_count_8616(statement)
-        for statement in builtins.iter(tuple(node.statements or ()))
-    )
+class _BracePolicy8616(StrEnum):
+    """A rendering decision for a single conditional."""
+
+    KEEP = "keep"
+    EXPLICIT = "explicit"
+    GROUP_MATCHED = "group_matched"
 
 
-@cython.ccall
-def _requires_explicit_braces_8616(branch: CIfElse) -> cython.bint:
-    """Return whether a branch body contains multiple rendered statements."""
-    if not branch.cstyle_ifs or len(branch.condition_and_nodes) != 1:
-        return False
-    _condition, true_body = branch.condition_and_nodes[0]
-    false_body = branch.else_node
-    return bool(
-        _transparent_statement_count_8616(true_body) > 1
-        or _transparent_statement_count_8616(false_body) > 1
-    )
+def _rendered_statements_8616(node: object) -> Iterator[object]:
+    """Look through statement lists without discarding their block addresses."""
+    if isinstance(node, CStatements):
+        for child in node.statements:
+            yield from _rendered_statements_8616(child)
+    elif node is not None:
+        yield node
+
+
+def _single_leaf_8616(body: object) -> bool:
+    """Require a single statement that cannot capture a following else."""
+    nodes = tuple(_rendered_statements_8616(body))
+    return len(nodes) == 1 and isinstance(nodes[0], (CAssignment, CExpressionStatement, CReturn))
+
+
+def _nested_guard_policy_8616(branch: CIfElse, body: object, guard: CIfElse) -> _BracePolicy8616:
+    """Only group a closed conditional with an independent, simple outer else."""
+    if guard.simplify_else_scope or guard.else_node is None:
+        return _BracePolicy8616.EXPLICIT
+    if not _single_leaf_8616(guard.else_node):
+        return _BracePolicy8616.EXPLICIT
+    if not isinstance(body, CStatements) or len(body.statements) <= 1:
+        return _BracePolicy8616.KEEP
+    if branch.simplify_else_scope or not _single_leaf_8616(branch.else_node):
+        return _BracePolicy8616.KEEP
+    return _BracePolicy8616.GROUP_MATCHED
+
+
+def _brace_policy_8616(branch: CIfElse) -> _BracePolicy8616:
+    """Preserve compound arms and guard against dangling else associations."""
+    if len(branch.condition_and_nodes) != 1:
+        return _BracePolicy8616.KEEP
+    _condition, body = branch.condition_and_nodes[0]
+    statements = tuple(_rendered_statements_8616(body))
+    if len(statements) != 1:
+        return _BracePolicy8616.EXPLICIT
+    if branch.else_node is None:
+        return _BracePolicy8616.KEEP
+    if len(tuple(_rendered_statements_8616(branch.else_node))) != 1:
+        return _BracePolicy8616.EXPLICIT
+    guard = statements[0]
+    if isinstance(guard, CIfBreak):
+        return _BracePolicy8616.EXPLICIT
+    if isinstance(guard, CIfElse):
+        return _nested_guard_policy_8616(branch, body, guard)
+    return _BracePolicy8616.KEEP
 
 
 def normalize_multi_statement_braces_8616(codegen: object) -> cython.bint:
-    """Force braces around direct or transparently nested multi-statement bodies."""
+    """Apply the brace policy once per eligible structured conditional."""
     branch: object
     boundary = cast(_StructuredBraceCodegen8616, codegen)
     try:
@@ -103,15 +136,21 @@ def normalize_multi_statement_braces_8616(codegen: object) -> cython.bint:
     except AttributeError:
         return False
     branches = tuple(
-        node for node in builtins.iter(_iter_c_nodes_deep_8616(root)) if isinstance(node, CIfElse)
+        node for node in _iter_c_nodes_deep_8616(root) if isinstance(node, CIfElse)
     )
-    normalized = tuple(branch for branch in iter(branches) if branch.cstyle_ifs)
-    classified = tuple(
-        branch for branch in iter(normalized) if _requires_explicit_braces_8616(branch)
-    )
+    normalized = tuple(branch for branch in branches if branch.cstyle_ifs)
+    decisions = tuple((branch, _brace_policy_8616(branch)) for branch in normalized)
+    classified = tuple((node, policy) for node, policy in decisions if policy is not _BracePolicy8616.KEEP)
     materialized_count = 0
-    for branch in classified:
-        branch.cstyle_ifs = False
+    for branch, policy in classified:
+        if policy is _BracePolicy8616.EXPLICIT:
+            branch.cstyle_ifs = False
+        elif policy is _BracePolicy8616.GROUP_MATCHED:
+            # angr checks the direct list length. Keep the zero-statement blocks
+            # with the guard while showing the renderer a single child.
+            condition, body = branch.condition_and_nodes[0]
+            group = CStatements([body], codegen=branch.codegen)
+            branch.condition_and_nodes = [(condition, group)]
         materialized_count += 1
     stats = StructuredBraceNormalizationStats8616(
         raw_fact_count=len(branches),

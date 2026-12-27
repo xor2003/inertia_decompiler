@@ -8422,3 +8422,14 @@ when addressing that limit. The result files retain the failed status
 but lack a structured terminal cause. Also verify independent sidecar
 retries cannot discard reachable code in a different coordinate system.
 Scoped CLI type checking still reports pre-existing diagnostics.
+
+### Comparison parser closure and Borland deadline, 27 December 2026
+
+The [full MS C comparison replay](compiler-coverage-plan.md#deep-comparison-guards-on-ms-c-51-27-december-2026)
+closed C1026 with identical binary input, preserved scalar calls and
+both DOS exits at 255. The strict Borland sibling queued seven
+functions and retained six helpers before the decompile-stage timeout.
+Its original EXE SHA-256 is
+`4091c4c4dba8ec4283d090192033900243244ee5f989d0216b7aba462baebfb9`.
+Profile the missing seventh result before a further sweep.
+The timeout does not establish a validation mismatch.

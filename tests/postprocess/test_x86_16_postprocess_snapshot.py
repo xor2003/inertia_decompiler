@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CBinaryOp,
     CConstant,
@@ -59,6 +60,13 @@ from inertia.postprocess.pass_validation_policy import (
     MANDATORY_VALIDATION_PASS_NAMES_8616,
     PASS_LOCAL_REJECT_CONTINUE_PASS_NAMES_8616,
 )
+from tests.ir.source_module import load_source_module
+
+
+@pytest.fixture(scope="module")
+def spy_stage():
+    """Let test doubles intercept the stage's internal Cython calls."""
+    return load_source_module("inertia.postprocess.decompiler_postprocess_stage")
 
 
 class _FakeCodegen:
@@ -226,71 +234,71 @@ def test_after_ss_callsite_dce_is_validated_and_locally_rejectable():
     assert pass_name in PASS_LOCAL_REJECT_CONTINUE_PASS_NAMES_8616
 
 
-def test_pre_validation_callsite_prime_materializes_arguments_before_baseline(monkeypatch):
+def test_pre_validation_callsite_prime_materializes_arguments_before_baseline(monkeypatch, spy_stage):
     calls: list[str] = []
     codegen = SimpleNamespace(
         cfunc=SimpleNamespace(addr=0x1000),
         _inertia_call_target_identity_consumer_8616=lambda _project, _codegen: False,
     )
 
-    monkeypatch.setattr(post_stage._calls, "_attach_callsite_summaries_8616", lambda *_args: calls.append("attach") or True)
+    monkeypatch.setattr(spy_stage._calls, "_attach_callsite_summaries_8616", lambda *_args: calls.append("attach") or True)
     monkeypatch.setattr(
-        post_stage._calls,
+        spy_stage._calls,
         "_materialize_callsite_stack_arguments_8616",
         lambda *_args: calls.append("materialize") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_invalidate_tail_validation_derived_caches_8616",
         lambda _codegen: calls.append("invalidate"),
     )
-    assert post_stage._prime_callsite_summaries_before_validation_baseline_8616(SimpleNamespace(), codegen) is True
+    assert spy_stage._prime_callsite_summaries_before_validation_baseline_8616(SimpleNamespace(), codegen) is True
     assert codegen._inertia_pre_validation_callsite_summaries_primed is True
     assert calls == ["attach", "materialize", "invalidate"]
 
 
-def test_pre_validation_typed_condition_prime_runs_before_baseline(monkeypatch):
+def test_pre_validation_typed_condition_prime_runs_before_baseline(monkeypatch, spy_stage):
     calls: list[str] = []
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x1000))
 
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "transfer_typed_conditions_to_codegen_8616",
         lambda *_args: calls.append("transfer") or 1,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_apply_typed_conditions_to_codegen_8616",
         lambda *_args: calls.append("conditions") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "apply_condition_argument_types_8616",
         lambda *_args: calls.append("types")
         or SimpleNamespace(changed=True, stats=SimpleNamespace(normalized_fact_count=1)),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_apply_typed_condition_stack_arg_signedness_8616",
         lambda *_args: calls.append("legacy-signedness") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "reconcile_callsite_interface_declarations_8616",
         lambda *_args: calls.append("interface") or True,
     )
     monkeypatch.setattr(
-        post_stage._jcc,
+        spy_stage._jcc,
         "_rewrite_decoded_jcc_conditions_8616",
         lambda *_args: calls.append("jcc") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_invalidate_tail_validation_derived_caches_8616",
         lambda _codegen: calls.append("invalidate"),
     )
 
-    assert post_stage._prime_typed_conditions_before_validation_baseline_8616(SimpleNamespace(), codegen) is True
+    assert spy_stage._prime_typed_conditions_before_validation_baseline_8616(SimpleNamespace(), codegen) is True
     assert codegen._inertia_pre_validation_typed_conditions_primed is True
     assert codegen._inertia_typed_conditions_transferred is True
     assert calls == [
@@ -328,7 +336,7 @@ def test_optimization_runner_applies_validation_step_per_subpass(monkeypatch):
     assert seen == ["normalize", "optimization:const_like", "optimization:stable_like"]
 
 
-def test_unchanged_postprocess_pass_skips_validation_summary_collection(monkeypatch):
+def test_unchanged_postprocess_pass_skips_validation_summary_collection(monkeypatch, spy_stage):
     baseline_summary = object()
     collected_summaries: list[object] = []
     compared_summaries: list[tuple[object, object]] = []
@@ -344,36 +352,36 @@ def test_unchanged_postprocess_pass_skips_validation_summary_collection(monkeypa
         _inertia_postprocess_validation_failed=False,
     )
     pass_specs = (
-        post_stage.DecompilerPostprocessPassSpec("stable_pass", lambda _project, _codegen: False, True),
-        post_stage.DecompilerPostprocessPassSpec("changed_pass", lambda _project, _codegen: True, True),
+        spy_stage.DecompilerPostprocessPassSpec("stable_pass", lambda _project, _codegen: False, True),
+        spy_stage.DecompilerPostprocessPassSpec("changed_pass", lambda _project, _codegen: True, True),
     )
     cycle_scans: list[object] = []
 
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_c_ast_cycle_path_8616",
         lambda root: cycle_scans.append(root) or (),
     )
-    monkeypatch.setattr(post_stage, "_decompiler_postprocess_passes_for_function", lambda _project, _codegen: pass_specs)
+    monkeypatch.setattr(spy_stage, "_decompiler_postprocess_passes_for_function", lambda _project, _codegen: pass_specs)
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_postprocess_runtime_config_8616",
         lambda _project, _codegen, _pass_specs: (None, True, True, set(), baseline_summary),
     )
-    monkeypatch.setattr(post_stage, "_postprocess_run_bootstrap_steps_8616", lambda *_args: True)
+    monkeypatch.setattr(spy_stage, "_postprocess_run_bootstrap_steps_8616", lambda *_args: True)
 
     def run_stable_optimization(_project, _codegen, _per_pass_validation_enabled, apply_step):
         return apply_step("optimization:const_prop", lambda: False)
 
-    monkeypatch.setattr(post_stage, "_postprocess_run_optimization_step_8616", run_stable_optimization)
-    monkeypatch.setattr(post_stage, "_repair_cfunc_statements_wrapper", lambda _codegen: None)
-    monkeypatch.setattr(post_stage, "_snapshot_codegen_cfunc", lambda _codegen: object())
-    monkeypatch.setattr(post_stage, "_snapshot_codegen_inertia_metadata_8616", lambda _codegen: {})
-    monkeypatch.setattr(post_stage, "_snapshot_codegen_text_state_8616", lambda _codegen: {})
-    monkeypatch.setattr(post_stage, "_snapshot_project_function_metadata_8616", lambda *_args: {})
-    monkeypatch.setattr(post_stage, "_return_chain_expected_counts_8616", lambda _codegen: None)
-    monkeypatch.setattr(post_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
-    monkeypatch.setattr(post_stage, "_debug_condition_progress_8616", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(spy_stage, "_postprocess_run_optimization_step_8616", run_stable_optimization)
+    monkeypatch.setattr(spy_stage, "_repair_cfunc_statements_wrapper", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_snapshot_codegen_cfunc", lambda _codegen: object())
+    monkeypatch.setattr(spy_stage, "_snapshot_codegen_inertia_metadata_8616", lambda _codegen: {})
+    monkeypatch.setattr(spy_stage, "_snapshot_codegen_text_state_8616", lambda _codegen: {})
+    monkeypatch.setattr(spy_stage, "_snapshot_project_function_metadata_8616", lambda *_args: {})
+    monkeypatch.setattr(spy_stage, "_return_chain_expected_counts_8616", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_debug_condition_progress_8616", lambda *_args, **_kwargs: None)
 
     def collect_summary(_project, _codegen, *, mode):
         collected = object()
@@ -389,13 +397,13 @@ def test_unchanged_postprocess_pass_skips_validation_summary_collection(monkeypa
         regenerated_contexts.append(context)
         return True
 
-    monkeypatch.setattr(post_stage, "collect_x86_16_tail_validation_summary", collect_summary)
-    monkeypatch.setattr(post_stage, "compare_x86_16_tail_validation_summaries", compare_summary)
-    monkeypatch.setattr(post_stage, "x86_16_tail_validation_result_preserves_behavior", lambda _validation: True)
-    monkeypatch.setattr(post_stage, "_regenerate_text_safely", regenerate)
-    monkeypatch.setattr(post_stage, "_dump_postprocess_trace_text_8616", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(spy_stage, "collect_x86_16_tail_validation_summary", collect_summary)
+    monkeypatch.setattr(spy_stage, "compare_x86_16_tail_validation_summaries", compare_summary)
+    monkeypatch.setattr(spy_stage, "x86_16_tail_validation_result_preserves_behavior", lambda _validation: True)
+    monkeypatch.setattr(spy_stage, "_regenerate_text_safely", regenerate)
+    monkeypatch.setattr(spy_stage, "_dump_postprocess_trace_text_8616", lambda *_args, **_kwargs: None)
 
-    assert post_stage._postprocess_codegen_8616(project, codegen) is True
+    assert spy_stage._postprocess_codegen_8616(project, codegen) is True
 
     assert codegen._inertia_postprocess_unchanged_validation_skipped_passes_8616 == (
         "optimization:const_prop",
@@ -421,7 +429,7 @@ def test_records_unchanged_postprocess_validation_skip():
     assert codegen._inertia_postprocess_unchanged_validation_skip_count_8616 == 2
 
 
-def test_regeneration_replays_stack_aggregate_types_before_render(monkeypatch) -> None:
+def test_regeneration_replays_stack_aggregate_types_before_render(monkeypatch, spy_stage) -> None:
     calls: list[str] = []
     cfunc = SimpleNamespace(addr=0x1234)
     codegen = SimpleNamespace(
@@ -432,32 +440,32 @@ def test_regeneration_replays_stack_aggregate_types_before_render(monkeypatch) -
     )
 
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_repair_missing_cnode_codegen_metadata_8616",
         lambda *_args: calls.append("repair_metadata"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "repair_cfunctioncall_render_targets_8616",
         lambda *_args: calls.append("repair_calls"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_normalize_stack_variable_identifiers_8616",
         lambda *_args: calls.append("normalize_stack"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "reapply_stack_aggregate_object_facts_8616",
         lambda *_args: calls.append("replay_aggregate") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "reapply_stack_variable_projection_names_8616",
         lambda *_args: calls.append("replay_stack_names") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_bind_codegen_variable_types_to_arch_8616",
         lambda *_args: calls.append("bind_types"),
     )
@@ -468,7 +476,7 @@ def test_regeneration_replays_stack_aggregate_types_before_render(monkeypatch) -
 
     codegen.render_text = render_text
 
-    assert post_stage._regenerate_text_safely(codegen, context="test:final") is True
+    assert spy_stage._regenerate_text_safely(codegen, context="test:final") is True
     assert calls == [
         "repair_metadata",
         "repair_calls",
@@ -573,7 +581,7 @@ def test_postprocess_validation_blocking_reasons_are_typed():
     )
 
 
-def test_restored_destructive_step_identity_proof_accepts_clean_baseline(monkeypatch):
+def test_restored_destructive_step_identity_proof_accepts_clean_baseline(monkeypatch, spy_stage):
     project = SimpleNamespace()
     codegen = SimpleNamespace()
     baseline = object()
@@ -581,24 +589,24 @@ def test_restored_destructive_step_identity_proof_accepts_clean_baseline(monkeyp
     calls: list[str] = []
 
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_invalidate_tail_validation_derived_caches_8616",
         lambda _codegen: calls.append("invalidate"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "collect_x86_16_tail_validation_summary",
         lambda got_project, got_codegen, *, mode: restored
         if got_project is project and got_codegen is codegen and mode == "live_out"
         else None,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "compare_x86_16_tail_validation_summaries",
         lambda before, after: {"changed": before is not baseline or after is not restored},
     )
 
-    assert _postprocess_restored_step_matches_baseline_8616(project, codegen, baseline) is True
+    assert spy_stage._postprocess_restored_step_matches_baseline_8616(project, codegen, baseline) is True
     assert calls == ["invalidate"]
 
 
@@ -680,46 +688,46 @@ def test_proven_nondestructive_rejection_clears_failure_without_destructive_mark
     assert not hasattr(codegen, "_inertia_postprocess_destructive_rejected_restore_proven_8616")
 
 
-def test_discard_cleanup_salvage_runs_virtual_cleanup_when_dce_is_stable(monkeypatch):
+def test_discard_cleanup_salvage_runs_virtual_cleanup_when_dce_is_stable(monkeypatch, spy_stage):
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x1000, statements=[]))
     stage = SimpleNamespace(project=SimpleNamespace(), codegen=codegen)
     calls: list[str] = []
 
-    monkeypatch.setattr(post_stage, "_snapshot_codegen_cfunc", lambda _codegen: SimpleNamespace())
-    monkeypatch.setattr(post_stage, "_snapshot_codegen_inertia_metadata_8616", lambda _codegen: {})
-    monkeypatch.setattr(post_stage, "fingerprint_x86_16_tail_validation_boundary", lambda *_args, **_kwargs: "fp")
+    monkeypatch.setattr(spy_stage, "_snapshot_codegen_cfunc", lambda _codegen: SimpleNamespace())
+    monkeypatch.setattr(spy_stage, "_snapshot_codegen_inertia_metadata_8616", lambda _codegen: {})
+    monkeypatch.setattr(spy_stage, "fingerprint_x86_16_tail_validation_boundary", lambda *_args, **_kwargs: "fp")
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_collect_tail_validation_summary_with_baseline_canonicalization_8616",
         lambda *_args, **_kwargs: {"stack_writes": []},
     )
-    monkeypatch.setattr(post_stage, "_dead_code_elimination_8616", lambda _codegen: False)
+    monkeypatch.setattr(spy_stage, "_dead_code_elimination_8616", lambda _codegen: False)
     monkeypatch.setattr(
-        post_stage._simplify,
+        spy_stage._simplify,
         "_inline_single_assignment_virtual_expressions_8616",
         lambda _codegen: calls.append("virtual-cleanup") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "normalize_multi_statement_braces_8616",
         lambda _codegen: calls.append("braces") or True,
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "apply_affine_compound_assignment_identity_8616",
         lambda _codegen: calls.append("affine") or True,
     )
-    monkeypatch.setattr(post_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
+    monkeypatch.setattr(spy_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "build_x86_16_tail_validation_cached_result",
         lambda **_kwargs: {"changed": False, "status": "stable"},
     )
-    monkeypatch.setattr(post_stage, "build_x86_16_tail_validation_verdict", lambda *_args: "stable")
-    monkeypatch.setattr(post_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: calls.append("persist"))
+    monkeypatch.setattr(spy_stage, "build_x86_16_tail_validation_verdict", lambda *_args: "stable")
+    monkeypatch.setattr(spy_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: calls.append("persist"))
     log = SimpleNamespace(warning=lambda *_args, **_kwargs: None, debug=lambda *_args, **_kwargs: None)
 
-    changed = post_stage._salvage_dce_after_discard_8616(
+    changed = spy_stage._salvage_dce_after_discard_8616(
         stage,
         validation_mode="live_out",
         snapshot_function_info={},
@@ -731,7 +739,7 @@ def test_discard_cleanup_salvage_runs_virtual_cleanup_when_dce_is_stable(monkeyp
     assert codegen._inertia_dce_salvaged_after_discard_8616 is True
 
 
-def test_destructive_discard_runs_evidenced_salvage_and_stable_dce_before_identity_proof(monkeypatch):
+def test_destructive_discard_runs_evidenced_salvage_and_stable_dce_before_identity_proof(monkeypatch, spy_stage):
     project = SimpleNamespace()
     restored_cfunc = SimpleNamespace(addr=0x1000, statements=[])
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x1000, statements=[]))
@@ -746,29 +754,29 @@ def test_destructive_discard_runs_evidenced_salvage_and_stable_dce_before_identi
         calls.append("dce")
         return True
 
-    monkeypatch.setattr(post_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
-    monkeypatch.setattr(post_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
+    monkeypatch.setattr(spy_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_collect_direct_tail_summary_8616",
         lambda *_args, **_kwargs: {"stack_writes": ["changed"]},
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "compare_x86_16_tail_validation_summaries",
         lambda _before, _after: {"changed": True, "status": "changed", "delta": {"stack_writes": {"removed": ["x"]}}},
     )
-    monkeypatch.setattr(post_stage, "build_x86_16_tail_validation_verdict", lambda _stage, validation: validation["summary_text"])
-    monkeypatch.setattr(post_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
-    monkeypatch.setattr(post_stage, "_salvage_direct_stack_update_after_discard_8616", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(post_stage, "_salvage_direct_global_update_after_discard_8616", forbidden_unsafe_salvage)
-    monkeypatch.setattr(post_stage, "_salvage_signed_idiv_stack_move_after_discard_8616", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(post_stage, "_salvage_direct_stack_move_after_discard_8616", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(post_stage, "_salvage_segmented_global_materialization_after_discard_8616", forbidden_unsafe_salvage)
-    monkeypatch.setattr(post_stage, "_salvage_flag_cleanup_after_discard_8616", forbidden_unsafe_salvage)
-    monkeypatch.setattr(post_stage, "_salvage_dce_after_discard_8616", stable_dce_salvage)
+    monkeypatch.setattr(spy_stage, "build_x86_16_tail_validation_verdict", lambda _stage, validation: validation["summary_text"])
+    monkeypatch.setattr(spy_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
+    monkeypatch.setattr(spy_stage, "_salvage_direct_stack_update_after_discard_8616", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(spy_stage, "_salvage_direct_global_update_after_discard_8616", forbidden_unsafe_salvage)
+    monkeypatch.setattr(spy_stage, "_salvage_signed_idiv_stack_move_after_discard_8616", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(spy_stage, "_salvage_direct_stack_move_after_discard_8616", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(spy_stage, "_salvage_segmented_global_materialization_after_discard_8616", forbidden_unsafe_salvage)
+    monkeypatch.setattr(spy_stage, "_salvage_flag_cleanup_after_discard_8616", forbidden_unsafe_salvage)
+    monkeypatch.setattr(spy_stage, "_salvage_dce_after_discard_8616", stable_dce_salvage)
 
-    post_stage._discard_failed_postprocess_result_8616(
+    spy_stage._discard_failed_postprocess_result_8616(
         stage,
         validation={
             "verdict": "changed",
@@ -791,7 +799,7 @@ def test_destructive_discard_runs_evidenced_salvage_and_stable_dce_before_identi
     assert calls == ["regenerate", "dce"]
 
 
-def test_destructive_callsite_discard_skips_unrelated_direct_stack_salvage(monkeypatch):
+def test_destructive_callsite_discard_skips_unrelated_direct_stack_salvage(monkeypatch, spy_stage):
     project = SimpleNamespace()
     restored_cfunc = SimpleNamespace(addr=0x1000, statements=[])
     codegen = SimpleNamespace(
@@ -802,38 +810,38 @@ def test_destructive_callsite_discard_skips_unrelated_direct_stack_salvage(monke
     stage = SimpleNamespace(project=project, codegen=codegen)
     calls: list[str] = []
 
-    monkeypatch.setattr(post_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
-    monkeypatch.setattr(post_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
+    monkeypatch.setattr(spy_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_collect_direct_tail_summary_8616",
         lambda *_args, **_kwargs: {"stack_writes": ["changed"]},
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "compare_x86_16_tail_validation_summaries",
         lambda _before, _after: {"changed": True, "status": "changed", "delta": {"stack_writes": {"removed": ["x"]}}},
     )
-    monkeypatch.setattr(post_stage, "build_x86_16_tail_validation_verdict", lambda _stage, validation: validation["summary_text"])
-    monkeypatch.setattr(post_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
+    monkeypatch.setattr(spy_stage, "build_x86_16_tail_validation_verdict", lambda _stage, validation: validation["summary_text"])
+    monkeypatch.setattr(spy_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_salvage_direct_stack_update_after_discard_8616",
         lambda *_args, **_kwargs: calls.append("stack-update"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_salvage_signed_idiv_stack_move_after_discard_8616",
         lambda *_args, **_kwargs: calls.append("signed-idiv"),
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_salvage_direct_stack_move_after_discard_8616",
         lambda *_args, **_kwargs: calls.append("stack-move"),
     )
-    monkeypatch.setattr(post_stage, "_salvage_dce_after_discard_8616", lambda *_args, **_kwargs: calls.append("dce"))
+    monkeypatch.setattr(spy_stage, "_salvage_dce_after_discard_8616", lambda *_args, **_kwargs: calls.append("dce"))
 
-    post_stage._discard_failed_postprocess_result_8616(
+    spy_stage._discard_failed_postprocess_result_8616(
         stage,
         validation={
             "verdict": "changed",
@@ -858,7 +866,7 @@ def test_destructive_callsite_discard_skips_unrelated_direct_stack_salvage(monke
     assert calls == ["regenerate", "dce"]
 
 
-def test_failed_structuring_skips_all_postprocess_salvage_after_discard(monkeypatch):
+def test_failed_structuring_skips_all_postprocess_salvage_after_discard(monkeypatch, spy_stage):
     project = SimpleNamespace()
     restored_cfunc = SimpleNamespace(addr=0x1000, statements=[])
     codegen = SimpleNamespace(
@@ -871,20 +879,20 @@ def test_failed_structuring_skips_all_postprocess_salvage_after_discard(monkeypa
     def forbidden_salvage(*_args, **_kwargs):
         raise AssertionError("postprocess cannot salvage a failed Structuring baseline")
 
-    monkeypatch.setattr(post_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
-    monkeypatch.setattr(post_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
+    monkeypatch.setattr(spy_stage, "_regenerate_text_safely", lambda *_args, **_kwargs: calls.append("regenerate"))
+    monkeypatch.setattr(spy_stage, "_invalidate_tail_validation_derived_caches_8616", lambda _codegen: None)
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_collect_direct_tail_summary_8616",
         lambda *_args, **_kwargs: {"stack_writes": ["baseline"]},
     )
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "compare_x86_16_tail_validation_summaries",
         lambda _before, _after: {"changed": False, "status": "stable"},
     )
-    monkeypatch.setattr(post_stage, "build_x86_16_tail_validation_verdict", lambda _stage, _validation: "stable")
-    monkeypatch.setattr(post_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
+    monkeypatch.setattr(spy_stage, "build_x86_16_tail_validation_verdict", lambda _stage, _validation: "stable")
+    monkeypatch.setattr(spy_stage, "persist_x86_16_tail_validation_snapshot", lambda **_kwargs: None)
     for name in (
         "_salvage_direct_stack_update_after_discard_8616",
         "_salvage_direct_global_update_after_discard_8616",
@@ -895,9 +903,9 @@ def test_failed_structuring_skips_all_postprocess_salvage_after_discard(monkeypa
         "_salvage_flag_cleanup_after_discard_8616",
         "_salvage_dce_after_discard_8616",
     ):
-        monkeypatch.setattr(post_stage, name, forbidden_salvage)
+        monkeypatch.setattr(spy_stage, name, forbidden_salvage)
 
-    post_stage._discard_failed_postprocess_result_8616(
+    spy_stage._discard_failed_postprocess_result_8616(
         stage,
         validation={"verdict": "changed", "delta": {}},
         validation_verdict_text="changed",
@@ -2172,14 +2180,14 @@ def test_direct_stack_move_validation_accepts_proven_callsite_arg_size_precision
     )
 
 
-def test_final_validation_accepts_proven_callsite_arg_size_precision_delta(monkeypatch):
+def test_final_validation_accepts_proven_callsite_arg_size_precision_delta(monkeypatch, spy_stage):
     codegen = _callsite_materialization_codegen()
     codegen._inertia_callsite_summaries = {
         0x1027: SimpleNamespace(push_arg_sources=(("bp", 6), ("bp", -2))),
     }
     accepted = []
     monkeypatch.setattr(
-        post_stage,
+        spy_stage,
         "_postprocess_stable_accept_8616",
         lambda _self, _validation, _snapshot_function_info: accepted.append(True),
     )
@@ -2194,7 +2202,7 @@ def test_final_validation_accepts_proven_callsite_arg_size_precision_delta(monke
     owner = SimpleNamespace(codegen=codegen, project=SimpleNamespace())
 
     assert (
-        _try_accept_failed_postprocess_validation_8616(
+        spy_stage._try_accept_failed_postprocess_validation_8616(
             owner,
             validation=validation,
             validation_verdict_text="changed",
