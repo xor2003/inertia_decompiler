@@ -319,7 +319,11 @@ def test_conditional_artifact_serializes_receipt_before_writing_c(tmp_path, cond
 
 
 @pytest.mark.parametrize("statuses", [("conditional",), ("ok", "conditional")])
-def test_conditional_batch_terminal_is_nonzero_and_never_counts_as_accepted(monkeypatch, statuses):
+@pytest.mark.parametrize("damage", [None, "stale", "premise"])
+def test_conditional_batch_terminal_is_nonzero_and_never_counts_as_accepted(
+    monkeypatch, tmp_path, capsys, conditional_snapshot, statuses, damage,
+):
+    import hashlib
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -328,7 +332,22 @@ def test_conditional_batch_terminal_is_nonzero_and_never_counts_as_accepted(monk
     tasks = [FunctionWorkItem(index=i, function=function, function_cfg=None) for i in range(len(statuses))]
     results = {i: FunctionWorkResult(index=i, function=function, function_cfg=None, status=status,
         payload=f"int f{i}(void) {{ return 1; }}", debug_output="") for i, status in enumerate(statuses)}
-    args = SimpleNamespace(max_functions=0, addr=None, output_c_dir=None, binary=Path("sample.exe"))
+    from dataclasses import replace
+
+    index = len(tasks) - 1
+    payload = results[index].payload
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    results[index] = replace(
+        results[index], tail_validation=conditional_snapshot,
+        validated_payload_hash=digest, gcc_checked_payload_hash=digest,
+    )
+    args = SimpleNamespace(max_functions=0, addr=None, output_c_dir=tmp_path, binary=Path("sample.exe"))
+    assert cli_core._emit_conditional_result_8616(results[index], args=args, defer_source=True) == 5
+    assert payload not in capsys.readouterr().out
+    if damage == "stale":
+        results[index] = replace(results[index], payload=payload + " /* after checks */")
+    if damage == "premise":
+        results[index] = replace(results[index], tail_validation=_stable_snapshot())
     context = SimpleNamespace(args=args, project=object(), function_tasks=tasks, result_map=results,
         fallback_tail_validation_by_index={}, lst_metadata=None, shown_total=len(tasks), skipped_signature_labels=0)
     monkeypatch.setattr(cli_core, "_emit_pending_batch_results_8616", lambda *a: (0, 0))
@@ -343,6 +362,20 @@ def test_conditional_batch_terminal_is_nonzero_and_never_counts_as_accepted(monk
         observed.extend(payloads)
         return real_build(payloads, **kwargs)
     monkeypatch.setattr(cli_core, "build_batch_c_output_8616", build)
-    assert cli_core._finish_batch_cli_8616(context, decompiled=statuses.count("ok"), failed=0, emitted_indexes=set(results)) == 5
+    code = cli_core._finish_batch_cli_8616(
+        context, decompiled=statuses.count("ok"), failed=0, emitted_indexes=set(results),
+    )
+    output = capsys.readouterr().out
+    assert not (tmp_path / "translation-unit.c").exists()
+    if damage:
+        assert code == 4
+        assert f"int f{index}(" not in output
+    else:
+        assert code == 5
+        assert output.count(f"int f{index}(void)") == 2  # one prototype and one body
+        assert "merge gate hold" in output
+        partial = (tmp_path / "partial-translation-unit.c").read_text()
+        assert partial.count(f"int f{index}(void)") == 2
+        assert "merge gate hold" in partial
     assert observed == [results[i].payload for i, status in enumerate(statuses) if status == "ok"]
     assert len(results) == len(tasks)

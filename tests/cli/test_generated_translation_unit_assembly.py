@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from inertia.lowering.gp_word_runtime import (
-    coherent_gp_runtime_definitions_8616,
-    coherent_gp_runtime_header_8616,
-)
+import pytest
 
 from inertia.cli.cli_batch_c_output import (
     BatchCOutputStatus8616,
@@ -14,6 +11,10 @@ from inertia.cli.cli_batch_c_output import (
 from inertia.cli.generated_translation_unit_assembly import (
     DeclarationContractKind,
     assemble_generated_translation_unit,
+)
+from inertia.lowering.gp_word_runtime import (
+    coherent_gp_runtime_definitions_8616,
+    coherent_gp_runtime_header_8616,
 )
 
 
@@ -195,3 +196,32 @@ def test_batch_output_refuses_complete_conflicting_declarations() -> None:
     assert result.status is BatchCOutputStatus8616.CONFLICT
     assert result.source == ""
     assert result.failed
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+def test_conditional_batch_uses_definition_without_changing_its_proof(mixed: bool) -> None:
+    """A conditional caller shares internal definitions but cannot authorize a complete unit."""
+    helper = "unsigned short scan(unsigned short *data, short count) { return data[count]; }\n"
+    caller = (
+        "int scan(unsigned short *p, unsigned short n);\n"
+        "int caller(unsigned short *values) { return scan(values, 2); }\n"
+    )
+    result = build_batch_c_output_8616(
+        (helper,) if mixed else (), expected_function_count=2,
+        conditional_payloads=(caller,) if mixed else (helper, caller),
+    )
+    assert result.status is BatchCOutputStatus8616.CONDITIONAL
+    assert not result.failed
+    assert result.function_count == 2
+    assert result.source.count("unsigned short scan(unsigned short *data, short count);") == 1
+    assert "int scan(" not in result.source
+    assert result.source.count("return scan(values, 2)") == 1
+
+
+def test_conditional_batch_keeps_incompatible_external_declarations_refused() -> None:
+    result = build_batch_c_output_8616(
+        ("int ext(char *p);\nvoid first(void) {}\n",), expected_function_count=2,
+        conditional_payloads=("int ext(int n);\nvoid second(void) {}\n",),
+    )
+    assert result.status is BatchCOutputStatus8616.CONFLICT
+    assert result.failed and not result.source

@@ -89,6 +89,7 @@ from inertia.cli.cache import (
 )
 from inertia.cli.cli_arg_parser import CliArguments as CliArguments
 from inertia.cli.cli_arg_parser import parse_cli_arguments as parse_cli_arguments
+from inertia.cli.cli_batch_c_output import BatchCOutputResult8616
 from inertia.cli.cli_batch_c_output import BatchCOutputStatus8616 as BatchCOutputStatus8616
 from inertia.cli.cli_batch_c_output import build_batch_c_output_8616 as build_batch_c_output_8616
 from inertia.cli.cli_c_text_postprocess import (
@@ -5440,12 +5441,22 @@ def _emit_partial_payload_block_8616(
     )
 
 
-@cython.ccall
-def _emit_conditional_result_8616(result: FunctionWorkResult, *, args: CliArguments) -> cython.longlong:
-    """Export conditional C separately, without fallback, success caching or pass."""
+def _verified_conditional_snapshot_8616(result: FunctionWorkResult) -> dict[str, object] | None:
+    """Require unchanged compiler and validation hashes plus matching entry premises."""
     snapshot = _tail_validation_snapshot_from_result_8616(result.tail_validation)
     integrity = verify_function_work_result_payload_integrity_8616(result)
     if not integrity.passed or not conditional_tail_snapshot_8616(snapshot):
+        return None
+    return snapshot
+
+
+@cython.ccall
+def _emit_conditional_result_8616(
+    result: FunctionWorkResult, *, args: CliArguments, defer_source: cython.bint = False,
+) -> cython.longlong:
+    """Preserve individual receipts and defer batch C until declarations are shared."""
+    snapshot = _verified_conditional_snapshot_8616(result)
+    if snapshot is None:
         print("[tail-validation] conditional artifact refused: stale payload or premise", file=sys.stderr)
         return 4
     if __debug__ and os.environ.get("INERTIA_DEBUG_TIMING") and result.debug_output:
@@ -5458,9 +5469,10 @@ def _emit_conditional_result_8616(result: FunctionWorkResult, *, args: CliArgume
             validated_payload_hash=result.validated_payload_hash,
             gcc_checked_payload_hash=result.gcc_checked_payload_hash,
         )
-    print("/* Conditional generated C: explicit entry premises; merge gate hold. */")
-    print(result.payload)
-    emit_terminal_status(CliTerminalStatus.CONDITIONAL)
+    if not defer_source:
+        print("/* Conditional generated C: explicit entry premises; merge gate hold. */")
+        print(result.payload)
+        emit_terminal_status(CliTerminalStatus.CONDITIONAL)
     return 5
 
 
@@ -5536,7 +5548,7 @@ def _emit_function_result(
         _retain_emission_result_8616(result_state_by_index, item.index, result)
         result_tail_validation = _tail_validation_snapshot_from_result_8616(result.tail_validation)
         if operator.eq(result.status, WorkItemStatus.CONDITIONAL.value):
-            conditional_exit = _emit_conditional_result_8616(result, args=args)
+            conditional_exit = _emit_conditional_result_8616(result, args=args, defer_source=True)
             return 0, int(conditional_exit != 5)
         decompiled_local = 0
         failed_local = 0
@@ -10316,9 +10328,9 @@ class _BatchCliContext8616:
 
     args: CliArguments
     project: angr.Project
-    function_tasks: object
-    result_map: object
-    fallback_tail_validation_by_index: object
+    function_tasks: Sequence[FunctionWorkItem]
+    result_map: dict[int, FunctionWorkResult]
+    fallback_tail_validation_by_index: dict[int, dict[str, object]]
     lst_metadata: LSTMetadata | None
     cod_metadata: CODProcMetadata | None
     synthetic_globals: _SyntheticGlobals8616
@@ -11076,12 +11088,63 @@ def _serial_missing_result_lane_8616(
     return _SerialFunctionOutcome8616(decompiled=decompiled, failed=failed)
 
 
+def _conditional_batch_sources_8616(
+    tasks: Sequence[FunctionWorkItem], results: Mapping[int, FunctionWorkResult],
+) -> tuple[tuple[str, ...], tuple[int, ...]]:
+    """Recheck proof identities after final emission and retain refused item indexes."""
+    accepted: list[str] = []
+    refused: list[int] = []
+    for task in tasks:
+        result = results.get(task.index)
+        if result is None or result.status != WorkItemStatus.CONDITIONAL.value:
+            continue
+        if _verified_conditional_snapshot_8616(result) is None:
+            refused.append(task.index)
+        else:
+            accepted.append(result.payload)
+    return tuple(accepted), tuple(refused)
+
+
+def _export_batch_sources_8616(
+    context: _BatchCliContext8616,
+) -> tuple[BatchCOutputResult8616, tuple[int, ...]]:
+    """Publish one declaration table while keeping conditional output partial."""
+    args = context.args
+    function_tasks = context.function_tasks
+    result_map = context.result_map
+    accepted_payloads = tuple(
+        result.payload
+        for item in iter(function_tasks)
+        if (result := result_map.get(item.index)) is not None
+        and operator.eq(result.status, WorkItemStatus.OK.value)
+        and isinstance(result.payload, str)
+        and result.payload.strip()
+    )
+    conditional_payloads, refused = _conditional_batch_sources_8616(function_tasks, result_map)
+    batch_c_output = build_batch_c_output_8616(
+        accepted_payloads,
+        conditional_payloads=conditional_payloads,
+        expected_function_count=context.shown_total,
+    )
+    if batch_c_output.source:
+        print(batch_c_output.source, end="" if batch_c_output.source.endswith("\n") else "\n")
+        if args.output_c_dir is not None:
+            write_generated_translation_unit_c(
+                args.output_c_dir,
+                payload=batch_c_output.source,
+                complete=batch_c_output.status is BatchCOutputStatus8616.READY,
+            )
+    if batch_c_output.failed:
+        print(f"generated C translation-unit export failed: {batch_c_output.detail}", file=sys.stderr)
+    return batch_c_output, refused
+
+
 def _finish_batch_cli_8616(
     context: _BatchCliContext8616,
     *,
     decompiled: cython.longlong,
     failed: cython.longlong,
-    emitted_indexes: object,
+    emitted_indexes: set[int],
 ) -> cython.longlong:
     """Emit pending results and the common terminal summary for a batch run."""
     existing: object
@@ -11105,28 +11168,7 @@ def _finish_batch_cli_8616(
         existing = result_map.get(index)
         if existing is not None:
             result_map[index] = replace(existing, tail_validation=snapshot)
-    accepted_payloads = tuple(
-        result.payload
-        for item in iter(function_tasks)
-        if (result := result_map.get(item.index)) is not None
-        and operator.eq(result.status, WorkItemStatus.OK.value)
-        and isinstance(result.payload, str)
-        and result.payload.strip()
-    )
-    batch_c_output = build_batch_c_output_8616(
-        accepted_payloads,
-        expected_function_count=shown_total,
-    )
-    if batch_c_output.source:
-        print(batch_c_output.source, end="" if batch_c_output.source.endswith("\n") else "\n")
-        if args.output_c_dir is not None:
-            write_generated_translation_unit_c(
-                args.output_c_dir,
-                payload=batch_c_output.source,
-                complete=batch_c_output.status is BatchCOutputStatus8616.READY,
-            )
-    if batch_c_output.failed:
-        print(f"generated C translation-unit export failed: {batch_c_output.detail}", file=sys.stderr)
+    batch_c_output, refused = _export_batch_sources_8616(context)
     attach_segment_program_layout_8616(
         project,
         function_tasks,
@@ -11175,10 +11217,10 @@ def _finish_batch_cli_8616(
         failed=failed,
         total_shown=total_shown,
     )
-    if (not failed and not batch_c_output.failed and attempted == total_shown
-            and all(result.status in (WorkItemStatus.OK.value, WorkItemStatus.CONDITIONAL.value)
-                    for result in builtins.iter(result_map.values()))
-            and any(operator.eq(result.status, WorkItemStatus.CONDITIONAL.value) for result in builtins.iter(result_map.values()))):
+    if refused:
+        print(f"[tail-validation] stale conditional payload or premise for items {refused}", file=sys.stderr)
+        return 4
+    if not failed and batch_c_output.status is BatchCOutputStatus8616.CONDITIONAL and attempted == total_shown:
         emit_terminal_status(CliTerminalStatus.CONDITIONAL)
         return 5
     return 2 if batch_c_output.failed else exit_code
@@ -11186,7 +11228,7 @@ def _finish_batch_cli_8616(
 
 @cython.ccall
 def _emit_pending_batch_results_8616(
-    context: _BatchCliContext8616, emitted_indexes: object
+    context: _BatchCliContext8616, emitted_indexes: set[int]
 ) -> tuple[cython.longlong, cython.longlong]:
     """Emit every un-emitted function result, returning (decompiled, failed) deltas."""
     result: object

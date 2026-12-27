@@ -69,6 +69,24 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Batch declarations for conditional functions, 27 December 2026
+
+The CLI now rechecks the worker source, retained conditional artifact
+and entry premises against the final result, including a replaced
+snapshot. An eligible conditional function joins the same definition-led
+declaration pass as other generated functions. It remains in the partial
+translation unit with its premises and exit 5. Missing evidence, changed
+artifacts and incompatible definitions must still fail closed.
+
+Focused source and native runs passed 46 checks each (12.85 and 8.28 s).
+The strict Borland `struct_array_fields` replay advanced from conflicting
+prototypes for 13c2, 13f3 and 1418 to a DOS mismatch, 255 original and 2
+rebuilt (91.02 s, peak 643588 KiB, with a concurrent focused replay).
+The declared MS C run still matches 255 on both sides (113.01 s, peak
+766796 KiB, conditional). Retained evidence under
+`.cache/agent-tool-output/cov-1227/run-medium_structs-` has suffixes
+`bc31-small-s3` and `msc51-small-v3`. Neither run adds acceptance credit.
+
 ### Indexed word search, 27 December 2026
 
 `struct_array_fields@msc51-small` passed its strict full-program run in

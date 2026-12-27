@@ -8476,3 +8476,10 @@ The Borland declaration conflict and accumulator remain open. Missing
 index, unsupported segment, stale register, unbound stack or incomplete
 decoding still require refusal. An application call named PTR_U16 alone
 does not prove a machine pointer conversion.
+
+The [conditional batch assembly](compiler-coverage-plan.md#batch-declarations-for-conditional-functions-27-december-2026)
+clears the Borland prototype conflict. The strict rebuild returns 2
+instead of 255. Track the live value before SI restoration and the
+two BX byte offsets at 13d6 separately. The caller also retains a
+conditional near call from 1258 to 1440. Recheck both the strict
+status and the DOS result after each repair.
