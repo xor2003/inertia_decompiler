@@ -19,9 +19,8 @@ import dataclasses
 import logging
 import operator
 import os
-import typing
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from enum import Enum
 from typing import Protocol, cast
 
@@ -56,13 +55,18 @@ from inertia.lowering.c_ast_utils import (
 )
 
 from .condition_lowering import lower_ir_value_to_c_expr_8616
-from .loop_condition_identity import is_owned_loop_continuation_8616, loop_condition_keys_8616
+from .loop_condition_identity import (
+    is_owned_loop_continuation_8616,
+    loop_condition_keys_8616,
+    statement_branch_condition_8616,
+)
 from .loop_condition_ownership import (
     CompositeLoopExitOwnership8616,
     CompositeLoopExitOwnershipStatus8616,
     body_keeps_tagged_branch_8616,
     classify_composite_loop_exit_ownership_8616,
 )
+from .loop_latch_continue import LatchContinueEvidence8616, LatchContinueStats8616, materialize_latch_continue_8616
 from .pretest_condition_surface import block_pretest_guard_8616, pretest_condition_surface_8616
 
 log: logging.Logger = logging.getLogger(__name__)
@@ -72,7 +76,7 @@ def _debug_loop_selection_8616(**fields: object) -> None:
     """Report exact loop-condition ownership evidence when diagnostics are enabled."""
     if os.environ.get("INERTIA_DEBUG_CONDITION_MATERIALIZATION") != "1":
         return
-    details = " ".join(f"{key}={value!r}" for key, value in builtins.iter(sorted(tuple(fields.items()))))
+    details = " ".join(f"{key}={value!r}" for key, value in builtins.iter(sorted(fields.items())))
     log.warning("[loop-condition-materialization] %s", details)
 
 
@@ -144,6 +148,7 @@ class LoopConditionMaterializationStats8616:
     fallthrough_continuation_count: cython.longlong = 0
     counter_update_materialized_count: cython.longlong = 0
     composite_loop_exit_owned_count: cython.longlong = 0
+    latch_continues: LatchContinueStats8616 = dataclasses.field(default_factory=LatchContinueStats8616)
 
     @property
     def changed(self) -> cython.bint:
@@ -233,7 +238,11 @@ def _reaches_8616(successors: Mapping[cython.longlong, tuple[cython.longlong, ..
 
 
 @cython.ccall
-def _structured_body_block_addrs_8616(body: object) -> frozenset[cython.longlong]:
+def _structured_body_block_addrs_8616(
+    body: object,
+    conditions: Mapping[tuple[int, int], list[ConditionIR]],
+    successors: Mapping[int, tuple[int, ...]],
+) -> frozenset[cython.longlong]:
     """Return statement-owned blocks, excluding reused operand provenance."""
     block_addr: object
     node: object
@@ -243,12 +252,18 @@ def _structured_body_block_addrs_8616(body: object) -> frozenset[cython.longlong
             continue
         boundary = cast(_TaggedExpressionBoundary8616, node)
         try:
-            tags = boundary.tags
+            tags = cast(Mapping[str, object], boundary.tags)
         except AttributeError:
             continue
         block_addr = tags.get("vex_block_addr")
         if isinstance(block_addr, int):
             addresses.add(block_addr)
+        elif isinstance(node, CIfElse) and isinstance(site := tags.get("ins_addr"), int):
+            # angr may keep only the JCC site on the statement. Its operands
+            # can originate elsewhere and are never a block-ownership proof.
+            branch = statement_branch_condition_8616(site, conditions, successors)
+            if branch is not None and isinstance(branch.block_addr, int):
+                addresses.add(branch.block_addr)
     return frozenset(addresses)
 
 
@@ -945,7 +960,7 @@ def emitted_loop_is_held_8616(root: object) -> cython.bint:
 @cython.ccall
 def _conditions_by_key_8616(
     typed_conditions: object,
-) -> object:
+) -> dict[tuple[int, int], list[ConditionIR]]:
     """Group typed conditions by their exact proven condition key."""
     key: object
     condition: object
@@ -970,6 +985,14 @@ class _LoopConditionTally8616:
     fallthrough: cython.longlong = 0
     counter_updates: cython.longlong = 0
     composite_owned: cython.longlong = 0
+
+    def classify_edge(self, edge: LoopContinuationEdge8616) -> None:
+        """Count each classified guard under exactly one continuation direction."""
+        self.classified += 1
+        if edge is LoopContinuationEdge8616.TAKEN:
+            self.taken += 1
+        else:
+            self.fallthrough += 1
 
 
 @cython.dataclasses.dataclass()
@@ -1154,11 +1177,7 @@ def _materialize_loop_guard_8616(
     if edge is None:
         return
     _mark_condition_binding_8616(current, key)
-    tally.classified += 1
-    if edge is LoopContinuationEdge8616.TAKEN:
-        tally.taken += 1
-    else:
-        tally.fallthrough += 1
+    tally.classify_edge(edge)
     tally.counter_updates += _materialize_plain_loop_counter_update_8616(
         loop.body, condition, codegen,
     )
@@ -1248,7 +1267,7 @@ def _process_loop_node_8616(
         leading_break_guard=leading_break_guard,
         current_keys=current_keys,
         body_keys=body_keys,
-        body_block_addrs=_structured_body_block_addrs_8616(loop.body),
+        body_block_addrs=_structured_body_block_addrs_8616(loop.body, conditions_by_key, successors),
         matching_keys=matching_keys,
     )
     selection.narrow()
@@ -1298,6 +1317,7 @@ def materialize_typed_loop_continuation_conditions_8616(
     node: object
     conditions_by_key = _conditions_by_key_8616(typed_conditions)
     tally = _LoopConditionTally8616()
+    continues: list[LatchContinueEvidence8616] = []
     for node in _iter_c_nodes_deep_8616(root):
         _process_loop_node_8616(
             node,
@@ -1309,11 +1329,16 @@ def materialize_typed_loop_continuation_conditions_8616(
             tally,
         )
 
+        if isinstance(node, CDoWhileLoop):
+            repair = materialize_latch_continue_8616(node, codegen, conditions_by_key, successors)
+            if repair is not None:
+                continues.append(repair)
+    latch_continues = LatchContinueStats8616(tuple(continues))
     raw_count = tally.raw
     normalized_count = tally.normalized
     classified_count = tally.classified
     materialized_count = tally.materialized
-    changed_count = tally.changed
+    changed_count = tally.changed + latch_continues.materialized_count
     taken_count = tally.taken
     fallthrough_count = tally.fallthrough
     counter_update_count = tally.counter_updates
@@ -1331,4 +1356,5 @@ def materialize_typed_loop_continuation_conditions_8616(
         fallthrough_continuation_count=fallthrough_count,
         counter_update_materialized_count=counter_update_count,
         composite_loop_exit_owned_count=composite_loop_exit_owned_count,
+        latch_continues=latch_continues,
     )

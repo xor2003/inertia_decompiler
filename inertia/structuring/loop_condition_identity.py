@@ -95,3 +95,26 @@ def loop_condition_keys_8616(
         and operator.eq(set(cfg_targets), set(targets))
     )
     return frozenset((key,)) if complete_branch else frozenset()
+
+
+
+def statement_branch_condition_8616(
+    site: int, conditions: Mapping[tuple[int, int], Sequence[ConditionIR]],
+    successors: Mapping[int, tuple[int, ...]],
+) -> ConditionIR | None:
+    """Bind a statement JCC to one typed owner with exactly its two CFG edges."""
+    found: ConditionIR | None = None
+    for (address, _), candidates in conditions.items():
+        if address != site:
+            continue
+        if found is not None or len(candidates) != 1:
+            return None
+        found = candidates[0]
+    if found is None or not isinstance(found.block_addr, int):
+        return None
+    targets = successors.get(found.block_addr, ())
+    if len(targets) != 2 or targets[0] == targets[1]:
+        return None
+    if {found.taken_target, found.fallthrough_target} != set(targets):
+        return None
+    return found

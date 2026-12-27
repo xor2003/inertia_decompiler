@@ -1,38 +1,36 @@
 # cython: language_level=3, infer_types=True
-"""Typed condition-call effect evidence shared across decompiler stages.
+"""Classify effects that must not be replayed in a structured condition.
 
-Layer: Traits/summaries/confidence.
-Responsibility: classify semantic calls and transparent runtime access helpers
-inside structured conditions without changing CFG shape or emitted C.
+Layer: Structuring.
+Responsibility: identify completed register updates, semantic calls and
+transparent runtime access helpers before rematerializing guard expressions.
 
 Unknown calls remain semantic because no effect-free proof exists. Runtime
 segment/pointer access helpers are expression projections rather than machine
 calls. The owning Structuring pass decides whether classified evidence blocks
 condition rematerialization; this module does not rewrite conditions.
 
-Package ownership contract (canonical inertia/structuring package):
-Layer: Structuring.
 Owns CFG shape, loops, switches, and structured condition lowering from proven IR/semantic evidence.
 Do not perform alias-state ownership, widening, type/materialization recovery, rewrite cleanup,
 postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
 from enum import Enum
 
-from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
+import cython
+from angr.analyses.decompiler.structured_codegen.c import CFunctionCall, CVariable
+from angr.sim_variable import SimRegisterVariable
 
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
-import dataclasses
 
 __all__ = [
     "ConditionCallEffectEvidence8616",
     "ConditionCallEffectKind8616",
     "classify_condition_call_effects_8616",
+    "condition_reads_stored_assignment_8616",
 ]
 
 _TRANSPARENT_RUNTIME_CONDITION_HELPERS_8616: frozenset[str] = frozenset(
@@ -105,3 +103,20 @@ def classify_condition_call_effects_8616(
         transparent_call_count=transparent_call_count,
         semantic_call_count=semantic_call_count,
     )
+
+
+def condition_reads_stored_assignment_8616(lhs: object, rhs: object) -> bool:
+    """A completed call or update of the same mutable local cannot be replayed at a guard.
+
+    The caller must prove the assignment reaches the operand. A register
+    number alone cannot identify a local across different SSA versions.
+    """
+    destination = lhs.variable if isinstance(lhs, CVariable) else None
+    for child in _iter_c_nodes_deep_8616(rhs):
+        if isinstance(child, CFunctionCall):
+            return True
+        if not isinstance(destination, SimRegisterVariable) or not isinstance(child, CVariable):
+            continue
+        if child.variable is destination or (destination.ident is not None and child.variable == destination):
+            return True
+    return False

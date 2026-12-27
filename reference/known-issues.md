@@ -8362,3 +8362,19 @@ checked explicitly. Local logs are `handoff-1227.hYN4hG` and `handoff-1227.dOPuy
 The repository gates `quality-hard` and `quality-dev` stopped in Ruff and
 ty-dev (20,301 type diagnostics). See `handoff-1227.gzU15R` and
 `handoff-1227.t0tlrw`. No full pipeline result is claimed.
+
+### Nested loop latch and guard, 27 December 2026
+
+At Borland LOOPS 0x2212 a repeated increment first failed validation.
+After repairing the guard, the C continue still bypassed the common
+update. Structuring now verifies which arm reaches the native update.
+The [paired runs](compiler-coverage-plan.md#nested-loops-under-both-compilers-27-december-2026)
+resolve the observed conditional round trips. Both helpers and mains
+still need unconditional proof. A condition delta alone did not expose
+the skipped update. Keep the DOS comparison and polarity controls.
+
+Scoped ty retained 300 diagnostics against 306 before this change
+(`.cache/agent-tool-output/handoff-1227.{A3U9zg,mRIU2P}`). Narrowing an
+instruction tuple exposed four diagnostics on existing `reg_name` calls
+in `decompiler_postprocess_jcc.py` where the instruction type is still
+`object`. The type gate remains open.

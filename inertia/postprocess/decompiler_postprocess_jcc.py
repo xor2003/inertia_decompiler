@@ -47,17 +47,19 @@ rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
 import contextlib
+import dataclasses
 import logging
+import operator
 import os
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import field
 from enum import Enum
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -101,11 +103,11 @@ from inertia.postprocess.decompiler_postprocess_utils import (
     _structured_codegen_node_8616,
 )
 from inertia.postprocess.flags_cleanup import _c_expr_uses_register_8616
-from inertia.structuring.condition_call_effects import classify_condition_call_effects_8616
+from inertia.structuring.condition_call_effects import (
+    classify_condition_call_effects_8616,
+    condition_reads_stored_assignment_8616,
+)
 from inertia.validation.tail_validation_fingerprint import _expr_fingerprint
-import dataclasses
-import operator
-import builtins
 
 __all__ = ["_rewrite_decoded_jcc_conditions_8616"]
 
@@ -473,6 +475,7 @@ def _try_build_arch_safe_binary_op_8616(
 
 
 def _register_exprs_by_ins_addr_8616(codegen: Any, project: Any) -> object:
+    """Cache register definitions using the shared guard projection rule."""
     def _impl() -> object:
         cache: object
         lhs_reg_info: object
@@ -501,12 +504,9 @@ def _register_exprs_by_ins_addr_8616(codegen: Any, project: Any) -> object:
                     continue
                 if var_size and operator.ne(int(reg_size), var_size):
                     continue
-                rhs = node.rhs
-                expr = (
-                    node.lhs if any(isinstance(child, CFunctionCall) for child in builtins.iter(_iter_c_nodes_deep_8616(rhs))) else rhs
-                )
+                expr = node.lhs if condition_reads_stored_assignment_8616(node.lhs, node.rhs) else node.rhs
                 reg_exprs[(ins_addr, reg_name.lower(), int(reg_size))] = expr
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(AttributeError):
             codegen._inertia_jcc_register_exprs_by_ins_addr_8616 = reg_exprs
         return reg_exprs
 
@@ -560,7 +560,7 @@ def _lookup_prior_register_stack_load_8616(
 ) -> object | None:
     insn: object
     for insn in sorted(
-        tuple(_function_insns_for_codegen_8616(project, codegen)),
+        _function_insns_for_codegen_8616(project, codegen),
         key=lambda item: int(getattr(item, "address", -1)),
         reverse=True,
     ):
@@ -840,7 +840,8 @@ def _branch_target_imm_8616(insn: Any) -> int | None:
     return int(getattr(op0, "imm", 0))
 
 
-def _function_insns_for_codegen_8616(project: Any, codegen: Any) -> object:
+def _function_insns_for_codegen_8616(project: Any, codegen: Any) -> tuple[object, ...]:
+    """Return only the matching cached instruction tuple or a complete native census."""
     cache: object
     cache_entry: object
     func_addr: object
@@ -860,7 +861,7 @@ def _function_insns_for_codegen_8616(project: Any, codegen: Any) -> object:
         function_entry=func_addr,
     )
     result = inventory.instructions if inventory.complete else ()
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(AttributeError):
         codegen._inertia_jcc_function_inventory_8616 = inventory
         codegen._inertia_jcc_function_insns_8616 = result
         codegen._inertia_jcc_function_entry_8616 = func_addr
@@ -876,7 +877,7 @@ def _merge_unique_insns_by_addr_8616(*groups: tuple[Any, ...]) -> tuple[Any, ...
             addr = int(getattr(insn, "address", 0) or 0)
             if addr:
                 by_addr.setdefault(addr, insn)
-    return tuple(sorted(tuple(by_addr.values()), key=lambda item: int(getattr(item, "address", 0) or 0)))
+    return tuple(sorted(by_addr.values(), key=lambda item: int(getattr(item, "address", 0) or 0)))
 
 
 @cython.ccall
@@ -1245,7 +1246,7 @@ def _cmp_jcc_reg_state_8616(
     reg_state: dict[str, object] = {}
     stack_slots: dict[tuple[cython.longlong, cython.longlong], object] = {}
     for state_insn in sorted(
-        tuple(_function_insns_for_codegen_8616(project, codegen)),
+        _function_insns_for_codegen_8616(project, codegen),
         key=lambda item: int(getattr(item, "address", -1)),
     ):
         state_addr = int(getattr(state_insn, "address", -1))
@@ -3467,7 +3468,7 @@ class _JccRewriteRun8616:
                 int(getattr(self.codegen, "_inertia_jcc_decoded_condition_fingerprint_evidence_count_8616", 0) or 0) + 1
             )
         self.codegen_dynamic._inertia_jcc_decoded_condition_fingerprints_8616 = tuple(
-            dict.fromkeys(tuple(existing) + (fingerprint,))
+            dict.fromkeys((*existing, fingerprint))
         )
 
     @cython.ccall
@@ -3531,7 +3532,10 @@ class _JccRewriteRun8616:
     def _decoded_guard_contains_real_call_8616(self, decoded: _DecodedCmpGuard8616) -> cython.bint:
         child: object
         root: object
-        roots = tuple((decoded.expr,)) if decoded.expr is not None else tuple((decoded.lhs, decoded.rhs))
+        if decoded.expr is not None:
+            roots = (decoded.expr,)
+        else:
+            roots = (decoded.lhs, decoded.rhs)
         for root in roots:
             for child in _iter_c_nodes_deep_8616(root):
                 if not isinstance(child, CFunctionCall):
@@ -3577,7 +3581,10 @@ class _JccRewriteRun8616:
             ))
             if isinstance(offset, int)
         }
-        roots = tuple((decoded.expr,)) if decoded.expr is not None else tuple((decoded.lhs, decoded.rhs))
+        if decoded.expr is not None:
+            roots = (decoded.expr,)
+        else:
+            roots = (decoded.lhs, decoded.rhs)
         for root in roots:
             for child in _iter_c_nodes_deep_8616(root):
                 if not isinstance(child, CVariable):

@@ -7,8 +7,8 @@ trips have been attempted; round-trip acceptance is 4/16 at the sweeps of 24 Dec
 2026 (`branches_loops`, `bitfield_neighbors` and `array_pointer_writes` under
 `msc51-small`, and `bitfield_neighbors` under `bc31-small`), see the plan's dated
 entries.
-Other round trips remain `not_attempted`, and emitted mechanisms remain
-`unverified` unless a reviewed receipt is named.
+The second batch now has two conditional round trips. Emitted mechanisms
+remain `unverified` unless a reviewed receipt is named.
 
 ## How to read it
 
@@ -66,13 +66,17 @@ witnesses outside the first batch, each × `msc51-small` + `bc31-small`, in the
 frozen schema-2 form with the first batch's budgets. It covers 20 cells under
 both profiles and `model.large` under its small profiles; the first batch's
 fifteen cells, `model.small` and the large, optimization and probe profiles
-stay outside it. Round-trip acceptance is **0/48**. The first pass of the
+stay outside it. On 27 December 2026 `nested_loop_goto` passed on both
+profiles, giving **2/48 conditional round trips**. See the
+[paired DOS comparisons](compiler-coverage-plan.md#nested-loops-under-both-compilers-27-december-2026).
+Neither receipt carries unconditional proof or matrix credit.
+
+The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a
 first refusal at a named function (three of those functions are repaired
 since: `combine_bytes` in both `enum_union_overlay` cells and
 `accumulate_pairs` in `struct_array_fields@msc51-small`), and the timeouts
-are inconclusive until a quiet rerun. The remaining 28 cells are not yet
-run. Four cells are
+are inconclusive until a quiet rerun. That sweep left 28 cells unrun. Four cells are
 blocked before decompilation: `array_init@msc51-small` (the original does
 not compile), `bitfield_signed@msc51-small` (the original exits 2) and
 `explicit_far_abi` under both profiles (the entry capture covers near

@@ -45,6 +45,7 @@ from inertia.lowering.stack_variable_binding import StackVariableBinding, stable
 from inertia.widening.segmented_load_identity import segmented_load_identity_8616
 
 from .condition_binary_value import materialize_binary_ir_value_8616
+from .condition_call_effects import condition_reads_stored_assignment_8616
 from .condition_stack_views import materialize_condition_stack_declaration_view_8616
 from .indexed_condition_values import materialize_indexed_segmented_condition_value_8616
 
@@ -287,7 +288,6 @@ def materialize_same_block_register_projection_8616(
         CBinaryOp,
         CConstant,
         CExpression,
-        CFunctionCall,
     )
     from angr.sim_type import SimTypeShort
 
@@ -364,14 +364,8 @@ def materialize_same_block_register_projection_8616(
                 failure_count=1,
             ),
         )
-    source = (
-        lhs
-        if candidate.use_stored_value or any(
-            isinstance(child, CFunctionCall)
-            for child in builtins.iter(_iter_c_nodes_deep_8616(rhs))
-        )
-        else rhs
-    )
+    read_stored = candidate.use_stored_value or condition_reads_stored_assignment_8616(lhs, rhs)
+    source = lhs if read_stored else rhs
     if not isinstance(source, CExpression):
         return SameBlockRegisterProjectionResult8616(
             None,
@@ -539,7 +533,6 @@ def _reaching_lane_expression_8616(
     """
     projected: object
     from angr.analyses.decompiler.structured_codegen.c import (
-        CFunctionCall,
         CVariable,
     )
     from angr.sim_variable import SimTemporaryVariable
@@ -553,10 +546,7 @@ def _reaching_lane_expression_8616(
         return None
     rhs = assignment.rhs
     if written_offset == requested_offset and written_size == requested_size:
-        if assignment.use_stored_value or any(
-            isinstance(child, CFunctionCall)
-            for child in builtins.iter(_iter_c_nodes_deep_8616(rhs))
-        ):
+        if assignment.use_stored_value or condition_reads_stored_assignment_8616(assignment.lhs, rhs):
             return assignment.lhs
         variables = [
             node

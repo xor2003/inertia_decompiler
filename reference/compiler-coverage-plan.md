@@ -69,6 +69,66 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### MS C bitfield neighbors without declared input, 27 December 2026
+
+The frozen `first16.json` run of `bitfield_neighbors@msc51-small`
+finished at 00:42:26 UTC in 67.42 s. On the same implementation as the
+paired loop runs, omitting the optional entry declaration produced
+`passed`, `full_program`, `unconditional`, exit 0. Both DOS runs returned
+255. The four application addresses 0x1110, 0x1144, 0x115c and 0x11a2
+have stable structuring and postprocess results. The generated main
+calls score, add, disarm and score with the same object address. The add
+also takes the seed value. The modeled startup helper 0x12e2 does not
+prove CRT equivalence.
+
+Local evidence is in `.cache/agent-tool-output/cov-1227/run-bitfield_neighbors-msc51-small-s1`
+and `handoff-1227.hUM0Gq` under the same log root. The original SHA-256
+is `2fc60b2e1801714ee0f3b3ea79ee2f34105fe24d468d1f9cbfb60149a38b2e43`.
+The conditional run already counted this case. This is stronger proof for
+one round trip. The summary still has `feature_coverage_verified=false`.
+
+### Nested loops under both compilers, 27 December 2026
+
+The first red check finished at 00:11:56 UTC and the second DOS comparison
+at 00:40:58 UTC, 29 min 02 s apart. Two `nested_loop_goto` cases pass their
+declared-input round trips. Both are `full_program` with conditional proof.
+They bring the second batch to **2 of 48 conditional**, with **0 of 118**
+matrix cells accepted.
+
+At Borland 0x2212 the old guard compared DX plus two against masked ESI.
+It lost the comparison of DX plus one against SI. A self-update in a
+condition now reads the current register value once. The structuring
+owner binds a statement's branch address only when both CFG edges and
+one typed condition agree. An operand location alone is insufficient.
+A second defect survived that repair. A C continue skipped the common
+increment. The new check requires a matching register comparison, branch
+polarity, a single direct native jump into the update and a typed loop
+back edge. The output now increments DX on the equal path too. Corrupt
+edges, operands, guard identity and polarity retain the original transfer.
+Neither loop helper calls another function.
+
+| Profile | Helper addresses | Main | Original and rebuild | Suite seconds | Log |
+| --- | --- | --- | --- | ---: | --- |
+| bc31-small | 0x2212, 0x224c | 0x226e | 255, 255 | 61.63 | `XhHagk` |
+| msc51-small | 0x1f60, 0x1fd7 | 0x2018 | 255, 255 | 95.97 | `9jnthK` |
+
+Both generated mains pass the values 5 and 4 to the two helpers in
+order and check results 42 and 14. The receipts retain unchanged
+environment and implementation. Both suites exit 1 because
+`full_program_accepted` is false. The MS executable SHA-256 is
+`1300126a6648bb5953b8cfa17ff1623f9ff4e05d879b9af25d784b2e80eb962e`.
+The Borland executable is the same one as in the next entry.
+
+Local evidence under `.cache/agent-tool-output/` uses `handoff-1227.` for
+the log prefix. Red checks include `ccrYNF`, `Ahgmtt`, `VdOEjw` and
+`cIe337`. The final scoped lint and 416 source tests passed (`uhvCef`,
+12.55 s pytest). Startup architecture checks passed (`G5rVuB`). Seven
+rebuilt modules passed 416 tests (`BeCB9z`, `Ec1QDu`, 7.88 s pytest).
+In `cov-1227`, compare `nl-native0` against `nl-native1` and `lj-native3`
+(`result.json`). The latter two report conditional proof with empty
+condition deltas after 6.89 s and 4.73 s. DOS evidence is in
+`run-loops_jumps-<profile>-v2/case-000/{coverage-result.json,DLOOP01.C}`.
+
 ### Borland interior loop entry, 27 December 2026
 
 The first red check finished at 23:36:11 UTC on 26 December. The final

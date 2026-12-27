@@ -45,18 +45,18 @@ rendered text, COD, source, or CLI/reporting evidence here.
 """
 
 from __future__ import annotations
-import cython
 
 import builtins
 import contextlib
 import logging
+import operator
 import os
 import typing
 from collections.abc import Callable
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -87,7 +87,10 @@ from inertia.postprocess.decompiler_postprocess_utils import (
     _same_c_expression_8616,
     _structured_codegen_node_8616,
 )
-from inertia.structuring.condition_call_effects import classify_condition_call_effects_8616
+from inertia.structuring.condition_call_effects import (
+    classify_condition_call_effects_8616,
+    condition_reads_stored_assignment_8616,
+)
 from inertia.structuring.condition_comparison_polarity import (
     ConditionComparisonPolarity8616,
     condition_comparison_polarity_8616,
@@ -103,8 +106,6 @@ from inertia.structuring.condition_lowering import (
 from inertia.structuring.condition_register_expression import condition_register_expression_8616
 from inertia.structuring.condition_trace import record_materialized_condition_trace_8616
 from inertia.validation.tail_validation_fingerprint import _expr_fingerprint
-import dataclasses
-import operator
 
 __all__ = [
     "_apply_typed_condition_stack_arg_signedness_8616",
@@ -222,12 +223,7 @@ def _register_exprs_from_assignment_8616(
             continue
         if var_size and operator.ne(int(reg_size), var_size):
             continue
-        rhs = _dynamic_typed_condition_getattr_8616(node, "rhs", None)
-        expr = (
-            node.lhs
-            if any(isinstance(child, CFunctionCall) for child in builtins.iter(_iter_c_nodes_deep_8616(rhs)))
-            else rhs
-        )
+        expr = node.lhs if condition_reads_stored_assignment_8616(node.lhs, node.rhs) else node.rhs
         reg_exprs[(ins_addr, reg_name.lower(), int(reg_size))] = expr
 
 
@@ -1113,7 +1109,7 @@ def _publish_signed_arg_prototype_8616(
         log.warning(
             "[typed-condition-signedness] stage=%r offsets=%r changed_offsets=%r fields=%r arg_names=%r nodes=%r",
             _dynamic_typed_condition_getattr_8616(project, "_inertia_decompiler_stage", None),
-            dict(sorted(tuple(signed_offsets.items()))),
+            dict(sorted(signed_offsets.items())),
             tuple(sorted(changed_offsets)),
             tuple(sorted(changed_fields)),
             tuple(arg_names),
