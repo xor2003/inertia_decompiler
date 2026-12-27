@@ -4,8 +4,10 @@ import hashlib
 import json
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from angr import Project
 
 import inertia.cli.cache as recovery_cache
 import inertia.cli.cli_function_discovery as function_discovery
@@ -38,6 +40,11 @@ from inertia.semantics.callsite_summary import (
     caller_return_use_evidence_by_addr_8616,
     record_caller_return_use_evidence_8616,
 )
+
+
+def _catalog_project(**attributes: object) -> Project:
+    """Model the angr fields read by catalog discovery, without a loader or memory unless requested."""
+    return cast(Project, SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"), **attributes))
 
 
 def _cache_policy() -> DisplayCatalogCachePolicy8616:
@@ -106,8 +113,7 @@ def _evidence_digest(project: object) -> str:
 def test_display_catalog_cache_restores_exact_discovery_evidence(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
-    source_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
-    destination_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
+    destination_project = _catalog_project()
     pair = (SimpleNamespace(), SimpleNamespace(addr=0x10560))
     source_region = SourceRegionCatalogEvidence8616(
         raw_fact_count=1,
@@ -118,9 +124,9 @@ def test_display_catalog_cache_restores_exact_discovery_evidence(monkeypatch, tm
         failed_addrs=(),
     )
     monkeypatch.setenv("PYTHONHASHSEED", "0")
+    source_project = _catalog_project(_inertia_source_region_catalog_evidence=source_region)
     evidence = _return_use_evidence()
     record_caller_return_use_evidence_8616(source_project, evidence.target_addr, evidence)
-    source_project._inertia_source_region_catalog_evidence = source_region
     monkeypatch.setattr(recovery_cache, "DECOMPILATION_CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(recovery_cache, "_cache_source_digest", lambda _paths: "discovery-digest")
     _configure_display_catalog_cache_policy_8616(source_project, _cache_policy())
@@ -138,8 +144,7 @@ def test_cached_function_recovery_reemits_exact_discovery_evidence(monkeypatch, 
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
     evidence = SourceRegionCatalogEvidence8616(1, 1, 1, 1, 0, ())
-    project = SimpleNamespace(
-        entry=0x1100,
+    project = _catalog_project(
         loader=SimpleNamespace(
             main_object=SimpleNamespace(binary=str(binary), linked_base=0x1000, max_addr=0x1200),
         ),
@@ -156,8 +161,8 @@ def test_cached_function_recovery_reemits_exact_discovery_evidence(monkeypatch, 
 def test_direct_target_reuses_closed_display_catalog_evidence(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
-    source_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
-    destination_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
+    source_project = _catalog_project()
+    destination_project = _catalog_project()
     pair = (SimpleNamespace(), SimpleNamespace(addr=0x10560))
     evidence = _return_use_evidence()
     record_caller_return_use_evidence_8616(source_project, evidence.target_addr, evidence)
@@ -183,10 +188,15 @@ def test_direct_target_reuses_closed_display_catalog_evidence(monkeypatch, tmp_p
 def test_direct_target_publishes_collected_evidence(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
-    project = SimpleNamespace()
+    project = _catalog_project()
+    restored = _catalog_project()
     evidence = _return_use_evidence()
-    stored: list[tuple[int, ...]] = []
-    monkeypatch.setattr(function_discovery, "_load_catalog_address_cache", lambda *_args: [])
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    monkeypatch.setattr(recovery_cache, "DECOMPILATION_CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(recovery_cache, "_cache_source_digest", lambda _paths: "discovery-digest")
+    _configure_display_catalog_cache_policy_8616(project, _cache_policy())
+    _configure_display_catalog_cache_policy_8616(restored, _cache_policy())
+    assert _load_catalog_address_cache(restored, binary) == []
     monkeypatch.setattr(
         function_discovery,
         "isolated_discovery_evidence_project_8616",
@@ -212,11 +222,6 @@ def test_direct_target_publishes_collected_evidence(monkeypatch, tmp_path):
         "_collect_caller_return_use_for_entry_aliases_8616",
         lambda *_args: evidence,
     )
-    monkeypatch.setattr(
-        function_discovery,
-        "_store_catalog_address_cache_addrs_8616",
-        lambda _project, _binary, addrs: stored.append(addrs),
-    )
 
     result = record_direct_target_caller_return_use_evidence_8616(
         project,
@@ -225,7 +230,8 @@ def test_direct_target_publishes_collected_evidence(monkeypatch, tmp_path):
     )
 
     assert result == evidence
-    assert stored == [(evidence.target_addr,)]
+    assert _load_catalog_address_cache(restored, binary) == [evidence.target_addr]
+    assert caller_return_use_evidence_by_addr_8616(restored) == {evidence.target_addr: evidence}
     assert caller_return_use_evidence_by_addr_8616(project) == {
         evidence.target_addr: evidence,
     }
@@ -234,9 +240,9 @@ def test_direct_target_publishes_collected_evidence(monkeypatch, tmp_path):
 def test_catalog_store_merges_independent_target_evidence(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
-    first_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
-    second_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
-    destination_project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
+    first_project = _catalog_project()
+    second_project = _catalog_project()
+    destination_project = _catalog_project()
     first = _return_use_evidence()
     second = replace(first, target_addr=0x10570)
     monkeypatch.setattr(recovery_cache, "DECOMPILATION_CACHE_DIR", tmp_path / "cache")
@@ -262,14 +268,14 @@ def test_catalog_store_merges_independent_target_evidence(monkeypatch, tmp_path)
 def test_display_catalog_cache_refuses_legacy_address_only_payload(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
     binary.write_bytes(b"MZ")
-    project = SimpleNamespace(entry=0x1100, arch=SimpleNamespace(name="86_16"))
+    project = _catalog_project()
     monkeypatch.setattr(recovery_cache, "DECOMPILATION_CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(recovery_cache, "_cache_source_digest", lambda _paths: "discovery-digest")
     _configure_display_catalog_cache_policy_8616(project, _cache_policy())
     from inertia.cli.cli_function_discovery import _catalog_address_cache_key_8616
 
     cache_key = _catalog_address_cache_key_8616(project, binary)
-    assert cache_key is not None
+    assert isinstance(cache_key, dict)
     recovery_cache._store_cache_json("recovery", cache_key, {"addrs": [0x10560]})
 
     assert _load_catalog_address_cache(project, binary) == []

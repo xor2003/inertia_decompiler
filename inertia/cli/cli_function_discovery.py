@@ -4563,6 +4563,8 @@ def _rank_pre_entry_source_function_seeds_8616(project: angr.Project) -> object:
     max_addr = _dynamic_attr(main_object, "max_addr", None)
     if not isinstance(linked_base, int) or not isinstance(max_addr, int):
         return []
+    if project.entry <= linked_base:
+        return []
     try:
         code = bytes(
             main_object.memory.load(0, _x86_16_image_relative_extent_8616(linked_base, max_addr))
@@ -5035,8 +5037,13 @@ def _recover_fast_exe_catalog(
     limit: object,
     seed_calling_conventions_enabled: cython.bint = True,
     catalog_timeout: cython.longlong = DEFAULT_CATALOG_TIMEOUT,
+    require_source_catalog: cython.bint = False,
 ) -> object:
-    """Recover catalog candidates with an independent bounded recovery budget."""
+    """Recover candidates within the catalog budget for the requested consumer.
+
+    The generic scan can find functions but cannot certify a closed source
+    region. Skip that work only when the caller requires this certificate.
+    """
     entry_pair: object
     seed_limit: object
     function: object
@@ -5045,6 +5052,8 @@ def _recover_fast_exe_catalog(
     seen_addrs: set[cython.longlong] = set()
     source_seeds = _rank_pre_entry_source_function_seeds_8616(project)
     selected_source_seeds = source_seeds if limit is None else source_seeds[:limit]
+    if require_source_catalog and not selected_source_seeds:
+        return []
     include_library_functions = bool(_dynamic_attr(project, "_inertia_include_library_functions", False))
 
     if not selected_source_seeds or include_library_functions:
@@ -5103,9 +5112,7 @@ def _recover_fast_exe_catalog(
         seen_addrs.add(function.addr)
 
     if recovered:
-        recovered = _rank_function_cfg_pairs_for_display(project, recovered)
-        if limit is not None:
-            recovered = recovered[:limit]
+        recovered = _rank_function_cfg_pairs_for_display(project, recovered)[:limit]
         print(
             "/* quick EXE function discovery found entry/body functions without needing whole-program control-flow recovery. */"
         )

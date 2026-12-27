@@ -69,6 +69,31 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Request only usable discovery evidence, 27 December 2026
+
+The indexed Alias consumer needs a complete binary source-region census.
+Entry and generic scans cannot certify that census. If the ranked pre-entry
+set is empty, stop before either scan for this consumer alone. A program
+whose entry is at the image base cannot have a framed pre-entry seed.
+Retain generic discovery for ordinary display and preserve the independent
+catalog timeout. This follows the idea of selecting work for a consumer
+in [Ghidra's action groups](https://github.com/NationalSecurityAgency/ghidra/blob/c5dfd33d93f7368e8a8b569c18a5d33af834e4f8/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5827-L5869).
+
+For `struct_array_fields@bc31-small`, the earlier `s5` trace spent 34.66 s
+in discovery before the incomplete census refusal. On the same MEDIUM.EXE
+(SHA-256 `9944ca6af201ab25170f127702c526d4d8ce9c1f6225cc67465ae0f8e2385cdb`),
+a single native catalog request now returns the same refusal in 0.8 ms.
+Fresh interpreter plus load and probe took 24.61 s. This is a boundary
+measurement. Both full reruns exceeded the unchanged 120 s decompilation
+budget on a busy host. The second reached passing validation at 1418h
+and 13F3h. Neither produced a new DOS comparison.
+
+Evidence under `.cache/agent-tool-output/` includes `cov-1227/catalog_med.py`,
+`handoff-1227.8dcgTA`, `cov-1227/native-demand1/activation.json` and
+`cov-1227/run-medium_structs-bc31-small-{s5,demand1,demand2}/case-000/`.
+Tests cover an empty set, an incomplete seeded census, display timeout
+propagation and a round trip through an independent project cache.
+
 ### Isolating real CLI processes, 27 December 2026
 
 The unit inventory launched full compiler samples through individual

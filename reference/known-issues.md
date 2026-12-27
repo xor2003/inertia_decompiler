@@ -1,5 +1,14 @@
 # Known issues and acceptance blockers
 
+### MEDIUM.EXE decompilation budget, 27 December 2026
+
+The CLI's indexed Alias consumer now skips discovery work that cannot
+produce a complete source census. On the unchanged `bc31-small` binary,
+the parent still exhausted the 120 s limit under host load (121.45 s and
+120.88 s measured, [evidence](compiler-coverage-plan.md#request-only-usable-discovery-evidence-27-december-2026)).
+Keep this resource outcome separate from the selector proof below. Replay
+the strict row on a quiet machine before attributing any end-to-end speedup.
+
 ### Fast pipeline on the shared host, 27 December 2026
 
 Two `test_list_loop_allocation_and_zero_setup` cases in

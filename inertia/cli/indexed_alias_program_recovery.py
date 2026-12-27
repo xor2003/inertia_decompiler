@@ -72,6 +72,7 @@ def recover_direct_indexed_alias_catalog_8616(
                 low_memory=False,
                 limit=None,
                 seed_calling_conventions_enabled=False,
+                require_source_catalog=True,
             )
     except FunctionGraphOutsideRegionError as exc:
         # No partial census may authorize alias widening. Direct function
@@ -79,7 +80,7 @@ def recover_direct_indexed_alias_catalog_8616(
         log.warning("indexed Alias program context refused: %s", exc)
         return None
     catalog = _source_region_catalog_evidence_8616(evidence_project)
-    if catalog is None or not catalog.complete:
+    if not recovered or catalog is None or not catalog.complete:
         log.warning(
             "indexed Alias program context refused: binary function census incomplete"
         )
