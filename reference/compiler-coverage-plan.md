@@ -69,6 +69,33 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Collecting the architecture checks without starting the CLI, 27 December 2026
+
+Seven static promotion checks loaded the complete decompiler for two
+unselected entrypoint tests. With an isolated source checkout at
+`25d72eaff`, one worker and bytecode writes disabled, collection and
+execution took 229.73 s wall, 154.33 s user and 998076 KiB peak RSS.
+The stack sample caught source compilation in Lowering during import.
+After moving the two imports inside their entrypoint tests the same
+selection took 18.04 s wall, 16.60 s user and 83880 KiB peak RSS.
+Host load varied. This measures one focused test selection only.
+
+The collection control disables both CLI modules and imports the test
+file. It failed before the change and passed afterward. The two new
+modules from the [nested guard repair](#nested-guard-entries-and-shared-ax-definitions-27-december-2026)
+are now in the architecture checker's promoted file list as well as
+the component quality sources. The checks for those paths went from
+two violations to zero. The full architecture scan before the list
+change returned 302 diagnostics. Its other findings remain open.
+
+Logs use the prefix `.cache/agent-tool-output/handoff-1227.`
+The pair of timed checks is `mt31Sa` and `w4n6XU`, with stack sample
+`jhOtyA`. Collection is `dJImOJ` and `uN9sNd`, promotion coverage is
+`nEEXL1` and `G7Ojoc`. Scoped ty passed (`NIN5O1` and `AAGFlA`).
+With the checked extension files available the two CLI tests still
+passed, 88.46 s wall (`sMbwNb`). The expensive imports remain in the
+tests that exercise CLI startup.
+
 ### Nested guard entries and shared AX definitions, 27 December 2026
 
 For `mixed_width_compare@msc51-small`, the outer ladder can enter

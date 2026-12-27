@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,14 @@ import inertia
 import inertia.cli.architecture_runtime_guard as architecture_runtime_guard
 import tools.dev.check_decompiler_architecture as architecture_check
 from inertia import postprocess
+
+
+def test_architecture_collection_is_independent_of_cli_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Static contract tests must remain collectable when the full CLI cannot import."""
+    for name in ("inertia.cli.cli_core", "inertia.cli.cli"):
+        monkeypatch.setitem(sys.modules, name, None)
+    tests = runpy.run_path(str(Path(__file__).with_name("test_decompiler_architecture_check.py")))
+    assert callable(tests["test_cli_core_main_rejects_architecture_violations"])
 
 
 def _actual_pipeline_lanes() -> dict[str, tuple[str, ...]]:

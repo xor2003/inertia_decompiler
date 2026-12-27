@@ -9,8 +9,6 @@ from pathlib import Path
 import pytest
 
 import inertia.cli.architecture_runtime_guard as architecture_runtime_guard
-import inertia.cli.cli as cli
-import inertia.cli.cli_core as cli_core
 import tools.dev.check_changed_non_test_types as check_changed_non_test_types
 import tools.dev.check_decompiler_architecture as arch_check
 import tools.dev.test_ownership_manifest as test_ownership_manifest
@@ -7709,6 +7707,9 @@ def test_decompile_entrypoints_stop_on_wrong_layer_import(tmp_path):
 
 
 def test_cli_core_main_rejects_architecture_violations(monkeypatch):
+    """Only an entrypoint test should need the full CLI dependency graph."""
+    import inertia.cli.cli_core as cli_core
+
     violation = arch_check.ArchitectureViolation(
         path="angr_platforms/angr_platforms/X86_16/decompiler_postprocess_new.py",
         rule="postprocess-protected-import",
@@ -7730,6 +7731,9 @@ def test_cli_core_main_rejects_architecture_violations(monkeypatch):
 
 def test_cli_main_proxy_patch_does_not_replace_owner(monkeypatch):
     """Compatibility monkeypatches must not turn the owner entrypoint recursive."""
+    import inertia.cli.cli as cli
+    import inertia.cli.cli_core as cli_core
+
     owner_main = cli_core.main
 
     def fake_main(_argv=None):
