@@ -111,9 +111,9 @@ def _drop_unverified_outputs_8616(cohort: Path, recorded: Path | None) -> None:
 
 
 def _verified_cache_hit_8616(
-    *, receipt_path: Path, source: Path, cache: Path, cohort: Path, identity: dict,
-) -> tuple[Path | None, Path | None]:
-    """Return ``(hit, recorded)`` binding the artifact only on full agreement.
+    *, receipt_path: Path, source: Path, cache: Path, cohort: Path, identity: dict[str, Any],
+) -> tuple[dict[str, Any] | None, Path | None]:
+    """Return the complete verified manifest and the confined path for cleanup.
 
     Every authoritative identity field — module, schema, source digest, ABI,
     cython, compiler, flags, pipe support and directives — must match before
@@ -124,7 +124,9 @@ def _verified_cache_hit_8616(
     """
     try:
         receipt = json.loads(receipt_path.read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(receipt, dict):
         return None, None
     recorded: Path | None = None
     extension = receipt.get("extension")
@@ -132,17 +134,25 @@ def _verified_cache_hit_8616(
         candidate = cache / extension
         if _recorded_inside_cohort_8616(cohort, candidate):
             recorded = candidate
-    valid = receipt.get("receipt_schema") == 1
-    if valid:
-        for field, expected in identity.items():
-            if receipt.get(field) != expected:
-                valid = False
-                break
-    if valid and recorded is not None:
-        valid = recorded.is_file() and _digest(recorded) == receipt.get("extension_sha256")
-    elif valid:
-        valid = False
-    return (recorded if valid else None), recorded
+    if recorded is None or not _matches_build_identity(receipt, identity):
+        return None, recorded
+    if not recorded.is_file():
+        return None, recorded
+    digest = _digest(recorded)
+    if digest != receipt.get("extension_sha256") or _digest(source) != identity["source_sha256"]:
+        return None, recorded
+    return {**identity, "extension": extension, "extension_sha256": digest}, recorded
+
+
+def _matches_build_identity(receipt: dict[str, Any], identity: dict[str, Any]) -> bool:
+    """Require the declared receipt version and all build inputs with their JSON types."""
+    schema = receipt.get("receipt_schema")
+    if type(schema) is not int or schema != 1:
+        return False
+    return all(
+        field in receipt and type(receipt[field]) is type(expected) and receipt[field] == expected
+        for field, expected in identity.items()
+    )
 
 
 def _publish_active_manifest_8616(cache: Path, identity: dict) -> None:
@@ -195,12 +205,12 @@ def build(
             receipt_path=cohort / "receipt.json", source=source, cache=cache,
             cohort=cohort, identity=identity,
         )
-        if hit is not None:
+        if hit is not None and recorded is not None:
             # A verified hit still publishes the active manifest for this
             # module — consumers resolving it must find the requested module,
             # not whichever one built most recently.
-            _publish_active_manifest_8616(cache, identity)
-            return hit
+            _publish_active_manifest_8616(cache, hit)
+            return recorded
         _drop_unverified_outputs_8616(cohort, recorded)
     # Keep setuptools and the Cython compiler off the verified-hit path.
     from Cython.Build import cythonize

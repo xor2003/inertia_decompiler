@@ -12,7 +12,8 @@ import shutil
 
 import pytest
 
-from tools.dev.build_cython_vex import _compile_args, _pipe_supported, build
+from inertia.native_bundle import verified_bundle_directory
+from tools.dev.build_cython_vex import _compile_args, _pipe_supported, _verified_cache_hit_8616, build
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SKIP_NATIVE_BUILD_TESTS") == "1",
@@ -159,7 +160,7 @@ def test_escaping_extension_path_never_accepted_or_unlinked(tmp_path):
     body["extension_sha256"] = hashlib.sha256(b"foreign-bytes").hexdigest()
     receipt_path.write_text(json.dumps(body, indent=2) + "\n")
 
-    from tools.dev.build_cython_vex import _drop_unverified_outputs_8616, _verified_cache_hit_8616
+    from tools.dev.build_cython_vex import _drop_unverified_outputs_8616
 
     cohort = receipt_path.parent
     identity = {k: v for k, v in body.items() if k not in ("receipt_schema", "built_epoch_s", "extension", "extension_sha256")}
@@ -182,6 +183,7 @@ def test_active_manifest_refreshed_on_hit(tmp_path):
     source_b = tmp_path / "mod_bbb.py"
     source_b.write_text(_TINY.replace("42", "43"))
     build(source=source_a, module="mod_aaa", cache=cache)
+    cold_manifest = (cache / "active.json").read_bytes()
     build(source=source_b, module="mod_bbb", cache=cache)
     active = json.loads((cache / "active.json").read_text())
     assert active["module"] == "mod_bbb"
@@ -189,6 +191,33 @@ def test_active_manifest_refreshed_on_hit(tmp_path):
     active = json.loads((cache / "active.json").read_text())
     assert active["module"] == "mod_aaa"
     assert hit.name.startswith("mod_aaa")
+    assert verified_bundle_directory(cache / "active.json", cache, source_a, "mod_aaa") == hit.parent
+    assert (cache / "active.json").read_bytes() == cold_manifest
+
+
+@pytest.mark.parametrize("contents", [b"[]", b"null", b"false", b"1", bytes([255])])
+def test_invalid_receipt_cannot_activate_a_native_extension(tmp_path, contents: bytes) -> None:
+    """Malformed receipts carry neither a usable build nor a safe removal path."""
+    receipt = tmp_path / "receipt.json"
+    receipt.write_bytes(contents)
+    assert _verified_cache_hit_8616(
+        receipt_path=receipt, source=tmp_path / "a.py", cache=tmp_path, cohort=tmp_path, identity={},
+    ) == (None, None)
+
+
+def test_boolean_receipt_schema_cannot_authorize_reuse(tmp_path) -> None:
+    """JSON true must not be confused with a version-one build receipt."""
+    artifact = tmp_path / "a.so"
+    artifact.write_bytes(b"native")
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({
+        "receipt_schema": True, "extension": artifact.name, "extension_sha256": _digest(artifact),
+    }))
+    hit, recorded = _verified_cache_hit_8616(
+        receipt_path=receipt, source=tmp_path / "a.py", cache=tmp_path, cohort=tmp_path, identity={},
+    )
+    assert hit is None
+    assert recorded == artifact
 
 
 def test_pipe_probe_accepts_real_cc():
