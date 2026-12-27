@@ -69,6 +69,31 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Avoiding a redundant Alias census in direct workers, 27 December 2026
+
+For `globals_statics@msc51-small`, the STORE entry at 11E8h completed
+as a runtime helper after preparing indexed Alias evidence it never
+consumed. The CLI now snapshots caller evidence first and prepares this
+census only for a request continuing to body recovery. The original
+deadline and the graph ownership check still apply. A requester cannot
+supply its own proof of the graph being restored.
+
+* One direct process, same STORE.EXE and signature bytes, local hints off,
+  fresh output directories, normal caches retained. The helper took
+  101.25 s before and 15.54 s after, both with validation passed
+  (`handoff-1227.T8Kr3a`, `D3RkQt`). This is a single pair on a shared
+  host. It does not prove independent startup equivalence.
+* The unchanged 120 s sweep went from timeout at 120.18 s to completion
+  in 117.77 s. The three application fragments were byte-identical
+  between attempts. The second run reported clean validation for all
+  four functions including the helper. The build then exposed unresolved
+  global storage at link time. See [known issues](known-issues.md).
+  This adds no accepted round trip.
+* Focused native checks passed 28 tests in 24.20 s, including the
+  snapshot, deadline, body and cache refusal controls. After tightening
+  the refusal count assertion the cache file passed all nine again.
+  Full gates remain open.
+
 ### Selecting a record on a loop exit, 27 December 2026
 
 A six-byte table scan lost the index selected on its final iteration.

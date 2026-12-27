@@ -1,5 +1,24 @@
 # Known issues and acceptance blockers
 
+### STORE rebuild lacks data definitions, 27 December 2026
+
+The single-case second24 run `globals_statics@msc51-small`
+(`.cache/agent-tool-output/cov-1227/run-storage_classes-msc51-small-solo2`)
+now reaches MS C 5.10 and LINK 3.65. The original exits 255. The
+generated code compiled, but LINK returned L2029 for both `_g_0044`
+and `_g_0048`. The EXE left by this failed link is inadmissible.
+The prior run (`-solo1`) timed out with only the helper result missing.
+The three application fragments agree byte for byte across those runs.
+The rebuilt executable has no execution or comparison evidence.
+
+Check Lowering's global bindings and the DOS runtime's initialized data
+together. In the emitted 1110h function, the store to `g_0048` and
+the read through DS:0048 must alias. A separate C variable would split
+that storage. Prove the segment and initial contents from the binary
+and launch evidence. Verify shared writes and reads, reject missing
+evidence, then replay the original case. Scoped ty still reports 292
+existing CLI core diagnostics. The touched test modules check cleanly.
+
 ### STORE call result and stack assignment, 27 December 2026
 
 `globals_statics@msc51-small` produced STORE.EXE with SHA-256

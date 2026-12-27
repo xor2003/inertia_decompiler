@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import angr
 import networkx as nx
 import pytest
+from angr.codenode import BlockNode
 
 import inertia.cli.cache as cache_module
 import inertia.cli.direct_indexed_alias_local_cache as local_cache
@@ -17,6 +18,11 @@ import inertia.ir.entry_domain_call_preservation as resolution_owner
 import inertia.ir.function_ssa_registry as function_ssa_registry
 from inertia.cli.direct_indexed_alias_local_cache import (
     build_cached_direct_indexed_alias_local_evidence_8616,
+)
+from inertia.cli.function_ir_ssa_cache import (
+    FunctionIRSSACacheFailure8616,
+    FunctionIRSSACacheVerdict8616,
+    hydrate_function_ir_ssa_catalog_8616,
 )
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.lowering.global_object_program_requirement import (
@@ -63,6 +69,14 @@ def _function() -> object:
     )
 
 
+def _registered_function(project: angr.Project) -> object:
+    """Expose the exact block to the source revision check on both projects."""
+    function = project.kb.functions.function(addr=0x1000, create=True)
+    assert function is not None
+    function._register_node(True, BlockNode(0x1000, len(_INDEXED_FUNCTION)))
+    return function
+
+
 def test_fresh_direct_project_hydrates_ir_ssa_before_local_alias_build(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -84,18 +98,25 @@ def test_fresh_direct_project_hydrates_ir_ssa_before_local_alias_build(
     first_project = _project()
     first = build_cached_direct_indexed_alias_local_evidence_8616(
         first_project,
-        _function(),
+        _registered_function(first_project),
     )
     second_project = _project()
     second = build_cached_direct_indexed_alias_local_evidence_8616(
         second_project,
-        _function(),
+        _registered_function(second_project),
     )
 
     assert first.closed
     assert second.closed
     assert raw_build_projects == [first_project]
     assert second_project not in raw_build_projects
+
+    # A matching graph supplied only by the requester cannot authorize reuse.
+    missing_owner = hydrate_function_ir_ssa_catalog_8616(_project(), (_function(),))
+    assert isinstance(missing_owner.results, tuple)
+    refused, = missing_owner.results
+    assert refused.verdict is FunctionIRSSACacheVerdict8616.REFUSED
+    assert refused.failure is FunctionIRSSACacheFailure8616.RESTORATION_UNVERIFIED
 
 
 def test_local_alias_deadline_scope_restores_prior_deadline(
@@ -237,7 +258,9 @@ def test_expiry_during_hydration_refuses_without_alias_or_cache_work(
 
     assert evidence.closed
     assert evidence.stats.failure_count == 1
-    assert evidence.refusals[0].failure is (
+    assert isinstance(evidence.refusals, tuple)
+    refusal, = evidence.refusals
+    assert refusal.failure is (
         local_cache.IndexedAliasProgramFailureKind8616.IR_BUILD_FAILED
     )
     assert calls == ["hydrate"]

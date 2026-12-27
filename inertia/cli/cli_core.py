@@ -7902,22 +7902,13 @@ class _DirectAddrCliRun8616:
 
     @cython.ccall
     def _phase_direct_fast_probe_8616(self) -> int | None:
-        """Run an extracted `_run_direct_addr_cli_8616` phase; return an exit code to abort."""
+        """Bind call target and neighbor evidence before the worker snapshot."""
         _call_target_lp8616: object
         if self.project.arch.name == "86_16":
             attach_direct_target_argument_evidence_context_8616(
                 self.project,
                 self.direct_project,
                 function_original_addr(self.func),
-            )
-            prepare_direct_indexed_alias_program_context_8616(
-                self.project,
-                self.direct_project,
-                self.func,
-                timeout=self.args.timeout,
-                window=self.args.window,
-                binary_path=self.args.binary,
-                deadline=self.direct_addr_deadline,
             )
             if time.monotonic() >= self.direct_addr_deadline:
                 self._enforce_direct_addr_budget_timeout()
@@ -7931,6 +7922,28 @@ class _DirectAddrCliRun8616:
                         binary_path=self.args.binary,
                     )
         return None
+    @cython.ccall
+    def _prepare_direct_body_aliases_8616(self) -> int | None:
+        """Prepare indexed evidence only for requests continuing into body recovery.
+
+        Caller evidence is also consumed by terminal worker results. The alias
+        census belongs to the body pipeline and its cache admission checks.
+        """
+        if self.project.arch.name == "86_16":
+            prepare_direct_indexed_alias_program_context_8616(
+                self.project,
+                self.direct_project,
+                self.func,
+                timeout=self.args.timeout,
+                window=self.args.window,
+                binary_path=self.args.binary,
+                deadline=self.direct_addr_deadline,
+            )
+            if time.monotonic() >= self.direct_addr_deadline:
+                self._enforce_direct_addr_budget_timeout()
+                return 4
+        return None
+
     @cython.ccall
     def _phase_direct_helper_model_8616(self) -> int | None:
         """Run an extracted `_run_direct_addr_cli_8616` phase; return an exit code to abort."""
@@ -8438,7 +8451,7 @@ class _DirectAddrCliRun8616:
         _rc = self._phase_direct_helper_model_8616()
         if _rc is not None:
             return _rc
-        return None
+        return self._prepare_direct_body_aliases_8616()
     @cython.ccall
     def _snapshot_clean_worker_caller_return_evidence_8616(self) -> None:
         """Bind the final caller-return evidence snapshot for clean-worker lanes.

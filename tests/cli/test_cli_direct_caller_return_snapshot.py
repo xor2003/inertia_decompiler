@@ -13,6 +13,7 @@ from __future__ import annotations
 import typing
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -67,6 +68,8 @@ def _drive_parts_0_to_3(
     hydrated: dict[int, CallerReturnUseEvidence8616],
     selected: CallerReturnUseEvidence8616,
     neighbor: CallerReturnUseEvidence8616,
+    terminal_payload: str | None = None,
+    exhaust_budget: bool = False,
 ) -> tuple[_DirectAddrCliRun8616, object, list[tuple[object, int]]]:
     """Drive the real part0-part3 phase API against a narrow mocked boundary.
 
@@ -154,9 +157,18 @@ def _drive_parts_0_to_3(
     monkeypatch.setattr(
         cli_core, "attach_direct_target_argument_evidence_context_8616", lambda *_a, **_k: None
     )
-    monkeypatch.setattr(
-        cli_core, "prepare_direct_indexed_alias_program_context_8616", lambda *_a, **_k: None
-    )
+    budget_stop = Mock()
+    monkeypatch.setattr(cli_core._DirectAddrCliRun8616, "_enforce_direct_addr_budget_timeout", budget_stop)
+    clock = Mock()
+    clock.monotonic.return_value = 0
+    monkeypatch.setattr(cli_core, "time", clock)
+
+    def build_body(*args: object, **kwargs: object) -> None:
+        if exhaust_budget:
+            clock.monotonic.return_value = kwargs["deadline"]
+
+    prepare = Mock(side_effect=build_body)
+    monkeypatch.setattr(cli_core, "prepare_direct_indexed_alias_program_context_8616", prepare)
     monkeypatch.setattr(cli_core, "function_original_addr", lambda f: f.addr)
     monkeypatch.setattr(
         cli_core,
@@ -164,7 +176,9 @@ def _drive_parts_0_to_3(
         lambda _func: [SimpleNamespace(target_addr=_NEIGHBOR_ADDR, return_addr=0x3010)],
     )
     monkeypatch.setattr(cli_core, "_apply_binary_specific_annotations", lambda *_a, **_k: None)
-    monkeypatch.setattr(cli_core, "_try_emit_known_runtime_helper_c", lambda *, name: None)
+    monkeypatch.setattr(cli_core, "_try_emit_known_runtime_helper_c", lambda *, name: terminal_payload)
+    emit = Mock(return_value=True)
+    monkeypatch.setattr(cli_core, "_complete_serial_clean_worker_result_8616", emit)
 
     evidence_by_target = {_CANONICAL_ADDR: selected, _NEIGHBOR_ADDR: neighbor}
     record_calls: list[tuple[object, int]] = []
@@ -183,7 +197,24 @@ def _drive_parts_0_to_3(
     assert run.run_8616_part0_8616() is None
     assert run.run_8616_part1_8616() is None
     assert run.run_8616_part2_8616() is None
-    assert run.run_8616_part3_8616() is None
+    status = run.run_8616_part3_8616()
+    if terminal_payload is None:
+        if exhaust_budget:
+            assert status == 4
+            budget_stop.assert_called_once_with()
+        else:
+            assert status is None
+            budget_stop.assert_not_called()
+        emit.assert_not_called()
+        prepare.assert_called_once_with(
+            project, run.direct_project, func, timeout=args.timeout,
+            window=args.window, binary_path=args.binary, deadline=run.direct_addr_deadline,
+        )
+    else:
+        assert status == 0
+        emit.assert_called_once_with(run.helper_result, project=run.direct_project)
+        assert run.helper_result.payload == terminal_payload
+        prepare.assert_not_called()
     return run, project, record_calls
 
 
@@ -230,6 +261,7 @@ def test_snapshot_carries_hydrated_selected_and_neighbor_facts(
         neighbor=neighbor_ev,
     )
     snapshot = run.clean_worker_caller_return_evidence_by_addr
+    assert isinstance(snapshot, dict)
     assert snapshot[_HYDRATED_ADDR] is hydrated_ev
     assert snapshot[_CANONICAL_ADDR] is selected_ev
     assert snapshot[_NEIGHBOR_ADDR] is neighbor_ev
@@ -271,6 +303,7 @@ def test_snapshot_retains_unknown_evidence_verbatim(
         neighbor=neighbor_ev,
     )
     snapshot = run.clean_worker_caller_return_evidence_by_addr
+    assert isinstance(snapshot, dict)
     assert snapshot[_HYDRATED_ADDR] is refused_ev
     assert snapshot[_HYDRATED_ADDR].verdict is CallerReturnUseVerdict8616.UNKNOWN
 
@@ -305,6 +338,7 @@ def test_snapshot_is_isolated_from_later_registry_writes(
         neighbor=neighbor_ev,
     )
     snapshot = run.clean_worker_caller_return_evidence_by_addr
+    assert isinstance(snapshot, dict)
     late_ev = _evidence(_LATE_ADDR)
     record_caller_return_use_evidence_8616(project, _LATE_ADDR, late_ev)
 
@@ -319,3 +353,28 @@ def test_snapshot_is_isolated_from_later_registry_writes(
     )
     assert _LATE_ADDR not in payload
     assert payload[_NEIGHBOR_ADDR] is neighbor_ev
+
+def test_terminal_result_preserves_caller_snapshot_without_body_analysis(
+    monkeypatch: pytest.MonkeyPatch, source_cli_core: ModuleType,
+) -> None:
+    """A completed direct result consumes no indexed body or callee census."""
+    selected = _evidence(_CANONICAL_ADDR)
+    neighbor = _evidence(_NEIGHBOR_ADDR)
+    run, _, _ = _drive_parts_0_to_3(
+        monkeypatch, source_cli_core, rebased_project=True, hydrated={},
+        selected=selected, neighbor=neighbor, terminal_payload="/* complete */",
+    )
+    snapshot = run.clean_worker_caller_return_evidence_by_addr
+    assert isinstance(snapshot, dict)
+    assert snapshot[_CANONICAL_ADDR] is selected
+    assert snapshot[_NEIGHBOR_ADDR] is neighbor
+
+def test_body_request_cannot_continue_after_alias_budget_expires(
+    monkeypatch: pytest.MonkeyPatch, source_cli_core: ModuleType,
+) -> None:
+    """Keep the original deadline and abort before body recovery at equality."""
+    _drive_parts_0_to_3(
+        monkeypatch, source_cli_core, rebased_project=False, hydrated={},
+        selected=_evidence(_CANONICAL_ADDR), neighbor=_evidence(_NEIGHBOR_ADDR),
+        exhaust_budget=True,
+    )
