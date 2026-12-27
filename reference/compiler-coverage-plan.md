@@ -69,6 +69,32 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Near calls inside displacement bytes, 27 December 2026
+
+The strict `struct_array_fields` scans treated the same E8 operand byte
+as evidence from both the tracer and the opcode scan. The frontend now
+walks direct paths from the executable entry, including callee entries
+and continuations. All three seed consumers share the operand exclusions.
+A separately reached CALL survives, as do undecoded regions, relocation
+evidence and independent calls to the same target. This is a candidate
+filter. It does not prove an instruction unreachable or authorize DCE.
+
+Three false entry regressions failed before the change. Discovery and
+region checks passed 92 in native mode (9.20 s), including a real call
+and MZ window in place of a source-only monkeypatch. The revised ranking
+fixture and eight boundary checks also passed in source mode (22.91 s).
+Startup architecture and Pyright on the new files passed. On the existing
+discovery module Ruff still reports 19 findings, ty 389 diagnostics
+(417 on the previous file). Fresh strict runs retained the original
+EXE hashes and stable inputs. Under `.cache/agent-tool-output/cov-1227/`:
+
+| Run | Resolved | Remaining |
+| --- | --- | --- |
+| `run-medium_structs-msc51-small-s3` | No 11f5 entry or unresolved inertia_flags. DOS rebuild ran. | 255 vs 3, indexed comparison, 48.94 s |
+| `run-medium_structs-bc31-small-s2` | No 144c/148c entries. All four application functions emitted. | Three conflicting declarations, 67.51 s |
+
+These cells remain outside the accepted count.
+
 ### An exit value inside the loop, 27 December 2026
 
 In `medium_structs` the search loop assigns the failure result before

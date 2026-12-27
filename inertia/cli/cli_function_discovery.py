@@ -140,6 +140,7 @@ from inertia.frontend.x86_16.frontend_function_boundary import (
 from inertia.frontend.x86_16.frontend_indirect_jump_targets import (
     collect_constant_indirect_jump_edges_8616 as collect_constant_indirect_jump_edges_8616,
 )
+from inertia.frontend.x86_16.frontend_near_call_seeds import near_call_seed_evidence_8616
 
 if _cli_compat_typing.TYPE_CHECKING:
     from inertia.frontend.x86_16.frontend_instruction_reachability import (
@@ -751,12 +752,17 @@ def _seed_scan_windows(project: angr.Project) -> object:
 
 def _entry_window_seed_targets(
     project: angr.Project,
-    code: object,
+    code: bytes,
     *,
     linked_base: cython.longlong,
     entry_window: cython.longlong = 0x200,
-) -> object:
-    def _impl() -> object:
+    excluded_calls: frozenset[int] | None = None,
+) -> set[int]:
+    """Collect startup calls after ruling out decoded operand bytes."""
+    def _impl() -> set[int]:
+        excluded = excluded_calls
+        if excluded is None:
+            excluded = near_call_seed_evidence_8616(code, project.entry - linked_base).excluded
         start = max(linked_base, project.entry)
         end = min(linked_base + len(code), project.entry + max(1, entry_window))
         if start >= end:
@@ -768,7 +774,7 @@ def _entry_window_seed_targets(
         for offset in range(start_offset, end_offset):
             opcode = code[offset]
             callsite = linked_base + offset
-            if opcode == 0xE8 and offset + 2 < len(code):
+            if opcode == 0xE8 and offset not in excluded and offset + 2 < len(code):
                 rel = int.from_bytes(code[offset + 1 : offset + 3], "little", signed=True)
                 entry_targets.add(callsite + 3 + rel)
             elif opcode == 0x9A and offset + 4 < len(code):
@@ -3900,16 +3906,19 @@ def _relocation_seed_targets(
 
 @dataclasses.dataclass(frozen=True, )
 class _SeedTrace16:
-    call_targets: object
-    jump_targets: object
+    """Resolved near and far candidates from possible instruction starts."""
+
+    call_targets: frozenset[int]
+    jump_targets: frozenset[int]
 
 
 def trace_16bit_seed_candidates(
     project: angr.Project,
-    code: object,
+    code: bytes,
     *,
     linked_base: cython.longlong,
     windows: Sequence[tuple[cython.longlong, cython.longlong]],
+    excluded_calls: frozenset[int] | None = None,
 ) -> _SeedTrace16:
     """Collect lightweight call/jump seed candidates from 16-bit code bytes."""
 
@@ -3920,8 +3929,13 @@ def trace_16bit_seed_candidates(
         call_targets: set[cython.longlong] = set()
         jump_targets: set[cython.longlong] = set()
 
+        excluded = excluded_calls
+        if excluded is None:
+            excluded = near_call_seed_evidence_8616(code, project.entry - linked_base).excluded
         # near call rel16 / near jmp rel16
         for off in range(max(0, len(code) - 2)):
+            if off in excluded:
+                continue
             _record_near_transfer_seed_8616(code, off, linked_base, _window_contains, call_targets, jump_targets)
 
         # far call ptr16:16
@@ -4038,7 +4052,7 @@ def _seed_ranking_cache_key(
             "entry": _dynamic_attr(project, "entry", None),
             "linked_base": linked_base,
             "max_addr": max_addr,
-            "ranking_policy": "strong-non-library-v2",
+            "ranking_policy": "strong-non-library-v3",
             "include_library_functions": bool(include_library_functions),
             "metadata": metadata_fingerprint,
         },
@@ -4080,18 +4094,20 @@ def _collect_neighbor_targets_for_seed_ranking(project: angr.Project, code: obje
 
 @cython.ccall
 def _scan_opcode_seed_targets_8616(
-    code: object,
+    code: bytes,
     *,
     linked_base: cython.longlong,
     consider: Callable[[int, int], None],
+    excluded_calls: frozenset[int],
 ) -> tuple[set[cython.longlong], set[cython.longlong], set[cython.longlong]]:
+    """Gather possible targets without promoting operand bytes as calls."""
     canonical: object
     near_call_targets: set[cython.longlong] = set()
     far_call_targets: set[cython.longlong] = set()
     prologue_targets: set[cython.longlong] = set()
     for offset in range(len(code) - 2):
         opcode = code[offset]
-        if opcode == 0xE8:
+        if opcode == 0xE8 and offset not in excluded_calls:
             rel = int.from_bytes(code[offset + 1 : offset + 3], "little", signed=True)
             callsite = linked_base + offset
             target = callsite + 3 + rel
@@ -4270,7 +4286,7 @@ class _ExeSeedCtx8616:
     binary_path: object
     max_addr: cython.longlong
     linked_base: cython.longlong
-    code: object
+    code: bytes
     seed_windows: object
     entry_window_targets: object
     source_region_start: int | None
@@ -4281,6 +4297,7 @@ class _ExeSeedCtx8616:
     lib_functions: cython.bint
     cache_key: object
     cached_addrs: object
+    excluded_calls: frozenset[int] = frozenset()
 
 
 @cython.dataclasses.dataclass
@@ -4336,7 +4353,10 @@ def _exe_seed_context_8616(
     except KeyError:
         return None
     seed_windows = _seed_scan_windows(project)
-    entry_window_targets = _entry_window_seed_targets(project, code, linked_base=linked_base)
+    excluded_calls = near_call_seed_evidence_8616(code, project.entry - linked_base).excluded
+    entry_window_targets = _entry_window_seed_targets(
+        project, code, linked_base=linked_base, excluded_calls=excluded_calls,
+    )
     pre_entry_start_targets = tuple(
         target
         for target in iter(entry_window_targets)
@@ -4358,6 +4378,7 @@ def _exe_seed_context_8616(
         bool(lib_functions),
         cache_key,
         cached_addrs,
+        excluded_calls,
     )
 
 
@@ -4412,6 +4433,7 @@ def _collect_ranked_seed_state_8616(project: angr.Project, ctx: _ExeSeedCtx8616)
         ctx.code,
         linked_base=ctx.linked_base,
         windows=ctx.seed_windows,
+        excluded_calls=ctx.excluded_calls,
     )
     _consider_tracer_targets_8616(ctx, tracer, _consider)
 
@@ -4419,6 +4441,7 @@ def _collect_ranked_seed_state_8616(project: angr.Project, ctx: _ExeSeedCtx8616)
         ctx.code,
         linked_base=ctx.linked_base,
         consider=_consider,
+        excluded_calls=ctx.excluded_calls,
     )
 
     relocation_control_targets, relocation_pointer_targets = _relocation_seed_targets(

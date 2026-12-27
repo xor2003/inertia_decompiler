@@ -8459,3 +8459,12 @@ still picks only BX from BX+SI even though SI holds the pointer.
 The strict linker reports L2029 for inertia_flags in sub_11f5. Inspect
 the putative call at 0x11f1 inside the immediate store at 0x11ef before
 adding runtime state. Borland has similar candidates at 0x144c and 0x148c.
+
+The [near-call seed correction](compiler-coverage-plan.md#near-calls-inside-displacement-bytes-27-december-2026)
+removed 11f5, 144c and 148c in strict runs. E8 at 11f1/1448 belongs to
+a BP displacement. E8 at 14d1 is the displacement of a short jump.
+MS C now executes and reaches exit 3 (wrong search index, 718748 KiB
+peak). Borland reaches the recompiler (645192 KiB peak). DMEDI01.C
+declares 13c2, 13f3 and 1418 twice with conflicting return or argument
+types on lines 103–105 and 113–115. Check prototype ownership before
+retesting the accumulator. Neither strict cell is accepted.

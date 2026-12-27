@@ -3456,7 +3456,9 @@ def test_discover_ranked_binary_offsets_auto_falls_back_to_angr_when_rizin_unava
 
 def test_rank_exe_function_seeds_prefers_bounded_metadata_spans_over_tiny_entry_targets(monkeypatch, tmp_path):
     binary = tmp_path / "sample.exe"
-    code = b"\x90" * 0x200
+    # Use the same actual entry call and MZ window in source and Cython.
+    code = bytes.fromhex("e8 0d 00 c3").ljust(0x10, b"\x90") + b"\x40\xc3"
+    code = code.ljust(0x200, b"\x90")
     binary.write_bytes(code)
     metadata = LSTMetadata(
         data_labels={},
@@ -3473,13 +3475,12 @@ def test_rank_exe_function_seeds_prefers_bounded_metadata_spans_over_tiny_entry_
             main_object=SimpleNamespace(
                 binary=binary,
                 linked_base=0x1000,
+                mz_segment_spans=(SimpleNamespace(start_linear=0x1000, end_linear=0x1200),),
                 max_addr=0x1000 + len(code) - 1,
                 memory=SimpleNamespace(load=lambda *_args, **_kwargs: code),
             )
         ),
     )
-    monkeypatch.setattr(decompile, "_seed_scan_windows", lambda _project, **_kwargs: [(0x1000, 0x1200)])
-    monkeypatch.setattr(decompile, "_entry_window_seed_targets", lambda *_args, **_kwargs: {0x1010})
     monkeypatch.setattr(decompile, "_linear_disassembly", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(
         decompile,
