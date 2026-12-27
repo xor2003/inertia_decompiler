@@ -29,24 +29,43 @@ _BASE_ADDR = 0x10000
 _GAP_BACKER_OFFSET = 0x20
 
 
-def _write_tiny_mz(path: Path, image: bytes) -> Path:
+def _write_tiny_mz(path: Path, image: bytes, *, entry_ip: int) -> Path:
     header = bytearray(0x40)
     header[0:2] = b"MZ"
     header[0x08:0x0A] = (4).to_bytes(2, "little")  # header_paragraphs
+    header[0x14:0x16] = entry_ip.to_bytes(2, "little")
     path.write_bytes(bytes(header) + image)
     return path
 
 
-def _mz_project(tmp_path: Path) -> angr.Project:
-    sample = _write_tiny_mz(
-        tmp_path / "tiny.exe", bytes(index & 0xFF for index in range(_IMAGE_LEN))
-    )
+def _mz_project(tmp_path: Path, *, entry_ip: int = 0x40) -> angr.Project:
+    """Make every object reader reach guest bytes, including the pre-entry scan."""
+    image = bytearray(b"\x90" * _IMAGE_LEN)
+    image[0x20:0x25] = bytes.fromhex("55 8b ec 5d c3")
+    image[0x40:0x44] = bytes.fromhex("e8 dd ff c3")
+    sample = _write_tiny_mz(tmp_path / "tiny.exe", bytes(image), entry_ip=entry_ip)
     project = angr.Project(sample, main_opts={"base_addr": _BASE_ADDR})
     main_object = project.loader.main_object
     assert isinstance(main_object, DOSMZ)
+    assert project.entry == _BASE_ADDR + entry_ip
     assert main_object.linked_base == _BASE_ADDR
     assert main_object.max_addr == _BASE_ADDR + _IMAGE_LEN - 1
     return project
+
+
+def test_pre_entry_reader_reaches_the_framed_helper(tmp_path: Path) -> None:
+    """The fixture admits a real helper on the same path as the failure controls."""
+    project = _mz_project(tmp_path)
+    assert discovery._rank_pre_entry_source_function_seeds_8616(project) == [_BASE_ADDR + 0x20]
+
+
+def test_entry_at_image_start_requires_no_pre_entry_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a prefix the ranker must stop before requesting memory."""
+    project = _mz_project(tmp_path, entry_ip=0)
+    monkeypatch.setattr(type(project.loader.main_object.memory), "load", _defective_load)
+    assert discovery._rank_pre_entry_source_function_seeds_8616(project) == []
 
 
 def _gap_backed_clemory(arch: archinfo.Arch) -> Clemory:
