@@ -3,7 +3,14 @@
 from types import SimpleNamespace
 
 import pytest
-from angr.analyses.decompiler.structured_codegen.c import CFunction, CFunctionCall, CVariable
+from angr.analyses.decompiler.structured_codegen.c import (
+    CFunction,
+    CFunctionCall,
+    CGoto,
+    CLabel,
+    CStatements,
+    CVariable,
+)
 from angr.sim_type import SimTypeChar, SimTypeFunction
 from angr.sim_variable import SimStackVariable
 
@@ -13,6 +20,7 @@ from inertia.lowering.stack_variable_coordinates import (
     stack_variable_coordinate_registry_8616,
 )
 from inertia.postprocess.decompiler_postprocess_stage import (
+    _clone_codegen_for_validation_summary_8616,
     _restore_codegen_cfunc,
     _restore_codegen_inertia_metadata_8616,
     _snapshot_codegen_cfunc,
@@ -29,6 +37,7 @@ class SharedCall(CFunctionCall):
 def test_rollback_keeps_exact_coordinate_of_renamed_anonymous_stack_variable():
     _, codegen, _ = _surface()
     prototype = SimTypeFunction([], SimTypeChar()).with_arch(codegen.project.arch)
+    assert isinstance(prototype, SimTypeFunction)
     codegen.cfunc = CFunction(
         0x22AA, "sample", prototype, [], codegen.cfunc.statements, {},
         SimpleNamespace(), codegen=codegen,
@@ -51,6 +60,8 @@ def test_rollback_keeps_exact_coordinate_of_renamed_anonymous_stack_variable():
         restored, unrelated = codegen.cfunc.statements.statements
         assert not codegen.cfunc.tags
         assert restored.variable is not original
+        assert isinstance(restored.variable, SimStackVariable)
+        assert isinstance(unrelated.variable, SimStackVariable)
         assert machine_bp_offset_for_stack_variable_8616(codegen, restored.variable) == -1
         assert stack_variable_coordinate_registry_8616(codegen).for_variable(unrelated.variable) is None
 
@@ -113,3 +124,48 @@ def test_wrong_root_does_not_rebind_old_metadata():
     assert not any("rollback_call" in key for key in second.statements.tags)
     _restore_codegen_inertia_metadata_8616(codegen, metadata)
     assert id(live_call) not in codegen._inertia_callsite_summaries
+
+
+def _label_surface(*, registered=True):
+    _, codegen, _ = _surface()
+    prototype = SimTypeFunction([], SimTypeChar()).with_arch(codegen.project.arch)
+    assert isinstance(prototype, SimTypeFunction)
+    key = (0x22B0, 1)
+    tags = {"ins_addr": key[0], "block_idx": key[1]}
+    label = CLabel("shared", codegen=codegen, tags=tags)
+    jump = CGoto(*key, codegen=codegen)
+    statements = CStatements([jump, label], codegen=codegen)
+    codegen.cfunc = CFunction(0x22AA, "sample", prototype, [], statements, {}, SimpleNamespace(), codegen=codegen)
+    codegen.map_addr_to_label = {key: label if registered else CLabel("other", codegen=codegen, tags=tags)}
+    return codegen, key, label
+
+
+def test_validation_copy_rebinds_registered_goto_to_the_cloned_label():
+    codegen, key, original = _label_surface()
+    clone = _clone_codegen_for_validation_summary_8616(codegen)
+    jump, label = clone.cfunc.statements.statements
+    assert label is not original
+    assert jump.codegen is clone
+    assert clone.map_addr_to_label[key] is label
+    assert codegen.map_addr_to_label[key] is original
+
+
+def test_rollback_reinstates_only_proven_label_bindings():
+    codegen, key, original = _label_surface()
+    snapshot = _snapshot_codegen_cfunc(codegen)
+    assert codegen.map_addr_to_label[key] is original
+    codegen.map_addr_to_label.clear()
+    assert _restore_codegen_cfunc(codegen, snapshot)
+    jump, label = codegen.cfunc.statements.statements
+    assert label is not original
+    assert jump.codegen is codegen
+    assert codegen.map_addr_to_label[key] is label
+
+
+def test_validation_copy_never_binds_a_different_label_with_equal_coordinates():
+    codegen, key, _original = _label_surface(registered=False)
+    clone = _clone_codegen_for_validation_summary_8616(codegen)
+    assert clone.map_addr_to_label.get(key) is not clone.cfunc.statements.statements[1]
+    snapshot = _snapshot_codegen_cfunc(codegen)
+    assert _restore_codegen_cfunc(codegen, snapshot)
+    assert codegen.map_addr_to_label.get(key) is not codegen.cfunc.statements.statements[1]

@@ -11,12 +11,15 @@ Do not perform alias-state ownership, widening, type/materialization recovery, r
 
 from __future__ import annotations
 
+import builtins
+import dataclasses
 import itertools
+import operator
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import CBreak, CContinue, CExpression, CIfElse, CLabel, CStatements
 
 from inertia.ir.condition_ir import ConditionIR
@@ -24,12 +27,6 @@ from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.lowering.structured_tags import copy_structured_tags_8616
 
 from .condition_exit_normalization import exact_condition_exit_polarity_8616
-import typing
-import cython
-import dataclasses
-import operator
-import builtins
-BodyT = typing.TypeVar("BodyT")
 
 _BINARY_ARITY = 2
 
@@ -68,10 +65,10 @@ class MultiArmConditionOwnershipResult8616:
 
 
 @dataclasses.dataclass(frozen=True, )
-class MultiArmConditionMaterializationResult8616(typing.Generic[BodyT]):
+class MultiArmConditionMaterializationResult8616:
     """Return replacement predicates with unchanged, precisely typed arm bodies."""
 
-    condition_and_nodes: object
+    condition_and_nodes: tuple[tuple[CExpression, object], ...]
     raw_fact_count: cython.longlong
     normalized_fact_count: cython.longlong
     classified_fact_count: cython.longlong
@@ -197,7 +194,7 @@ def materialize_multi_arm_condition_owners_8616(
     materialize: Callable[[ConditionIR], CExpression | None],
     *,
     invert: Callable[[CExpression], CExpression] | None = None,
-) -> MultiArmConditionMaterializationResult8616[BodyT]:
+) -> MultiArmConditionMaterializationResult8616:
     """Materialize selected facts while preserving third-party AST tags."""
     replacement: object
     body: object
@@ -215,7 +212,7 @@ def materialize_multi_arm_condition_owners_8616(
             materialized_count=0,
             failure_count=1,
         )
-    replacements: list[tuple[CExpression, BodyT]] = []
+    replacements: list[tuple[CExpression, object]] = []
     for index, ((condition, body), fact) in enumerate(zip(condition_and_nodes, ownership.facts, strict=True)):
         taken = ownership.taken_polarities[index] if ownership.taken_polarities else True
         replacement = materialize(fact)
@@ -280,7 +277,9 @@ def select_exact_multi_arm_condition_owners_8616(
         return _refuse_8616(MultiArmConditionOwnershipStatus8616.DUPLICATE_FACT)
     polarities: list[cython.bint] = []
     retained_targets = frozenset(
-        target for target in iter(tuple(arm_body_targets) + (else_target, ) + tuple((fact.block_addr for fact in iter(facts))))
+        target for target in itertools.chain(
+            arm_body_targets, (else_target,), (fact.block_addr for fact in iter(facts)),
+        )
         if target is not None
     )
     for index, (target, fact) in enumerate(zip(arm_body_targets, facts, strict=True)):
@@ -355,3 +354,48 @@ def first_statement_block_8616(body: object) -> int | None:
         return None
     block = tags.get("vex_block_addr")
     return block if isinstance(block, int) and not isinstance(block, bool) else None
+
+
+def _guard_coordinate_8616(value: object) -> int | None:
+    """Exclude booleans and unresolved instruction coordinates."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def ladder_else_entry_8616(
+    body: object,
+    *,
+    by_source: Mapping[int, ConditionIR],
+    by_block: Mapping[int, ConditionIR],
+    successors: Mapping[int, tuple[int, ...]],
+) -> int | None:
+    """Identify the next test without assuming which of its arms is taken.
+
+    Ownership of a nested guard's bodies can be unavailable, for instance
+    when a goto shares the parent return. Its entry is independently known
+    if the statement, directly typed predicate and unique binary branch
+    agree on the source, block, producer and both physical successors.
+    """
+    entry = first_statement_block_8616(body)
+    if entry is not None:
+        return entry
+    while isinstance(body, CStatements) and body.statements:
+        body = body.statements[0]
+    if not isinstance(body, CIfElse) or not body.condition_and_nodes:
+        return None
+    predicate, _arm = body.condition_and_nodes[0]
+    tags = predicate.tags
+    source = _guard_coordinate_8616(tags.get("ins_addr"))
+    block = _guard_coordinate_8616(tags.get("vex_block_addr"))
+    producer = _guard_coordinate_8616(tags.get("condition_producer_insn"))
+    if source is None or block is None or producer is None:
+        return None
+    if tags.get("typed_condition") is not True or _guard_coordinate_8616(body.tags.get("ins_addr")) != source:
+        return None
+    fact = by_block.get(block)
+    if fact is None or by_source.get(source) is not fact or fact.producer_insn != producer:
+        return None
+    targets = (fact.taken_target, fact.fallthrough_target)
+    edges = successors.get(block, ())
+    if None in targets or len(edges) != _BINARY_ARITY or len(set(edges)) != _BINARY_ARITY:
+        return None
+    return block if set(edges) == set(targets) else None

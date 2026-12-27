@@ -7,8 +7,10 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CConstant,
     CExpressionStatement,
     CFunctionCall,
+    CGoto,
     CIfElse,
     CIndexedVariable,
+    CLabel,
     CReturn,
     CStatements,
     CStructField,
@@ -38,6 +40,7 @@ from inertia.ir.machine_uninitialized_stack_reads import (
 )
 from inertia.ir.segment_state import SegmentRegisterState, SegmentStateArtifact
 from inertia.lowering.semantic_cast import CSemanticCast8616
+from inertia.validation.def_use_direct_edges import DirectFlowStatus8616, direct_flow_plan_8616
 from inertia.validation.status_flag_preservation import (
     PackedStatusFlagPreservationEvidence8616,
 )
@@ -1914,3 +1917,86 @@ def test_def_use_follows_byte_stores_into_a_field() -> None:
         "uninitialized-read:stack-local:SS:BP-0x4:size2:root.stmt1",
     )
     assert both_bytes.passed
+
+
+def _shared_label(codegen, target_idx=None):
+    label = CLabel("shared", codegen=codegen, tags={"ins_addr": 0x1040, "block_idx": target_idx})
+    codegen.map_addr_to_label = {(0x1040, target_idx): label}
+    return label
+
+
+def _shared_definition_report(*, goto_idx=None, label_idx=None, other_ssa=False, duplicate=False):
+    """The textually earlier label has no path to the unrelated default."""
+    cg = _codegen()
+    result = _register_carrier(0, cg, "ax")
+    alternate = _register_carrier(0, cg, "ax", ident="different") if other_ssa else result
+    label = _shared_label(cg, label_idx)
+    labeled = CStatements([label, CAssignment(result, _const(1, cg), codegen=cg)], codegen=cg)
+    default = CAssignment(alternate, _const(0, cg), codegen=cg)
+    jump = CGoto(0x1040, goto_idx, codegen=cg)
+    branch = CIfElse(
+        [(_const(1, cg), labeled), (_const(2, cg), jump)],
+        else_node=default, cstyle_ifs=True, codegen=cg,
+    )
+    restore = CAssignment(_local(-2, cg), _const(3, cg), codegen=cg)
+    items = [branch, restore, CReturn(result, codegen=cg)]
+    if duplicate:
+        items.insert(0, label)
+    return validate_structured_def_use_8616(CStatements(items, codegen=cg))
+
+
+def test_def_use_goto_to_earlier_arm_executes_shared_definition():
+    report = _shared_definition_report()
+    assert report.passed, report.issue_tokens()
+    assert (report.raw_fact_count, report.normalized_fact_count, report.classified_fact_count,
+            report.materialized_count, report.failure_count) == (1, 1, 1, 1, 0)
+    assert _shared_definition_report(goto_idx=2, label_idx=2).passed
+
+
+def test_def_use_goto_requires_exact_label_occurrence_and_ssa():
+    assert not _shared_definition_report(goto_idx=1, label_idx=2).passed
+    assert not _shared_definition_report(duplicate=True).passed
+    assert not _shared_definition_report(other_ssa=True).passed
+
+
+def test_def_use_forward_goto_skips_definition():
+    cg = _codegen()
+    result = _register_carrier(0, cg, "ax")
+    label = _shared_label(cg)
+    branch = CIfElse(
+        [(_const(1, cg), CGoto(0x1040, None, codegen=cg))],
+        else_node=None, cstyle_ifs=True, codegen=cg,
+    )
+    root = CStatements([
+        branch, CAssignment(result, _const(1, cg), codegen=cg), label, CReturn(result, codegen=cg),
+    ], codegen=cg)
+    report = validate_structured_def_use_8616(root)
+    assert report.failure_count == 1
+    assert report.issues[0].context.startswith("root.stmt3")
+
+
+def test_def_use_direct_flow_refuses_cycle_and_conflicting_registry():
+    cg = _codegen()
+    label = _shared_label(cg)
+    branch = CGoto(0x1040, None, codegen=cg)
+    cyclic = direct_flow_plan_8616(CStatements([label, branch], codegen=cg))
+    assert cyclic.status is DirectFlowStatus8616.CYCLIC
+    assert not cyclic.order
+    _shared_label(cg)
+    displaced = direct_flow_plan_8616(CStatements([branch, label], codegen=cg))
+    assert displaced.status is DirectFlowStatus8616.UNRESOLVED_JUMP
+    assert displaced.context == "root.stmt0"
+
+
+def test_def_use_direct_flow_uses_occurrences_and_ignores_dead_fallthrough():
+    cg = _codegen()
+    label = _shared_label(cg)
+    result = _register_carrier(0, cg, "ax")
+    jump = CGoto(0x1040, None, codegen=cg)
+    use = CReturn(result, codegen=cg)
+    root = CStatements([
+        jump, use, label, CAssignment(result, _const(1, cg), codegen=cg), use,
+    ], codegen=cg)
+    report = validate_structured_def_use_8616(root)
+    assert report.passed
+    assert (report.raw_fact_count, report.materialized_count) == (1, 1)

@@ -168,6 +168,7 @@ from .loop_condition_materialization import (
 )
 from .multi_arm_condition_ownership import (
     first_statement_block_8616,
+    ladder_else_entry_8616,
     materialize_multi_arm_condition_owners_8616,
     select_exact_multi_arm_condition_owners_8616,
     select_multi_arm_condition_owners_8616,
@@ -2753,8 +2754,8 @@ class _ConditionChainRun8616:
     cfunc: _ConditionMaterializationCFunction8616
     targeted: object
     successors: object
-    conditions_by_src: object
-    conditions_by_block: object
+    conditions_by_src: dict[cython.longlong, ConditionIR]
+    conditions_by_block: dict[cython.longlong, ConditionIR]
     condition_blocks: object
     tag_session: StructuredSubtreeEntryTagQuerySession8616
     local_continuations: object
@@ -3052,7 +3053,12 @@ class _ConditionChainRun8616:
         artifact = registered_function_ssa_artifact_8616(self.project, self.cfunc.addr).artifact
         exact_ownership = select_exact_multi_arm_condition_owners_8616(
             tuple(first_statement_block_8616(body) for _condition, body in iter(condition_and_nodes)),
-            proven_facts, else_target=first_statement_block_8616(node.else_node),
+            proven_facts, else_target=ladder_else_entry_8616(
+                node.else_node,
+                by_source=self.conditions_by_src,
+                by_block=self.conditions_by_block,
+                successors=self.successors,
+            ),
             successors=self.successors,
             artifact=artifact,
         )

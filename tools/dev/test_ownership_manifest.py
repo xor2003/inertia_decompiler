@@ -1983,6 +1983,11 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         tests=("tests/postprocess/test_x86_16_postprocess_validation_policy.py",),
     ),
     TestOwnershipRule(
+        owner="x86-16-postprocess-label-snapshot",
+        paths=("inertia/postprocess/label_snapshot.py",),
+        tests=("tests/postprocess/test_call_summary_rollback.py",),
+    ),
+    TestOwnershipRule(
         owner="x86-16-postprocess-rollback-snapshot-cache",
         paths=(
             "inertia/postprocess/rollback_snapshot_cache.py",
@@ -3181,6 +3186,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         owner="x86-16-validation-dataflow",
         paths=(
             "inertia/validation/validation_dataflow.py",
+            "inertia/validation/def_use_direct_edges.py",
             "inertia/validation/validation_indexed_bytes.py",
             "inertia/validation/validation_predicates.py",
         ),

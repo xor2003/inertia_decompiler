@@ -222,6 +222,11 @@ from inertia.postprocess.decompiler_postprocess_utils import (
     _same_c_expression_8616,
     _structured_slot_names_8616,
 )
+from inertia.postprocess.label_snapshot import (
+    bind_validation_labels_8616,
+    restore_rollback_labels_8616,
+    retain_rollback_labels_8616,
+)
 from inertia.postprocess.optimization.boolean_not_hygiene import normalize_boolean_not_hygiene_8616
 from inertia.postprocess.optimization.dce import _dead_code_elimination_8616
 from inertia.postprocess.optimization.dead_condition_carriers import prune_unread_pure_condition_carriers_8616
@@ -9478,6 +9483,7 @@ def _snapshot_codegen_cfunc(codegen: StructuredAstValue) -> StructuredAstValue:
         memo: dict[cython.longlong, StructuredAstValue] = {}
         cloned = _deepcopy_cfunc_for_validation_8616(cfunc, call_clone_memo=memo)
         if isinstance(cloned, CFunction):
+            retain_rollback_labels_8616(codegen, cloned, memo)
             aliases = stack_coordinate_clone_aliases_8616(codegen, memo)
             if aliases:
                 cloned.tags = dict(cloned.tags or {})
@@ -9554,6 +9560,7 @@ def _restore_codegen_cfunc(codegen: StructuredAstValue, snapshot: object) -> cyt
     take_call_clone_binding_8616(codegen, snapshot.statements)
     vars(codegen).pop(_STACK_COORDINATE_ROLLBACK_KEY_8616, None)
     if isinstance(snapshot, CFunction) and snapshot.tags:
+        restore_rollback_labels_8616(codegen, snapshot)
         binding = snapshot.tags.pop(_STACK_COORDINATE_ROLLBACK_KEY_8616, None)
         if isinstance(binding, _StackCoordinateRollbackBinding8616) and binding.root is snapshot:
             vars(codegen)[_STACK_COORDINATE_ROLLBACK_KEY_8616] = binding
@@ -10092,6 +10099,7 @@ def _snapshot_c_ast_value_for_validation_8616(
 
 @cython.ccall
 def _clone_codegen_for_validation_summary_8616(codegen: StructuredAstValue) -> StructuredAstValue:
+    """Copy validation syntax and its code generator identity bindings together."""
     cfunc: object
     node: object
     cfunc = getattr(codegen, "cfunc", None)
@@ -10120,6 +10128,7 @@ def _clone_codegen_for_validation_summary_8616(codegen: StructuredAstValue) -> S
     for node in _iter_c_nodes_deep_8616(cloned_codegen.cfunc):
         with contextlib.suppress(Exception):
             typing.cast(typing.Any, node).codegen = cloned_codegen
+    bind_validation_labels_8616(codegen, cloned_codegen, memo)
     _clear_tail_validation_clone_caches_8616(cloned_codegen)
     rebind_report = rebind_restored_stack_coordinate_registry_8616(
         cloned_codegen,

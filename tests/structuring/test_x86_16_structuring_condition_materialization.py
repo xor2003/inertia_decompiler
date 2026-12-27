@@ -12,6 +12,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CIfElse,
     CLabel,
     CReturn,
+    CStatement,
     CStatements,
     CUnaryOp,
     CVariable,
@@ -1152,6 +1153,68 @@ def _ladder_condition(op, src_insn, block_addr, taken_target, fallthrough_target
         taken_target=taken_target,
         fallthrough_target=fallthrough_target,
     )
+
+
+
+@pytest.mark.parametrize("conflict", [None, "jump", "producer", "owner", "edge", "duplicate", "untyped"])
+def test_ladder_else_entry_accepts_only_unique_nested_guard(monkeypatch, conflict):
+    """A typed nested guard proves an entry, never its own arm polarity."""
+    source = load_source_module(condition_materialization.__name__)
+    codegen = _Codegen()
+    guards = (
+        _ladder_condition("ne", 12, 10, 40, 20),
+        _ladder_condition("eq", 22, 20, 50, 30),
+    )
+    child = ConditionIR(
+        op="ne", lhs=3, rhs=0, src_insn=32, block_addr=30,
+        producer_insn=30, taken_target=60, fallthrough_target=70,
+    )
+    facts = (*guards, child)
+    if conflict == "duplicate":
+        facts += (_ladder_condition("eq", 34, 30, 70, 60),)
+    by_src, by_block = source._condition_chain_indexes_8616(facts)
+
+    def literal(value):
+        return CConstant(value, SimTypeShort(False), codegen=codegen)
+
+    def leaf(address):
+        result = CReturn(literal(address), codegen=codegen)
+        result.tags["vex_block_addr"] = address
+        return result
+
+    test = literal(3)
+    test.tags.update({
+        "typed_condition": conflict != "untyped",
+        "ins_addr": 32,
+        "vex_block_addr": 20 if conflict == "owner" else 30,
+        "condition_producer_insn": 31 if conflict == "producer" else 30,
+    })
+    nested = CIfElse([(test, leaf(60))], else_node=leaf(70), cstyle_ifs=True, codegen=codegen)
+    nested.tags["ins_addr"] = 33 if conflict == "jump" else 32
+    original_tags = dict(test.tags)
+    arms: list[tuple[CExpression, CStatement | None]] = [(literal(1), leaf(40)), (literal(2), leaf(50))]
+    node = CIfElse(arms, else_node=CStatements([nested], codegen=codegen), cstyle_ifs=True, codegen=codegen)
+    run = source._ConditionChainRun8616(
+        project=_Project(), codegen=codegen, metadata_codegen=codegen, cfunc=SimpleNamespace(addr=10),
+        targeted=facts, successors={10: (40, 20), 20: (30, 50), 30: (60, 71 if conflict == "edge" else 70)},
+        conditions_by_src=by_src, conditions_by_block=by_block, condition_blocks=frozenset(by_block),
+        tag_session=SimpleNamespace(record_mutation=lambda: None),
+        local_continuations={}, typed_surface_ids_by_key={},
+    )
+    monkeypatch.setattr(source, "registered_function_ssa_artifact_8616", lambda *_: SimpleNamespace(artifact=None))
+    monkeypatch.setattr(source, "materialize_condition_ir_expression_8616", lambda _p, _c, fact: literal(fact.src_insn))
+    accepted = run._multi_arm_exact_else_8616(node, guards, arms)
+    assert accepted is (conflict is None)
+    assert test.tags == original_tags
+    assert nested.condition_and_nodes[0][0] is test
+    if conflict is None:
+        for (condition, _), address in zip(node.condition_and_nodes, (12, 22), strict=True):
+            assert isinstance(condition, CConstant)
+            assert condition.value == address
+        assert (run.raw_count, run.classified_count, run.materialized_count, run.failure_count) == (2, 2, 2, 0)
+    else:
+        assert node.condition_and_nodes == arms
+        assert not run.changed
 
 
 def _early_return_ladder(codegen):

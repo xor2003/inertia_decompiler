@@ -38,8 +38,10 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CFakeVariable,
     CForLoop,
     CFunctionCall,
+    CGoto,
     CIfElse,
     CIndexedVariable,
+    CLabel,
     CMultiStatementExpression,
     CReturn,
     CStatements,
@@ -66,6 +68,7 @@ from inertia.semantics.expression_analysis import (
 )
 from inertia.structuring.indexed_stack_ranges import IndexedStackReadProof8616
 
+from .def_use_direct_edges import DirectFlowPlan8616, DirectFlowStatus8616, direct_flow_plan_8616
 from .status_flag_preservation import PackedStatusFlagPreservationEvidence8616
 from .validation_indexed_bytes import indexed_scalar_byte_view_8616
 from .validation_predicates import PredicateToken8616, invert_predicate_token_8616
@@ -1899,6 +1902,41 @@ class _DefUseWalker8616:
                 self.break_exit_scopes.pop()
         return _intersect_flow_states_8616(branch_states, state)
 
+    def check_direct_flow(
+        self, plan: DirectFlowPlan8616, entry: _DefUseFlowState8616,
+    ) -> None:
+        """Check each reachable occurrence once with every incoming definition.
+
+        A goto replaces the normal successor. Label and goto nodes themselves
+        perform no reads once the direct destination is proved. Normal arms
+        without labels or jumps retain the structured predicate transfer.
+        """
+        assert plan.entry is not None
+        pending: dict[int, list[_DefUseFlowState8616]] = {plan.entry: [entry]}
+        for position in plan.order:
+            incoming = pending.pop(position, None)
+            if not incoming:
+                continue
+            step = plan.steps[position]
+            state = _intersect_flow_states_8616(incoming, entry)
+            if step.predicate:
+                self._walk_value_expression_8616(
+                    step.node, state, context=step.context, apply_call_outputs=False,
+                )
+                predicate = _predicate_fact_8616(
+                    step.node, self.segment_register_offsets,
+                    stack_variable_offset_resolver=self.stack_variable_offset_resolver,
+                )
+                if step.alternative is not None:
+                    alternate = state.copy()
+                    _activate_guarded_definitions_8616(alternate, _inverted_predicate_fact_8616(predicate))
+                    pending.setdefault(step.alternative, []).append(alternate)
+                _activate_guarded_definitions_8616(state, predicate)
+            elif not isinstance(step.node, (CGoto, CLabel)):
+                state = self.walk(step.node, state, context=step.context)
+            if state.falls_through and step.successor is not None:
+                pending.setdefault(step.successor, []).append(state)
+
     @cython.ccall
     def walk(
         self,
@@ -2078,9 +2116,14 @@ def validate_structured_def_use_8616(
         key = _register_storage_key_8616(register_node, segment_register_offsets)
         if key is not None and key.definition_trackable:
             entry_defined.update(_storage_bytes_8616(key))
-    walker.walk(
-        root,
-        _DefUseFlowState8616(defined=entry_defined, guarded={}),
-        context="root",
-    )
+    entry = _DefUseFlowState8616(defined=entry_defined, guarded={})
+    plan = direct_flow_plan_8616(root)
+    if plan.status is DirectFlowStatus8616.ORDERED:
+        walker.check_direct_flow(plan, entry)
+    else:
+        if plan.status is not DirectFlowStatus8616.STRUCTURED:
+            logging.getLogger(__name__).debug(
+                "structured def-use fallback status=%s context=%s", plan.status.value, plan.context,
+            )
+        walker.walk(root, entry, context="root")
     return report.freeze()

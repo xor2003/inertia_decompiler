@@ -1,6 +1,6 @@
 """Tests for typed postprocess runtime policy."""
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -15,6 +15,7 @@ from inertia.postprocess.validation_contracts import (
     PostprocessFunctionComplexity8616,
 )
 from inertia.validation.tail_validation import X86_16TailValidationSummary
+from tests.ir.source_module import load_source_module
 
 
 @pytest.mark.parametrize("cached", [False, True])
@@ -97,7 +98,17 @@ def test_invalid_reject_budget_uses_owned_default() -> None:
     ) == postprocess_optional_reject_budget_8616({})
 
 
-def test_initialized_change_flag_does_not_bypass_baseline_clone(monkeypatch) -> None:
+@pytest.fixture(scope="module")
+def baseline_source() -> ModuleType:
+    """Patch private clone and clock calls where module lookup can observe the spies.
+
+    Cython calls both helpers directly. Tests for actual cloned statement
+    and label identities run on the active module in test_call_summary_rollback.
+    """
+    return load_source_module(postprocess_stage.__name__)
+
+
+def test_initialized_change_flag_does_not_bypass_baseline_clone(monkeypatch, baseline_source: ModuleType) -> None:
     codegen = SimpleNamespace(
         cfunc=SimpleNamespace(addr=0x1234),
         _inertia_postprocess_changed=False,
@@ -105,38 +116,38 @@ def test_initialized_change_flag_does_not_bypass_baseline_clone(monkeypatch) -> 
     clone = SimpleNamespace(cfunc=SimpleNamespace(addr=0x1234))
     collected: list[object] = []
     monkeypatch.setattr(
-        postprocess_stage,
+        baseline_source,
         "_postprocess_function_complexity_8616",
         lambda *_args: PostprocessFunctionComplexity8616(),
     )
     monkeypatch.setattr(
-        postprocess_stage,
+        baseline_source,
         "_prepare_tail_validation_baseline_clone_8616",
         lambda *_args, **_kwargs: clone,
     )
     monkeypatch.setattr(
-        postprocess_stage,
+        baseline_source,
         "_repair_cfunc_statements_wrapper",
         lambda _codegen: False,
     )
     monkeypatch.setattr(
-        postprocess_stage._post,
+        baseline_source._post,
         "_repair_unresolved_function_exit_gotos_8616",
         lambda *_args: False,
     )
     monkeypatch.setattr(
-        postprocess_stage,
+        baseline_source,
         "collect_x86_16_tail_validation_summary",
         lambda _project, active_codegen, **_kwargs: collected.append(active_codegen),
     )
 
-    postprocess_stage._collect_tail_validation_summary_with_baseline_canonicalization_8616(
+    baseline_source._collect_tail_validation_summary_with_baseline_canonicalization_8616(
         SimpleNamespace(),
         codegen,
         mode="live_out",
     )
 
-    assert collected == [clone]
+    assert len(collected) == 1 and collected[0] is clone
 
 
 def test_completed_transaction_uses_direct_final_summary(monkeypatch) -> None:
@@ -161,7 +172,7 @@ def test_completed_transaction_uses_direct_final_summary(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("previous_cost", [None, 100.0])
-def test_measured_baseline_cost_survives_metadata_restore(monkeypatch, previous_cost) -> None:
+def test_measured_baseline_cost_survives_metadata_restore(monkeypatch, previous_cost, baseline_source: ModuleType) -> None:
     """Use the actual metadata restore before selecting expensive-validation policy."""
     from contextlib import nullcontext
 
@@ -178,20 +189,20 @@ def test_measured_baseline_cost_survives_metadata_restore(monkeypatch, previous_
         codegen._inertia_postprocess_pre_validation_cost_ms_8616 = previous_cost
     owner = SimpleNamespace(project=project, codegen=codegen)
     clock = iter((0.0, 0.5, 1.0, 4.0))
-    monkeypatch.setattr(postprocess_stage, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
-    monkeypatch.setattr(postprocess_stage, "span", lambda *args, **kwargs: nullcontext())
-    monkeypatch.setattr(postprocess_stage, "annotate_current_span", lambda **kwargs: None)
-    monkeypatch.setattr(postprocess_stage, "_measure_pre_validation_value_8616", lambda name, fn: fn())
-    monkeypatch.setattr(postprocess_stage, "_snapshot_codegen_cfunc", lambda c: object())
-    monkeypatch.setattr(postprocess_stage, "_restore_codegen_cfunc", lambda *args: None)
-    monkeypatch.setattr(postprocess_stage, "_snapshot_project_function_metadata_8616", lambda *args: None)
-    monkeypatch.setattr(postprocess_stage, "fingerprint_x86_16_tail_validation_boundary", lambda *args, **kwargs: ("fp",))
-    monkeypatch.setattr(postprocess_stage, "_structuring_tail_validation_baseline_summary_8616", lambda *args, **kwargs: summary)
-    monkeypatch.setattr(postprocess_stage, "_debug_prevalidation_pointer_surface_8616", lambda *args: None)
-    monkeypatch.setattr(postprocess_stage, "capture_materialized_condition_storage_surface_8616", lambda c: ())
+    monkeypatch.setattr(baseline_source, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
+    monkeypatch.setattr(baseline_source, "span", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(baseline_source, "annotate_current_span", lambda **kwargs: None)
+    monkeypatch.setattr(baseline_source, "_measure_pre_validation_value_8616", lambda name, fn: fn())
+    monkeypatch.setattr(baseline_source, "_snapshot_codegen_cfunc", lambda c: object())
+    monkeypatch.setattr(baseline_source, "_restore_codegen_cfunc", lambda *args: None)
+    monkeypatch.setattr(baseline_source, "_snapshot_project_function_metadata_8616", lambda *args: None)
+    monkeypatch.setattr(baseline_source, "fingerprint_x86_16_tail_validation_boundary", lambda *args, **kwargs: ("fp",))
+    monkeypatch.setattr(baseline_source, "_structuring_tail_validation_baseline_summary_8616", lambda *args, **kwargs: summary)
+    monkeypatch.setattr(baseline_source, "_debug_prevalidation_pointer_surface_8616", lambda *args: None)
+    monkeypatch.setattr(baseline_source, "capture_materialized_condition_storage_surface_8616", lambda c: ())
     monkeypatch.delenv("INERTIA_FORCE_PER_PASS_TV", raising=False)
 
-    result = postprocess_stage._collect_validation_baseline_8616(owner, 0x1000, "live_out")
+    result = baseline_source._collect_validation_baseline_8616(owner, 0x1000, "live_out")
     assert result[1] is summary
     assert codegen._inertia_postprocess_pre_validation_cost_ms_8616 == 3500.0
     config = configure_postprocess_runtime_8616(

@@ -69,6 +69,54 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Nested guard entries and shared AX definitions, 27 December 2026
+
+For `mixed_width_compare@msc51-small`, the outer ladder can enter
+a nested comparison even before that comparison's own bodies are
+resolved. Structuring now checks the directly typed predicate, branch
+source, unique block, comparison producer and both CFG successors. That
+proof establishes only the entry. The child's polarity still requires
+its own evidence.
+
+The def-use check follows exact acyclic label edges and intersects
+incoming definitions at each statement occurrence. Jumping to an
+assignment in an earlier sibling is valid. Skipping a definition
+or writing a different register version still fails. A stale label
+registry, duplicate occurrence, unknown target or cycle cannot use
+this proof. Existing structured analysis remains available in these
+cases. Copying and rolling back C trees now transports the exact
+label registrations through the copy memo.
+
+The declared helper at 1F60h moved from two control failures and one
+undefined AX read (`mixhelper-1`) to one undefined read (`mixhelper-2b`).
+The first implementation of the jump transfer still refused after
+copying the AST (`mixhelper-3`). The observer recorded four registered
+labels which were different objects from their copied statements.
+Rebinding the registry through the clone memo gave two conditional
+tails in `mixhelper-4` (62.77 s). The source has no calls in this helper.
+The output retains signed high words, unsigned low words, AX values
+FFFFh, 0001h and 0000h, both saved register restores and one return.
+
+The strict rerun `run-mixwidth-msc51-small-mx2` produced `ok` at 1110h,
+both tails stable, in 57.36 s on the same EXE as the previous run. The
+original exited 255. The stage deadline expired before the other workers
+returned. No generated rebuild or acceptance credit follows from this
+run. Evidence is under `.cache/agent-tool-output/cov-1227/`, including
+`mxdef1.diag` and the per-function JSON beside the generated C.
+
+The gate logs use the prefix `.cache/agent-tool-output/handoff-1227.`
+The new tests went red for a missing guard entry (`zYcz6a`), both wrong
+jump decisions (`vQUH6O`) and two stale label bindings (`wO07nm`).
+Source checks passed for 83 structuring tests (`7Ew3w4`) and 101
+rollback, stack and def-use tests (`8D9W29`). The first compiled run
+had three failing controls whose same-module spies were bypassed by
+Cython (`otaENh`). Those spies now use the source module. Active-module
+clone, restore and def-use checks stay in the group. Rerunning the
+same selection passed 309 tests in 32.00 s including startup (`NT5INX`).
+The existing postprocess stage has the same 37 Ruff findings before
+and after the change. Both new modules passed scoped ty and Pyright
+(`KRMjLw`). The broader type and architecture gates remain open.
+
 ### Shared return setup and sign masks, 27 December 2026
 
 The strict `mixed_width_compare@msc51-small` attempt on
