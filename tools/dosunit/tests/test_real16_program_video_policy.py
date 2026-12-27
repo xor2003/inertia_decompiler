@@ -19,10 +19,8 @@ ENTRY = SegOffset(0xF000, 0xF065)
 DECLARED = {"mode": 3, "columns": 80, "page": 0}
 
 
-def policy(**overrides):
-    fields = {**DECLARED, "entry": ENTRY}
-    fields.update(overrides)
-    return VideoQueryPolicy(**fields)
+def policy(*, mode=3, columns=80, page=0, entry=ENTRY) -> VideoQueryPolicy:
+    return VideoQueryPolicy(mode=mode, columns=columns, page=page, entry=entry)
 
 
 @pytest.mark.parametrize(("mode", "columns", "page"), [
@@ -48,20 +46,29 @@ def test_policy_rejects_bool_and_nonbyte_state_fields(field, bad):
 
 @pytest.mark.parametrize("entry", [
     None, 5, "entry", (0xF000, 0xF065), {"segment": 0xF000, "offset": 0xF065},
-    SegOffset(True, 0), SegOffset(0, False), SegOffset(1.5, 0),  # type: ignore[arg-type]
 ])
 def test_policy_rejects_nontyped_and_loose_coordinate_entries(entry):
     with pytest.raises(ValueError):
         policy(entry=entry)
 
 
-def test_policy_has_no_defaults_and_is_immutable():
-    with pytest.raises(TypeError):
-        VideoQueryPolicy()  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        VideoQueryPolicy(mode=3, columns=80, page=0)  # type: ignore[call-arg]
+@pytest.mark.parametrize(("segment", "offset"), [(True, 0), (0, False), (1.5, 0), (0, 1.5)])
+def test_rejects_loose_coordinate_types(segment, offset):
+    pointer = SegOffset(segment, offset)
+    with pytest.raises(ValueError):
+        policy(entry=pointer)
+
+
+@pytest.mark.parametrize("fields", [{}, DECLARED, {"entry": ENTRY}])
+def test_policy_requires_all_fields(fields):
+    with pytest.raises(TypeError, match="required"):
+        VideoQueryPolicy(**fields)
+
+
+@pytest.mark.parametrize("sample", [policy(), policy(page=7)])
+def test_policy_is_immutable(sample):
     with pytest.raises(FrozenInstanceError):
-        policy().mode = 4  # pyright: ignore[reportAttributeAccessIssue]
+        sample.mode = 4
 
 
 def test_event_data_retains_selector_and_all_three_answer_bytes():
@@ -70,9 +77,12 @@ def test_event_data_retains_selector_and_all_three_answer_bytes():
     assert data[:2] == VIDEO_QUERY_PREFIX == bytes((0x10, 0x0F))
     assert data == bytes((0x10, 0x0F, 3, 80, 0))
     assert video_query_receipt_complete(data)
-    for bad_policy in (None, "bios", 5, DECLARED):
-        with pytest.raises(ValueError):
-            video_query_event_data(bad_policy)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("invalid", [None, "bios", 5, DECLARED])
+def test_video_query_event_data_rejects_untyped_policy(invalid):
+    with pytest.raises(ValueError):
+        video_query_event_data(invalid)
 
 
 @pytest.mark.parametrize(("field", "index", "changed"), [
@@ -109,9 +119,12 @@ def test_document_is_explicit_and_round_trips_through_strict_parsing():
     assert parse_video_policy(document) == policy()
     assert video_policy_document(None) is None
     assert parse_video_policy(None) is None
-    for bad in ("bios", 5, DECLARED):
-        with pytest.raises(ValueError):
-            video_policy_document(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("invalid", ["bios", 5, DECLARED])
+def test_video_policy_document_rejects_untyped_policy(invalid):
+    with pytest.raises(ValueError):
+        video_policy_document(invalid)
 
 
 @pytest.mark.parametrize("declaration", [

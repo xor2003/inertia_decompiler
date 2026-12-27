@@ -476,7 +476,11 @@ def test_unproven_identity_refusal_survives_serialization() -> None:
 
     payload = json.loads(json.dumps(summary.as_dict()))
     assert payload.pop("entry_premise") is None
-    restored = X86_16TailValidationSummary(**{key: tuple(value) for key, value in payload.items()})
+    for key, items in payload.items():
+        assert isinstance(items, list), key
+        assert all(isinstance(item, str) for item in items), key
+        payload[key] = tuple(items)
+    restored = X86_16TailValidationSummary(**payload)
     assert restored == summary
 
     assert restored.unproven_goto_target_identities == summary.unproven_goto_target_identities
@@ -541,7 +545,7 @@ def test_cyclic_target_fails_closed() -> None:
     codegen = _DummyCodegen()
     target = _add_target(codegen)
     # Deliberately malformed cyclic AST: identity must fail closed, not hang.
-    target.lhs = target  # pyright: ignore[reportAttributeAccessIssue]
+    target.lhs = target
 
     identity = goto_target_boundary_identity_8616(CGoto(target, None, codegen=codegen))
     token = goto_target_effect_token_8616(CGoto(target, None, codegen=codegen))
@@ -571,9 +575,9 @@ def test_deeply_nested_target_stays_bounded() -> None:
 def test_scalar_none_target_does_not_crash() -> None:
     codegen = _DummyCodegen()
     token = goto_target_effect_token_8616(CGoto(0x1000, None, codegen=codegen))
-    goto = CGoto(0x1000, None, codegen=codegen)
-    # Deliberately None target outside the CGoto constructor contract.
-    goto.target = None  # pyright: ignore[reportAttributeAccessIssue]
+    # angr can supply an absent target even though its field annotation excludes None.
+    goto = CGoto(None, None, codegen=codegen)
+    assert goto.target is None
     verdict = goto_target_identity_8616(goto)
 
     assert token == "goto:4096"

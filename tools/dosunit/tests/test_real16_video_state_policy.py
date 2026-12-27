@@ -1,6 +1,6 @@
 """Declared functionality-state policy preserves complete bounded table effects."""
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
@@ -9,25 +9,20 @@ from tools.dosunit.runtime.real16_replay_model import SegOffset
 
 STATIC = SegOffset(0xC000, 0x2A66)
 ENTRY = SegOffset(0xF000, 0xF065)
+DEFAULT_POLICY = vs.VideoStatePolicy(
+    static_state=STATIC, dcc=0x0008, colours=0x0010, pages=8, scanline=2, misc=0x21, memory=3, entry=ENTRY,
+)
 DECLARED = {
-    "static_state": STATIC,
-    "dcc": 0x0008,
-    "colours": 0x0010,
-    "pages": 8,
-    "scanline": 2,
-    "misc": 0x21,
-    "memory": 3,
-    "entry": ENTRY,
+    "static_state": STATIC, "dcc": 8, "colours": 16, "pages": 8,
+    "scanline": 2, "misc": 0x21, "memory": 3, "entry": ENTRY,
 }
 BDA = bytes((3, 0x50, 0, 0, 0x10, 0, 0, 0, 0x15, 0, 0, 0, 0, 0, 0, 0,
              0, 0, 0, 0, 0, 0, 0, 7, 6, 0, 0xD4, 3, 0x29, 0x30))
 ROWS = bytes((0x18, 0x10, 0x00))
 
 
-def policy(**overrides):
-    fields = {**DECLARED}
-    fields.update(overrides)
-    return vs.VideoStatePolicy(**fields)
+def policy(**overrides) -> vs.VideoStatePolicy:
+    return replace(DEFAULT_POLICY, **overrides)
 
 
 def table(**overrides):
@@ -87,20 +82,30 @@ def test_policy_rejects_undefined_memory_indicators(bad):
 @pytest.mark.parametrize("field", ["static_state", "entry"])
 @pytest.mark.parametrize("bad", [
     None, 5, "entry", (0xF000, 0xF065), {"segment": 0xF000, "offset": 0xF065},
-    SegOffset(True, 0), SegOffset(0, False), SegOffset(1.5, 0),  # type: ignore[arg-type]
 ])
 def test_policy_rejects_nontyped_and_loose_coordinate_pointers(field, bad):
     with pytest.raises(ValueError):
         policy(**{field: bad})
 
 
-def test_policy_has_no_defaults_and_is_immutable():
-    with pytest.raises(TypeError):
-        vs.VideoStatePolicy()  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        vs.VideoStatePolicy(static_state=STATIC, entry=ENTRY)  # type: ignore[call-arg]
+@pytest.mark.parametrize("field", ["static_state", "entry"])
+@pytest.mark.parametrize(("segment", "offset"), [(True, 0), (0, False), (1.5, 0), (0, 1.5)])
+def test_rejects_loose_coordinate_types(field, segment, offset):
+    pointer = SegOffset(segment, offset)
+    with pytest.raises(ValueError):
+        policy(**{field: pointer})
+
+
+@pytest.mark.parametrize("fields", [{}, {"static_state": STATIC, "entry": ENTRY}])
+def test_policy_requires_all_fields(fields):
+    with pytest.raises(TypeError, match="required"):
+        vs.VideoStatePolicy(**fields)
+
+
+@pytest.mark.parametrize("sample", [policy(), policy(pages=1)])
+def test_policy_is_immutable(sample):
     with pytest.raises(FrozenInstanceError):
-        policy().dcc = 9  # pyright: ignore[reportAttributeAccessIssue]
+        sample.dcc = 9
 
 
 def test_table_layout_matches_documented_field_offsets():
@@ -147,7 +152,9 @@ def test_table_writes_each_declared_field_at_its_offset(field_offset):
     field, offset = field_offset
     size = 2 if field in ("dcc", "colours") else 1
     built = table()
-    expected = DECLARED[field].to_bytes(size, "little")
+    value = DECLARED[field]
+    assert isinstance(value, int)
+    expected = value.to_bytes(size, "little")
     assert built[offset:offset + size] == expected
 
 
@@ -230,27 +237,37 @@ def test_document_projects_every_declared_field():
         "entry": {"segment": 0xF000, "offset": 0xF065},
     }
     assert vs.video_state_document(None) is None
-    for bad in (DECLARED, "bios", 5):
-        with pytest.raises(ValueError):
-            vs.video_state_document(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("invalid", [DECLARED, "bios", 5])
+def test_video_state_document_rejects_untyped_policy(invalid):
+    with pytest.raises(ValueError):
+        vs.video_state_document(invalid)
+
+
+def _policy_document() -> dict[str, object]:
+    """Only mutate complete declarations, retaining the empty-policy control separately."""
+    document = vs.video_state_document(policy())
+    assert document is not None
+    return document
 
 
 def test_parse_round_trips_document_identity():
-    assert vs.parse_video_state_policy(vs.video_state_document(policy())) == policy()
+    assert vs.parse_video_state_policy(_policy_document()) == policy()
     assert vs.parse_video_state_policy(None) is None
 
 
 @pytest.mark.parametrize("missing", sorted(DECLARED))
 def test_parse_rejects_missing_fields(missing):
-    document = vs.video_state_document(policy())
+    document = _policy_document()
     del document[missing]
     with pytest.raises(ValueError):
         vs.parse_video_state_policy(document)
 
 
 @pytest.mark.parametrize("bad", [
-    {**vs.video_state_document(policy()), "extra": 0},
-    {**vs.video_state_document(policy()), "mode": 3},
+    {**_policy_document(), "extra": 0},
+    {**_policy_document(), "mode": 3},
     "bios", 5, [], (0x10, 0x1B), True,
 ])
 def test_parse_rejects_unknown_or_nondict_shapes(bad):
@@ -267,7 +284,7 @@ def test_parse_rejects_unknown_or_nondict_shapes(bad):
     {"segment": 0x10000, "offset": 0}, {"segment": 1.5, "offset": 0},
 ])
 def test_parse_rejects_malformed_segmented_pointers(field, bad):
-    document = vs.video_state_document(policy())
+    document = _policy_document()
     document[field] = bad
     with pytest.raises(ValueError):
         vs.parse_video_state_policy(document)
@@ -282,14 +299,14 @@ def test_parse_rejects_malformed_segmented_pointers(field, bad):
     ("memory", 4), ("memory", 255), ("memory", True), ("memory", -1),
 ])
 def test_parse_rejects_out_of_domain_field_values(field, bad):
-    document = vs.video_state_document(policy())
+    document = _policy_document()
     document[field] = bad
     with pytest.raises(ValueError):
         vs.parse_video_state_policy(document)
 
 
 def test_parse_accepts_hex_and_decimal_manifest_strings():
-    document = vs.video_state_document(policy())
+    document = _policy_document()
     document["static_state"] = {"segment": "0xC000", "offset": "0x2a66"}
     document["entry"] = {"segment": "61440", "offset": "0xF065"}
     document["dcc"] = "0x08"

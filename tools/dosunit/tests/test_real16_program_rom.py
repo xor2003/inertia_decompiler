@@ -79,18 +79,29 @@ def test_region_requires_nonempty_immutable_bytes(data):
 
 @pytest.mark.parametrize("start", [
     None, 5, "c000:0", (0xC000, 0), {"segment": 0xC000, "offset": 0},
-    SegOffset(True, 0), SegOffset(0, False), SegOffset(1.5, 0),  # type: ignore[arg-type]
 ])
 def test_region_requires_typed_strict_integer_coordinates(start):
     with pytest.raises(ValueError):
         rom.RomRegion(start, b"xx")  # type: ignore[arg-type]
 
 
-def test_region_has_no_defaults_and_is_immutable():
-    with pytest.raises(TypeError):
-        rom.RomRegion()  # type: ignore[call-arg]
+@pytest.mark.parametrize(("segment", "offset"), [(True, 0), (0, False), (1.5, 0), (0, 1.5)])
+def test_rejects_loose_coordinate_types(segment, offset):
+    pointer = SegOffset(segment, offset)
+    with pytest.raises(ValueError):
+        rom.RomRegion(pointer, b"xx")
+
+
+@pytest.mark.parametrize("fields", [{}, {"start": BIOS.start}, {"data": BIOS_BYTES}])
+def test_region_requires_both_fields(fields):
+    with pytest.raises(TypeError, match="required"):
+        rom.RomRegion(**fields)
+
+
+@pytest.mark.parametrize("sample", [BIOS, TAIL])
+def test_region_is_immutable(sample):
     with pytest.raises(FrozenInstanceError):
-        BIOS.data = b"changed"  # pyright: ignore[reportAttributeAccessIssue]
+        sample.data = b"changed"
 
 
 def test_inventory_canonicalizes_physical_order_and_exposes_mapping_evidence():
@@ -148,10 +159,10 @@ def test_inventory_is_bounded_to_sixteen_regions():
         rom.ProgramRom((*many, rom.RomRegion(SegOffset(0xD000, 0), b"x")))
 
 
-def test_inventory_is_immutable():
-    declared = inventory(BIOS)
+@pytest.mark.parametrize("declared", [inventory(BIOS), inventory(BIOS, TAIL)])
+def test_inventory_is_immutable(declared):
     with pytest.raises(FrozenInstanceError):
-        declared.regions = ()  # pyright: ignore[reportAttributeAccessIssue]
+        declared.regions = ()
 
 
 @pytest.mark.parametrize(("address", "size", "covered"), [
@@ -170,9 +181,12 @@ def test_document_projects_original_coordinates_and_every_byte():
         {"segment": 0xF800, "offset": 0x7FF0, "data_hex": TAIL_BYTES.hex()},
     ]
     assert rom.rom_document(None) is None
-    for bad in (BIOS, "rom", 5, {}):
-        with pytest.raises(ValueError):
-            rom.rom_document(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [BIOS, "rom", 5, {}])
+def test_document_rejects_non_inventory_inputs(bad):
+    with pytest.raises(ValueError):
+        rom.rom_document(bad)
 
 
 def test_document_binds_segmented_coordinates_not_only_physical_addresses():
@@ -252,7 +266,9 @@ def test_parse_accepts_the_sixteen_region_bound():
         {"segment": 0xC000, "offset": index * 0x1000, "data_hex": "ff"}
         for index in range(16)
     ]
-    assert len(rom.parse_rom(document).regions) == 16
+    parsed = rom.parse_rom(document)
+    assert parsed is not None
+    assert len(parsed.regions) == 16
     document.append({"segment": 0xD000, "offset": 0, "data_hex": "ff"})
     with pytest.raises(ValueError):
         rom.parse_rom(document)

@@ -4401,6 +4401,12 @@ QA_RUFF_TARGETS += \
 QA_PYTEST_TARGETS += \
 	tools/dosunit/tests/test_ssa_output_lemmas.py
 
+# Keep the malformed-input and serialization controls in the normal ty scope.
+QA_TYPED_FILES += tests/validation/test_x86_16_validation_goto_target_identity.py \
+	tools/dosunit/tests/test_real16_program_rom.py \
+	tools/dosunit/tests/test_real16_program_video_policy.py \
+	tools/dosunit/tests/test_real16_video_state_policy.py
+
 # Exact generation comparison has a bounded pure-DAG regression and native
 # subclass/depth/hash controls; keep these in both routine entry points.
 QA_RUFF_TARGETS += \

@@ -248,6 +248,19 @@ def test_real_makefile_qa_lists_have_no_unresolved_tokens() -> None:
         assert not any("$" in word for word in words), (variable, [w for w in words if "$" in w])
 
 
+def test_malformed_input_controls_are_checked_by_ty_and_pytest() -> None:
+    """Run the rejection tests and type-check their fixtures in the routine gates."""
+    controls = {
+        "tests/validation/test_x86_16_validation_goto_target_identity.py",
+        "tools/dosunit/tests/test_real16_program_rom.py",
+        "tools/dosunit/tests/test_real16_program_video_policy.py",
+        "tools/dosunit/tests/test_real16_video_state_policy.py",
+    }
+    for variable in ("QA_TYPED_FILES", "QA_RUFF_TARGETS", "QA_PYTEST_TARGETS"):
+        missing = sorted(controls.difference(_words(variable)))
+        assert not missing, (variable, missing)
+
+
 def test_real_makefile_qa_lists_contain_expanded_members() -> None:
     """QA inventories contain the expanded member files that exist."""
     typed = _words("QA_TYPED_FILES")
