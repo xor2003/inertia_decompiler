@@ -4412,6 +4412,14 @@ def _library_ranked_task_gate_8616(
 
 
 @cython.ccall
+def _retry_sidecar_available_8616(lst_metadata: object, cod_metadata: object) -> cython.bint:
+    """Distinguish fresh sidecar inputs from signatures already used for discovery."""
+    return cod_metadata is not None or (
+        lst_metadata is not None and not has_only_binary_signatures(lst_metadata)
+    )
+
+
+@cython.ccall
 def _retry_gate_allows_candidate_8616(
     result: FunctionWorkResult,
     args: CliArguments,
@@ -4420,12 +4428,12 @@ def _retry_gate_allows_candidate_8616(
     cod_metadata: object,
 ) -> cython.bint:
     """Allow new sidecar evidence only when the work item permits a retry."""
-    if result.skip_heavy_fallbacks or result.status == "ok" or args.addr is not None:
+    if result.skip_heavy_fallbacks or result.status == WorkItemStatus.OK.value or args.addr is not None:
         return False
     if getattr(project.arch, "name", "") != "86_16" or result.failure_stage == "sweep_budget":
         return False
     return result.retry_may_change_evidence(
-        sidecar_available=lst_metadata is not None or cod_metadata is not None
+        sidecar_available=_retry_sidecar_available_8616(lst_metadata, cod_metadata)
     )
 
 
@@ -5103,13 +5111,14 @@ def _fresh_sidecar_retry_work_item_8616(
     item: FunctionWorkItem,
     project: angr.Project,
     args: CliArguments,
-    lst_metadata: object,
+    lst_metadata: LSTMetadata | None,
 ) -> FunctionWorkItem | None:
+    """Rebuild a sweep candidate only from independent listing evidence."""
     linked_base: object
     loader: object
     main_object: object
     source_name: object
-    if lst_metadata is None:
+    if lst_metadata is None or has_only_binary_signatures(lst_metadata):
         return None
     if args.addr is not None:
         return None
@@ -5298,7 +5307,7 @@ def _validation_failed_retry_gate_8616(
         and getattr(project.arch, "name", "") == "86_16"
         and result.failure_stage != "sweep_budget"
         and result.retry_may_change_evidence(
-            sidecar_available=lst_metadata is not None or cod_metadata is not None
+            sidecar_available=_retry_sidecar_available_8616(lst_metadata, cod_metadata)
         )
     )
 

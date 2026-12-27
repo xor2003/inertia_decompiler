@@ -4900,7 +4900,8 @@ def test_retry_recovered_candidate_uses_fresh_sidecar_work_item(monkeypatch, tmp
             },
         )
 
-    monkeypatch.setattr(decompile, "_direct_addr_use_fork_lane_8616", lambda **_kwargs: False)
+    # Keep the recovery spy in this process even when Cython binds the lane selector directly.
+    monkeypatch.setenv("INERTIA_DIRECT_ADDR_FORCE_THREAD", "1")
     monkeypatch.setattr(decompile, "_run_with_timeout_in_daemon_thread", lambda fn, **_kwargs: fn())
     monkeypatch.setattr(decompile, "_build_project", _fake_build_project)
     monkeypatch.setattr(decompile, "attach_lst_metadata_to_project", lambda *_args, **_kwargs: None)

@@ -8409,3 +8409,16 @@ also exposes a retry hazard. The original failure remains in
 `.cache/inertia-diagnostics/run-2582385.json`. Signature labels by
 themselves do not supply fresh sidecar evidence. An incomplete retry
 must not supersede a refusal for the complete body.
+
+### Signature-only retry and original failures, 27 December 2026
+
+[Strict replays](compiler-coverage-plan.md#signature-only-sweep-retries-27-december-2026)
+preserve both failures after excluding catalog-only retries. The Borland
+main still needs low-byte argument transport to the helper at 0x13ed.
+The MS C comparison driver still fails the compiler's own syntax check
+(C1026 in GEN.C). Its partial payload has nineteen nested conditions.
+Keep full original block coverage, all calls and the shared return path
+when addressing that limit. The result files retain the failed status
+but lack a structured terminal cause. Also verify independent sidecar
+retries cannot discard reachable code in a different coordinate system.
+Scoped CLI type checking still reports pre-existing diagnostics.

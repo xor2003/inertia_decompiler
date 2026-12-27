@@ -69,6 +69,34 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Signature-only sweep retries, 27 December 2026
+
+A clean sweep already used its binary signature catalog. Counting that same
+catalog as independent listing evidence let a fresh retry replace a rejected
+79-block, 565-byte function with 2 blocks and 22 bytes. Both retry gates
+and the fresh-project builder now distinguish this input from a listing with
+local evidence. A real listing or COD input still admits the corresponding
+gate. The native test uses the existing thread selector so its recovery spy
+observes the child work in the same process.
+
+| Strict input | Before | After | First remaining cause |
+| --- | --- | --- | --- |
+| `enum_union_overlay@bc31-small` | 125.16 s timeout | 68.32 s, 596364 KiB peak RSS | 0x1408 reads uninitialized SS:BP-8 and SS:BP-6 words |
+| `word_comparisons@msc51-small` | 110.28 s recompile failure after shorter retry | 102.39 s, 895588 KiB peak RSS | 0x12cd retains all 79 blocks, MS C 5.1 rejects deep nesting with C1026 |
+
+Both replays return `decompile_failed` with unchanged implementation and
+environment, identical original EXE hashes across attempts and no timeout.
+They give no additional acceptance credit. See
+`.cache/agent-tool-output/cov-1227/run-{enum_union-bc31-small,compare16-msc51-small}-s{1,2}/case-000/`.
+These are single-run diagnostics with native workers and ordinary caches.
+The saved failure results retain the C payload and the compiler log. The
+structured terminal cause remains missing for those results.
+
+The focused regression first failed in both signature-only paths.
+All 59 selected tests then passed in isolated source (23.33 s) and the
+working native build (7.49 s). Scoped iteration lint passed. Logs in
+`.cache/agent-tool-output/` are `handoff-1227.{2dGObd,rtQYu1,xKGpT0,toj5e5,7ywK36}`.
+
 ### AX byte-pair returns and stack replay, 27 December 2026
 
 For `enum_union_overlay@msc51-small` the original exited 255 and the
