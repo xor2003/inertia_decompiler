@@ -31,6 +31,7 @@ from inertia.lowering.semantic_cast import (
 from inertia.validation.tail_validation_fingerprint import _expr_fingerprint
 from inertia.validation.validation_branch_conditions import (
     BranchConditionIssueKind8616,
+    BranchConditionValidationReport8616,
     validate_materialized_branch_conditions_8616,
 )
 from inertia.validation.validation_condition_identity import project_identity_semantic_casts_8616
@@ -202,6 +203,50 @@ def _branch_root(codegen: _Codegen, condition: CBinaryOp) -> CStatements:
         ],
         codegen=codegen,
     )
+
+
+def test_sign_mask_position_preserves_the_signed_comparison() -> None:
+    """Swapping an AND mask preserves the word sign bit, changing it must fail."""
+    cg = _Codegen()
+    high = IRValue(MemSpace.SS, name="bp", offset=6, size=2)
+    narrow = IRValue(MemSpace.SS, name="bp", offset=8, size=2)
+    bit = IRBinaryValue("shr", narrow, IRValue(MemSpace.CONST, const=15, size=2), size=2)
+    masked = IRBinaryValue("and", IRValue(MemSpace.CONST, const=1, size=2), bit, size=2)
+    sign = IRBinaryValue("sub", IRValue(MemSpace.CONST, const=0, size=2), masked, size=2)
+    cg._inertia_typed_conditions = (ConditionIR("sle", high, sign, src_insn=0x4015, block_addr=0x4010),)
+
+    def guard(*, left: bool, mask: int = 1, shift: int = 15, signed: bool = True) -> CBinaryOp:
+        word = _stack(cg, 8, "narrow", signed=True)
+        shifted = CBinaryOp("Shr", word, _constant(cg, shift), codegen=cg)
+        literal = _constant(cg, mask)
+        operands = (literal, shifted) if left else (shifted, literal)
+        value = CBinaryOp("Sub", _constant(cg, 0), CBinaryOp("And", *operands, codegen=cg), codegen=cg)
+        view = CSemanticCast8616(SimTypeShort(False), SimTypeShort(True), value, codegen=cg)
+        return CBinaryOp(
+            "CmpLE" if left else "CmpGT", _stack(cg, 6, "high", signed=True),
+            view if signed else value, codegen=cg,
+        )
+
+    def fingerprint(expression: object) -> str:
+        token = _expr_fingerprint(expression, cg.project)
+        assert isinstance(token, str)
+        return token
+
+    expected = fingerprint(guard(left=True))
+
+    def validate(guard_expression: CBinaryOp) -> BranchConditionValidationReport8616:
+        return validate_materialized_branch_conditions_8616(
+            cg, _branch_root(cg, guard_expression),
+            condition_fingerprint=fingerprint,
+            condition_ir_fingerprint=lambda _condition: expected,
+        )
+
+    for wrong in (guard(left=False, mask=2), guard(left=False, shift=14), guard(left=False, signed=False)):
+        rejected = validate(wrong)
+        assert not rejected.passed
+        assert rejected.issues[0].kind is BranchConditionIssueKind8616.PREDICATE_MISMATCH
+    assert validate(guard(left=True)).passed
+    assert validate(guard(left=False)).passed
 
 
 def test_branch_validation_requires_semantic_cast_on_exact_additive_operand() -> None:

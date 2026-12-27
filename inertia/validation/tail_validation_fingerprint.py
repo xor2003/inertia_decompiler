@@ -395,7 +395,7 @@ def _source_arg_names_by_offset_8616(function: object) -> object:
     arg_name: object
     arg_type: object
     prototype = _dynamic_tail_validation_getattr_8616(function, "prototype", None) if function is not None else None
-    arg_names = tuple(arg_name for arg_name in iter((_dynamic_tail_validation_getattr_8616(prototype, "arg_names", ()) or ())) if isinstance(arg_name, str))
+    arg_names = tuple(arg_name for arg_name in iter(_dynamic_tail_validation_getattr_8616(prototype, "arg_names", ()) or ()) if isinstance(arg_name, str))
     arg_types = tuple(_dynamic_tail_validation_getattr_8616(prototype, "args", ()) or ())
     if not arg_names or operator.ne(len(arg_names), len(arg_types)):
         return {}
@@ -411,7 +411,7 @@ def _source_arg_sizes_by_offset_8616(function: object, project: Any) -> object:
     _arg_name: object
     arg_type: object
     prototype = _dynamic_tail_validation_getattr_8616(function, "prototype", None) if function is not None else None
-    arg_names = tuple(arg_name for arg_name in iter((_dynamic_tail_validation_getattr_8616(prototype, "arg_names", ()) or ())) if isinstance(arg_name, str))
+    arg_names = tuple(arg_name for arg_name in iter(_dynamic_tail_validation_getattr_8616(prototype, "arg_names", ()) or ()) if isinstance(arg_name, str))
     arg_types = tuple(_dynamic_tail_validation_getattr_8616(prototype, "args", ()) or ())
     if not arg_names or operator.ne(len(arg_names), len(arg_types)):
         return {}
@@ -2805,14 +2805,24 @@ def _fingerprint_add_sub_arm_8616(
 def _fingerprint_and_arm_8616(
     node: CBinaryOp, project: object, seen: object
 ) -> str:
-    """Fingerprint an And node through the register-view table."""
+    """Put a literal bit mask on the right before resolving register views.
+
+    Bitwise AND commutes, and moving only a literal leaves the evaluation
+    order of all reads and calls intact. Keep semantic casts on both operands.
+    """
     view_name: object
-    mask = _c_constant_int_value(node.rhs)
-    parent = _expr_fingerprint(node.lhs, project, set(seen or ()))
+    # The expression walker tracks ancestor object identities per branch.
+    ancestors = cast("set[int] | None", seen)
+    value, literal = node.lhs, node.rhs
+    mask = _c_constant_int_value(literal)
+    if mask is None and _c_constant_int_value(value) is not None:
+        value, literal = literal, value
+        mask = _c_constant_int_value(literal)
+    parent = _expr_fingerprint(value, project, set(ancestors or ()))
     view_name = _REG_VIEW_NAMES_8616.get((parent, mask)) if isinstance(mask, int) else None
     if view_name is not None:
         return f"reg:{view_name}"
-    return f"And({parent},{_expr_fingerprint(node.rhs, project, set(seen or ()))})"
+    return f"And({parent},{_expr_fingerprint(literal, project, set(ancestors or ()))})"
 
 
 @cython.ccall

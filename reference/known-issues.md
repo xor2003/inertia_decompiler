@@ -1,5 +1,25 @@
 # Known issues and acceptance blockers
 
+### Mixed width comparison, 27 December 2026
+
+After [preserving the common exit](compiler-coverage-plan.md#shared-return-setup-and-sign-masks-27-december-2026),
+MS C 5.1 small still fails the absolute guard. The helper at 1110h took
+57.56 s. The unsigned sign-bit calculation on the right of the negated
+signed comparisons at 1141h and 1146h lacks the required signed word
+view. The def-use check reports one uninitialized AX read at the common
+return (`ir_41`, 16 raw, 16 normalized, 16 classified, 15 materialized,
+one failure). The current validation walker treats a direct goto as
+fallthrough. Recheck on exact typed label edges, including a jump over
+the only definition as a negative control. Keep the signed view on
+the recovered expression in Structuring. Removing a cast requirement
+from validation would admit incorrect 16-bit C arithmetic.
+
+Receipts under `.cache/agent-tool-output/cov-1227/` include
+`run-mixwidth-msc51-small-s1`, `run-mixwidth-msc51-small-mx1` and
+`mixhelper-1/result.json` (declared helper at 1F60h, 61.94 s).
+Closure requires passing tails, preserved comparisons and argument
+classes, a generated-C rebuild and the frozen DOS observations.
+
 ### Borland union startup, 27 December 2026
 
 `enum_union_overlay@bc31-small` retains a conditional native near-call

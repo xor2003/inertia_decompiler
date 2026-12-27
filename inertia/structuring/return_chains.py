@@ -5052,6 +5052,7 @@ class LabelTerminalReturnRefusal8616(Enum):
     NO_LABEL_ADDRESS = "no_label_address"
     RETURN_PROOF_MISSING = "return_proof_missing"
     LABEL_VALUES_DISAGREE = "label_values_disagree"
+    LABEL_HAS_CONTINUATION = "label_has_continuation"
     BRANCH_IDENTITY_UNPROVEN = "branch_identity_unproven"
     BRANCH_EDGE_UNPROVEN = "branch_edge_unproven"
     TAIL_STILL_REFERENCED = "tail_still_referenced"
@@ -5414,14 +5415,15 @@ class _LabelTerminalReturnScan8616:
         default_factory=LabelTerminalReturnStats8616
     )
     _seen_ifs: set = field(default_factory=set)
-    _label_addrs: dict = field(default_factory=dict)
+    _label_addrs: dict[int, int] = field(default_factory=dict)
+    _continuations: set[int] = field(default_factory=set)
 
     def _label_addr(self, label: CLabel) -> int | None:
         """Resolve one CLabel's machine address from tags or the codegen map."""
         return self._label_addrs.get(id(label))
 
-    def _index_label_addrs(self, root: object) -> None:
-        """Index CLabel nodes to their exact addresses via tags and label map."""
+    def _index_codegen_labels(self) -> None:
+        """Read the optional angr address map before applying direct label tags."""
         cfunc = getattr(self.codegen, "cfunc", None)
         mapping = getattr(cfunc, "map_addr_to_label", None) if cfunc is not None else None
         if isinstance(mapping, dict):
@@ -5432,12 +5434,46 @@ class _LabelTerminalReturnScan8616:
                 if not isinstance(addr, int):
                     continue
                 self._label_addrs.setdefault(id(label), int(addr))
+
+    def _index_label_addrs(self, root: object) -> None:
+        """Bind labels before checking for already represented target bodies."""
+        self._index_codegen_labels()
+        sequences: dict[int, CStatements] = {}
+        nested: set[int] = set()
         for node in self.callbacks.iter_c_nodes_deep(root):
-            if not isinstance(node, CLabel):
-                continue
-            tags = getattr(node, "tags", None)
-            if isinstance(tags, dict) and isinstance(tags.get("ins_addr"), int):
-                self._label_addrs[id(node)] = int(tags["ins_addr"])
+            if isinstance(node, CStatements):
+                sequences[id(node)] = node
+                nested.update(id(child) for child in (node.statements or ()) if isinstance(child, CStatements))
+            elif isinstance(node, CLabel):
+                tags = node.tags
+                if isinstance(tags, dict) and isinstance(tags.get("ins_addr"), int):
+                    self._label_addrs[id(node)] = int(tags["ins_addr"])
+        if not self._label_addrs:
+            return
+        for sequence_id, container in sequences.items():
+            if sequence_id not in nested:
+                self._index_continuations(container)
+
+    def _index_continuations(self, container: CStatements) -> None:
+        """Mark labels whose target is already represented in a statement sequence.
+
+        Nested statement lists are transparent to fallthrough. A label at
+        the end of a child can precede a live assignment in its next sibling.
+        Replacing either that label or a jump to it would bypass the assignment
+        and any common epilogue. Do not cross a branch or loop boundary.
+        """
+        pending: list[object] = [container]
+        continued = False
+        while pending:
+            node = pending.pop()
+            if isinstance(node, CStatements):
+                pending.extend(node.statements or ())
+            elif isinstance(node, CLabel):
+                addr = self._label_addr(node)
+                if continued and addr is not None:
+                    self._continuations.add(addr)
+            else:
+                continued = not (isinstance(node, CReturn) and node.retval is None)
 
     def _recover(self, target_addr: object) -> object:
         """Recover one proven return expression for one exact CFG address."""
@@ -5492,6 +5528,8 @@ class _LabelTerminalReturnScan8616:
             addr = self._label_addr(label)
             if addr is None:
                 return None, LabelTerminalReturnRefusal8616.NO_LABEL_ADDRESS
+            if addr in self._continuations:
+                return None, LabelTerminalReturnRefusal8616.LABEL_HAS_CONTINUATION
             expr = self._recover(addr)
             if expr is None:
                 return None, LabelTerminalReturnRefusal8616.RETURN_PROOF_MISSING
@@ -5577,7 +5615,10 @@ class _LabelTerminalReturnScan8616:
         can still resolve its exact machine edge through the enclosing JCC.
         """
         self.stats.raw_fact_count += 1
-        expr = self._recover(getattr(goto, "target", None))
+        if isinstance(goto.target, int) and goto.target in self._continuations:
+            self.stats.refuse(LabelTerminalReturnRefusal8616.LABEL_HAS_CONTINUATION)
+            return
+        expr = self._recover(goto.target)
         if expr is None:
             sole_arm = container is goto or (
                 isinstance(container, CStatements)
@@ -5595,6 +5636,9 @@ class _LabelTerminalReturnScan8616:
             edge_target = _label_terminal_arm_edge_target_8616(
                 pairs[0][0], bool(arm_is_true), self.callbacks
             )
+            if edge_target in self._continuations:
+                self.stats.refuse(LabelTerminalReturnRefusal8616.LABEL_HAS_CONTINUATION)
+                return
             expr = self._recover(edge_target) if edge_target is not None else None
             if expr is None:
                 self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_EDGE_UNPROVEN)
@@ -5633,6 +5677,9 @@ class _LabelTerminalReturnScan8616:
         )
         if edge_target is None:
             self.stats.refuse(LabelTerminalReturnRefusal8616.BRANCH_IDENTITY_UNPROVEN)
+            return
+        if edge_target in self._continuations:
+            self.stats.refuse(LabelTerminalReturnRefusal8616.LABEL_HAS_CONTINUATION)
             return
         expr = self._recover(edge_target)
         if expr is None:

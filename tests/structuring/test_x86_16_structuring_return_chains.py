@@ -130,6 +130,8 @@ from inertia.structuring.return_chains import (
 
 
 class _DummyCodegen:
+    _lt_project: SimpleNamespace
+
     def __init__(self):
         self._idx = 0
         self.cstyle_null_cmp = False
@@ -3465,6 +3467,50 @@ def test_label_terminal_returns_refuse_side_effect_block():
     assert result.materialized_count == 0
     assert result.label_return_count == 0
     assert result.failure_count >= 1
+
+
+def test_label_terminal_returns_keep_nested_value_setup_and_common_exit() -> None:
+    """A label ending a nested sequence still falls through to its sibling."""
+    from angr.analyses.decompiler.structured_codegen.c import CGoto, CLabel
+
+    from inertia.structuring.return_chains import (
+        LabelTerminalReturnRefusal8616,
+        materialize_label_terminal_return_chains_8616,
+    )
+
+    cg = _DummyCodegen()
+    ax = CVariable(SimRegisterVariable(0, 2, name="ax"), variable_type=SimTypeShort(False), codegen=cg)
+    si = CVariable(SimRegisterVariable(12, 2, name="si"), variable_type=SimTypeShort(False), codegen=cg)
+    label = CLabel("terminal_edge", tags={"ins_addr": 0x850}, codegen=cg)
+    jump = CGoto(0x850, None, codegen=cg)
+    head = CStatements(statements=[label], codegen=cg)
+    assign = CAssignment(ax, _const(14, cg), codegen=cg)
+    body = CStatements(statements=[head, CStatements(statements=[assign], codegen=cg)], codegen=cg)
+    other = CStatements(statements=[jump], codegen=cg)
+    branch = CIfElse([(_const(1, cg), body)], else_node=other, cstyle_ifs=True, codegen=cg)
+    restore = CAssignment(si, _const(7, cg), codegen=cg)
+    tail = CReturn(ax, codegen=cg)
+    root = CStatements(statements=[branch, restore, tail], codegen=cg)
+    blocks = {
+        0x850: _block(_lt_jmp(0x210)),
+        0x210: _block(_lt_mov_ax_imm(14), _lt_jmp(0x400)),
+        0x400: _lt_epilogue_block(),
+    }
+    codegen = _lt_codegen(root, blocks=blocks)
+
+    result = materialize_label_terminal_return_chains_8616(
+        codegen._lt_project, codegen, _lt_callbacks(codegen)
+    )
+    assert not result.changed
+    assert result.materialized_count == 0
+    assert result.failure_count == result.raw_fact_count == 3
+    assert dict(result.refusals) == {
+        LabelTerminalReturnRefusal8616.LABEL_HAS_CONTINUATION.value: 2,
+        LabelTerminalReturnRefusal8616.TAIL_REACHABLE.value: 1,
+    }
+    assert head.statements == [label] and other.statements == [jump]
+    assert root.statements == [branch, restore, tail]
+    assert [node for node in _iter_nodes(root) if isinstance(node, CReturn)] == [tail]
 
 
 def test_label_terminal_returns_multiple_predecessors_stay_consistent():

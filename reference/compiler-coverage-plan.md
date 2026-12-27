@@ -69,6 +69,37 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Shared return setup and sign masks, 27 December 2026
+
+The strict `mixed_width_compare@msc51-small` attempt on
+`782ce26465f4131303ab1ebc40dcd24c28046e98c329715a5f275bfb9a8f9b18`
+reached the helper at 1110h. The initial AST had three AX assignments
+and a shared return behind the SI and DI restores. Treating the end of a
+nested statement list as the end of a path inserted six earlier returns.
+Structuring now checks for an existing target body through adjacent
+statement lists before materializing a label, goto or missing arm. This
+retains the original assignments and common epilogue. A real terminal
+label and an empty return remain eligible for recovery.
+
+The first two signed comparisons now agree with the typed branches.
+Validation positions a single literal mask on the right of bitwise AND.
+It does not commute two nonliteral expressions or drop signed views.
+A changed mask, shift or required cast still fails. The focused label test
+failed alongside nine passing controls before repair. The mask check
+failed separately. The final native selection passed 210 checks in 20.75 s
+and used 343220 KiB peak RSS. Startup architecture and the changed-source
+ratchet passed. The scoped lint, ty and Pyright checks remain red on
+existing diagnostics. Neither type checker reported an added-line issue.
+
+The [remaining helper failures](known-issues.md#mixed-width-comparison-27-december-2026)
+prevent acceptance. The full suite command timed out after 135.87 s,
+exit 1. The separate declared helper at 1F60h reproduced both failures.
+No acceptance count changes. Under `.cache/agent-tool-output/`, see
+`handoff-1227.ZiMLAy`, `handoff-1227.UgW2OQ`,
+`handoff-1227.0ixEiY`, `handoff-1227.OE3qX3`,
+`handoff-1227.2uDLL1`, `cov-1227/native-mx3` and
+`cov-1227/mx-lint1.log`.
+
 ### Register cancellation at a byte guard, 27 December 2026
 
 In the strict Borland union startup, the lift at 1331h reads CH twice
