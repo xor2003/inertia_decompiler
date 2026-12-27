@@ -9,7 +9,9 @@ slot's variable takes the object type and the interior slots become its fields.
 When the access walk closes, the extent is the span it proved. When only the
 callee's store evidence closes, nothing bounds the store: the extent runs from
 the addressed byte to the frame pointer, the range the written-range ledger
-records for the same call. An address whose store evidence does not close
+records for the same call. Named indexed loads also need contiguous backing
+to retain caller initialization, with no contribution to the callee write
+ranges. An address whose evidence does not close
 leaves the frame unchanged and records a typed refusal. An object of proven
 extent is what the callee reaches through the pointer, so the callee receives
 the object's own address; an object of unproven extent only contains
@@ -716,7 +718,9 @@ def _extent_argument_8616(
     this argument's word, nothing bounds the store: the extent runs from the
     addressed byte to the frame pointer, the range the written-range ledger
     records for the same call. Another call addressing a byte inside that
-    range names a member of the object, never a boundary of it.
+    range names a member of the object, never a boundary of it. An indexed
+    read through an exact argument slot also needs backing, without implying
+    the callee may write the backing bytes or proving an array length.
     """
     offset = _address_argument_offset_8616(source)
     if offset is None:
@@ -727,7 +731,9 @@ def _extent_argument_8616(
     by_offset = pointer_parameter_access_spans_by_offset_8616(evidence)
     if by_offset is None:
         store_slots = pointer_parameter_store_slots_8616(stores)
-        if store_slots is not None and (slot in store_slots or None in store_slots):
+        if store_slots is not None and (
+            slot in store_slots or None in store_slots or (offset < 0 and slot in stores.indexed_read_slots)
+        ):
             return offset, _FRAME_BOUNDARY_OFFSET_8616, False
         _refused_extent_8616(
             refusals, summary, target, offset, CallAddressedFrameObjectFailure8616.CALLEE_EXTENT_UNPROVEN,

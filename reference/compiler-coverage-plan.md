@@ -69,6 +69,32 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Indexed read arguments and caller initialization, 27 December 2026
+
+The `struct_array_fields` callers used to retain one of six Pair
+initializers and three of four values. The tolerant binary walk already
+observed indexed reads through a named argument but only published
+stores. A separate read ledger now names the indexed slots. An exact
+slot with a closed walk preserves contiguous caller backing from the
+address up to BP. Each pointer still addresses its own member. This
+establishes neither a write range nor an exact aggregate size.
+
+The MS main at 0x2034 took 33.70 s before and 32.95 s after the change
+inside a native worker. Both results were conditional. It now retains
+all ten word stores. Strict replays on the frozen executables retained
+those stores in both callers. Each still passes a pointer to the triplet
+rotation, a pointer and 3 to the pair accumulator, then a pointer, 4 and
+10 to the search. The MS main at 0x11e4 reports ok and the Borland main
+at 0x1440 remains conditional. Neither program qualified for acceptance.
+
+Five new assertions first failed. Scoped lint, 67 isolated source tests
+and 98 native and consumer tests passed (1.96 and 5.69 s pytest).
+Scoped production ty still reports 77 diagnostics against 84 before.
+See `.cache/agent-tool-output/handoff-1227.{aGounQ,mrXXZv,zKUWGt,b9UqJs,KkI6Bt}`
+and `cov-1227/{af-main0,af-main2}/result.json`. The first replay
+correctly rejected stale interface evidence. The second used a fresh
+capture. Strict receipts are in `cov-1227/run-medium_structs-<profile>-s1`.
+
 ### Deep comparison guards on MS C 5.1, 27 December 2026
 
 The strict `word_comparisons@msc51-small` case passed at 01:38:37 UTC

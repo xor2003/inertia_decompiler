@@ -8433,3 +8433,22 @@ Its original EXE SHA-256 is
 `4091c4c4dba8ec4283d090192033900243244ee5f989d0216b7aba462baebfb9`.
 Profile the missing seventh result before a further sweep.
 The timeout does not establish a validation mismatch.
+
+### Array-of-struct helpers, 27 December 2026
+
+The [caller checks](compiler-coverage-plan.md#indexed-read-arguments-and-caller-initialization-27-december-2026)
+preserve initialization on both profiles. The old declared DOS results
+were 255 versus 2. Current strict runs fail before execution.
+
+* MS C SHA-256 `1fdf948efc7e9de4feaad959f5f2134eff2d6495c5e3dc6438073972bbded48e`.
+  Strict search at 0x119f (0x1fef declared) has a duplicated JCC,
+  uninitialized return carrier and a comparison which drops SI from
+  BX+SI. Both strict and declared validation stop before the rebuild.
+  The strict run took 51.23 s, 718364 KiB peak RSS. In the declared
+  replay 0x2005 appears on the body and header. The lower-level
+  diagnostic is `.cache/agent-tool-output/cov-1227/aftr0.diag`.
+* Borland SHA-256 `9944ca6af201ab25170f127702c526d4d8ce9c1f6225cc67465ae0f8e2385cdb`.
+  Strict run 51.67 s, 643908 KiB peak RSS. The candidate 0x148c has
+  retained source IR refusals. Separately the accumulator at 0x13c2
+  reads restored SI for the return and loses the scaled BX index in
+  one byte lane. Require original binary replays and guard mutations.

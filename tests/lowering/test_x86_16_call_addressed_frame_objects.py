@@ -634,6 +634,27 @@ def test_an_unproven_store_evidence_is_a_counted_failure_not_a_range() -> None:
     assert (stats.raw_fact_count, stats.normalized_fact_count, stats.materialized_count, stats.failure_count) == (1, 0, 0, 1)
 
 
+@pytest.mark.parametrize("slot, closed, expected", [(4, True, True), (6, True, False), (4, False, False)])
+def test_indexed_read_preserves_frame_backing_without_a_written_range(slot, closed, expected):
+    """An indexed input read needs physical storage, without proving any exact byte extent."""
+    codegen, base, tag = _fixture()
+    failure = None if closed else PointerParameterAccessSpanFailure8616.INDIRECT_CONTROL
+    stores = replace(
+        _store_evidence({}, failure=failure), indexed_read_slots=(slot,),
+        read_stats=PointerParameterAccessSpanStats8616(1, 1, 1, 1, 0),
+    )
+    _install_store_evidence(codegen, stores, _refused_span(PointerParameterAccessSpanFailure8616.INDEXED_ACCESS))
+    assert lower_call_addressed_frame_objects_8616(codegen) is expected
+    assert codegen._inertia_callee_written_frame_ranges_8616 == ()
+    if expected:
+        assert base.size == -_BASE_BP
+        assert tag not in codegen.cfunc.variables_in_use
+        assert _TAG_BP - _BASE_BP in [node.field.offset for node in _fields(codegen, base)]
+    else:
+        assert tag in codegen.cfunc.variables_in_use
+        assert codegen._inertia_call_addressed_frame_object_refusals_8616
+
+
 def test_an_unbounded_store_over_a_lower_address_owns_up_to_the_frame_pointer() -> None:
     """Two addresses of one array reach a store the walk cannot bound: no boundary is proven between them.
 

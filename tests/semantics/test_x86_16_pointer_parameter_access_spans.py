@@ -1,5 +1,6 @@
 """Closed pointer-argument extents of a near-call callee (Semantics interpreter)."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -285,6 +286,15 @@ def test_an_indexed_access_through_the_pointer_refuses() -> None:
     program.epilogue()
 
     assert _walk(program).failure is PointerParameterAccessSpanFailure8616.INDEXED_ACCESS
+    evidence = _stores(program)
+    assert evidence.complete
+    assert evidence.indexed_read_slots == (4,)
+    assert pointer_parameter_store_slots_8616(evidence) == {}
+    assert evidence.stats.materialized_count == 0
+    assert evidence.read_stats.materialized_count == 1
+    missing = replace(evidence, indexed_read_slots=(), read_stats=replace(evidence.read_stats, materialized_count=0))
+    assert not missing.complete
+    assert pointer_parameter_store_slots_8616(missing) is None
 
 
 def test_an_access_below_the_argument_address_refuses() -> None:
@@ -296,6 +306,7 @@ def test_an_access_below_the_argument_address_refuses() -> None:
     program.epilogue()
 
     assert _walk(program).failure is PointerParameterAccessSpanFailure8616.NEGATIVE_ACCESS
+    assert _stores(program).indexed_read_slots == ()
 
 
 def test_an_indirect_jump_refuses_the_extent() -> None:

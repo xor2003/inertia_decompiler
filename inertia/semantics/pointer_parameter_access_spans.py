@@ -232,7 +232,9 @@ class PointerParameterStoreEvidence8616:
     store; ``derived_stores`` counts stores through a base or index that may
     descend from an argument word without a tracked one. The ledger is closed
     over store sites only: a site that only loads proves nothing for a caller
-    asking what a call may write. Any other refusal keeps the whole result.
+    asking what a call may write. A separate census retains the exact argument
+    words used by indexed loads. They require physical backing at the caller
+    without establishing a byte extent or contributing to the store ledger.
     """
 
     function_addr: cython.longlong
@@ -241,14 +243,19 @@ class PointerParameterStoreEvidence8616:
     failure: PointerParameterAccessSpanFailure8616 | None = None
     stats: PointerParameterAccessSpanStats8616 = PointerParameterAccessSpanStats8616()
     instruction_count: cython.longlong = 0
+    indexed_read_slots: tuple[int, ...] = ()
+    read_stats: PointerParameterAccessSpanStats8616 = PointerParameterAccessSpanStats8616()
 
     @property
     def complete(self) -> cython.bint:
-        """Return whether the walk covered the callee and every store site closed."""
+        """Return whether the walk covered the callee and both ledgers closed."""
         return bool(
             self.failure is None
             and self.instruction_count > 0
             and self.stats.complete
+            and self.read_stats.complete
+            and self.read_stats.classified_fact_count == self.read_stats.materialized_count
+            and self.read_stats.materialized_count == len(self.indexed_read_slots)
             and self.stats.materialized_count == len(self.stores) + (1 if self.derived_stores else 0)
         )
 
@@ -323,11 +330,12 @@ class _AccessLog8616:
     the unknown and derived accesses and continue; a strict walk refuses.
     """
 
-    __slots__ = ("derived", "failure", "instruction_count", "sites", "tolerant", "unknown")
+    __slots__ = ("derived", "failure", "indexed_reads", "instruction_count", "sites", "tolerant", "unknown")
 
     def __init__(self, tolerant: cython.bint = False) -> None:
         self.sites: dict[tuple[int, tuple], list[int]] = {}
         self.unknown: dict[int, list[int]] = {}
+        self.indexed_reads: set[int] = set()
         self.derived: list[int] = [0, 0]
         self.tolerant: cython.bint = tolerant
         self.failure: PointerParameterAccessSpanFailure8616 | None = None
@@ -523,7 +531,9 @@ def _unknown_site_8616(
     writes = 1 if access & CS_AC_WRITE else 0
     if not sites.tolerant:
         _refuse_8616(failure)
-    if base_value is not None and base_value[0] == _CARRIER_8616:
+    if isinstance(base_value, tuple) and base_value[0] == _CARRIER_8616:
+        if reads and failure is PointerParameterAccessSpanFailure8616.INDEXED_ACCESS:
+            sites.indexed_reads.add(base_value[1])
         entry = sites.unknown.get(base_value[1])
         if entry is None:
             sites.unknown[base_value[1]] = entry = [0, 0]
@@ -1060,6 +1070,7 @@ def _stores_evidence_8616(function_addr: int, log: _AccessLog8616) -> PointerPar
         return PointerParameterStoreEvidence8616(
             function_addr=function_addr, failure=log.failure,
             stats=PointerParameterAccessSpanStats8616(failure_count=1),
+            read_stats=PointerParameterAccessSpanStats8616(failure_count=1),
             instruction_count=log.instruction_count,
         )
     return _closed_stores_8616(function_addr, log)
@@ -1078,12 +1089,21 @@ def _closed_stores_8616(entry: int, log: _AccessLog8616) -> PointerParameterStor
             stores[slot] = stores.get(slot, 0) + 1
             raw += 1
     materialized = len(stores) + (1 if log.derived[1] else 0)
+    read_slots = tuple(sorted(log.indexed_reads))
+    read_count = len(read_slots)
     return PointerParameterStoreEvidence8616(
         function_addr=entry,
         stores=tuple(
             PointerParameterStore8616(slot, count) for slot, count in sorted(stores.items())
         ),
         derived_stores=1 if log.derived[1] else 0,
+        indexed_read_slots=read_slots,
+        read_stats=PointerParameterAccessSpanStats8616(
+            raw_fact_count=read_count,
+            normalized_fact_count=read_count,
+            classified_fact_count=read_count,
+            materialized_count=read_count,
+        ),
         stats=PointerParameterAccessSpanStats8616(
             raw_fact_count=raw + log.derived[1],
             normalized_fact_count=raw + log.derived[1],
@@ -1200,7 +1220,7 @@ def pointer_parameter_access_spans_by_offset_8616(
 @cython.ccall
 def pointer_parameter_store_slots_8616(
     evidence: PointerParameterStoreEvidence8616,
-) -> object:
+) -> dict[int | None, int] | None:
     """Return ``{callee BP offset of the argument word: store count}``, or ``None`` when incomplete.
 
     A callee that stores through an argument-derived address without a tracked
@@ -1209,7 +1229,7 @@ def pointer_parameter_store_slots_8616(
     """
     if not evidence.complete:
         return None
-    slots: dict[object, int] = {store.parameter_offset: store.stores for store in evidence.stores}
+    slots: dict[int | None, int] = {store.parameter_offset: store.stores for store in evidence.stores}
     if evidence.derived_stores:
         slots[None] = evidence.derived_stores
     return slots
