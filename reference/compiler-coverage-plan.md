@@ -69,6 +69,26 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### An exit value inside the loop, 27 December 2026
+
+In `medium_structs` the search loop assigns the failure result before
+breaking. The condition collector compared the JCC with instruction
+tags from the whole branch, including assignments and the backedge.
+It consequently duplicated the pretest in the header, making the
+failure assignment unreachable. Structuring now checks the predicates
+independently. A tag on an assignment alone cannot claim a condition.
+
+Two opposing tests failed before the correction. Scoped lint and ty
+passed. The 79 focused tests passed in source (5.45 s) and native
+(3.36 s). The declared 0x1fef replay went from duplicate 0x2005 and
+an uninitialized AX carrier to conditional validation in 13.32 s.
+Strict 0x119f retained 9 blocks and 69 bytes and now passes both tail
+stages. The strict program still fails linking in 48.92 s at 715780 KiB
+peak RSS. The address of the indexed comparison is independently wrong
+and the function is not accepted. See `.cache/agent-tool-output/`
+logs `handoff-1227.{HrPm86,Nycb8D,Peobnf,cGnCgb,wjx2Wb,uEh7zm}`,
+`cov-1227/af-find3` and `cov-1227/run-medium_structs-msc51-small-s2`.
+
 ### Indexed read arguments and caller initialization, 27 December 2026
 
 The `struct_array_fields` callers used to retain one of six Pair

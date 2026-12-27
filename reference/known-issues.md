@@ -8452,3 +8452,10 @@ were 255 versus 2. Current strict runs fail before execution.
   retained source IR refusals. Separately the accumulator at 0x13c2
   reads restored SI for the return and loses the scaled BX index in
   one byte lane. Require original binary replays and guard mutations.
+
+The [loop repair](compiler-coverage-plan.md#an-exit-value-inside-the-loop-27-december-2026)
+cleared the duplicate and undefined return. At 0x2015 the decoded guard
+still picks only BX from BX+SI even though SI holds the pointer.
+The strict linker reports L2029 for inertia_flags in sub_11f5. Inspect
+the putative call at 0x11f1 inside the immediate store at 0x11ef before
+adding runtime state. Borland has similar candidates at 0x144c and 0x148c.

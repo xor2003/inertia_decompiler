@@ -1,5 +1,6 @@
 """Focused tests for typed loop continuation materialization."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -7,6 +8,7 @@ import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
+    CBreak,
     CConstant,
     CDirtyExpression,
     CForLoop,
@@ -631,7 +633,7 @@ def _pretest_successors() -> dict[int, tuple[int, ...]]:
     }
 
 
-def _lower_pretest_condition(codegen: _Codegen) -> object:
+def _lower_pretest_condition(codegen: _Codegen) -> Callable[[ConditionIR], CBinaryOp]:
     """Lower the typed condition exactly as the fixture guard renders it."""
     value_type = SimTypeShort(True).with_arch(codegen.project.arch)
     return lambda _condition: CBinaryOp(
@@ -687,6 +689,41 @@ def test_pretest_guard_behind_its_producer_effects_is_consumed_into_the_header(w
     assert all(any(statement is effect for statement in flattened) for effect in effects)
 
 
+def test_exit_assignment_and_reentry_tags_do_not_hide_a_body_guard() -> None:
+    """Duplicating the pretest into the header would skip a live exit value."""
+    codegen, loop, root, typed = _pretest_loop_fixture()
+    condition = loop.body.statements[0].condition
+    returned = _pretest_statement(codegen, ins_addr=_PRETEST_EXIT, block_addr=_PRETEST_EXIT)
+    step = _pretest_statement(codegen, ins_addr=_PRETEST_BODY, block_addr=_PRETEST_BODY)
+    guard = CIfElse(
+        [(condition, CStatements([returned, CBreak(codegen=codegen)], codegen=codegen))],
+        else_node=CStatements([step], codegen=codegen),
+        codegen=codegen,
+    )
+    loop.body.statements = [guard]
+    stats = materialize_typed_loop_continuation_conditions_8616(
+        root, codegen, (typed,), _pretest_successors(), _lower_pretest_condition(codegen),
+    )
+    assert stats.normalized_fact_count == stats.failure_count == 1
+    assert stats.classified_fact_count == stats.materialized_count == 0
+    assert isinstance(loop.condition, CConstant)
+    assert loop.body.statements == [guard]
+    exit_arm = guard.condition_and_nodes[0][1]
+    assert isinstance(exit_arm, CStatements)
+    assert exit_arm.statements[0] is returned
+
+
+def test_a_body_assignment_alone_cannot_claim_the_guard_identity() -> None:
+    """Only a conditional with matching provenance is a second branch."""
+    from inertia.structuring.loop_condition_ownership import body_keeps_tagged_branch_8616
+
+    codegen, loop, _root, typed = _pretest_loop_fixture()
+    assert typed.src_insn is not None and typed.block_addr is not None
+    effect = _pretest_statement(codegen, ins_addr=typed.src_insn)
+    guard = CIfElse([(loop.condition, CStatements([effect], codegen=codegen))], codegen=codegen)
+    assert not body_keeps_tagged_branch_8616(guard, (typed.src_insn, typed.block_addr))
+
+
 def test_pretest_guard_behind_another_instruction_keeps_the_body_guard() -> None:
     """An earlier instruction of the block may define the operands: no header copy."""
     codegen, loop, root, typed = _pretest_loop_fixture(before=(0x10122,))
@@ -716,11 +753,11 @@ _INNER_BODY = 0x20028  # JCC taken: the loop body
 _INNER_EXIT = 0x2002B  # JCC fallthrough: back to the enclosing loop's latch
 
 
-def _lower_by_operator(codegen: _Codegen) -> object:
+def _lower_by_operator(codegen: _Codegen) -> Callable[[ConditionIR], CBinaryOp]:
     """Lower a typed comparison to the same C comparison."""
     value_type = SimTypeShort(True).with_arch(codegen.project.arch)
     return lambda condition: CBinaryOp(
-        {"lt": "CmpLT"}.get(condition.op, "CmpGE"),
+        {"slt": "CmpLT"}.get(condition.op, "CmpGE"),
         CConstant(condition.lhs, value_type, codegen=codegen),
         CConstant(condition.rhs, value_type, codegen=codegen),
         codegen=codegen,
@@ -737,7 +774,7 @@ def test_constant_guard_with_foreign_tags_keeps_its_body_condition() -> None:
     value_type = SimTypeShort(True).with_arch(codegen.project.arch)
     outer_block, outer_jcc = 0x10100, 0x10106
     foreign = ConditionIR(
-        op="lt",
+        op="slt",
         lhs=0,
         rhs=3,
         src_insn=outer_jcc,
@@ -779,7 +816,7 @@ def test_shared_constant_guard_keeps_the_inner_loop_unbound() -> None:
     value_type = SimTypeShort(True).with_arch(codegen.project.arch)
     shared = outer.condition
     inner_typed = ConditionIR(
-        op="lt",
+        op="slt",
         lhs=1,
         rhs=4,
         src_insn=_INNER_BLOCK + 6,

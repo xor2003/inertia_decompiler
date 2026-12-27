@@ -13,14 +13,14 @@ work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CBreak,
     CDoWhileLoop,
@@ -37,8 +37,6 @@ from inertia.lowering.c_ast_utils import (
     _structured_codegen_node_8616,
     _structured_slot_names_8616,
 )
-import dataclasses
-import operator
 
 
 class CompositeLoopExitOwnershipStatus8616(Enum):
@@ -49,11 +47,11 @@ class CompositeLoopExitOwnershipStatus8616(Enum):
     AMBIGUOUS = "ambiguous"
 
 
-@dataclasses.dataclass(frozen=True, )
+@dataclass(frozen=True)
 class CompositeLoopExitOwnership8616:
     """Exact composite loop-exit matches for one instruction/block identity."""
 
-    key: object
+    key: tuple[int, int]
     status: CompositeLoopExitOwnershipStatus8616
     matching_exit_count: cython.longlong
     owned_pretest_guard: CIfBreak | CIfElse | None
@@ -62,7 +60,7 @@ class CompositeLoopExitOwnership8616:
 class _TaggedExpression8616(Protocol):
     """Dynamic angr expression tag surface at the Structuring boundary."""
 
-    tags: object
+    tags: Mapping[str, object]
 
 
 def _iter_current_loop_scope_nodes_8616(body: object) -> Iterator[object]:
@@ -89,7 +87,7 @@ def _iter_current_loop_scope_nodes_8616(body: object) -> Iterator[object]:
             try:
                 # Dynamic third-party angr C-AST boundary slots are runtime-named.
                 value = getattr(current, attr)
-            except Exception:
+            except AttributeError:
                 continue
             if _structured_codegen_node_8616(value):
                 pending.append(value)
@@ -121,7 +119,7 @@ def _reaches_loop_header_8616(
 @cython.ccall
 def _condition_chain_exit_8616(
     node: object,
-    key: object,
+    key: tuple[int, int],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
 ) -> CExpression | None:
     """Return one exact CFG-proven condition-chain exit expression."""
@@ -146,8 +144,8 @@ def _condition_chain_exit_8616(
 
 @cython.ccall
 def _shared_body_chain_reusable_8616(
-    tags: object,
-    key: object,
+    tags: Mapping[str, object],
+    key: tuple[int, int],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
 ) -> cython.bint:
     """Return whether tags prove the exact materialized chain exit target."""
@@ -185,7 +183,7 @@ def _condition_tag_pairs_8616(condition_owner: object) -> frozenset[tuple[cython
 
 def _typed_pretest_exit_8616(
     node: object,
-    key: object,
+    key: tuple[int, int],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
 ) -> CExpression | None:
     """Return one exact pretest break whose JCC has one exit edge."""
@@ -218,7 +216,7 @@ def _typed_pretest_exit_8616(
 
 
 @cython.ccall
-def body_keeps_tagged_branch_8616(body: object, key: object) -> cython.bint:
+def body_keeps_tagged_branch_8616(body: object, key: tuple[int, int]) -> cython.bint:
     """Return whether a branch of the current loop scope still carries ``key``.
 
     Such a branch is a second C surface of the same JCC. Unless it is consumed
@@ -227,15 +225,22 @@ def body_keeps_tagged_branch_8616(body: object, key: object) -> cython.bint:
     """
     node: object
     for node in _iter_current_loop_scope_nodes_8616(body):
-        if isinstance(node, (CIfBreak, CIfElse)) and operator.eq(_condition_tag_pairs_8616(node), {key}):
-            return True
+        # An exit assignment or a reentry statement has its own instruction
+        # identity. Only the predicates can claim this JCC.
+        if isinstance(node, CIfBreak):
+            if _condition_tag_pairs_8616(node.condition) == {key}:
+                return True
+        elif isinstance(node, CIfElse):
+            for condition, _arm in node.condition_and_nodes:
+                if _condition_tag_pairs_8616(condition) == {key}:
+                    return True
     return False
 
 
 @cython.ccall
 def classify_composite_loop_exit_ownership_8616(
     body: object,
-    key: object,
+    key: tuple[int, int],
     successors: Mapping[cython.longlong, tuple[cython.longlong, ...]],
     *,
     leading_break_guard: CIfBreak | CIfElse | None = None,
