@@ -318,7 +318,7 @@ def test_recovered_catalog_retains_actual_function_owner(monkeypatch: pytest.Mon
     from inertia.cli.function_ir_ssa_cache import FunctionIRSSACacheStats8616, FunctionIRSSACatalogResult8616
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
     from inertia.ir.vex_import import build_x86_16_ir_function_artifact
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(bytes.fromhex("c3"))

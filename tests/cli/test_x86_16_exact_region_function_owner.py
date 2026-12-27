@@ -19,7 +19,7 @@ from inertia.validation.tail_validation import (
     extract_x86_16_tail_validation_snapshot,
     x86_16_tail_validation_snapshot_passed,
 )
-from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
 pytestmark = pytest.mark.decompiler
 

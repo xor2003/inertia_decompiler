@@ -779,7 +779,7 @@ def test_extended_cfg_retains_independent_function_manager(monkeypatch, far):
 
     if far:
         from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
-        from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+        from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
         apply_x86_16_bootstrap()
         # CALL FAR 0100:0006, RET, RETF.
@@ -842,7 +842,7 @@ def test_candidate_isolated_kb_preserves_project_hook_evidence():
 def test_native_recovery_decompiler_and_calling_conventions_share_candidate_kb():
     """An isolated recovered function remains visible through real Clinic CCA."""
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(b"\xb8\x02\x00\xc3")
@@ -870,7 +870,7 @@ def test_cli_decompiler_attempt_consumes_recovered_cfg_kb(options, monkeypatch):
 
     from inertia.cli.cli_decompilation import _DecompileRun8616
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(b"\xb8\x02\x00\xc3")
@@ -955,7 +955,7 @@ def test_native_optimization_refuses_absent_or_foreign_function_manager(missing)
 def test_native_callsite_convention_recovers_from_candidate_caller_kb():
     """A real near-call forces Clinic's callsite-only CallingConvention analysis."""
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(b"\xe8\x01\x00\xc3\xb8\x02\x00\xc3")
@@ -1018,7 +1018,7 @@ def test_direct_call_stub_uses_caller_manager_and_retains_call_and_prototype(exi
 
     from inertia.cli.cli_decompilation import _create_or_update_direct_call_stub_8616
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(b"\xe8\x01\x00\xc3\xb8\x02\x00\xc3")
@@ -1055,7 +1055,7 @@ def test_interrupt_service_callee_is_registered_in_callers_recovered_kb():
     """Binary interrupt evidence creates the service callee beside its caller."""
     from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
     from inertia.lowering.analysis_helpers import patch_interrupt_service_call_sites
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     apply_x86_16_bootstrap()
     project = _project_from_bytes(b"\xb4\x09\xcd\x21\xc3")

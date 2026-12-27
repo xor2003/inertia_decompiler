@@ -27,7 +27,7 @@ from inertia.semantics.direct_near_call_target_binding import (
     DirectNearCallTargetBindingVerdict8616,
     DirectNearCallTargetShape8616,
 )
-from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
 pytestmark = pytest.mark.decompiler
 

@@ -16,7 +16,7 @@ from inertia.ir.native_segment_live_out import (
     preserve_native_segment_live_outs_8616,
 )
 from inertia.ir.native_stack_anchor import NATIVE_ENTRY_SP_ANCHOR_TAG8616
-from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
 
 @pytest.fixture(scope="module", autouse=True)

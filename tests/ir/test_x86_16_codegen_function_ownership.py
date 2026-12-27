@@ -13,7 +13,7 @@ from inertia.ir.vex_import import apply_x86_16_vex_ir_artifact
 from inertia.lowering.indexed_address_collector_parity import collect_indexed_address_collector_parity_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.call_stack_effect_pipeline import apply_x86_16_call_stack_effects_8616
-from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
 pytestmark = pytest.mark.decompiler
 

@@ -10,7 +10,7 @@ import pytest
 from inertia.cli.cli_function_discovery import _exact_region_recovery_looks_truncated
 from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
-from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
 pytestmark = pytest.mark.decompiler
 

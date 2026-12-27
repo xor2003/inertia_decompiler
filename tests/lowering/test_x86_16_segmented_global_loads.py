@@ -7632,7 +7632,7 @@ def test_active_global_evidence_uses_retained_function_extent(default_owner_pres
     """Adjacent binary stores are not obligations of the retained caller."""
     import angr
 
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     # Exact caller bytes from CMP16.EXE, relocated as a byte fixture. The
     # unrelated startup store retains its original distance from this entry.
@@ -7672,7 +7672,7 @@ def test_active_global_evidence_without_function_metadata_refuses():
 def test_active_global_evidence_refuses_foreign_function_owner():
     import angr
 
-    from tests.cli.test_x86_16_cod_samples import _project_from_bytes
+    from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 
     source_project = _project_from_bytes(bytes.fromhex("c3"))
     target_project = _project_from_bytes(bytes.fromhex("c3"))

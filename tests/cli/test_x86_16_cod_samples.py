@@ -1,4 +1,3 @@
-import io
 import re
 import signal
 import subprocess
@@ -6,20 +5,18 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import angr
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "angr_platforms"))
 
-from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.frontend.x86_16.lift_86_16 import Lifter86_16  # noqa: F401
-from inertia.pipeline.errors import PipelineHardError
-
 import decompile
+from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
 from inertia.frontend.x86_16.cod_extract import (
     extract_cod_proc_metadata,
     join_cod_entries_with_synthetic_globals,
 )
+from inertia.pipeline.errors import PipelineHardError
+from tests.fixtures.x86_16_blob import project_from_bytes as _project_from_bytes
 from tests.fixtures.x86_16_dosfunc_behavior import assert_dos_free_behavior
 from tests.fixtures.x86_16_timeout_support import scaled_decompile_timeout
 
@@ -870,24 +867,16 @@ FOLD_VALUES_BLOCK_MATRIX_CASES = (
 )
 
 
-def _project_from_bytes(code: bytes):
-    return angr.Project(
-        io.BytesIO(code),
-        main_opts={
-            "backend": "blob",
-            "arch": Arch86_16(),
-            "base_addr": 0x1000,
-            "entry_point": 0x1000,
-        },
-    )
-
-
-def _decompile_blob(code: bytes):
+def _decompile_blob(code: bytes) -> str:
+    """Run the registered 16-bit decompiler even when this case runs alone."""
+    apply_x86_16_bootstrap()
     project = _project_from_bytes(code)
     cfg = project.analyses.CFGFast(normalize=True)
     dec = project.analyses.Decompiler(cfg.functions[0x1000], cfg=cfg)
     assert dec.codegen is not None
-    return dec.codegen.text
+    text = dec.codegen.text
+    assert isinstance(text, str)
+    return text
 
 
 def _assert_text_contains(text: str, expected_tokens: tuple[str, ...], original_c: str):
@@ -1247,7 +1236,9 @@ def test_dosfunc_cod_sample_process_helpers_stay_empty(proc_name: str, header_an
         assert f"{header_anchor}\n{{\n    return;\n}}" in text
 
 
-def test_bios_cod_sample_decompilation():
+def test_bios_cod_sample_decompilation() -> None:
+    """Exercise the BIOS store without depending on a previous CLI invocation."""
+    apply_x86_16_bootstrap()
     bios_entries = _extract_cod_function("BIOSFUNC.COD", "_bios_clearkeyflags")
     project = _project_from_bytes(_join_entries(bios_entries))
 
@@ -1260,8 +1251,11 @@ def test_bios_cod_sample_decompilation():
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old_handler)
 
+    assert dec.codegen is not None
+    text = dec.codegen.text
+    assert isinstance(text, str)
     _assert_text_contains(
-        dec.codegen.text,
+        text,
         (
             "inertia_es = 0",
             "SEG_U16(0, 1047) = 0",
