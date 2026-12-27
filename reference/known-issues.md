@@ -90,6 +90,11 @@ and logs `tbBIkF`, `3Hgw7E`, `pSUdiS`. These diagnostic scripts exit
 zero on a recorded refusal.
 
 ### STORE rebuild lacks data definitions, 27 December 2026
+The 28 December native rerun (`cov-1227/run-storage_classes-msc51-small-add1`)
+resolved `_g_0048`. The isolated 1110h helper passed tail validation. The
+original returned 255 in DOS and the rebuild reached LINK 3.65, with L2029
+reporting only `_g_0044`. The case remains `recompile_failed`. The next
+proof concerns the indexed access at 112Ch and initialized DS contents.
 
 The single-case second24 run `globals_statics@msc51-small`
 (`.cache/agent-tool-output/cov-1227/run-storage_classes-msc51-small-solo2`)
