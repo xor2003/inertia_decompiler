@@ -206,6 +206,46 @@ def _self_cleared_register_8616(
     return destination if destination and destination == source else None
 
 
+#: Return-carrier registers and their bit widths, for value-preserving masks.
+_CARRIER_REGISTER_WIDTHS_8616: dict[str, int] = {"ax": 16, "dx": 16, "al": 8, "ah": 8}
+
+
+def _self_preserved_register_8616(
+    insn: object, mnemonic: object, operands: tuple[object, ...],
+) -> object:
+    """Identify a mask that leaves one return carrier's value unchanged.
+
+    AND with every bit of the register set, OR or XOR with zero, and AND or
+    OR of the register with itself keep the value; only the flags differ.
+    This classifies only the resulting register value. It does not authorize
+    deleting the instruction or ignoring its flag effects.
+    """
+    destination: object
+    source: object
+    width: object
+    if mnemonic not in {"and", "or", "xor"} or operator.ne(len(operands), _BINARY_OPERAND_COUNT_8616):
+        return None
+    if operator.ne(_operand_kind_8616(operands[0]), X86_OP_REG):
+        return None
+    destination = _register_name_8616(insn, operands[0])
+    width = _CARRIER_REGISTER_WIDTHS_8616.get(typing.cast(str, destination)) if destination else None
+    if width is None:
+        return None
+    source = operands[1]
+    if operator.eq(_operand_kind_8616(source), X86_OP_REG):
+        # XOR of a register with itself clears it; that is no mask.
+        if mnemonic == "xor":
+            return None
+        return destination if _register_name_8616(insn, source) == destination else None
+    if operator.ne(_operand_kind_8616(source), X86_OP_IMM):
+        return None
+    # Dynamic third-party capstone boundary: immediate payload is decoded by capstone.
+    mask = int(getattr(source, "imm", -1))
+    if mnemonic == "and":
+        return destination if operator.eq(mask, (1 << width) - 1) else None
+    return destination if operator.eq(mask, 0) else None
+
+
 @cython.ccall
 def _terminal_value_arithmetic_effect_8616(
     insn: object, mnemonic: object, operands: object,

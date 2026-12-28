@@ -47,6 +47,7 @@ from .branch_target_return import (
     TerminalAxReturnEffectKind8616,
     terminal_ax_return_effect_8616,
 )
+from .return_effect_operands import _self_preserved_register_8616
 import dataclasses
 import operator
 
@@ -135,6 +136,23 @@ def _written_lane_8616(insn: object, effect_dst: object) -> TerminalAxReturnLane
         "al": TerminalAxReturnLane8616.LOW,
         "ah": TerminalAxReturnLane8616.HIGH,
     }.get(_written_register_8616(insn, effect_dst) or "", TerminalAxReturnLane8616.NONE)
+
+
+@cython.ccall
+def _identity_mask_of_register_8616(insn: object, mnemonic: object, register: object) -> cython.bint:
+    """Return whether one instruction is a mask that keeps the written carrier's value.
+
+    Such a write defines no new lane value: the lanes, their origins and a
+    proven DX:AX pair all stay as they were.
+    """
+    inner: object
+    operands: object
+    if register is None:
+        return False
+    inner = _inner_instruction_8616(insn)
+    # Dynamic capstone compatibility boundary.
+    operands = tuple(getattr(inner, "operands", ()) or ())
+    return _self_preserved_register_8616(insn, mnemonic, operands) == register
 
 
 def _preserves_terminal_return_storage_8616(insn: object, mnemonic: object) -> cython.bint:
@@ -337,7 +355,8 @@ class _TerminalAxEvidenceScan8616:
         if _instruction_address_8616(insn) in self.explicit_restore_sites:
             self._apply_restore(written_register, flow)
             return True
-        self._apply_write(insn, effect, written_register, mnemonic, flow)
+        if not _identity_mask_of_register_8616(insn, mnemonic, written_register):
+            self._apply_write(insn, effect, written_register, mnemonic, flow)
         self._apply_use(ax_use, flow)
         return False
 

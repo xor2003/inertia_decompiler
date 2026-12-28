@@ -458,3 +458,91 @@ def test_exact_terminal_storage_refuses_mixed_or_incomplete_paths() -> None:
 
     assert consistent_terminal_return_storage_8616(mixed) is None
     assert consistent_terminal_return_storage_8616(incomplete) is None
+
+
+# add_u32 of the ulong carry probe as MS C 5.1 emits it: `mov ax,[bp+4]; mov dx,[bp+6];
+# add ax,[bp+8]; adc dx,[bp+10]; and ax,0xffff; and dx,0xffff; jmp epilogue`.
+_ADD_U32_BODY_8616 = bytes.fromhex(
+    "558becb80000e85d0557568b46048b560603460813560a25ffff83e2ffe900005e5f8be55dc3"
+)
+_ADD_U32_BLOCKS_8616 = {0x1F60, 0x1F69, 0x1F80}
+
+
+def _decoded_census(code: bytes) -> TerminalAxReturnEvidence8616:
+    """Collect the terminal census of one body decoded from its image bytes."""
+    from inertia.cli.project_loading import _build_project_from_bytes
+
+    project = _build_project_from_bytes(code, base_addr=0x1F60, entry_point=0x1F60)
+    function = SimpleNamespace(addr=0x1F60, block_addrs_set=set(_ADD_U32_BLOCKS_8616))
+    return collect_terminal_ax_return_evidence_8616(project, function)
+
+
+def _decode_8616(code: bytes) -> tuple[object, ...]:
+    """Decode 16-bit instructions with operand detail."""
+    from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    return tuple(decoder.disasm(code, 0x1000))
+
+
+def test_identity_masks_keep_the_proven_wide_return() -> None:
+    """`and ax,0xffff; and dx,0xffff` after `add/adc` keeps the DX:AX carrier pair."""
+    evidence = _decoded_census(_ADD_U32_BODY_8616)
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset(
+        {TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, True)}
+    )
+    assert evidence.proves_wide_return is True
+
+
+def test_value_changing_masks_still_end_the_wide_return() -> None:
+    """A mask that changes AX or DX is a new definition: the carrier pair ends there."""
+    body = _ADD_U32_BODY_8616
+    ax_mask = body.index(bytes.fromhex("25ffff"))
+    dx_mask = body.index(bytes.fromhex("83e2ff"))
+
+    for changed in (
+        body[:ax_mask] + bytes.fromhex("25feff") + body[ax_mask + 3:],  # and ax,0xfffe
+        body[:dx_mask] + bytes.fromhex("83e27f") + body[dx_mask + 3:],  # and dx,0x007f
+    ):
+        evidence = _decoded_census(changed)
+
+        assert evidence.complete is True
+        assert evidence.storage_states == frozenset(
+            {TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, False)}
+        )
+        assert evidence.proves_wide_return is False
+
+
+def test_self_preserved_register_accepts_only_value_keeping_masks() -> None:
+    """Only a mask that provably keeps the register's value is an identity write."""
+    from inertia.semantics.return_effect_operands import _self_preserved_register_8616
+
+    keeping = {
+        bytes.fromhex("25ffff"): "ax",  # and ax,0xffff
+        bytes.fromhex("83e2ff"): "dx",  # and dx,0xffff (sign-extended imm8)
+        bytes.fromhex("80e4ff"): "ah",  # and ah,0xff
+        bytes.fromhex("24ff"): "al",  # and al,0xff
+        bytes.fromhex("0d0000"): "ax",  # or ax,0
+        bytes.fromhex("83f200"): "dx",  # xor dx,0
+        bytes.fromhex("23c0"): "ax",  # and ax,ax
+        bytes.fromhex("0bd2"): "dx",  # or dx,dx
+    }
+    changing = (
+        bytes.fromhex("25feff"),  # and ax,0xfffe
+        bytes.fromhex("0d0100"),  # or ax,1
+        bytes.fromhex("31c0"),  # xor ax,ax clears the register
+        bytes.fromhex("23d0"),  # and ax,dx
+        bytes.fromhex("83e1ff"),  # and cx,0xffff: no return carrier
+        bytes.fromhex("050000"),  # add ax,0 is not a mask
+        bytes.fromhex("234604"),  # and ax,[bp+4]
+    )
+
+    for code, register in keeping.items():
+        (insn,) = _decode_8616(code)
+        assert _self_preserved_register_8616(insn, insn.mnemonic, tuple(insn.operands)) == register
+    for code in changing:
+        (insn,) = _decode_8616(code)
+        assert _self_preserved_register_8616(insn, insn.mnemonic, tuple(insn.operands)) is None
