@@ -1,9 +1,9 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `dcf64180d`, after
-`4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
-priority (`nice -n 20`); a Cython module build starts one.
+report in Russian. The last commit in this batch is `4de13c36b`, after
+`dcf64180d`, `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the
+lowest priority (`nice -n 20`); a Cython module build starts one.
 
 ## Compiler coverage
 
