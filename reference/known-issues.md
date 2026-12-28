@@ -1,5 +1,66 @@
 # Known issues and acceptance blockers
 
+### Nested call-site analysis read the empty project KB, 28 December 2026
+
+**Closed at the owner; no cell outcome changed yet.** In the declared clean
+worker `project.kb.functions` is empty and the Clinic owns a separate
+knowledge base. angr's callsite calling-convention analysis builds its nested
+`ReachingDefinitionsAnalysis` through `project.analyses` without a KB, the
+only nested analysis on that path that does not receive the Clinic's, so its
+initializer looked the subject's prototype up in `project.kb` and raised
+`KeyError` on the function's own address. The Clinic then produced no code and
+the callee ended `empty` in 0.3 s: `Decompiler did not produce code. angr
+details: KeyError: 8032 clinic=None. clinic-failure=KeyError: 9414.` The
+receipt was recorded for the callees 1F60h, 1F86h, 1FACh and 1FCCh of
+`ulong_carry@msc51-small`, for three functions of
+`scalar_types_io@msc51-small` and for one of `char_boundaries@msc51-small`.
+`_bind_clinic_calling_convention_kb_8616` now
+hands the active Clinic scope's KB to that nested analysis under the same
+project and architecture guard as the CCA and CallSiteMaker bindings.
+
+`test_clinic_cca_scope_reaches_nested_call_site_definitions` in
+`tests/semantics/test_x86_16_terminal_side_effect_returns.py` builds a
+one-block function that exists only in a Clinic-owned KB and constructs the
+nested analysis the way angr's `_analyze_callsite` does. Without the repair it
+raises `KeyError: 4096` and keeps `project.kb`; with it the analysis completes
+and reads the Clinic KB, while a foreign project and a non-native
+architecture keep their own KB. Red with the compiled owner
+(`rda_scope_red2.log`), green from source (`rda_scope_green_src1.log`) and
+with the compiled owner (`rda_scope_green_compiled1.log`, 19 tests of the
+file). The focused selection of the owner passed 605 tests with the compiled
+owner (`rda_scope_focus_tests2.log`). The direct worker run of 1F60h
+(`ulongcar_worker_fix1.log`) no longer raises and reaches tail validation.
+The logs are under `.cache/agent-tool-output/cov-1224/`;
+`ulongcar_worker_direct2.log` holds the traceback that located the raise and
+`kb_direct3.log` the two knowledge bases (0 and 3 functions).
+
+Open after this repair:
+
+- The same callee now fails the portable-flat gcc check: `generated.c:126:10:
+  error: 'local_bp_plus_4' undeclared`. Its interface is built from eight word
+  and byte views of two 32-bit stack arguments (`long local_bp_plus, long
+  local_5, unsigned char local_6, unsigned char local_7, long local, unsigned
+  char arg_9, unsigned char arg_a, unsigned char local_b`), and the body keeps
+  `local_bp_plus_4` where the header names the parameter `local_bp_plus`. The
+  body rename in `positive_bp_arguments.py` matches by exact offset and width
+  and reports the byte views as `node-unmatched`
+  (`INERTIA_DEBUG_ARGUMENT_NAMES=1`, `ulongcar_worker_fix2.log`). Owner:
+  Types/lowering.
+- `main` in these cells still ends with `Alias consumption refused: IR
+  evidence is unknown_refuse`, `blocking_stage` IR and `stage_not_produced`.
+  That receipt is a common last step with several causes: callees lost as
+  above, callees refused in IR (`long_shift@msc51-small`,
+  `status_flag_lift_context`), and the many-call main entry proof described
+  under "MAIN ENTRY PROOF ON MANY-CALL MAINS" (`compare32@msc51-small`
+  decompiles its six callees `ok` and still refuses `main`). The typed record
+  that keeps the IR of `main` unpublished is not carried into the result; the
+  diagnostics report lists `admission`, `callee`, `deadline`,
+  `evidence_received`, `obligations` and `scope_consumed` as missing producer
+  fields (`callee_status_scan_1228.log` holds the per-function statuses).
+- `test_current_decompiler_architecture_contract_is_clean` fails with 299
+  static violations on 91 paths, none in the two files of this repair
+  (`arch_after.json`); it was deselected from the focused run.
+
 ### STORE indexed DS access and original data-group image, 28 December 2026
 
 **Closed at the owners and accepted as a conditional round trip.** `sum_globals`

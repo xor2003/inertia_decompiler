@@ -69,6 +69,30 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Nested call-site analysis knowledge base, 28 December 2026
+
+In the declared clean worker the Clinic owns a knowledge base separate from
+`project.kb`, which holds no function. angr's callsite calling-convention
+analysis built its nested reaching-definitions analysis without that KB, so
+the analysis raised `KeyError` on the decompiled function's own address and
+the callee ended `empty` in 0.3 s, before any owned stage ran. Eight callees
+were lost this way in `ulong_carry`, `scalar_types_io` and `char_boundaries`
+at `msc51-small`; in `ulong_carry` the `main` decompile then reported every
+call site with an unknown callee. The Lowering compatibility boundary now
+hands the Clinic's KB to that nested analysis under the same guard as the
+CCA and CallSiteMaker bindings.
+
+The new test builds a one-block function that exists only in a Clinic-owned
+KB: red with the compiled owner, green from source and compiled. The focused
+selection of the owner passed 605 tests with the compiled owner. The direct
+worker run of the 1F60h callee of `ulong_carry` no longer raises and reaches
+tail validation. No round trip changed. That callee now fails the gcc check
+on an undeclared `local_bp_plus_4`, and `main` in these cells still ends at
+`Alias consumption refused: IR evidence is unknown_refuse`. That receipt has
+several causes and the largest is the recorded many-call main entry proof,
+which needs a cheaper derivation rather than a limit change. The second batch
+stays at **7/48**. See [known issues](known-issues.md).
+
 ### Indexed DS access and the original data-group image, 28 December 2026
 
 `sum_globals` at 112Ch in `globals_statics@msc51-small` read the DS

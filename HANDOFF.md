@@ -1,7 +1,9 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `f24327ffd`.
+report in Russian. The last code commit in this batch is `c672badc6`, after
+`f24327ffd`. Run any clang at the lowest priority (`nice -n 20`); a Cython
+module build starts one.
 
 ## Compiler coverage
 
@@ -30,6 +32,17 @@ closed it.
   is misplaced, and a generated `main`, a missing map or a non-MZ image
   refuse the run.
 
+A second owner closed a loss before the owned stages. In the declared clean
+worker the Clinic owns a knowledge base separate from `project.kb`, which is
+empty. angr's callsite calling-convention analysis built its nested
+reaching-definitions analysis without that KB, so it raised `KeyError` on the
+function's own address and the callee ended `empty` in 0.3 s. Eight callees
+were lost this way (`ulong_carry`, `scalar_types_io`, `char_boundaries` at
+`msc51-small`). `inertia/lowering/type_clinic_return_compat.py` now hands the
+Clinic KB to that nested analysis. Red and green test:
+`test_clinic_cca_scope_reaches_nested_call_site_definitions`. No round trip
+changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -37,15 +50,32 @@ The original and the rebuilt program both return 255. The decompile took
 a quiet host. A deliberate mismatch control exits 1 after one image byte
 changes from 3 to 4.
 
-Still open after this repair:
+Still open after these repairs:
 
+- The 1F60h callee of `ulong_carry` now decompiles and fails the gcc check:
+  `'local_bp_plus_4' undeclared`. Its interface is built from eight word and
+  byte views of two 32-bit stack arguments, and the body keeps a discovery
+  name the header does not use. Owner: Types/lowering
+  (`positive_bp_arguments.py`, `machine_stack_names.py`). Log:
+  `ulongcar_worker_fix2.log` with `INERTIA_DEBUG_ARGUMENT_NAMES=1`.
+- `main` in about thirteen second-batch cells ends at `Alias consumption
+  refused: IR evidence is unknown_refuse`. The receipt has several causes.
+  The largest is the recorded many-call main entry proof (known issues,
+  "MAIN ENTRY PROOF ON MANY-CALL MAINS"): `compare32@msc51-small` decompiles
+  its six callees `ok` and still refuses `main`. It needs a cheaper
+  derivation, which is owner-level work and not a bounded repair. The typed
+  record that keeps that IR unpublished is not carried into the result.
 - Indexed stores through DS statics pass the store lvalue materializers
   without the segment access policy. No corpus case exercises one yet.
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
-- About thirty second-batch cells hold junk or timed-out results from
-  runs under load and need a quiet rerun before their refusals can be
-  grouped by cause.
+- The quiet rerun of the remaining second-batch cells is running again
+  behind the host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted
+  12:43 after `c672badc6`; 30 run directories exist). A cell starts only
+  when the machine probe is at most 1.10 s and the load is at most 2.0, and
+  other sessions have kept the gate closed most of the day. The refusals
+  grouped so far come from the earlier loaded runs and are provisional
+  until this pass completes.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -74,6 +104,15 @@ Local logs and artifacts are under
 - The test run itself rebuilt `inertia.lowering.segmented_global_loads`
   (about 18 minutes). `inertia.lowering.gp_word_runtime` was rebuilt after
   its return annotation became `str`.
+- `rda_scope_red2.log` is the red run of the nested-analysis test with the
+  compiled owner, `rda_scope_green_src1.log` and
+  `rda_scope_green_compiled1.log` the green runs, and
+  `rda_scope_focus_tests2.log` the focused selection of that owner (605
+  passed). `ulongcar_worker_direct2.log` holds the traceback that located
+  the raise and `ulongcar_worker_fix1.log` the callee after the repair.
+- `test_current_decompiler_architecture_contract_is_clean` fails with 299
+  static violations on 91 paths, none in the files of this batch
+  (`arch_after.json`). It was deselected from the focused run.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
