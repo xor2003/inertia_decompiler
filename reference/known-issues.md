@@ -54,10 +54,27 @@ Open after this repair:
 - The 32-bit add and subtract with carry across DX:AX with memory operands
   are not modeled, so the four callees of `ulong_carry` stay at machine
   level although their prototype is now wide. Owner: Widening.
-- `shl32` of `long_shift@msc51-small` loops over `shl ax,1; rcl dx,1` before
-  the same two masks. `rcl` is no accepted DX producer, so its terminal
-  states mix a proven pair (zero iterations) with an unproven one and the
-  census refuses the wide return. Owner: Semantics (the same census).
+- `shl32` and `shr32` of `long_shift@msc51-small`: the census loses the pair
+  three ways. The count load `mov cl,[bp+8]`, the compare and the
+  conditional branch end it, because the census preserves DX:AX only through
+  an epilogue whitelist; then `shl ax,1; rcl dx,1` (and `shr dx,1; rcr ax,1`)
+  writes AX and DX. A prepared change in the census proves both: an
+  instruction that writes no carrier (flags, SP, the LOOP count, a
+  conditional branch; or an explicit destination that is memory or a 16-bit
+  or segment register outside the carriers) keeps a proven pair, and the two
+  adjacent halves of a 32-bit shift through carry keep it too. It is red
+  with the compiled owner and green from source (23 tests of the file,
+  `shiftpair_red2.log`, `shiftpair_green_src3.log`), and both callees then
+  prove the wide return. It is **not landed**: with the wide prototype the
+  later stages drop the shift from the loop body (`while (1) { v11 -= 1; if
+  (!v11) break; }`, `longshift_1f60_src1_result.json`), the gcc check fails
+  on `local_bp_plus_4` and on a missing return, and the status stays
+  `validation_failed`. Dependency: Lowering and Widening must carry a shift
+  of the DX:AX pair through carry before the census proves it. The patch is
+  `.cache/agent-tool-output/cov-1224/repair-h-unlanded.patch`.
+- A body that contains `xchg` leaves the terminal census incomplete
+  (`complete False`, one failure): the function block decode ends the block
+  at the `xchg`, so the `ret` after it is outside the scanned blocks.
 - `tests/frontend/test_x86_16_conditional_pointer_output_native.py` and
   `tests/integration/test_x86_16_terminal_stack_byte_width.py` are red on
   the compiled tree before and after this repair (23 failed, 9 passed each,

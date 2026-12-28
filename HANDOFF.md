@@ -116,6 +116,17 @@ Still open after these repairs:
   isolated clean worker (`positive_bp_arguments.py`,
   `machine_stack_names.py`). Logs: `ulongcar_worker_fix2.log` with
   `INERTIA_DEBUG_ARGUMENT_NAMES=1`, `longshift_worker_fixD1.log`.
+- `shl32` and `shr32` of `long_shift@msc51-small`: a census change that
+  proves their wide return is prepared and tested but not landed, because
+  the later stages then drop the shift from the loop body (known issues,
+  "A wide return survives identity masks"). Dependency: a shift of the
+  DX:AX pair through carry in Lowering and Widening. The patch is
+  `repair-h-unlanded.patch` under `.cache/agent-tool-output/cov-1224/`.
+- The 32-bit add and subtract with carry on stack arguments (the four
+  callees of `ulong_carry`) reach the carry projection but stay at machine
+  level; the recorded `source_range_mismatch` of the alias carry projection
+  (fixture `.cache/agent-tool-output/semantic-replay/c01/long_add`) is the
+  same owner.
 - `main` in about thirteen second-batch cells ends at `Alias consumption
   refused: IR evidence is unknown_refuse`. The receipt has several causes.
   The largest is the recorded many-call main entry proof (known issues,
@@ -231,6 +242,12 @@ Local logs and artifacts are under
   hold the two red native files without and with the repair.
   `direct_worker.sh` runs one clean worker the way the harness does;
   `identity_mask_probe.py` is the fast reproducer at the census boundary.
+- `shiftpair_red2.log`, `shiftpair_green_src3.log`,
+  `longshift_interface_src1.log` and `longshift_1f60_src1_result.json`
+  belong to the unlanded shift-pair change (the tests live only in its
+  patch); `ulong_interface_probe1.log` and `cmp32_interface_probe1.log`
+  hold the return type and argument name debug lines of the first callees
+  of `ulong_carry` and `compare32` before the identity-mask repair.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
