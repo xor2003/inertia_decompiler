@@ -69,6 +69,28 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### The render binding lowers operators without a C spelling, 28 December 2026
+
+angr prints its `Concat` operation as a literal `CONCAT` token. The typed
+concat fold of the Rewrite/Postprocess cleanup owner ran only in the
+structuring-stage pass and in the regenerated non-call finalization, so a
+tree rendered by the forced live-AST lane carried the token into the text
+and `scalar_types_io@msc51-small` failed the gcc syntax check on one line of
+`mix_uc` (HEAD reproduces it; the only occurrence in the December records).
+The owner now exposes a normalization that applies only the concat fold, and
+the render binding calls it before every regenerated render. A low part
+without a proven width keeps its node, so an unproven case stays visible.
+The tests are red from source and green from source and compiled; the
+focused selection passed 873 tests with the compiled owner, and its 12
+failures are the red architecture contract and eleven monkeypatch-based
+tests of the compiled CLI module that pass from source. The 1F7Bh worker
+now passes the gcc check with status `conditional` instead of
+`validation_failed`. The function is not recovered: both byte loads read
+`arg_6`, the return is `unsigned short` and AH is rendered as `*(&ax + 1)`
+(known issues, "The render binding lowers operators without a C spelling").
+No round trip changed; the second batch stays at **7/48** on the December
+records.
+
 ### A wide return survives identity masks, 28 December 2026
 
 MS C 5.1 emits `and ax,0xffff; and dx,0xffff` for a 32-bit result masked

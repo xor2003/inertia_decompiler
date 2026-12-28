@@ -1,5 +1,88 @@
 # Known issues and acceptance blockers
 
+### The render binding lowers operators without a C spelling, 28 December 2026
+
+**Closed at the Rewrite/Postprocess cleanup owner; the function is not
+recovered yet.** `mix_uc` of `scalar_types_io@msc51-small` (source
+`return (unsigned char)((a << 1) ^ b);`, machine `mov al,[bp+4]; shl al,1;
+xor al,[bp+6]; sub ah,ah`) was printed with angr's `Concat` operation as a
+literal token, `ax = ((arg_6 << 1 CONCAT 0) & 0xff00) | ...`, and the whole
+generated file failed the gcc syntax check (`expected ')' before 'CONCAT'`,
+status `validation_failed`). HEAD reproduces it (`scalar_1f7b_head2.log`,
+138 s under load 25). It is the only `CONCAT` in the 29 December
+`*.dec.txt` records.
+
+The typed owner of the operator is right: `_fold_concat_8616` in
+`inertia/postprocess/decompiler_postprocess_simplify.py` (documented rule
+`concat_fold`) rewrites `high CONCAT low` as `high << bits(low) | low`
+(`concat_fold_probe.py`: a byte low part shifts by 8, a word low part by
+16). But the fold ran only in the structuring-stage pass and in the
+regenerated non-call finalization. The traced replay
+(`INERTIA_DEBUG_CLI_RENDER_REFRESH=1`) shows one render tag,
+`regen-cfunc-text-forced-live-ast`: the forced lane renders the live tree
+through `direct_cfunc_text_or_none`, where only the render binding runs, so
+angr's rebuilt tree carried `Concat` into the text. The text regexes of the
+cleanup (`x CONCAT 0`, identifiers only) cannot see a parenthesized operand.
+
+The typed owner now exposes `_normalize_unrepresentable_operators_8616`,
+which applies only the concat fold to the cfunc roots, and the render
+binding `_finalize_typed_interfaces_and_projections_before_render_8616`
+calls it after the projection replay: every lane that renders a regenerated
+tree passes there. A low part whose type has no width (an arch-dependent
+type that lost its arch; angr raises `ValueError` from `SimType.size`)
+keeps its node instead of a guessed shift, so the token stays visible and
+the gcc gate still refuses loudly.
+
+Red and green: `test_unrepresentable_operator_normalization_lowers_every_concat`
+and `..._folds_constant_halves` cover the owner, with the controls
+`..._leaves_expressible_trees_alone` and `..._keeps_a_low_part_without_a_width`;
+`test_render_binding_normalizes_unrepresentable_operators_before_the_text`
+and `test_forced_live_ast_render_normalizes_unrepresentable_operators` cover
+the binding and the forced lane. Red from source with the pristine worktree
+(`repair_i_red2.log`), green from source (`repair_i_green_src3.log`, 68
+tests of both files) and with the compiled owner (873 passed and 12 failed
+of the focused selection of both owners plus the two touched files,
+`repair_i_focus_tests1.log`). The failures are the red architecture
+contract (302 static violations, none in the two modules of this repair)
+and 11 tests of `tests/cli/test_cli_decompilation_render_refresh.py`, which
+observe calls through monkeypatched module attributes that a Cython module
+binds statically; they pass from source. The two new tests of the binding
+and the forced lane pass with the compiled owner. Both modules were
+rebuilt at the lowest priority. The 1F7Bh worker on the fixed compiled
+tree passes the gcc check (`scalar_1f7b_fix1.log`, 67 s) and reports
+`conditional` instead of `validation_failed`: the tail validation of the
+postprocess and structuring stages answers `live_out` `conditional` with
+`changed False`. No round trip changed.
+
+Open after this repair:
+- `sub_1f7b` is not recovered. The line is now `ax = (((arg_6 << 1 << 8) |
+  0) & 0xff00) | (((arg_6 << 1) ^ arg_6) & 0xff);`: `arg_4` is never read
+  although the machine shifts the byte from `[bp+4]`, the header says
+  `unsigned short` where the source returns `unsigned char`, and AH is
+  still `*(&ax + 1)`. The lifted VEX of the body is right
+  (`lift_1f7b_2.log`: `LDle:I8` of `[bp+4]` and `[bp+6]`, `Shl8`,
+  `Xor8`), so the two byte loads collapse after lifting, in alias,
+  lowering or the naming of the regenerated tree; not isolated yet. The
+  validation does not flag it: `conditional`, no observable whole-tail
+  change on the declared input.
+- The text regexes stay as cleanup debt (`inertia/cli/c_text_cleanup.py`,
+  `inertia/cli/cli_c_text_postprocess.py`): text recovery over rendered C,
+  and `x CONCAT 0 -> x` is not value-preserving (`Concat(x, 0)` of equal
+  widths is `x << width`).
+- `_fold_concat_8616` falls back to the high part's width and then to 16
+  bits when the low part has no type: a guess kept from before this repair
+  (no untyped part was observed in the December records).
+- `inertia/cli/cli_decompilation.py` reports every module-level import
+  statement as not at the top of the file (a compiled pattern sits between
+  the imports), so the new helper is imported inside the binding.
+- The architecture contract counts 302 static violations in this tree,
+  three more than before the declared-entry non-proof repair: unqualified
+  `getattr` reads of `_inertia_declared_entry_non_proof_8616` in
+  `inertia/ir/declared_entry_pipeline.py` (lines 217, 229 and 239). They
+  need the boundary reason or dot access at the next edit of that module.
+  A clean worktree counts one more, for the tracked
+  `.understand-anything/config.json` that this tree lacks.
+
 ### A wide return survives identity masks, 28 December 2026
 
 **Closed at the Semantics owner; the callee is not recovered yet.** `add_u32`

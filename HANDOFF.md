@@ -1,8 +1,9 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `573cf9b01`, after
-`6e8212429` (records), `bb2c79fdd`, `ceb870162`, `4de13c36b`, `dcf64180d`,
+report in Russian. The last code commit in this batch is `9bcf3a3f4`, after
+`b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
+`ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
 priority (`nice -n 20`); a Cython module build starts one. The `.pth` hook
 `tools/dev/cython_sync.py` rebuilds a stale module inside whatever process
@@ -93,6 +94,22 @@ the pair; the 1F60h worker now reports a `long` return in `dx_ax`, two
 not modeled and the body stays at machine level. Red, green and a control
 are in `tests/semantics/test_x86_16_terminal_register_return_semantics.py`.
 
+A seventh change makes one generated file compile again. angr prints its
+`Concat` operation as a literal `CONCAT` token, and the typed concat fold
+of `inertia/postprocess/decompiler_postprocess_simplify.py` ran only in the
+structuring-stage pass and in the regenerated non-call finalization. The
+forced live-AST render lane goes through the render binding alone, so
+`mix_uc` of `scalar_types_io@msc51-small` printed the token and the whole
+file failed the gcc syntax check. The owner now exposes
+`_normalize_unrepresentable_operators_8616` (only the concat fold), the
+render binding calls it before every regenerated render, and a low part
+without a proven width keeps its node. The 1F7Bh worker passes the gcc
+check with status `conditional` instead of `validation_failed`. The
+function is not recovered (see the open items). Red, green and two controls
+are in `tests/postprocess/test_x86_16_decompiler_postprocess_simplify.py`
+and `tests/cli/test_cli_decompilation_render_refresh.py`. No round trip
+changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -122,6 +139,26 @@ Still open after these repairs:
   "A wide return survives identity masks"). Dependency: a shift of the
   DX:AX pair through carry in Lowering and Widening. The patch is
   `repair-h-unlanded.patch` under `.cache/agent-tool-output/cov-1224/`.
+- `mix_uc` of `scalar_types_io@msc51-small` (`sub_1f7b`) passes the gcc
+  check after the render-binding repair but is wrong: both byte loads read
+  `arg_6` although the machine shifts the byte from `[bp+4]` (`arg_4` is
+  never read), the header says `unsigned short` where the source returns
+  `unsigned char`, and AH is rendered as `*(&ax + 1)`. The lifted VEX of the
+  body is right, so the two loads collapse after lifting (alias, lowering or
+  the naming of the regenerated tree). The validation answers `conditional`
+  and does not flag it. Fast reproducer: `direct_worker.sh` on the cell's
+  `TYPES.EXE` at `0x1f7b` with entry `0x230a` (about 70 s under load 17);
+  `lift_probe.py` prints the VEX of the body in seconds.
+- The architecture contract counts 302 static violations in this tree:
+  299 before the declared-entry repair and three unqualified `getattr`
+  reads that it added (`_inertia_declared_entry_non_proof_8616` in
+  `inertia/ir/declared_entry_pipeline.py`, lines 217, 229 and 239); they
+  need the boundary reason or dot access. A clean worktree counts one more
+  (the tracked `.understand-anything/config.json`, absent from this tree),
+  so `repair_i_arch_base.log` reads 300 and 303 there. Eleven tests of
+  `tests/cli/test_cli_decompilation_render_refresh.py` fail with the
+  compiled CLI module because they observe calls through monkeypatched
+  module attributes that Cython binds statically; they pass from source.
 - The 32-bit add and subtract with carry on stack arguments (the four
   callees of `ulong_carry`) reach the carry projection but stay at machine
   level; the recorded `source_range_mismatch` of the alias carry projection
@@ -156,15 +193,19 @@ Still open after these repairs:
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
 - A full rerun of the second batch on the current tree is running behind the
-  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 16:29
-  after the identity-mask repair; the waiter reports `MATRIX RUN DONE`; no
-  cell has completed in it yet). The 24 December
+  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
+  after the render-binding repair, 16:29 after the identity-mask repair;
+  the waiter reports `MATRIX RUN DONE`; no cell has completed in it yet).
+  The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
   sessions have kept the gate closed all day, so expect no result under
   load. Do not start a heavy job while a cell runs, and pause the pass
-  (kill the `matrix_quiet_run.sh` process) before editing a Cython source.
+  before editing a Cython source: `kill -STOP` the `matrix_quiet_run.sh`
+  process while it waits in its gate loop, edit, rebuild at `nice -n 20`,
+  verify, commit, then `kill -CONT` it (or restart it on the new tree, as
+  done at 22:09).
 - `tests/frontend/test_x86_16_conditional_pointer_output_native.py` and
   `tests/integration/test_x86_16_terminal_stack_byte_width.py` are red on
   the compiled tree (23 failed, 9 passed) before and after the identity-mask
@@ -257,6 +298,17 @@ Local logs and artifacts are under
   patch); `ulong_interface_probe1.log` and `cmp32_interface_probe1.log`
   hold the return type and argument name debug lines of the first callees
   of `ulong_carry` and `compare32` before the identity-mask repair.
+- `scalar_1f7b_head2.log` is the traced HEAD replay of `sub_1f7b` (one
+  render tag, `regen-cfunc-text-forced-live-ast`, gcc `CONCAT` failure),
+  `concat_probe1.log` the fold probe, `lift_1f7b_2.log` the lifted body,
+  `repair_i_red2.log` the red run from the pristine worktree,
+  `repair_i_green_src3.log` the green source run (68 passed),
+  `repair_i_focus_tests1.log` the compiled focused selection (873 passed,
+  12 failed), `repair_i_build1.log` the build of both modules,
+  `scalar_1f7b_fix1.log` and `run-scalar-1f7b-fix1/result.json` the worker
+  after the repair, and `repair_i_arch_base.log` the architecture counts at
+  `ceb870162` and `b0cd0148f`. `repair-i.patch` under
+  `.cache/agent-tool-output/cov-1224/` is the landed patch.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
