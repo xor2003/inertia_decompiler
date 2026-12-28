@@ -69,6 +69,30 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Refusals name the declared-entry non-proof, 28 December 2026
+
+A declared entry whose premise proof produced no scope keeps an
+`UnprovedDeclaredEntry8616` on its codegen and publishes no IR. Every
+consumer of that function then refused with `IR evidence is unknown_refuse`
+and no cause, although the selector invariant and the call-preservation
+records had already typed the reason. The IR owner now retains a typed
+diagnostic non-proof on the project (`DeclaredEntryNonProof8616` in
+`inertia/ir/declared_entry_pipeline.py`): the selector status with its open
+obligations, the failed call preservations with their callees and the budgets
+they name, and the scoped-view failure. A proven pipeline retained for the
+same address drops it, and it grants nothing.
+`assert_function_stage_ready_8616` merges the projection into the details of
+a refusal whose blocking stage is IR; a refusal with another blocking stage
+keeps it out. The tests are red without the change and green from source and
+compiled; the focused selection of both owners and every test file importing
+them passed 967 tests. The `compare32@msc51-small` `main` worker now reports
+the selector status, its obligations, the call preservations, their callees
+and the budgets in its refusal, and the diagnostics report names three
+missing producer fields instead of six (a replay with only the decompiler
+budget raised under host load; not acceptance evidence). The `main` still
+refuses. Diagnostics only: no round trip changed; the second batch stays at
+**7/48** on the December records.
+
 ### Stage refusals name the refused AST publication, 28 December 2026
 
 A consumer refused by an unobservable AST learned only

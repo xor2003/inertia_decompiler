@@ -1,5 +1,58 @@
 # Known issues and acceptance blockers
 
+### Refusals name the declared-entry non-proof, 28 December 2026
+
+**Closed at the owners; diagnostics only.** A declared entry whose premise
+proof produced no scope keeps an `UnprovedDeclaredEntry8616` on its codegen
+and publishes no IR. Every consumer of that function then refused with `Alias
+consumption refused: IR evidence is unknown_refuse`, `blocking_stage` IR,
+and the details held the readiness fields only; the diagnostics report listed
+all six producer fields as missing, although the selector invariant and the
+call-preservation records had typed the reason. The IR owner now retains a
+typed diagnostic non-proof on the project (`DeclaredEntryNonProof8616` in
+`inertia/ir/declared_entry_pipeline.py`): the selector status with its open
+obligations, the failed call preservations with their callees and the budgets
+they name, and the scoped-view failure. A proven pipeline retained for the
+same address drops it, and it grants nothing: no scope, no publication, no
+admission. `assert_function_stage_ready_8616` merges the projection into the
+details of a refusal whose blocking stage is IR; a refusal with another
+blocking stage keeps it out. `UnprovedDeclaredEntry8616` now carries the
+collected call-preservation records, and the selector-obligation projection
+is one helper shared with the existing `declared entry scoped CFG is
+unproved` refusal. `prepare_declared_entry_pipeline_8616` exceeded the Ruff
+complexity limit with the two retention branches inline, so the retention
+lives in `_retain_prepared_intake_8616`.
+
+Red and green: `test_unproved_entry_retains_its_non_proof_on_the_project`,
+`test_non_proof_projects_open_obligations_and_failed_call_preservations`,
+`test_non_proof_without_a_selector_proof_invents_nothing`,
+`test_non_proof_retention_is_typed_and_addressed` and the control
+`test_proven_intake_drops_the_stale_non_proof` in
+`tests/ir/test_unproved_declared_entry.py`;
+`test_untracked_ir_refusal_names_the_retained_declared_entry_non_proof` and
+the control
+`test_declared_entry_non_proof_does_not_explain_a_later_missing_stage` in
+`tests/pipeline/test_function_readiness.py`. Red from source with the
+production change stashed (`nonproof_red_src1.log`, `nonproof_red_src2.log`,
+`nonproof_red_src3.log`), green from source (78 tests of both files,
+`nonproof_green_src4.log`) and with the compiled owner (78,
+`nonproof_green_compiled1.log`). The focused selection of both owners and
+every test file importing them passed 967 tests with 38 skipped
+(`nonproof_focus_tests1.log`, the architecture contract test deselected).
+Both modules were rebuilt at the lowest priority (`nonproof_build1.log`).
+The logs are under `.cache/agent-tool-output/cov-1224/`.
+
+End to end: the `compare32@msc51-small` `main` worker (0x228e) now reports
+`selector_status`, `obligations`, `call_preservations`, `callee`, `deadline`
+and `view_failure` in the refusal details, and `missing_diagnostics` is
+`admission`, `scope_consumed`, `evidence_received`
+(`nonproof_cmp32_main_result2_diag.json`). That replay ran with only the
+decompiler budget raised under host load 13 and is not acceptance evidence;
+under the frozen budget on the same host the worker times out before any
+refusal (`nonproof_cmp32_main_result1.json`). The `main` still refuses: the
+entry proof itself is the open owner-level item ("MAIN ENTRY PROOF ON
+MANY-CALL MAINS"). No round trip changed.
+
 ### Stage refusals now name the refused AST publication, 28 December 2026
 
 **Closed at the owners; diagnostics only.** A consumer refused by an
@@ -28,8 +81,9 @@ recaptured: the case that exposed the gap no longer refuses at Structuring.
 A generator expression inside a `cython.ccall` function stopped the Cython
 build; the helper uses an explicit loop.
 
-Still not carried into results: the typed non-proof that keeps the IR of a
-many-call `main` unpublished (the entry below).
+The typed non-proof that keeps the IR of a many-call `main` unpublished is
+carried into results since the declared-entry non-proof repair (the entry
+above).
 
 ### Structuring evidence refused an unpublished stack GP output, 28 December 2026
 
@@ -127,11 +181,14 @@ Open after this repair:
   above, callees refused in IR (`long_shift@msc51-small`,
   `status_flag_lift_context`), and the many-call main entry proof described
   under "MAIN ENTRY PROOF ON MANY-CALL MAINS" (`compare32@msc51-small`
-  decompiles its six callees `ok` and still refuses `main`). The typed record
-  that keeps the IR of `main` unpublished is not carried into the result; the
-  diagnostics report lists `admission`, `callee`, `deadline`,
-  `evidence_received`, `obligations` and `scope_consumed` as missing producer
-  fields (`callee_status_scan_1228.log` holds the per-function statuses).
+  decompiles its six callees `ok` and still refuses `main`). Since the
+  declared-entry non-proof repair the refusal details carry the selector
+  status, its open obligations, the call preservations with their callees, the
+  budgets they name and the view failure, so the diagnostics report lists
+  `admission`, `scope_consumed` and `evidence_received` as the missing
+  producer fields of that family (`callee_status_scan_1228.log` holds the
+  per-function statuses before the repair;
+  `nonproof_cmp32_main_result2_diag.json` is the `compare32` `main` after it).
 - `test_current_decompiler_architecture_contract_is_clean` fails with 299
   static violations on 91 paths, none in the two files of this repair
   (`arch_after.json`); it was deselected from the focused run.
@@ -4424,8 +4481,18 @@ input refused 0x22d7 after 4.83 s with `call_boundary_unproven` (+1446 units, le
 depends on timing. The ledger caps are no longer the binding limit on this main; the
 wall-time deadline of the shared collection is, and one scoped site can spend all of it.
 This `main` decompiles all six of its callees `ok` and still ends `Alias consumption
-refused: IR evidence is unknown_refuse`; the typed non-proof is not carried into the
-result.
+refused: IR evidence is unknown_refuse`. The refusal now carries the typed non-proof
+(28 December, `DeclaredEntryNonProof8616`): a diagnostic replay with only the decompiler
+budget raised, under host load 13, took 183.7 s and reported `selector_status` `refused`
+with four `deadline_exceeded` obligations, no call preservations (the invariant's own
+35 s deadline was spent first under that load) and `view_failure` `scope_absent`;
+`missing_diagnostics` is `admission`, `scope_consumed`, `evidence_received`
+(`nonproof_replay_cmp32_3.log`). Under the frozen budget on the same loaded host the
+`main` worker times out instead (`Timed out after 95s.`, no failure record,
+`nonproof_cmp32_main_result1.json`). In a whole-case run on that host `sub_1f60` took
+83.9 s and ended `conditional` in `live_out`, where the 24 December run validated it
+`ok` in `binary_evidence_recovery` in 0.3 s with the same generated body; the cause is
+not isolated, and the quiet rerun decides it. Neither loaded run is acceptance evidence.
 
 **`callsite_summary.py` WAS UNREBUILDABLE UNDER CYTHON 3.3.1 (2026-11-27, fixed):** HEAD fails
 with `non-default argument 'insns' follows default argument in dataclass __init__` because

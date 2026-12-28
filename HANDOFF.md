@@ -1,9 +1,13 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last commit in this batch is `4de13c36b`, after
-`dcf64180d`, `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the
-lowest priority (`nice -n 20`); a Cython module build starts one.
+report in Russian. The last code commit in this batch is `bb2c79fdd`, after
+`ceb870162`, `4de13c36b`, `dcf64180d`, `4adf68ce3`, `c672badc6` and
+`f24327ffd`. Run any clang at the lowest priority (`nice -n 20`); a Cython
+module build starts one. The `.pth` hook `tools/dev/cython_sync.py` rebuilds
+a stale module inside whatever process imports it first, at that process's
+priority: never leave an edited Cython source unbuilt while the quiet pass
+or another worker can start, and pause the pass before a build.
 
 ## Compiler coverage
 
@@ -60,6 +64,19 @@ and field path. `FunctionStageRefusalCause8616` lives in
 attach it. Red, green and a control are in
 `tests/pipeline/test_function_readiness.py`.
 
+A fifth change is diagnostics too. A declared entry whose premise proof
+produced no scope publishes no IR, and every consumer refused with `IR
+evidence is unknown_refuse` and no cause. The IR owner now retains a typed
+non-proof on the project (`DeclaredEntryNonProof8616`): selector status,
+open obligations, failed call preservations with their callees and budgets,
+and the view failure. A proven pipeline drops it.
+`assert_function_stage_ready_8616` merges it into a refusal whose blocking
+stage is IR. The `compare32@msc51-small` `main` worker now reports those
+fields, and the diagnostics report names three missing producer fields
+(`admission`, `scope_consumed`, `evidence_received`) instead of six. Red,
+green and two controls are in `tests/ir/test_unproved_declared_entry.py` and
+`tests/pipeline/test_function_readiness.py`. No round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -88,21 +105,26 @@ Still open after these repairs:
   bind; one scoped call site spends the whole wall-time deadline of the
   shared record collection and the other sites refuse at entry. It needs a
   cheaper derivation, which is owner-level work and not a bounded repair.
-  The typed record that keeps that IR unpublished is not carried into the
-  result.
+  The typed non-proof of that IR is now carried in the refusal details.
+  Under host load 13 to 15 the `main` worker times out under the frozen
+  budget before any refusal (`Timed out after 95s.`, no failure record), and
+  a callee of the same case ended `conditional` in `live_out` where the quiet
+  24 December run validated it `ok` in `binary_evidence_recovery`; the quiet
+  rerun decides whether that is only load.
 - Indexed stores through DS statics pass the store lvalue materializers
   without the segment access policy. No corpus case exercises one yet.
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
 - A full rerun of the second batch on the current tree is running behind the
-  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted 14:13 after
-  the refusal-cause repair; the waiter reports `MATRIX RUN DONE`; no cell
+  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 15:34
+  after the non-proof repair; the waiter reports `MATRIX RUN DONE`; no cell
   has completed in it yet). The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
-  sessions have kept the gate closed most of the day, so expect no result
-  under load. Do not start a heavy job while a cell runs.
+  sessions have kept the gate closed all day, so expect no result under
+  load. Do not start a heavy job while a cell runs, and pause the pass
+  (kill the `matrix_quiet_run.sh` process) before editing a Cython source.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -154,6 +176,20 @@ Local logs and artifacts are under
 - `entry_timeline_cmp32_1.txt` is the deadline timeline of the `compare32`
   `main` entry proof (`entry_timeline_probe.py`, the ledger probe plus a
   sampler).
+- `nonproof_red_src1.log` to `nonproof_red_src3.log` are the red runs of the
+  non-proof tests from source with the production change stashed,
+  `nonproof_green_src4.log` and `nonproof_green_compiled1.log` the green runs
+  (78 passed each), `nonproof_focus_tests1.log` the focused selection of both
+  owners with every importing test file (967 passed, 38 skipped) and
+  `nonproof_build1.log` the build of both modules (3.5 minutes, nice 20).
+- `nonproof_cmp32_main_result2_diag.json` is the `compare32` `main` worker
+  result with the non-proof in the refusal details (only the decompiler
+  budget raised, host load 13, 183.7 s); `nonproof_cmp32_main_result1.json`
+  is the same worker under the frozen budget (timeout, no failure record).
+  `nonproof_replay_cmp32.sh` is the direct worker command;
+  `nonproof_replay_cmp32_1.log` shows why it needs the parent's discovery
+  evidence file. `run-compare32-msc51-small-nonproof1` is a whole-case run
+  stopped under load after two callees.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
