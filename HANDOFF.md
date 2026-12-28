@@ -1,58 +1,83 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `503ee8040`.
+report in Russian. The last code commit in this batch is `f24327ffd`.
 
 ## Compiler coverage
 
 The [plan](reference/compiler-coverage-plan.md) remains open.
 The [matrix](reference/compiler-coverage-matrix.md) records 5/16 first-batch
 round trips across revisions, including one conditional result. The second
-batch records 6/48, two unconditional and four conditional. Strict acceptance
-remains 0/118. This batch adds no accepted cell.
+batch now records 7/48, two unconditional and five conditional. Strict
+acceptance remains 0/118. No matrix cell is promoted.
 
-For `globals_statics@msc51-small`, Lowering now recognizes a direct ADD to
-segmented memory without treating the addend as an immediate store value.
-Validation requires the decoded store and checks both operands against the
-same live DS, offset, width, function and instruction. Negative tests cover
-stale selectors, wrong reads and missing evidence.
+`globals_statics@msc51-small` passed on a quiet host with the frozen
+budgets: `passed`, scope `full_program`, proof `conditional`. Two owners
+closed it.
+
+- Lowering: the raw load-site arm of the indexed segmented-global
+  materializer names a DS object only when the segment access policy
+  proves the site reads the entry DS object. The indexed load at 1154h
+  in `sum_globals` is now `SEG_U8((uint32_t)inertia_ds, 0x44 + local_4)`,
+  the same form as the direct accesses. Red test and controls:
+  `tests/lowering/test_x86_16_indexed_load_subviews.py`.
+- Tooling: a rebuilt program reads its own default data group through
+  those offsets, so the rebuild links the original one
+  (`tools/compiler_toolchain/msc6_data_group_image.py`): 414 bytes at DS
+  0042h for STORE, from the load image and the linker map. The profile
+  carries a typed `data_group_image` record. The rebuilt map must show
+  the image offset, the entry wrapper returns exit code 167 when the copy
+  is misplaced, and a generated `main`, a missing map or a non-MZ image
+  refuse the run.
 
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
-The native function replay at 1110h returned `validation=passed` in 44.43
-seconds. At 111Bh the instruction `83 06 48 00 02` now emits a read and
-write through `SEG_U16(inertia_ds, 72)`. The separate `g_0048` reference
-is gone. This matches the update and return in `bump_static`.
+The original and the rebuilt program both return 255. The decompile took
+112.68 s of its 120 s deadline, so the case is near the budget and needs
+a quiet host. A deliberate mismatch control exits 1 after one image byte
+changes from 3 to 4.
 
-The real DOS case returned 255 for the original. The generated C reached
-LINK 3.65 and failed with L2029 for `_g_0044` alone. The case reports
-`recompile_failed`, with unproven scope and missing proof. On resume,
-start with the indexed byte access in `sum_globals` at 112Ch and establish
-the storage backing and initialized DS bytes from binary and launch
-evidence. Then rebuild and compare under DOS with a deliberate mismatch
-control. See [known issues](reference/known-issues.md).
+Still open after this repair:
+
+- Indexed stores through DS statics pass the store lvalue materializers
+  without the segment access policy. No corpus case exercises one yet.
+- The fallback lane `_build_from_function_decompiles` and ES-based statics
+  link no image. DS reads through a generated `main` are a typed refusal.
+- About thirty second-batch cells hold junk or timed-out results from
+  runs under load and need a quiet rerun before their refusals can be
+  grouped by cause.
+- EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
+  capture for `explicit_far_abi`, and the MS C originals `array_init` and
+  `bitfield_signed`. Watcom remains 0 of 40.
+- One test, `test_runtime_segment_access_context_reuses_index_for_copied_segment`,
+  passes from source and fails with the compiled owner; it counts calls
+  through a monkeypatched attribute.
+
+See [known issues](reference/known-issues.md).
 
 ## Checks and evidence
 
 Local logs and artifacts are under
-`/home/xor/vextest/.cache/agent-tool-output/cov-1227/`.
+`/home/xor/vextest/.cache/agent-tool-output/cov-1224/`.
 
-- `store-1110-sgu1/` and `store-1110-add1/` contain the before and after
-  function replays. The complete DOS rerun is in
-  `run-storage_classes-msc51-small-add1/case-000/report.json`.
-- The focused selection passed 254 tests with three verified Cython
-  extensions loaded. Pytest took 5.45 seconds and elapsed time was 12.13
-  seconds. The isolated regression took 9.22 seconds for 13 tests.
-- Startup architecture checks passed. Scoped ty diagnostics fell from
-  805 to 802, with no new findings. `storeadd-hard1.log` records
-  `quality-hard` exit 2 on Ruff, 20,055 ty findings and 89 dead-code
-  findings. Those repository-wide gates remain open.
-- The full pipeline passed preliminary selections of 315 and 300 tests.
-  The subsequent broad pytest selection was stopped after 8 minutes total
-  elapsed. The gate is incomplete. See `storeadd-pipeline1.log`.
+- `run-storage_classes-msc51-small-img2` is the accepted run;
+  `store_quiet_gate1.log` holds the gate lines. `-img1` is the
+  inconclusive run under load.
+- `run-storage_classes-msc51-small-diag1` is the diagnostic whole case
+  with only the decompiler deadline raised. `store-image-control1` is the
+  mismatch control on its rebuilt program.
+- `tests/integration/test_msc6_data_group_image_dos.py` runs under MS C 6
+  through kvikdos: 23 for the linked image, 24 after one byte changes.
+- 111 toolchain tests passed with the manifest and entry suites
+  (`store_fixB_tests5.log`). The lowering owner selection passed 306
+  tests with the compiled owner (`store_fixA_compiled_lowering.log`).
+- The test run itself rebuilt `inertia.lowering.segmented_global_loads`
+  (about 18 minutes). `inertia.lowering.gp_word_runtime` was rebuilt after
+  its return annotation became `str`.
 
-Use ty for type checking and Cython for native builds. The previous batch
-removed the retired tool configuration, preserved the verified native
-cache receipt and applied the permitted Ruff fixes to Cython modules.
-The prior verification logs remain in `verified-logs/`. Semantic replay
-is on master. See the [replay design](reference/semantic-replay-sdd.md).
+Not run in this batch: `make quality-fast`, `make test-pipeline` and
+`make quality-hard`. The repository-wide Ruff, ty and dead-code findings
+recorded on 27 December remain open.
+
+Use ty for type checking and Cython for native builds. Semantic replay is
+on master. See the [replay design](reference/semantic-replay-sdd.md).

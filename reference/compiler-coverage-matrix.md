@@ -10,7 +10,7 @@ unconditional MS C cases are `word_comparisons`, `branches_loops`,
 `bitfield_neighbors` and `array_pointer_writes`. The Borland
 `bitfield_neighbors` case has conditional evidence.
 
-The second batch has four conditional round trips and two unconditional
+The second batch has five conditional round trips and two unconditional
 passes. Emitted mechanisms remain `unverified` unless a reviewed receipt
 is named.
 
@@ -93,11 +93,13 @@ distinct round trips**, two unconditional and four conditional. The strict
 run still has a conditional entry premise for main.
 
 The [STORE case](compiler-coverage-plan.md#indexed-ds-access-and-the-original-data-group-image-28-december-2026)
-(`globals_statics@msc51-small`) links and returns 255 like the original
-when only the decompiler deadline is raised: the indexed DS load keeps its
-offset and the rebuild links the original data group. One changed image
-byte makes it exit 1. The durable run timed out under load, so the count
-stays **6/48** until the frozen-budget run passes on a quiet host.
+(`globals_statics@msc51-small`) passed on a quiet host with the frozen
+budgets: the original and the rebuilt program both exit 255, the rebuilt
+map places the original data group at 0042h and the decompile took
+112.68 s. The indexed DS load keeps its offset and the rebuild links the
+original data group. One changed image byte makes the same program exit 1.
+This gives **7/48 distinct round trips**, two unconditional and five
+conditional. Main stays conditional, so no matrix cell is promoted.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

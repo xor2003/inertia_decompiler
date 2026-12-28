@@ -2,7 +2,7 @@
 
 ### STORE indexed DS access and original data-group image, 28 December 2026
 
-**Closed at the owners; acceptance waits for a quiet host.** `sum_globals`
+**Closed at the owners and accepted as a conditional round trip.** `sum_globals`
 at 112Ch in `globals_statics@msc51-small` named the indexed byte load at
 1154h `g_0044[i]` while its direct loads of the same DS stayed
 `SEG_U16(inertia_ds, …)`. The raw load-site arm of
@@ -56,9 +56,16 @@ Evidence under `.cache/agent-tool-output/cov-1224/`:
 - `store-image-control1`: the same rebuilt program with the image byte at
   DS 0042h changed from 3 to 4 exits 1, as the source dictates
   (`sum_globals()` returns 14 instead of 13).
-- `run-storage_classes-msc51-small-img1`: the durable run under load
+- `run-storage_classes-msc51-small-img2`: the durable run with the frozen
+  budgets on a quiet host (machine probe 0.885 s, load 1.36 when the gate
+  opened). The decompile took 112.68 s of its 120 s deadline, the
+  original and the rebuilt program both exit 255, the image is placed at
+  0042h, and the suite reports `passed`, scope `full_program`, proof
+  `conditional`. The second batch counts **7/48**, two unconditional and
+  five conditional. The gate log is `store_quiet_gate1.log`.
+- `run-storage_classes-msc51-small-img1`: the same case under host load
   10–14 reached the 360 s process budget and reports `timed_out`. It is
-  inconclusive. The acceptance run needs the quiet-host gate.
+  inconclusive and is not counted.
 
 Open after this repair:
 
@@ -169,7 +176,7 @@ zero on a recorded refusal.
 
 Superseded on 28 December by the entry at the top: the indexed access keeps
 its DS offset and the rebuild links the original data group, so the link
-error is gone. Acceptance still needs the frozen-budget run.
+error is gone, and the frozen-budget run passed on a quiet host.
 
 The 28 December native rerun (`cov-1227/run-storage_classes-msc51-small-add1`)
 resolved `_g_0048`. The isolated 1110h helper passed tail validation. The

@@ -96,10 +96,13 @@ after one original byte changes. The whole STORE case, run through the
 harness with only the decompiler deadline raised, links without the
 former L2029, returns 255 like the original and classifies `passed` at
 `full_program` scope with conditional proof. Changing the image byte at
-DS 0042h makes the same program exit 1. The durable run under host load
-reached the 360 s process budget and is inconclusive, so this change adds
-no accepted case until the frozen-budget run passes on a quiet host. See
-[known issues](known-issues.md).
+DS 0042h makes the same program exit 1. The durable run with the frozen
+budgets then passed on a quiet host (machine probe 0.885 s, load 1.36;
+decompile 112.68 s of its 120 s deadline; original 255, rebuilt 255). A
+run under host load had reached the 360 s process budget and was
+inconclusive. This adds **7/48 distinct round trips** in the second
+batch, two unconditional and five conditional; main remains conditional,
+so no matrix cell is promoted. See [known issues](known-issues.md).
 
 ### Preserve cross-segment stores during DS projection, 27 December 2026
 
