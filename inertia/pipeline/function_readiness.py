@@ -1011,6 +1011,30 @@ def assert_function_ast_consumer_ready_8616(
 
 
 @cython.ccall
+def _refusal_details_8616(project: object, readiness: FunctionStageReadiness8616) -> dict[str, object]:
+    """Serialize a refusal and name the declared-entry non-proof behind a missing IR stage.
+
+    A function whose declared entry proof produced no scope keeps no IR
+    evidence. The failure diagnostics contract reads the selector
+    obligations, the call preservations, their callees and the exhausted
+    budgets at the top level of the details, so the retained non-proof is
+    projected there. It explains the refusal and grants nothing.
+    """
+    details: dict[str, object] = dict(readiness.to_dict())
+    non_proof: object
+    if (
+        readiness.failure is FunctionStageFailure8616.STAGE_NOT_PRODUCED
+        and readiness.blocking_stage is FunctionLifecycleStage8616.IR
+    ):
+        from inertia.ir.declared_entry_pipeline import declared_entry_non_proof_8616
+
+        non_proof = declared_entry_non_proof_8616(project, readiness.function_addr)
+        if non_proof is not None:
+            details.update(non_proof.to_dict())
+    return details
+
+
+@cython.ccall
 def assert_function_stage_ready_8616(
     project: object,
     function_addr: cython.longlong,
@@ -1039,7 +1063,7 @@ def assert_function_stage_ready_8616(
             f"{readiness.blocking_stage} evidence is {readiness.verdict.value}",
             layer=layer,
             function_addr=function_addr,
-            details=readiness.to_dict(),
+            details=_refusal_details_8616(project, readiness),
         )
     return readiness
 

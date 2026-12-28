@@ -1147,3 +1147,87 @@ def test_artifact_evidence_fingerprint_is_the_owned_body_digest() -> None:
     )
     assert isinstance(nested, str)
     assert top_level in nested
+
+
+def test_untracked_ir_refusal_names_the_retained_declared_entry_non_proof() -> None:
+    """A refusal behind a missing IR stage carries the retained non-proof of that function."""
+    from inertia.ir.declared_entry_pipeline import (
+        DeclaredEntryNonProof8616,
+        retain_declared_entry_non_proof_8616,
+    )
+    from inertia.pipeline.function_readiness import assert_function_stage_ready_8616
+
+    project, _function = _project(MOV_AX_BX_RET)
+    untracked = BASE + 0x100
+
+    def alias_refusal() -> PipelineHardError:
+        with pytest.raises(PipelineHardError) as caught:
+            assert_function_stage_ready_8616(
+                project, untracked, FunctionLifecycleStage8616.ALIAS, layer="test_non_proof",
+            )
+        return caught.value
+
+    # Control: without a retained non-proof the refusal invents no cause.
+    assert "obligations" not in alias_refusal().details
+
+    retain_declared_entry_non_proof_8616(
+        project,
+        DeclaredEntryNonProof8616(
+            untracked,
+            "refused",
+            (
+                {
+                    "kind": "deadline_exceeded",
+                    "function_addr": untracked,
+                    "instruction_addr": BASE + 0x2D7,
+                    "detail": "census deadline exceeded",
+                },
+            ),
+            (
+                {
+                    "callsite_addr": BASE + 0x2D7,
+                    "callee": BASE + 0x88,
+                    "failure": "entry_domain_call_budget_exhausted",
+                },
+            ),
+            "scope_absent",
+        ),
+    )
+
+    details = alias_refusal().details
+    assert details["failure"] == FunctionStageFailure8616.STAGE_NOT_PRODUCED.value
+    assert details["blocking_stage"] == FunctionLifecycleStage8616.IR.value
+    assert details["selector_status"] == "refused"
+    assert details["obligations"][0]["kind"] == "deadline_exceeded"
+    assert details["call_preservations"][0]["callee"] == BASE + 0x88
+    assert details["callee"] == [BASE + 0x88]
+    assert details["deadline"] == {
+        "selector_budget_obligations": ["deadline_exceeded"], "call_budget_exhausted": 1,
+    }
+    assert details["view_failure"] == "scope_absent"
+
+
+def test_declared_entry_non_proof_does_not_explain_a_later_missing_stage() -> None:
+    """The non-proof of an entry explains a missing IR stage, not a missing later one."""
+    from inertia.ir.declared_entry_pipeline import (
+        DeclaredEntryNonProof8616,
+        retain_declared_entry_non_proof_8616,
+    )
+    from inertia.pipeline.function_readiness import assert_function_stage_ready_8616
+
+    project, _function = _project(MOV_AX_BX_RET)
+    # Admit IR through the native registry first, so the missing stage is a later one.
+    assert function_ssa_artifact_at_address_8616(project, BASE).artifact is not None
+    assert_function_stage_ready_8616(
+        project, BASE, FunctionLifecycleStage8616.IR, layer="test_non_proof",
+    )
+    retain_declared_entry_non_proof_8616(
+        project, DeclaredEntryNonProof8616(BASE, "refused", (), (), "scope_absent"),
+    )
+    with pytest.raises(PipelineHardError) as caught:
+        assert_function_stage_ready_8616(
+            project, BASE, FunctionLifecycleStage8616.TYPES, layer="test_non_proof",
+        )
+    assert caught.value.details["failure"] == FunctionStageFailure8616.STAGE_NOT_PRODUCED.value
+    assert caught.value.details["blocking_stage"] == FunctionLifecycleStage8616.ALIAS.value
+    assert "obligations" not in caught.value.details

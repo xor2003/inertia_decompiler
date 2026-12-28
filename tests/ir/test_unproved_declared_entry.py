@@ -12,12 +12,21 @@ from types import SimpleNamespace
 import pytest
 
 from inertia.ir.declared_entry_pipeline import (
+    DeclaredEntryNonProof8616,
     DeclaredEntryPipeline8616,
     DeclaredEntryPremise8616,
     UnprovedDeclaredEntry8616,
     _retained_input_8616,
+    declared_entry_non_proof_8616,
+    declared_entry_non_proof_from_8616,
+    drop_declared_entry_non_proof_8616,
+    retain_declared_entry_non_proof_8616,
 )
-from inertia.ir.entry_domain_call_preservation import install_real16_invocation_source_8616
+from inertia.ir.declared_selector_invariant import InvariantStatus, Obligation, ObligationKind
+from inertia.ir.entry_domain_call_preservation import (
+    EntryDomainCallPreservationFailure8616,
+    install_real16_invocation_source_8616,
+)
 from inertia.ir.function_ir_registry import registered_function_ir_artifact_8616
 from inertia.ir.scoped_function_ir_view import ScopedFunctionIRViewFailure8616
 from inertia.pipeline.errors import PipelineHardError
@@ -205,3 +214,128 @@ def test_unproved_entry_rejects_failed_boot_replay(unproved_leaf):
     project._inertia_real16_invocation_source_8616 = replace(source, boot_recompute=lambda _: None)
     with pytest.raises(PipelineHardError):
         _run_initial_callbacks(project, codegen)
+
+
+def test_unproved_entry_retains_its_non_proof_on_the_project(unproved_leaf):
+    """Preparing an unproved entry keeps why no scope exists beside its intake."""
+    project, codegen, _source = unproved_leaf
+    assert declared_entry_non_proof_8616(project, 0x1020) is None
+    _run_initial_callbacks(project, codegen)
+    entry = codegen._inertia_declared_entry_pipeline_8616
+    record = declared_entry_non_proof_8616(project, 0x1020)
+    assert record is not None
+    assert record.function_addr == 0x1020
+    assert record.view_failure == entry.view.failure.value == "scope_absent"
+    assert declared_entry_non_proof_8616(project, 0x1021) is None
+    # The second consume keeps the identical input, so the non-proof says the same.
+    _run_initial_callbacks(project, codegen)
+    assert declared_entry_non_proof_8616(project, 0x1020) == record
+
+
+def test_non_proof_projects_open_obligations_and_failed_call_preservations():
+    """The diagnostic names each open obligation, each failed call with its callee and the budgets."""
+    scope = SimpleNamespace(
+        status=InvariantStatus.REFUSED,
+        obligations=(
+            Obligation(ObligationKind.DEADLINE_EXCEEDED, 0x228E, 0x22D7, "census deadline exceeded"),
+            Obligation(ObligationKind.SEGMENT_WRITE, 0x228E, 0x22A0),
+        ),
+    )
+    proven = SimpleNamespace(callsite_addr=0x22C0, target_addr=0x1F60, failure=None)
+    refused = SimpleNamespace(
+        callsite_addr=0x22D7,
+        target_addr=0x2088,
+        failure=EntryDomainCallPreservationFailure8616.BUDGET_EXHAUSTED,
+    )
+    entry = SimpleNamespace(
+        selector_scope=scope,
+        call_preservations=(proven, refused),
+        view=SimpleNamespace(failure=ScopedFunctionIRViewFailure8616.SCOPE_ABSENT),
+    )
+
+    record = declared_entry_non_proof_from_8616(0x228E, entry)
+
+    assert record == DeclaredEntryNonProof8616(
+        0x228E,
+        "refused",
+        (
+            {
+                "kind": "deadline_exceeded",
+                "function_addr": 0x228E,
+                "instruction_addr": 0x22D7,
+                "detail": "census deadline exceeded",
+            },
+            {"kind": "segment_write", "function_addr": 0x228E, "instruction_addr": 0x22A0, "detail": ""},
+        ),
+        ({"callsite_addr": 0x22D7, "callee": 0x2088, "failure": "entry_domain_call_budget_exhausted"},),
+        "scope_absent",
+    )
+    assert record.to_dict() == {
+        "selector_status": "refused",
+        "obligations": [
+            {
+                "kind": "deadline_exceeded",
+                "function_addr": 0x228E,
+                "instruction_addr": 0x22D7,
+                "detail": "census deadline exceeded",
+            },
+            {"kind": "segment_write", "function_addr": 0x228E, "instruction_addr": 0x22A0, "detail": ""},
+        ],
+        "call_preservations": [
+            {"callsite_addr": 0x22D7, "callee": 0x2088, "failure": "entry_domain_call_budget_exhausted"},
+        ],
+        "callee": [0x2088],
+        "deadline": {"selector_budget_obligations": ["deadline_exceeded"], "call_budget_exhausted": 1},
+        "view_failure": "scope_absent",
+    }
+
+
+def test_non_proof_without_a_selector_proof_invents_nothing():
+    """No selector proof leaves its status unset; a proven call preservation is no failure."""
+    entry = SimpleNamespace(
+        selector_scope=None,
+        call_preservations=(SimpleNamespace(callsite_addr=0x22C0, target_addr=None, failure=None),),
+        view=SimpleNamespace(failure=None),
+    )
+
+    record = declared_entry_non_proof_from_8616(0x228E, entry)
+
+    assert record == DeclaredEntryNonProof8616(0x228E, None, (), (), None)
+    assert record.to_dict() == {
+        "selector_status": None,
+        "obligations": [],
+        "call_preservations": [],
+        "callee": [],
+        "deadline": {"selector_budget_obligations": [], "call_budget_exhausted": 0},
+        "view_failure": None,
+    }
+
+
+def test_non_proof_retention_is_typed_and_addressed(installed_leaf):
+    """Only a typed non-proof is retained, for its own function only, until dropped."""
+    project, _codegen, _source = installed_leaf
+    record = DeclaredEntryNonProof8616(0x1020, "refused", (), (), "scope_absent")
+    with pytest.raises(TypeError):
+        retain_declared_entry_non_proof_8616(project, object())
+    assert declared_entry_non_proof_8616(project, 0x1020) is None
+
+    retain_declared_entry_non_proof_8616(project, record)
+    assert declared_entry_non_proof_8616(project, 0x1020) is record
+    assert declared_entry_non_proof_8616(project, 0x1021) is None
+
+    drop_declared_entry_non_proof_8616(project, 0x1020)
+    assert declared_entry_non_proof_8616(project, 0x1020) is None
+    drop_declared_entry_non_proof_8616(project, 0x1020)
+
+
+def test_proven_intake_drops_the_stale_non_proof(installed_leaf):
+    """A proven pipeline retained for the same address removes the earlier non-proof."""
+    project, codegen, _source = installed_leaf
+    retain_declared_entry_non_proof_8616(
+        project, DeclaredEntryNonProof8616(0x1020, "refused", (), (), "scope_absent"),
+    )
+
+    _run_initial_callbacks(project, codegen)
+
+    assert type(codegen._inertia_declared_entry_pipeline_8616) is DeclaredEntryPipeline8616
+    assert declared_entry_non_proof_8616(project, 0x1020) is None

@@ -30,9 +30,11 @@ from .declared_selector_call_preservation import collect_declared_selector_call_
 from .declared_selector_invariant import (
     DeclaredSegmentInvariant,
     InvariantStatus,
+    Obligation,
     prove_declared_selector_invariant_8616,
 )
 from .entry_domain_call_preservation import (
+    EntryDomainCallPreservation8616,
     Real16InvocationSource8616,
     _function_entry_for_head_8616,
 )
@@ -52,12 +54,10 @@ from .segment_call_preservation import (
 )
 from .segment_state import apply_x86_16_segment_state_artifact
 
-EntryDomainCallPreservation8616 = typing.TypeVar("EntryDomainCallPreservation8616")
 RawIRFunctionImportBundle8616 = typing.TypeVar("RawIRFunctionImportBundle8616")
 _BootSurface8616 = typing.TypeVar("_BootSurface8616")
 
 if TYPE_CHECKING:
-    from .entry_domain_call_preservation import EntryDomainCallPreservation8616
     from .vex_import import RawIRFunctionImportBundle8616
 
 
@@ -109,9 +109,136 @@ class UnprovedDeclaredEntry8616:
     bundle: RawIRFunctionImportBundle8616
     view: ScopedFunctionIRView8616
     selector_scope: DeclaredSegmentInvariant | None = None
+    call_preservations: tuple[EntryDomainCallPreservation8616, ...] = ()
     premise: DeclaredEntryPremise8616 = field(
         default=DeclaredEntryPremise8616.UNKNOWN_REFUSE, init=False
     )
+
+
+@dataclasses.dataclass(frozen=True, )
+class DeclaredEntryNonProof8616:
+    """Diagnostics of a declared entry whose premise proof produced no scope.
+
+    The unproved input publishes nothing and no stage consumes it as an
+    authority. This record only names why no scope exists: the selector
+    invariant's status and open obligations, the failures of the collected
+    call preservations with their callee identities, the budgets they name,
+    and the typed failure of the scoped view. It restores and admits nothing.
+    """
+
+    function_addr: cython.longlong
+    selector_status: str | None
+    selector_obligations: tuple[dict[str, object], ...]
+    call_preservation_failures: tuple[dict[str, object], ...]
+    view_failure: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        """Project the producer fields that the failure diagnostics contract reads."""
+        callees: list[object] = []
+        budget_kinds: list[str] = []
+        exhausted: cython.longlong = 0
+        item: dict[str, object]
+        for item in builtins.iter(self.selector_obligations):
+            if item["kind"] in {"budget_exceeded", "deadline_exceeded"}:
+                budget_kinds.append(cast(str, item["kind"]))
+        for item in builtins.iter(self.call_preservation_failures):
+            callees.append(item["callee"])
+            if item["failure"] == "entry_domain_call_budget_exhausted":
+                exhausted += 1
+        return {
+            "selector_status": self.selector_status,
+            "obligations": [dict(item) for item in builtins.iter(self.selector_obligations)],
+            "call_preservations": [
+                dict(item) for item in builtins.iter(self.call_preservation_failures)
+            ],
+            "callee": callees,
+            "deadline": {
+                "selector_budget_obligations": budget_kinds,
+                "call_budget_exhausted": exhausted,
+            },
+            "view_failure": self.view_failure,
+        }
+
+
+@cython.ccall
+def declared_entry_non_proof_from_8616(
+    function_addr: cython.longlong, entry: UnprovedDeclaredEntry8616,
+) -> DeclaredEntryNonProof8616:
+    """Project one unproved declared input into its diagnostic non-proof."""
+    failures: list[dict[str, object]] = []
+    record: EntryDomainCallPreservation8616
+    scope = entry.selector_scope
+    for record in builtins.iter(entry.call_preservations):
+        if record.failure is None:
+            continue
+        failures.append({
+            "callsite_addr": record.callsite_addr,
+            "callee": record.target_addr,
+            "failure": record.failure.value,
+        })
+    return DeclaredEntryNonProof8616(
+        function_addr,
+        None if scope is None else scope.status.value,
+        _selector_obligation_details_8616(scope),
+        tuple(failures),
+        None if entry.view.failure is None else entry.view.failure.value,
+    )
+
+
+def _selector_obligation_details_8616(
+    selector_scope: DeclaredSegmentInvariant | None,
+) -> tuple[dict[str, object], ...]:
+    """Project the selector invariant's open obligations at their exact native coordinates."""
+    if selector_scope is None:
+        return ()
+    open_obligations = cast(tuple[Obligation, ...], selector_scope.obligations)
+    return tuple(
+        {
+            "kind": obligation.kind.value,
+            "function_addr": obligation.function_addr,
+            "instruction_addr": obligation.instruction_addr,
+            "detail": obligation.detail,
+        }
+        for obligation in builtins.iter(open_obligations)
+    )
+
+
+def retain_declared_entry_non_proof_8616(
+    project: object, record: DeclaredEntryNonProof8616,
+) -> None:
+    """Retain a declared-entry non-proof on the project for diagnostics only.
+
+    The record is process-local typed state. It explains a later refusal of
+    the function's IR stage and never stands in for IR evidence; a proven
+    pipeline retained for the same address removes it.
+    """
+    if type(record) is not DeclaredEntryNonProof8616:
+        raise TypeError("declared entry non-proof must be typed")
+    slot = getattr(project, "_inertia_declared_entry_non_proof_8616", None)
+    if type(slot) is not dict:
+        slot = {}
+        cast(_ProjectIntakeBoundary8616, project)._inertia_declared_entry_non_proof_8616 = slot
+    slot[record.function_addr] = record
+
+
+@cython.ccall
+def declared_entry_non_proof_8616(
+    project: object, function_addr: cython.longlong,
+) -> DeclaredEntryNonProof8616 | None:
+    """Return the retained declared-entry non-proof of one function, if any."""
+    slot = getattr(project, "_inertia_declared_entry_non_proof_8616", None)
+    if type(slot) is not dict:
+        return None
+    record = slot.get(function_addr)
+    return record if type(record) is DeclaredEntryNonProof8616 else None
+
+
+@cython.ccall
+def drop_declared_entry_non_proof_8616(project: object, function_addr: cython.longlong) -> None:
+    """Forget the retained non-proof of one function."""
+    slot = getattr(project, "_inertia_declared_entry_non_proof_8616", None)
+    if type(slot) is dict:
+        slot.pop(function_addr, None)
 
 
 # Union of the canonical retained inputs: proven conditional record or the
@@ -129,6 +256,17 @@ class _ProjectSourceBoundary8616(Protocol):
     """Already installed invocation authority on the third-party project."""
 
     _inertia_real16_invocation_source_8616: Real16InvocationSource8616 | None
+
+
+class _ProjectIntakeBoundary8616(Protocol):
+    """Process-local retained declared entries on the third-party project.
+
+    The intake holds proven pipelines as IR authorities; the non-proofs hold
+    the diagnostics of unproved entries and grant nothing.
+    """
+
+    _inertia_declared_entry_intake_8616: dict[cython.longlong, DeclaredEntryPipeline8616]
+    _inertia_declared_entry_non_proof_8616: dict[cython.longlong, DeclaredEntryNonProof8616]
 
 
 class _DeferredDeclarationBoundary8616(Protocol):
@@ -284,15 +422,31 @@ def prepare_declared_entry_pipeline_8616(
     if retained is not None:
         if retained.source is not source or retained.admission is not admission:
             raise PipelineHardError("consumed function entry declaration changed", layer="ir", function_addr=function_addr)
-        retain_declared_entry_intake_8616(project, function_addr, retained)
+        _retain_prepared_intake_8616(project, function_addr, retained)
         return retained
     if admission is None or source is None:
         return _prepare_pending_native_entry_8616(project, source, function_addr)
     with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
         prepared = _prepare_native_entry_8616(project, source, admission)
     if prepared is not None and os.environ.get("INERTIA_DISABLE_INTAKE_RETENTION") != "1":
-        retain_declared_entry_intake_8616(project, function_addr, prepared)
+        _retain_prepared_intake_8616(project, function_addr, prepared)
     return prepared
+
+
+def _retain_prepared_intake_8616(
+    project: object, function_addr: cython.longlong, entry: DeclaredEntryInput8616,
+) -> None:
+    """Keep the prepared intake on the project, with the non-proof of an unproved entry.
+
+    A proven pipeline is retained as IR authority and removes the non-proof
+    it supersedes. An unproved entry retains only its diagnostic non-proof:
+    it names why no scope exists and grants nothing.
+    """
+    retain_declared_entry_intake_8616(project, function_addr, entry)
+    if type(entry) is UnprovedDeclaredEntry8616:
+        retain_declared_entry_non_proof_8616(
+            project, declared_entry_non_proof_from_8616(function_addr, entry),
+        )
 
 
 def _prepare_pending_native_entry_8616(
@@ -485,7 +639,7 @@ def _prepare_native_entry_8616(
             raise PipelineHardError("declared entry premise is unproved", layer="ir",
                                     function_addr=spec.range_start, details={"failure": None})
         view = prove_scoped_x86_16_ir_function_view_8616(project, bundle, boundary, invocation_scope=None)
-        return UnprovedDeclaredEntry8616(source, admission, bundle, view, selector_scope)
+        return UnprovedDeclaredEntry8616(source, admission, bundle, view, selector_scope, records)
     call_preservations = (
         records if selector_scope is not None
         and selector_scope.status is InvariantStatus.PROVEN_CONDITIONAL else None
@@ -525,14 +679,7 @@ def _prepare_native_entry_8616(
                 # cause whenever records stayed empty; carry them in the raise
                 # so a refused invariant never surfaces as an unexplained
                 # empty scoped CFG.
-                "selector_obligations": (
-                    () if selector_scope is None else tuple(
-                        {"kind": obligation.kind.value, "function_addr": obligation.function_addr,
-                         "instruction_addr": obligation.instruction_addr,
-                         "detail": obligation.detail}
-                        for obligation in iter(selector_scope.obligations)
-                    )
-                ),
+                "selector_obligations": _selector_obligation_details_8616(selector_scope),
             },
         )
     return DeclaredEntryPipeline8616(source, admission, bundle, scope, view, selector_scope)
@@ -611,15 +758,18 @@ def retain_declared_entry_intake_8616(project: object, function_addr: cython.lon
     owner recognize the retained proven pipeline as the function's IR
     authority — the same byte-bound raw artifact the scoped view retains.
     Only :class:`DeclaredEntryPipeline8616` inputs (scope proved, exact
-    authenticated bundle) are retained; unproved entries grant nothing.
+    authenticated bundle) are retained; unproved entries grant nothing. A
+    retained proof also removes the diagnostic non-proof of the same
+    function, which it has superseded.
     """
     if type(entry) is not DeclaredEntryPipeline8616:
         return
     intake = getattr(project, "_inertia_declared_entry_intake_8616", None)
     if type(intake) is not dict:
         intake = {}
-        project._inertia_declared_entry_intake_8616 = intake
+        cast(_ProjectIntakeBoundary8616, project)._inertia_declared_entry_intake_8616 = intake
     intake[function_addr] = entry
+    drop_declared_entry_non_proof_8616(project, function_addr)
 
 
 @cython.ccall
