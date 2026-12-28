@@ -36,6 +36,7 @@ from pyvex.arches import PyvexArch
 from inertia.ir.core import IRAddress, IRValue
 from inertia.ir.function_artifact import IRFunctionArtifact
 from inertia.ir.function_readiness_contracts import function_artifact_body_digest_8616
+from inertia.ir.native_segment_live_out import NativeStackGpOutput8616
 from inertia.ir.raw_boot_blocked_prefix import _architecture_key_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.lowering.carry_borrow_bit_contracts import CarryBorrowBitLoweringFact8616
@@ -459,6 +460,9 @@ class _StructuredASTEncoder8616:
             }}
         if type(value) is ConditionStackProjectionFact8616:
             return {"condition_stack_projection": self.encode(asdict(value), path)}
+        if type(value) is NativeStackGpOutput8616:
+            # Lowering keeps an output it could not publish on its statement.
+            return {"native_stack_gp_output": self.encode(asdict(value), path)}
         return None
 
     @cython.ccall

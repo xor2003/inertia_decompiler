@@ -14,6 +14,7 @@ from angr.sim_variable import SimVariable
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.ir.core import IRAddress, MemSpace
+from inertia.ir.native_segment_live_out import NATIVE_STACK_GP_OUTPUT_TAG_8616, NativeStackGpOutput8616
 from inertia.lowering.carry_borrow_bit_contracts import CarryBorrowBitLoweringFact8616
 from inertia.lowering.codegen_return_origin import ReturnValueOrigin8616
 from inertia.lowering.stack_variable_binding import StackVariableBinding
@@ -32,6 +33,7 @@ pytestmark = pytest.mark.decompiler
 _CARRY_FACT_8616 = CarryBorrowBitLoweringFact8616(
     0x1000, CarryBorrowKind8616.ADD_WITH_CARRY, 0x1000, 0x1004, 0x1008, 0x100C,
 )
+_STACK_GP_OUTPUT_8616 = NativeStackGpOutput8616(variable_id=34, register_offset=8, size=2)
 
 
 @pytest.mark.parametrize("replacement", [
@@ -111,6 +113,28 @@ def test_segmented_storage_identity_is_complete_and_live(
     original = observe_structured_ast_output_8616(codegen)
     assert original.complete
     constant.tags["storage_identity"] = replacement
+    changed = observe_structured_ast_output_8616(codegen)
+    assert changed.complete
+    assert changed.snapshot != original.snapshot
+
+
+@pytest.mark.parametrize("replacement", [
+    replace(_STACK_GP_OUTPUT_8616, variable_id=35),
+    replace(_STACK_GP_OUTPUT_8616, register_offset=10),
+    replace(_STACK_GP_OUTPUT_8616, size=4),
+])
+def test_native_stack_gp_output_is_complete_and_live(replacement: NativeStackGpOutput8616) -> None:
+    """A stack-backed GP output left on its statement keeps the AST evidence observable.
+
+    Lowering keeps this owned fact on a statement whose register assignment it
+    could not prove. The Structuring evidence of the whole function must still
+    be representable, and every identity field of the fact must stay live.
+    """
+    codegen, constant = _actual_ast()
+    constant.tags[NATIVE_STACK_GP_OUTPUT_TAG_8616] = _STACK_GP_OUTPUT_8616
+    original = observe_structured_ast_output_8616(codegen)
+    assert original.complete
+    constant.tags[NATIVE_STACK_GP_OUTPUT_TAG_8616] = replacement
     changed = observe_structured_ast_output_8616(codegen)
     assert changed.complete
     assert changed.snapshot != original.snapshot
