@@ -2420,12 +2420,20 @@ def _finalize_typed_interfaces_and_projections_before_render_8616(codegen: objec
 
     A restored projection may rebuild the local declarations from the variable
     manager's types, which carry no byte signedness label, so unsigned bytes
-    are labelled again after it.
+    are labelled again after it. Operators without a C spelling are lowered
+    after the replay as well: every render lane passes here, including the
+    forced live-AST lane that runs no expression simplifier of its own.
     """
+    # Imported here like the other boundary helpers below the module's compiled pattern.
+    from inertia.postprocess.decompiler_postprocess_simplify import (
+        _normalize_unrepresentable_operators_8616,
+    )
+
     changed = _finalize_typed_call_interfaces_before_render_8616(codegen)
     replayed = _replay_final_codegen_projections_after_regen_8616(codegen)
+    lowered = _normalize_unrepresentable_operators_8616(codegen)
     _relabel_render_byte_types_8616(codegen)
-    return replayed or changed
+    return replayed or changed or lowered
 
 
 @cython.ccall

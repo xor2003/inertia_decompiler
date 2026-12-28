@@ -3,8 +3,10 @@ from types import SimpleNamespace
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
+    CBinaryOp,
     CConstant,
     CIndexedVariable,
+    CReturn,
     CStatements,
     CVariable,
 )
@@ -1387,3 +1389,134 @@ def test_relabel_render_bytes_leaves_every_other_declared_type_alone() -> None:
     assert byte.variable_type.c_repr(name="value") == "unsigned char value"
     assert next(iter(cfunc.unified_local_vars[pointer.variable]))[1] is manager_type
     assert next(iter(cfunc.unified_local_vars[byte.variable]))[1].c_repr(name="value") == "unsigned char value"
+
+
+def _concat_nodes(node: object) -> list[CBinaryOp]:
+    """Collect the Concat operations of a C node tree."""
+    found: list[CBinaryOp] = []
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, list):
+            pending.extend(current)
+            continue
+        if isinstance(current, CBinaryOp) and current.op == "Concat":
+            found.append(current)
+        for attr in ("lhs", "rhs", "operand", "retval", "expr", "statements", "cond", "iftrue", "iffalse"):
+            child = getattr(current, attr, None)
+            if child is not None and not isinstance(child, (str, int)):
+                pending.append(child)
+    return found
+
+
+def _concat_tree(codegen: object) -> tuple[CStatements, CBinaryOp]:
+    """Build `return (arg_6 << 1) CONCAT 0` as a regenerated tree carries a byte join."""
+    byte = CVariable(
+        SimStackVariable(-6, 1, base="bp", name="arg_6"), variable_type=SimTypeChar(False), codegen=codegen
+    )
+    shift = CBinaryOp("Shl", byte, CConstant(1, SimTypeChar(False), codegen=codegen), codegen=codegen)
+    concat = CBinaryOp("Concat", shift, CConstant(0, SimTypeChar(False), codegen=codegen), codegen=codegen)
+    root = CStatements([CReturn(concat, codegen=codegen)], addr=0x1F7B, codegen=codegen)
+    return root, concat
+
+
+def test_render_binding_normalizes_unrepresentable_operators_before_the_text(monkeypatch) -> None:
+    """The binding is the last owner before every regenerated render: no `Concat` may pass it.
+
+    angr prints the operation as a literal ``CONCAT`` token that no C compiler accepts.
+    """
+    # The nodes and the binding share one codegen: the fold builds its shift with it.
+    codegen = SimpleNamespace(
+        project=SimpleNamespace(arch=Arch86_16()), cstyle_null_cmp=False, next_idx=lambda _name: 1,
+        next_node_idx=lambda: 1, next_ident=lambda name: name,
+    )
+    root, concat = _concat_tree(codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x1F7B, statements=root, body=root)
+    monkeypatch.setattr(
+        cli_decompilation, "_finalize_typed_call_interfaces_before_render_8616", lambda _codegen: False
+    )
+    monkeypatch.setattr(cli_decompilation, "_relabel_render_byte_types_8616", lambda _codegen: None)
+
+    assert cli_decompilation._finalize_typed_interfaces_and_projections_before_render_8616(codegen) is True
+    lowered = root.statements[0].retval
+    assert isinstance(lowered, CBinaryOp) and lowered.op == "Or" and lowered.lhs.op == "Shl"
+    assert lowered.lhs.lhs is concat.lhs and lowered.rhs is concat.rhs
+    assert _concat_nodes(root) == []
+
+
+def test_forced_live_ast_render_normalizes_unrepresentable_operators(monkeypatch) -> None:
+    """The forced lane skips every replay lane, so the binding alone must lower the join."""
+    clean = "unsigned char sub_1f7b(void) { return 0; }"
+
+    class _FakeCFunc:
+        """Render the live tree; a surviving Concat prints the token a C compiler rejects."""
+
+        addr = 0x1F7B
+
+        def __init__(self, codegen: object) -> None:
+            self.statements, _concat = _concat_tree(codegen)
+            self.body = self.statements
+
+        def c_repr(self) -> str:
+            return clean if not _concat_nodes(self.statements) else "CONCAT leaked"
+
+    class _FakeCodegen:
+        """Codegen of the forced lane; the live tree and the render binding share it."""
+
+        def __init__(self):
+            self.text = "stale"
+            self.project = SimpleNamespace(arch=Arch86_16())
+            self.cstyle_null_cmp = False
+            self._idx = 0
+            self.cfunc = _FakeCFunc(self)
+            self._inertia_force_codegen_regeneration_8616 = True
+            self._inertia_pointer_memory_materialized_8616 = "pointer_swap"
+
+        def next_idx(self, _name: str) -> int:
+            self._idx += 1
+            return self._idx
+
+        def next_node_idx(self) -> int:
+            return self.next_idx("")
+
+        def next_ident(self, name: str) -> str:
+            return name
+
+        def regenerate_text(self):
+            raise AssertionError("force-refresh should render the live C AST before full regeneration")
+
+        def render_text(self, cfunc):
+            return cfunc.c_repr()
+
+    codegen = _FakeCodegen()
+    monkeypatch.setattr(cli_decompilation, "repair_cfunctioncall_render_targets_8616", lambda _codegen: None)
+    monkeypatch.setattr(cli_decompilation, "_bind_codegen_render_variable_types_8616", lambda _codegen: None)
+    monkeypatch.setattr(
+        cli_decompilation, "_finalize_typed_call_interfaces_before_render_8616", lambda _codegen: False
+    )
+    monkeypatch.setattr(cli_decompilation, "_relabel_render_byte_types_8616", lambda _codegen: None)
+    monkeypatch.setattr(
+        cli_decompilation, "_replay_callsite_arguments_after_regeneration_8616", lambda _p, _codegen: False
+    )
+    monkeypatch.setattr(
+        cli_decompilation,
+        "_replay_named_segmented_global_lowering_after_regen_8616",
+        lambda _codegen: False,
+    )
+    monkeypatch.setattr(
+        cli_decompilation,
+        "_finalize_callsite_arguments_after_noncall_regen_8616",
+        lambda _codegen: (_ for _ in ()).throw(AssertionError("no callsite finalization in the forced lane")),
+    )
+    monkeypatch.setattr(
+        cli_decompilation, "_replay_indexed_segmented_global_lowering_after_regen_8616", lambda _codegen: False
+    )
+    monkeypatch.setattr(cli_decompilation, "_replay_stack_address_lowering_after_regen_8616", lambda _codegen: False)
+
+    result = cli_decompilation._regenerate_codegen_text_safely(codegen, context="0x1f7b sub_1f7b")
+
+    assert isinstance(result, tuple)
+    text, regenerated = result
+    assert regenerated is True
+    assert text == clean
+    assert codegen.text == clean

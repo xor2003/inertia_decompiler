@@ -112,7 +112,8 @@ class _SingleUseTemporaryCodegen8616(Protocol):
 PROJECTION_CLEANUP_RULES: tuple[tuple[str, str], ...] = (
     (
         "concat_fold",
-        "Fold concatenations of constant halves into one constant and preserve the narrower shift width otherwise.",
+        "Fold concatenations of constant halves into one constant and preserve the narrower shift width otherwise; "
+        "the render binding applies the fold again so no regenerated tree prints the CONCAT token.",
     ),
     (
         "or_zero_elimination",
@@ -144,6 +145,7 @@ PROJECTION_CLEANUP_RULES: tuple[tuple[str, str], ...] = (
 __all__ = [
     "_eliminate_single_use_temporaries_8616",
     "_maybe_eliminate_single_use_temporaries_8616",
+    "_normalize_unrepresentable_operators_8616",
     "_simplify_boolean_cites_8616",
     "_simplify_structured_expressions_8616",
     "describe_x86_16_projection_cleanup_rules",
@@ -871,7 +873,7 @@ class _SimplifyExpressionRun8616:
         return changed
 
     @cython.ccall
-    def _collect_cfunc_roots_8616(self) -> object:
+    def _collect_cfunc_roots_8616(self) -> list[tuple[list[str], object]]:
         """Collect unique top-level cfunc roots with the attribute paths that name them."""
         root: object
         attr: object
@@ -926,6 +928,29 @@ class _SimplifyExpressionRun8616:
             self._bump_stat_8616("_inertia_not_shift_condition_restored_count_8616")
             changed = True
         return changed
+
+    @cython.ccall
+    def lower_unrepresentable_operators(self) -> cython.bint:
+        """Lower every operator without a C spelling in the cfunc roots; return changed."""
+        root: object
+        if getattr(self.codegen, "cfunc", None) is None:
+            return False
+        changed = False
+        for _attrs, root in self._collect_cfunc_roots_8616():
+            for _ in range(3):
+                if not _replace_c_children_8616(root, self._lower_concat_node_8616):
+                    break
+                changed = True
+        return changed
+
+    @cython.ccall
+    def _lower_concat_node_8616(self, node: object) -> object:
+        """Apply only the concat fold to one node; every other node is returned as is."""
+        if isinstance(node, CBinaryOp) and node.op == "Concat":
+            folded = self._fold_concat_8616(node)
+            if folded is not None:
+                return folded
+        return node
 
     @cython.ccall
     def _bump_stat_8616(self, attr: object) -> None:
@@ -1656,15 +1681,27 @@ class _SimplifyExpressionRun8616:
         return None
 
     @cython.ccall
-    def _fold_concat_8616(self, node: CBinaryOp) -> object:
+    def _fold_concat_8616(self, node: CBinaryOp) -> object | None:
+        """Rewrite ``high CONCAT low`` as ``high << bits(low) | low``; None keeps the node.
+
+        angr prints the operation as a literal ``CONCAT`` token that no C compiler
+        accepts, so a node is kept only where its low part has no width at all: an
+        arch-dependent type without an arch. A kept node stays visible in the text.
+        """
         lhs_bits: object
         lhs_val: object
         rhs_bits: object
         rhs_val: object
         lhs_val = _c_constant_value_8616(node.lhs)
         rhs_val = _c_constant_value_8616(node.rhs)
-        rhs_bits = getattr(node.rhs.type, "size", None)
-        lhs_bits = getattr(node.lhs.type, "size", None)
+        try:
+            # Dynamic angr/codegen compatibility boundary.
+            rhs_bits = getattr(node.rhs.type, "size", None)
+            # Dynamic angr/codegen compatibility boundary.
+            lhs_bits = getattr(node.lhs.type, "size", None)
+        except ValueError:
+            # angr: "Can't tell my size without an arch!" for an arch-dependent type.
+            return None
         if rhs_bits is None:
             rhs_bits = lhs_bits if lhs_bits is not None else 16
 
@@ -2395,6 +2432,18 @@ class _SimplifyExpressionRun8616:
 @cython.ccall
 def _simplify_structured_expressions_8616(codegen: object) -> cython.bint:
     return _SimplifyExpressionRun8616(codegen=codegen).run()
+
+
+@cython.ccall
+def _normalize_unrepresentable_operators_8616(codegen: object) -> cython.bint:
+    """Rewrite every operator without a C spelling in the cfunc before its text is rendered.
+
+    Only the concat fold runs here. A tree that reaches a render without the full
+    expression simplifier (the forced live-AST render lane) still must not carry
+    angr's ``Concat`` operation, which prints as a token no C compiler accepts.
+    Returns whether any node changed.
+    """
+    return _SimplifyExpressionRun8616(codegen=codegen).lower_unrepresentable_operators()
 @cython.ccall
 def _is_virtual_register_temporary_8616(lhs: object) -> cython.bint:
     """Accept only register-backed carriers, never stack or memory storage."""

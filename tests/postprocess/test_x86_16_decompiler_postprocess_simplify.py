@@ -19,15 +19,15 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CUnaryOp,
     CVariable,
 )
-from angr.sim_type import SimTypeLong, SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeInt, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.postprocess.decompiler_postprocess_simplify import (
     _eliminate_single_use_temporaries_8616,
     _maybe_eliminate_single_use_temporaries_8616,
     _simplify_structured_expressions_8616,
 )
-
 from inertia.widening.segmented_load_widening import apply_segmented_load_widening_8616
 
 
@@ -818,3 +818,107 @@ def test_maybe_eliminate_single_use_temporaries_respects_feature_flag():
     project._inertia_postprocess_single_use_temporaries_enabled = True
     assert _maybe_eliminate_single_use_temporaries_8616(project, codegen) is True
     assert len(codegen.cfunc.statements.statements) == 1
+
+
+def _concat_count(node: object) -> int:
+    """Count the Concat operations in a C node tree."""
+    total = 0
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, CBinaryOp) and current.op == "Concat":
+            total += 1
+        if isinstance(current, list):
+            pending.extend(current)
+            continue
+        for attr in ("lhs", "rhs", "operand", "retval", "expr", "statements", "cond", "iftrue", "iffalse"):
+            child = getattr(current, attr, None)
+            if child is not None and not isinstance(child, (str, int)):
+                pending.append(child)
+    return total
+
+
+def _concat_return(codegen) -> tuple[CStatements, CBinaryOp]:
+    """Build `return (arg_6 << 1) CONCAT 0` as a regenerated tree carries a byte join."""
+    byte = CVariable(
+        SimStackVariable(-6, 1, base="bp", name="arg_6"), variable_type=SimTypeChar(False), codegen=codegen
+    )
+    shift = CBinaryOp("Shl", byte, CConstant(1, SimTypeChar(False), codegen=codegen), codegen=codegen)
+    concat = CBinaryOp("Concat", shift, CConstant(0, SimTypeChar(False), codegen=codegen), codegen=codegen)
+    root = CStatements([CReturn(concat, codegen=codegen)], addr=0x4010, codegen=codegen)
+    codegen.cfunc.statements = root
+    codegen.cfunc.body = root
+    return root, concat
+
+
+def test_unrepresentable_operator_normalization_lowers_every_concat() -> None:
+    """A tree that reaches a render without the full simplifier still prints no `CONCAT` token."""
+    from inertia.postprocess.decompiler_postprocess_simplify import _normalize_unrepresentable_operators_8616
+
+    codegen = _codegen([])
+    root, concat = _concat_return(codegen)
+
+    assert _normalize_unrepresentable_operators_8616(codegen) is True
+
+    lowered = root.statements[0].retval
+    assert isinstance(lowered, CBinaryOp) and lowered.op == "Or"
+    assert isinstance(lowered.lhs, CBinaryOp) and lowered.lhs.op == "Shl"
+    assert isinstance(lowered.lhs.rhs, CConstant) and lowered.lhs.rhs.value == 8
+    assert lowered.lhs.lhs is concat.lhs and lowered.rhs is concat.rhs
+    assert _concat_count(root) == 0
+
+    statements = root.statements
+    assert _normalize_unrepresentable_operators_8616(codegen) is False
+    assert root.statements is statements and root.statements[0].retval is lowered
+
+
+def test_unrepresentable_operator_normalization_folds_constant_halves() -> None:
+    """Both halves known: the concatenation becomes one constant shifted by the low width."""
+    from inertia.postprocess.decompiler_postprocess_simplify import _normalize_unrepresentable_operators_8616
+
+    codegen = _codegen([])
+    both = CBinaryOp("Concat", _const(0x12, codegen), _const(0x34, codegen), codegen=codegen)
+    root = CStatements([CReturn(both, codegen=codegen)], addr=0x4010, codegen=codegen)
+    codegen.cfunc.statements = root
+    codegen.cfunc.body = root
+
+    assert _normalize_unrepresentable_operators_8616(codegen) is True
+    folded = root.statements[0].retval
+    assert isinstance(folded, CConstant) and folded.value == (0x12 << 16) | 0x34
+
+
+def test_unrepresentable_operator_normalization_leaves_expressible_trees_alone() -> None:
+    """Control: a tree made of C operators is returned unchanged, node identities included."""
+    from inertia.postprocess.decompiler_postprocess_simplify import _normalize_unrepresentable_operators_8616
+
+    project = _project()
+    codegen = _codegen([])
+    ax = _reg(project, "ax", codegen)
+    dx = _reg(project, "dx", codegen)
+    joined = CBinaryOp("Or", CBinaryOp("Shl", dx, _const(8, codegen), codegen=codegen), ax, codegen=codegen)
+    assignment = CAssignment(_reg(project, "ax", codegen), joined, codegen=codegen)
+    root = CStatements([assignment], addr=0x4010, codegen=codegen)
+    codegen.cfunc.statements = root
+    codegen.cfunc.body = root
+
+    assert _normalize_unrepresentable_operators_8616(codegen) is False
+    assert codegen.cfunc.statements is root
+    assert root.statements == [assignment] and root.statements[0] is assignment
+    assert assignment.rhs is joined and joined.lhs.lhs is dx and joined.rhs is ax
+
+
+def test_unrepresentable_operator_normalization_keeps_a_low_part_without_a_width() -> None:
+    """Control: an arch-dependent type without an arch has no width; the node stays, no shift is guessed."""
+    from inertia.postprocess.decompiler_postprocess_simplify import _normalize_unrepresentable_operators_8616
+
+    codegen = _codegen([])
+    concat = CBinaryOp("Concat", _const(0x12, codegen), _const(0x34, codegen), codegen=codegen)
+    # A constant binds its type to the codegen arch when constructed; a snapshot or
+    # restore can leave the type arch-less, which is attached here afterwards.
+    concat.rhs._type = SimTypeInt()
+    root = CStatements([CReturn(concat, codegen=codegen)], addr=0x4010, codegen=codegen)
+    codegen.cfunc.statements = root
+    codegen.cfunc.body = root
+
+    assert _normalize_unrepresentable_operators_8616(codegen) is False
+    assert root.statements[0].retval is concat and _concat_count(root) == 1
