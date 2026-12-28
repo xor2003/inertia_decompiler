@@ -4,8 +4,8 @@
 Layer: Types/lowering compatibility boundary.
 Responsibility: present complete AIL terminal-return evidence to the owned
 return-type lowerer after angr has synthesized its generated prototype, and
-preserve native Clinic knowledge-base ownership across nested CCA and
-CallSiteMaker construction.
+preserve native Clinic knowledge-base ownership across nested CCA,
+CallSiteMaker, and call-site reaching-definitions construction.
 Forbidden: instruction, source, COD, name, or rendered-C based recovery.
 
 Package ownership contract (canonical inertia/lowering package):
@@ -14,22 +14,22 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
 import logging
 import os
 from collections.abc import Iterable
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
+import cython
 from angr import KnowledgeBase, Project, ailment
 from angr.analyses.calling_convention.calling_convention import CallingConventionAnalysis
 from angr.analyses.complete_calling_conventions import CompleteCallingConventionsAnalysis
 from angr.analyses.decompiler.callsite_maker import CallSiteMaker
 from angr.analyses.decompiler.clinic import Clinic
 from angr.analyses.decompiler.decompiler import Decompiler
+from angr.analyses.reaching_definitions import ReachingDefinitionsAnalysis
 from angr.knowledge_plugins.functions.function import PrototypeSource
 
 from inertia.lowering.authoritative_function_prototypes import (
@@ -45,7 +45,6 @@ from inertia.lowering.unused_void_return_types import (
 )
 from inertia.semantics.callsite_summary import CallerReturnUseVerdict8616
 from inertia.semantics.terminal_register_returns import collect_terminal_ax_return_evidence_8616
-import dataclasses
 
 __all__ = [
     "apply_x86_16_clinic_return_type_compatibility",
@@ -122,7 +121,11 @@ def _native_clinic_kb_scope_8616(clinic: _ClinicSurface8616) -> _ClinicCallingCo
 
 
 def _bind_clinic_calling_convention_kb_8616() -> None:
-    """Supply Clinic's KB to whole-function and callsite convention analyses."""
+    """Supply Clinic's KB to whole-function and callsite convention analyses.
+
+    The reaching-definitions analysis that a callsite analysis nests belongs to
+    the same owner; it is bound here as well.
+    """
     global _CCA_INIT_PATCHED_8616
     if _CCA_INIT_PATCHED_8616:
         return
@@ -148,6 +151,22 @@ def _bind_clinic_calling_convention_kb_8616() -> None:
 
     cast(Any, CompleteCallingConventionsAnalysis).__init__ = _init_8616
     cast(Any, CallingConventionAnalysis).__init__ = _callsite_init_8616
+    original_definitions = ReachingDefinitionsAnalysis.__init__
+
+    def _definitions_init_8616(self: ReachingDefinitionsAnalysis, *args: object, **kwargs: object) -> None:
+        """Bind the call-site reaching-definitions request to the same caller KB.
+
+        angr constructs that analysis through ``project.analyses`` without a KB,
+        so its initializer would read the subject function's prototype from the
+        project KB instead of the Clinic-owned one.
+        """
+        scope: object
+        scope = _CLINIC_CALLING_CONVENTION_SCOPE_8616.get()
+        if scope is not None and self.project is scope.project and self.project.arch.name == "86_16":
+            self.kb = scope.kb
+        cast(Any, original_definitions)(self, *args, **kwargs)
+
+    cast(Any, ReachingDefinitionsAnalysis).__init__ = _definitions_init_8616
     _CCA_INIT_PATCHED_8616 = True
 
 

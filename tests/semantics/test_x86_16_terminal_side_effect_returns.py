@@ -313,6 +313,77 @@ def test_clinic_cca_scope_is_project_specific_nested_and_thread_local(native, ca
     assert make_analysis(project).kb is project.kb
 
 
+def _nested_call_site_definitions(owner: object, function: object, graph: object) -> object:
+    """Build the reaching-definitions analysis the way angr's ``_analyze_callsite`` does."""
+    from angr.analyses.reaching_definitions import ReachingDefinitionsAnalysis
+
+    return owner.analyses[ReachingDefinitionsAnalysis].prep()(
+        function, func_graph=graph, observation_points=[],
+    )
+
+
+def _clinic_only_one_block_function(project: object) -> tuple[object, object, object]:
+    """Register a one-block function in a Clinic-owned KB and return it with its KB and graph."""
+    import angr
+    import networkx
+    from angr.knowledge_plugins.cfg.cfg_node import CFGNode
+
+    from inertia.frontend.x86_16.simos_86_16 import SimCC8616MSCsmall
+
+    scoped = angr.KnowledgeBase(project)
+    function = scoped.functions.function(addr=0x1000, create=True)
+    function.calling_convention = SimCC8616MSCsmall(project.arch)
+    function.prototype = SimTypeFunction([], SimTypeShort()).with_arch(project.arch)
+    function.transition_graph.add_node(
+        CFGNode(0x1000, 1, project.kb.cfgs.new_model("CFGFast"), function_address=0x1000),
+    )
+    graph = networkx.DiGraph()
+    graph.add_nodes_from(function.transition_graph.nodes)
+    return scoped, function, graph
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_clinic_cca_scope_reaches_nested_call_site_definitions(native):
+    """The reaching-definitions analysis nested in a native callsite analysis reads the Clinic KB.
+
+    angr constructs it through ``project.analyses`` without a KB, and its
+    initializer reads the subject function's prototype from that KB. The scope
+    of the exact Clinic project must therefore redirect it; any other owner
+    keeps its own KB.
+    """
+    import angr
+    import networkx
+
+    from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
+
+    apply_x86_16_bootstrap()
+    empty = networkx.DiGraph()
+
+    project = angr.load_shellcode(b"\xc3", arch=Arch86_16() if native else "x86", load_address=0x1000)
+    other = angr.load_shellcode(b"\xc3", arch=Arch86_16(), load_address=0x1000)
+    scoped, function, graph = _clinic_only_one_block_function(project)
+    context = type_clinic_return_compat._CLINIC_CALLING_CONVENTION_SCOPE_8616
+    scope_type = type_clinic_return_compat._ClinicCallingConventionScope8616
+
+    # The function exists only in the Clinic KB, so an unbound analysis cannot initialize it.
+    if native:
+        with pytest.raises(KeyError, match="4096"):
+            _nested_call_site_definitions(project, function, graph)
+    token = context.set(scope_type(project, scoped))
+    try:
+        assert _nested_call_site_definitions(project, function, empty).kb is (scoped if native else project.kb)
+        assert _nested_call_site_definitions(other, function, empty).kb is other.kb
+        if native:
+            analysis = _nested_call_site_definitions(project, function, graph)
+            assert analysis.kb is scoped
+            assert analysis.model.func_addr == 0x1000
+    finally:
+        context.reset(token)
+    if native:
+        with pytest.raises(KeyError, match="4096"):
+            _nested_call_site_definitions(project, function, graph)
+
+
 def test_native_clinic_cca_scope_resets_when_original_recovery_raises(monkeypatch):
     """A failing Clinic call cannot leak its KB into a later CCA request."""
     import angr
