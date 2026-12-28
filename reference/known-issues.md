@@ -4329,6 +4329,25 @@ traversal. Affected: array_pointer_writes 0x22aa, word_comparisons 0x22f3, multi
 0x226d, struct_value_abi 0x2281 (bc31), POINT and CMP16 mains (msc51). Mains with ≤4 calls
 (SIMPLE, bitfield) pass the entry proof but spend 60–100 s in the pipeline.
 
+**Second-batch measurement (2026-12-28, `compare32@msc51-small` main 0x228e, 15 CALL
+sites):** `.cache/agent-tool-output/cov-1224/entry_timeline_probe.py` is the ledger probe
+plus a deadline timeline (`entry_timeline_cmp32_1.txt`). `_prepare_native_entry_8616`
+returns `UnprovedDeclaredEntry8616` in 52.5 s under host load 20. The first 22 s pass
+before the record collection starts (boundary, native census import of the 542-byte
+main, invariant prelude) with no deadline installed. The collection then runs inside the
+ambient 50 s deadline: the stack-probe site 0x2294 takes the byte-proven template
+record, and the derivation for the next site 0x22d7 (`call 0x2088`, three 32-bit stack
+arguments) consumes the remaining 27 s and 18 494 ledger units and refuses with
+`census_deadline_exceeded` at the callee's first instruction 0x208e; the other 13 sites
+then refuse `entry_domain_call_budget_exhausted` at entry. A second run of the same
+input refused 0x22d7 after 4.83 s with `call_boundary_unproven` (+1446 units, ledger
+1697 of 128000, `domains left 63, closures left 64, proofs left 256`), so the outcome
+depends on timing. The ledger caps are no longer the binding limit on this main; the
+wall-time deadline of the shared collection is, and one scoped site can spend all of it.
+This `main` decompiles all six of its callees `ok` and still ends `Alias consumption
+refused: IR evidence is unknown_refuse`; the typed non-proof is not carried into the
+result.
+
 **`callsite_summary.py` WAS UNREBUILDABLE UNDER CYTHON 3.3.1 (2026-11-27, fixed):** HEAD fails
 with `non-default argument 'insns' follows default argument in dataclass __init__` because
 `_RegisterSourceScan8616` declared `max_skips: ClassVar[int] = 8` before its instance fields; the
