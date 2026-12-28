@@ -674,6 +674,40 @@ def test_ast_diagnostics_cannot_promote_unknown_producer_data() -> None:
     assert caught.value.details["failure"] == FunctionStageFailure8616.EVIDENCE_NOT_REPRESENTABLE.value
 
 
+def test_unrepresentable_ast_refusal_names_the_refused_evidence() -> None:
+    """A consumer refused by an unobservable AST learns which publication and leaf refused."""
+    project, _function = _project(MOV_AX_BX_RET)
+    codegen, constant = _native_ast_fixture(project)
+    _record_native_prefix(project)
+    constant.tags["unknown"] = object()
+    record_function_ast_stage_evidence_8616(
+        project, BASE, FunctionLifecycleStage8616.STRUCTURING, codegen, producer="unknown_ast",
+    )
+    with pytest.raises(PipelineHardError) as caught:
+        handoff_function_ast_to_rewrite_8616(project, BASE, codegen)
+    details = caught.value.details
+    assert details is not None
+    assert details["failure"] == FunctionStageFailure8616.EVIDENCE_NOT_REPRESENTABLE.value
+    cause = details["cause"]
+    assert cause["producer"] == "unknown_ast"
+    assert cause["failure"] == FunctionStageFailure8616.EVIDENCE_NOT_REPRESENTABLE.value
+    assert [item["failure"] for item in cause["ast_outputs"]] == ["field_unsupported"]
+    assert cause["ast_outputs"][0]["field_path"][-1] == "value"
+
+
+def test_refusal_without_ast_publications_carries_no_cause() -> None:
+    """A refusal that no AST observer produced keeps an empty cause."""
+    project, _function = _project(MOV_AX_BX_RET)
+    record_function_stage_evidence_8616(
+        project, BASE, FunctionLifecycleStage8616.ALIAS,
+        producer="test_unrelated_evidence", outputs=(object(),),
+    )
+    readiness = function_stage_readiness_8616(project, BASE, FunctionLifecycleStage8616.ALIAS)
+    assert readiness.verdict is FunctionStageVerdict8616.UNKNOWN_REFUSE
+    assert readiness.cause is None
+    assert readiness.to_dict()["cause"] is None
+
+
 def _request_native_rewrite_completion(project: object, codegen: object) -> None:
     """Exercise the real inner cleanup completion hook inside its outer producer."""
     from inertia.postprocess.decompiler_postprocess_stage import _postprocess_set_completion_state_8616

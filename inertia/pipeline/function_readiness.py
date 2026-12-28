@@ -44,6 +44,7 @@ from inertia.ir.function_lifecycle import (
     FunctionStageFailure8616,
     FunctionStageInput8616,
     FunctionStageReadiness8616,
+    FunctionStageRefusalCause8616,
     FunctionStageVerdict8616,
     existing_function_lifecycle_state_8616,
     function_lifecycle_state_8616,
@@ -629,6 +630,25 @@ class _PriorBlock8616:
 
     verdict: FunctionStageVerdict8616
     failure: FunctionStageFailure8616 | None
+    cause: FunctionStageRefusalCause8616 | None = None
+
+
+@cython.ccall
+def _failed_record_cause_8616(
+    evidence: FunctionStageEvidence8616,
+) -> FunctionStageRefusalCause8616 | None:
+    """Describe the AST publications of a record whose evidence cannot be observed."""
+    projections: list[dict[str, object]] = []
+    item: object
+    if not evidence.ast_outputs:
+        return None
+    for item in builtins.iter(evidence.ast_outputs):
+        projections.append(cast(dict[str, object], item.to_dict()))
+    return FunctionStageRefusalCause8616(
+        evidence.producer,
+        evidence.failure,
+        tuple(projections),
+    )
 
 
 @cython.ccall
@@ -661,12 +681,15 @@ def _prior_evidence_block_8616(
             FunctionStageFailure8616.SOURCE_REVISION_CHANGED,
         )
     if evidence.failure is not None:
-        return _PriorBlock8616(FunctionStageVerdict8616.UNKNOWN_REFUSE, evidence.failure)
+        return _PriorBlock8616(
+            FunctionStageVerdict8616.UNKNOWN_REFUSE, evidence.failure, _failed_record_cause_8616(evidence),
+        )
     live = observe_outputs(evidence)
     if live is None:
         return _PriorBlock8616(
             FunctionStageVerdict8616.UNKNOWN_REFUSE,
             FunctionStageFailure8616.EVIDENCE_NOT_REPRESENTABLE,
+            _failed_record_cause_8616(evidence),
         )
     if operator.ne(live, evidence.outputs):
         return _PriorBlock8616(
@@ -813,6 +836,7 @@ def _evaluate_function_stage_readiness_8616(
                 blocked.verdict,
                 blocking_stage=prior,
                 failure=blocked.failure,
+                cause=blocked.cause,
             )
         checked[prior] = evidence
     own = evidence_map.get(stage)
@@ -931,6 +955,7 @@ def _native_stage_admission_8616(
                 function_addr, stage, readiness.verdict,
                 blocking_stage=readiness.blocking_stage or required,
                 failure=readiness.failure,
+                cause=readiness.cause,
             )
         if required in {FunctionLifecycleStage8616.STRUCTURING, FunctionLifecycleStage8616.REWRITE}:
             failure = _native_ast_publication_failure_8616(project, function_addr, required, stage)

@@ -36,6 +36,7 @@ __all__ = [
     "FunctionStageFailure8616",
     "FunctionStageInput8616",
     "FunctionStageReadiness8616",
+    "FunctionStageRefusalCause8616",
     "FunctionStageVerdict8616",
     "bind_function_lifecycle_8616",
     "bind_function_lifecycle_source_8616",
@@ -149,6 +150,29 @@ class FunctionStageEvidence8616:
 
 
 @dataclasses.dataclass(frozen=True, )
+class FunctionStageRefusalCause8616:
+    """Diagnostics of the one stage record whose failed evidence blocks a consumer.
+
+    The failure code of a readiness verdict names only the kind of refusal.
+    This record carries the producer of the failed record and the diagnostic
+    projections of its AST publications, so the refusal names the evidence
+    the observer actually refused. It restores nothing and proves no stage.
+    """
+
+    producer: object
+    failure: FunctionStageFailure8616 | None
+    ast_outputs: tuple[dict[str, object], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize this refusal cause for diagnostics."""
+        return {
+            "producer": self.producer,
+            "failure": None if self.failure is None else self.failure.value,
+            "ast_outputs": [dict(item) for item in iter(self.ast_outputs)],
+        }
+
+
+@dataclasses.dataclass(frozen=True, )
 class FunctionStageReadiness8616:
     """One evaluated stage readiness with the first blocking stage, if any."""
 
@@ -157,6 +181,7 @@ class FunctionStageReadiness8616:
     verdict: FunctionStageVerdict8616
     blocking_stage: FunctionLifecycleStage8616 | None = None
     failure: FunctionStageFailure8616 | None = None
+    cause: FunctionStageRefusalCause8616 | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize this readiness verdict for diagnostics."""
@@ -166,6 +191,7 @@ class FunctionStageReadiness8616:
             "verdict": self.verdict.value,
             "blocking_stage": None if self.blocking_stage is None else self.blocking_stage.value,
             "failure": None if self.failure is None else self.failure.value,
+            "cause": None if self.cause is None else self.cause.to_dict(),
         }
 
 
