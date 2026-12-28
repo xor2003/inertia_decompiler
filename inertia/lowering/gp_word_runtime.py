@@ -162,7 +162,7 @@ def coherent_gp_runtime_header_8616() -> str:
     return "\n".join(tuple(declarations) + ("#endif", ""))
 
 
-def coherent_gp_runtime_definitions_8616() -> object:
+def coherent_gp_runtime_definitions_8616() -> str:
     """Render the single runtime translation unit after including its header."""
     return "\n".join(f"inertia_gp_lane {lane.storage_symbol} = {{0}};" for lane in iter(GP_WORD_RUNTIME_LANES_8616)) + "\n"
 

@@ -80,6 +80,19 @@ from tools.compiler_toolchain.conditional_function_receipt import (  # noqa: E40
     bind_conditional_function_artifact,
 )
 from tools.compiler_toolchain.generated_c_return_contract import has_returned_call_8616  # noqa: E402
+from tools.compiler_toolchain.msc6_data_group_image import (  # noqa: E402
+    DataGroupImage,
+    DataGroupImageBindingStatus,
+    DataGroupImagePlacement,
+    DataGroupImagePlacementStatus,
+    DataGroupImageRecovery,
+    DataGroupImageStatus,
+    DsStateUse,
+    check_data_group_image_placement,
+    data_group_image_guard_exit_code,
+    generated_code_ds_state_use,
+    recover_data_group_image,
+)
 from tools.compiler_toolchain.msc6_function_targets import (  # noqa: E402
     BinaryFunctionTarget,
     TargetBindingStatus,
@@ -1426,6 +1439,7 @@ def _compile_and_link_unlocked(
     memory_model: MSCMemoryModel = MSCMemoryModel.SMALL,
     gp_runtime_abi: GPRegisterRuntimeABI8616 = DEFAULT_GP_RUNTIME_ABI_8616,
     toolchain: CompilerToolchain | None = None,
+    data_group_image: DataGroupImage | None = None,
 ) -> tuple[bool, str, str, str, str]:
     """Compile and link while the caller owns the shared toolchain lock."""
     if not 0 < stage_timeout <= 120:
@@ -1465,7 +1479,9 @@ def _compile_and_link_unlocked(
     if runtime_support:
         runtime_src = out_dir / "INERTIA.C"
         runtime_src.write_text(
-            msc6_runtime_support_source(gp_runtime_abi, dos_segment_state=True),
+            msc6_runtime_support_source(
+                gp_runtime_abi, dos_segment_state=True, data_group_image=data_group_image,
+            ),
             encoding="utf-8",
         )
         runtime_ok_receipt = _run_tool_stage(
@@ -1558,6 +1574,7 @@ def _compile_and_link(
     memory_model: MSCMemoryModel = MSCMemoryModel.SMALL,
     gp_runtime_abi: GPRegisterRuntimeABI8616 = DEFAULT_GP_RUNTIME_ABI_8616,
     toolchain: CompilerToolchain | None = None,
+    data_group_image: DataGroupImage | None = None,
 ) -> tuple[bool, str, str, str, str]:
     """Run one complete compiler/linker transaction without cross-worker overlap."""
     spec = _resolve_toolchain_spec(toolchain, msc6_root, memory_model, kvikdos)
@@ -1577,6 +1594,7 @@ def _compile_and_link(
             memory_model=memory_model,
             gp_runtime_abi=gp_runtime_abi,
             toolchain=spec,
+            data_group_image=data_group_image,
         )
 
 
@@ -5060,6 +5078,72 @@ def _rebuild_main_address(options: _DecompileValidateOptions, labels: dict[str, 
     return None if base is None else base + (label - _LABEL_SPACE_BASE)
 
 
+def _recover_original_data_group_image(exe_path: Path) -> DataGroupImageRecovery:
+    """Copy the original default data group from the executable and its linker map."""
+    map_path = _resolve_map_path(exe_path)
+    if map_path is None:
+        return DataGroupImageRecovery(
+            DataGroupImageStatus.REFUSED_MAP_SEGMENTS, detail="original linker map unavailable",
+        )
+    try:
+        exe_bytes = exe_path.read_bytes()
+        map_text = map_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return DataGroupImageRecovery(
+            DataGroupImageStatus.REFUSED_NOT_MZ, detail=f"original image unreadable: {error}",
+        )
+    return recover_data_group_image(exe_bytes, map_text)
+
+
+def _rebuilt_data_group_placement(map_path: Path, image: DataGroupImage) -> DataGroupImagePlacement:
+    """Read the rebuilt linker map and compare its data start with the image offset."""
+    try:
+        map_text = map_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        map_text = ""
+    return check_data_group_image_placement(map_text, image)
+
+
+def _bind_data_group_image(
+    options: _DecompileValidateOptions,
+    prepared_source: str,
+    decompile_profile: dict[str, object],
+) -> tuple[dict[str, object], DataGroupImage | None, int | None, str | None]:
+    """Decide the original data-group image one generated program needs.
+
+    Returns the profile record, the image to link, the reserved guard exit
+    code and, when the rebuilt program must not run, the refusal reason.
+    """
+    ds_use, ds_use_detail = generated_code_ds_state_use(prepared_source)
+    image_record: dict[str, object] = {
+        "schema": 1,
+        "ds_state": ds_use.value,
+        "status": DataGroupImageBindingStatus.UNUSED.value,
+        "detail": ds_use_detail,
+        "guard_exit_code": None,
+        "image": None,
+    }
+    decompile_profile["data_group_image"] = image_record
+    if ds_use is DsStateUse.REFUSED:
+        image_record["status"] = DataGroupImageBindingStatus.REFUSED_SOURCE.value
+        return image_record, None, None, None
+    if ds_use is not DsStateUse.USED:
+        return image_record, None, None, None
+    recovery = _recover_original_data_group_image(options.exe_path)
+    if recovery.image is None:
+        image_record["status"] = DataGroupImageBindingStatus.REFUSED_IMAGE.value
+        image_record["detail"] = f"{recovery.status.value}: {recovery.detail}"
+        return (
+            image_record, None, None,
+            "generated code reads DS storage by offset but the original data group is unavailable",
+        )
+    guard_exit_code = data_group_image_guard_exit_code(options.expected_exit_code)
+    image_record["status"] = DataGroupImageBindingStatus.EMITTED.value
+    image_record["image"] = recovery.image.record()
+    image_record["guard_exit_code"] = guard_exit_code
+    return image_record, recovery.image, guard_exit_code, None
+
+
 def _rebuild_and_run(
     options: _DecompileValidateOptions,
     dec_out: Path,
@@ -5073,12 +5157,20 @@ def _rebuild_and_run(
     reexe = options.out_dir / exe_name
     shutil.copy2(dec_out, decomp_src)
 
-    from tools.compiler_toolchain.msc6_entrypoint import bind_msc6_fixture_entrypoint
+    from tools.compiler_toolchain.msc6_entrypoint import (
+        EntryBindingKind,
+        bind_msc6_fixture_entrypoint,
+    )
 
     sidecar_labels = _lookup_sidecar_code_labels(
         options.exe_path, signature_catalog=options.decompile_signature_catalog,
     )
     prepared_source = decomp_src.read_text(encoding="utf-8")
+    # Generated code that reads DS storage by offset needs the original bytes at
+    # the same offsets; the runtime support defines them ahead of its other data.
+    image_record, data_group_image, data_group_guard_exit_code, image_refusal = _bind_data_group_image(
+        options, prepared_source, decompile_profile,
+    )
     entry = bind_msc6_fixture_entrypoint(
         prepared_source,
         main_address=(
@@ -5088,7 +5180,11 @@ def _rebuild_and_run(
         expected_exit_code=(
             options.expected_exit_code if entry_premise is not None else None
         ),
+        data_group_guard_exit_code=data_group_guard_exit_code,
     )
+    if data_group_image is not None and entry.kind is EntryBindingKind.EXISTING_MAIN:
+        image_record["status"] = DataGroupImageBindingStatus.REFUSED_SEGMENT_STATE_UNINITIALIZED.value
+        image_refusal = "generated code reads the runtime DS state, which a generated main never initializes"
     decompile_profile["entrypoint_binding"] = {
         "status": entry.status.value, "symbol": entry.symbol, "detail": entry.detail,
         "kind": entry.kind.value,
@@ -5131,7 +5227,20 @@ def _rebuild_and_run(
         stage_timeout=min(120, options.decompile_run_timeout),
         memory_model=options.memory_model,
         toolchain=options.toolchain,
+        data_group_image=data_group_image,
     )
+    if recompiled_ok and data_group_image is not None:
+        placement = _rebuilt_data_group_placement(options.out_dir / map_name, data_group_image)
+        image_record["link_group_offset"] = placement.group_offset
+        if placement.status is DataGroupImagePlacementStatus.PLACED:
+            image_record["detail"] = ""
+        else:
+            image_record["status"] = DataGroupImageBindingStatus.MISPLACED_LINK.value
+            image_record["detail"] = placement.detail
+            recompiled_ok = False
+    if image_refusal is not None:
+        image_record["detail"] = image_refusal
+        recompiled_ok = False
     decompile_run_exit: int | None = None
     decompile_run_stdout = ""
     decompile_run_stderr = ""
@@ -5144,6 +5253,13 @@ def _rebuild_and_run(
             toolchain=options.toolchain,
             run_tag="REBLD",
         )
+    if data_group_image is not None and recompiled_ok:
+        if decompile_run_exit == data_group_guard_exit_code:
+            image_record["status"] = DataGroupImageBindingStatus.MISPLACED_RUNTIME.value
+            image_record["detail"] = "runtime guard: the image copy is not at its original DS offsets"
+            recompiled_ok = False
+        else:
+            image_record["status"] = DataGroupImageBindingStatus.PLACED.value
     return (
         recompiled_ok,
         rec_out,

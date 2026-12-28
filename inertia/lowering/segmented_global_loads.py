@@ -8613,7 +8613,12 @@ def _indexed_global_load_from_site_evidence_8616(
     copies: object,
     consumed_load_sites: object = None,
 ) -> object | None:
-    """Materialize a raw or runtime access joined to exact load-site evidence."""
+    """Materialize a raw or runtime access joined to exact load-site evidence.
+
+    Either join names DS storage only when the segment access policy proves the
+    load site reads the entry DS object; an unproven or missing fact keeps the
+    explicit segmented access.
+    """
     index_expr: object
     item: object
     projection: object
@@ -8647,6 +8652,16 @@ def _indexed_global_load_from_site_evidence_8616(
         ):
             return None
         site = matching_sites[0]
+        if not may_lower_codegen_access_to_entry_ds_object_8616(
+            codegen,
+            node,
+            instruction_addrs=frozenset((site.ins_addr,)),
+            segment_register="ds",
+            offset=None,
+            width=site.width,
+            access_kind=SegmentAccessKind.READ,
+        ):
+            return None
         index_expr = project_word_load_index_8616(
             _stack_cvar_for_offset_8616(codegen, site.index_stack_offset), site.index_stack_width,
         )

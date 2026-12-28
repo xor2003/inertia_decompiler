@@ -95,6 +95,22 @@ Case implementation fingerprints include these migrated owners, so old receipts
 must be regenerated. Test lanes retain explicit native/process budgets; no glob
 promotes mixed runtime tests into the fast ownership lane.
 
+Generated code that the decompiler proves to read or write DS storage only by
+offset keeps the runtime segment form (`SEG_U16(inertia_ds, offset)`). Such a
+rebuilt program reads its own default data group, so the harness links the
+original one into it. `msc6_data_group_image.py` copies the bytes from the
+original executable's load image, from the first `DATA`-class segment of its
+linker map to the start of its stack, into DS-relative offsets through the
+map's `DGROUP` origin. The runtime support defines that array ahead of every
+other data item, so the copy starts where the rebuilt data segment starts. The
+profile keeps a typed `data_group_image` record: the rebuilt map must show its
+data segment at the image offset, the entry wrapper returns a reserved exit code
+when the copy is not at its original DS offsets, and a generated `main` (which
+leaves the runtime segment state at zero), an unavailable original map or a
+non-MZ image refuse the run. A program that never reads `inertia_ds` links no
+image. The image names, types and owns nothing: it is one linker-defined range
+copied byte for byte.
+
 Positive example: a pinned case runs only with its selected toolchain profile.
 Negative example: an environment/source identity change refuses a previously
 passing report rather than accepting stale evidence. Native KVM acceptance is

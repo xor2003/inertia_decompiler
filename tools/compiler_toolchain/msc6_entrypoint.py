@@ -6,7 +6,8 @@ function. The fixture builder supplies its same-build main label address;
 neither function behavior nor argument values are recovered here. The wrapper
 stands in for the startup code the original program ran before its main: it
 mirrors the live segment registers into the runtime state the generated code
-reads, then invokes the entry.
+reads, then invokes the entry. When the rebuild carries an original data-group
+image, the wrapper also refuses a misplaced copy with a reserved exit code.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from enum import StrEnum
 from pycparser import c_ast
 
 from tools.compiler_toolchain.generated_c_contracts import _parse_generated_c
+from tools.compiler_toolchain.msc6_data_group_image import DATA_GROUP_IMAGE_MISPLACED_SYMBOL
 
 _INTEGER_TYPE_WORDS: frozenset[str] = frozenset({"signed", "unsigned", "char", "short", "int", "long"})
 _PONTERLESS_SHIM_BUFFER_COMMENT = "premise-declared entry arguments; values from the authenticated declaration"
@@ -24,6 +26,22 @@ _PONTERLESS_SHIM_BUFFER_COMMENT = "premise-declared entry arguments; values from
 # every fixture rebuild links as INERTIA.C.
 _SEGMENT_STATE_PROTOTYPE = "void inertia_init_segments(void);"
 _SEGMENT_STATE_INIT = "inertia_init_segments();"
+
+
+def _segment_state_init_8616(guard_exit_code: int | None) -> str:
+    """Return the wrapper's segment state initialization, with the image guard when requested."""
+
+    if guard_exit_code is None:
+        return _SEGMENT_STATE_INIT
+    return f"{_SEGMENT_STATE_INIT} if ({DATA_GROUP_IMAGE_MISPLACED_SYMBOL}) return {guard_exit_code};"
+
+
+def _segment_state_prototypes_8616(guard_exit_code: int | None) -> str:
+    """Return the wrapper's runtime prototypes, including the image placement flag."""
+
+    if guard_exit_code is None:
+        return f"{_SEGMENT_STATE_PROTOTYPE}\n"
+    return f"{_SEGMENT_STATE_PROTOTYPE}\nextern int {DATA_GROUP_IMAGE_MISPLACED_SYMBOL};\n"
 
 
 class EntryBindingStatus(StrEnum):
@@ -175,6 +193,7 @@ def bind_msc6_fixture_entrypoint(
     main_address: int | None,
     entry_premise: dict | None = None,
     expected_exit_code: int | None = None,
+    data_group_guard_exit_code: int | None = None,
 ) -> EntryBinding:
     """Invoke the exact linked-main numeric symbol, refusing missing evidence.
 
@@ -185,7 +204,9 @@ def bind_msc6_fixture_entrypoint(
     For parameterized entries the declared-premise lane supplies the entry
     premise: every argument initializer comes from the authenticated declared
     stack words and the wrapper returns the case's harvested exit expectation.
-    Nothing about arguments or exit codes is guessed.
+    Nothing about arguments or exit codes is guessed. ``data_group_guard_exit_code``
+    adds a placement guard for a linked original data-group image to every
+    appended wrapper; a source that already defines ``main`` is kept as is.
     """
     try:
         parsed = _parse_generated_c(source)
@@ -212,8 +233,8 @@ def bind_msc6_fixture_entrypoint(
     if _zero_argument_integer_function(entry):
         wrapper = (
             "\n/* Fixture CRT entry; generated function body remains unchanged. */\n"
-            f"{_SEGMENT_STATE_PROTOTYPE}\n"
-            f"int main(void) {{ {_SEGMENT_STATE_INIT} return (int){symbol}(); }}\n"
+            f"{_segment_state_prototypes_8616(data_group_guard_exit_code)}"
+            f"int main(void) {{ {_segment_state_init_8616(data_group_guard_exit_code)} return (int){symbol}(); }}\n"
         )
         return EntryBinding(
             source + wrapper, EntryBindingStatus.BOUND, symbol,
@@ -223,6 +244,7 @@ def bind_msc6_fixture_entrypoint(
         )
     return _bind_premise_adapter_entry(
         source, symbol, entry, defined_symbols, entry_premise, expected_exit_code,
+        data_group_guard_exit_code=data_group_guard_exit_code,
     )
 
 
@@ -233,6 +255,8 @@ def _bind_premise_adapter_entry(
     defined_symbols: tuple[str, ...],
     entry_premise: dict | None,
     expected_exit_code: int | None,
+    *,
+    data_group_guard_exit_code: int | None = None,
 ) -> EntryBinding:
     """Bind a parameterized entry from the authenticated declared entry words.
 
@@ -279,8 +303,8 @@ def _bind_premise_adapter_entry(
     wrapper = (
         "\n/* Fixture CRT entry; generated function body remains unchanged. "
         "Arguments come from the authenticated declared entry stack words. */\n"
-        f"{_SEGMENT_STATE_PROTOTYPE}\n"
-        f"int main(void) {{ {_SEGMENT_STATE_INIT} (void){call}; return {expected_exit_code}; }}\n"
+        f"{_segment_state_prototypes_8616(data_group_guard_exit_code)}"
+        f"int main(void) {{ {_segment_state_init_8616(data_group_guard_exit_code)} (void){call}; return {expected_exit_code}; }}\n"
     )
     return EntryBinding(
         source + wrapper, EntryBindingStatus.BOUND, symbol,

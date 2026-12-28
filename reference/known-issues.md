@@ -1,5 +1,81 @@
 # Known issues and acceptance blockers
 
+### STORE indexed DS access and original data-group image, 28 December 2026
+
+**Closed at the owners; acceptance waits for a quiet host.** `sum_globals`
+at 112Ch in `globals_statics@msc51-small` named the indexed byte load at
+1154h `g_0044[i]` while its direct loads of the same DS stayed
+`SEG_U16(inertia_ds, …)`. The raw load-site arm of
+`_indexed_global_load_from_site_evidence_8616` joined a dereference to its
+load site by instruction address without asking the segment access policy.
+That policy answers `unknown_refuse` for this function because no DS
+physical source is proven. The named object therefore split one storage in
+two and left `_g_0044` undefined at link. The arm now consults the policy
+like the runtime arm: an unproven or missing fact keeps the explicit access.
+The 112Ch replay passes tail validation and emits
+`SEG_U8((uint32_t)inertia_ds, 0x44 + local_4)`. The red test and its
+controls are in `tests/lowering/test_x86_16_indexed_load_subviews.py`
+(21 passed, source and compiled). The lowering owner selection passed 306
+tests with the compiled owner. The logs are `store_fixA_red.log`,
+`store_fixA_green.log`, `store_fixA_src_lowering.log` and
+`store_fixA_compiled_lowering.log` under
+`.cache/agent-tool-output/cov-1224/`.
+
+A rebuilt program reads its own default data group through those offsets,
+so the harness now links the original one into it
+(`tools/compiler_toolchain/msc6_data_group_image.py`): the bytes from the
+first `DATA` segment of the original linker map to the start of its stack,
+placed in DS-relative offsets through the map's `DGROUP` origin. For STORE
+that is 414 bytes at DS 0042h, beginning `03 00 01 02 03 04 0a 00`. The
+runtime support defines the array ahead of every other data item. The
+profile carries a typed `data_group_image` record: the rebuilt map must
+show its data segment at the image offset, the entry wrapper returns exit
+code 167 when the copy is not at its original DS offsets, and a generated
+`main` (which never initializes the runtime segment state), an unavailable
+original map or a non-MZ image refuse the run instead of comparing
+garbage. A program that never reads `inertia_ds` links no image. The image
+names, types and owns nothing.
+
+Evidence under `.cache/agent-tool-output/cov-1224/`:
+
+- `tests/integration/test_msc6_data_group_image_dos.py`, MS C 6 through
+  kvikdos: a program reading DS 0042h, 0044h+i and 0048h returns 23. With
+  the original byte at 0042h changed from 3 to 4 it returns 24, so the
+  comparison observes the image content. The static contract tests are in
+  `tools/compiler_toolchain/tests/test_msc6_data_group_image.py`; 111
+  tests passed with the manifest and entry wrapper suites
+  (`store_fixB_tests5.log`).
+- `run-storage_classes-msc51-small-diag1`: the whole case through the
+  harness with only the decompiler deadline raised (278.01 s for three
+  functions under load 7–14). The original exits 255, the rebuilt program
+  exits 255 with equal output, the link shows the image at 0042h and the
+  runtime guard stayed silent. No named `g_` object remains in the
+  rebuilt source. The verdict reader classifies `passed`, scope
+  `full_program`, proof `conditional`. This is diagnostic evidence, not
+  acceptance: the frozen 120 s decompiler deadline was exceeded.
+- `store-image-control1`: the same rebuilt program with the image byte at
+  DS 0042h changed from 3 to 4 exits 1, as the source dictates
+  (`sum_globals()` returns 14 instead of 13).
+- `run-storage_classes-msc51-small-img1`: the durable run under load
+  10–14 reached the 360 s process budget and reports `timed_out`. It is
+  inconclusive. The acceptance run needs the quiet-host gate.
+
+Open after this repair:
+
+- Indexed stores through DS statics (`g_table[i] = x`) still pass the
+  store lvalue materializers without the segment access policy. No corpus
+  case exercises one yet.
+- The fallback lane `_build_from_function_decompiles` links no image, and
+  ES-based statics have none. DS reads through a generated `main` are a
+  typed refusal until the segment state is initialized for that lane.
+- `test_runtime_segment_access_context_reuses_index_for_copied_segment`
+  passes from source and fails with the compiled owner: it counts calls
+  through a monkeypatched module attribute, which a Cython module binds
+  statically. This predates the repair.
+- `project_gp_runtime_declarations_8616` keeps two ty findings (an `object`
+  parameter that is iterated and returned). `coherent_gp_runtime_definitions_8616`
+  now returns `str`, which removed the finding in the runtime support.
+
 ### Native builds and Python isolation, 27 December 2026
 
 Cython builds are explicit. The two ty scopes and the read-only lint
@@ -90,6 +166,11 @@ and logs `tbBIkF`, `3Hgw7E`, `pSUdiS`. These diagnostic scripts exit
 zero on a recorded refusal.
 
 ### STORE rebuild lacks data definitions, 27 December 2026
+
+Superseded on 28 December by the entry at the top: the indexed access keeps
+its DS offset and the rebuild links the original data group, so the link
+error is gone. Acceptance still needs the frozen-budget run.
+
 The 28 December native rerun (`cov-1227/run-storage_classes-msc51-small-add1`)
 resolved `_g_0048`. The isolated 1110h helper passed tail validation. The
 original returned 255 in DOS and the rebuild reached LINK 3.65, with L2029

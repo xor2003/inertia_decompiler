@@ -69,6 +69,38 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Indexed DS access and the original data-group image, 28 December 2026
+
+`sum_globals` at 112Ch in `globals_statics@msc51-small` read the DS
+table at 1154h through a named object while the same function read its
+other DS storage through the live segment. The raw load-site arm in
+Lowering joined the dereference to its load site by instruction address
+without the segment access policy, whose answer here is a refusal. The
+arm now asks the policy; an unproven or missing fact keeps the explicit
+access. The replay passes tail validation and emits
+`SEG_U8((uint32_t)inertia_ds, 0x44 + local_4)`. Twenty-one owner tests
+passed from source and with the compiled owner, with controls that must
+still name a proven entry-DS object.
+
+The rebuilt program reads its own default data group at those offsets.
+The toolchain now links the original data group into it, copied from the
+executable's load image between the first `DATA` segment and the stack of
+its linker map, and verifies the placement twice: the rebuilt map must
+show its data segment at the image offset, and the entry wrapper returns
+a reserved exit code when the copy is not at its original DS offsets. A
+generated `main`, a missing map or a non-MZ image refuse the run. A
+program that never reads `inertia_ds` links no image.
+
+Under MS C 6 a program reading the linked image returns 23 and returns 24
+after one original byte changes. The whole STORE case, run through the
+harness with only the decompiler deadline raised, links without the
+former L2029, returns 255 like the original and classifies `passed` at
+`full_program` scope with conditional proof. Changing the image byte at
+DS 0042h makes the same program exit 1. The durable run under host load
+reached the 360 s process budget and is inconclusive, so this change adds
+no accepted case until the frozen-budget run passes on a quiet host. See
+[known issues](known-issues.md).
+
 ### Preserve cross-segment stores during DS projection, 27 December 2026
 
 A word at DS:00FEh and its projected high byte written to ES:00FFh

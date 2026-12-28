@@ -890,6 +890,7 @@ TEST_OWNERSHIP_RULES: tuple[TestOwnershipRule, ...] = (
         paths=('tools/compiler_toolchain/msc6_entrypoint.py', 'tools/compiler_toolchain/build_msc6_examples.py', 'tools/dev/batch_decompile_procs.py'),
         tests=(
             "tools/compiler_toolchain/tests/test_msc6_entrypoint.py",
+            "tools/compiler_toolchain/tests/test_msc6_data_group_image.py",
             "tests/integration/test_build_msc6_examples.py",
             "tests/integration/test_msc6_batch_worker_budget.py",
         ),

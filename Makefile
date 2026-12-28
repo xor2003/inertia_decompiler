@@ -2112,6 +2112,7 @@ QA_RUFF_TARGETS := \
 		tests/structuring/test_x86_16_tagged_terminal_return_values.py \
 		tools/compiler_toolchain/tests/test_recompile_check.py \
 		tests/integration/test_msc6_runtime_state.py \
+		tests/integration/test_msc6_data_group_image_dos.py \
 		tests/cli/test_x86_16_telemetry_support.py \
 		tests/lowering/test_x86_16_switch_segment_diagnostics.py \
 		tests/integration/test_x86_16_codegen_metadata.py \
@@ -2830,6 +2831,7 @@ QA_PYTEST_TARGETS := \
 	tests/structuring/test_x86_16_tagged_terminal_return_values.py \
 	tools/compiler_toolchain/tests/test_recompile_check.py \
 	tests/integration/test_msc6_runtime_state.py \
+	tests/integration/test_msc6_data_group_image_dos.py \
 	tests/cli/test_x86_16_telemetry_support.py \
 	tests/lowering/test_x86_16_switch_segment_diagnostics.py \
 	tests/integration/test_x86_16_codegen_metadata.py \
@@ -2939,6 +2941,7 @@ QA_PYTEST_TARGETS := \
 	tests/cli/test_final_function_result_artifacts.py \
 	tests/integration/test_msc6_compat_headers.py \
 	tools/compiler_toolchain/tests/test_msc6_entrypoint.py \
+	tools/compiler_toolchain/tests/test_msc6_data_group_image.py \
 	tests/cli/test_decompile_entrypoint_determinism.py \
 	tools/compiler_toolchain/tests/test_import_ultra_quickc_fixtures.py \
 	tools/compiler_toolchain/tests/test_generated_c_indexed_argument_contract.py \

@@ -92,6 +92,13 @@ now matches under both intakes. The declared result gives **6/48
 distinct round trips**, two unconditional and four conditional. The strict
 run still has a conditional entry premise for main.
 
+The [STORE case](compiler-coverage-plan.md#indexed-ds-access-and-the-original-data-group-image-28-december-2026)
+(`globals_statics@msc51-small`) links and returns 255 like the original
+when only the decompiler deadline is raised: the indexed DS load keeps its
+offset and the rebuild links the original data group. One changed image
+byte makes it exit 1. The durable run timed out under load, so the count
+stays **6/48** until the frozen-budget run passes on a quiet host.
+
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a
 first refusal at a named function (three of those functions are repaired
