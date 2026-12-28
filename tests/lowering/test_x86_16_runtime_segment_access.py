@@ -163,19 +163,13 @@ def test_runtime_segment_access_context_skips_index_for_direct_segment(monkeypat
     assert calls == 0
 
 
-def test_runtime_segment_access_context_reuses_index_for_copied_segment(monkeypatch) -> None:
-    import inertia.lowering.runtime_segment_access as runtime_segment_access
+def test_runtime_segment_access_context_reuses_index_for_copied_segment() -> None:
+    """One context keeps answering from the index built at its first use.
 
+    The reuse is observed through behavior, not through a patched module
+    attribute: the compiled owner binds its own helper statically.
+    """
     codegen = _Codegen()
-    calls = 0
-    original = runtime_segment_access._assignment_sources_8616
-
-    def _counted_sources(root: object):
-        nonlocal calls
-        calls += 1
-        return original(root)
-
-    monkeypatch.setattr(runtime_segment_access, "_assignment_sources_8616", _counted_sources)
     carrier = CVariable(
         SimRegisterVariable(0x200, 2, name="segment_copy"),
         variable_type=SimTypeShort(False),
@@ -189,17 +183,37 @@ def test_runtime_segment_access_context_reuses_index_for_copied_segment(monkeypa
     offset = CConstant(0xB4C, SimTypeShort(False), codegen=codegen)
     store = CFunctionCall("SEG_U8", None, [carrier, offset], codegen=codegen)
 
-    for _ in range(2):
-        assert runtime_segment_access_offset_expr_8616(
-            codegen.project,
-            codegen,
-            store,
-            expected_space=MemSpace.DS,
-            width=1,
-            context=context,
-        ) is offset
-
-    assert calls == 1
+    assert runtime_segment_access_offset_expr_8616(
+        codegen.project,
+        codegen,
+        store,
+        expected_space=MemSpace.DS,
+        width=1,
+        context=context,
+    ) is offset
+    sources = context.assignment_sources
+    # A tree that now copies ES must neither replace that index nor be read instead of it.
+    codegen.cfunc.statements = CStatements(
+        [CAssignment(carrier, _segment_variable(codegen, "es"), codegen=codegen)],
+        codegen=codegen,
+    )
+    assert runtime_segment_access_offset_expr_8616(
+        codegen.project,
+        codegen,
+        store,
+        expected_space=MemSpace.DS,
+        width=1,
+        context=context,
+    ) is offset
+    assert context.assignment_sources is sources
+    # Without the context the same access reads the current tree and refuses.
+    assert runtime_segment_access_offset_expr_8616(
+        codegen.project,
+        codegen,
+        store,
+        expected_space=MemSpace.DS,
+        width=1,
+    ) is None
 
 
 def test_indexed_lowering_matches_affine_ds_segment_helper_store() -> None:

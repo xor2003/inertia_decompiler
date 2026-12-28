@@ -212,9 +212,13 @@ Open after this repair:
   ES-based statics have none. DS reads through a generated `main` are a
   typed refusal until the segment state is initialized for that lane.
 - `test_runtime_segment_access_context_reuses_index_for_copied_segment`
-  passes from source and fails with the compiled owner: it counts calls
+  passed from source and failed with the compiled owner: it counted calls
   through a monkeypatched module attribute, which a Cython module binds
-  statically. This predates the repair.
+  statically. Closed on 28 December: the test now observes the reuse through
+  behavior. The context answers from the index built at its first use while
+  the tree changes to copy ES, that index object is not replaced, and the
+  same access without the context reads the current tree and refuses
+  (10 tests of the file passed from source and with the compiled owner).
 - `project_gp_runtime_declarations_8616` keeps two ty findings (an `object`
   parameter that is iterated and returned). `coherent_gp_runtime_definitions_8616`
   now returns `str`, which removed the finding in the runtime support.

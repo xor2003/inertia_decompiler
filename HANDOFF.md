@@ -106,9 +106,6 @@ Still open after these repairs:
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
-- One test, `test_runtime_segment_access_context_reuses_index_for_copied_segment`,
-  passes from source and fails with the compiled owner; it counts calls
-  through a monkeypatched attribute.
 
 See [known issues](reference/known-issues.md).
 
