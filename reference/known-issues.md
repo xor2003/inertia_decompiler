@@ -1,5 +1,36 @@
 # Known issues and acceptance blockers
 
+### Stage refusals now name the refused AST publication, 28 December 2026
+
+**Closed at the owners; diagnostics only.** A consumer refused by an
+unobservable AST received `evidence_not_representable` and nothing else. The
+typed observation failure and the field path of the publication the observer
+refused stayed on the publication, so locating the leaf above needed
+instrumentation. `FunctionStageReadiness8616` now carries an optional typed
+cause (`FunctionStageRefusalCause8616` in `inertia/ir/function_lifecycle.py`):
+the failed record's producer, its failure code and the diagnostic projections
+of its AST publications. The readiness walk attaches it when a recorded
+stage refuses for its own failed evidence or for a lost live observation,
+and the admission path keeps it. `PipelineHardError.details` of the refusal
+now includes `cause`, for example `producer`, `failure` and, per
+publication, `failure: field_unsupported` with the `field_path` that ends in
+`tags/value`. A refusal produced by no AST observer keeps an empty cause.
+
+Red and green: `test_unrepresentable_ast_refusal_names_the_refused_evidence`
+and the control `test_refusal_without_ast_publications_carries_no_cause` in
+`tests/pipeline/test_function_readiness.py`, through the real
+`handoff_function_ast_to_rewrite_8616` admission path. Red with the compiled
+owner (`cause_red1.log`), green from source (156 tests of three files) and
+with the compiled owner (757 tests of the changed files and the focused
+selection of both owners, `cause_green_compiled1.log`). The logs are under
+`.cache/agent-tool-output/cov-1224/`. The end-to-end payload was not
+recaptured: the case that exposed the gap no longer refuses at Structuring.
+A generator expression inside a `cython.ccall` function stopped the Cython
+build; the helper uses an explicit loop.
+
+Still not carried into results: the typed non-proof that keeps the IR of a
+many-call `main` unpublished (the entry below).
+
 ### Structuring evidence refused an unpublished stack GP output, 28 December 2026
 
 **Closed at the owner; no cell outcome changed yet.** The callees 1F60h and
@@ -38,8 +69,8 @@ Open after this repair:
   AX and the return is 16-bit. The same receipt follows the Clinic repair for
   1F60h of `ulong_carry@msc51-small`. Owner: Types/lowering interface
   recovery in the isolated clean worker.
-- The typed observation failure (`failure`, `field_path`) reaches no
-  consumer: the result carries only `evidence_not_representable`.
+- The typed observation failure (`failure`, `field_path`) reached no
+  consumer; the entry above closes this for readiness refusals.
 - The record of 24 December for this cell (`status_flag_lift_context`, 0.45 s)
   is stale. On the current tree both callees take about 70 s under host load
   18 before this refusal, and the case ends `timed_out`.

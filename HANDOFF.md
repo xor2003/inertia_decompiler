@@ -1,9 +1,9 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `4adf68ce3`, after
-`c672badc6` and `f24327ffd`. Run any clang at the lowest priority
-(`nice -n 20`); a Cython module build starts one.
+report in Russian. The last code commit in this batch is `dcf64180d`, after
+`4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
+priority (`nice -n 20`); a Cython module build starts one.
 
 ## Compiler coverage
 
@@ -52,6 +52,14 @@ prove (`NativeStackGpOutput8616`) and had no encoding for it.
 green test: `test_native_stack_gp_output_is_complete_and_live`. The callee
 reaches tail validation; no round trip changed.
 
+A fourth change is diagnostics only. A readiness refusal of an unobservable
+AST now carries a typed cause: the failed record's producer and the
+diagnostic projections of its AST publications, with the observation failure
+and field path. `FunctionStageRefusalCause8616` lives in
+`inertia/ir/function_lifecycle.py`; the readiness walk and the admission path
+attach it. Red, green and a control are in
+`tests/pipeline/test_function_readiness.py`.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -87,8 +95,9 @@ Still open after these repairs:
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
 - A full rerun of the second batch on the current tree is running behind the
-  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted 13:50 after
-  the observer repair; waiter reports `MATRIX RUN DONE`). The 24 December
+  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted 14:13 after
+  the refusal-cause repair; the waiter reports `MATRIX RUN DONE`; no cell
+  has completed in it yet). The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
@@ -136,6 +145,10 @@ Local logs and artifacts are under
   green runs (52 passed each), `gp_output_focus_tests1.log` the focused
   selection of that owner (547 passed) and `longshift_worker_fixD1.log` the
   callee after the repair. `flag_direct6.log` names the refused tag.
+- `cause_red1.log` is the red run of the refusal-cause tests with the
+  compiled owner, `cause_green_src1.log` the green source run and
+  `cause_green_compiled1.log` the compiled run (757 passed). `cause_build1.log`
+  holds the refused first build (a generator expression inside a `ccall`).
 - `run-long_shift-msc51-small-flag1` is the whole `long_shift@msc51-small`
   case through the harness under host load 18 (`timed_out`); its two
   callees refused at the Structuring handoff before the observer repair.

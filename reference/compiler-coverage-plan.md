@@ -69,6 +69,18 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Stage refusals name the refused AST publication, 28 December 2026
+
+A consumer refused by an unobservable AST learned only
+`evidence_not_representable`; the typed observation failure and field path
+stayed on the publication, and the leaf was found by instrumentation. The
+readiness contract now carries an optional typed cause with the failed
+record's producer and the diagnostic projections of its AST publications,
+and the refusal details include it. A refusal produced by no AST observer
+keeps an empty cause. The tests are red with the compiled owner and green
+from source and compiled; the focused selection of both owners passed 757
+tests with the compiled owner. Diagnostics only: no round trip changed.
+
 ### Structuring evidence of an unpublished output, 28 December 2026
 
 Both callees of `long_shift@msc51-small` refused at the Structuring handoff
