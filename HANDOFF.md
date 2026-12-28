@@ -125,8 +125,17 @@ Still open after these repairs:
 - The 32-bit add and subtract with carry on stack arguments (the four
   callees of `ulong_carry`) reach the carry projection but stay at machine
   level; the recorded `source_range_mismatch` of the alias carry projection
-  (fixture `.cache/agent-tool-output/semantic-replay/c01/long_add`) is the
-  same owner.
+  is the same owner. It reproduces in two minutes with the blob worker
+  (`serial_clean_worker_cli <bin> --addr 0x1000 --blob --base-addr 0x1000
+  --entry-point 0x1000 --timeout 60 --api-style modern --c-target
+  portable-flat --signature-catalog <catalog.json>`, as in
+  `.cache/agent-tool-output/semantic-replay/c01/emit.sh`):
+  `.cache/agent-tool-output/semantic-replay/c01/long_add/input.bin` gives
+  `classified=1 materialized=0 failures=source_range_mismatch@projection`
+  (`long_add_blob1.err`), because its low and high memory sources are not
+  adjacent (`[bp+6]` and `[bp+0xa]`). The blob lane is not the declared
+  clean-worker lane: `add_u32` there fails the gcc check on syntax
+  (`add_u32_blob1.err`).
 - `main` in about thirteen second-batch cells ends at `Alias consumption
   refused: IR evidence is unknown_refuse`. The receipt has several causes.
   The largest is the recorded many-call main entry proof (known issues,
