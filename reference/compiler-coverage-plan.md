@@ -69,6 +69,23 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### Structuring evidence of an unpublished output, 28 December 2026
+
+Both callees of `long_shift@msc51-small` refused at the Structuring handoff
+with `evidence_not_representable`. The observer of the final C AST met an
+owned fact that Lowering leaves on a statement whose register assignment it
+cannot prove, `NativeStackGpOutput8616`, and had no encoding for it, so one
+unsupported tag made the Structuring evidence of the whole function
+unrepresentable. The observer now encodes the fact; its failure count stays
+with Lowering. The new test is red with the compiled owner and green from
+source and compiled; the focused selection of the owner passed 547 tests. The
+callee now reaches tail validation and fails the gcc check on the undeclared
+`local_bp_plus_4` described in [known issues](known-issues.md), so no round
+trip changed. The second batch stays at **7/48** on the December records. A
+full rerun of the batch on the current tree is queued behind the host gate:
+the 24 December run directories no longer describe the current refusals
+(their receipts moved to `run-dec24-stale`).
+
 ### Nested call-site analysis knowledge base, 28 December 2026
 
 In the declared clean worker the Clinic owns a knowledge base separate from

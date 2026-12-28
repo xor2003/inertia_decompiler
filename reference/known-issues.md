@@ -1,5 +1,49 @@
 # Known issues and acceptance blockers
 
+### Structuring evidence refused an unpublished stack GP output, 28 December 2026
+
+**Closed at the owner; no cell outcome changed yet.** The callees 1F60h and
+1F9Ch of `long_shift@msc51-small` ended with `Structuring consumption
+refused: Structuring evidence is unknown_refuse`
+(`postprocess_codegen:structuring_handoff`, `evidence_not_representable`).
+The Structuring publication observes the final C AST. At
+`cfunc.statements[1].statements[5].tags` the walk met
+`inertia_native_stack_gp_output`, a `NativeStackGpOutput8616(variable_id=34,
+register_offset=8, size=2)` on the assignment of 1F6Eh, refused it with
+`field_unsupported` and recorded the Structuring evidence of the whole
+function as not representable. Lowering keeps that owned fact on a statement
+whose register assignment it cannot prove
+(`publish_native_stack_gp_outputs_8616`; the failure stays in its
+`failure_count`), and the observer had no branch for it.
+`_StructuredASTEncoder8616._owned_fact` now encodes the fact explicitly.
+
+`test_native_stack_gp_output_is_complete_and_live` in
+`tests/pipeline/test_structured_ast_output.py` keeps the evidence observable
+and each identity field live. Red with the compiled owner
+(`gp_output_red1.log`, the production `FIELD_UNSUPPORTED`), green from source
+and with the compiled owner (52 tests of the file). The focused selection of
+the owner passed 547 tests with the compiled owner
+(`gp_output_focus_tests1.log`). The direct worker run of 1F60h
+(`longshift_worker_fixD1.log`) passes the Structuring handoff and reaches
+tail validation. The typed refusal was found with instrumentation
+(`flag_direct6.log`); the logs are under `.cache/agent-tool-output/cov-1224/`.
+
+Open after this repair:
+
+- The same callee now fails the portable-flat gcc check: `'local_bp_plus_4'
+  undeclared`. Its interface `unsigned short sub_1f60(long local_bp_plus,
+  unsigned char local_5, …, unsigned char local_8)` is built from byte views
+  of one 32-bit stack argument, the header names the first parameter
+  `local_bp_plus` where the body uses `local_bp_plus_4`, the loop shifts only
+  AX and the return is 16-bit. The same receipt follows the Clinic repair for
+  1F60h of `ulong_carry@msc51-small`. Owner: Types/lowering interface
+  recovery in the isolated clean worker.
+- The typed observation failure (`failure`, `field_path`) reaches no
+  consumer: the result carries only `evidence_not_representable`.
+- The record of 24 December for this cell (`status_flag_lift_context`, 0.45 s)
+  is stale. On the current tree both callees take about 70 s under host load
+  18 before this refusal, and the case ends `timed_out`.
+
 ### Nested call-site analysis read the empty project KB, 28 December 2026
 
 **Closed at the owner; no cell outcome changed yet.** In the declared clean

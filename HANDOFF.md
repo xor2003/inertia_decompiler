@@ -1,9 +1,9 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `c672badc6`, after
-`f24327ffd`. Run any clang at the lowest priority (`nice -n 20`); a Cython
-module build starts one.
+report in Russian. The last code commit in this batch is `4adf68ce3`, after
+`c672badc6` and `f24327ffd`. Run any clang at the lowest priority
+(`nice -n 20`); a Cython module build starts one.
 
 ## Compiler coverage
 
@@ -43,6 +43,15 @@ Clinic KB to that nested analysis. Red and green test:
 `test_clinic_cca_scope_reaches_nested_call_site_definitions`. No round trip
 changed.
 
+A third owner closed a lost evidence record. Both callees of
+`long_shift@msc51-small` refused at the Structuring handoff with
+`evidence_not_representable`: the observer of the final C AST met an owned
+fact that Lowering leaves on a statement whose register assignment it cannot
+prove (`NativeStackGpOutput8616`) and had no encoding for it.
+`inertia/pipeline/structured_ast_output.py` now encodes the fact. Red and
+green test: `test_native_stack_gp_output_is_complete_and_live`. The callee
+reaches tail validation; no round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -52,30 +61,39 @@ changes from 3 to 4.
 
 Still open after these repairs:
 
-- The 1F60h callee of `ulong_carry` now decompiles and fails the gcc check:
-  `'local_bp_plus_4' undeclared`. Its interface is built from eight word and
-  byte views of two 32-bit stack arguments, and the body keeps a discovery
-  name the header does not use. Owner: Types/lowering
-  (`positive_bp_arguments.py`, `machine_stack_names.py`). Log:
-  `ulongcar_worker_fix2.log` with `INERTIA_DEBUG_ARGUMENT_NAMES=1`.
+- The 1F60h callees of `ulong_carry` and `long_shift` at `msc51-small` now
+  decompile and fail the gcc check: `'local_bp_plus_4' undeclared`. The
+  interface is built from word and byte views of one or two 32-bit stack
+  arguments (for `long_shift`: `unsigned short sub_1f60(long local_bp_plus,
+  unsigned char local_5, …, unsigned char local_8)`), the header names the
+  first parameter `local_bp_plus` where the body uses `local_bp_plus_4`, and
+  the return is 16-bit. Owner: Types/lowering interface recovery in the
+  isolated clean worker (`positive_bp_arguments.py`,
+  `machine_stack_names.py`). Logs: `ulongcar_worker_fix2.log` with
+  `INERTIA_DEBUG_ARGUMENT_NAMES=1`, `longshift_worker_fixD1.log`.
 - `main` in about thirteen second-batch cells ends at `Alias consumption
   refused: IR evidence is unknown_refuse`. The receipt has several causes.
   The largest is the recorded many-call main entry proof (known issues,
   "MAIN ENTRY PROOF ON MANY-CALL MAINS"): `compare32@msc51-small` decompiles
-  its six callees `ok` and still refuses `main`. It needs a cheaper
-  derivation, which is owner-level work and not a bounded repair. The typed
-  record that keeps that IR unpublished is not carried into the result.
+  its six callees `ok` and still refuses `main`. Measured on that `main`
+  (known issues, "Second-batch measurement"): the ledger caps no longer
+  bind; one scoped call site spends the whole wall-time deadline of the
+  shared record collection and the other sites refuse at entry. It needs a
+  cheaper derivation, which is owner-level work and not a bounded repair.
+  The typed record that keeps that IR unpublished is not carried into the
+  result.
 - Indexed stores through DS statics pass the store lvalue materializers
   without the segment access policy. No corpus case exercises one yet.
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
-- The quiet rerun of the remaining second-batch cells is running again
-  behind the host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted
-  12:43 after `c672badc6`; 30 run directories exist). A cell starts only
-  when the machine probe is at most 1.10 s and the load is at most 2.0, and
-  other sessions have kept the gate closed most of the day. The refusals
-  grouped so far come from the earlier loaded runs and are provisional
-  until this pass completes.
+- A full rerun of the second batch on the current tree is running behind the
+  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted 13:50 after
+  the observer repair; waiter reports `MATRIX RUN DONE`). The 24 December
+  run directories no longer describe the current refusals; they moved to
+  `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
+  machine probe is at most 1.10 s and the load is at most 2.0, and other
+  sessions have kept the gate closed most of the day, so expect no result
+  under load. Do not start a heavy job while a cell runs.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -113,6 +131,19 @@ Local logs and artifacts are under
 - `test_current_decompiler_architecture_contract_is_clean` fails with 299
   static violations on 91 paths, none in the files of this batch
   (`arch_after.json`). It was deselected from the focused run.
+- `gp_output_red1.log` is the red run of the observer test with the compiled
+  owner, `gp_output_green_src1.log` and `gp_output_green_compiled1.log` the
+  green runs (52 passed each), `gp_output_focus_tests1.log` the focused
+  selection of that owner (547 passed) and `longshift_worker_fixD1.log` the
+  callee after the repair. `flag_direct6.log` names the refused tag.
+- `run-long_shift-msc51-small-flag1` is the whole `long_shift@msc51-small`
+  case through the harness under host load 18 (`timed_out`); its two
+  callees refused at the Structuring handoff before the observer repair.
+  `flag_capture1/` holds the clean worker command, environment and evidence
+  file of that lane.
+- `entry_timeline_cmp32_1.txt` is the deadline timeline of the `compare32`
+  `main` entry proof (`entry_timeline_probe.py`, the ledger probe plus a
+  sampler).
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
