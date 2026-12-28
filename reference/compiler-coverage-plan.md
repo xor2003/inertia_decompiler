@@ -69,6 +69,25 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### A wide return survives identity masks, 28 December 2026
+
+MS C 5.1 emits `and ax,0xffff; and dx,0xffff` for a 32-bit result masked
+with `0xFFFFFFFF`. The terminal return census read them as new definitions
+and lost the DX:AX carrier pair, so `add_u32` of `ulong_carry@msc51-small`
+was decompiled as a 16-bit function of eight byte views that failed the gcc
+check. The operand-effect owner now classifies masks that keep a return
+carrier's value, and the census leaves the lanes and a proven pair unchanged
+through them. A mask that changes the register still ends the pair. The
+tests are red with the compiled owner and green from source and compiled;
+the focused selection of both owners passed 790 tests with the compiled
+owner, and all four callees of `ulong_carry` prove the pair. The 1F60h
+worker now reports a `long` return in `dx_ax`, two 32-bit argument
+coordinates and passes the gcc check with status `conditional`. The function
+is not recovered: the 32-bit add with carry is not modeled and the body stays
+at machine level (known issues, "A wide return survives identity masks").
+No round trip changed; the second batch stays at **7/48** on the December
+records.
+
 ### Refusals name the declared-entry non-proof, 28 December 2026
 
 A declared entry whose premise proof produced no scope keeps an

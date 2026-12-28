@@ -1,13 +1,17 @@
 # Inertia handoff, 28 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `bb2c79fdd`, after
-`ceb870162`, `4de13c36b`, `dcf64180d`, `4adf68ce3`, `c672badc6` and
-`f24327ffd`. Run any clang at the lowest priority (`nice -n 20`); a Cython
-module build starts one. The `.pth` hook `tools/dev/cython_sync.py` rebuilds
-a stale module inside whatever process imports it first, at that process's
-priority: never leave an edited Cython source unbuilt while the quiet pass
-or another worker can start, and pause the pass before a build.
+report in Russian. The last code commit in this batch is `573cf9b01`, after
+`6e8212429` (records), `bb2c79fdd`, `ceb870162`, `4de13c36b`, `dcf64180d`,
+`4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
+priority (`nice -n 20`); a Cython module build starts one. The `.pth` hook
+`tools/dev/cython_sync.py` rebuilds a stale module inside whatever process
+imports it first, at that process's priority: never leave an edited Cython
+source unbuilt while the quiet pass or another worker can start, and pause
+the pass before a build. Develop a repair in a separate worktree
+(`git worktree add --detach /tmp/<name> master`, run tests with
+`PYTHONPATH=<worktree>:/home/xor/vextest INERTIA_VEX_BACKEND=python`), then
+apply the patch to this tree, rebuild and resume the pass.
 
 ## Compiler coverage
 
@@ -77,6 +81,18 @@ fields, and the diagnostics report names three missing producer fields
 green and two controls are in `tests/ir/test_unproved_declared_entry.py` and
 `tests/pipeline/test_function_readiness.py`. No round trip changed.
 
+A sixth change is the first step of a semantic repair. MS C 5.1 emits `and
+ax,0xffff; and dx,0xffff` for a 32-bit result masked with `0xFFFFFFFF`, and
+the terminal return census read them as new definitions and lost the DX:AX
+carrier pair. The operand-effect owner now classifies masks that keep a
+return carrier's value, and the census leaves the lanes and a proven pair
+unchanged through them. All four callees of `ulong_carry@msc51-small` prove
+the pair; the 1F60h worker now reports a `long` return in `dx_ax`, two
+32-bit argument coordinates and passes the gcc check with status
+`conditional`. The function is not recovered: the 32-bit add with carry is
+not modeled and the body stays at machine level. Red, green and a control
+are in `tests/semantics/test_x86_16_terminal_register_return_semantics.py`.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -86,13 +102,17 @@ changes from 3 to 4.
 
 Still open after these repairs:
 
-- The 1F60h callees of `ulong_carry` and `long_shift` at `msc51-small` now
-  decompile and fail the gcc check: `'local_bp_plus_4' undeclared`. The
-  interface is built from word and byte views of one or two 32-bit stack
-  arguments (for `long_shift`: `unsigned short sub_1f60(long local_bp_plus,
-  unsigned char local_5, …, unsigned char local_8)`), the header names the
-  first parameter `local_bp_plus` where the body uses `local_bp_plus_4`, and
-  the return is 16-bit. Owner: Types/lowering interface recovery in the
+- The 1F60h callees of `ulong_carry` and `long_shift` at `msc51-small` failed
+  the gcc check: `'local_bp_plus_4' undeclared`. For `ulong_carry` the
+  identity-mask repair moved the callee on (see above); its open gap is the
+  32-bit add with carry across DX:AX with memory operands (Widening): the
+  header still names eight byte views and the body writes DX to
+  `inertia_edx`. For `long_shift` the gcc failure remains: `shl32` loops
+  over `shl ax,1; rcl dx,1`, and `rcl` is no accepted DX producer, so the
+  census still refuses the wide return. The interface is built from word and
+  byte views of one or two 32-bit stack arguments (for `long_shift`:
+  `unsigned short sub_1f60(long local_bp_plus, unsigned char local_5, …,
+  unsigned char local_8)`). Owner: Types/lowering interface recovery in the
   isolated clean worker (`positive_bp_arguments.py`,
   `machine_stack_names.py`). Logs: `ulongcar_worker_fix2.log` with
   `INERTIA_DEBUG_ARGUMENT_NAMES=1`, `longshift_worker_fixD1.log`.
@@ -116,15 +136,22 @@ Still open after these repairs:
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
 - A full rerun of the second batch on the current tree is running behind the
-  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 15:34
-  after the non-proof repair; the waiter reports `MATRIX RUN DONE`; no cell
-  has completed in it yet). The 24 December
+  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 16:29
+  after the identity-mask repair; the waiter reports `MATRIX RUN DONE`; no
+  cell has completed in it yet). The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
   sessions have kept the gate closed all day, so expect no result under
   load. Do not start a heavy job while a cell runs, and pause the pass
   (kill the `matrix_quiet_run.sh` process) before editing a Cython source.
+- `tests/frontend/test_x86_16_conditional_pointer_output_native.py` and
+  `tests/integration/test_x86_16_terminal_stack_byte_width.py` are red on
+  the compiled tree (23 failed, 9 passed) before and after the identity-mask
+  repair: `project.factory.block(CODE_BASE, num_inst=1)` of an
+  `angr.load_shellcode` project with `Arch86_16` yields no bytes, so the
+  tests fail at `insns[0]`. Owner: frontend block decoding of shellcode
+  projects.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -190,6 +217,20 @@ Local logs and artifacts are under
   `nonproof_replay_cmp32_1.log` shows why it needs the parent's discovery
   evidence file. `run-compare32-msc51-small-nonproof1` is a whole-case run
   stopped under load after two callees.
+- `identity_red1.log` is the red run of the identity-mask tests with the
+  compiled owner, `identity_green_src1.log` the green source run (42
+  passed), `identity_focus_tests2.log` the compiled focused selection of
+  both owners with every importing test file (790 passed),
+  `identity_probe_compiled1.txt` the fast census probe of the four
+  `ulong_carry` callees with the compiled owner and `identity_build1.log`
+  the build of both modules. `ulong_1f60_compiled1_result.json` and
+  `ulong_1f60_src2_result.json` are the 1F60h worker after the repair,
+  compiled and from source; `ulong_interface_probe1.log` is the same worker
+  before it with the return type and argument name debug lines.
+  `identity_native_compiled_head1.log` and `identity_native_compiled1.log`
+  hold the two red native files without and with the repair.
+  `direct_worker.sh` runs one clean worker the way the harness does;
+  `identity_mask_probe.py` is the fast reproducer at the census boundary.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings

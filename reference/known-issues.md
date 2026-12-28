@@ -1,5 +1,77 @@
 # Known issues and acceptance blockers
 
+### A wide return survives identity masks, 28 December 2026
+
+**Closed at the Semantics owner; the callee is not recovered yet.** `add_u32`
+of `ulong_carry@msc51-small` ends `add ax,[bp+8]; adc dx,[bp+10]; and
+ax,0xffff; and dx,0xffff; jmp` to the epilogue: MS C 5.1 emits the two masks
+for the source's `& 0xFFFFFFFFUL`. The terminal return census
+(`inertia/semantics/terminal_register_returns.py`) proves a DX:AX carrier
+pair only when DX is last written by `adc`, `mov` or `sbb`. The `and` of AX
+is a new AX definition and ends the pair, and the `and` of DX is no accepted
+producer, so the census reported an AX-only return: the prototype kept no
+return type, the storage was `ax`, the interface fell apart into eight byte
+views whose body names (`local_bp_plus_4`) differed from the header's
+(`local_bp_plus`), and the gcc check failed on the undeclared name. The same
+function of `compare32@msc51-small`, which has no masks, proves the pair and
+decompiles to `long sub_1f60(long a, long b)`. The first failing boundary was
+found with `identity_mask_probe.py` (0.7 s, no worker: `complete True`,
+`proves_wide_return False` against `True` for `compare32`).
+
+The operand-effect owner now classifies a mask that provably keeps a return
+carrier's value (`_self_preserved_register_8616` in
+`inertia/semantics/return_effect_operands.py`): AND with every bit of the
+register set, OR or XOR with zero, AND or OR of the register with itself.
+The census applies no write for such an instruction, so the lanes, their
+origins and a proven pair stay as they were; the flag effects are untouched.
+A mask that changes the register is still a new definition. XOR of a
+register with itself clears it and stays a `mov` of zero.
+
+Red and green: `test_identity_masks_keep_the_proven_wide_return` decodes the
+real 38-byte body and
+`test_self_preserved_register_accepts_only_value_keeping_masks` the
+predicate, with the control `test_value_changing_masks_still_end_the_wide_return`
+in `tests/semantics/test_x86_16_terminal_register_return_semantics.py`. Red
+with the compiled owner (`identity_red1.log`), green from source (42 tests of
+three files, `identity_green_src1.log`) and with the compiled owner (790
+tests of the focused selection of both owners with every importing test
+file, `identity_focus_tests2.log`). With the compiled owner all four
+callees of `ulong_carry` prove the pair (`identity_probe_compiled1.txt`).
+Both modules were rebuilt at the lowest priority. The logs are under
+`.cache/agent-tool-output/cov-1224/`.
+
+End to end (worker of 1F60h, host load 15 to 17): the return type candidate
+is now `SimTypeLong`, the storage `dx_ax`, the argument coordinates
+`[(4, 4), (8, 4)]`, the gcc check passes, and the status is `conditional`
+instead of `validation_failed` (`ulong_1f60_compiled1_result.json`,
+`ulong_1f60_src2_result.json` from source). The function is not recovered:
+the header still names eight byte views, the body reads the arguments as
+bytes, writes DX to the GP runtime lane `inertia_edx` and returns
+`local_8 + local_bp_plus_4`. No round trip changed.
+
+Open after this repair:
+
+- The 32-bit add and subtract with carry across DX:AX with memory operands
+  are not modeled, so the four callees of `ulong_carry` stay at machine
+  level although their prototype is now wide. Owner: Widening.
+- `shl32` of `long_shift@msc51-small` loops over `shl ax,1; rcl dx,1` before
+  the same two masks. `rcl` is no accepted DX producer, so its terminal
+  states mix a proven pair (zero iterations) with an unproven one and the
+  census refuses the wide return. Owner: Semantics (the same census).
+- `tests/frontend/test_x86_16_conditional_pointer_output_native.py` and
+  `tests/integration/test_x86_16_terminal_stack_byte_width.py` are red on
+  the compiled tree before and after this repair (23 failed, 9 passed each,
+  `identity_native_compiled_head1.log`, `identity_native_compiled1.log`).
+  `angr.load_shellcode(..., arch=Arch86_16(), load_address=CODE_BASE)` maps
+  the bytes, but `project.factory.block(CODE_BASE, num_inst=1)` yields no
+  bytes and no instruction, so the tests fail at `insns[0]` before any
+  effect classifier runs. Owner: frontend block decoding of shellcode
+  projects. The files were excluded from the focused run.
+- A direct clean-worker replay needs the parent's discovery evidence file
+  and a correctly exported `INERTIA_TAIL_COMPILER_CONTEXT`;
+  `direct_worker.sh` does both. Replays before it lost the context through
+  `source`.
+
 ### Refusals name the declared-entry non-proof, 28 December 2026
 
 **Closed at the owners; diagnostics only.** A declared entry whose premise
@@ -122,7 +194,10 @@ Open after this repair:
   `local_bp_plus` where the body uses `local_bp_plus_4`, the loop shifts only
   AX and the return is 16-bit. The same receipt follows the Clinic repair for
   1F60h of `ulong_carry@msc51-small`. Owner: Types/lowering interface
-  recovery in the isolated clean worker.
+  recovery in the isolated clean worker. The `ulong_carry` callee moved on
+  with the identity-mask repair (the first entry above): it proves its wide
+  return and passes the gcc check, and its open gap is the 32-bit add with
+  carry.
 - The typed observation failure (`failure`, `field_path`) reached no
   consumer; the entry above closes this for readiness refusals.
 - The record of 24 December for this cell (`status_flag_lift_context`, 0.45 s)
