@@ -1,5 +1,91 @@
 # Known issues and acceptance blockers
 
+### A frame byte load keeps its value for `cbw`, 29 December 2026
+
+**Closed at the frontend lifter for the condition value provenance of three
+instruction forms and at IR for the width of a published register binding;
+`char_boundaries` moves from `missing-surface` to a postprocess
+`predicate-mismatch` and stays open.**
+
+`char_boundaries@bc31-small` 0x2272 (`mov al,[bp+4]; mov [bp-1],al;
+mov al,[bp+6]; mov [bp-2],al; mov al,[bp-1]; cbw; mov dl,[bp-2]; mov dh,0;
+cmp ax,dx; jge 0x2296; mov ax,1; …`) kept
+`branch-condition:missing-surface:jcc=0x228f`. The traces
+(`charboundbc_2272_retype7.txt`, `run-charboundbc-2272-xfer1.log`) show the
+typed fact `sge(ax, dx)`: `dx` carries the alias storage binding
+`[bp-2] & 255` and `ax` carries nothing, because the lifter records a value
+state for `mov ax,[bp+n]` and for `mov al,[abs]` but not for
+`mov al,[bp+n]`, so `cbw` (`_widen_condition_reg_value_state_8616`) had no
+byte to extend. Without an operand for `ax` the binary-arm materialization
+refused, and the `if` kept the lifter's untyped
+`(unsigned char)arg_4 < v5`, which loses the sign extension and is wrong
+for a negative `char`.
+
+Four contracts, each red before (`repair_k3_red1.log`: 2 failed,
+`repair_k4_red1.log`: 2 failed):
+
+- a low-byte load from a frame slot records an 8-bit stack value with its
+  access instruction (semantics `mov_reg8_frame8`, re-seeded after the
+  written-register clear), so `cbw` extends it
+  (`inertia/frontend/x86_16/lift_86_16.py`);
+- `cbw` drops the index provenance of the word it replaces:
+  `mov ax,[bp-2]; cbw; cmp ax,dx` still published the word;
+- a high-byte write ends the word provenance of its parent:
+  `mov dx,[bp+4]; mov dh,0` or `xor dh,dh` kept the word
+  (`_HIGH8_PARENT_REGS`);
+- `snapshot_condition_register_bindings_8616` publishes only values of the
+  producer's width (`inertia/ir/condition_register_bindings.py`): the byte
+  value of `dl` was published as a binding of `dx` at the 16-bit compare
+  and collided with the alias binding (`PipelineHardError: proven
+  condition-register source conflicts with an existing binding`).
+
+Evidence: green from source (`repair_k4_green_src2.log`: 74 passed in the
+three owner files; `repair_k3_focus_src1.log`: 1047 passed of the 41 focused
+files, the two failures being the known architecture contract and
+`test_lifter_backend`, which needs a compiled VEX extension and passes on
+master), Ruff with only the pre-existing import order of the IR module left
+(its fix is empty), formatter baseline unchanged (121 + 0 + 22 + 1 hunks),
+ty 159 = master for the four files. Source-lane replays
+(`run-charboundbc-2272-k3a-src1`, `run-charboundmsc-1fe0-k3a-src1`): both
+functions now end `structuring conditional` with
+`if-else-arm-ownership-materialized`; the structuring text is
+`if ((short)(signed char)(signed char)arg_4 < (short)((signed char)arg_6 &
+0xff)) return 1; return 0;`. Regression on the source lane (`k3r_*`):
+`compare32@bc31` 0x2239, 0x2212, 0x2397 and `mixwidth@bc31` 0x2212 keep
+their payloads and statuses, `loops_jumps@bc31` 0x224C,
+`loops_jumps@msc51` 0x1F60 and `scalar_types_io@msc51` 0x1F7B stay
+`conditional`. The lifter belongs to the Cython VEX extension: the `.pth`
+sync rebuilds only its own modules, so the build is
+`nice -n 20 .venv/bin/python tools/dev/build_cython_vex.py`
+(`repair_k3_vexbuild1.log`, 2 min 24 s). Compiled: the owner tests pass
+(74, `repair_k3_owner_compiled1.log`), the compiled focused selection passes
+1048 tests with the architecture contract as its one failure
+(`repair_k3_focus_tests1.log`) and the architecture contract keeps its 302
+static violations (`repair_k3_arch1.log`). Compiled replays
+(`family_surface_k3.log`, a quiet host, 6 to 26 s each): both
+`char_boundaries` functions end `validation_failed` with
+`structuring conditional` and the postprocess `predicate-mismatch` below;
+`compare32@bc31` 0x2239, 0x2397, `mixwidth@bc31` 0x2212,
+`loops_jumps@bc31` 0x224C, `loops_jumps@msc51` 0x1F60 and
+`scalar_types_io@msc51` 0x1F7B stay `conditional`, `compare32@bc31` 0x2212
+stays at the gcc check. Not fixed by the function-fix contract: the two
+functions still fail validation, one stage later and with typed, correct
+structuring output. The repository gates (`quality-fast`, `test-pipeline`,
+`quality-hard`) were not run.
+
+Open, next contract (postprocess and validation): every postprocess variant
+of the two `char_boundaries` functions fails the whole-tail validation with
+`branch-condition:predicate-mismatch`. The direct stack move cleanup
+forwards the frame slots of the typed predicate to their argument slots
+(`[bp-1] → [bp+4]`, `[bp-2] → [bp+6]`), the structuring-time precision
+candidate keeps the frame slots, and the validator compares storage
+fingerprints: expected `CmpGE(… SS:BP-0x1 …, … SS:BP-0x2 …)`, actual
+`CmpLT(… SS:BP+0x4 …, … SS:BP+0x6 …)`. The operator inversion is the
+fallthrough-owned body and is accepted; the forwarded storage is not. The
+validator projects register operands through proven logical reloads
+(`_proven_logical_reload_condition_fingerprints_8616`); a stack-slot operand
+projected through the proven direct stack move is the missing contract.
+
 ### A JCC's two flag tests take their typed fact, 29 December 2026
 
 **Closed at the Structuring owner for a flag-test predicate of one or two

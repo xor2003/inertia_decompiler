@@ -116,6 +116,28 @@ inverse operator and carries no typed tag (known issues, "A JCC's two flag
 tests take their typed fact"). No round trip changed; the second batch
 stays at **7/48** on the December records.
 
+### A frame byte load keeps its value for `cbw`, 29 December 2026
+
+The two `char_boundaries` functions were traced to the lifter: `mov al,[bp+n]`
+recorded no register value, so `cbw` had no byte to extend and the typed
+`sge(ax, dx)` fact lost its left operand; the untyped `if` compared the
+argument as `unsigned char`, which is wrong for a negative `char`. The lifter
+now records the frame byte with its access, `cbw` drops the index provenance
+of the word it replaces, a high-byte write ends the parent's word provenance,
+and IR publishes a register binding only at the producer's width (the byte
+value of `dl` had collided with the alias binding of `dx`). Four contracts,
+each red before; green from source and compiled; the 41 focused files pass
+except the known architecture contract. On the source lane the family keeps
+its payloads and statuses. Structuring now types both functions
+(`(short)(signed char)arg_4 < (short)((signed char)arg_6 & 0xff)`), and they
+stop one stage later: every postprocess variant fails with
+`predicate-mismatch` because the direct stack move cleanup forwards the
+predicate's frame slots to the argument slots and the validator compares
+storage fingerprints (known issues, "A frame byte load keeps its value for
+`cbw`"). The lifter is part of the Cython VEX extension and needs
+`tools/dev/build_cython_vex.py` at the lowest priority. No round trip
+changed; the second batch stays at **7/48** on the December records.
+
 ### The December refusal families on the current tree, 29 December 2026
 
 The December records of the second batch group into 30 families over 25

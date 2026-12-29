@@ -1,8 +1,8 @@
 # Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `6d3114f8f`, after
-`f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `7c4ece1d9`, after
+`d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -166,6 +166,27 @@ compiled tree `compare32@bc31` 0x2239 and `mixwidth@bc31` 0x2212 moved from
 0x2397 unchanged (known issues, "A JCC's two flag tests take their typed
 fact"). No round trip changed.
 
+An eleventh change traces the two `char_boundaries` functions to the
+lifter. `mov al,[bp+n]` recorded no register value, so `cbw` had no byte to
+extend and the typed `sge(ax, dx)` fact lost its left operand; the untyped
+`if` compared the argument as `unsigned char`, wrong for a negative `char`.
+The lifter now records the frame byte with its access, `cbw` drops the index
+provenance of the word it replaces, a high-byte write ends the parent's word
+provenance, and IR publishes a register binding only at the producer's width
+(the byte value of `dl` had collided with the alias binding of `dx`). Four
+contracts, each red before; green from source and compiled; the 41 focused
+files pass except the known architecture contract. On the source lane the
+flag-test family keeps its payloads and statuses. Structuring now types both
+functions (`(short)(signed char)arg_4 < (short)((signed char)arg_6 & 0xff)`)
+and they stop one stage later: every postprocess variant fails with
+`predicate-mismatch` because the direct stack move cleanup forwards the
+predicate's frame slots to the argument slots and the validator compares
+storage fingerprints (known issues, "A frame byte load keeps its value for
+`cbw`"). A lifter source is part of the Cython VEX extension: the `.pth`
+sync does not rebuild it; run
+`nice -n 20 .venv/bin/python tools/dev/build_cython_vex.py` (2 min 24 s), and
+until then the compiled backend import fails. No round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -222,15 +243,23 @@ Still open after these repairs:
   (`unsigned long stack_sp_p4_4; // [bp+0x4]`), returns that view on one
   path and only AX on the other, and is typed `unsigned short` where the
   source returns `long`. The two `char_boundaries` functions (0x1FE0 at
-  `msc51`, 0x2272 at `bc31`) are traced and stay open with
-  `missing-surface`: their only node under the `jge` key already compares
-  the fact's operands with the inverse operator (`CmpLT`, the
-  fallthrough-owned body `return a < b` after `cbw`) and carries no typed
-  tag, so the closure misses the key; a typed node in the negated sense
-  needs a contract shared by Structuring and the validator (the structurer's
-  own form is `Not(<typed comparison>)`, see
-  `test_structuring_single_branch_inverts_condition_for_fallthrough_owned_body`).
-  Reproduce with `replay_cell.sh compare32-bc31-small 0x2239 <out> 500
+  `msc51`, 0x2272 at `bc31`) are traced to the lifter and typed by
+  Structuring now (eleventh change) and stop at postprocess with
+  `branch-condition:predicate-mismatch`: the direct stack move cleanup
+  forwards the predicate's frame slots `[bp-1]`/`[bp-2]` to the argument
+  slots `[bp+4]`/`[bp+6]`, the structuring-time precision candidate keeps the
+  frame slots, and the validator compares storage fingerprints (the
+  operator inversion for the fallthrough-owned body is accepted). The
+  validator projects register operands through proven logical reloads
+  (`_proven_logical_reload_condition_fingerprints_8616` in
+  `inertia/validation/validation_branch_conditions.py`); a stack-slot
+  operand projected through the proven direct stack move is the missing
+  contract. The salvage statistics of the direct stack move
+  (`dst_offset -1, width 1, source STACK_SLOT offset 4`) hold that evidence.
+  Reproduce with `replay_cell.sh char_boundaries-bc31-small 0x2272 <out> 500
+  482218`; `lift_probe2.py`-style probes under `/tmp/cov-1224-j` lift a byte
+  sequence in an isolated condition session in seconds.
+  Reproduce the family with `replay_cell.sh compare32-bc31-small 0x2239 <out> 500
   482218`, trace with `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (event
   `flag-test-predicate` prints the predicate, its flag bits and its family);
   `src_probe.sh <cell> <addr> <out> <probe.py|-> [timeout] [VAR=value]`
@@ -283,7 +312,8 @@ Still open after these repairs:
   host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
   after the render-binding repair and at 12:09 on 29 December on
   `11da6ac23`; the waiter reports `MATRIX RUN DONE`; no cell has completed
-  in it yet). The two flag-test repairs of that day were landed under it
+  in it yet). The three repairs of that day (two flag-test retypings and the
+  frame-byte provenance) were landed under it
   without a restart: it was stopped for each build and replay, and since no
   cell has started, the first cell imports the current tree. The 24 December
   run directories no longer describe the current refusals; they moved to
@@ -449,6 +479,24 @@ Local logs and artifacts are under
   two traced `char_boundaries` functions, and `family_surface_k2.log`
   replays the six on the compiled tree. `repair-k2.patch` is the landed
   patch.
+- `repair_k3_red1.log` and `repair_k4_red1.log` are the red runs of the
+  frame-byte provenance and of the stale-provenance controls on master's
+  source (2 failed each), `repair_k4_green_src2.log` the green source run of
+  the three owner files (74 passed), `repair_k3_focus_src1.log` the 41 focused
+  files from source (1047 passed; the architecture contract and
+  `test_lifter_backend`, which needs a compiled VEX extension, fail),
+  `repair_k3_lifter_backend_base.log` the same test on master (passed),
+  `repair_k3_ty2.log` with `ty_k3_base.counts` and `ty_k3_wt2.counts` the
+  type check (159 = master), `repair_k3_build1.log` the `.pth` sync that
+  rebuilt only the IR module, `repair_k3_vexbuild1.log` the Cython VEX
+  extension build, `repair_k3_owner_compiled1.log` (74 passed),
+  `repair_k3_focus_tests1.log` (1048 passed, the architecture contract red)
+  and `repair_k3_arch1.log` (302) the compiled checks;
+  `run-charboundbc-2272-k3a-src1` and `run-charboundmsc-1fe0-k3a-src1` the
+  source-lane replays of the two functions, `run-k3r-*` the seven
+  regression replays, `family_surface_k3.log` the nine compiled replays.
+  `lift_probe2.py` and `lift_probe5.py` lift byte sequences in an isolated
+  condition session. `repair-k3.patch` is the landed patch.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
