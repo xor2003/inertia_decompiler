@@ -185,6 +185,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
     _REG16_NAMES: ClassVar[set[str]] = {"ax", "bx", "cx", "dx", "sp", "bp", "si", "di", "ip", "flags"}
     _REG32_NAMES: ClassVar[set[str]] = {"eax", "ebx", "ecx", "edx", "esp", "ebp", "esi", "edi"}
     _LOW8_PARENT_REGS: ClassVar[dict[str, str]] = {"al": "ax", "bl": "bx", "cl": "cx", "dl": "dx"}
+    _HIGH8_PARENT_REGS: ClassVar[dict[str, str]] = {"ah": "ax", "bh": "bx", "ch": "cx", "dh": "dx"}
     _SIMPLE_JCC_8616: ClassVar[frozenset[str]] = frozenset(
         JCC_EQ_MNEMONICS_8616
         | JCC_NE_MNEMONICS_8616
@@ -1462,6 +1463,22 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
                 value,
             )
 
+    def _set_condition_reg_frame_byte_state_8616(
+        self,
+        reg_name: object,
+        mem_spec: _BPMemorySpec8616,
+    ) -> None:
+        """Record a low-byte load from one exact stack frame slot with its access."""
+        value = self._condition_stack_value_8616(
+            mem_spec,
+            width_bits=8,
+            memory_access_insn=int(self.addr),
+        )
+        if value is None:
+            self._clear_condition_reg_value_state_8616(reg_name)
+            return
+        self._set_condition_reg_value_state_8616(reg_name, value)
+
     def _set_condition_reg_direct_byte_value_8616(
         self,
         reg_name: object,
@@ -1584,7 +1601,11 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
         self._set_condition_reg_value_state_8616(reg_name, value)
 
     def _full_lift_written_condition_registers_8616(self) -> tuple[str, ...]:
-        """Return Capstone-proven written register families tracked by ConditionIR."""
+        """Return Capstone-proven written register families tracked by ConditionIR.
+
+        A byte write ends the word provenance of its parent register, whether
+        it writes the low or the high byte: the other byte is no longer proven.
+        """
         reg_id: object
         try:
             _read_ids, write_ids = self.cs.regs_access()
@@ -1593,7 +1614,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
         names: set[str] = set()
         for reg_id in write_ids:
             name = str(self.cs.reg_name(int(reg_id))).lower()
-            names.add(self._LOW8_PARENT_REGS.get(name, name))
+            names.add(self._LOW8_PARENT_REGS.get(name, self._HIGH8_PARENT_REGS.get(name, name)))
         return tuple(sorted(name for name in iter(names) if name in self._REG16_NAMES))
 
     def _transfer_full_lift_condition_value_semantics_8616(self) -> None:
@@ -1627,6 +1648,11 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
                 self._clear_condition_index_reg_state_8616(reg_name)
             self._clear_condition_reg_value_state_8616(reg_name)
         self._set_condition_arithmetic_result_state_8616(result)
+        if isinstance(semantics, tuple) and operator.eq(semantics[0], "mov_reg8_frame8"):
+            self._set_condition_reg_frame_byte_state_8616(
+                str(semantics[1]),
+                cast(_BPMemorySpec8616, semantics[2]),
+            )
         _transfer_mov_index_state_8616(self, semantics)
         if byte_copy is not None:
             self._copy_condition_reg_value_state_8616(*byte_copy)
@@ -1713,6 +1739,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
                 Instruction_ANY._inertia_condition_reg_value_state_8616,
                 block_addr if isinstance(block_addr, int) else None,
                 self.addr,
+                width_bits=width_bits,
             ),
         )
         cast(Any, self.emu)._inertia_last_condition_source = source
@@ -1743,6 +1770,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
                 Instruction_ANY._inertia_condition_reg_value_state_8616,
                 block_addr if isinstance(block_addr, int) else None,
                 self.addr,
+                width_bits=width_bits,
             ),
         )
         cast(Any, self.emu)._inertia_last_condition_source = source
@@ -2751,8 +2779,9 @@ def _arithmetic_rhs_value_8616(self: Instruction_ANY, kind: object, operand: Any
 
 @cython.ccall
 def _infer_full_lift_semantics_from_operands_8616(self: Instruction_ANY) -> tuple[tuple[Any, ...] | None, tuple[str, str] | None, str | None]:
-    """Recover byte-copy/incdec/shift provenance when no value semantics matched."""
+    """Recover byte-copy/frame-byte-load/incdec/shift provenance when no value semantics matched."""
     dst_reg8: object
+    frame_byte: object
     reg_name: object
     shift: object
     src_reg8: object
@@ -2765,6 +2794,10 @@ def _infer_full_lift_semantics_from_operands_8616(self: Instruction_ANY) -> tupl
         src_reg8 = self._reg8_name(operands[1])
         if dst_reg8 is not None and src_reg8 is not None:
             byte_copy = dst_reg8, src_reg8
+        elif dst_reg8 in self._LOW8_PARENT_REGS:
+            frame_byte = self._bp_mem(operands[1], width_bytes=1)
+            if frame_byte is not None:
+                semantics = "mov_reg8_frame8", dst_reg8, frame_byte
     if self.cs.mnemonic in {"inc", "dec"}:
         reg_name = self._reg16_name(operands[0]) if len(operands) == 1 else None
         if reg_name is not None and reg_name not in {"sp", "bp"}:
@@ -2905,6 +2938,7 @@ def _lift_sign_extend_al_ax_8616(self: Instruction_ANY) -> None:
         "ax",
     )
     self._widen_condition_reg_value_state_8616("ax")
+    self._clear_condition_index_reg_state_8616("ax")
 
 @cython.ccall
 def _lift_sign_extend_ax_eax_8616(self: Instruction_ANY) -> None:

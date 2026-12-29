@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 
+from inertia.alias.condition_register_liveness import (
+    ConditionRegisterTopology8616,
+    normalize_condition_register_liveness_8616,
+)
 from inertia.ir.condition_ir import (
     ConditionIR,
     ConditionRegisterBindingIR,
@@ -10,11 +14,6 @@ from inertia.ir.condition_register_bindings import (
     snapshot_condition_register_bindings_8616,
 )
 from inertia.ir.core import IRValue, MemSpace
-
-from inertia.alias.condition_register_liveness import (
-    ConditionRegisterTopology8616,
-    normalize_condition_register_liveness_8616,
-)
 
 
 @dataclass(frozen=True)
@@ -161,11 +160,28 @@ def test_register_binding_snapshot_is_valid_at_producer_and_deterministic() -> N
         (0x2000, "bx"): _RegisterState(ax_value, 0x1001),
     }
 
-    bindings = snapshot_condition_register_bindings_8616(states, 0x1000, 0x1009)
+    bindings = snapshot_condition_register_bindings_8616(states, 0x1000, 0x1009, width_bits=16)
 
     assert bindings == (
         ConditionRegisterBindingIR("ax", ax_value),
         ConditionRegisterBindingIR("dx", dx_value),
+    )
+
+
+def test_register_binding_snapshot_publishes_only_the_producer_width() -> None:
+    """A low-byte load proves `cl`, not the word `cx` a 16-bit compare reads."""
+    byte = IRValue(MemSpace.SS, name="bp", offset=-2, size=1)
+    word = IRValue(MemSpace.SS, name="bp", offset=6, size=2)
+    states = {
+        (0x1000, "dx"): _RegisterState(word, 0x1003),
+        (0x1000, "cx"): _RegisterState(byte, 0x1004),
+    }
+
+    assert snapshot_condition_register_bindings_8616(states, 0x1000, 0x1009, width_bits=16) == (
+        ConditionRegisterBindingIR("dx", word),
+    )
+    assert snapshot_condition_register_bindings_8616(states, 0x1000, 0x1009, width_bits=8) == (
+        ConditionRegisterBindingIR("cx", byte),
     )
 
 

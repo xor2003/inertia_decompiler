@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import bitstring
+import pytest
 
 from inertia.ir.condition_ir import ConditionIR, ConditionSource
 from inertia.ir.core import IRBinaryValue, IRCondition, IRValue, MemSpace
@@ -1538,3 +1539,58 @@ def test_lifted_byte_register_cmp_frame_materializes_jcc_condition() -> None:
     assert conditions[0].lhs == _byte_register_8616("bl")
     assert conditions[0].rhs == _frame_byte_8616(instruction_addr, -6)
     assert conditions[0].width_bits == 8
+
+
+def _word_register_8616(name: str) -> int:
+    """Build the register offset the architecture declares for a 16-bit register."""
+    from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+
+    return Arch86_16().registers[name][0]
+
+
+def test_lifted_frame_byte_load_then_cbw_materializes_word_compare_operand() -> None:
+    """``mov al, [bp-1]; cbw; cmp ax, dx; jge``: the sign-extended frame byte is the typed left operand.
+
+    The frame byte load keeps its own access evidence; ``cbw`` extends that
+    exact byte, so the compare reads a signed char where the frame holds one.
+    """
+    from inertia.ir.condition_value_extensions import sign_extend_condition_value_8616
+
+    instruction_addr = 0x2272
+    data = bytes.fromhex("8a 46 ff 98 3b c2 7d 05")  # mov al,[bp-1]; cbw; cmp ax,dx; jge +5
+    conditions = _lift_cmp_jcc_conditions_8616(instruction_addr, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].op == "sge"
+    assert conditions[0].lhs == sign_extend_condition_value_8616(_frame_byte_8616(instruction_addr, -1), 2)
+    assert conditions[0].rhs == IRValue(
+        MemSpace.REG,
+        name="dx",
+        offset=_word_register_8616("dx"),
+        size=2,
+        expr=("cmp-reg",),
+    )
+    assert conditions[0].width_bits == 16
+
+
+def test_lifted_frame_word_load_then_cbw_keeps_register_operand_unproven() -> None:
+    """``cbw`` after a word load extends no byte: the compare operand stays the register."""
+    data = bytes.fromhex("8b 46 fe 98 3b c2 7d 05")  # mov ax,[bp-2]; cbw; cmp ax,dx; jge +5
+    conditions = _lift_cmp_jcc_conditions_8616(0x2272, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].lhs.space is MemSpace.REG
+    assert conditions[0].lhs.name == "ax"
+    assert conditions[0].lhs.size == 2
+
+
+@pytest.mark.parametrize("high_byte_write", ["b6 00", "32 f6"])  # mov dh,0 ; xor dh,dh
+def test_lifted_high_byte_write_ends_the_word_load_provenance(high_byte_write: str) -> None:
+    """``mov dx, [bp+4]; <write dh>; cmp ax, dx``: the word of `dx` is no longer the load."""
+    data = bytes.fromhex(f"8b 56 04 {high_byte_write} 3b c2 7d 05")
+    conditions = _lift_cmp_jcc_conditions_8616(0x2272, data)
+
+    assert len(conditions) == 1
+    assert conditions[0].rhs.space is MemSpace.REG
+    assert conditions[0].rhs.name == "dx"
+    assert conditions[0].rhs.size == 2

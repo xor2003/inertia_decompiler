@@ -10,15 +10,15 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
-
+import builtins
+import operator
 from collections.abc import Mapping
 from typing import Protocol
 
+import cython
+
 from .condition_ir import ConditionRegisterBindingIR
 from .core import IRBinaryValue, IRValue
-import builtins
 
 
 class ConditionRegisterValueStateSurface8616(Protocol):
@@ -39,12 +39,19 @@ def snapshot_condition_register_bindings_8616(
     states: Mapping[tuple[cython.longlong, str], ConditionRegisterValueStateSurface8616],
     block_addr: int | None,
     instruction_addr: cython.longlong,
+    *,
+    width_bits: cython.longlong,
 ) -> tuple[ConditionRegisterBindingIR, ...]:
-    """Return deterministic bindings valid at one condition producer."""
+    """Return deterministic bindings valid at one condition producer.
+
+    A binding proves the register at the producer's width only: a low-byte
+    load proves the byte register, not the word a 16-bit producer reads.
+    """
     if not isinstance(block_addr, int):
         return ()
+    size = max(1, int(width_bits) // 8)
     return tuple(
         ConditionRegisterBindingIR(register_name, state.value)
-        for (owner, register_name), state in builtins.iter(sorted(tuple(states.items())))
-        if owner == block_addr and state.next_addr <= instruction_addr
+        for (owner, register_name), state in builtins.iter(sorted(states.items()))
+        if owner == block_addr and state.next_addr <= instruction_addr and operator.eq(state.value.size, size)
     )
