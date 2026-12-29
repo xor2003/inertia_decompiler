@@ -1,5 +1,72 @@
 # Known issues and acceptance blockers
 
+### An argument read keeps its own argument at another argument's load, 29 December 2026
+
+**Closed at the Types/Lowering owner; the function is closer to its source
+and is not recovered.** After the `Concat` repair `mix_uc` of
+`scalar_types_io@msc51-small` (source `return (unsigned char)((a << 1) ^ b);`,
+machine `mov al,[bp+4]; shl al,1; xor al,[bp+6]; sub ah,ah`) compiled but
+read the wrong operand: `ax = (((arg_6 << 1 << 8) | 0) & 0xff00) |
+(((arg_6 << 1) ^ arg_6) & 0xff)`. The lifted IR is right (two BP-based
+addresses) and the tree is still right after the structuring passes and the
+postprocess pass loop (`((arg_4 << 1 CONCAT 0) & 0xff00) |
+(((arg_4 << 1) ^ arg_6) & 0xff)`, `scalar_1f7b_tree11.txt`). The collapse is
+in the final projection replay (`replay_final_codegen_projections_8616`),
+step `argument_region_reads.redirect_argument_region_reads_8616`.
+
+Cause: the pass gives a read without its own instruction tag the location of
+its parent expression. The `arg_4` leaf (no tag; the cast-removal pass had
+unwrapped `(unsigned char)arg_4`) is carried at the consumer `xor al,[bp+6]`
+(0x1F8B). That instruction machine-loads byte 6, byte 6 has a parameter and
+the leaf's own byte 4 does not cover it, so the pass replaced the leaf with
+`arg_6` (redirect call #1: `located 0x1f8b loaded=(6,) own=4 target=arg_6`,
+`materialized=1`; in call #0 the same leaf was still carried at `shl al,1`,
+which loads nothing). The pass premise — a frame spill variable swallowed an
+argument byte — does not hold for a variable that is itself a caller-pushed
+argument byte.
+
+Fix: `_is_argument_slot_read_8616` in `inertia/lowering/argument_region_reads.py`
+— a read whose stack variable has machine-BP offset 4 or above keeps its
+argument, whether the read is the instruction's own load or only inherited a
+consumer's address. The typed counter `argument_slot_count` counts these
+reads and `closed` requires it not to overlap the classified ones.
+
+Evidence: red before (`repair_j_red1.log`: 2 failed, `changed True`,
+`classified 2 == 1`), green from source (`repair_j_green_src3.log`: 12
+passed), Ruff clean with the formatter's nine baseline hunks unchanged, ty 8
+→ 3 diagnostics in the two files (the test dummy `_Codegen` now declares
+`cfunc` and `_inertia_vex_ir_artifact`; the three left are older, in the
+owner), compiled owner tests 12 passed (`repair_j_owner_compiled1.log`),
+compiled focused selection 598 passed plus the known-red architecture
+contract (`repair_j_focus_tests2.log`), module rebuilt at nice 20
+(`repair_j_build1.log`). Clean-worker replay `run-scalar-1f7b-fixj1`
+(88 s under load 22): gcc clean, status `conditional`, tail validation
+`changed False`, body `ax = (((arg_4 << 1 << 8) | 0) & 0xff00) |
+(((arg_4 << 1) ^ arg_6) & 0xff); ax_2 = (ax & 0xff) | (((*(&ax + 1) -
+*(&ax + 1)) & 0xff) << 8); return ax_2;` — the returned value is
+`(arg_4 << 1) ^ arg_6` with a zero high byte, as `sub ah,ah` gives.
+
+Not closed by the function contract: `validation` stays `conditional`
+because a declared entry premise is conditional by authority
+(`inertia/validation/declared_entry_premise.py`), and the comparator would
+not have caught the wrong operand. The declared premise of this entry holds
+concrete argument bytes (`arg_4 = 7`, `arg_6 = 3`: the old body returned 5
+where the machine returns 13) and the `live_out` delta was empty before and
+after — `returns` fingerprints the returned storage, not its value. This is
+a deliberate-mismatch check the comparator fails today.
+
+Open items. (a) The same carried-location mechanism can redirect a frame
+variable read at an instruction that loads an argument (a value loaded
+earlier into a register and consumed there); a redirect is sound only for a
+read located at its defining load, which needs the leaf's own instruction
+tag preserved across node rebuilds. (b) The cast-removal rebuild drops the
+leaf's tag. (c) The comparator does not evaluate values under the concrete
+premise. (d) `sub_1f7b` still returns `unsigned short` (source
+`unsigned char`), renders AH as `*(&ax + 1)` and the DI/SI saves as byte
+locals. (e) `/home` filled to 8 KB free on 28 December (the tree11 probe
+died with `No space left on device`; 2 GB free again on 29 December); the
+bulk is the user's data and was reported, nothing of it was touched.
+
 ### The render binding lowers operators without a C spelling, 28 December 2026
 
 **Closed at the Rewrite/Postprocess cleanup owner; the function is not

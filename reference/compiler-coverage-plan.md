@@ -69,6 +69,25 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### An argument read keeps its own argument at another argument's load, 29 December 2026
+
+The final projection replay of Types/Lowering redirects a stack-variable read
+to the parameter its located instruction machine-loads, and a read without
+its own instruction tag inherits its parent expression's address. The
+`arg_4` leaf of `mix_uc` (`scalar_types_io@msc51-small`), carried at
+`xor al,[bp+6]`, therefore became `arg_6`. A read whose variable is itself a
+caller-pushed argument byte now keeps its argument, and the refusal has its
+own typed counter. The tests are red from source and green from source and
+compiled; the compiled focused selection passed 598 tests, its only failure
+the known-red architecture contract. The 1F7Bh worker now reads `arg_4`
+where the machine loads `[bp+4]`; the returned value is
+`(arg_4 << 1) ^ arg_6` with a zero high byte. The status stays
+`conditional` (a declared premise), and the comparator did not see the wrong
+operand although the premise holds concrete argument bytes: an open
+comparator gap, recorded with the replay (known issues, "An argument read
+keeps its own argument at another argument's load"). No round trip changed;
+the second batch stays at **7/48** on the December records.
+
 ### The render binding lowers operators without a C spelling, 28 December 2026
 
 angr prints its `Concat` operation as a literal `CONCAT` token. The typed

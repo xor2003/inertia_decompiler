@@ -1,8 +1,8 @@
-# Inertia handoff, 28 December 2026
+# Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `9bcf3a3f4`, after
-`b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
+report in Russian. The last code commit in this batch is `11da6ac23`, after
+`adcf3f5ac` (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
 priority (`nice -n 20`); a Cython module build starts one. The `.pth` hook
@@ -110,6 +110,21 @@ are in `tests/postprocess/test_x86_16_decompiler_postprocess_simplify.py`
 and `tests/cli/test_cli_decompilation_render_refresh.py`. No round trip
 changed.
 
+An eighth change fixes a wrong operand in the same function. The final
+projection replay of Types/Lowering
+(`argument_region_reads.redirect_argument_region_reads_8616`) redirects a
+stack-variable read to the parameter its located instruction machine-loads,
+and a read without its own instruction tag inherits its parent expression's
+address. The `arg_4` leaf of `mix_uc`, carried at `xor al,[bp+6]`, became
+`arg_6`. A read whose variable is itself a caller-pushed argument byte now
+keeps its argument, with a typed counter for the refusal. The 1F7Bh worker
+now returns `(arg_4 << 1) ^ arg_6` with a zero high byte; the status stays
+`conditional` on the declared premise. Red and green are in
+`tests/lowering/test_x86_16_argument_region_reads.py`. The comparator would
+not have caught the wrong operand although the premise holds concrete
+argument bytes (known issues, "An argument read keeps its own argument at
+another argument's load"). No round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -139,16 +154,20 @@ Still open after these repairs:
   "A wide return survives identity masks"). Dependency: a shift of the
   DX:AX pair through carry in Lowering and Widening. The patch is
   `repair-h-unlanded.patch` under `.cache/agent-tool-output/cov-1224/`.
-- `mix_uc` of `scalar_types_io@msc51-small` (`sub_1f7b`) passes the gcc
-  check after the render-binding repair but is wrong: both byte loads read
-  `arg_6` although the machine shifts the byte from `[bp+4]` (`arg_4` is
-  never read), the header says `unsigned short` where the source returns
-  `unsigned char`, and AH is rendered as `*(&ax + 1)`. The lifted VEX of the
-  body is right, so the two loads collapse after lifting (alias, lowering or
-  the naming of the regenerated tree). The validation answers `conditional`
-  and does not flag it. Fast reproducer: `direct_worker.sh` on the cell's
-  `TYPES.EXE` at `0x1f7b` with entry `0x230a` (about 70 s under load 17);
-  `lift_probe.py` prints the VEX of the body in seconds.
+- `mix_uc` of `scalar_types_io@msc51-small` (`sub_1f7b`) now reads the
+  right operand (`(arg_4 << 1) ^ arg_6`) and is still not recovered: the
+  header says `unsigned short` where the source returns `unsigned char`,
+  AH is rendered as `*(&ax + 1)` and the DI/SI saves as byte locals. The
+  validation answers `conditional` and would not flag a wrong operand: the
+  `live_out` delta fingerprints returned storage, not values, although the
+  declared premise holds `arg_4 = 7` and `arg_6 = 3` (the old body returned
+  5 where the machine returns 13). The same carried-location mechanism can
+  still redirect a frame variable read at an instruction that loads an
+  argument; a sound redirect needs the leaf's own instruction tag, which
+  node rebuilds drop. Fast reproducer: `direct_worker.sh` on the cell's
+  `TYPES.EXE` at `0x1f7b` with entry `0x230a` and timeout 600 (88 s of
+  decompile time under load 22); `lift_probe.py` prints the VEX of the
+  body in seconds.
 - The architecture contract counts 302 static violations in this tree:
   299 before the declared-entry repair and three unqualified `getattr`
   reads that it added (`_inertia_declared_entry_non_proof_8616` in
@@ -194,9 +213,9 @@ Still open after these repairs:
   link no image. DS reads through a generated `main` are a typed refusal.
 - A full rerun of the second batch on the current tree is running behind the
   host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
-  after the render-binding repair, 16:29 after the identity-mask repair;
-  the waiter reports `MATRIX RUN DONE`; no cell has completed in it yet).
-  The 24 December
+  after the render-binding repair and at 12:09 on 29 December on
+  `11da6ac23`; the waiter reports `MATRIX RUN DONE`; no cell has completed
+  in it yet). The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
@@ -205,7 +224,9 @@ Still open after these repairs:
   before editing a Cython source: `kill -STOP` the `matrix_quiet_run.sh`
   process while it waits in its gate loop, edit, rebuild at `nice -n 20`,
   verify, commit, then `kill -CONT` it (or restart it on the new tree, as
-  done at 22:09).
+  done at 22:09 and at 12:09). Check `df /home` first: the partition was
+  full on the evening of 28 December (8 KB free; a probe died with `No
+  space left on device`), and a cell cannot write its result there.
 - `tests/frontend/test_x86_16_conditional_pointer_output_native.py` and
   `tests/integration/test_x86_16_terminal_stack_byte_width.py` are red on
   the compiled tree (23 failed, 9 passed) before and after the identity-mask
@@ -309,6 +330,19 @@ Local logs and artifacts are under
   after the repair, and `repair_i_arch_base.log` the architecture counts at
   `ceb870162` and `b0cd0148f`. `repair-i.patch` under
   `.cache/agent-tool-output/cov-1224/` is the landed patch.
+- `scalar_1f7b_tree11.txt` is the per-read dump of the two redirect calls
+  (`arg_4` located at 0x1f8b with `loaded=(6,)` in the second);
+  `repair_j_red1.log` the red run, `repair_j_green_src3.log` the green
+  source run (12 passed), `repair_j_ruff1.log` and `repair_j_ty2.log` the
+  linters (ty 8 → 3 diagnostics, base in `repair_j_ty_base1.log`),
+  `repair_j_owner_compiled1.log` the compiled owner tests (12 passed),
+  `repair_j_focus_tests2.log` the compiled focused selection (598 passed,
+  1 failed: the architecture contract), `repair_j_build1.log` the build,
+  `scalar_1f7b_fixj1.log`, `run-scalar-1f7b-fixj1/result.json` and
+  `scalar_1f7b_fixj1_payload.c` the worker after the repair, and
+  `repair_j_arch2.log` the architecture list (302, unchanged). The red and
+  lint runs were written under `/tmp/cov-1224-j/` while `/home` was full
+  and are copied next to the others; `repair-j.patch` is the landed patch.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
