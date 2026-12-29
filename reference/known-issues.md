@@ -1,5 +1,94 @@
 # Known issues and acceptance blockers
 
+### A copied frame slot is read through its proven copy, 29 December 2026
+
+**Closed at Validation for the stack-slot projection of a typed predicate and at
+Lowering for the typed read of the materialized copies and the instruction
+classes of the write inventory; the two `char_boundaries` functions pass the
+whole-tail validation (`conditional`) and stay short of a round trip (return
+type, register saves).**
+
+After the frame-byte repair both `char_boundaries` functions stopped at every
+postprocess variant with `branch-condition:predicate-mismatch`. The record
+below attributed the forwarding to the direct stack move cleanup; the trace
+names another owner: the Widening copy propagation
+(`inertia/widening/widening_copyprop_8616.py`, `_propagate_direct_condition`)
+replaces the read of `local_bp_minus_1` with its alias-proven source `arg_4`
+in the structured condition (`k4p5.out`: `transform of a tracked leaf in
+widening_copyprop_8616._replace_c_children_8616 … node=local_bp_minus_1 ->
+arg_4`), and the copies stay as statements. The typed fact names the frame
+slots `[bp-1]` and `[bp-2]`; the validator compared storage fingerprints and
+had no proof that the slots hold their sources at the branch. The SSA reload
+context is incomplete for these functions (`context complete=False`), so the
+proof rests on Lowering's decoded-instruction inventory, not on the CFG.
+
+Three contracts, red before (`k4` red run: both new test modules fail to
+import on master):
+
+- Lowering owns the typed read of the materialized stack move records
+  (`read_direct_stack_slot_copies_8616`): only a record that proves
+  `[bp+dst] := [bp+src]` of a whole slot becomes a `DirectStackSlotCopy8616`;
+  other source kinds and refused records are counted
+  (`raw = copies + other + refused`);
+- the decoded-instruction inventory (`DirectStackWriteInventory8616`)
+  publishes the classes a proof needs, from Capstone's typed metadata and never
+  from the rendered mnemonic: the accesses proven to read (`read_sites`), the
+  execution barriers (`execution_barrier_addrs`: jumps, calls, returns,
+  interrupts and the stack and string forms that reach memory without a
+  BP-relative operand), the direct branch targets and the unresolved branches;
+  `instruction_classes_complete` states whether every decoded instruction
+  exposed that metadata;
+- Validation projects a typed predicate's frame slot to its copied source only
+  when `_prove_stack_slot_copy_8616` proves it: a materialized same-width copy
+  of the whole slot; the copy, the typed read and the branch in one
+  straight-line decoded run (no barrier, branch target or unresolved branch
+  between the copy and the branch, every instruction classified); no
+  inventoried BP-relative write touching either slot between the copy and the
+  branch; an unclassified access counts only as a proven read or as the fact's
+  own read. A register operand stands for the value of its proven binding, the
+  resolution the Structuring materializer applies; a bound value without a read
+  instruction (the alias binding composed from a register subview drops the
+  leaf's access) is anchored at the one proven read of that exact slot between
+  the copy and the branch. Every refusal names its cause
+  (`StackSlotCopyProofKind8616`) and a mismatch issue carries the causes
+  (`stack_copy=…` in its token).
+
+Evidence, source lane: the two new files (32 tests) and the focused selection
+of 19 files (`k4/focused_src.log`): 1757 passed, 53 failed = 52 in
+`tests/cli/test_x86_16_cli.py`, which fails the same tests on master's source
+lane (`k4/cli_base_src.log`: 53 failed, 376 passed; the one more is
+load-sensitive), plus the known architecture contract. Ruff clean (the three
+pre-existing `non-pep695-type-alias` of the contracts module left), no
+formatter hunk inside the additions, ty 16 = master for the three modules.
+Replays `k4-final-bc` and `k4-final-msc`: `char_boundaries@bc31` 0x2272 and
+`@msc51` 0x1fe0 end `structuring conditional` and `postprocess conditional`
+with `no observable whole-tail changes`; 0x2272 is
+`unsigned short sub_2272(unsigned char arg_4, unsigned char arg_6) { if
+((short)(signed char)(signed char)arg_4 < (short)((signed char)arg_6 & 0xff))
+return 1; return 0; }` for the source `a = (signed char)av; b =
+(unsigned char)bv; return (int)a < (int)b;`.
+
+Compiled: the `.pth` sync rebuilt the three modules (`k4/build_k4_1.log`,
+5 min). The first compiled run of the new validator tests failed with
+`NameError: name 'cython' is not defined`: a compiled module cannot evaluate
+`cast(frozenset[cython.longlong], …)` at runtime; the cast now names
+`frozenset[int]` and the module was rebuilt (`k4/build_k4_2.log`). The owner
+tests pass compiled (311, `k4/owner_compiled1.log`), the compiled focused
+selection passes 1380 tests with the architecture contract as its one failure
+(`k4/focus_compiled2.log`), and the architecture contract keeps its 302
+static violations. Compiled replays (`family_surface_k4.log`, load 12 to 19,
+10 to 98 s each): both `char_boundaries` functions end `conditional` with
+`changed=False` for both stages; `compare32@bc31` 0x2239, 0x2397,
+`mixwidth@bc31` 0x2212, `loops_jumps@bc31` 0x224C, `loops_jumps@msc51`
+0x1F60 and `scalar_types_io@msc51` 0x1F7B stay `conditional`,
+`compare32@bc31` 0x2212 stays at the gcc check (`validation_failed`, both
+stages `conditional`).
+
+Not fixed by the function-fix contract: 0x2272 returns `unsigned short` where
+the source returns `int`; 0x1fe0 keeps the DI and SI saves as byte locals and
+`v11` as the result carrier. The repository gates (`quality-fast`,
+`test-pipeline`, `quality-hard`) were not run.
+
 ### A frame byte load keeps its value for `cbw`, 29 December 2026
 
 **Closed at the frontend lifter for the condition value provenance of three
@@ -85,6 +174,8 @@ fallthrough-owned body and is accepted; the forwarded storage is not. The
 validator projects register operands through proven logical reloads
 (`_proven_logical_reload_condition_fingerprints_8616`); a stack-slot operand
 projected through the proven direct stack move is the missing contract.
+Closed by "A copied frame slot is read through its proven copy": the
+forwarder is the Widening copy propagation, not the direct stack move cleanup.
 
 ### A JCC's two flag tests take their typed fact, 29 December 2026
 

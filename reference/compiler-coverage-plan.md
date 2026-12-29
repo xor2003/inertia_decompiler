@@ -116,6 +116,27 @@ inverse operator and carries no typed tag (known issues, "A JCC's two flag
 tests take their typed fact"). No round trip changed; the second batch
 stays at **7/48** on the December records.
 
+### A copied frame slot is read through its proven copy, 29 December 2026
+
+The two `char_boundaries` functions stopped at postprocess with
+`predicate-mismatch`: the Widening copy propagation replaces the read of a
+copied frame slot with its alias-proven source (the earlier entry named the
+direct stack move cleanup), while the typed predicate names the frame slots.
+Lowering now reads its materialized stack moves into typed slot copies and
+publishes the instruction classes of its decoded-instruction inventory (proven
+reads, execution barriers, branch targets, unresolved branches, and whether
+every instruction could be classified); Validation projects a typed frame slot
+to its copied source only when a same-width whole-slot copy, the typed read
+and the branch lie in one straight-line decoded run with no inventoried write
+on either slot, and names the cause of every refusal. Three contracts, each
+red before; green from source and compiled; the compiled focused selection
+passes except the known architecture contract. Both functions end
+`postprocess conditional` on source and compiled lanes (`(short)(signed
+char)arg_4 < (short)((signed char)arg_6 & 0xff)`); 0x2272 still returns
+`unsigned short` where the source returns `int`, so no round trip changed and
+the second batch stays at **7/48** on the December records (known issues, "A
+copied frame slot is read through its proven copy").
+
 ### A frame byte load keeps its value for `cbw`, 29 December 2026
 
 The two `char_boundaries` functions were traced to the lifter: `mov al,[bp+n]`

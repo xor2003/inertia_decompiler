@@ -1,8 +1,8 @@
 # Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `7c4ece1d9`, after
-`d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `cf98c2eda`, after
+`9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -185,7 +185,36 @@ storage fingerprints (known issues, "A frame byte load keeps its value for
 `cbw`"). A lifter source is part of the Cython VEX extension: the `.pth`
 sync does not rebuild it; run
 `nice -n 20 .venv/bin/python tools/dev/build_cython_vex.py` (2 min 24 s), and
-until then the compiled backend import fails. No round trip changed.
+until then the compiled backend import fails. No round trip changed. The
+twelfth change closes that mismatch and names the real forwarder.
+
+A twelfth change closes the `char_boundaries` predicate mismatch. The reads
+of the copied frame slots are forwarded by the Widening copy propagation
+(`inertia/widening/widening_copyprop_8616.py`,
+`_propagate_direct_condition`: `local_bp_minus_1 -> arg_4`), not by a
+postprocess cleanup, while the typed predicate names the frame slots
+`[bp-1]`/`[bp-2]`; the SSA reload context is incomplete for these functions,
+so the proof rests on Lowering's decoded-instruction inventory. Lowering now
+reads its materialized stack moves into typed slot copies
+(`read_direct_stack_slot_copies_8616`, closed counts) and publishes the
+instruction classes of its write inventory (proven reads, execution barriers
+from Capstone groups and ids, direct branch targets, unresolved branches,
+`instruction_classes_complete`); Validation projects a typed frame slot to its
+copied source only when `_prove_stack_slot_copy_8616` proves a same-width
+whole-slot copy whose copy, typed read and branch lie in one straight-line
+decoded run with no inventoried write on either slot, and every refusal names
+its cause (`StackSlotCopyProofKind8616`, `stack_copy=…` in the issue token).
+A register operand stands for its proven binding; a bound value without a
+read instruction is anchored at the one proven read of that slot. Three
+contracts, each red before (the new test modules do not import on master);
+green from source and compiled (32 new tests; the compiled owner files 311;
+the compiled focused selection 1380 with the architecture contract red at
+302). Both functions end `postprocess conditional` on source and compiled
+lanes, the flag-test family keeps its statuses. A compiled module cannot
+evaluate `cast(frozenset[cython.longlong], …)` at runtime (`NameError`): name
+`frozenset[int]` in a runtime cast. No round trip changed: 0x2272 returns
+`unsigned short` where the source returns `int`, 0x1fe0 keeps the DI and SI
+saves as byte locals and `v11` as the result carrier.
 
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
@@ -243,21 +272,18 @@ Still open after these repairs:
   (`unsigned long stack_sp_p4_4; // [bp+0x4]`), returns that view on one
   path and only AX on the other, and is typed `unsigned short` where the
   source returns `long`. The two `char_boundaries` functions (0x1FE0 at
-  `msc51`, 0x2272 at `bc31`) are traced to the lifter and typed by
-  Structuring now (eleventh change) and stop at postprocess with
-  `branch-condition:predicate-mismatch`: the direct stack move cleanup
-  forwards the predicate's frame slots `[bp-1]`/`[bp-2]` to the argument
-  slots `[bp+4]`/`[bp+6]`, the structuring-time precision candidate keeps the
-  frame slots, and the validator compares storage fingerprints (the
-  operator inversion for the fallthrough-owned body is accepted). The
-  validator projects register operands through proven logical reloads
-  (`_proven_logical_reload_condition_fingerprints_8616` in
-  `inertia/validation/validation_branch_conditions.py`); a stack-slot
-  operand projected through the proven direct stack move is the missing
-  contract. The salvage statistics of the direct stack move
-  (`dst_offset -1, width 1, source STACK_SLOT offset 4`) hold that evidence.
-  Reproduce with `replay_cell.sh char_boundaries-bc31-small 0x2272 <out> 500
-  482218`; `lift_probe2.py`-style probes under `/tmp/cov-1224-j` lift a byte
+  `msc51`, 0x2272 at `bc31`) pass the whole-tail validation since the twelfth
+  change (`postprocess conditional` on both lanes). What separates them from
+  the source `a = (signed char)av; b = (unsigned char)bv; return (int)a <
+  (int)b;` is typing and register saves: 0x2272 returns `unsigned short`
+  where the source returns `int`, 0x1fe0 keeps the DI and SI saves as byte
+  locals and `v11` as the result carrier. The forwarded storage is the
+  Widening copy propagation's doing, and the validator now proves it from
+  Lowering's decoded-instruction inventory (known issues, "A copied frame
+  slot is read through its proven copy").
+  Reproduce with `replay_cell.sh char_boundaries-bc31-small 0x2272 <out> 500`
+  (no fifth argument leaves the pass alone); `lift_probe2.py`-style probes
+  under `/tmp/cov-1224-j` lift a byte
   sequence in an isolated condition session in seconds.
   Reproduce the family with `replay_cell.sh compare32-bc31-small 0x2239 <out> 500
   482218`, trace with `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (event
@@ -311,11 +337,19 @@ Still open after these repairs:
 - A full rerun of the second batch on the current tree is running behind the
   host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
   after the render-binding repair and at 12:09 on 29 December on
-  `11da6ac23`; the waiter reports `MATRIX RUN DONE`; no cell has completed
-  in it yet). The three repairs of that day (two flag-test retypings and the
-  frame-byte provenance) were landed under it
-  without a restart: it was stopped for each build and replay, and since no
-  cell has started, the first cell imports the current tree. The 24 December
+  `11da6ac23`, resumed at 19:25 on `9e8176a31`, and stopped at 19:38:57 in a
+  gate wait between cells for the twelfth change: `ps -o stat -p 482218`
+  shows `T`; resume with `kill -CONT 482218` once no heavy job is pending).
+  Its first cell on that tree, `word32_comparisons@msc51-small`, ended
+  `decompile_failed` after 312 s at load 1.88; the cells after the resume
+  import the tree with the twelfth change. The four repairs of that day (two
+  flag-test retypings, the frame-byte provenance and the stack slot copy
+  proof) were landed under it without a restart: it was stopped for each
+  build and replay. `kill -STOP` on the runner does not stop a cell's clean
+  worker, so pause it only between cells
+  (`.cache/agent-tool-output/cov-1224/pass_pause.sh`; never put its `pgrep`
+  patterns on the same command line, the waiting shell matches itself). The
+  24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
@@ -497,6 +531,20 @@ Local logs and artifacts are under
   regression replays, `family_surface_k3.log` the nine compiled replays.
   `lift_probe2.py` and `lift_probe5.py` lift byte sequences in an isolated
   condition session. `repair-k3.patch` is the landed patch.
+- `.cache/agent-tool-output/cov-1224/k4/` holds the twelfth change:
+  `focused_src.log` the 19 focused files from source (1757 passed; 52
+  failures of `tests/cli/test_x86_16_cli.py`, which `cli_base_src.log` shows
+  failing the same way on master's source lane, plus the architecture
+  contract), `owner_compiled1.log` (311 passed) and `focus_compiled2.log`
+  (1380 passed, the architecture contract red at 302) the compiled runs,
+  `build_k4_1.log` and `build_k4_2.log` the `.pth` sync builds.
+  `k4p1.out` to `k4p7.out` are the probes (`k4p5.out` names the Widening
+  copy propagation as the forwarder, `k4p7.out` the typed fact's bindings and
+  the inventory); `k4-final-bc` and `k4-final-msc` are the source-lane
+  replays, `family_surface_k4.log` the nine compiled replays;
+  `repair-k4.patch` (`/tmp/cov-1224-j`) is the landed patch, and
+  `/tmp/cov-1224-j/fmt/in_my_additions.py` reports formatter hunks that fall
+  inside a branch's own additions.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
