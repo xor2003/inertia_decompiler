@@ -116,6 +116,25 @@ inverse operator and carries no typed tag (known issues, "A JCC's two flag
 tests take their typed fact"). No round trip changed; the second batch
 stays at **7/48** on the December records.
 
+### A DX:AX pair written DX first, and a jump into a block, prove the wide return, 29 December 2026
+
+`compare32@bc31` 0x2212 (`select_max`) ended at the gcc check with a
+never-assigned 32-bit view of its first argument: the terminal return census
+proved a DX:AX pair only in AX-then-DX order and refused the `jmp` that
+enters the epilogue inside a later block, so one path returned AX only.
+Semantics now pairs a DX written by a plain `mov` with a later `mov` into AX
+and continues the scan at an instruction inside a known block; every other
+address stays a recorded failure. Three decoded tests are red before beside
+four controls that still refuse; green from source and compiled. Over the 156
+declared functions of the 30 captured cells the census goes from 47
+incomplete to 6. 0x2212 and 0x22d1 (`clamp_window`) end `conditional` on both
+lanes as `long` functions; the replayed family keeps its statuses and
+payloads, except that the completed census lets the existing AX-word header
+contract type 0x2239 and `mixwidth@bc31` 0x2212 `unsigned short` where the
+source returns `int`. No cell was re-run on this tree; the second batch
+stays at **7/48** on the December records (known issues, "A DX:AX pair
+written DX first, and a jump into a block, prove the wide return").
+
 ### A copied frame slot is read through its proven copy, 29 December 2026
 
 The two `char_boundaries` functions stopped at postprocess with

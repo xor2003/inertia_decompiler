@@ -1,5 +1,135 @@
 # Known issues and acceptance blockers
 
+### A DX:AX pair written DX first, and a jump into a block, prove the wide return, 29 December 2026
+
+**Closed at Semantics for the terminal return census. `compare32@bc31` 0x2212
+and 0x22d1 (Borland `select_max`, `clamp_window`) pass the gcc check and the
+whole-tail validation (`conditional`) on source and compiled lanes and stay
+short of a round trip (two `long` arguments as four scalar formals, the `>=`
+chain as `goto`). The completed census also reaches the existing AX-word
+header contract, which types the `int` functions 0x2239 and `mixwidth@bc31`
+0x2212 `unsigned short` where the refused census had left `int` (open,
+below).**
+
+`compare32@bc31` 0x2212 ended `validation_failed` at the gcc check
+(`run-famk4-cmp32bc-2212`): `unsigned short sub_2212(unsigned short arg_4,
+short arg_6, unsigned short arg_2, short arg_a)` with a never-assigned
+`unsigned long stack_sp_p4_4` (`-Werror=maybe-uninitialized`). The 32-bit
+view is created by the structuring return-chain combination
+(`_combined_return_expr` through `_register_stack_declaration_8616`) because
+the return is a proven DX:AX pair on one path and AX only on the other. The
+first failing boundary is the terminal return census (`identity_mask_probe.py`,
+0.16 s): `complete=False`, `proves_wide_return=False`.
+
+Two defects, both in `inertia/semantics/terminal_register_returns.py`:
+
+- the scan proved a DX:AX pair only when AX was written before DX; Borland
+  writes the high word first (`mov dx,[bp+6]; mov ax,[bp+4]`);
+- `jmp 0x222d` targets the `pop bp; ret` inside the block 0x2227–0x222f; the
+  angr block set has no block at 0x222d and the scan refused the successor
+  (raw 2, failures 1). The same refusal ended the census of every function
+  whose last `jmp` enters a later block: over the 156 declared functions of
+  the 30 captured cells (`census_sweep.py`, the same discovered block set on
+  both lanes) the census was incomplete for 47 and is incomplete for 6 now
+  (`dense_switch@bc31` 0x2212, `dense_switch@msc51` 0x1f60,
+  `medium_structs@bc31` 0x2290, `medium_structs@msc51` 0x2034, 0x1fb6,
+  0x1fef; two `medium_structs@bc31` bodies do not decode on either lane); 41
+  functions changed, three prove a wide return now (`compare32@bc31` 0x2212
+  and 0x22d1, `variadic_args@msc51` 0x1f60; 14 to 17).
+
+Contracts, each with its control (red before on the pre-change source
+(`k5/red_master_src.log`: the three positive tests fail, 3 failed 4 passed);
+green from source and compiled, 24 in the owner file):
+
+- `_LaneFlow8616.dx_mov_ready`: a DX written by a plain `mov`, with nothing
+  since touching DX:AX, pairs with a later `mov` into AX once AX is a whole
+  word. Any other AX writer (`mul`, `div`, `xchg`), a call clobber, an
+  explicit restore or an instruction that does not preserve return storage
+  resets it; a carry-dependent DX (`adc`, `sbb`) never pairs with a later AX
+  move; an instruction between the two moves keeps the pair unproven.
+- `scan_from(block_addr, start_index, flow)` and `_scan_successor`: a direct
+  successor that is an instruction start inside a known block continues the
+  scan at that instruction (the instruction positions are collected once
+  over the block set); the visited state carries the start index; an address
+  inside an instruction or outside the decoded set stays a recorded failure.
+
+Evidence, source lane: the owner file and the 32 files that import the
+census or its consumers (`k5/focused_src.log`: 941 passed; the known
+architecture contract is the one failure; the three CLI files were left to
+the compiled lane). Ruff clean after moving the two stdlib imports into
+their section, no formatter hunk inside the additions, ty 27 against 31 on
+master for the two files with no new diagnostic. Replays of 16 functions
+(`run-k5-*`, `family_surface_k5.log`; baselines `run-k5base-*` on master and
+`family_surface_k4.log`): 0x2212 and 0x22d1 go `validation_failed` to
+`conditional` (`long sub_2212(unsigned short arg, short arg_6, unsigned short
+arg_2, short arg_a)` … `return ((uint32_t)(unsigned int)v19 << 16) | v20;`);
+0x2239 and `mixwidth@bc31` 0x2212 change only their header (`int` to
+`unsigned short`); `char_boundaries` 0x2272 and 0x1fe0, `compare32` 0x2397,
+`loops_jumps` 0x224c and 0x1f60, `scalar_types_io` 0x1f7b,
+`long_shift@bc31` 0x223e, `sortdemo_patterns` 0x2562 and 0x242d,
+`ulong_carry@bc31` 0x226a and `variadic_args@msc51` 0x1f60 keep their status
+and payload (`char_boundaries@bc31` 0x229e keeps `validation_failed` and
+changes its refusal, below).
+
+Compiled: the `.pth` sync rebuilt the census module (`k5/build_k5_1.log`,
+4 s); the owner tests pass compiled (24). The compiled selection of the 35
+files (`k5/focused_compiled.log`, load 8 to 30): 1413 passed, 89 failed = 75
+in `tests/cli/test_x86_16_cli.py`, 13 in `tests/cli/test_x86_16_cod_regressions.py`
+and the architecture contract (302 static violations). On the previous tree
+85 of those 88 CLI tests fail the same way (`k5/cli_base_compiled.log`); two
+differ and neither is decided: `test_main_reranks_merged_seeded_pairs_before_max_function_slice`
+passed once in the baseline run and fails on both trees when run alone (twice
+each, `AttributeError: 'types.SimpleNamespace' object has no attribute
+'factory'` in function discovery), and
+`test_decompile_cli_small_cod_logic_batch[path8-_SetDLC-NEAR-…]` (a 30 s
+subprocess decompiling `CARR.COD`) passed in the baseline run and failed
+under load 29 in the K5 run; its A/B under load 20 was stopped, so whether it
+depends on the census is unverified. Compiled replays (`family_surface_k5c.log`):
+13 of the 16 functions carry the source-lane payload byte for byte; 0x229e and
+`ulong_carry@bc31` 0x226a keep `validation_failed` and name the other refusal
+of their budget-dependent pair on each lane.
+
+Open after this change:
+
+- the AX-word header contract (`terminal_register_return_types`): a proven AX
+  word gets the generated header `unsigned short` unless every typed return
+  expression is a byte or a wide int; at 0x2239 `_typed_terminal_return_type_8616`
+  sees four signed `short` constants (`2, 0, 1, -1`) and returns `None`
+  (`k6p1.out`), and the caller storage-type proof for AX refuses
+  `signedness_unknown` (the source callers test equality,
+  `compare_signed(b, a) != -1`). A signed header is a caller-wide signedness
+  decision (the callers' typed uses of the result must agree), not a local
+  change of the header; the pinned tests keep `unsigned short` for a
+  generated header without typed returns. `sub_2272` (`char_boundaries@bc31`)
+  has the same debt.
+- frontend: the block set handed to the census does not split at a direct
+  jump target inside a block (0x222d); the census now follows the machine,
+  the structured output still carries `goto LABEL_222f` for it.
+- `char_boundaries@bc31` 0x229e and `ulong_carry@bc31` 0x226a stay
+  `validation_failed`; which refusal fires first depends on the IR budget:
+  "Alias consumption refused: IR evidence is unknown_refuse"
+  (`budget_exceeded`, the source lane for 0x226a and the compiled lane for
+  0x229e) or "declared entry scoped CFG is unproved"
+  (`entry_jump_domain_call_on_path`, the other lane each), the refusal that
+  also stops `long_shift@bc31` 0x223e and `sortdemo_patterns@msc51` 0x242d.
+- the two `long` arguments of 0x2212 stay four scalar formals. The frontend
+  already builds `(long, long) -> long` during function discovery
+  (`apply_x86_16_wide_stack_prototype_evidence`, `k7p1.out`) and the clinic
+  keeps it; Lowering's positive-BP materialization replaces it with one
+  `short` per word (`positive_bp_arguments.py`, `k7p3.out`) because the
+  Widening width proof (`inertia/widening/stack_argument_widths.py`) reads
+  only the low-then-high order: `_cmp_seed_triples_8616` wants `mov low; mov
+  high; cmp high` where Borland emits `mov ax,[bp+6]; mov dx,[bp+4]; cmp
+  ax,[bp+a]`, and `_mov_return_pairs_8616` wants AX before DX. With that
+  order read too (worktree, not landed) the body plan becomes two wide
+  entries, the argument plan still refuses (`k7p4.out`, `k7p5.out`): the
+  caller-width projection looks the callee up in `kb.functions`, and the
+  function the decompiler retained lives in its analysis owner, so the four
+  word pushes are never joined into two logical arguments.
+
+The repository gates (`quality-fast`, `test-pipeline`, `quality-hard`) were
+not run.
+
 ### A copied frame slot is read through its proven copy, 29 December 2026
 
 **Closed at Validation for the stack-slot projection of a typed predicate and at
@@ -82,7 +212,9 @@ static violations. Compiled replays (`family_surface_k4.log`, load 12 to 19,
 `mixwidth@bc31` 0x2212, `loops_jumps@bc31` 0x224C, `loops_jumps@msc51`
 0x1F60 and `scalar_types_io@msc51` 0x1F7B stay `conditional`,
 `compare32@bc31` 0x2212 stays at the gcc check (`validation_failed`, both
-stages `conditional`).
+stages `conditional`); the thirteenth change closes it (known issues, "A
+DX:AX pair written DX first, and a jump into a block, prove the wide
+return"), and completes the census of 0x1fe0 without changing its output.
 
 Not fixed by the function-fix contract: 0x2272 returns `unsigned short` where
 the source returns `int`; 0x1fe0 keeps the DI and SI saves as byte locals and

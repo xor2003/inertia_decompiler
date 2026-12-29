@@ -1,8 +1,8 @@
 # Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `cf98c2eda`, after
-`9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `fd0eaca6e`, after
+`52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -216,6 +216,42 @@ evaluate `cast(frozenset[cython.longlong], …)` at runtime (`NameError`): name
 `unsigned short` where the source returns `int`, 0x1fe0 keeps the DI and SI
 saves as byte locals and `v11` as the result carrier.
 
+A thirteenth change closes the `compare32@bc31` wide return. The terminal
+return census (`inertia/semantics/terminal_register_returns.py`) proved a
+DX:AX pair only when AX was written before DX, and refused a direct jump
+into an instruction inside a block the angr block set did not split; Borland
+writes the high word first and jumps into the epilogue inside a later block,
+so 0x2212 returned AX only on one path (the never-assigned
+`stack_sp_p4_4`) and the census stayed incomplete for 47 of the 156 declared
+functions in the 30 captured cells. `_LaneFlow8616.dx_mov_ready` pairs a DX
+written by a plain `mov` with a later `mov` into AX; `scan_from(block_addr,
+start_index, flow)` continues at an instruction inside a known block and
+keeps every other address a recorded failure. Seven decoded tests join the
+owner file (three red before, four controls); green from source and compiled
+(24). The census is incomplete for 6 functions now and 3 more prove a wide
+return. Replayed on both lanes (16 functions, `run-k5-*` and `run-k5c-*`):
+0x2212 and 0x22d1 (`clamp_window`) go `validation_failed` to `conditional`
+as `long` functions with `return ((uint32_t)(unsigned int)v19 << 16) | v20;`;
+the family keeps its statuses and payloads; `compare32@bc31` 0x2239 and
+`mixwidth@bc31` 0x2212 change only their header (`int` to `unsigned short`,
+the existing AX-word contract of `terminal_register_return_types`, which the
+refused census had hidden). A signed header is a caller-wide signedness
+decision (the caller storage-type proof for AX refuses `signedness_unknown`
+at 0x2239), not a local change; it stays open with `sub_2272`. Which
+refusal stops `char_boundaries@bc31` 0x229e and `ulong_carry@bc31` 0x226a
+depends on the IR budget (`budget_exceeded` under load, otherwise "declared
+entry scoped CFG is unproved"), on both lanes. Next for 0x2212: four scalar
+formals for two `long` arguments. The frontend already builds
+`(long, long) -> long` (`_wide_stack_arg_prototype_from_function_8616`,
+`k7p1.out`) and `apply_x86_16_wide_stack_prototype_evidence` sets it during
+function discovery; Lowering's positive-BP materialization replaces it with
+one `short` per word (`positive_bp_arguments.py`, `k7p3.out`) because the
+Widening width proof (`inertia/widening/stack_argument_widths.py`) reads
+only the low-then-high order: `_cmp_seed_triples_8616` wants `mov low; mov
+high; cmp high` where Borland emits `mov high; mov low; cmp high`
+(`mov ax,[bp+6]; mov dx,[bp+4]; cmp ax,[bp+a]`), and
+`_mov_return_pairs_8616` wants AX before DX.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -266,12 +302,13 @@ Still open after these repairs:
   (tenth change); on the compiled tree `compare32@bc31` 0x2397, 0x2239,
   `mixwidth@bc31` 0x2212 and `loops_jumps` are `conditional`, and 0x2212
   passes the semantic guard (`family_surface_k2.log`). Still open there: the
-  next contract is the 32-bit argument and return through DX:AX:
-  `compare32@bc31-small` 0x2212 (`run-cmp32bc-2212-fixk-src1`) has four
-  scalar formals, a never-assigned 32-bit view of the first argument
-  (`unsigned long stack_sp_p4_4; // [bp+0x4]`), returns that view on one
-  path and only AX on the other, and is typed `unsigned short` where the
-  source returns `long`. The two `char_boundaries` functions (0x1FE0 at
+  next contract is the 32-bit argument through the stack: since the
+  thirteenth change `compare32@bc31-small` 0x2212 is a `long` function that
+  passes the whole-tail validation (`run-k5-cmp32bc-2212`), but it has four
+  scalar formals for two `long` arguments (`unsigned short arg, short
+  arg_6, unsigned short arg_2, short arg_a`) and carries the `>=` chain as
+  `goto`; the owner is the order-dependent Widening width proof named in the
+  thirteenth-change paragraph above. The two `char_boundaries` functions (0x1FE0 at
   `msc51`, 0x2272 at `bc31`) pass the whole-tail validation since the twelfth
   change (`postprocess conditional` on both lanes). What separates them from
   the source `a = (signed char)av; b = (unsigned char)bv; return (int)a <
@@ -337,14 +374,16 @@ Still open after these repairs:
 - A full rerun of the second batch on the current tree is running behind the
   host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
   after the render-binding repair and at 12:09 on 29 December on
-  `11da6ac23`, resumed at 19:25 on `9e8176a31`, and stopped at 19:38:57 in a
-  gate wait between cells for the twelfth change: `ps -o stat -p 482218`
+  `11da6ac23`, resumed at 19:25 on `9e8176a31`, stopped at 19:38:57 in a
+  gate wait between cells for the twelfth change and at 21:56:47 for the
+  thirteenth change: `ps -o stat -p 482218`
   shows `T`; resume with `kill -CONT 482218` once no heavy job is pending).
   Its first cell on that tree, `word32_comparisons@msc51-small`, ended
-  `decompile_failed` after 312 s at load 1.88; the cells after the resume
-  import the tree with the twelfth change. The four repairs of that day (two
-  flag-test retypings, the frame-byte provenance and the stack slot copy
-  proof) were landed under it without a restart: it was stopped for each
+  `decompile_failed` after 312 s at load 1.88; its next cell is
+  `compare32-bc31-small`, and the cells after the resume import the tree
+  with the thirteenth change. The five repairs of that day (two
+  flag-test retypings, the frame-byte provenance, the stack slot copy
+  proof and the terminal census) were landed under it without a restart: it was stopped for each
   build and replay. `kill -STOP` on the runner does not stop a cell's clean
   worker, so pause it only between cells
   (`.cache/agent-tool-output/cov-1224/pass_pause.sh`; never put its `pgrep`
@@ -545,6 +584,23 @@ Local logs and artifacts are under
   `repair-k4.patch` (`/tmp/cov-1224-j`) is the landed patch, and
   `/tmp/cov-1224-j/fmt/in_my_additions.py` reports formatter hunks that fall
   inside a branch's own additions.
+- `.cache/agent-tool-output/cov-1224/k5/` holds the thirteenth change:
+  `focused_src.log` the 32 non-CLI files that import the census or its
+  consumers from source (941 passed; the architecture contract is the one
+  failure), `red_master_src.log` the seven new tests on the previous source
+  (3 failed, 4 passed), `focused_compiled.log` the compiled selection of 35
+  files (1413 passed; the failures are the CLI files and the architecture
+  contract, see `cli_base_compiled.log` for the same tests on the previous
+  tree), `build_k5_1.log` and `build_k5_2.log` the `.pth` sync builds.
+  `census_sweep.py` (`/tmp/cov-1224-j/census_master.txt`,
+  `census_wt2.txt`) runs the census alone over the 156 declared functions of
+  the 30 captured cells in 20 s; `k5_status.py run-k5- run-k5c-` compares
+  replay payloads. `k5_probe1.py` to `k5_probe3.py` are the probes;
+  `family_surface_k5.log` the source-lane replays, `family_surface_k5.log`
+  and `family_surface_k5base.log` the compiled replays and their baselines;
+  `repair-k5.patch` is the landed patch. `k6_probe1.py` (`k6p1.out`) traces
+  the AX header decision and `k7_probe1.py` to `k7_probe3.py`
+  (`k7p1.out`, `k7p3.out`) the prototype history of 0x2212.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
