@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
+    CITE,
     CAssignment,
     CBinaryOp,
     CConstant,
@@ -820,15 +821,17 @@ def _own_block_compare_fact_8616(op: ConditionOp) -> ConditionIR:
 
 
 def _carrier_tree_8616(codegen: _Codegen, *comparisons: CBinaryOp) -> CStatements:
-    """One assignment per comparison, under a carrier register."""
-    assignments = []
-    for index, comparison in enumerate(comparisons):
-        carrier = CVariable(
-            SimRegisterVariable(0, 2, ident=f"ir_b{index}", region=0x2000, name=f"b{index}"),
+    """One structured branch per comparison: a JCC's predicate lives under a condition."""
+    branches = [
+        CIfElse(
+            [(comparison, CStatements([], codegen=codegen))],
+            else_node=None,
+            cstyle_ifs=True,
             codegen=codegen,
         )
-        assignments.append(CAssignment(carrier, comparison, codegen=codegen))
-    root = CStatements(assignments, codegen=codegen)
+        for comparison in comparisons
+    ]
+    root = CStatements(branches, codegen=codegen)
     codegen.cfunc = SimpleNamespace(addr=0x2212, statements=root)
     return root
 
@@ -891,7 +894,7 @@ def test_structuring_retypes_the_flag_test_of_a_jcc_that_opens_its_own_block() -
 
 
 def test_structuring_keeps_the_negated_operand_comparison_of_a_fact() -> None:
-    """The fact's own operands under the other operator are the negated sense."""
+    """The fact's own operands under another operator read no flag and stay."""
     codegen = _Codegen()
     comparison = CBinaryOp(
         "CmpEQ",
@@ -929,6 +932,329 @@ def test_structuring_keeps_two_flag_tests_that_share_one_jcc_key() -> None:
 
     assert first.op == "CmpEQ" and second.op == "CmpEQ"
     assert "typed_condition" not in first.tags and "typed_condition" not in second.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def _flags_word_8616(codegen: _Codegen, name: str = "flags") -> CVariable:
+    """The packed-flags word a flag test masks."""
+    return CVariable(SimRegisterVariable(0, 2, ident=f"ir_{name}", region=0x2000, name=name), codegen=codegen)
+
+
+def _nonzero_test_8616(codegen: _Codegen, flags: CVariable, bit: int, key: dict) -> CBinaryOp:
+    """`flags & bit != 0`."""
+    return CBinaryOp(
+        "CmpNE",
+        CBinaryOp("And", flags, _constant_8616(codegen, bit), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags=dict(key),
+    )
+
+
+def _two_flag_tests_8616(codegen: _Codegen, combination: str = "And") -> CBinaryOp:
+    """The two flag tests of a signed JCC (`ZF == 0`, `SF == OF`) under one node."""
+    flags = _flags_word_8616(codegen)
+    key = {"ins_addr": 0x2220, "vex_block_addr": 0x2220}
+    zero = CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", flags, _constant_8616(codegen, 0x40), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    sign = CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", flags, _constant_8616(codegen, 0x80), codegen=codegen),
+        CBinaryOp("And", flags, _constant_8616(codegen, 0x800), codegen=codegen),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    return CBinaryOp(combination, zero, sign, codegen=codegen, tags=dict(key))
+
+
+def _retype_stats_8616(root: CStatements, codegen: _Codegen, op: ConditionOp):
+    return condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (_own_block_compare_fact_8616(op),),
+    )
+
+
+def _assert_one_retyped_predicate_8616(stats, condition_op: ConditionOp) -> None:
+    assert stats == condition_materialization.SameBlockConditionRegisterProjectionStats8616(
+        raw_fact_count=1,
+        normalized_fact_count=1,
+        classified_fact_count=1,
+        materialized_count=1,
+        changed_count=1,
+    ), condition_op
+
+
+def test_structuring_retypes_the_two_flag_tests_of_a_signed_jcc() -> None:
+    """A signed predicate combines two flag tests; the combination is the predicate.
+
+    Borland `cmp hi; jl; jg` leaves the `jg` as `ZF == 0 && SF == OF`. The
+    lowest node that holds both comparisons is the JCC's predicate and takes
+    the typed fact.
+    """
+    from inertia.structuring.condition_evidence_closure import (
+        classify_condition_evidence_closure_8616,
+    )
+
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen)
+    root = _carrier_tree_8616(codegen, predicate)
+    condition = _own_block_compare_fact_8616("sgt")
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == condition_materialization.condition_op_to_structured_kind_8616("sgt")
+    assert isinstance(predicate.lhs, CConstant) and predicate.lhs.value == 0x2A
+    assert isinstance(predicate.rhs, CConstant) and predicate.rhs.value == 0x10
+    assert predicate.tags["typed_condition"] is True
+    assert predicate.tags["condition_producer_insn"] == 0x221B
+    _assert_one_retyped_predicate_8616(stats, "sgt")
+    assert classify_condition_evidence_closure_8616(root, (condition,), {}).complete
+
+
+@pytest.mark.parametrize("combination", ["And", "LogicalAnd"])
+def test_structuring_accepts_both_spellings_of_the_combination(combination: str) -> None:
+    """The bitwise and the logical spelling both denote the `and` of the flag tests."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen, combination)
+    root = _carrier_tree_8616(codegen, predicate)
+
+    _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "CmpGT" and predicate.tags["typed_condition"] is True
+
+
+def test_structuring_retypes_the_two_flag_tests_of_an_unsigned_jcc() -> None:
+    """`jbe` is `CF == 1 || ZF == 1`: its two tests sit under `or`."""
+    codegen = _Codegen()
+    flags = _flags_word_8616(codegen)
+    key = {"ins_addr": 0x2220, "vex_block_addr": 0x2220}
+    predicate = CBinaryOp(
+        "Or",
+        _nonzero_test_8616(codegen, flags, 0x1, key),
+        _nonzero_test_8616(codegen, flags, 0x40, key),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "ule")
+
+    assert predicate.op == condition_materialization.condition_op_to_structured_kind_8616("ule")
+    assert predicate.tags["typed_condition"] is True
+    _assert_one_retyped_predicate_8616(stats, "ule")
+
+
+def test_structuring_retypes_the_flag_tests_nested_in_the_equality_of_two_flags() -> None:
+    """`SF == OF` nests its two nonzero tests inside the equality.
+
+    Borland `cmp hi; jl; jg` (compare32 at 0x2239) leaves the `jg` predicate
+    as `ZF == 0 && SF == OF`; the equality is the comparison of `SF != 0`
+    with `OF != 0`, and the predicate is one part of a composite condition
+    with the next JCC's test. The lowest node that holds every comparison of
+    the key is the predicate: it takes the fact and the composite keeps its
+    shape.
+    """
+    from inertia.structuring.condition_evidence_closure import (
+        classify_condition_evidence_closure_8616,
+    )
+
+    codegen = _Codegen()
+    flags = _flags_word_8616(codegen)
+    key = {"ins_addr": 0x2220, "vex_block_addr": 0x2220}
+    zero = CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", flags, _constant_8616(codegen, 0x40), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    sign = CBinaryOp(
+        "CmpEQ",
+        _nonzero_test_8616(codegen, flags, 0x80, key),
+        _nonzero_test_8616(codegen, flags, 0x800, key),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    predicate = CBinaryOp("And", zero, sign, codegen=codegen, tags=dict(key))
+    taken = CITE(predicate, _constant_8616(codegen, 0), _constant_8616(codegen, 1), codegen=codegen)
+    other = CITE(
+        CBinaryOp("CmpLE", _constant_8616(codegen, 7), _constant_8616(codegen, 9), codegen=codegen),
+        _constant_8616(codegen, 0),
+        _constant_8616(codegen, 1),
+        codegen=codegen,
+    )
+    composite = CBinaryOp("Or", CUnaryOp("Not", taken, codegen=codegen), other, codegen=codegen)
+    root = _carrier_tree_8616(codegen, composite)
+    condition = _own_block_compare_fact_8616("sgt")
+    assert not classify_condition_evidence_closure_8616(root, (condition,), {}).complete
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "CmpGT" and predicate.tags["typed_condition"] is True
+    assert isinstance(predicate.lhs, CConstant) and predicate.lhs.value == 0x2A
+    assert composite.op == "Or" and composite.rhs is other
+    assert composite.lhs.op == "Not" and composite.lhs.operand is taken and taken.cond is predicate
+    _assert_one_retyped_predicate_8616(stats, "sgt")
+    assert classify_condition_evidence_closure_8616(root, (condition,), {}).complete
+
+
+def test_structuring_keeps_two_flag_tests_under_an_arithmetic_node() -> None:
+    """The lowest common node is not a logical combination: no predicate is proved."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen, "Add")
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "Add" and "typed_condition" not in predicate.tags
+    assert predicate.lhs.op == "CmpEQ" and predicate.rhs.op == "CmpEQ"
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_a_combination_under_another_operator() -> None:
+    """`jg` combines its tests with and; an `or` of them is another sense."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen, "Or")
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "Or" and "typed_condition" not in predicate.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_one_flag_test_of_a_two_test_jcc() -> None:
+    """`ZF == 0` alone is one part of `jg`: the predicate is not complete."""
+    codegen = _Codegen()
+    zero = _flag_test_8616(codegen)
+    root = _carrier_tree_8616(codegen, zero)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert zero.op == "CmpEQ" and "typed_condition" not in zero.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_a_combination_that_holds_another_comparison() -> None:
+    """A third comparison under the common node belongs to no proved predicate."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen)
+    other = CBinaryOp(
+        "CmpEQ",
+        _constant_8616(codegen, 1),
+        _constant_8616(codegen, 2),
+        codegen=codegen,
+        tags={"ins_addr": 0x2263, "vex_block_addr": 0x2260},
+    )
+    predicate.lhs = CBinaryOp("And", predicate.lhs, other, codegen=codegen)
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "And" and "typed_condition" not in predicate.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_a_combination_that_reads_a_variable() -> None:
+    """A third operand of the combination reads no flag: no predicate is proved."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen)
+    other = CVariable(SimRegisterVariable(0, 2, ident="ir_other", region=0x2000, name="other"), codegen=codegen)
+    predicate.lhs = CBinaryOp("And", predicate.lhs, other, codegen=codegen)
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "And" and "typed_condition" not in predicate.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_flag_tests_of_two_flag_words() -> None:
+    """Masks of two packed-flags words are not one predicate's evidence."""
+    codegen = _Codegen()
+    key = {"ins_addr": 0x2220, "vex_block_addr": 0x2220}
+    first = _flags_word_8616(codegen, "flags_a")
+    second = _flags_word_8616(codegen, "flags_b")
+    zero = CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", first, _constant_8616(codegen, 0x40), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    sign = CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", second, _constant_8616(codegen, 0x80), codegen=codegen),
+        CBinaryOp("And", second, _constant_8616(codegen, 0x800), codegen=codegen),
+        codegen=codegen,
+        tags=dict(key),
+    )
+    predicate = CBinaryOp("And", zero, sign, codegen=codegen, tags=dict(key))
+    root = _carrier_tree_8616(codegen, predicate)
+
+    stats = _retype_stats_8616(root, codegen, "sgt")
+
+    assert predicate.op == "And" and "typed_condition" not in predicate.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def _stray_flag_test_8616(codegen: _Codegen) -> CAssignment:
+    """A single bit test of the same JCC key, under an assignment."""
+    flags = CVariable(SimRegisterVariable(0, 2, ident="ir_flags", region=0x2000, name="flags"), codegen=codegen)
+    stray = CBinaryOp(
+        "CmpNE",
+        CBinaryOp("And", flags, _constant_8616(codegen, 0x800), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags={"ins_addr": 0x2220, "vex_block_addr": 0x2220},
+    )
+    carrier = CVariable(SimRegisterVariable(0, 2, ident="ir_stray", region=0x2000, name="stray"), codegen=codegen)
+    return CAssignment(carrier, stray, codegen=codegen)
+
+
+def test_structuring_ignores_a_flag_test_outside_every_condition() -> None:
+    """A comparison of the JCC's key under an assignment is not a predicate part."""
+    codegen = _Codegen()
+    predicate = _two_flag_tests_8616(codegen)
+    root = _carrier_tree_8616(codegen, predicate)
+    assignment = _stray_flag_test_8616(codegen)
+    root.statements.append(assignment)
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (_own_block_compare_fact_8616("sgt"),),
+    )
+
+    assert predicate.op == "CmpGT" and predicate.tags["typed_condition"] is True
+    assert assignment.rhs.op == "CmpNE" and "typed_condition" not in assignment.rhs.tags
+    assert stats.materialized_count == 1 and stats.changed_count == 1
+
+
+def test_structuring_keeps_a_flag_test_that_is_under_no_condition() -> None:
+    """A JCC's comparison that no branch or loop reads is not a predicate surface."""
+    codegen = _Codegen()
+    comparison = _flag_test_8616(codegen)
+    root = CStatements([_stray_flag_test_8616(codegen)], codegen=codegen)
+    root.statements[0].rhs = comparison
+    codegen.cfunc = SimpleNamespace(addr=0x2212, statements=root)
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (_own_block_compare_fact_8616("ne"),),
+    )
+
+    assert comparison.op == "CmpEQ" and "typed_condition" not in comparison.tags
     assert stats.materialized_count == 0 and stats.changed_count == 0
 
 

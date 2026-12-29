@@ -53,6 +53,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CForLoop,
     CFunctionCall,
     CGoto,
+    CIfBreak,
     CIfElse,
     CIndexedVariable,
     CLabel,
@@ -74,8 +75,10 @@ from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 from inertia.ir.function_ssa_registry import registered_function_ssa_artifact_8616
 from inertia.ir.ssa_function import SSAFunctionArtifact
 from inertia.lowering.c_ast_utils import (
+    _iter_c_node_children_8616,
     _iter_c_nodes_deep_8616,
     _same_c_expression_8616,
+    _structured_slot_names_8616,
 )
 from inertia.lowering.call_execution_frame_carriers import (
     CallExecutionFrameCarrierStats8616,
@@ -807,52 +810,299 @@ def _matching_conditions_for_node_8616(
     return matching, tags
 
 
-@cython.ccall
-def _comparison_operand_leaf_8616(operand: object) -> tuple:
-    """Return the variable or constant one comparison operand denotes, casts removed."""
-    while isinstance(operand, CTypeCast):
-        operand = operand.expr
-    if isinstance(operand, CVariable):
-        return "var", operand.variable
-    if isinstance(operand, CConstant):
-        return "const", operand.value
-    return ()
+#: Status-flag bits of the x86 FLAGS word: CF, PF, AF, ZF, SF and OF.
+_STATUS_FLAG_BITS_8616: frozenset[int] = frozenset({0x1, 0x4, 0x10, 0x40, 0x80, 0x800})
+
+#: Status-flag bits the taken-sense predicate of a JCC family reads.
+_JCC_FLAG_BITS_8616: dict[str, frozenset[int]] = {
+    "eq": frozenset({0x40}),  # ZF == 1
+    "ne": frozenset({0x40}),  # ZF == 0
+    "ult": frozenset({0x1}),  # CF == 1
+    "uge": frozenset({0x1}),  # CF == 0
+    "ugt": frozenset({0x1, 0x40}),  # CF == 0 && ZF == 0
+    "ule": frozenset({0x1, 0x40}),  # CF == 1 || ZF == 1
+    "slt": frozenset({0x80, 0x800}),  # SF != OF
+    "sge": frozenset({0x80, 0x800}),  # SF == OF
+    "sgt": frozenset({0x40, 0x80, 0x800}),  # ZF == 0 && SF == OF
+    "sle": frozenset({0x40, 0x80, 0x800}),  # ZF == 1 || SF != OF
+}
+
+#: The logical operator that combines the two flag tests of a JCC family.
+_JCC_COMBINATION_OP_8616: dict[str, str] = {"ugt": "And", "sgt": "And", "ule": "Or", "sle": "Or"}
+
+#: Operators under which the flag tests of one JCC combine.
+_FLAG_TEST_COMBINATION_OPS_8616 = frozenset({"And", "Or", "LogicalAnd", "LogicalOr"})
 
 
 @cython.ccall
-def _compares_the_facts_operands_8616(node: CBinaryOp, lowered: CBinaryOp) -> cython.bint:
-    """Return whether a comparison denotes the fact's own operands in either order."""
-    leaves = (
-        _comparison_operand_leaf_8616(node.lhs),
-        _comparison_operand_leaf_8616(node.rhs),
-    )
-    expected = (
-        _comparison_operand_leaf_8616(lowered.lhs),
-        _comparison_operand_leaf_8616(lowered.rhs),
-    )
-    if not leaves[0] or not leaves[1] or not expected[0] or not expected[1]:
+def _flags_mask_8616(node: object) -> tuple:
+    """Return the status-flag bit and the flags variable of `flags & bit`, or an empty tuple."""
+    if not isinstance(node, CBinaryOp) or str(node.op) != "And":
+        return ()
+    bit: object = None
+    flags: object = None
+    operand: object
+    for operand in (node.lhs, node.rhs):
+        while isinstance(operand, CTypeCast):
+            operand = operand.expr
+        if isinstance(operand, CConstant):
+            bit = operand
+        elif isinstance(operand, CVariable):
+            flags = operand
+    if bit is None or flags is None:
+        return ()
+    value = bit.value
+    if not isinstance(value, int) or value not in _STATUS_FLAG_BITS_8616:
+        return ()
+    return value, flags.variable
+
+
+@cython.ccall
+def _flag_test_bits_8616(node: object, bits: set, flags_variable: list) -> cython.bint:
+    """Add the status-flag bits a boolean flag test reads; return False for anything else.
+
+    A flag test is a packed-flags mask, a constant, a negation, a truth-value
+    choice or a comparison of flag tests and constants, or a logical
+    combination of them. ``flags_variable`` holds the one packed-flags
+    variable every mask reads, from the first mask on; a mask of another
+    word ends the proof.
+    """
+    while isinstance(node, CTypeCast):
+        node = node.expr
+    if isinstance(node, CConstant):
+        return True
+    if isinstance(node, CUnaryOp):
+        return str(node.op) == "Not" and _flag_test_bits_8616(node.operand, bits, flags_variable)
+    if isinstance(node, CITE):
+        return bool(
+            isinstance(node.iftrue, CConstant)
+            and isinstance(node.iffalse, CConstant)
+            and _flag_test_bits_8616(node.cond, bits, flags_variable)
+        )
+    if not isinstance(node, CBinaryOp):
         return False
-    return bool(
-        operator.eq(leaves, expected) or (operator.eq(leaves[0], expected[1]) and operator.eq(leaves[1], expected[0]))
+    mask = _flags_mask_8616(node)
+    if mask:
+        if not flags_variable:
+            flags_variable.append(mask[1])
+        elif flags_variable[0] is not mask[1]:
+            return False
+        bits.add(mask[0])
+        return True
+    op = str(node.op)
+    if op.startswith("Cmp") or op in _FLAG_TEST_COMBINATION_OPS_8616:
+        return bool(
+            _flag_test_bits_8616(node.lhs, bits, flags_variable)
+            and _flag_test_bits_8616(node.rhs, bits, flags_variable)
+        )
+    return False
+
+
+@cython.ccall
+def _flag_predicate_bits_8616(node: object) -> object:
+    """Return the frozenset of status-flag bits a predicate reads, or None for anything else."""
+    bits: set = set()
+    flags_variable: list = []
+    if not _flag_test_bits_8616(node, bits, flags_variable):
+        return None
+    return frozenset(bits)
+
+
+@cython.ccall
+def _flag_test_predicate_node_8616(root: object, comparisons: list) -> object:
+    """Return the lowest node that holds every comparison node, or None.
+
+    Every node is entered: the flag tests of one predicate nest, as in
+    `SF == OF` written as the equality of two nonzero tests. A comparison
+    that is not under the root, or that sits under it more than once,
+    proves no single predicate.
+    """
+    wanted: dict[cython.longlong, int] = {}
+    for node in comparisons:
+        wanted[id(node)] = 0
+    paths: list[list] = []
+    pending: list[tuple[object, list]] = [(root, [])]
+    while pending:
+        node, ancestors = pending.pop()
+        here = [*ancestors, node]
+        if id(node) in wanted:
+            wanted[id(node)] += 1
+            paths.append(here)
+        for attr in _structured_slot_names_8616(node):
+            try:
+                # Dynamic third-party angr boundary: child slots vary by node class.
+                value = getattr(node, attr)
+            except AttributeError:
+                continue
+            for child in _iter_c_node_children_8616(value):
+                pending.append((child, here))
+    for count in wanted.values():
+        if operator.ne(count, 1):
+            return None
+    return _lowest_common_node_8616(paths)
+
+
+@cython.ccall
+def _lowest_common_node_8616(paths: list) -> object:
+    """Return the last node of the longest common prefix of root-to-node paths, or None."""
+    common = paths[0]
+    for path in paths[1:]:
+        limit = 0
+        while limit < len(common) and common[limit] is path[limit]:
+            limit += 1
+        common = common[:limit]
+    return common[-1] if common else None
+
+
+@cython.ccall
+def _holds_only_comparisons_8616(node: object, comparisons: list) -> cython.bint:
+    """Return whether every comparison under a node is one of the given nodes."""
+    wanted: set[cython.longlong] = set()
+    for item in comparisons:
+        wanted.add(id(item))
+    for current in _iter_c_nodes_deep_8616(node):
+        if isinstance(current, CBinaryOp) and str(current.op).startswith("Cmp") and id(current) not in wanted:
+            return False
+    return True
+
+
+@cython.ccall
+def _add_condition_node_ids_8616(condition: object, ids: set) -> None:
+    """Add the identities of every node under one structured condition."""
+    for current in _iter_c_nodes_deep_8616(condition):
+        ids.add(id(current))
+
+
+@cython.ccall
+def _structured_condition_node_ids_8616(root: object) -> set:
+    """Return the identities of every node under a structured branch or loop condition."""
+    ids: set[cython.longlong] = set()
+    condition: object
+    for node in _iter_c_nodes_deep_8616(root):
+        if isinstance(node, CIfElse):
+            for condition, _body in node.condition_and_nodes:
+                _add_condition_node_ids_8616(condition, ids)
+        elif isinstance(node, (CIfBreak, CForLoop, CWhileLoop, CDoWhileLoop)):
+            _add_condition_node_ids_8616(node.condition, ids)
+    return ids
+
+
+@cython.ccall
+def _combination_matches_family_8616(predicate: object, nodes: list, op: str) -> cython.bint:
+    """Return whether a node combines the flag tests of a two-test JCC family."""
+    expected = _JCC_COMBINATION_OP_8616.get(op)
+    if expected is None or not isinstance(predicate, CBinaryOp):
+        return False
+    actual = str(predicate.op)
+    if actual != expected and actual != "Logical" + expected:
+        return False
+    return _holds_only_comparisons_8616(predicate, nodes)
+
+
+@cython.ccall
+def _hex_bits_8616(bits: object) -> object:
+    """Return the sorted hexadecimal names of a frozenset of flag bits, or None."""
+    if not isinstance(bits, frozenset):
+        return None
+    names: list[str] = []
+    for item in bits:
+        names.append(hex(item))
+    names.sort()
+    return names
+
+
+@cython.ccall
+def _classify_flag_test_predicate_8616(
+    root: object,
+    condition: ConditionIR,
+    all_nodes: list,
+    condition_ids: set,
+) -> tuple:
+    """Find and prove the predicate of one fact under the structured conditions.
+
+    Return the predicate node (None when none is proved), whether it is the
+    one comparison of a one-test family and whether it is the combination of
+    a two-test family. The predicate must read exactly the status flags its
+    family reads.
+    """
+    nodes: list[CBinaryOp] = []
+    for item in all_nodes:
+        if id(item) in condition_ids:
+            nodes.append(item)
+    predicate = _flag_test_predicate_node_8616(root, nodes) if nodes else None
+    op = str(condition.op)
+    family = _JCC_FLAG_BITS_8616.get(op)
+    bits = _flag_predicate_bits_8616(predicate) if predicate is not None else None
+    single = False
+    if predicate is not None and op not in _JCC_COMBINATION_OP_8616:
+        for item in nodes:
+            if predicate is item:
+                single = True
+    combination = bool(predicate is not None and _combination_matches_family_8616(predicate, nodes, op))
+    ops: list[str] = []
+    for item in all_nodes:
+        ops.append(str(item.op))
+    _debug_condition_chain_8616(
+        "flag-test-predicate",
+        fact_src=condition.src_insn,
+        comparisons=ops,
+        in_condition=len(nodes),
+        predicate=None if predicate is None else type(predicate).__name__,
+        predicate_op=str(predicate.op) if isinstance(predicate, CBinaryOp) else None,
+        single=single,
+        combination=combination,
+        bits=_hex_bits_8616(bits),
+        family=_hex_bits_8616(family),
     )
+    if family is None or bits is None or operator.ne(bits, family) or not isinstance(predicate, CBinaryOp):
+        return None, False, False
+    return predicate, single, combination
 
 
 @cython.ccall
 def _retype_flag_tests_8616(
+    root: object,
     flag_tests: list[tuple[CBinaryOp, ConditionIR, dict[str, object]]],
-    fact_matches: dict[cython.longlong, cython.longlong],
+    fact_nodes: dict[cython.longlong, list[CBinaryOp]],
     project: object,
     codegen: object,
     assignment_index: SameBlockRegisterAssignmentIndex8616 | None,
 ) -> _ProjectionNodeDelta8616:
-    """Retype the deferred flag tests whose fact has exactly one comparison node."""
+    """Retype every deferred flag test whose predicate is one node of the tree.
+
+    A JCC's predicate lives under a structured branch or loop condition. Of
+    the comparison nodes that resolve to its fact, the ones there are the
+    predicate's parts, and the lowest node that holds them is the
+    predicate: that one comparison for a one-test family, or a logical
+    combination holding no other comparison for a two-test family. The
+    predicate must read exactly the status flags its family reads.
+    """
     total = _ProjectionNodeDelta8616()
-    for node, condition, tags in flag_tests:
-        delta = _retype_flag_test_node_8616(
-            node,
+    condition_ids = _structured_condition_node_ids_8616(root)
+    seen: set[cython.longlong] = set()
+    for _node, condition, tags in flag_tests:
+        fact_id = id(condition)
+        if fact_id in seen:
+            continue
+        seen.add(fact_id)
+        predicate, single, combination = _classify_flag_test_predicate_8616(
+            root,
             condition,
-            tags,
-            operator.eq(fact_matches.get(id(condition), 0), 1),
+            fact_nodes.get(fact_id, []),
+            condition_ids,
+        )
+        if not isinstance(predicate, CBinaryOp) or not (single or combination):
+            continue
+        base_tags = tags
+        if combination:
+            copied = _copied_condition_tags_8616(predicate)
+            if not isinstance(copied, dict):
+                continue
+            base_tags = copied
+        delta = _retype_flag_test_node_8616(
+            predicate,
+            condition,
+            base_tags,
             project,
             codegen,
             assignment_index,
@@ -871,32 +1121,27 @@ def _retype_flag_test_node_8616(
     node: CBinaryOp,
     condition: ConditionIR,
     tags: dict[str, object],
-    unique: cython.bint,
     project: object,
     codegen: object,
     assignment_index: SameBlockRegisterAssignmentIndex8616 | None,
 ) -> _ProjectionNodeDelta8616:
-    """Give a JCC's non-operand comparison node its typed taken condition.
+    """Give a JCC's flag-test predicate node its typed taken condition.
 
-    A comparison node that carries the JCC's exact key under another operator
-    is the packed-flags bit test a JCC leaves when its predicate was not typed
-    (Borland `cmp hi; jl; jne`: the `jne` opens its own block and shares the
-    producer with the `jl`). The typed fact is the branch meaning, so the node
-    takes the lowered expression's operator, operands and origin tags and
-    keeps its identity. The fact's own operands under another operator are
-    the negated sense, and a second comparison under the same fact leaves the
-    predicate ambiguous: both stay unchanged.
+    A node that carries the JCC's key without the fact's operator is the
+    packed-flags test a JCC leaves when its predicate was not typed (Borland
+    `cmp hi; jl; jne`: the `jne` opens its own block and shares the
+    producer with the `jl`; a signed predicate combines two flag tests).
+    The typed fact is the branch meaning, so the node takes the lowered
+    expression's operator, operands and origin tags and keeps its identity.
     """
     delta = _ProjectionNodeDelta8616()
-    if not unique:
-        return delta
     lowered = materialize_condition_ir_expression_8616(
         project,
         codegen,
         condition,
         assignment_index=assignment_index,
     )
-    if not isinstance(lowered, CBinaryOp) or _compares_the_facts_operands_8616(node, lowered):
+    if not isinstance(lowered, CBinaryOp):
         return delta
     delta.raw += 1
     delta.normalized += 1
@@ -943,7 +1188,7 @@ def materialize_same_block_condition_register_projections_8616(
     raw_count = normalized_count = classified_count = 0
     materialized_count = failure_count = changed_count = 0
     seen_nodes: set[cython.longlong] = set()
-    fact_matches: dict[cython.longlong, cython.longlong] = {}
+    fact_nodes: dict[cython.longlong, list[CBinaryOp]] = {}
     flag_tests: list[tuple[CBinaryOp, ConditionIR, dict[str, object]]] = []
     for node in _iter_c_nodes_deep_8616(root):
         if id(node) in seen_nodes or not isinstance(node, CBinaryOp):
@@ -960,7 +1205,7 @@ def materialize_same_block_condition_register_projections_8616(
                 failure_count += 1
             continue
         condition = matching[0]
-        fact_matches[id(condition)] = fact_matches.get(id(condition), 0) + 1
+        fact_nodes.setdefault(id(condition), []).append(node)
         if operator.ne(node.op, condition_op_to_structured_kind_8616(condition.op)):
             flag_tests.append((node, condition, tags))
             continue
@@ -978,11 +1223,12 @@ def materialize_same_block_condition_register_projections_8616(
         materialized_count += delta.materialized
         failure_count += delta.failure
         changed_count += delta.changed
-    # The flag tests wait for the whole walk: a fact is one JCC's surface only
-    # when exactly one comparison node in the tree resolves to it.
+    # The flag tests wait for the whole walk: a JCC's predicate is the lowest
+    # node that holds every comparison resolving to its fact.
     deferred = _retype_flag_tests_8616(
+        root,
         flag_tests,
-        fact_matches,
+        fact_nodes,
         project,
         codegen,
         assignment_index,
