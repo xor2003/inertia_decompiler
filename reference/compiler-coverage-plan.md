@@ -69,6 +69,26 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### The December refusal families on the current tree, 29 December 2026
+
+The December records of the second batch group into 30 families over 25
+cells with a refusal. The largest, thirteen cells under "Alias consumption
+refused: IR evidence is unknown_refuse", is the declared-entry non-proof
+whose typed cause shows four selector obligations `deadline_exceeded`
+(`compare32@msc51-small` main, replayed under load 15–17). The recorded
+measurement attributes it to one scoped call site that spends the whole
+wall-time deadline of the shared record collection (known issues, "MAIN
+ENTRY PROOF ON MANY-CALL MAINS"); it needs a cheaper derivation, which is
+owner-level work, and budgets are not raised. Of the deterministic families,
+`branch-condition:missing-surface` (six cells) is now located: Borland's
+32-bit compare leaves the `jne` arm of a composite goto condition as a read
+of the entry flags, Structuring lowers the typed fact and refuses its
+placement, and the validator refuses the output (known issues, "A typed fact
+is not placed on the first arm of a composite goto condition"). It stays
+open at the Structuring owner. One of its members, `loops_jumps@bc31` main,
+is already right on the current tree. No round trip changed; the second
+batch stays at **7/48** on the December records.
+
 ### An argument read keeps its own argument at another argument's load, 29 December 2026
 
 The final projection replay of Types/Lowering redirects a stack-variable read

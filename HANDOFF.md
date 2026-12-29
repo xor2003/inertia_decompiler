@@ -168,6 +168,23 @@ Still open after these repairs:
   `TYPES.EXE` at `0x1f7b` with entry `0x230a` and timeout 600 (88 s of
   decompile time under load 22); `lift_probe.py` prints the VEX of the
   body in seconds.
+- Borland's 32-bit compare (`cmp hi; jl; jne; cmp lo; jb`) fails six cells
+  of the December records as `postprocess:
+  branch-condition:missing-surface`. Located on the current tree with
+  `compare32@bc31-small` 0x2212 (`run-cmp32bc-2212-cur1`): the `jne` at
+  0x2220 opens its own block and shares its producer with the `jl`;
+  Structuring lowers its typed fact and then refuses the placement
+  (`replacement-refused else_present=False fact_src=0x2220
+  false_target=None true_target=0x2227`), so the first arm of the composite
+  `if ((!(v18 & 64) ? 0 : 1) && ...) goto` reads the entry flags and the
+  validator refuses the output. The chain path leaves no provenance on the
+  composite. Owner: the condition materialization state machine in
+  `inertia/structuring/condition_materialization.py` (not a bounded repair
+  yet). `loops_jumps@bc31` main (0x224C) of the same family is already
+  right (`run-loops-bc31-224c-cur2`). Reproduce with
+  `replay_cell.sh compare32-bc31-small 0x2212 <out> 500 482218`, trace with
+  `cond_probe.py` on the source lane or
+  `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (`cmp32bc_2212_dbg1.log`).
 - The architecture contract counts 302 static violations in this tree:
   299 before the declared-entry repair and three unqualified `getattr`
   reads that it added (`_inertia_declared_entry_non_proof_8616` in
@@ -343,6 +360,12 @@ Local logs and artifacts are under
   `repair_j_arch2.log` the architecture list (302, unchanged). The red and
   lint runs were written under `/tmp/cov-1224-j/` while `/home` was full
   and are copied next to the others; `repair-j.patch` is the landed patch.
+- `families_j2.log` groups the December refusals of
+  `.cache/matrix-1224a/run-dec24-stale` (25 cells, 30 families);
+  `run-cmp32bc-2212-cur1`, `cmp32bc_2212_cond3.txt` and
+  `cmp32bc_2212_dbg1.log` are the replay, the condition-surface probe and
+  the materialization debug of the Borland 32-bit compare;
+  `run-loops-bc31-224c-cur2` is the already-correct member of that family.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings

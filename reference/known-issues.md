@@ -1,5 +1,51 @@
 # Known issues and acceptance blockers
 
+### A typed fact is not placed on the first arm of a composite goto condition, 29 December 2026
+
+**Open at the Structuring owner.** Borland's 32-bit signed compare (`cmp hi;
+jl; jne; cmp lo; jb`) leaves the `jne` surface as a read of the flags.
+`compare32@bc31-small` function 0x2212 on the current tree
+(`run-cmp32bc-2212-cur1`, 105 s under load 16): status `validation_failed`,
+postprocess `changed True` with
+`branch-condition:missing-surface:jcc=0x2220:matches=0:block=0x2220`;
+structuring `conditional`, unchanged. The structured surface is the one-armed
+`if ((!(v18 & 64) ? 0 : 1) && !((unsigned short)arg_4 < (unsigned short)arg_2
+? 0 : 1)) goto ...`, and `v18 = inertia_flags` at entry: the ZF of
+`cmp ax,[bp+0xa]` (0x221B) is read from the entry flags, so that arm is
+wrong and the validator is right to refuse it. The `jl` and `jb` arms are
+typed (`condition_producer_insn`, `typed_condition`).
+
+With `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (`cmp32bc_2212_dbg1.log`,
+source lane): the fact `(block 0x2220, src 0x2220, true 0x2227, false
+0x2222, ne, producer 0x221B)` is in the typed CFG surface, its expression is
+lowered (`ConditionIR(op='ne', [bp+6], [bp+0xa])`), and the placement is
+then refused: `replacement-refused else_present=False fact_block=0x2220
+fact_src=0x2220 false_target=None true_target=0x2227`. The closure lists
+`(0x2220, 0x2220)` as required and not materialized, after
+`register-projection-candidate key=(0x2220, 0x2220) op='CmpEQ' typed=None`.
+The single-arm replacement meets a composite `&&` whose first arm is this
+JCC's, and the chain path leaves no provenance on it
+(`condition_chain_provenance_8616` is `None`; probe
+`cmp32bc_2212_cond3.txt`). The JCC opens its own block and shares its
+producer with the previous JCC.
+
+Six cells carry this family in the December records: `compare32@bc31` (five
+functions), `mixwidth@bc31`, `char_boundaries@msc51` and `@bc31`,
+`loops_jumps@msc51` (two) and `loops_jumps@bc31`. One member is already
+right on the current tree: `loops_jumps@bc31` main (0x224C) gives
+`while ((short)v4 > 0) { ... }` with status `conditional`
+(`run-loops-bc31-224c-cur2`), so the December list overstates the family.
+The same idiom in arithmetic (carry across DX:AX) is the Widening dependency
+already recorded.
+
+Tooling under `.cache/agent-tool-output/cov-1224/`: `replay_cell.sh <cell>
+<addr> <out> [timeout] [pass-pid]` replays one function of a captured cell
+with the declared boot entry and pauses the quiet pass meanwhile;
+`show_function.py` prints one function of a payload; `cond_probe.py`
+(`WORKER_PY`, source lane, `COND_PROBE_ADDR`, `COND_PROBE_JCC`,
+`COND_PROBE_OUT`) reports every structured condition with its tags after
+each postprocess pass and at every validation.
+
 ### An argument read keeps its own argument at another argument's load, 29 December 2026
 
 **Closed at the Types/Lowering owner; the function is closer to its source
