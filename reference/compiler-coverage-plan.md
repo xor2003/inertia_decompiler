@@ -69,6 +69,28 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### A JCC's flag test takes its typed fact, 29 December 2026
+
+Borland's 32-bit signed compare (`cmp hi; jl; jne; cmp lo; jb`) left the
+`jne` arm of a composite goto condition as a read of the entry flags, and
+the validator refused the output as `branch-condition:missing-surface`. The
+same-block register projection pass of Structuring had found the `jne`'s
+comparison node by its exact key and skipped it because its operator is not
+its fact's kind; such a node is now retyped in taken sense when it is the
+only comparison that resolves to its fact, and the negated operand
+comparison and an ambiguous key stay. The tests are red from source and
+green from source and compiled (50; the compiled focused selection passes
+375). Before the repair, eight of the ten
+replayed functions of the December family still failed; three were already
+`conditional`. `compare32@bc31-small` 0x2212 now passes the semantic guard
+and stops at the gcc check: the 32-bit argument and return through DX:AX is
+the next contract, at Types/Widening. 0x2397 of the same cell moved to
+`conditional`; the signed two-test predicates (`jg`, `jl`) of 0x2239 and of
+`mixwidth@bc31` 0x2212 keep two comparisons under one key and stay open
+(known issues, "A JCC's flag test takes
+its typed fact"). No round trip changed; the second batch stays at **7/48**
+on the December records.
+
 ### The December refusal families on the current tree, 29 December 2026
 
 The December records of the second batch group into 30 families over 25
@@ -82,10 +104,10 @@ ENTRY PROOF ON MANY-CALL MAINS"); it needs a cheaper derivation, which is
 owner-level work, and budgets are not raised. Of the deterministic families,
 `branch-condition:missing-surface` (six cells) is now located: Borland's
 32-bit compare leaves the `jne` arm of a composite goto condition as a read
-of the entry flags, Structuring lowers the typed fact and refuses its
-placement, and the validator refuses the output (known issues, "A typed fact
-is not placed on the first arm of a composite goto condition"). It stays
-open at the Structuring owner. One of its members, `loops_jumps@bc31` main,
+of the entry flags, Structuring lowers the typed fact and skipped its
+placement, and the validator refuses the output (known issues, "A JCC's flag
+test takes its typed fact"); the skip is closed one entry above, and the
+functions stop at the 32-bit argument and return contract. One of its members, `loops_jumps@bc31` main,
 is already right on the current tree. No round trip changed; the second
 batch stays at **7/48** on the December records.
 

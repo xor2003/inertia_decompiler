@@ -1,8 +1,9 @@
 # Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `11da6ac23`, after
-`adcf3f5ac` (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
+report in Russian. The last code commit in this batch is `f1de99b66`, after
+`8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+(records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
 priority (`nice -n 20`); a Cython module build starts one. The `.pth` hook
@@ -125,6 +126,26 @@ not have caught the wrong operand although the premise holds concrete
 argument bytes (known issues, "An argument read keeps its own argument at
 another argument's load"). No round trip changed.
 
+A ninth change gives a JCC's flag test its typed fact. Borland's 32-bit
+compare (`cmp hi; jl; jne; cmp lo; jb`) left the `jne` arm of a composite
+goto condition as a read of the entry flags, and the validator refused the
+output as `branch-condition:missing-surface`. The same-block register
+projection pass of Structuring found the `jne`'s comparison node by its
+exact key and skipped it because its operator is not its fact's kind; such
+a node is now retyped in taken sense when it is the only comparison that
+resolves to its fact, and the negated operand comparison and an ambiguous
+key stay. Red, green and two controls are in
+`tests/structuring/test_x86_16_structuring_condition_materialization.py`;
+the compiled focused selection passed 375 tests. On the compiled tree
+`compare32@bc31-small` 0x2397 moved from `validation_failed` to
+`conditional`, and 0x2212 passes the semantic guard and stops at the gcc
+check, `stack_sp_p4_4 may be used uninitialized`: the 32-bit argument and
+return through DX:AX is the next contract, at Types/Widening. A signed
+predicate is two flag tests (`ZF == 0`, `SF == OF`), so `jg` and `jl` keep
+two comparisons under one key and stay open (`compare32@bc31` 0x2239,
+`mixwidth@bc31` 0x2212) (known issues, "A JCC's flag test takes its typed
+fact"). No round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -168,22 +189,25 @@ Still open after these repairs:
   `TYPES.EXE` at `0x1f7b` with entry `0x230a` and timeout 600 (88 s of
   decompile time under load 22); `lift_probe.py` prints the VEX of the
   body in seconds.
-- Borland's 32-bit compare (`cmp hi; jl; jne; cmp lo; jb`) fails six cells
+- Borland's 32-bit compare (`cmp hi; jl; jne; cmp lo; jb`) failed six cells
   of the December records as `postprocess:
-  branch-condition:missing-surface`. Located on the current tree with
-  `compare32@bc31-small` 0x2212 (`run-cmp32bc-2212-cur1`): the `jne` at
-  0x2220 opens its own block and shares its producer with the `jl`;
-  Structuring lowers its typed fact and then refuses the placement
-  (`replacement-refused else_present=False fact_src=0x2220
-  false_target=None true_target=0x2227`), so the first arm of the composite
-  `if ((!(v18 & 64) ? 0 : 1) && ...) goto` reads the entry flags and the
-  validator refuses the output. The chain path leaves no provenance on the
-  composite. Owner: the condition materialization state machine in
-  `inertia/structuring/condition_materialization.py` (not a bounded repair
-  yet). `loops_jumps@bc31` main (0x224C) of the same family is already
-  right (`run-loops-bc31-224c-cur2`). Reproduce with
-  `replay_cell.sh compare32-bc31-small 0x2212 <out> 500 482218`, trace with
-  `cond_probe.py` on the source lane or
+  branch-condition:missing-surface`. The one-test skip is closed (ninth
+  change); on the tree before it eight of ten replayed functions still
+  failed (`family_surface_j1.log`), and after it two of the six replayed
+  on the compiled tree pass the semantic guard. Still open there: a signed
+  predicate is two flag tests, so the `jg` of `compare32@bc31` 0x2239 and
+  the `jl` of `mixwidth@bc31` 0x2212 keep two comparisons under one key;
+  the next step is the common logical node of all the key's comparisons.
+  The next contract is the 32-bit argument and return through DX:AX:
+  `compare32@bc31-small` 0x2212 (`run-cmp32bc-2212-fixk-src1`) has four
+  scalar formals, a never-assigned 32-bit view of the first argument
+  (`unsigned long stack_sp_p4_4; // [bp+0x4]`), returns that view on one
+  path and only AX on the other, and is typed `unsigned short` where the
+  source returns `long`. The two `char_boundaries` functions (0x1FE0 at
+  `msc51`, 0x2272 at `bc31`) are a different shape: `98` (`cbw`) feeds the
+  compared `ax` and the `jl`/`jge` does not open a block; not yet traced.
+  Reproduce with `replay_cell.sh compare32-bc31-small 0x2212 <out> 500
+  482218`, trace with `cond_probe.py` on the source lane or
   `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (`cmp32bc_2212_dbg1.log`).
 - The architecture contract counts 302 static violations in this tree:
   299 before the declared-entry repair and three unqualified `getattr`
@@ -366,6 +390,19 @@ Local logs and artifacts are under
   `cmp32bc_2212_dbg1.log` are the replay, the condition-surface probe and
   the materialization debug of the Borland 32-bit compare;
   `run-loops-bc31-224c-cur2` is the already-correct member of that family.
+- `repair_k_red3.log` is the red run of the flag-test retyping on the
+  pristine source, `repair_k_green_src4.log` the green source run (50
+  passed), `repair_k_ruff2.log` and `repair_k_ty3.log` the linters (ty 297
+  → 271), `repair_k_build1.log` the build of
+  `inertia/structuring/condition_materialization`,
+  `repair_k_owner_compiled1.log` the compiled owner tests (50 passed),
+  `repair_k_focus_tests1.log` the compiled focused selection (375 passed),
+  `run-cmp32bc-2212-fixk-src1` the source-lane replay and
+  `cmp32bc_2212_fixk_src1_partial.c` its function text;
+  `family_surface_k1.log` replays six family functions on the compiled
+  tree with the repair, `cmp32bc_2239_cond1.txt` traces the two-test
+  predicate that stays open, and `repair_k_arch1.log` is the architecture
+  list after the repair. `repair-k.patch` is the landed patch.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings

@@ -1,8 +1,10 @@
 # Known issues and acceptance blockers
 
-### A typed fact is not placed on the first arm of a composite goto condition, 29 December 2026
+### A JCC's flag test takes its typed fact, 29 December 2026
 
-**Open at the Structuring owner.** Borland's 32-bit signed compare (`cmp hi;
+**Closed at the Structuring owner for a flag test with one comparison; the
+signed two-test predicates and the 32-bit argument and return stay open.**
+Borland's 32-bit signed compare (`cmp hi;
 jl; jne; cmp lo; jb`) leaves the `jne` surface as a read of the flags.
 `compare32@bc31-small` function 0x2212 on the current tree
 (`run-cmp32bc-2212-cur1`, 105 s under load 16): status `validation_failed`,
@@ -29,14 +31,58 @@ JCC's, and the chain path leaves no provenance on it
 `cmp32bc_2212_cond3.txt`). The JCC opens its own block and shares its
 producer with the previous JCC.
 
-Six cells carry this family in the December records: `compare32@bc31` (five
-functions), `mixwidth@bc31`, `char_boundaries@msc51` and `@bc31`,
-`loops_jumps@msc51` (two) and `loops_jumps@bc31`. One member is already
-right on the current tree: `loops_jumps@bc31` main (0x224C) gives
-`while ((short)v4 > 0) { ... }` with status `conditional`
-(`run-loops-bc31-224c-cur2`), so the December list overstates the family.
-The same idiom in arithmetic (carry across DX:AX) is the Widening dependency
-already recorded.
+The skip is one filter: `materialize_same_block_condition_register_projections_8616`
+in `inertia/structuring/condition_materialization.py` found the `jne`'s
+comparison node by its exact key and dropped it because its operator
+(`CmpEQ`, the bit test `flags & 64 == 0`) is not the fact's structured kind
+(`CmpNE`). The node is now collected during the walk and retyped after it,
+in taken sense, when it is the only comparison node that resolves to its
+fact: it takes the lowered expression's operator, operands and origin tags
+and keeps its identity. The fact's own operands under another operator are
+the negated sense and stay; a second comparison under the same fact stays.
+The walk's call protocol is unchanged (the key helper is still queried once
+per comparison node).
+
+Evidence: red on the pristine source (`repair_k_red3.log`: 1 failed,
+`'CmpEQ' == 'CmpNE'`; two controls pass), green from source
+(`repair_k_green_src4.log`: 50 passed), Ruff clean with the formatter's 111
+baseline hunks unchanged, ty 297 → 271 diagnostics in the two files (the
+test dummy `_Codegen` now declares `cfunc`). Source-lane replay
+`run-cmp32bc-2212-fixk-src1`: no `missing-surface`, postprocess and
+structuring `conditional`, `changed False`; the first arm reads
+`(arg_6 != arg_a ? 0 : 1)`. Compiled: the module was rebuilt at the lowest
+priority (`repair_k_build1.log`) and the owner tests pass (50,
+`repair_k_owner_compiled1.log`); the compiled focused selection passes 375
+tests (`repair_k_focus_tests1.log`). Compiled replays (`family_surface_k1.log`):
+`compare32@bc31` 0x2212 passes the semantic guard and stops at the gcc
+check; `compare32@bc31` 0x2397 moved from `validation_failed` to
+`conditional`; 0x2239 and `mixwidth@bc31` 0x2212 keep `missing-surface`,
+because their signed predicates (`jg` at 0x225E, `jl` at 0x2234) are two
+flag tests, `ZF == 0` and `SF == OF`, so two comparison nodes carry the
+key and the ambiguity guard keeps both (`cmp32bc_2239_cond1.txt`). The next
+step there is the common logical node of all the key's comparisons; it is
+not done.
+
+The family on the current tree before the repair (`family_surface_j1.log`,
+ten replays): eight functions still failed — `compare32@bc31` 0x2239,
+0x2285, 0x22D1, 0x2312 and 0x2397, `mixwidth@bc31` 0x2212,
+`char_boundaries@bc31` 0x2272 and `char_boundaries@msc51` 0x1FE0;
+`loops_jumps@msc51` 0x1F60 and 0x1FD7 were already `conditional`, like
+`loops_jumps@bc31` main (0x224C, `while ((short)v4 > 0) { ... }`), so the
+December list overstates the family.
+
+Next contract, open at Types/Widening: the 32-bit argument and return
+through DX:AX. `sub_2212` now passes the semantic guard and fails the gcc
+check, `stack_sp_p4_4 may be used uninitialized`: the interface has four
+scalar formals and a never-assigned 32-bit view of the first argument
+(`unsigned long stack_sp_p4_4; // [bp+0x4]`, the display name of
+`stack_variable_display_names.py`), the first return path returns that
+view, the second returns only AX, and the type is `unsigned short` where the
+source returns `long`. The two `char_boundaries` functions are a different
+shape and are not covered by this repair: `98` (`cbw`) feeds the compared
+`ax` in both compilers and their `jl`/`jge` do not open a block; not yet
+traced. They still fail after the repair (`char_boundaries@msc51` 0x1FE0,
+`char_boundaries@bc31` 0x2272).
 
 Tooling under `.cache/agent-tool-output/cov-1224/`: `replay_cell.sh <cell>
 <addr> <out> [timeout] [pass-pid]` replays one function of a captured cell
