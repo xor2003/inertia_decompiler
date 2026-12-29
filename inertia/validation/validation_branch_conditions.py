@@ -36,6 +36,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 )
 from angr.sim_variable import SimStackVariable
 
+from inertia.alias.condition_register_bindings import condition_operand_storage_binding_8616
 from inertia.ir.condition_ir import (
     ConditionIR,
     canonicalize_condition_storage_fingerprint_8616,
@@ -44,7 +45,7 @@ from inertia.ir.condition_ir import (
     normalize_condition_fingerprint_algebraic_8616,
     normalize_condition_fingerprint_string_8616,
 )
-from inertia.ir.core import IRValue, MemSpace
+from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 from inertia.ir.function_ssa_registry import (
     FunctionSSAArtifactVerdict8616,
     registered_function_ssa_artifact_8616,
@@ -60,6 +61,12 @@ from inertia.ir.ssa_cfg_contracts import SSACFGSnapshot8616, SSADominators8616
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 from inertia.lowering.call_stack_input_contracts import call_stack_context_layout_8616
 from inertia.lowering.call_stack_value_uses import CallStackValueUse8616
+from inertia.lowering.real_mode_linear_contracts import (
+    DirectStackSlotCopy8616,
+    DirectStackWriteInventory8616,
+    DirectStackWriteSite8616,
+    read_direct_stack_slot_copies_8616,
+)
 from inertia.pipeline.structured_ast_query_index import StructuredAstQueryIndex8616
 from inertia.semantics.caller_return_use_contracts import CallsiteReturnUseKind8616
 from inertia.semantics.callsite_summary import (
@@ -67,6 +74,7 @@ from inertia.semantics.callsite_summary import (
     structured_callsite_addr_8616,
 )
 
+from .tail_validation_fingerprint import _stack_slot_fingerprint_from_slot_8616
 from .validation_condition_chains import validate_complete_condition_chain_8616
 from .validation_condition_coverage import missing_required_condition_keys_8616
 from .validation_condition_identity import (
@@ -123,6 +131,29 @@ class CallReturnProofGate8616(StrEnum):
     CONSTANT_MISMATCH = "constant_mismatch"
 
 
+class StackSlotCopyProofKind8616(StrEnum):
+    """Typed verdict of reading a typed predicate's frame slot through a stack copy.
+
+    ``PROVEN`` states that the slot holds its copied source at the predicate's
+    branch. Every later member names, alone, the first reason the copy could not
+    be trusted; no member ranks or aggregates other reasons.
+    """
+
+    PROVEN = "proven"
+    NO_SLOT_COPY = "no_slot_copy"
+    NO_READ_INSTRUCTION = "no_read_instruction"
+    NO_INSTRUCTION_INVENTORY = "no_instruction_inventory"
+    NARROWING_COPY = "narrowing_copy"
+    COPY_AFTER_USE = "copy_after_use"
+    UNDECODED_INSTRUCTION = "undecoded_instruction"
+    INSTRUCTION_CLASSES_UNKNOWN = "instruction_classes_unknown"
+    UNRESOLVED_BRANCH = "unresolved_branch"
+    EXECUTION_BARRIER_BEFORE_USE = "execution_barrier_before_use"
+    BRANCH_ENTRY_BEFORE_USE = "branch_entry_before_use"
+    WRITE_BEFORE_USE = "write_before_use"
+    UNPROVEN_ACCESS_BEFORE_USE = "unproven_access_before_use"
+
+
 @dataclasses.dataclass(frozen=True, order=True, )
 class BranchConditionIssue8616:
     """One exact JCC whose final predicate is not uniquely evidence-backed."""
@@ -136,6 +167,8 @@ class BranchConditionIssue8616:
     block_addr: int | None = None
     #: Typed refusal cause when the typed fact itself cannot be fingerprinted.
     cause: CallReturnProofGate8616 | None = None
+    #: Why each frame slot of the typed fact could not be read through its copy.
+    stack_copy_causes: tuple[StackSlotCopyProofKind8616, ...] = ()
 
     def token(self) -> str:
         """Return a deterministic validation issue token."""
@@ -153,6 +186,8 @@ class BranchConditionIssue8616:
             token += ":precision=" + "|".join(self.precision_candidates)
         if self.cause is not None:
             token += f":cause={self.cause.value}"
+        if self.stack_copy_causes:
+            token += ":stack_copy=" + ",".join(kind.value for kind in self.stack_copy_causes)
         return token
 
 
@@ -1032,6 +1067,272 @@ def _jcc_fingerprint_views_8616(
     )
 
 
+def _is_frame_slot_read_8616(node: IRValue) -> cython.bint:
+    """Return whether a typed value reads a fixed-width ``SS:[bp+offset]`` frame slot."""
+    return bool(
+        node.space is MemSpace.SS
+        and node.name == "bp"
+        and node.index is None
+        and isinstance(node.offset, int)
+        and isinstance(node.size, int)
+        and node.size > 0
+    )
+
+
+def _collect_stack_slot_leaves_8616(node: object, leaves: list) -> None:
+    """Append the frame slot reads below one typed operand."""
+    if isinstance(node, IRBinaryValue):
+        _collect_stack_slot_leaves_8616(node.lhs, leaves)
+        _collect_stack_slot_leaves_8616(node.rhs, leaves)
+    elif isinstance(node, IRValue) and _is_frame_slot_read_8616(node):
+        leaves.append(node)
+
+
+def _condition_stack_slot_operands_8616(fact: ConditionIR) -> tuple[IRValue, ...]:
+    """Return the distinct frame slot reads of a typed condition's two operands.
+
+    A register operand stands for the exact value its proven binding holds, the
+    same resolution the Structuring materializer applies before rendering.
+    """
+    leaves: list[IRValue] = []
+    _collect_stack_slot_leaves_8616(condition_operand_storage_binding_8616(fact, fact.lhs), leaves)
+    _collect_stack_slot_leaves_8616(condition_operand_storage_binding_8616(fact, fact.rhs), leaves)
+    operands: list[IRValue] = []
+    for leaf in leaves:
+        seen = False
+        for known in operands:
+            if leaf is known:
+                seen = True
+                break
+        if not seen:
+            operands.append(leaf)
+    return tuple(operands)
+
+
+def _stack_ranges_overlap_8616(
+    first_offset: cython.longlong,
+    first_width: cython.longlong,
+    second_offset: cython.longlong,
+    second_width: cython.longlong,
+) -> cython.bint:
+    """Return whether two BP-relative byte ranges share a byte."""
+    return bool(first_offset < second_offset + second_width and second_offset < first_offset + first_width)
+
+
+@cython.ccall
+def _stack_copy_run_is_straight_8616(
+    copy: DirectStackSlotCopy8616,
+    read_addr: cython.longlong,
+    jcc_addr: cython.longlong,
+    inventory: DirectStackWriteInventory8616,
+) -> StackSlotCopyProofKind8616:
+    """Prove that the copy, its typed read and the branch lie in one straight-line decoded run.
+
+    No control transfer, implicit-memory form, branch target or unresolved branch
+    may fall between the copy and the branch: every execution that reaches the
+    branch after the copy passes through the whole run exactly once.
+    """
+    store_addr = copy.ins_addr
+    if not (operator.lt(store_addr, read_addr) and operator.lt(read_addr, jcc_addr)):
+        return StackSlotCopyProofKind8616.COPY_AFTER_USE
+    decoded = cast(frozenset[int], inventory.decoded_instruction_addrs)
+    if store_addr not in decoded or read_addr not in decoded or jcc_addr not in decoded:
+        return StackSlotCopyProofKind8616.UNDECODED_INSTRUCTION
+    if not inventory.instruction_classes_complete:
+        return StackSlotCopyProofKind8616.INSTRUCTION_CLASSES_UNKNOWN
+    if inventory.unresolved_branch_addrs:
+        return StackSlotCopyProofKind8616.UNRESOLVED_BRANCH
+    for barrier in inventory.execution_barrier_addrs:
+        if operator.le(store_addr, barrier) and operator.lt(barrier, jcc_addr):
+            return StackSlotCopyProofKind8616.EXECUTION_BARRIER_BEFORE_USE
+    for target in inventory.branch_target_addrs:
+        if operator.lt(store_addr, target) and operator.le(target, jcc_addr):
+            return StackSlotCopyProofKind8616.BRANCH_ENTRY_BEFORE_USE
+    return StackSlotCopyProofKind8616.PROVEN
+
+
+def _stack_copy_slots_untouched_8616(
+    copy: DirectStackSlotCopy8616,
+    jcc_addr: cython.longlong,
+    own_reads: tuple[tuple[object, object, object], ...],
+    inventory: DirectStackWriteInventory8616,
+) -> StackSlotCopyProofKind8616:
+    """Prove that no inventoried BP-relative access rewrote either copied slot before the branch.
+
+    A BP-relative access the inventory did not classify as a write counts only
+    when Capstone proved it a read or when the typed fact itself names it as its
+    own read of that slot.
+    """
+    proven_reads: tuple[tuple[object, object, object], ...]
+    reads: tuple[DirectStackWriteSite8616, ...]
+    site: DirectStackWriteSite8616
+    sites: tuple[DirectStackWriteSite8616, ...]
+    store_addr = copy.ins_addr
+    reads = cast(tuple[DirectStackWriteSite8616, ...], inventory.read_sites)
+    proven_reads = _access_triples_8616(reads)
+    for is_unclassified in (False, True):
+        sites = cast(
+            tuple[DirectStackWriteSite8616, ...],
+            inventory.unknown_write_sites if is_unclassified else inventory.write_sites,
+        )
+        for site in sites:
+            if not (operator.lt(store_addr, site.ins_addr) and operator.lt(site.ins_addr, jcc_addr)):
+                continue
+            if not (
+                _stack_ranges_overlap_8616(site.dst_offset, site.width, copy.dst_offset, copy.width)
+                or _stack_ranges_overlap_8616(site.dst_offset, site.width, copy.source_offset, copy.width)
+            ):
+                continue
+            if is_unclassified and (_names_access_8616(proven_reads, site) or _names_access_8616(own_reads, site)):
+                continue
+            return (
+                StackSlotCopyProofKind8616.UNPROVEN_ACCESS_BEFORE_USE
+                if is_unclassified
+                else StackSlotCopyProofKind8616.WRITE_BEFORE_USE
+            )
+    return StackSlotCopyProofKind8616.PROVEN
+
+
+@cython.ccall
+def _access_triples_8616(
+    sites: tuple[DirectStackWriteSite8616, ...],
+) -> tuple[tuple[object, object, object], ...]:
+    """Return ``(offset, width, instruction)`` for every BP-relative access of a sequence."""
+    triples: list[tuple[object, object, object]] = []
+    for site in sites:
+        triples.append((site.dst_offset, site.width, site.ins_addr))
+    return tuple(triples)
+
+
+@cython.ccall
+def _names_access_8616(
+    accesses: tuple[tuple[object, object, object], ...],
+    site: DirectStackWriteSite8616,
+) -> cython.bint:
+    """Return whether ``(offset, width, instruction)`` accesses name one exact BP-relative access."""
+    for access in accesses:
+        if access == (site.dst_offset, site.width, site.ins_addr):
+            return True
+    return False
+
+
+@cython.ccall
+def _unique_stack_read_before_use_8616(
+    copy: DirectStackSlotCopy8616,
+    jcc_addr: cython.longlong,
+    inventory: DirectStackWriteInventory8616,
+) -> object:
+    """Return the one proven read of the copied slot between the copy and the branch, else ``None``."""
+    found: object = None
+    reads = cast(tuple[DirectStackWriteSite8616, ...], inventory.read_sites)
+    for site in reads:
+        if (
+            operator.eq(site.dst_offset, copy.dst_offset)
+            and operator.eq(site.width, copy.width)
+            and operator.lt(copy.ins_addr, site.ins_addr)
+            and operator.lt(site.ins_addr, jcc_addr)
+        ):
+            if found is not None:
+                return None
+            found = site.ins_addr
+    return found
+
+
+@cython.ccall
+def _prove_stack_slot_copy_8616(
+    operand: IRValue,
+    jcc_addr: cython.longlong,
+    own_reads: tuple[tuple[object, object, object], ...],
+    copies: tuple[DirectStackSlotCopy8616, ...],
+    inventory: DirectStackWriteInventory8616 | None,
+) -> tuple[StackSlotCopyProofKind8616, object]:
+    """Prove that a typed frame slot holds its copied source at the branch's use.
+
+    The copy must be a materialized same-width copy of the whole slot; among the
+    candidates the verdict is the last one examined, so a refusal names why the
+    latest usable copy failed. ``own_reads`` are the ``(offset, width, instruction)``
+    frame reads the typed fact itself names; a slot value that carries no read
+    instruction (a register binding composed from the slot) is anchored at the one
+    proven read of that exact slot between the copy and the branch.
+    """
+    read_addr: object
+    verdict: StackSlotCopyProofKind8616
+    offset = operand.offset
+    size = operand.size
+    if inventory is None:
+        return StackSlotCopyProofKind8616.NO_INSTRUCTION_INVENTORY, None
+    verdict = StackSlotCopyProofKind8616.NO_SLOT_COPY
+    for copy in copies:
+        if operator.ne(copy.dst_offset, offset) or operator.ne(copy.width, size):
+            continue
+        if copy.source_sign_extend or (
+            copy.source_access_width is not None and operator.ne(copy.source_access_width, copy.width)
+        ):
+            verdict = StackSlotCopyProofKind8616.NARROWING_COPY
+            continue
+        read_addr = operand.memory_access_insn
+        if not isinstance(read_addr, int):
+            read_addr = _unique_stack_read_before_use_8616(copy, jcc_addr, inventory)
+        if not isinstance(read_addr, int):
+            verdict = StackSlotCopyProofKind8616.NO_READ_INSTRUCTION
+            continue
+        verdict = _stack_copy_run_is_straight_8616(copy, read_addr, jcc_addr, inventory)
+        if verdict is StackSlotCopyProofKind8616.PROVEN:
+            verdict = _stack_copy_slots_untouched_8616(copy, jcc_addr, own_reads, inventory)
+        if verdict is StackSlotCopyProofKind8616.PROVEN:
+            return verdict, copy.source_offset
+    return verdict, None
+
+
+@cython.ccall
+def _proven_stack_copy_condition_fingerprints_8616(
+    codegen: object,
+    fact: ConditionIR,
+    expected: str,
+    normalizer: Callable[[str], str] | None,
+) -> tuple[frozenset[str], tuple[StackSlotCopyProofKind8616, ...]]:
+    """Project a typed predicate's frame slots through the stack copies they hold.
+
+    Widening copy propagation replaces the read of a copied frame slot with its
+    source. The projected expected fingerprint is offered only for a slot whose
+    materialized copy Lowering proved and whose straight-line run to the branch
+    the decoded instruction inventory shows free of writes and control flow; the
+    second result names why every other slot stayed unproven.
+    """
+    kind: StackSlotCopyProofKind8616
+    operand: IRValue
+    source: object
+    operands = _condition_stack_slot_operands_8616(fact)
+    if not operands or fact.src_insn is None:
+        return frozenset(), ()
+    # Dynamic codegen boundary: Lowering attaches its instruction inventory to the third-party angr codegen.
+    inventory = getattr(codegen, "_inertia_direct_stack_write_inventory_8616", None)
+    # Dynamic codegen boundary: Lowering attaches its materialized stack move records to the third-party angr codegen.
+    read = read_direct_stack_slot_copies_8616(getattr(codegen, "_inertia_direct_stack_move_evidence_8616", None))
+    own_reads: list[tuple[object, object, object]] = []
+    for operand in operands:
+        own_reads.append((operand.offset, operand.size, operand.memory_access_insn))
+    causes: list[StackSlotCopyProofKind8616] = []
+    replacements: dict[str, str] = {}
+    for operand in operands:
+        kind, source = _prove_stack_slot_copy_8616(
+            operand,
+            fact.src_insn,
+            tuple(own_reads),
+            read.copies,
+            inventory if isinstance(inventory, DirectStackWriteInventory8616) else None,
+        )
+        if kind is StackSlotCopyProofKind8616.PROVEN and isinstance(source, int):
+            replacements[_stack_slot_fingerprint_from_slot_8616(operand.offset, operand.size)] = (
+                _stack_slot_fingerprint_from_slot_8616(source, operand.size)
+            )
+        else:
+            causes.append(kind)
+    if not replacements:
+        return frozenset(), tuple(causes)
+    return _projected_reload_fingerprints_8616(expected, replacements, normalizer), tuple(causes)
+
+
 @cython.ccall
 def _jcc_evidence_matches_8616(
     vctx: _BranchValidationContext8616,
@@ -1040,6 +1341,7 @@ def _jcc_evidence_matches_8616(
     candidate: object,
     views: _JccFingerprintViews8616,
     reload_fingerprints: frozenset[str],
+    stack_copy_fingerprints: frozenset[str],
     chain_proven: cython.bint,
 ) -> cython.bint:
     """Decide whether any proven evidence class matches the surface."""
@@ -1060,6 +1362,7 @@ def _jcc_evidence_matches_8616(
         or views.semantic_view in {views.expected, views.inverted}
         or views.post_body in {views.expected, views.inverted}
         or views.actual in reload_fingerprints
+        or views.actual in stack_copy_fingerprints
     )
     # Proven storage-view normalization must happen before compaction:
     # a digest cannot recover the original low/high-word expressions.
@@ -1128,6 +1431,12 @@ def _validate_jcc_surface_8616(
         vctx.condition_fingerprint_normalizer,
         vctx.logical_reload_context,
     )
+    stack_copy_fingerprints, stack_copy_causes = _proven_stack_copy_condition_fingerprints_8616(
+        vctx.codegen,
+        facts[0],
+        views.expected,
+        vctx.condition_fingerprint_normalizer,
+    )
     chain_validation = validate_complete_condition_chain_8616(
         candidates[0],
         root_jcc_addr=jcc_addr,
@@ -1144,6 +1453,7 @@ def _validate_jcc_surface_8616(
         candidates[0],
         views,
         reload_fingerprints,
+        stack_copy_fingerprints,
         bool(chain_validation.proven),
     ):
         return None
@@ -1155,6 +1465,7 @@ def _validate_jcc_surface_8616(
         precision_candidates=tuple(
             sorted(vctx.precision_after_by_jcc.get(jcc_addr, set()))
         ),
+        stack_copy_causes=stack_copy_causes,
     )
 
 

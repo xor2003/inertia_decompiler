@@ -533,7 +533,17 @@ class DirectStackWriteSite8616:
 
 @dataclasses.dataclass(frozen=True, )
 class DirectStackWriteInventory8616:
-    """Typed Lowering inventory for exact binary BP-relative write provenance."""
+    """Typed Lowering inventory for exact binary BP-relative write provenance.
+
+    The fields after ``failure_count`` describe the decoded run a consumer may
+    reason over, and ``instruction_classes_complete`` states whether the decoded
+    instructions exposed the metadata they were derived from: ``read_sites`` are
+    the accesses proven to read, ``execution_barrier_addrs`` are instructions that
+    transfer control or access memory without an explicit BP-relative operand,
+    ``branch_target_addrs`` are the direct branch targets, and
+    ``unresolved_branch_addrs`` are branches whose target the inventory cannot
+    read. An older producer that omits them leaves all three empty.
+    """
 
     decoded_instruction_addrs: object
     write_sites: object
@@ -543,6 +553,15 @@ class DirectStackWriteInventory8616:
     classified_fact_count: cython.longlong
     materialized_count: cython.longlong
     failure_count: cython.longlong
+    #: Whether every decoded instruction exposed the typed metadata the classes
+    #: need; a consumer must refuse a proof over an inventory without it.
+    instruction_classes_complete: cython.bint = False
+    #: BP-relative accesses Capstone classified as reads; they stay listed in
+    #: ``unknown_write_sites`` as well, whose accounting counts every non-write.
+    read_sites: object = ()
+    execution_barrier_addrs: frozenset[cython.longlong] = frozenset()
+    branch_target_addrs: frozenset[cython.longlong] = frozenset()
+    unresolved_branch_addrs: frozenset[cython.longlong] = frozenset()
 
     def classify(
         self,
@@ -565,6 +584,123 @@ class DirectStackWriteInventory8616:
         ):
             return DirectStackWriteClassification8616.EXACT_WRITE
         return DirectStackWriteClassification8616.PROVEN_NOT_WRITE
+
+
+@dataclasses.dataclass(frozen=True)
+class DirectStackSlotCopy8616:
+    """One materialized copy between BP-relative stack slots, ``[bp+dst] := [bp+src]``.
+
+    ``width`` bytes were stored at ``ins_addr``. ``source_access_width`` and
+    ``source_sign_extend`` carry the narrowed or sign-extended source Lowering
+    proved; a plain same-width copy has ``None`` and ``False``.
+    """
+
+    dst_offset: cython.longlong
+    width: cython.longlong
+    source_offset: cython.longlong
+    source_access_width: int | None
+    source_sign_extend: cython.bint
+    ins_addr: cython.longlong
+
+
+@dataclasses.dataclass(frozen=True)
+class DirectStackSlotCopyRead8616:
+    """Closed read of the slot copies among the materialized direct stack moves.
+
+    ``raw_record_count`` is every record offered; the materialized records split
+    into ``copies`` (a stack slot copied from another stack slot) and
+    ``other_source_kind_count`` (well-formed records of any other source kind);
+    ``refused_record_count`` counts records whose values prove nothing and which
+    are never repaired.
+    """
+
+    copies: tuple[DirectStackSlotCopy8616, ...]
+    raw_record_count: cython.longlong
+    other_source_kind_count: cython.longlong
+    refused_record_count: cython.longlong
+
+
+def read_direct_stack_slot_copies_8616(evidence: object) -> DirectStackSlotCopyRead8616:
+    """Read the slot copies among the direct stack moves Lowering materialized.
+
+    Dynamic codegen boundary: Lowering attaches the records of its materialized
+    ``DirectStackMoveFact8616`` objects to the third-party angr codegen as a
+    sequence of ``(key, value)`` sequences. Only a record whose typed values
+    prove a copy from another BP-relative slot becomes a ``DirectStackSlotCopy8616``.
+    """
+    copies: list[DirectStackSlotCopy8616] = []
+    raw_count = 0
+    other_count = 0
+    refused_count = 0
+    for record in evidence if isinstance(evidence, (tuple, list)) else ():
+        raw_count += 1
+        values = _direct_stack_move_record_values_8616(record)
+        kind = _direct_stack_move_record_kind_8616(values)
+        if values is None or kind is None:
+            refused_count += 1
+            continue
+        if kind is not DirectStackMoveSourceKind8616.STACK_SLOT:
+            other_count += 1
+            continue
+        dst_offset = values.get("dst_offset")
+        width = values.get("width")
+        source_offset = values.get("source_offset")
+        ins_addr = values.get("ins_addr")
+        access_width = values.get("source_access_width")
+        sign_extend = values.get("source_sign_extend", False)
+        if not (
+            isinstance(dst_offset, int)
+            and isinstance(width, int)
+            and isinstance(source_offset, int)
+            and isinstance(ins_addr, int)
+            and (access_width is None or isinstance(access_width, int))
+            and isinstance(sign_extend, (bool, int))
+        ):
+            refused_count += 1
+            continue
+        copies.append(
+            DirectStackSlotCopy8616(
+                int(dst_offset),
+                int(width),
+                int(source_offset),
+                access_width,
+                bool(sign_extend),
+                int(ins_addr),
+            )
+        )
+    return DirectStackSlotCopyRead8616(
+        tuple(dict.fromkeys(copies)),
+        raw_count,
+        other_count,
+        refused_count,
+    )
+
+
+def _direct_stack_move_record_values_8616(record: object) -> dict[str, object] | None:
+    """Return the typed values of one legacy pair-tuple record, or ``None`` when malformed."""
+    if not isinstance(record, (tuple, list)):
+        return None
+    values: dict[str, object] = {}
+    for item in record:
+        if not isinstance(item, (tuple, list)) or len(item) != 2 or not isinstance(item[0], str):
+            return None
+        values[item[0]] = item[1]
+    return values
+
+
+def _direct_stack_move_record_kind_8616(values: object) -> DirectStackMoveSourceKind8616 | None:
+    """Return the source kind a record proves: the enum, its name or its value; nothing else."""
+    if not isinstance(values, dict):
+        return None
+    kind = values.get("source_kind")
+    if isinstance(kind, DirectStackMoveSourceKind8616):
+        return kind
+    if not isinstance(kind, str):
+        return None
+    for member in DirectStackMoveSourceKind8616:
+        if kind in (member.name, member.value):
+            return member
+    return None
 
 
 @dataclasses.dataclass(frozen=True, )

@@ -23,13 +23,58 @@ import os
 from types import SimpleNamespace
 
 import cython
-from capstone import CS_AC_WRITE
+from capstone import CS_AC_READ, CS_AC_WRITE
 from capstone.x86_const import (
+    X86_GRP_CALL,
+    X86_GRP_INT,
+    X86_GRP_IRET,
+    X86_GRP_JUMP,
+    X86_GRP_PRIVILEGE,
+    X86_GRP_RET,
     X86_INS_ADD,
+    X86_INS_CMPSB,
+    X86_INS_CMPSD,
+    X86_INS_CMPSQ,
+    X86_INS_CMPSW,
     X86_INS_DEC,
+    X86_INS_ENTER,
     X86_INS_INC,
+    X86_INS_INSB,
+    X86_INS_INSD,
+    X86_INS_INSW,
+    X86_INS_LEAVE,
+    X86_INS_LODSB,
+    X86_INS_LODSD,
+    X86_INS_LODSQ,
+    X86_INS_LODSW,
     X86_INS_MOV,
+    X86_INS_MOVSB,
+    X86_INS_MOVSD,
+    X86_INS_MOVSQ,
+    X86_INS_MOVSW,
+    X86_INS_OUTSB,
+    X86_INS_OUTSD,
+    X86_INS_OUTSW,
+    X86_INS_POP,
+    X86_INS_POPAL,
+    X86_INS_POPAW,
+    X86_INS_POPF,
+    X86_INS_POPFD,
+    X86_INS_PUSH,
+    X86_INS_PUSHAL,
+    X86_INS_PUSHAW,
+    X86_INS_PUSHF,
+    X86_INS_PUSHFD,
+    X86_INS_SCASB,
+    X86_INS_SCASD,
+    X86_INS_SCASQ,
+    X86_INS_SCASW,
+    X86_INS_STOSB,
+    X86_INS_STOSD,
+    X86_INS_STOSQ,
+    X86_INS_STOSW,
     X86_INS_SUB,
+    X86_INS_XLATB,
     X86_OP_IMM,
     X86_OP_MEM,
     X86_OP_REG,
@@ -543,7 +588,12 @@ def _direct_stack_write_inventory_8616(
     project: StructuredAstValue,
     function: StructuredAstValue,
 ) -> DirectStackWriteInventory8616:
-    """Inventory exact decoded instructions and their explicit BP writes."""
+    """Inventory exact decoded instructions, their explicit BP writes and their classes.
+
+    The instruction classes come from Capstone's typed metadata, never from the
+    rendered mnemonic: an instruction transfers control through its groups, and
+    the stack and string forms reach memory without a BP-relative operand.
+    """
     access: object
     ins_addr: object
     insn: object
@@ -558,6 +608,11 @@ def _direct_stack_write_inventory_8616(
     decoded_instruction_addrs: set[cython.longlong] = set()
     write_sites: list[DirectStackWriteSite8616] = []
     unknown_write_sites: list[DirectStackWriteSite8616] = []
+    read_sites: list[DirectStackWriteSite8616] = []
+    barrier_addrs: set[cython.longlong] = set()
+    target_addrs: set[cython.longlong] = set()
+    unresolved_branch_addrs: set[cython.longlong] = set()
+    classes_complete = True
     classified = 0
     for wrapper in wrappers:
         insn = getattr(wrapper, "insn", wrapper)
@@ -565,6 +620,8 @@ def _direct_stack_write_inventory_8616(
         if not isinstance(ins_addr, int):
             continue
         decoded_instruction_addrs.add(ins_addr)
+        if not _classify_decoded_instruction_8616(insn, ins_addr, barrier_addrs, target_addrs, unresolved_branch_addrs):
+            classes_complete = False
         operands = _boundary_tuple_8616(getattr(insn, "operands", ()) or ())
         for operand in operands:
             slot = _stack_mem_operand_offset_width_8616(operand)
@@ -578,6 +635,8 @@ def _direct_stack_write_inventory_8616(
                 write_sites.append(site)
             else:
                 unknown_write_sites.append(site)
+                if isinstance(access, int) and access & CS_AC_READ:
+                    read_sites.append(site)
     normalized_write_sites = tuple(
         sorted(
             set(write_sites),
@@ -599,7 +658,122 @@ def _direct_stack_write_inventory_8616(
         classified_fact_count=classified,
         materialized_count=len(normalized_write_sites),
         failure_count=len(normalized_unknown_sites),
+        instruction_classes_complete=classes_complete,
+        read_sites=tuple(sorted(set(read_sites), key=lambda site: (site.ins_addr, site.dst_offset, site.width))),
+        execution_barrier_addrs=frozenset(barrier_addrs),
+        branch_target_addrs=frozenset(target_addrs),
+        unresolved_branch_addrs=frozenset(unresolved_branch_addrs),
     )
+
+
+#: Capstone groups whose instruction transfers control before the next decoded instruction.
+_CONTROL_TRANSFER_GROUPS_8616: frozenset[int] = frozenset(
+    {
+        X86_GRP_CALL,
+        X86_GRP_INT,
+        X86_GRP_IRET,
+        X86_GRP_JUMP,
+        X86_GRP_PRIVILEGE,
+        X86_GRP_RET,
+    }
+)
+#: Capstone instruction ids whose memory access has no explicit BP-relative operand:
+#: the stack pushes and pops and the string forms that write through SP, SI or DI.
+_IMPLICIT_MEMORY_INSTRUCTIONS_8616: frozenset[int] = frozenset(
+    {
+        X86_INS_PUSH,
+        X86_INS_PUSHAL,
+        X86_INS_PUSHAW,
+        X86_INS_PUSHF,
+        X86_INS_PUSHFD,
+        X86_INS_POP,
+        X86_INS_POPAL,
+        X86_INS_POPAW,
+        X86_INS_POPF,
+        X86_INS_POPFD,
+        X86_INS_ENTER,
+        X86_INS_LEAVE,
+        X86_INS_MOVSB,
+        X86_INS_MOVSW,
+        X86_INS_MOVSD,
+        X86_INS_MOVSQ,
+        X86_INS_STOSB,
+        X86_INS_STOSW,
+        X86_INS_STOSD,
+        X86_INS_STOSQ,
+        X86_INS_LODSB,
+        X86_INS_LODSW,
+        X86_INS_LODSD,
+        X86_INS_LODSQ,
+        X86_INS_SCASB,
+        X86_INS_SCASW,
+        X86_INS_SCASD,
+        X86_INS_SCASQ,
+        X86_INS_CMPSB,
+        X86_INS_CMPSW,
+        X86_INS_CMPSD,
+        X86_INS_CMPSQ,
+        X86_INS_INSB,
+        X86_INS_INSW,
+        X86_INS_INSD,
+        X86_INS_OUTSB,
+        X86_INS_OUTSW,
+        X86_INS_OUTSD,
+        X86_INS_XLATB,
+    }
+)
+#: Sentinel for a branch whose decoded operands state no direct target.
+_UNRESOLVED_BRANCH_8616: object = object()
+
+
+@cython.ccall
+def _classify_decoded_instruction_8616(
+    insn: StructuredAstValue,
+    ins_addr: cython.longlong,
+    barrier_addrs: set,
+    target_addrs: set,
+    unresolved_branch_addrs: set,
+) -> cython.bint:
+    """Classify one decoded instruction into the inventory's sets.
+
+    Return whether the instruction exposed the typed metadata the classes are
+    derived from; an instruction without it leaves every set unchanged.
+    """
+    # Dynamic Capstone boundary: group, id and operand metadata of a decoded third-party instruction.
+    if getattr(insn, "groups", None) is None or getattr(insn, "id", None) is None:
+        return False
+    if _instruction_is_execution_barrier_8616(insn):
+        barrier_addrs.add(ins_addr)
+    target = _direct_branch_target_8616(insn)
+    if target is _UNRESOLVED_BRANCH_8616:
+        unresolved_branch_addrs.add(ins_addr)
+    elif isinstance(target, int):
+        target_addrs.add(target)
+    return True
+
+
+@cython.ccall
+def _instruction_is_execution_barrier_8616(insn: StructuredAstValue) -> cython.bint:
+    """Return whether an instruction transfers control or reaches memory without a BP operand."""
+    # Dynamic Capstone boundary: group and id metadata of a decoded third-party instruction.
+    for group in getattr(insn, "groups", ()) or ():
+        if group in _CONTROL_TRANSFER_GROUPS_8616:
+            return True
+    return getattr(insn, "id", None) in _IMPLICIT_MEMORY_INSTRUCTIONS_8616
+
+
+@cython.ccall
+def _direct_branch_target_8616(insn: StructuredAstValue) -> object:
+    """Return a branch's direct target, ``_UNRESOLVED_BRANCH_8616`` when it states none, else ``None``."""
+    # Dynamic Capstone boundary: group and operand metadata of a decoded third-party instruction.
+    groups = getattr(insn, "groups", ()) or ()
+    if X86_GRP_JUMP not in groups and X86_GRP_CALL not in groups:
+        return None
+    for operand in getattr(insn, "operands", ()) or ():
+        if getattr(operand, "type", None) == X86_OP_IMM:
+            target = getattr(operand, "imm", None)
+            return target if isinstance(target, int) else _UNRESOLVED_BRANCH_8616
+    return _UNRESOLVED_BRANCH_8616
 
 
 @cython.ccall
