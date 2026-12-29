@@ -11,13 +11,14 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import dataclasses
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import field
 from typing import Any, Protocol, cast
 
+import cython
 from angr.errors import SimEngineError, SimTranslationError
 
 from inertia.frontend.x86_16.declared_function_entry import (
@@ -48,8 +49,6 @@ from .branch_target_return import (
     terminal_ax_return_effect_8616,
 )
 from .return_effect_operands import _self_preserved_register_8616
-import dataclasses
-import operator
 
 __all__ = [
     "TerminalAxReturnEvidence8616",
@@ -78,11 +77,13 @@ class _TerminalAxScanState8616:
     """One finite typed transfer state at a function block entry."""
 
     block_addr: cython.longlong
+    start_index: cython.longlong
     lanes: TerminalAxReturnLane8616
     dx_ax_pair_proven: cython.bint
     call_output_lanes: TerminalAxReturnLane8616
     local_definition_lanes: TerminalAxReturnLane8616
     local_pointer_output_lanes: TerminalAxReturnLane8616
+    dx_mov_ready: cython.bint
 
 
 @cython.ccall
@@ -239,6 +240,9 @@ class _LaneFlow8616:
     call_output_lanes: TerminalAxReturnLane8616
     local_definition_lanes: TerminalAxReturnLane8616
     local_pointer_output_lanes: TerminalAxReturnLane8616
+    #: DX was last written by a plain ``mov`` and nothing since touched DX:AX,
+    #: so a following ``mov`` into AX completes the pair whatever the order.
+    dx_mov_ready: cython.bint
 
     @cython.ccall
     def snapshot(self) -> _LaneFlow8616:
@@ -249,6 +253,7 @@ class _LaneFlow8616:
             self.call_output_lanes,
             self.local_definition_lanes,
             self.local_pointer_output_lanes,
+            self.dx_mov_ready,
         )
 
 
@@ -262,6 +267,8 @@ class _TerminalAxEvidenceScan8616:
     explicit_restore_sites: object
     terminal_states: object = field(default_factory=set)
     visited_states: object = field(default_factory=set)
+    instruction_positions: object = field(default_factory=dict)
+    instruction_positions_complete: cython.bint = False
     raw_fact_count: cython.longlong = 0
     normalized_fact_count: cython.longlong = 0
     classified_fact_count: cython.longlong = 0
@@ -291,9 +298,9 @@ class _TerminalAxEvidenceScan8616:
         self.failure_count += 1
 
     @cython.ccall
-    def _block_instructions(self, block_addr: cython.longlong) -> object:
+    def _block_instructions(self, block_addr: cython.longlong) -> tuple[object, ...]:
         """Return decoded instructions for one block or empty on refusal."""
-        insns: object
+        insns: tuple[object, ...] | None
         insns = self.decoded_by_block.get(block_addr)
         if insns is not None:
             return insns
@@ -308,23 +315,43 @@ class _TerminalAxEvidenceScan8616:
     @cython.ccall
     def scan(self, block_addr: cython.longlong, flow: _LaneFlow8616) -> None:
         """Propagate one finite typed state once through an entry-reachable block."""
+        self.scan_from(block_addr, 0, flow)
+
+    @cython.ccall
+    def scan_from(
+        self,
+        block_addr: cython.longlong,
+        start_index: cython.longlong,
+        flow: _LaneFlow8616,
+    ) -> None:
+        """Propagate one finite typed state once through a block from one of its instructions.
+
+        A direct jump may target an instruction inside a block the block set did
+        not split there; the machine continues at that instruction, and so does
+        the scan.
+        """
+        index: cython.longlong
         insn: object
+        insns: tuple[object, ...]
         state = _TerminalAxScanState8616(
             block_addr,
+            start_index,
             flow.lanes,
             flow.dx_ax_pair_proven,
             flow.call_output_lanes,
             flow.local_definition_lanes,
             flow.local_pointer_output_lanes,
+            flow.dx_mov_ready,
         )
         if state in self.visited_states:
             return
         self.visited_states.add(state)
         insns = self._block_instructions(block_addr)
-        if not insns:
+        if not insns or start_index >= len(insns):
             self._record_failure()
             return
-        for insn in insns:
+        for index in range(start_index, len(insns)):
+            insn = insns[index]
             effect = terminal_ax_return_effect_8616(insn)
             ax_use = terminal_ax_use_8616(insn)
             mnemonic = str(cast(Any, _inner_instruction_8616(insn)).mnemonic or "").lower()
@@ -350,6 +377,7 @@ class _TerminalAxEvidenceScan8616:
             flow.call_output_lanes = TerminalAxReturnLane8616.WORD
             flow.local_definition_lanes = TerminalAxReturnLane8616.NONE
             flow.local_pointer_output_lanes = TerminalAxReturnLane8616.NONE
+            flow.dx_mov_ready = False
             return False
         written_register = _written_register_8616(insn, effect.dst_reg)
         if _instruction_address_8616(insn) in self.explicit_restore_sites:
@@ -369,8 +397,10 @@ class _TerminalAxEvidenceScan8616:
             flow.local_definition_lanes = TerminalAxReturnLane8616.NONE
             flow.local_pointer_output_lanes = TerminalAxReturnLane8616.NONE
             flow.dx_ax_pair_proven = False
+            flow.dx_mov_ready = False
         elif written_register == "dx":
             flow.dx_ax_pair_proven = False
+            flow.dx_mov_ready = False
 
     @staticmethod
     def _apply_write(
@@ -395,15 +425,26 @@ class _TerminalAxEvidenceScan8616:
                 and effect.mem_disp < 0
             ):
                 flow.local_definition_lanes |= written
-            flow.dx_ax_pair_proven = False
+            if mnemonic != "mov":
+                # Any other AX writer (mul, div, xchg, ...) may rewrite DX as well.
+                flow.dx_mov_ready = False
+            # A DX written first by a plain mov depends on no flag and on no
+            # AX value: the order of the two moves does not matter.
+            flow.dx_ax_pair_proven = (
+                flow.dx_mov_ready
+                and operator.eq(mnemonic, "mov")
+                and operator.eq(flow.lanes & ~flow.call_output_lanes, TerminalAxReturnLane8616.WORD)
+            )
         elif written_register == "dx":
             explicit_lanes = flow.lanes & ~flow.call_output_lanes
+            flow.dx_mov_ready = operator.eq(mnemonic, "mov")
             flow.dx_ax_pair_proven = (
                 operator.eq(explicit_lanes, TerminalAxReturnLane8616.WORD)
                 and mnemonic in {"adc", "mov", "sbb"}
             )
-        elif flow.dx_ax_pair_proven and not _preserves_terminal_return_storage_8616(insn, mnemonic):
+        elif not _preserves_terminal_return_storage_8616(insn, mnemonic):
             flow.dx_ax_pair_proven = False
+            flow.dx_mov_ready = False
 
     @staticmethod
     def _apply_use(ax_use: TerminalAxUse8616, flow: _LaneFlow8616) -> None:
@@ -432,9 +473,7 @@ class _TerminalAxEvidenceScan8616:
             return True
         if mnemonic in {"jmp", "ljmp"}:
             target = _direct_jump_target_8616(insn)
-            if isinstance(target, int) and target in self.block_addrs:
-                self.scan(target, flow.snapshot())
-            else:
+            if not self._scan_successor(target, flow.snapshot()):
                 self._record_failure()
             return True
         if mnemonic in _CONDITIONAL_BRANCHES_8616:
@@ -442,12 +481,46 @@ class _TerminalAxEvidenceScan8616:
             fallthrough = _instruction_fallthrough_8616(insn)
             successors = tuple(dict.fromkeys((target, fallthrough)))
             for successor in successors:
-                if isinstance(successor, int) and successor in self.block_addrs:
-                    self.scan(successor, flow.snapshot())
-                else:
+                if not self._scan_successor(successor, flow.snapshot()):
                     self._record_failure()
             return True
         return False
+
+    @cython.ccall
+    def _scan_successor(self, address: object, flow: _LaneFlow8616) -> cython.bint:
+        """Continue the scan at a branch successor; return ``False`` when it is no instruction."""
+        position: tuple[cython.longlong, cython.longlong] | None
+        if not isinstance(address, int):
+            return False
+        if address in cast(frozenset[int], self.block_addrs):
+            self.scan_from(address, 0, flow)
+            return True
+        position = self._instruction_position(address)
+        if position is None:
+            return False
+        self.scan_from(position[0], position[1], flow)
+        return True
+
+    @cython.ccall
+    def _instruction_position(self, address: cython.longlong) -> tuple[cython.longlong, cython.longlong] | None:
+        """Return the block and index of a decoded instruction inside a known block."""
+        index: cython.longlong
+        block_addr: cython.longlong
+        insns: tuple[object, ...]
+        positions = cast(dict[int, tuple[int, int]], self.instruction_positions)
+        position = positions.get(address)
+        if position is not None:
+            return position
+        if self.instruction_positions_complete:
+            return None
+        for block_addr in sorted(cast(frozenset[int], self.block_addrs)):
+            insns = self._block_instructions(block_addr)
+            for index in range(len(insns)):
+                ins_address = _instruction_address_8616(insns[index])
+                if isinstance(ins_address, int) and ins_address not in positions:
+                    positions[ins_address] = (block_addr, index)
+        self.instruction_positions_complete = True
+        return positions.get(address)
 
     @cython.ccall
     def _propagate_fallthrough(self, last_insn: object, flow: _LaneFlow8616) -> None:
@@ -505,6 +578,7 @@ def _collect_terminal_ax_return_evidence_uncached_8616(
             TerminalAxReturnLane8616.NONE,
             TerminalAxReturnLane8616.NONE,
             TerminalAxReturnLane8616.NONE,
+            False,
         ),
     )
     return TerminalAxReturnEvidence8616(

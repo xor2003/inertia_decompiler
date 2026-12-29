@@ -546,3 +546,97 @@ def test_self_preserved_register_accepts_only_value_keeping_masks() -> None:
     for code in changing:
         (insn,) = _decode_8616(code)
         assert _self_preserved_register_8616(insn, insn.mnemonic, tuple(insn.operands)) is None
+
+
+def _decoded_census_at(code: bytes, base: int, block_offsets: tuple[int, ...]) -> TerminalAxReturnEvidence8616:
+    """Collect the terminal census of one body decoded at ``base`` over its block offsets."""
+    from inertia.cli.project_loading import _build_project_from_bytes
+
+    project = _build_project_from_bytes(code, base_addr=base, entry_point=base)
+    function = SimpleNamespace(addr=base, block_addrs_set={base + offset for offset in block_offsets})
+    return collect_terminal_ax_return_evidence_8616(project, function)
+
+
+# push bp; mov bp,sp; mov ax,[bp+6]; mov dx,[bp+4]; cmp ax,[bp+0xa]; jl 0x222f; jne 0x2227;
+# cmp dx,[bp+8]; jb 0x222f; mov dx,[bp+6]; mov ax,[bp+4]; jmp 0x2237; mov dx,[bp+0xa];
+# mov ax,[bp+8]; jmp 0x222d; pop bp; ret
+_SELECT_MAX_BODY_8616 = bytes.fromhex("558bec8b46068b56043b460a7c0f75053b560872088b56068b4604eb088b560a8b4608ebf65dc3")
+# The block set the CFG hands over: no block starts at the `jmp 0x2237` (0x222d)
+# that the second tail jumps to.
+_SELECT_MAX_BLOCK_OFFSETS_8616 = (0x0, 0xE, 0x10, 0x15, 0x1D, 0x25)
+
+
+def test_dx_then_ax_stack_moves_prove_the_wide_return() -> None:
+    """Borland returns a 32-bit value with `mov dx,high` before `mov ax,low`."""
+    evidence = _decoded_census_at(_SELECT_MAX_BODY_8616, 0x2212, _SELECT_MAX_BLOCK_OFFSETS_8616)
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset({TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, True)})
+    assert evidence.proves_wide_return is True
+
+
+def test_dx_then_ax_byte_moves_complete_the_pair() -> None:
+    """The AX word written by two byte moves after a DX move is still a full carrier."""
+    body = bytes.fromhex("8b56068a46048a6605c3")  # mov dx,[bp+6]; mov al,[bp+4]; mov ah,[bp+5]; ret
+
+    evidence = _decoded_census_at(body, 0x1000, (0x0,))
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset({TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, True)})
+    assert evidence.proves_wide_return is True
+
+
+def test_carry_dependent_dx_does_not_pair_with_a_later_ax_move() -> None:
+    """`adc dx` depends on the AX it followed: an AX rewritten afterwards is no pair."""
+    body = bytes.fromhex("034604135606b80100c3")  # add ax,[bp+4]; adc dx,[bp+6]; mov ax,1; ret
+
+    evidence = _decoded_census_at(body, 0x1000, (0x0,))
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset({TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, False)})
+    assert evidence.proves_wide_return is False
+
+
+def test_ax_writer_that_may_rewrite_dx_ends_the_pair() -> None:
+    """`mul`, `div` and `xchg` write AX and may write DX: they end a DX written first."""
+    for tail in ("f7e3", "f7f3", "92"):  # mul bx; div bx; xchg ax,dx
+        body = bytes.fromhex("8b5606") + bytes.fromhex(tail) + bytes.fromhex("c3")
+
+        evidence = _decoded_census_at(body, 0x1000, (0x0,))
+
+        assert evidence.complete is True
+        assert evidence.proves_wide_return is False
+        assert consistent_terminal_return_storage_8616(evidence) is not TerminalReturnStorage8616.DX_AX
+
+
+def test_instruction_between_the_moves_keeps_the_pair_unproven() -> None:
+    """Only an epilogue form may sit between the two moves: `push bx` ends the DX."""
+    body = bytes.fromhex("8b5606538b4604c3")  # mov dx,[bp+6]; push bx; mov ax,[bp+4]; ret
+
+    evidence = _decoded_census_at(body, 0x1000, (0x0,))
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset({TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, False)})
+    assert evidence.proves_wide_return is False
+
+
+def test_direct_jump_into_a_block_continues_at_that_instruction() -> None:
+    """A jump to an instruction inside a block is followed; the block need not be split."""
+    # mov dx,[bp+6]; mov ax,[bp+4]; jmp 0x1010; mov dx,[bp+0xa]; mov ax,[bp+8]; jmp 0x1006; ret
+    body = bytes.fromhex("8b56068b4604eb088b560a8b4608ebf6c3")
+    evidence = _decoded_census_at(body, 0x1000, (0x0, 0x8, 0x10))
+
+    assert evidence.complete is True
+    assert evidence.storage_states == frozenset({TerminalReturnStorageState8616(TerminalAxReturnLane8616.WORD, True)})
+    assert evidence.proves_wide_return is True
+
+
+def test_direct_jump_inside_an_instruction_is_a_failure() -> None:
+    """A target that is no instruction boundary proves nothing and is counted."""
+    # mov dx,[bp+6]; mov ax,[bp+4]; jmp 0x1001 (inside the first move); ret
+    body = bytes.fromhex("8b56068b4604ebf9c3")
+    evidence = _decoded_census_at(body, 0x1000, (0x0, 0x8))
+
+    assert evidence.complete is False
+    assert evidence.proves_wide_return is False
+    assert evidence.failure_count == 1
