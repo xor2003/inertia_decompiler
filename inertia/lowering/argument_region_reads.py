@@ -8,7 +8,9 @@ unified variable at the argument load's instruction. The caller pushed the
 argument bytes, the interface materialized a parameter per exact offset, and
 the machine load at that offset is the parameter's value — so such a read
 becomes the parameter expression. A read whose instruction loads no
-argument-region address, or an offset without a parameter, stays unchanged.
+argument-region address, an offset without a parameter, and a read whose
+variable is itself an argument byte (it already names the caller-pushed byte it
+reads) stay unchanged.
 Consumes alias, widening, and typed facts, including the attached IR artifact.
 Do not recover semantics from COD, source, assembly, or rendered C text.
 """
@@ -49,7 +51,8 @@ class ArgumentRegionReadStats8616:
     ``normalized`` those whose instruction machine-loads an argument-region
     byte, ``classified`` those with a parameter at the loaded offset,
     ``materialized`` the reads replaced, and ``failure`` the classified ones
-    the tree kept.
+    the tree kept. ``argument_slot`` counts normalized reads whose variable is
+    itself a caller-pushed argument byte; they keep their own argument.
     """
 
     raw_fact_count: int = 0
@@ -57,12 +60,14 @@ class ArgumentRegionReadStats8616:
     classified_fact_count: int = 0
     materialized_count: int = 0
     failure_count: int = 0
+    argument_slot_count: int = 0
 
     @property
     def closed(self) -> cython.bint:
         """Return whether every classified read was materialized or failed."""
         return bool(
             0 <= self.classified_fact_count <= self.normalized_fact_count <= self.raw_fact_count
+            and 0 <= self.argument_slot_count <= self.normalized_fact_count - self.classified_fact_count
             and operator.eq(
                 self.classified_fact_count,
                 self.materialized_count + self.failure_count,
@@ -173,6 +178,18 @@ def _lhs_node_ids_8616(root: object) -> set:
     }
 
 
+def _is_argument_slot_read_8616(variable: SimStackVariable, codegen: object) -> cython.bint:
+    """Return whether the read's stack variable is itself a caller-pushed argument byte.
+
+    Such a variable already names the byte the caller pushed at an exact
+    machine-BP offset, so the read keeps that argument: an instruction that
+    loads another argument's byte does not redefine it, whether the read is
+    that instruction's own load or only inherited a consumer's address.
+    """
+    offset = machine_bp_offset_for_stack_variable_8616(codegen, variable)
+    return isinstance(offset, int) and offset >= _FIRST_ARGUMENT_OFFSET_8616
+
+
 def _redirect_target_8616(
     node: structured_c.CVariable, loaded: tuple, codegen: object, parameters: dict,
 ) -> object:
@@ -219,6 +236,9 @@ def _collect_replacements_8616(
         if not loaded:
             continue
         stats.normalized_fact_count += 1
+        if _is_argument_slot_read_8616(node.variable, codegen):
+            stats.argument_slot_count += 1
+            continue
         target = _redirect_target_8616(node, loaded, codegen, parameters)
         if target is None:
             continue
@@ -233,7 +253,8 @@ def redirect_argument_region_reads_8616(codegen: object) -> ArgumentRegionReadSt
     The machine loads an argument-region byte at the read's instruction; the
     interface materialized a parameter per exact offset; so the read is the
     parameter's value, and the unified variable that also covers a frame spill
-    byte must not be read there. Every other read stays unchanged.
+    byte must not be read there. A read whose variable is itself an argument
+    byte keeps that argument. Every other read stays unchanged.
     """
     stats = ArgumentRegionReadStats8616()
     # Dynamic third-party angr codegen boundary: the function, its tree and the

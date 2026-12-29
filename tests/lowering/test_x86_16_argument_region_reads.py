@@ -1,7 +1,8 @@
 """Layer: Types/Lowering tests.
 Responsibility: a machine load at an argument-region byte that a unified spill variable
 swallowed renders as that byte's parameter; loads of the variable's own bytes, loads
-without a parameter, and writes stay unchanged.
+without a parameter, writes, and reads of an argument byte at another argument's load
+stay unchanged.
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ class _Codegen:
         self.show_casts = False
         self.use_compound_assignments = False
         self.const_formats = {}
+        self.cfunc: SimpleNamespace = SimpleNamespace()
+        self._inertia_vex_ir_artifact: IRFunctionArtifact | None = None
 
 
 def _param(codegen: _Codegen, name: str, offset: int) -> CVariable:
@@ -244,3 +247,69 @@ def test_adjacent_formals_from_same_word_load_keep_distinct_bytes() -> None:
     stats = redirect_argument_region_reads_8616(codegen)
     assert stats.materialized_count == 0
     assert root.statements[0].rhs.lhs is spill
+
+
+def _two_arguments(codegen: _Codegen) -> tuple[CVariable, CVariable]:
+    """Parameters at BP+4 and BP+6; the instruction at 0x1F8B machine-loads BP+6."""
+    codegen._inertia_vex_ir_artifact = _artifact((0x1F8B, "LOAD", 6))
+    return _param(codegen, "arg_4", 4), _param(codegen, "arg_6", 6)
+
+
+def test_an_argument_read_keeps_its_argument_at_another_arguments_load() -> None:
+    """mix_uc: the BP+4 byte is consumed where the machine loads BP+6."""
+    codegen = _Codegen()
+    first, second = _two_arguments(codegen)
+    consumed = CVariable(
+        SimStackVariable(4, 1, base="bp", name="arg_4"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    xor = CBinaryOp(
+        "Xor",
+        consumed,
+        second,
+        tags={"ins_addr": 0x1F8B, "vex_block_addr": 0x1F84},
+        codegen=codegen,
+    )
+    root = CStatements(
+        [CAssignment(_param(codegen, "saved", -8), xor, codegen=codegen)],
+        codegen=codegen,
+    )
+    codegen.cfunc = SimpleNamespace(
+        addr=0x1F84,
+        statements=root,
+        arg_list=[first, second],
+        functy=None,
+        prototype=None,
+    )
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.changed is False and stats.materialized_count == 0
+    # Both reads are argument bytes: the loaded one and the consumed one.
+    assert stats.classified_fact_count == 0 and stats.argument_slot_count == 2
+    assert stats.closed is True
+    [statement] = root.statements
+    assert statement.rhs.lhs is consumed and statement.rhs.rhs is second
+
+
+def test_the_swallowed_spill_is_redirected_beside_a_kept_argument_read() -> None:
+    """The frame spill the load swallowed becomes the parameter; the argument read stays."""
+    codegen, root, _spill, _parameter = _world(((0x226C, "LOAD", 6),))
+    second = _param(codegen, "other", 6)
+    codegen.cfunc.arg_list.append(second)
+    kept = CVariable(
+        SimStackVariable(4, 1, base="bp", name="local"),
+        variable_type=SimTypeShort(False),
+        codegen=codegen,
+    )
+    read = root.statements[0].rhs
+    root.statements[0].rhs = CBinaryOp("Xor", read, kept, tags=dict(read.tags), codegen=codegen)
+
+    stats = redirect_argument_region_reads_8616(codegen)
+
+    assert stats.raw_fact_count == 2 and stats.normalized_fact_count == 2
+    assert stats.classified_fact_count == stats.materialized_count == 1
+    assert stats.argument_slot_count == 1 and stats.failure_count == 0
+    assert stats.closed is True
+    assert root.statements[0].rhs.lhs.lhs is second and root.statements[0].rhs.rhs is kept
