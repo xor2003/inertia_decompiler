@@ -22,7 +22,7 @@ from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 import inertia.structuring.condition_materialization as condition_materialization
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.ir.condition_ir import ConditionIR, ConditionRegisterBindingIR
+from inertia.ir.condition_ir import ConditionIR, ConditionOp, ConditionRegisterBindingIR
 from inertia.ir.core import IRValue, MemSpace
 from inertia.lowering.call_output_stack_objects import (
     WideCallReturnConditionResult8616,
@@ -40,6 +40,7 @@ class _Codegen:
         self._next_idx = 0
         self.project = SimpleNamespace(arch=Arch86_16())
         self.cstyle_null_cmp = False
+        self.cfunc: object = None
 
     def next_idx(self, _name):
         self._next_idx += 1
@@ -800,6 +801,135 @@ def test_structuring_tags_matched_comparison_that_needs_no_projection() -> None:
     after = classify_condition_evidence_closure_8616(root, (condition,), {})
     assert after.complete
     assert after.materialized_keys == frozenset({(0x20EF, 0x20EA)})
+
+
+def _own_block_compare_fact_8616(op: ConditionOp) -> ConditionIR:
+    """A compare of two values with proven constant bindings; the JCC opens its own block."""
+    return ConditionIR(
+        op=op,
+        lhs=IRValue(MemSpace.CONST, const=0x2A, size=2),
+        rhs=IRValue(MemSpace.CONST, const=0x10, size=2),
+        width_bits=16,
+        source=("cmp", "jcc"),
+        src_insn=0x2220,
+        block_addr=0x2220,
+        producer_insn=0x221B,
+        taken_target=0x2227,
+        fallthrough_target=0x2222,
+    )
+
+
+def _carrier_tree_8616(codegen: _Codegen, *comparisons: CBinaryOp) -> CStatements:
+    """One assignment per comparison, under a carrier register."""
+    assignments = []
+    for index, comparison in enumerate(comparisons):
+        carrier = CVariable(
+            SimRegisterVariable(0, 2, ident=f"ir_b{index}", region=0x2000, name=f"b{index}"),
+            codegen=codegen,
+        )
+        assignments.append(CAssignment(carrier, comparison, codegen=codegen))
+    root = CStatements(assignments, codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x2212, statements=root)
+    return root
+
+
+def _constant_8616(codegen: _Codegen, value: int) -> CConstant:
+    return CConstant(value, SimTypeShort(False), codegen=codegen)
+
+
+def _flag_test_8616(codegen: _Codegen) -> CBinaryOp:
+    """The packed-flags bit test a JCC leaves when its predicate is not typed."""
+    flags = CVariable(SimRegisterVariable(0, 2, ident="ir_flags", region=0x2000, name="flags"), codegen=codegen)
+    return CBinaryOp(
+        "CmpEQ",
+        CBinaryOp("And", flags, _constant_8616(codegen, 64), codegen=codegen),
+        _constant_8616(codegen, 0),
+        codegen=codegen,
+        tags={"ins_addr": 0x2220, "vex_block_addr": 0x2220},
+    )
+
+
+def test_structuring_retypes_the_flag_test_of_a_jcc_that_opens_its_own_block() -> None:
+    """Borland `cmp hi; jl; jne`: the `jne` keeps a packed-flags bit test.
+
+    The `jne` at 0x2220 opens its own block and shares its producer with the
+    `jl` before it, so its C predicate stays the flags bit test. The node
+    carries the JCC's exact key; the typed fact is the branch meaning and
+    replaces the node in taken sense, keeping its identity.
+    """
+    from inertia.structuring.condition_evidence_closure import (
+        classify_condition_evidence_closure_8616,
+    )
+
+    codegen = _Codegen()
+    comparison = _flag_test_8616(codegen)
+    root = _carrier_tree_8616(codegen, comparison)
+    condition = _own_block_compare_fact_8616("ne")
+    assert not classify_condition_evidence_closure_8616(root, (condition,), {}).complete
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (condition,),
+    )
+
+    assert comparison.op == "CmpNE"
+    assert isinstance(comparison.lhs, CConstant) and comparison.lhs.value == 0x2A
+    assert isinstance(comparison.rhs, CConstant) and comparison.rhs.value == 0x10
+    assert comparison.tags["typed_condition"] is True
+    assert comparison.tags["ins_addr"] == 0x2220 and comparison.tags["vex_block_addr"] == 0x2220
+    assert comparison.tags["condition_producer_insn"] == 0x221B
+    assert stats == condition_materialization.SameBlockConditionRegisterProjectionStats8616(
+        raw_fact_count=1,
+        normalized_fact_count=1,
+        classified_fact_count=1,
+        materialized_count=1,
+        changed_count=1,
+    )
+    assert classify_condition_evidence_closure_8616(root, (condition,), {}).complete
+
+
+def test_structuring_keeps_the_negated_operand_comparison_of_a_fact() -> None:
+    """The fact's own operands under the other operator are the negated sense."""
+    codegen = _Codegen()
+    comparison = CBinaryOp(
+        "CmpEQ",
+        _constant_8616(codegen, 0x2A),
+        _constant_8616(codegen, 0x10),
+        codegen=codegen,
+        tags={"ins_addr": 0x2220, "vex_block_addr": 0x2220},
+    )
+    root = _carrier_tree_8616(codegen, comparison)
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (_own_block_compare_fact_8616("ne"),),
+    )
+
+    assert comparison.op == "CmpEQ" and "typed_condition" not in comparison.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
+
+
+def test_structuring_keeps_two_flag_tests_that_share_one_jcc_key() -> None:
+    """Two comparison nodes under one key: which one is the predicate is not proved."""
+    codegen = _Codegen()
+    first = _flag_test_8616(codegen)
+    second = _flag_test_8616(codegen)
+    root = _carrier_tree_8616(codegen, first, second)
+
+    stats = condition_materialization.materialize_same_block_condition_register_projections_8616(
+        root,
+        codegen.project,
+        codegen,
+        (_own_block_compare_fact_8616("ne"),),
+    )
+
+    assert first.op == "CmpEQ" and second.op == "CmpEQ"
+    assert "typed_condition" not in first.tags and "typed_condition" not in second.tags
+    assert stats.materialized_count == 0 and stats.changed_count == 0
 
 
 def test_structuring_preserves_noncanonical_duplicate_instruction_surface(monkeypatch) -> None:

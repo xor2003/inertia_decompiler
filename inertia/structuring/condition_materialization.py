@@ -808,13 +808,125 @@ def _matching_conditions_for_node_8616(
 
 
 @cython.ccall
+def _comparison_operand_leaf_8616(operand: object) -> tuple:
+    """Return the variable or constant one comparison operand denotes, casts removed."""
+    while isinstance(operand, CTypeCast):
+        operand = operand.expr
+    if isinstance(operand, CVariable):
+        return "var", operand.variable
+    if isinstance(operand, CConstant):
+        return "const", operand.value
+    return ()
+
+
+@cython.ccall
+def _compares_the_facts_operands_8616(node: CBinaryOp, lowered: CBinaryOp) -> cython.bint:
+    """Return whether a comparison denotes the fact's own operands in either order."""
+    leaves = (
+        _comparison_operand_leaf_8616(node.lhs),
+        _comparison_operand_leaf_8616(node.rhs),
+    )
+    expected = (
+        _comparison_operand_leaf_8616(lowered.lhs),
+        _comparison_operand_leaf_8616(lowered.rhs),
+    )
+    if not leaves[0] or not leaves[1] or not expected[0] or not expected[1]:
+        return False
+    return bool(
+        operator.eq(leaves, expected) or (operator.eq(leaves[0], expected[1]) and operator.eq(leaves[1], expected[0]))
+    )
+
+
+@cython.ccall
+def _retype_flag_tests_8616(
+    flag_tests: list[tuple[CBinaryOp, ConditionIR, dict[str, object]]],
+    fact_matches: dict[cython.longlong, cython.longlong],
+    project: object,
+    codegen: object,
+    assignment_index: SameBlockRegisterAssignmentIndex8616 | None,
+) -> _ProjectionNodeDelta8616:
+    """Retype the deferred flag tests whose fact has exactly one comparison node."""
+    total = _ProjectionNodeDelta8616()
+    for node, condition, tags in flag_tests:
+        delta = _retype_flag_test_node_8616(
+            node,
+            condition,
+            tags,
+            operator.eq(fact_matches.get(id(condition), 0), 1),
+            project,
+            codegen,
+            assignment_index,
+        )
+        total.raw += delta.raw
+        total.normalized += delta.normalized
+        total.classified += delta.classified
+        total.materialized += delta.materialized
+        total.failure += delta.failure
+        total.changed += delta.changed
+    return total
+
+
+@cython.ccall
+def _retype_flag_test_node_8616(
+    node: CBinaryOp,
+    condition: ConditionIR,
+    tags: dict[str, object],
+    unique: cython.bint,
+    project: object,
+    codegen: object,
+    assignment_index: SameBlockRegisterAssignmentIndex8616 | None,
+) -> _ProjectionNodeDelta8616:
+    """Give a JCC's non-operand comparison node its typed taken condition.
+
+    A comparison node that carries the JCC's exact key under another operator
+    is the packed-flags bit test a JCC leaves when its predicate was not typed
+    (Borland `cmp hi; jl; jne`: the `jne` opens its own block and shares the
+    producer with the `jl`). The typed fact is the branch meaning, so the node
+    takes the lowered expression's operator, operands and origin tags and
+    keeps its identity. The fact's own operands under another operator are
+    the negated sense, and a second comparison under the same fact leaves the
+    predicate ambiguous: both stay unchanged.
+    """
+    delta = _ProjectionNodeDelta8616()
+    if not unique:
+        return delta
+    lowered = materialize_condition_ir_expression_8616(
+        project,
+        codegen,
+        condition,
+        assignment_index=assignment_index,
+    )
+    if not isinstance(lowered, CBinaryOp) or _compares_the_facts_operands_8616(node, lowered):
+        return delta
+    delta.raw += 1
+    delta.normalized += 1
+    delta.classified += 1
+    node.op = lowered.op
+    node.lhs = lowered.lhs
+    node.rhs = lowered.rhs
+    origin = condition_origin_tags_8616(condition)
+    if not isinstance(origin, dict):
+        raise TypeError("condition origin tags are not a mapping")
+    merged = dict(tags)
+    merged.update(origin)
+    node.tags = merged
+    delta.materialized += 1
+    delta.changed += 1
+    return delta
+
+
+@cython.ccall
 def materialize_same_block_condition_register_projections_8616(
     root: object,
     project: object,
     codegen: object,
     conditions: object,
 ) -> SameBlockConditionRegisterProjectionStats8616:
-    """Replay exact same-block register projections into typed comparisons."""
+    """Replay exact same-block register projections into typed comparisons.
+
+    A comparison node that carries a JCC's exact key under another operator is
+    the JCC's flag test; it takes the typed condition in taken sense.
+    """
     tags: object
     condition: object
     node: object
@@ -828,10 +940,11 @@ def materialize_same_block_condition_register_projections_8616(
                 [],
             ).append(condition)
             conditions_by_block.setdefault(condition.block_addr, []).append(condition)
-
     raw_count = normalized_count = classified_count = 0
     materialized_count = failure_count = changed_count = 0
     seen_nodes: set[cython.longlong] = set()
+    fact_matches: dict[cython.longlong, cython.longlong] = {}
+    flag_tests: list[tuple[CBinaryOp, ConditionIR, dict[str, object]]] = []
     for node in _iter_c_nodes_deep_8616(root):
         if id(node) in seen_nodes or not isinstance(node, CBinaryOp):
             continue
@@ -847,7 +960,9 @@ def materialize_same_block_condition_register_projections_8616(
                 failure_count += 1
             continue
         condition = matching[0]
+        fact_matches[id(condition)] = fact_matches.get(id(condition), 0) + 1
         if operator.ne(node.op, condition_op_to_structured_kind_8616(condition.op)):
+            flag_tests.append((node, condition, tags))
             continue
         delta = _project_binary_condition_node_8616(
             node,
@@ -863,6 +978,21 @@ def materialize_same_block_condition_register_projections_8616(
         materialized_count += delta.materialized
         failure_count += delta.failure
         changed_count += delta.changed
+    # The flag tests wait for the whole walk: a fact is one JCC's surface only
+    # when exactly one comparison node in the tree resolves to it.
+    deferred = _retype_flag_tests_8616(
+        flag_tests,
+        fact_matches,
+        project,
+        codegen,
+        assignment_index,
+    )
+    raw_count += deferred.raw
+    normalized_count += deferred.normalized
+    classified_count += deferred.classified
+    materialized_count += deferred.materialized
+    failure_count += deferred.failure
+    changed_count += deferred.changed
 
     stats = SameBlockConditionRegisterProjectionStats8616(
         raw_fact_count=raw_count,
