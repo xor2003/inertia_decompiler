@@ -91,6 +91,31 @@ the next contract, at Types/Widening. 0x2397 of the same cell moved to
 its typed fact"). No round trip changed; the second batch stays at **7/48**
 on the December records.
 
+### A JCC's two flag tests take their typed fact, 29 December 2026
+
+The signed two-test predicates left open above are closed for a predicate
+under a structured condition: the `jg` at 0x225E of `compare32@bc31-small`
+0x2239 is `ZF == 0 && SF == OF`, in the tree four comparison nodes of one
+key, two of them nested in the equality `SF == OF`, under one `And` inside a
+composite condition of two JCCs. Structuring now takes the lowest node that
+holds each of the fact's in-condition comparisons exactly once as the
+predicate: one comparison for a one-test family, a logical combination that
+holds no other comparison for a two-test family, and only when the predicate
+reads exactly the status-flag bits of its family through masks of one
+packed-flags word. Two tightenings came with it, both red before: a lone
+`ZF == 0` of a `jg` and a flag test outside every condition were retyped
+before and stay now. Tests red on master's compiled module, green from
+source (63) and compiled; the compiled focused selection passes 388.
+Compiled replays: `compare32@bc31-small` 0x2239 and `mixwidth@bc31-small`
+0x2212 moved from `validation_failed` with `missing-surface` to
+`conditional`; 0x2212 and 0x2397 unchanged. Cython rejects comprehensions
+inside `ccall` functions, which cost one failed build. The two
+`char_boundaries` functions keep `missing-surface` and are traced: their only
+node under the `jge` key already compares the fact's operands with the
+inverse operator and carries no typed tag (known issues, "A JCC's two flag
+tests take their typed fact"). No round trip changed; the second batch
+stays at **7/48** on the December records.
+
 ### The December refusal families on the current tree, 29 December 2026
 
 The December records of the second batch group into 30 families over 25

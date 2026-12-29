@@ -1,5 +1,80 @@
 # Known issues and acceptance blockers
 
+### A JCC's two flag tests take their typed fact, 29 December 2026
+
+**Closed at the Structuring owner for a flag-test predicate of one or two
+tests under a structured condition; the negated-sense node and the 32-bit
+argument and return stay open.** After the previous repair
+`compare32@bc31-small` 0x2239 and `mixwidth@bc31-small` 0x2212 still failed
+postprocess with `branch-condition:missing-surface` (`jcc=0x225e:block=0x225e`
+and `jcc=0x2234:block=0x2234`). The trace (`cmp32bc_2239_retype5.txt`, probe
+`retype_probe5.py`, source lane) shows four comparison nodes under the `jg`
+key, all inside structured conditions: `CmpEQ(v41 & 64, 0)` (ZF) and the
+equality `SF == OF`, whose operands are the two nonzero tests
+`CmpNE(v41 & 128, 0)` and `CmpNE(v41 & 0x800, 0)`. The lowest node that holds
+them is `And((v41 & 64) == 0, SF == OF)`, the taken sense of `jg`, and it is
+one part of a composite condition of two JCCs,
+`!(<predicate> ? 0 : 1) || (arg_4 <= arg_8 ? 0 : 1)`: the function returns 1
+when the high word is greater or, with equal high words, the low word is
+greater (0x225E `jg 0x2265`, 0x2263 `jbe 0x226a`). My first search returned
+no predicate because it did not enter a matched comparison, so the two
+nested tests were never found.
+
+The rule in `materialize_same_block_condition_register_projections_8616`
+(`inertia/structuring/condition_materialization.py`, after the walk): the
+JCC's comparison nodes under structured branch or loop conditions are its
+predicate's parts, and the lowest node that holds each of them exactly once
+is the predicate. A one-test family (`eq`, `ne`, `ult`, `uge`, `slt`, `sge`)
+takes one comparison node; a two-test family (`ugt`, `sgt` under `And`;
+`ule`, `sle` under `Or`) takes a logical combination that holds no other
+comparison. The predicate must read exactly the status-flag bits its family
+reads (`_JCC_FLAG_BITS_8616`: CF 0x1, ZF 0x40, SF 0x80, OF 0x800), each
+through `flags & bit` of one packed-flags variable, and nothing else
+(`_flag_test_bits_8616`: a mask, a constant, a negation, a truth-value
+choice, a comparison or a logical combination of them). The node then takes
+the lowered expression's operator, operands and origin tags and keeps its
+identity. The operand guard of the previous repair is subsumed: the fact's
+own operands under another operator read no flag.
+
+Two tightenings over the previous repair, both red before it: a lone
+`ZF == 0` of `jg` was retyped as `a > b` although it is one part of the
+predicate, and a flag test under an assignment, outside every condition,
+was retyped as well. Both stay now.
+
+Evidence: red on master's compiled module (`repair_k2_red3.log`: 8 failed,
+8 passed), green from source (`repair_k2_green_src6.log`: 63 passed), Ruff
+clean, formatter baseline unchanged (93 + 18 hunks), ty 271 = master for the
+two files. Cython rejects comprehensions and generator expressions inside
+`ccall` functions (`repair_k2_build1.log`: closures inside cpdef functions
+not yet supported), so the helpers use explicit loops (`repair_k2_build2.log`
+builds). Source-lane replays: `compare32@bc31` 0x2239 `conditional` (was
+`missing-surface`; the first disjunct is now
+`!((short)arg_6 > (short)arg_a ? 0 : 1)`), `mixwidth@bc31` 0x2212
+`conditional` (was `missing-surface`), `compare32@bc31` 0x2212 keeps the
+previous payload and stops at the gcc check, 0x2397 `conditional`. Compiled:
+the module was rebuilt at the lowest priority (`repair_k2_build2.log`), the
+owner tests pass (63, `repair_k2_owner_compiled1.log`), the compiled focused
+selection passes 388 tests (`repair_k2_focus_tests1.log`; 375 before) and the
+architecture contract keeps its 302 static violations (`repair_k2_arch1.log`,
+red before and after). Compiled replays (`family_surface_k2.log`):
+`compare32@bc31` 0x2239 and `mixwidth@bc31` 0x2212 moved from
+`validation_failed` with `missing-surface` to `conditional`, `changed False`;
+`compare32@bc31` 0x2212 still stops at the gcc check and 0x2397 stays
+`conditional`. Not `validation=passed`: the declared-entry premise is
+`conditional` by authority, so by the function-fix contract these functions
+are improved, not fixed. The repository gates (`quality-fast`,
+`test-pipeline`, `quality-hard`) were not run.
+
+`char_boundaries@bc31` 0x2272 and `char_boundaries@msc51` 0x1FE0 keep
+`missing-surface` and are now traced: the only node under the `jge` key
+already compares the fact's operands with the inverse operator (`CmpLT`,
+the fallthrough-owned body `return a < b`: `mov al,[bp-1]; cbw; mov dl,[bp-2];
+mov dh,0; cmp ax,dx; jge`) and carries no typed tag, so the closure misses
+the key (`charboundbc_2272_k2d.log`:
+`comparisons=['CmpLT'] bits=None family=['0x80','0x800']`). Open: a typed
+node in the negated sense needs a contract shared by Structuring and the
+validator.
+
 ### A JCC's flag test takes its typed fact, 29 December 2026
 
 **Closed at the Structuring owner for a flag test with one comparison; the

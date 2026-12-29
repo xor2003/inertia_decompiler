@@ -1,8 +1,8 @@
 # Inertia handoff, 29 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `f1de99b66`, after
-`8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `6d3114f8f`, after
+`f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -146,6 +146,26 @@ two comparisons under one key and stay open (`compare32@bc31` 0x2239,
 `mixwidth@bc31` 0x2212) (known issues, "A JCC's flag test takes its typed
 fact"). No round trip changed.
 
+A tenth change closes those two-test predicates under a structured
+condition. The `jg` of `compare32@bc31` 0x2239 is `ZF == 0 && SF == OF`; in
+the tree its four comparison nodes of one key nest (the equality `SF == OF`
+holds the two nonzero tests as operands) under one `And` inside a composite
+condition of two JCCs. Structuring now takes, after its walk, the lowest node
+that holds each of the fact's in-condition comparisons exactly once as the
+predicate: one comparison for a one-test family, a logical combination that
+holds no other comparison for a two-test family, and only when the predicate
+reads exactly the status-flag bits of its family through masks of one
+packed-flags word. Two tightenings came with it, both red before: a lone
+`ZF == 0` of a `jg` and a flag test outside every condition were retyped
+before and stay now. Red on master's compiled module (8 failed, 8 passed),
+green from source and compiled (63), the compiled focused selection passes
+388, ty 271 = master. Cython rejects comprehensions and generator
+expressions inside `ccall` functions: the helpers use explicit loops. On the
+compiled tree `compare32@bc31` 0x2239 and `mixwidth@bc31` 0x2212 moved from
+`validation_failed` with `missing-surface` to `conditional`; 0x2212 and
+0x2397 unchanged (known issues, "A JCC's two flag tests take their typed
+fact"). No round trip changed.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -192,23 +212,30 @@ Still open after these repairs:
 - Borland's 32-bit compare (`cmp hi; jl; jne; cmp lo; jb`) failed six cells
   of the December records as `postprocess:
   branch-condition:missing-surface`. The one-test skip is closed (ninth
-  change); on the tree before it eight of ten replayed functions still
-  failed (`family_surface_j1.log`), and after it two of the six replayed
-  on the compiled tree pass the semantic guard. Still open there: a signed
-  predicate is two flag tests, so the `jg` of `compare32@bc31` 0x2239 and
-  the `jl` of `mixwidth@bc31` 0x2212 keep two comparisons under one key;
-  the next step is the common logical node of all the key's comparisons.
-  The next contract is the 32-bit argument and return through DX:AX:
+  change) and the two-test predicate under a structured condition is closed
+  (tenth change); on the compiled tree `compare32@bc31` 0x2397, 0x2239,
+  `mixwidth@bc31` 0x2212 and `loops_jumps` are `conditional`, and 0x2212
+  passes the semantic guard (`family_surface_k2.log`). Still open there: the
+  next contract is the 32-bit argument and return through DX:AX:
   `compare32@bc31-small` 0x2212 (`run-cmp32bc-2212-fixk-src1`) has four
   scalar formals, a never-assigned 32-bit view of the first argument
   (`unsigned long stack_sp_p4_4; // [bp+0x4]`), returns that view on one
   path and only AX on the other, and is typed `unsigned short` where the
   source returns `long`. The two `char_boundaries` functions (0x1FE0 at
-  `msc51`, 0x2272 at `bc31`) are a different shape: `98` (`cbw`) feeds the
-  compared `ax` and the `jl`/`jge` does not open a block; not yet traced.
-  Reproduce with `replay_cell.sh compare32-bc31-small 0x2212 <out> 500
-  482218`, trace with `cond_probe.py` on the source lane or
-  `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (`cmp32bc_2212_dbg1.log`).
+  `msc51`, 0x2272 at `bc31`) are traced and stay open with
+  `missing-surface`: their only node under the `jge` key already compares
+  the fact's operands with the inverse operator (`CmpLT`, the
+  fallthrough-owned body `return a < b` after `cbw`) and carries no typed
+  tag, so the closure misses the key; a typed node in the negated sense
+  needs a contract shared by Structuring and the validator (the structurer's
+  own form is `Not(<typed comparison>)`, see
+  `test_structuring_single_branch_inverts_condition_for_fallthrough_owned_body`).
+  Reproduce with `replay_cell.sh compare32-bc31-small 0x2239 <out> 500
+  482218`, trace with `INERTIA_DEBUG_CONDITION_MATERIALIZATION=1` (event
+  `flag-test-predicate` prints the predicate, its flag bits and its family);
+  `src_probe.sh <cell> <addr> <out> <probe.py|-> [timeout] [VAR=value]`
+  runs the worktree source lane and `retype_probe5.py` dumps every
+  structured condition as a tree with the chains of the key's comparisons.
 - The architecture contract counts 302 static violations in this tree:
   299 before the declared-entry repair and three unqualified `getattr`
   reads that it added (`_inertia_declared_entry_non_proof_8616` in
@@ -256,7 +283,9 @@ Still open after these repairs:
   host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
   after the render-binding repair and at 12:09 on 29 December on
   `11da6ac23`; the waiter reports `MATRIX RUN DONE`; no cell has completed
-  in it yet). The 24 December
+  in it yet). The two flag-test repairs of that day were landed under it
+  without a restart: it was stopped for each build and replay, and since no
+  cell has started, the first cell imports the current tree. The 24 December
   run directories no longer describe the current refusals; they moved to
   `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
   machine probe is at most 1.10 s and the load is at most 2.0, and other
@@ -403,6 +432,23 @@ Local logs and artifacts are under
   tree with the repair, `cmp32bc_2239_cond1.txt` traces the two-test
   predicate that stays open, and `repair_k_arch1.log` is the architecture
   list after the repair. `repair-k.patch` is the landed patch.
+- `repair_k2_red3.log` is the red run of the two-test retyping against
+  master's compiled module (`--import-mode=importlib`, 8 failed, 8 passed;
+  a plain run from the worktree puts the worktree first on `sys.path` and
+  tests the new code against itself), `repair_k2_green_src6.log` the green
+  source run (63 passed), `repair_k2_ty9.log` with `ty_kbase.counts` and
+  `ty_wt9.counts` the type check (271 = master), `repair_k2_build1.log` the
+  failed build (comprehensions in `ccall`) and `repair_k2_build2.log` the
+  build, `repair_k2_owner_compiled1.log` (63 passed),
+  `repair_k2_focus_tests1.log` (388 passed) and `repair_k2_arch1.log` (302)
+  the compiled checks; `cmp32bc_2239_retype5.txt` is the tree dump that
+  showed the nested flag tests; `run-cmp32bc-2239-k2c-src1`,
+  `run-mixwidthbc-2212-k2c-src1`, `run-cmp32bc-2212-k2c-src1` and
+  `run-cmp32bc-2397-k2c-src1` are the source-lane replays,
+  `run-charboundbc-2272-k2d-src1` and `run-charboundmsc-1fe0-k2d-src1` the
+  two traced `char_boundaries` functions, and `family_surface_k2.log`
+  replays the six on the compiled tree. `repair-k2.patch` is the landed
+  patch.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings
