@@ -1,5 +1,55 @@
 # Known issues and acceptance blockers
 
+### Borland pointer main and repeated lowering, 30 December 2026
+
+`f56861212` handles an Alias-proven register word store followed by
+a duplicate high byte from the same register and the adjacent read of
+the same local. Each instruction must belong to the same block. An
+intervening label, a different lane, register or source and an unproved
+folded reader still refuse. The original main at 0x227a had two failures
+at this first step on `337b7222c`. The declared run on `f56861212` timed
+out and started above load 2. It provides no timing or acceptance evidence.
+
+The isolated replay then lost BX on the sixth lowering call. After the DS
+access consumed the local directly, `_remove_removable_8616` removed the
+SSA read used by the replay. `4e2f57b47` retains that exact read. The
+first six calls in the mixed worker now each have raw 2, normalized 2,
+classified 2, materialized 2, failed 0. The diagnostic worker deliberately
+stops there. This does not establish final program equivalence.
+
+The fresh declared `pointer_ops@bc31-small` on `4e2f57b47` used the same
+EXE hash as below. Original KvikDOS exit 255 matched. The three helper
+payloads are byte-identical to the declared run on `337b7222c`, all
+conditional. Suite exit 1, `decompile_failed`. There is no rebuild or
+round trip. Do not use these loaded-host runs as a performance baseline.
+Two failures remain in main.
+
+- Structuring reports `branch-condition:invalid-fingerprint:jcc=0x23de:matches=0:cause=operands`.
+  Inspect the operands and their evidence before changing the comparator.
+- Postprocess invokes `replay_final_codegen_projections` in
+  `segmented_memory_lowering.py`. Both BX at 0x2300 and AX at 0x234a
+  again lack proof in this later AST. Final counters are 2/2/2/0/2 in
+  the above order. The first destructive change after the sixth call
+  is still unknown. Keep the hard failure.
+
+Evidence under `.cache/agent-tool-output/cov-1224/` includes the suites
+`gp30-mirror-dos/` and `gp30-live-dos/` and the following files in
+`gp30-live-logs/`.
+
+- Red `resume.o7EAqY`, `resume.VH0UFD`, `resume.o4ULy6`. Scoped lint
+  and 59 tests in `resume.BA8JIJ`, native master `resume.aMHFzu`.
+  The first Cython build crashed in MarkParallelAssignments on a slice
+  unpack. Explicit indexing compiled. The extended selection passed 84
+  tests in `resume.mlzeV4`, `resume.gOoKMi` and native master
+  `resume.JAuAij`. Scoped lint passed. Scoped ty exited 1 with the
+  same 36 diagnostics as before the liveness change. No broad gates.
+- `gp30-reload3.out` binds the two register sources to individual stores.
+  `gp30-watch1.out` records the deletion stack and its first failed replay
+  (diagnostic stop 42). `gp30-six1.out` records six complete replays
+  (diagnostic stop 43). The full run has its own result in
+  `gp30-live-dos/pointer_ops-bc31-small/case-000/`. Inspect
+  `0000227a.result.json` in the worker results and `PTROPS.dec.err.txt`.
+
 ### Borland pointer loop entry, 30 December 2026
 
 `337b7222c` resolves the 0x2235 predicate failure recorded below. An

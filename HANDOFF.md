@@ -10,7 +10,7 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 - The last change with a recovered round trip is `7db155895` (the Borland
   data group and leading link object). Later repairs `3e197c064`,
-  `f6f96c67f` and `337b7222c` have unit and function evidence. The two
+  `f6f96c67f`, `337b7222c`, `f56861212` and `4e2f57b47` have focused evidence. The two
   affected programs still fail decompilation.
 
 ## Latest GP reload checkpoint
@@ -21,17 +21,26 @@ repairs is in [known issues](reference/known-issues.md) and in the
 - On `337b7222c`, `pointer_ops@bc31-small` 0x2212 (`index_of`) now
   validates conditionally, including the branch at 0x2235. All three
   helpers are conditional on the declared rerun. Original DOS exit 255.
-  Only main 0x227a still fails. Its two word reloads (BX at 0x2300 and
-  AX at 0x234a) have no materialization. See `gp30-main1.out` lines 694–720.
-  The second read is nested in a subtraction at 0x234d. Keep the two
-  source words distinct and require both byte lanes. The current report
-  is `cov-1224/gp30-entry-dos/`. Checks and exact evidence are in
-  [known issues](reference/known-issues.md).
+  The same three payloads are unchanged on `4e2f57b47`.
+- **Current declared run** on `4e2f57b47`, original KvikDOS exit 255,
+  suite exit 1. Only main 0x227a fails. First isolate the Structuring
+  refusal `branch-condition:invalid-fingerprint:jcc=0x23de:matches=0:cause=operands`.
+  Separately, Postprocess calls `replay_final_codegen_projections` and
+  loses both reloads (BX at 0x2300 and AX at 0x234a, materialized 0/2).
+  No generated main passed validation or went to DOS.
+- The first six GP lowering calls now close 2/2 on the isolated worker.
+  `f56861212` proves the contiguous word / high-byte duplicate / read.
+  `4e2f57b47` preserves the exact BX reload when the segmented read now
+  uses the local directly. That corrects the sixth call only. Compare
+  `gp30-live-logs/gp30-watch1.out` and `gp30-live-logs/gp30-six1.out`.
+  For late replay extend the observation past the sixth pass and inspect
+  which assignment or source changes first. Keep the stage budget at 120 s.
+  See `gp30-live-dos/` and [known issues](reference/known-issues.md).
 - For `union_widths`, start with the two GP reloads in `round_dword`
   at 0x223c. The AST dump `gp30-wide1.out` shows paired byte stores from
   distinct temporaries, DX published through another temporary and the low
   word consumed directly by the return. Keep the two stack ranges separate.
-- The latest reports are in `cov-1224/gp30-dos/` (both cases) and
+- Earlier reports are in `cov-1224/gp30-dos/` (both cases) and
   `cov-1224/gp30-sar-dos/` (pointer rerun). See the 30 December GP
   reload entry in [known issues](reference/known-issues.md) for checks.
 
@@ -97,7 +106,7 @@ repairs is in [known issues](reference/known-issues.md) and in the
 Pick one, reproduce at the earliest failing boundary with a probe under one
 minute, red test, fix at the owning layer, green test, then the cell.
 
-1. The open reload obligations above and the duplicate byte/word save in
+1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
 2. `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
