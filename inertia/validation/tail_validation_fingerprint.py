@@ -106,7 +106,7 @@ __all__ = [
 ]
 
 
-TAIL_VALIDATION_FINGERPRINT_VERSION: cython.longlong = 41
+TAIL_VALIDATION_FINGERPRINT_VERSION: cython.longlong = 42
 _SUB_TARGET_RE = re.compile(r"^(?:sub_|0x)(?P<addr>[0-9a-fA-F]+)$")
 log: logging.Logger = logging.getLogger(__name__)
 _EXPR_FINGERPRINT_CACHE_LIMIT_8616 = 500000
@@ -859,6 +859,7 @@ def _dirty_virtual_name_8616(node: Any) -> object:
 
 @cython.ccall
 def _acceptable_validation_expr_rhs_8616(value: object) -> object | None:
+    """Keep representable value expressions when following a proven copy."""
     cond: object
     iffalse: object
     iftrue: object
@@ -866,6 +867,13 @@ def _acceptable_validation_expr_rhs_8616(value: object) -> object | None:
     operand: object
     rhs: object
     value = _strip_validation_casts(value)
+    if isinstance(value, CVariableField):
+        # The lowerer checks both layouts after binding to the target.
+        from inertia.lowering.gp_stack_local_reload import packed_stack_word_field_8616
+
+        if packed_stack_word_field_8616(value) is None:
+            return None
+        return value if stack_word_byte_locations_8616(value) else None
     if isinstance(value, (CConstant, CVariable, CIndexedVariable, CDirtyExpression)):
         return cast(object | None, value)
     if isinstance(value, CUnaryOp):

@@ -80,3 +80,56 @@ def test_pointer_member_is_not_local_stack_storage():
     lane = cg.cfunc.body.statements[1].lhs
     lane.variable.expr.operand.var_is_ptr = True
     assert _location_fingerprint(lane, cg.project) != "stack_slot:SS:BP-0x5:size1"
+
+
+def _captured_store(aggregate: bool, mask: int):
+    """Capture a word before its first byte is overwritten, then use the saved high byte."""
+    from angr.sim_variable import SimRegisterVariable
+
+    cg = _byte_stores(aggregate, (0, 0))
+    statements = cg.cfunc.body.statements
+    source = statements[-1].args[0].operand
+    word = SimTypeShort(False).with_arch(cg.project.arch)
+    reg = SimRegisterVariable(cg.project.arch.registers["ax"][0], 2, name="saved")
+    saved = c.CVariable(reg, variable_type=word, codegen=cg)
+    value = c.CBinaryOp("And", source, c.CConstant(mask, word, codegen=cg), codegen=cg)
+    statements[0].rhs = saved
+    statements[1].rhs = c.CBinaryOp("Shr", saved, c.CConstant(8, word, codegen=cg), codegen=cg)
+    statements.insert(0, c.CAssignment(saved, value, codegen=cg))
+    cg.cfunc.statements = cg.cfunc.body
+    return collect_x86_16_tail_validation_summary(cg.project, cg).exposed_stack_values
+
+
+def test_register_capture_retains_stack_word_identity_in_byte_stores():
+    before = _captured_store(False, 0xFFF8)
+    assert len(before) == 2
+    assert _captured_store(True, 0xFFF8) == before
+    assert _captured_store(True, 0xFEF8) != before
+
+
+@pytest.mark.parametrize("damage", ["indirect", "outside", "negative", "shifted", "pointer", "owner"])
+def test_unproven_member_cannot_supply_register_value(damage: str):
+    from inertia.validation.tail_validation_fingerprint import _acceptable_validation_expr_rhs_8616
+
+    cg = _byte_stores(True, (0, 0))
+    field = cg.cfunc.body.statements[-1].args[0].operand
+    if damage == "indirect":
+        field.var_is_ptr = True
+    elif damage == "owner":
+        field.variable.variable_type = SimStruct({"second": SimTypeShort(), "first": SimTypeShort()}, pack=True).with_arch(cg.project.arch)
+    elif damage == "shifted":
+        field.field.offset = 1
+    elif damage == "pointer":
+        field.field.struct_type.fields["second"] = SimTypePointer(SimTypeShort()).with_arch(cg.project.arch)
+    else:
+        field.field.offset = 4 if damage == "outside" else -1
+    assert _acceptable_validation_expr_rhs_8616(field) is None
+
+
+def test_member_rebound_to_target_preserves_word_copy():
+    from inertia.validation.tail_validation_fingerprint import _acceptable_validation_expr_rhs_8616
+
+    cg = _byte_stores(True, (0, 0))
+    field = cg.cfunc.body.statements[-1].args[0].operand
+    field.field.struct_type = SimStruct({"first": SimTypeShort(), "second": SimTypeShort()}, pack=True)
+    assert _acceptable_validation_expr_rhs_8616(field) is field

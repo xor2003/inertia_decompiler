@@ -182,7 +182,7 @@ def _declares_word_8616(layout: object, member: structured_c.CStructField, arch:
 
 
 @cython.ccall
-def _word_field_8616(node: object) -> tuple[structured_c.CVariable, int] | None:
+def packed_stack_word_field_8616(node: object) -> tuple[structured_c.CVariable, int] | None:
     """Resolve a direct stack member against its own packed layout, never a pointer."""
     if not isinstance(node, structured_c.CVariableField) or node.var_is_ptr:
         return None
@@ -207,8 +207,8 @@ def _same_local(node: object, local: object) -> cython.bint:
     """Match a scalar or the same word of the identical stack object."""
     if isinstance(local, structured_c.CVariable):
         return isinstance(node, structured_c.CVariable) and operator.eq(node.variable, local.variable)
-    left = _word_field_8616(node)
-    right = _word_field_8616(local)
+    left = packed_stack_word_field_8616(node)
+    right = packed_stack_word_field_8616(local)
     return (left is not None and right is not None and left[0].variable is right[0].variable
             and left[1] == right[1])
 
@@ -524,7 +524,7 @@ def _exact_word_storage_8616(codegen: object, node: object, fact: SegmentStackRe
     """Match a scalar local or a projected word to both Alias entry-SP bytes."""
     if isinstance(node, structured_c.CVariable):
         return bool(_exact_local(codegen, node, fact))
-    field = _word_field_8616(node)
+    field = packed_stack_word_field_8616(node)
     if field is None:
         return False
     base = _entry_sp_byte_offset_8616(codegen, field[0])
