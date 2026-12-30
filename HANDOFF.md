@@ -15,6 +15,21 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Fast comparison replay
 
+GP53 exposes census failures without a patched probe. Use the matrix
+root from this checkout. Exit 1 is expected for an unproved entry.
+Inspect setup_censuses in exit order. Each work snapshot precedes
+optional handoff. Skipped attempts before census entry are absent.
+
+```bash
+q=.cache/matrix-1224a
+cell=long_shift-bc31-small
+nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools.dev.repro_entry_projection "$q/build/$cell/case-000/"*.EXE "$q/decl/$cell/"declared-*.json 0x223e
+```
+
+Use char_boundaries-bc31-small with 0x229e for shared exhaustion.
+The first long_shift refusal at 0x234d is local, inside 0x2212 at 0x221e.
+See GP53 in known issues for the paired verification and mixwidth repeats.
+
 GP49 (28d025d44) adds two fast checks for any opcode in a saved
 matrix census. Run from the repo root. Both commands retain all sites
 and exit 1 on incomplete coverage. The second also fails on a lost

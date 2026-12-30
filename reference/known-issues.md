@@ -1,5 +1,33 @@
 # Known issues and acceptance blockers
 
+### GP53 declared setup census diagnostics, 30 December 2026
+
+b4c24eeaa adds setup_censuses to tools.dev.repro_entry_projection.
+The opt-in observer records completed census exits before optional prefix
+handoff and final admission. Context scopes nest and restore. It retains
+typed row refusal sites and both work ledgers, without retaining the proof
+context. Pre-census refusals have no row. Successful censuses do not
+imply admission. Shared ledgers may belong to separate traversals.
+
+Under .cache/agent-tool-output/cov-1224/gp53 the installed long.json
+reports 0x234d in 16 s. The refusal site is 0x2212 at 0x221e, with
+2825 classified and 2823 materialized rows. Local work reached 20001
+of 20000, shared work 94109 of 128000. char.json reports 0x23d0 in
+11 s with 2782 local units and 129673 shared units before any row
+classification. mix.json shows 26 exits each at 0x1fbb and 0x230a.
+This alone does not prove the inputs interchangeable. Compare the
+authority, actual state and dependency lifetimes before attempting reuse.
+
+46 source and installed focused tests passed. The compiled selection
+passed 431 tests (gp36/resume.WMuxKG and resume.8oswB3). CLI ty passed.
+Scoped lint still fails with unchanged normalized Ruff and ty diagnostics.
+GP52 per-call results, work charges and selector totals were unchanged
+on all three paired probes. All 14 function payloads, partial payloads
+and tail results matched GP52 in gp53-trace-dos. Only enum_union_overlay
+rebuilt and matched stdout and exit 255, conditionally. Both other mains
+still fail at selector budgets. Three suite exits 1, no promotion.
+Full gates remain pending.
+
 ### GP52 fully covered caller fetches, 30 December 2026
 
 9ea94ac4d avoids duplicating the current fetched spans in a private
