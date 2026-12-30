@@ -8,10 +8,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
-GP59–61 added a bounded 80286/80386 sweep and recovered missing tail
-evidence. See GP59 in known issues for the command, raw logs and 14
-remaining first-case failures. Start with E8 on both CPUs. No change
-to compiler coverage acceptance.
+GP62–63 (a40012eb6, 4242bba6d) fixed the sampled E8 return-IP
+failures and DS-indexed immediate CMP reads. The bounded cross-CPU
+screen now has nine remaining failures, all port-related. See GP59
+and GP62–63 in known issues for the command, evidence and limitations.
+CMP16 on MS C validated 8/8 functions but the process timed out before
+rebuild. Isolate the last function and shutdown separately. The BC31
+declared BITNBR DOS replay still matches with conditional proof.
 
 GP58 (9657acfcc) restored a second frozen BITNBR selector regression.
 The strict MS C BITNBR result from December 27 no longer reproduces.

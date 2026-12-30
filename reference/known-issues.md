@@ -11483,3 +11483,59 @@ actual import attempts and accounts for independent reentry. Eleven
 other failures remain open, including RET successor count. No full rerun.
 Scoped lint passed. The three changed test modules passed 49/49 in source
 and installed modes (gp36/resume.Mk6mZz and gp36/resume.5QroUm).
+
+### GP62 Saved return coordinates and high-IP execution, 30 December 2026
+
+a40012eb6 retains the architectural IP as a typed expression for symbolic
+stores. Concrete callers still receive a wrapped integer. The 80386 E8
+screen then exposed writes of 0803h instead of the actual high return IP
+at indices 15, 22 and 83. The shared verifier now executes at the guest
+IP and bypasses angr hooks on a private step only where needed. It no
+longer relocates high addresses or manually emulates near CALL/RET there.
+
+Local logs below .cache/agent-tool-output/cov-1224 include gp36/resume.YjNcyR
+and gp36/resume.4Ic2Dt (red), gp36/resume.5S39XO (installed, 46 and 6
+focused tests passed). In gp62/installed.json 197/197 comparable E8 cases
+passed, three excluded. The first-case screen gp62/first/moo.json exited 1
+with 12 failures. Only E8 on each CPU changed versus gp60/moo.json. Both
+became passes. This is bounded evidence. The verifier lint passed, ty
+diagnostics fell from 136 to 127 with no new messages. Control coordinates
+passed ty but still reports two pre-existing Ruff TypeAliasType findings.
+
+The MS C word_comparisons attempt (.cache/gp62-dos, gp36/resume.JK3wUq)
+built and ran the original with exit 255. Decompilation timed out at its
+120 s limit under load. No rebuilt DOS result or acceptance.
+
+### GP63 DS-indexed immediate comparison, 30 December 2026
+
+4242bba6d separates a word indexed through DS from an SS frame operand
+in both the CMP lift table and the condition owner. The first 80286
+81.7 case read 8422h (SS:SI) rather than 9FC62h (DS:SI). Inverting
+the contents at equal offsets red-tested SI, DI and displaced BX.
+The BP and explicit SS controls stayed green. See gp36/resume.nHCAsX
+under .cache/agent-tool-output/cov-1224. Scoped lint passed. The first
+installed collection refused a stale VEX receipt. After rebuilding with
+tools/dev/build_cython_vex.py, source and installed checks both passed
+56 tests (gp36/resume.GudPwG and gp36/resume.o0R48V). The 81.7/83.7
+screen passed all 116 defined comparisons with 12 undefined exclusions.
+Only three results changed from GP62 in gp63/all/moo.json, 81.7 on both
+CPUs and 80386 83.7 now pass. Nine port-related failures remain out of
+1,083 required comparisons, suite exit 1. Preserve them pending explicit
+device-input evidence and width checks. Do not infer inputs from final
+registers or count unsupported bus behavior as a pass.
+
+In .cache/gp63-dos/word_comparisons-msc51-small/case-000 the original
+CMP16 SHA256 be15d9c8d6bcd5d3b148efab0de1b404bf51839af6bfd3db53a9d0d4e6a381f0
+ran with exit 255. CMP16.dec.err.txt records 8/8 and validation=passed
+for all eight including 12CDh, despite only seven worker result files.
+The process exceeded 120 s before successful exit (gp36/resume.otqK6y).
+No recompile or round-trip credit. Check the final function and process
+shutdown separately before another suite attempt.
+
+The separately declared BC31 BITNBR run on 4242bba6d rebuilt and matched
+stdout and exit 255 under DOS (gp36/resume.MzVQ5Y, .cache/gp63-bit-dos).
+The original and rebuilt executable hashes each matched the corresponding
+GP58 executable, including DBITN01.EXE SHA256
+2a16abb6ba8e4bec3d41eae45554722501415362ef213eb282498035de760364.
+The mutation controls are historical GP58 evidence. Full-program proof
+is conditional, suite exit 1, no promotion.

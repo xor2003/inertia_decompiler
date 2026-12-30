@@ -30,6 +30,15 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### Instruction screen and DOS rechecks, 30 December 2026 (GP62–63)
+
+On 4242bba6d the first-case 80286/80386 screen improved from 14 to
+nine failures with unchanged comparison and exclusion counts. E8 and
+indexed immediate CMP improved. See [GP62–63 evidence](known-issues.md).
+The MS C word_comparisons log reports 8/8 validation passes but exceeded
+the 120 s decompilation deadline. The declared BC31 bitfield_neighbors
+DOS replay matched with conditional proof. Keep both strict cells open.
+
 ### BITNBR recheck, 30 December 2026 (GP58)
 
 The December 27 unconditional MS C result is historical. On 9657acfcc
