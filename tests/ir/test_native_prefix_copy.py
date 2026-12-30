@@ -27,13 +27,13 @@ def native_world() -> tuple[object, ExactFunctionRangeBoundary8616]:
 def _select(project: object, boundary: ExactFunctionRangeBoundary8616,
             selected: frozenset[int] | None = None,
             terminal: tuple[int, int] | None = None, *,
-            retain_cold_projection: bool = True) -> cache.NativeCensusBlockSelection8616 | None:
+            retain_cold_projection: bool = True, census_rows=None) -> cache.NativeCensusBlockSelection8616 | None:
     return cache._request_native_census_blocks_8616(
         project, boundary, vex._census_raw_native_blocks_8616,
         selected_blocks=selected,
         producers=(domain._census_reimport_8616, *vex._census_finishing_producers_8616(),
                    *vex._native_import_producers_8616()),
-        terminal=terminal, retain_cold_projection=retain_cold_projection,
+        terminal=terminal, retain_cold_projection=retain_cold_projection, census_rows=census_rows,
     )
 
 
@@ -247,7 +247,7 @@ def test_full_selection_clears_old_prefix_metadata(monkeypatch, cached):
     full = IRBlock(10, (IRInstr("CJMP", None, (), addr=10), IRInstr("STORE", None, (), addr=11)))
     ctx = SimpleNamespace(project=project, deadline=time.monotonic()+5,
         work_units=0, accounted_work_units=0, work_limit=20000,
-        prefix_capture_requested=False, prefix_native_entries={(10, 10): (boundary, 10)})
+        prefix_capture_requested=False, census_rows={}, prefix_native_entries={(10, 10): (boundary, 10)})
     if cached:
         monkeypatch.setattr(cache, "_request_native_census_blocks_8616",
                             lambda *_a, **_k: cache.NativeCensusBlockSelection8616({10: full}, 0))
@@ -271,7 +271,7 @@ def _repeated_store_context(prefix):
     boundary = SimpleNamespace(project=project, addr=prefix.addr)
     ctx = SimpleNamespace(
         project=project, deadline=time.monotonic() + 5, work_units=0,
-        accounted_work_units=0, work_limit=20000, prefix_capture_requested=False,
+        accounted_work_units=0, work_limit=20000, prefix_capture_requested=False, census_rows={},
         native_blocks={prefix.addr: {prefix.addr: prefix}},
         prefix_native_entries={(prefix.addr, prefix.addr): (boundary, prefix.addr)},
     )
@@ -329,3 +329,25 @@ def test_cutoff_metadata_retains_unselected_and_other_function_entries():
         (10, 20): (boundary, 20), (30, 10): (boundary, 10)})
     domain._record_native_prefix_selection_8616(ctx, boundary, {10: IRBlock(10)}, ())
     assert set(ctx.prefix_native_entries) == {(10, 20), (30, 10)}
+
+
+def test_full_rows_are_shared_only_within_one_census_and_projection(native_world):
+    project, boundary = native_world
+    rows = {}
+    with cache.native_import_request_8616():
+        first = _select(project, boundary, census_rows=rows)
+        again = _select(project, boundary, census_rows=rows)
+        separate = _select(project, boundary, census_rows={})
+        assert first and again and separate
+        assert again.blocks is not first.blocks
+        assert again.work_units == len(first.blocks) < separate.work_units
+        for address, block in first.blocks.items():
+            assert again.blocks[address] is block
+            assert separate.blocks[address] is not block
+        head = boundary.addr
+        partial = _select(project, boundary, frozenset({head}), (head, head), census_rows=rows)
+        assert partial and partial.blocks[head] is not first.blocks[head]
+        assert partial.prefix_rows == ((head, head),)
+    with cache.native_import_request_8616():
+        fresh = _select(project, boundary, census_rows=rows)
+        assert fresh and fresh.blocks[head] is not first.blocks[head]

@@ -1564,6 +1564,7 @@ class _PathCensusContext8616:
     # identity and recompares.
     binding_memo: object = None
     binding_verdicts: object = field(default_factory=dict)
+    census_rows: dict[int, tuple[object, dict[int, IRBlock]]] = field(default_factory=dict, repr=False)
     # Strong references retain the exact native and scalar blocks whose REP shape matched.
     comparison_bindings: dict[tuple[int, bytes], tuple[object, IRBlock]] = field(default_factory=dict)
     # Identity-keyed consumed CALL boundaries: the boundary proof and its
@@ -1755,6 +1756,7 @@ def _native_effect_blocks_8616(
                     ) + tuple(_census_finishing_producers_8616()) + tuple(_native_import_producers_8616()),
                 terminal=terminal,
                 allow_conditional_source=ctx.prefix_capture_requested,
+                census_rows=ctx.census_rows,
                 retain_cold_projection=not (
                     terminal is not None and isinstance(ctx, _PathCensusContext8616)
                     # A terminal boot or chained proof already owns a detached

@@ -147,14 +147,15 @@ def _retained_projection_source_8616(
 
 
 @cython.ccall
-def _copy_census_blocks_8616(blocks: object) -> object:
+def _copy_census_blocks_8616(blocks: object) -> dict[int, IRBlock]:
     """Detach selected graphs with the canonical typed deepcopy memo.
 
     The memo owns fresh clones, never shared frozen source nodes. One memo
     preserves aliases across blocks; unsupported fields retain deepcopy's
     ordinary reconstruction. Selection and row-work accounting stay unchanged.
     """
-    return deepcopy(blocks, seed_native_copy_memo_8616(tuple(blocks.values())))
+    rows = cast("dict[int, IRBlock]", blocks)
+    return deepcopy(rows, seed_native_copy_memo_8616(tuple(rows.values())))
 
 
 def _grow_census_projection_8616(
@@ -258,6 +259,27 @@ def _census_terminal_prefix_8616(
     return narrowed, ((terminal[0], terminal[1]),)
 
 
+def _detach_census_selection_8616(
+    projection: _CensusProjection, address: int, selected: object,
+    census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None,
+) -> tuple[dict[int, IRBlock], int]:
+    """Charge for actual copies and share frozen rows only within one census."""
+    # Scratch paths within one census already share the frozen-row binding
+    # memo. Share its detached whole blocks too, never the mutable index.
+    # The active session and source key were checked above. A projection
+    # replacement (even under the same key) forces a fresh copy.
+    retained = census_rows.get(address) if census_rows is not None else None
+    if retained is not None and retained[0] is projection:
+        detached = retained[1].copy()
+        return detached, len(detached)
+    detached = _copy_census_blocks_8616(selected)
+    work_units = len(detached) + sum(len(block.instrs) for block in builtins.iter(detached.values()))
+    if census_rows is not None:
+        census_rows[address] = (projection, detached.copy())
+        work_units += len(detached)
+    return detached, work_units
+
+
 def _request_native_census_blocks_8616(
     project: object,
     boundary: ExactFunctionRangeBoundary8616,
@@ -268,6 +290,7 @@ def _request_native_census_blocks_8616(
     terminal: object = None,
     allow_conditional_source: cython.bint = False,
     retain_cold_projection: cython.bint = True,
+    census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None = None,
 ) -> NativeCensusBlockSelection8616 | None:
     """Select detached raw rows from the existing bounded native-fact session.
 
@@ -351,10 +374,13 @@ def _request_native_census_blocks_8616(
     selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
-    detached = _copy_census_blocks_8616(selected)
+    detached, copy_work = _detach_census_selection_8616(
+        projection, boundary.addr, selected,
+        census_rows if selected_blocks is None and terminal is None and not prefix_rows else None,
+    )
+    work_units += copy_work
     if direct_evidence_deadline_expired_8616(project):
         return None
-    work_units += len(detached) + sum(len(block.instrs) for block in builtins.iter(detached.values()))
     binding = None if (boundary.near_return_continuations is not None and not allow_conditional_source) else NativeCensusSourceBinding8616(
         project, boundary, projection.key, projection.pinned,
     )
@@ -507,7 +533,7 @@ def _source_key_8616(
     )
     if source is None:
         return None
-    producers = (*producers, _copy_census_blocks_8616, seed_native_copy_memo_8616)
+    producers = (*producers, _copy_census_blocks_8616, _detach_census_selection_8616, seed_native_copy_memo_8616)
     key = source[0], configuration[0], tuple(id(producer) for producer in iter(producers))
     return key, (*source[1], *configuration[1], *producers)
 
