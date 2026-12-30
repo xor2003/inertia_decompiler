@@ -1,15 +1,15 @@
 from types import SimpleNamespace
 
 import pytest
+from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+from capstone.x86_const import X86_OP_IMM, X86_OP_REG
+
 from inertia.semantics.callsite_summary import (
     CallerReturnUseVerdict8616,
     CallsiteReturnUseKind8616,
     _linear_return_use_after_call_8616,
     _return_use_after_call,
 )
-from capstone import CS_ARCH_X86, CS_MODE_16, Cs
-from capstone.x86_const import X86_OP_IMM, X86_OP_REG
-
 from inertia.semantics.register_value_preservation import (
     AxValueView8616,
     ByteReturnExtensionKind8616,
@@ -171,6 +171,16 @@ def test_post_call_sub_ax_ax_is_clobber_not_return_value_use() -> None:
     assert return_use_kind is CallsiteReturnUseKind8616.CLOBBERED
 
 
+def _decoded_window(code: str, address: int = 0x1000) -> tuple[SimpleNamespace, ...]:
+    """Decode one call and its successors as the pipeline's instruction wrappers."""
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    return tuple(
+        SimpleNamespace(insn=insn, mnemonic=insn.mnemonic, address=insn.address, size=insn.size)
+        for insn in decoder.disasm(bytes.fromhex(code.replace(" ", "")), address)
+    )
+
+
 @pytest.mark.parametrize(
     ("extension_instruction", "expected"),
     (
@@ -185,13 +195,13 @@ def test_post_call_sub_ax_ax_is_clobber_not_return_value_use() -> None:
             ByteReturnExtensionKind8616.ZERO_EXTEND_AL_TO_AX,
         ),
         (
-            _Instruction(0x1008, "cbw"),
+            _decoded_window("98", 0x1008)[0],
             ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX,
         ),
     ),
 )
 def test_linear_return_use_retains_byte_extension_until_ax_use(
-    extension_instruction: _Instruction,
+    extension_instruction: _Instruction | SimpleNamespace,
     expected: ByteReturnExtensionKind8616,
 ) -> None:
     reg_names = {1: "sp", 2: "ax"}
@@ -231,16 +241,6 @@ def test_linear_return_use_retains_byte_extension_until_ax_use(
     assert return_register == "ax"
     assert return_used is True
     assert return_use_kind is CallsiteReturnUseKind8616.VALUE
-
-
-def _decoded_window(code: str, address: int = 0x1000) -> tuple[object, ...]:
-    """Decode one call and its successors as the pipeline's instruction wrappers."""
-    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
-    decoder.detail = True
-    return tuple(
-        SimpleNamespace(insn=insn, mnemonic=insn.mnemonic, address=insn.address, size=insn.size)
-        for insn in decoder.disasm(bytes.fromhex(code.replace(" ", "")), address)
-    )
 
 
 _RETURNED_ADDRESS_READ = "8b f0"  # mov si,ax: the caller reads the returned address

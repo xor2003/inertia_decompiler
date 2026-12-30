@@ -10,6 +10,8 @@ from inertia.cli.project_loading import _build_project_from_bytes
 from inertia.semantics.callsite_register_instruction_facts import instruction_writes_register_8616
 from inertia.semantics.callsite_register_provenance import recover_register_source_before_instruction_8616
 from inertia.semantics.register_value_preservation import (
+    ByteReturnExtensionKind8616,
+    decoded_byte_return_extension_8616,
     decoded_instruction_leaves_register_untouched_8616,
     decoded_instruction_self_clears_register_8616,
     decoded_register_bit_effects_8616,
@@ -149,3 +151,36 @@ def test_reaching_source_replaces_stale_word_after_dword_replacement(code, regis
     assert result.source == ("imm", 0x3210)
     assert result.classified_fact_count == result.materialized_count == 1
     assert result.failure_count == 0
+
+
+@pytest.mark.parametrize("code,accumulator,data,promotes_byte", [
+    ("98", (0xFF, 0xFF00), (0, 0), True),
+    ("67 98", (0xFF, 0xFF00), (0, 0), True),
+    ("66 98", (0xFFFF, 0xFFFF0000), (0, 0), False),
+    ("99", (0xFFFF, 0), (0, 0xFFFF), False),
+    ("66 99", (0xFFFFFFFF, 0), (0, 0xFFFFFFFF), False),
+])
+def test_implicit_sign_extension_masks_follow_operand_size(code, accumulator, data, promotes_byte):
+    wrapped = decode(code)
+    for instruction in (wrapped, wrapped.insn):
+        assert decoded_register_bit_effects_8616(instruction, "eax") == accumulator
+        assert decoded_register_bit_effects_8616(instruction, "edx") == data
+        expected = ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX if promotes_byte else None
+        assert decoded_byte_return_extension_8616(instruction) is expected
+
+
+def test_sign_extension_keeps_source_and_replaces_only_high_bits():
+    assert decoded_register_bit_effects_8616(decode("98"), "al") == (0xFF, 0)
+    assert decoded_register_bit_effects_8616(decode("98"), "ah") == (0, 0xFF)
+    assert decoded_register_bit_effects_8616(decode("99"), "ax") == (0xFFFF, 0)
+    assert decoded_register_bit_effects_8616(decode("66 98"), "ax") == (0xFFFF, 0)
+
+
+def test_sign_extension_without_operand_size_is_unproved():
+    instruction = decode("98")
+    decoded = instruction.insn
+    instruction.insn = SimpleNamespace(
+        id=decoded.id, operands=(), prefix=(), reg_name=decoded.reg_name, regs_access=decoded.regs_access,
+    )
+    assert decoded_register_bit_effects_8616(instruction, "ax") is None
+    assert decoded_byte_return_extension_8616(instruction) is None

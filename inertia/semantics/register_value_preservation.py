@@ -21,7 +21,7 @@ from typing import Protocol, cast
 
 import cython
 from capstone import CsError
-from capstone.x86_const import X86_OP_REG
+from capstone.x86_const import X86_INS_CBW, X86_INS_CDQ, X86_INS_CWD, X86_INS_CWDE, X86_OP_REG
 
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
@@ -50,6 +50,8 @@ class _Operand8616(Protocol):
 class _DecodedInstruction8616(Protocol):
     """Capstone instruction fields needed for identity classification."""
 
+    id: int
+    prefix: Sequence[int]
     operands: Sequence[_Operand8616]
 
     def reg_name(self, reg_id: cython.longlong) -> str:
@@ -151,6 +153,36 @@ def _register_overlap_mask_8616(tracked: str, other: str) -> int | None:
     return ((1 << ((end - start) * 8)) - 1) << ((start - left[1]) * 8) if end > start else 0
 
 
+_ACCUMULATOR_EXTENSIONS = frozenset({X86_INS_CBW, X86_INS_CWDE})
+_PAIR_EXTENSIONS = frozenset({X86_INS_CWD, X86_INS_CDQ})
+
+
+def _extension_masks_8616(decoded: _DecodedInstruction8616, register: str) -> tuple[int, int] | None:
+    """Project implicit sign extension onto a GP view using real-mode operand size.
+
+    Capstone reports 32-bit effects even for unprefixed 98 and 99. Only
+    the newly filled bits change. The sign source itself remains live.
+    """
+    # Third-party instruction adapters may omit native opcode details.
+    try:
+        opcode = decoded.id
+    except AttributeError:
+        return None
+    if opcode not in _ACCUMULATOR_EXTENSIONS and opcode not in _PAIR_EXTENSIONS:
+        return None
+    wide = decoded.prefix[2] == 0x66
+    source = "eax" if wide else "ax"
+    if opcode in _ACCUMULATOR_EXTENSIONS:
+        read = _register_overlap_mask_8616(register, "ax" if wide else "al")
+        destination = _register_overlap_mask_8616(register, source)
+    else:
+        read = _register_overlap_mask_8616(register, source)
+        destination = _register_overlap_mask_8616(register, "edx" if wide else "dx")
+    if read is None or destination is None:
+        return None
+    return read, destination & ~read
+
+
 @cython.ccall
 def decoded_register_bit_effects_8616(instruction: object, register: str) -> tuple[int, int] | None:
     """Return incoming read and written bit masks, or refuse missing detail.
@@ -167,6 +199,9 @@ def decoded_register_bit_effects_8616(instruction: object, register: str) -> tup
     if decoded is None or register_value_projection_8616(register, register) is None:
         return None
     try:
+        extension = _extension_masks_8616(decoded, register)
+        if extension is not None:
+            return extension
         read_ids, write_ids = decoded.regs_access()
         masks = [0, 0]
         for index, register_ids in enumerate((read_ids, write_ids)):
@@ -178,7 +213,7 @@ def decoded_register_bit_effects_8616(instruction: object, register: str) -> tup
                 if index == 0 and decoded_instruction_self_clears_register_8616(instruction, name):
                     continue
                 masks[index] |= mask
-    except (AttributeError, TypeError, ValueError, CsError):
+    except (AttributeError, IndexError, TypeError, ValueError, CsError):
         return None
     return masks[0], masks[1]
 
@@ -254,7 +289,7 @@ def decoded_byte_return_extension_8616(
     """Classify an exact caller-side AL-to-AX promotion instruction.
 
     Dynamic boundary: the installed Capstone names the 16-bit sign extension
-    (`98`) `cwde`, so both spellings of the one opcode are accepted.
+    (`98`) `cwde`, so check the decoded operand size before accepting it.
     """
     decoded = cast(_Instruction8616, instruction)
     try:
@@ -262,7 +297,9 @@ def decoded_byte_return_extension_8616(
     except AttributeError:
         return None
     if mnemonic in {"cbw", "cwde"}:
-        return ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
+        if decoded_register_bit_effects_8616(instruction, "ax") == (0xFF, 0xFF00):
+            return ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
+        return None
     if mnemonic in {"sub", "xor"} and _same_decoded_register_pair_8616(instruction) == "ah":
         return ByteReturnExtensionKind8616.ZERO_EXTEND_AL_TO_AX
     return None
