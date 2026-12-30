@@ -977,3 +977,17 @@ def test_scalar_pair_reuses_only_immutable_exact_atoms() -> None:
 
     assert _record_key_8616((names, (Label("ax"), 2, None))) == ready
     assert hash(_record_key_8616((names, (Label("ax"), 2, None)))) == hash(ready)
+
+
+def test_leaf_value_has_no_pending_dependencies() -> None:
+    """Only real dependencies should suspend a value during graph traversal."""
+    from inertia.ir.source_graph_binding import _SourceGraphEncoder8616
+
+    leaf = IRValue(MemSpace.CONST, const=1, size=2)
+    parent = replace(leaf, index=leaf)
+    encoder = _SourceGraphEncoder8616()
+    assert encoder._children(leaf) == ()
+    assert [item for item in encoder._children(parent) if item is not None] == [leaf]
+    encoder.prepare((parent, leaf))
+    assert encoder._value(leaf) == 0
+    assert encoder._value(parent) == 1

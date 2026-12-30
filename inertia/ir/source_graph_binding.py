@@ -286,12 +286,15 @@ class _SourceGraphEncoder8616:
                 raise SourceGraphSerializationError8616(
                     f"cyclic {type(node).__name__} node graph"
                 )
+            children = self._children(node)
+            if not children:
+                self._encode_ready(node)
+                continue
             active.add(identity)
             pending.append((node, True))
-            pending.extend(
-                (child, False) for child in builtins.iter(reversed(self._children(node)))
-                if child is not None
-            )
+            for child in reversed(children):
+                if child is not None:
+                    pending.append((child, False))
 
     @cython.ccall
     def _encode_ready(self, node: object) -> None:
@@ -322,7 +325,10 @@ class _SourceGraphEncoder8616:
         """Retain the record builder's canonical child-field traversal order."""
         if type(node) is IRValue:
             value: IRValue = node
-            return (value.index, value.call_output, value.active_unary)
+            index, output, unary = value.index, value.call_output, value.active_unary
+            if index is None and output is None and unary is None:
+                return ()
+            return (index, output, unary)
         if type(node) is IRBinaryValue:
             binary: IRBinaryValue = node
             return (binary.lhs, binary.rhs)
