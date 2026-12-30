@@ -9,16 +9,18 @@ Do not change storage identity or infer a global declaration from one comparison
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import operator
+
+import cython
 from angr.analyses.decompiler.structured_codegen import c
 from angr.sim_type import SimType, SimTypeChar, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeNum, SimTypeShort
 
 from inertia.ir.condition_ir import ConditionIR
 
+from .near_pointer_type import SimTypeNearPointer16_8616
 from .semantic_cast import CSemanticCast8616
-import operator
+from .stack_value_projection import project_pointer_storage_value_8616
 
 _INTEGER_TYPES: tuple[type[SimType], ...] = (SimTypeChar, SimTypeShort, SimTypeInt, SimTypeLong, SimTypeLongLong, SimTypeNum)
 _WIDTH_TYPES: dict[cython.longlong, type[SimTypeChar] | type[SimTypeShort] | type[SimTypeLong]] = {
@@ -41,10 +43,15 @@ def _unsigned_mask_fits(expression: c.CExpression, width: cython.longlong) -> cy
 
 @cython.ccall
 def _operand_view(expression: c.CExpression, target: SimType, width: cython.longlong, signed: cython.bint) -> c.CExpression | None:
-    """Convert one integer operand without changing its shared declaration."""
+    """Project one integer or guest offset without changing its shared declaration."""
     if not signed and _unsigned_mask_fits(expression, width):
         return expression
     source = expression.type
+    if isinstance(expression, c.CVariable) and isinstance(source, SimTypeNearPointer16_8616):
+        # An unsigned guest word compares the offset, independent of host pointer width.
+        if signed or width != 16:
+            return None
+        return project_pointer_storage_value_8616(expression.codegen, expression, 2)
     if not isinstance(source, _INTEGER_TYPES):
         return None
     if isinstance(expression, c.CConstant) and isinstance(expression.value, int):

@@ -14,22 +14,22 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 
 
 from __future__ import annotations
-import cython
 
 import builtins
 import contextlib
 import contextvars
 import copy
 import logging
+import operator
 import os
 import re
 import sys
 import typing
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen.c import (
     CITE,
     CAssignment,
@@ -45,7 +45,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
     CVariable,
     CVariableField,
 )
-from angr.sim_type import SimType, SimTypePointer, SimTypeShort
+from angr.sim_type import SimType, SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.alias.stack_pointer_alias_map import (
@@ -55,6 +55,7 @@ from inertia.alias.stack_pointer_alias_map import (
     write_stack_pointer_alias_map_8616,
 )
 from inertia.lowering.gp_register_state import runtime_gp_name_for_variable_8616
+from inertia.lowering.near_pointer_type import SimTypeNearPointer16_8616
 from inertia.lowering.segment_register_state import runtime_segment_name_for_variable_8616
 from inertia.lowering.segmented_global_loads import IndexedSegmentedGlobalStoreEvidence8616
 from inertia.lowering.semantic_cast import CSemanticCast8616
@@ -85,8 +86,6 @@ from inertia.validation.typed_constant_values import fold_typed_constant_binary_
 from .validation_additive_terms import flatten_additive_terms_8616 as _flatten_additive_terms_8616
 from .validation_aggregate_storage import aggregate_field_storage_8616
 from .validation_stack_projection import proven_stack_projection_fingerprint_8616
-import dataclasses
-import operator
 
 __all__ = [
     "TAIL_VALIDATION_FINGERPRINT_VERSION",
@@ -1571,6 +1570,55 @@ def _invert_cmp_op_8616(op: object) -> object:
     }.get(op)
 
 
+def _unsigned_byte_source_8616(node: object) -> object | None:
+    """Require an explicit unsigned byte truncation, preserving all other views."""
+    if not isinstance(node, CSemanticCast8616):
+        return None
+    target = node.dst_type
+    if isinstance(target, SimTypeChar) and target.signed is False and target.size == 8:
+        return node.expr
+    return None
+
+
+def _guest_offset_argument_8616(node: object) -> CVariable | None:
+    """Identify only the typed, side-effect-free near stack pointer projection."""
+    if not isinstance(node, CFunctionCall) or node.callee_target != "PTR_U16":
+        return None
+    if not node.tags or node.tags.get("inertia_x86_16_runtime_pointer_helper") != "PTR_U16":
+        return None
+    if not node.args or len(node.args) != 1:
+        return None
+    arg = node.args[0]
+    if not isinstance(arg, CVariable) or not isinstance(arg.type, SimTypeNearPointer16_8616):
+        return None
+    if not isinstance(arg.variable, SimStackVariable) or arg.variable.size != 2:
+        return None
+    return arg
+
+
+def _reassembled_offset_fingerprint_8616(node: object, project: object) -> object | None:
+    """Prove lo8(x) | hi8(x) * 256 equals x for a single guest offset."""
+    if not isinstance(node, CBinaryOp) or node.op != "Or":
+        return None
+    low = _unsigned_byte_source_8616(node.lhs)
+    arg = _guest_offset_argument_8616(low)
+    if arg is None:
+        return None
+    scaled = node.rhs
+    if not isinstance(scaled, CBinaryOp) or scaled.op != "Mul":
+        return None
+    if not isinstance(scaled.rhs, CConstant) or scaled.rhs.value != 256:
+        return None
+    shifted = _unsigned_byte_source_8616(scaled.lhs)
+    if not isinstance(shifted, CBinaryOp) or shifted.op != "Shr":
+        return None
+    if not isinstance(shifted.rhs, CConstant) or shifted.rhs.value != 8:
+        return None
+    if _guest_offset_argument_8616(shifted.lhs) is not arg:
+        return None
+    return _expr_fingerprint(low, project)
+
+
 @cython.ccall
 def _stack_word_pair_fingerprint(node: Any, project: Any) -> object:
     if not isinstance(node, CBinaryOp) or node.op != "Or":
@@ -2658,6 +2706,7 @@ def _fingerprint_probe_lanes_8616(node: object, project: object) -> object:
     result: object
     probe: object
     for probe in (
+        _reassembled_offset_fingerprint_8616,
         _stack_word_pair_fingerprint,
         _global_word_pair_fingerprint_8616,
         _global_word_pair_from_proven_byte_8616,
@@ -3216,7 +3265,8 @@ def _contextual_calls_for_function_8616(
 ) -> object:
     """Collect (callsite_addr, canonical_target) pairs for one function."""
     callsite_addr: object
-    callsite_addrs = tuple(sorted(tuple(_dynamic_tail_validation_getattr_8616(function, "get_call_sites", list)() or ())))
+    sites = tuple(_dynamic_tail_validation_getattr_8616(function, "get_call_sites", list)() or ())
+    callsite_addrs = tuple(sorted(sites))
     if not callsite_addrs:
         callsite_addrs = _collect_direct_capstone_callsite_addrs_8616(function)
     contextual_calls: list[tuple[cython.longlong, int | None]] = []
@@ -3316,7 +3366,7 @@ def _collect_direct_capstone_callsite_addrs_8616(function: Any) -> object:
         if project is None or factory is None:
             return ()
         callsites: list[cython.longlong] = []
-        for block_addr in sorted(tuple(_dynamic_tail_validation_getattr_8616(function, "block_addrs_set", ()) or ())):
+        for block_addr in sorted(_dynamic_tail_validation_getattr_8616(function, "block_addrs_set", ()) or ()):
             try:
                 block = factory.block(block_addr, opt_level=0)
             except Exception:

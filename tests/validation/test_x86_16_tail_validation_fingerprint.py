@@ -1,6 +1,7 @@
 import itertools
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
@@ -2174,3 +2175,41 @@ def test_a_pointer_field_and_an_argument_field_keep_their_fingerprints() -> None
     # An argument field keeps the aggregate-field arm's existing identity.
     assert _expr_fingerprint(argument_field, codegen.project) == "global:0x6"
     assert _expr_fingerprint(fields[0], codegen.project) == "stack_slot:SS:BP-0xe:size2"
+
+
+@pytest.mark.parametrize("damage", [None, "slot", "host", "signed", "scale", "shift", "untagged", "other_call"])
+def test_reassembled_guest_offset_requires_exact_source_and_byte_views(damage):
+    """The two unsigned bytes must come from the same pure offset projection."""
+    from angr.sim_type import SimTypePointer
+
+    from inertia.lowering.near_pointer_type import SimTypeNearPointer16_8616
+    from inertia.lowering.stack_value_projection import project_pointer_storage_value_8616
+
+    cg = _DummyCodegen()
+    arch = cg.project.arch
+    word = SimTypeShort(False).with_arch(arch)
+    pointer_type = SimTypePointer if damage == "host" else SimTypeNearPointer16_8616
+
+    def pointer(offset):
+        return CVariable(
+            SimStackVariable(offset, 2, base="bp", name=f"arg_{offset}"),
+            variable_type=pointer_type(word).with_arch(arch), codegen=cg,
+        )
+
+    arg = pointer(6)
+    low = project_pointer_storage_value_8616(cg, arg, 2)
+    high = project_pointer_storage_value_8616(cg, pointer(8) if damage == "slot" else arg, 2)
+    assert isinstance(low, CFunctionCall) and isinstance(high, CFunctionCall)
+    if damage == "untagged":
+        high.tags = {}
+    if damage == "other_call":
+        high.callee_target = "different"
+    byte = SimTypeChar(False).with_arch(arch)
+    first = CSemanticCast8616(word, byte, low, codegen=cg)
+    shifted = CBinaryOp("Shr", high, _const(7 if damage == "shift" else 8, cg), codegen=cg)
+    second = CSemanticCast8616(word, SimTypeChar(damage == "signed").with_arch(arch), shifted, codegen=cg)
+    scaled = CBinaryOp("Mul", second, _const(128 if damage == "scale" else 256, cg), codegen=cg)
+    pair = CBinaryOp("Or", first, scaled, codegen=cg)
+    expected = _expr_fingerprint(low, cg.project)
+    assert isinstance(expected, str) and expected.startswith("call:PTR_U16(")
+    assert (_expr_fingerprint(pair, cg.project) == expected) is (damage is None)

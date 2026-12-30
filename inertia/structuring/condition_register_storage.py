@@ -23,6 +23,7 @@ from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict
 from inertia.ir.condition_ir import ConditionIR
 from inertia.lowering.gp_register_state import runtime_gp_name_for_variable_8616, runtime_gp_state_expr_8616
 
+from .condition_entry_copy import loop_entry_copy_write_8616
 from .condition_register_expression import condition_register_inventory_8616
 
 if TYPE_CHECKING:
@@ -140,6 +141,9 @@ def materialized_register_storage_8616(
     if inventory is None:
         return None
     carrier, writes = census
+    entry_write = loop_entry_copy_write_8616(codegen, inventory, carrier.variable, register, size, condition.block_addr)
+    if entry_write is not None:
+        writes = writes | {entry_write}
     proof = resolve_condition_register_storage_8616(
         inventory, instruction_addr=bind, consumption_addr=consumption,
         register=register, size=size, materialized_writes=writes, identity=identity,

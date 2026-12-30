@@ -814,3 +814,98 @@ def test_masked_register_test_reads_proven_register_local(monkeypatch):
     assert masked_expression.op == "And"
     assert isinstance(masked_expression.lhs, CVariable)
     assert masked_expression.lhs.variable == carrier
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [None, "wrong_register", "wrong_target", "late_write", "not_predecessor", "wrong_mask",
+     "wrong_region", "other_end", "after_copy", "unrepresented_update", "no_dephi", "reentered"],
+)
+def test_loop_entry_register_copy_requires_exact_edge_and_source(monkeypatch, damage):
+    """Only the unchanged word copy leading into this pretest can supply its initial SI."""
+    from angr.analyses.decompiler.structured_codegen.c import CWhileLoop
+
+    from inertia.lowering.gp_register_state import runtime_gp_expression_view_8616, runtime_gp_state_expr_8616
+
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, compare, update = REACH_FUNC_ADDR, REACH_FUNC_ADDR + 32, REACH_FUNC_ADDR + 48
+    destination = runtime_gp_state_expr_8616("esi", codegen=codegen, function_addr=entry)
+    source = runtime_gp_state_expr_8616(
+        "edx" if damage == "wrong_register" else "ecx", codegen=codegen,
+        function_addr=entry + (damage == "wrong_region"),
+    )
+
+    def masked(value, mask):
+        return CBinaryOp("And", value, CConstant(mask, SimTypeLong(False), codegen=codegen), codegen=codegen)
+
+    # MOV SI,CX followed by the only transfer into the loop header.
+    prefix = bytes.fromhex("8bf1") + (bytes.fromhex("46") if damage == "late_write" else b"")
+    jump_end = entry + len(prefix) + 2
+    native = prefix + bytes([0xEB, compare - jump_end + (damage == "wrong_target")])
+    word = masked(masked(source, 0xFFFF), 0xFF if damage == "wrong_mask" else 0xFFFF)
+    copy = CAssignment(
+        destination, CBinaryOp("Or", masked(destination, 0xFFFF0000), word, codegen=codegen),
+        codegen=codegen, tags={"dephi": damage != "no_dephi", "ins_addr": jump_end - 1 + (damage == "other_end")},
+    )
+    increment = CAssignment(
+        destination, CBinaryOp("Add", destination, CConstant(1, SimTypeLong(False), codegen=codegen), codegen=codegen),
+        codegen=codegen, tags={"ins_addr": update, "vex_block_addr": update},
+    )
+    loop = CWhileLoop(
+        CConstant(1, SimTypeLong(False), codegen=codegen), CStatements([increment], codegen=codegen),
+        codegen=codegen, tags={"ins_addr": compare},
+    )
+    initial = [copy, increment] if damage == "after_copy" else [copy]
+    codegen.cfunc.statements = CStatements([CStatements(initial, codegen=codegen), loop], codegen=codegen)
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (update,) if damage == "reentered" else (), native),
+        (compare, (update,) if damage == "not_predecessor" else (entry, update), bytes.fromhex("3b7606720b")),
+        (update, (compare,), bytes.fromhex("46") if damage != "unrepresented_update" else bytes.fromhex("4646")),
+    ))
+    condition = ConditionIR(
+        "ult", IRValue(MemSpace.REG, name="si", size=2), IRValue(MemSpace.SS, name="bp", offset=6, size=2),
+        width_bits=16, producer_insn=compare, src_insn=compare + 3, block_addr=compare,
+    )
+    result = materialize_reaching_register_projection_8616(condition.lhs, condition, project, codegen)
+    if damage is None:
+        view = runtime_gp_expression_view_8616(result.expression)
+        assert view is not None and view.register_name == "si"
+    else:
+        assert result.expression is None
+
+
+@pytest.mark.parametrize("kind", ["near", "host", "narrow", "wide", "signed"])
+def test_unsigned_word_guard_uses_guest_near_pointer_offset(kind):
+    """Only a proven near pointer supplies the unsigned word compared by the machine."""
+    from angr.sim_type import SimTypePointer
+
+    from inertia.lowering.condition_operand_views import materialize_condition_operand_views_8616
+    from inertia.lowering.near_pointer_type import SimTypeNearPointer16_8616
+
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    pointer_type = SimTypePointer if kind == "host" else SimTypeNearPointer16_8616
+    pointer = CVariable(
+        SimStackVariable(6, 2, base="bp", name="arg_6"),
+        variable_type=pointer_type(SimTypeShort(True)).with_arch(project.arch),
+        codegen=codegen,
+    )
+    bits = {"narrow": 8, "wide": 32}.get(kind, 16)
+    fact = ConditionIR(
+        "slt" if kind == "signed" else "ult",
+        IRValue(MemSpace.REG, name="si", size=bits // 8),
+        IRValue(MemSpace.SS, name="bp", offset=6, size=bits // 8),
+        width_bits=bits, producer_insn=0x1100, src_insn=0x1103, block_addr=0x1100,
+    )
+    lhs = CConstant(3, SimTypeShort(False), codegen=codegen)
+    expression = CBinaryOp("CmpLT", lhs, pointer, codegen=codegen)
+    viewed = materialize_condition_operand_views_8616(expression, fact)
+    if kind == "near":
+        assert viewed is expression
+        assert isinstance(expression.rhs, CFunctionCall)
+        assert expression.rhs.callee_target == "PTR_U16"
+        assert expression.rhs.args == [pointer]
+    else:
+        assert viewed is None
+        assert expression.lhs is lhs and expression.rhs is pointer
