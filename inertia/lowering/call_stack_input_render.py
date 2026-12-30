@@ -20,10 +20,11 @@ from __future__ import annotations
 import builtins
 import logging
 import os
+from typing import Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimType, SimTypeArray, SimTypeFunction, SimTypePointer
+from angr.sim_type import SimType, SimTypeArray, SimTypeChar, SimTypeFunction, SimTypeInt, SimTypePointer
 from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
 from .c_ast_utils import _iter_c_nodes_deep_8616
@@ -38,9 +39,9 @@ class CallInputRenderReplayStats8616:
     """Closed evidence counters for the reference pointee replay.
 
     ``raw`` counts binding-tagged wrappers, ``normalized`` those with a
-    reference temporary, ``classified`` those whose pointee type is available,
-    ``materialized`` those retyped, and ``failure`` the classified ones the
-    tree kept.
+    reference temporary. Classified assignments require a conversion,
+    materialized assignments received it, and failures keep the old tree.
+    An already identical scalar pointer needs no conversion.
     """
 
     raw_fact_count: int = 0
@@ -53,6 +54,12 @@ class CallInputRenderReplayStats8616:
     def changed(self) -> cython.bint:
         """Return whether at least one temporary was retyped."""
         return bool(self.materialized_count > 0)
+
+
+class _RenderCodegen8616(Protocol):
+    """The angr codegen attachment for the latest reference replay."""
+
+    _inertia_call_input_render_replay_stats_8616: CallInputRenderReplayStats8616
 
 
 def _wrapper_statements_8616(wrapper: object) -> tuple:
@@ -83,6 +90,29 @@ def _reference_assignments_8616(statements: tuple) -> list:
     return pairs
 
 
+def _same_scalar_pointer_8616(source: SimTypePointer, target: SimTypePointer) -> bool:
+    """Recognize identical bound scalar address types without trusting angr equality alone."""
+    if type(source) is not SimTypePointer or type(target) is not SimTypePointer:
+        return False
+    if source._arch is None or source._arch is not target._arch:
+        return False
+    left, right = source.pts_to, target.pts_to
+    if not isinstance(left, (SimTypeChar, SimTypeInt)) or not isinstance(right, (SimTypeChar, SimTypeInt)):
+        return False
+    if type(left) is not type(right):
+        return False
+    return bool(
+        source.offset == target.offset
+        and source.disposition == target.disposition
+        and source.qualifier == target.qualifier
+        and source.label == target.label
+        and left.qualifier == right.qualifier
+        and left.label == right.label
+        and left.signed is right.signed
+        and source == target
+    )
+
+
 def _replay_one_wrapper_8616(
     codegen: object, cfunc: object, manager: object, node: object,
     stats: CallInputRenderReplayStats8616,
@@ -109,7 +139,7 @@ def _replay_one_wrapper_8616(
         if (
             not isinstance(target, SimTypePointer)
             or not isinstance(pointer, SimTypePointer)
-            or pointer is target
+            or _same_scalar_pointer_8616(pointer, target)
         ):
             if os.environ.get("INERTIA_DEBUG_CALL_ARGUMENT_TYPES"):
                 logging.getLogger(__name__).warning(
@@ -255,5 +285,5 @@ def replay_call_input_reference_pointees_8616(codegen: object) -> CallInputRende
         _replay_one_wrapper_8616(codegen, cfunc, manager, node, stats)
     stats.failure_count = max(0, stats.classified_fact_count - stats.materialized_count)
     # Dynamic third-party angr codegen boundary: the codegen carries the stats.
-    codegen._inertia_call_input_render_replay_stats_8616 = stats
+    cast(_RenderCodegen8616, codegen)._inertia_call_input_render_replay_stats_8616 = stats
     return stats
