@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeChar, SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeNum, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.alias.segment_stack_restore import (
-    StackRegisterRestoreArtifact8616,
+    SegmentStackRestoreArtifact8616 as StackRegisterRestoreArtifact8616,
     StackRegisterRestoreFact8616,
     StackRegisterRestoreVerdict8616,
 )
@@ -295,7 +295,7 @@ def _stack_word(codegen: object, offset: int, name: str) -> structured_c.CVariab
     )
 
 
-def _native_word(codegen: object, name: str) -> structured_c.CVariable:
+def _native_word(codegen: _Codegen, name: str) -> structured_c.CVariable:
     """Build one native two-byte register variable."""
     offset, size = codegen.project.arch.registers[name]
     return structured_c.CVariable(
@@ -311,7 +311,7 @@ def _store(
 
 
 def _cross_fact(restore_register: str, saved_register: str) -> StackRegisterRestoreArtifact8616:
-    """Return one proven fact: ``restore_register`` reloads what ``saved_register`` stored."""
+    """Prove that the restored register reloads the word of the saved register."""
     return StackRegisterRestoreArtifact8616(
         facts=(
             StackRegisterRestoreFact8616(
@@ -327,7 +327,7 @@ def _cross_fact(restore_register: str, saved_register: str) -> StackRegisterRest
     )
 
 
-def _ir_after_reload(blocks: tuple[tuple[tuple[object, ...], ...], ...]) -> IRFunctionArtifact:
+def _ir_after_reload(blocks: tuple[tuple[tuple[int, str, str | None, tuple[str, ...]], ...], ...]) -> IRFunctionArtifact:
     """Build IR blocks of ``(address, op, destination, arguments)`` register rows."""
     def value(name: str) -> IRValue:
         return IRValue(space=MemSpace.REG, name=name, size=2)
@@ -352,7 +352,7 @@ def _ir_after_reload(blocks: tuple[tuple[tuple[object, ...], ...], ...]) -> IRFu
     )
 
 
-@pytest.mark.parametrize("source", ["published", "live_in", "other_register", "forwarded", "changed_input"])
+@pytest.mark.parametrize("source", ["published", "live_in", "other_register", "forwarded", "changed_input", "wrong_site", "wrong_value", "bytes", "fixed_word", "narrow", "mixed_bytes"])
 def test_whole_word_store_and_reload_of_a_published_register_needs_no_snapshot(source: str) -> None:
     """`mov ax, arg; mov [bp-2], ax; mov ax, [bp-2]` reloads through the local that holds the store.
 
@@ -366,6 +366,23 @@ def test_whole_word_store_and_reload_of_a_published_register_needs_no_snapshot(s
     local = _stack_word(codegen, -2, "local_2")
     publication = _store(codegen, _native_word(codegen, "dx" if source == "other_register" else "ax"), arg_4, 0x0FFE)
     store = _store(codegen, local, _native_word(codegen, "ax") if source == "live_in" else arg_4, 0x1000)
+    if source in {"bytes", "mixed_bytes", "fixed_word", "narrow"}:
+        high_source = arg_4 if source != "mixed_bytes" else _stack_word(codegen, 6, "arg_6")
+        shift = structured_c.CConstant(8, SimTypeChar(False), codegen=codegen)
+        high = structured_c.CBinaryOp("Shr", high_source, shift, codegen=codegen)
+        high_byte = structured_c.CTypeCast(None, SimTypeChar(False), high, codegen=codegen)
+        shifted = structured_c.CBinaryOp("Shl", high_byte, shift, codegen=codegen)
+        width = SimTypeShort(False) if source == "bytes" else SimTypeNum(8 if source == "narrow" else 16, False)
+        publication.rhs = structured_c.CBinaryOp(
+            "Or",
+            structured_c.CTypeCast(None, SimTypeChar(False), arg_4, codegen=codegen),
+            structured_c.CTypeCast(None, width, shifted, codegen=codegen),
+            codegen=codegen,
+        )
+    if source == "wrong_site":
+        store.tags["ins_addr"] = 0x1002
+    if source == "wrong_value":
+        store.rhs = _stack_word(codegen, 6, "arg_6")
     reload_rhs = arg_4 if source in {"forwarded", "changed_input"} else local
     reload = _store(codegen, _native_word(codegen, "ax"), reload_rhs, 0x1008)
     statements = [] if source == "live_in" else [publication]
@@ -381,7 +398,7 @@ def test_whole_word_store_and_reload_of_a_published_register_needs_no_snapshot(s
     )
     codegen._inertia_stack_register_restore_artifact_8616 = _artifact()
 
-    if source in {"other_register", "changed_input"}:
+    if source in {"other_register", "changed_input", "wrong_site", "wrong_value", "mixed_bytes", "narrow"}:
         with pytest.raises(PipelineHardError):
             materialize_gp_stack_restores_8616(codegen)
         return
