@@ -233,15 +233,42 @@ def test_nested_leaf_replays_bytes_already_protected_by_caller(monkeypatch: pyte
 
     world = _calls_with_helper_8616(bytes.fromhex("e80d00 c3"), leaf=bytes.fromhex("5b 0e 53 cb"), branch=True)
     binding, instruction, registers, memory = _first_consult(monkeypatch, world, prepared=True)
+    simulate = owner._callee_effects_8616
+    simulations = []
+
+    def observe(ctx, proof, seed):
+        if proof.callee.coverage.artifact.function_addr == 0x1020:
+            simulations.append(seed)
+        return simulate(ctx, proof, seed)
+
+    monkeypatch.setattr(owner, "_callee_effects_8616", observe)
     first, second = dict(registers), dict(registers)
     first_memory, second_memory = memory.copy(), memory.copy()
     with segment_call_dependency_traversal_scope_8616():
         assert binding(instruction, first, first_memory)
         assert binding(instruction, second, second_memory)
         assert first == second and first_memory == second_memory
+        assert len(simulations) == 1
         changed = dict(registers, di=0x1234)
         assert binding(instruction, changed, memory.copy())
         assert changed["di"] == 0x1234
+        assert len(simulations) == 2
+        changed_memory = memory.copy()
+        changed_memory.known[0x1300] = 3
+        assert binding(instruction, dict(registers, di=0x1234), changed_memory)
+        assert len(simulations) == 3
+        # Restore the original state in the cache before leaving the traversal.
+        assert binding(instruction, dict(registers), memory.copy())
+        assert len(simulations) == 4
+    with segment_call_dependency_traversal_scope_8616():
+        assert binding(instruction, dict(registers), memory.copy())
+        assert len(simulations) == 5
+
+        def refuse(ctx, proof, seed):
+            return owner.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+
+        monkeypatch.setattr(owner, "_callee_effects_8616", refuse)
+        assert not binding(instruction, dict(registers), memory.copy())
 
 
 def test_settled_leaf_protects_previously_covered_instructions(calls_with_pending_helper, monkeypatch):

@@ -1583,6 +1583,8 @@ class _PathCensusContext8616:
     #: Present only during transfer under the exact authenticated return partition.
     nested_return_scope: Real16InvocationDomain8616 | None = None
     nested_leaf_frame: NestedLeafFrame8616 | None = None
+    # Only detached branch-feasibility crossings can settle a nested simulation.
+    feasibility_parent: IRInstr | None = None
     accounted_work_units: cython.longlong = 0
     #: The first classified instruction row the census refused — real
     #: diagnostic evidence for the exact failing site, never a guess.
@@ -7180,6 +7182,33 @@ class _SettledFeasibilityCrossing8616:
     fetched: frozenset[tuple[int, int]]
     exits: dict[int, _PathState8616]
     producers: tuple[object, ...]
+    nested_frame: NestedLeafFrame8616 | None = None
+
+
+def _crossing_producers_8616(ctx: _PathCensusContext8616) -> tuple[object, ...]:
+    """Bind nested replay to the owners of its additional return-frame checks."""
+    producers = _prefix_execution_producers_8616()
+    if ctx.nested_leaf_frame is None:
+        return producers
+    from . import real16_nested_return as nested
+
+    return (*producers, _callee_effects_8616, nested.nested_leaf_return_failure_8616,
+            nested._frame_holds_continuation_8616, nested._native_leaf_frame_8616)
+
+
+def _nested_crossing_bound_8616(
+    ctx: _PathCensusContext8616, settled: _SettledFeasibilityCrossing8616,
+) -> bool:
+    """A direct crossing and a nested crossing cannot license each other."""
+    frame = ctx.nested_leaf_frame
+    prior = settled.nested_frame
+    if frame is None:
+        return prior is None
+    return (prior is not None and prior.artifact is frame.artifact
+            and ctx.feasibility_parent is not None
+            and settled.context.feasibility_parent is ctx.feasibility_parent
+            and (prior.ss, prior.sp, prior.ip) == (frame.ss, frame.sp, frame.ip))
+
 
 
 @cython.ccall
@@ -7221,7 +7250,8 @@ def _feasibility_crossing_context_bound_8616(
     for prior, current in builtins.zip(prior_services, current_services, strict=True):
         if prior is not current:
             return False
-    return (operator.eq(settled.producers, _prefix_execution_producers_8616())
+    return (_nested_crossing_bound_8616(ctx, settled)
+            and operator.eq(settled.producers, _crossing_producers_8616(ctx))
             and _prefix_root_bound_8616(old, ctx)
             and _prefix_initial_memory_equal_8616(ctx, old.initial_memory, ctx.initial_memory))
 
@@ -7251,7 +7281,10 @@ def _settled_feasibility_callee_8616(
         return None
     callee_artifact = callee.coverage.artifact
     boundary = callee.coverage.boundary
-    entry = traversal_feasibility_crossing_8616(caller, callsite_addr, callee_artifact)
+    # Keep distinct input states for the same interior CALL reached
+    # from different parents, still checking the actual caller below.
+    key = caller if ctx.nested_leaf_frame is None else ctx.feasibility_parent
+    entry = traversal_feasibility_crossing_8616(key, callsite_addr, callee_artifact)
     if entry is None:
         return None
     settled = cast(_SettledFeasibilityCrossing8616, entry)
@@ -7303,7 +7336,9 @@ def _settle_feasibility_crossing_8616(
     if callee is None or type(callee.coverage.boundary) is not ExactFunctionRangeBoundary8616:
         return
     callee_artifact = callee.coverage.artifact
-    fetched = _scratch_leaf_spans_8616(ctx.machine_bytes, callsite_addr)
+    # Interior calls always repeat their own byte census, even on a hit.
+    key = caller if ctx.nested_leaf_frame is None else ctx.feasibility_parent
+    fetched = _scratch_leaf_spans_8616(ctx.machine_bytes, callsite_addr) if ctx.nested_leaf_frame is None else frozenset()
     retained: dict = {}
     exit_state: object
     for address, exit_state in cast(dict, exits).items():
@@ -7311,13 +7346,13 @@ def _settle_feasibility_crossing_8616(
             dict(exit_state.registers), exit_state.memory.copy(), exit_state.direction,
         )
     settle_feasibility_crossing_8616(
-        caller, callsite_addr, callee_artifact,
+        key, callsite_addr, callee_artifact,
         _SettledFeasibilityCrossing8616(
             caller, callsite_addr, callee_artifact, callee.coverage.boundary, ctx,
             _PathState8616(dict(seed.registers), seed.memory.copy(), seed.direction),
             _PathState8616(dict(reconciled.registers), reconciled.memory.copy(), reconciled.direction),
             fetched, retained,
-            _prefix_execution_producers_8616(),
+            _crossing_producers_8616(ctx), ctx.nested_leaf_frame,
         ),
     )
 
@@ -7472,7 +7507,7 @@ def _feasibility_call_scratch_8616(
     before = ctx.work_units
     protected_spans = caller_spans
     scratch = replace(
-        ctx,
+        ctx, feasibility_parent=instruction,
         service_consumptions=[],
         prefix_call_consumptions=[],
         callsite_call_state=None,

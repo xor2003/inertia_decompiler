@@ -302,20 +302,44 @@ def cross_native_leaf_8616(
         return failure
     if not domain._feasibility_code_unmodified_8616(ctx, memory):
         return domain._census_resource_failure_8616(ctx) or refused
-    seed = domain._PathState8616(dict(registers), memory.copy(), direction)
     ctx.nested_leaf_frame = frame
     try:
-        result = domain._callee_effects_8616(ctx, proof, seed)
+        return _apply_leaf_8616(ctx, proof, instruction, registers, memory, direction, returned_state)
     finally:
         ctx.nested_leaf_frame = None
-    if isinstance(result, domain.Real16InvocationFailure8616):
-        return result
+
+
+def _apply_leaf_8616(
+    ctx: domain._PathCensusContext8616, proof: SegmentCallPreservationResult8616,
+    instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616,
+    direction: bool | None, returned_state: domain._PathState8616 | None,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Only scratch simulation may reuse detached exits. Reconcile every crossing."""
+    seed = domain._PathState8616(dict(registers), memory.copy(), direction)
+    caller = proof.caller.artifact
+    scratch = ctx.feasibility_parent is not None
+    settled = domain._settled_feasibility_callee_8616(ctx, proof, caller, instruction, seed) if scratch else None
+    if settled is None:
+        # Keep the incoming state independent of the simulation and of the
+        # caller memory that exit reconciliation will modify in place.
+        initial = domain._PathState8616(dict(registers), memory.copy(), direction) if scratch else seed
+        result = domain._callee_effects_8616(ctx, proof, seed)
+        if isinstance(result, domain.Real16InvocationFailure8616):
+            return result
+        returns, exits = result
+    else:
+        returns = proof.callee.return_block_addrs
+        exits = {
+            addr: domain._PathState8616(dict(state.registers), state.memory.copy(), state.direction)
+            for addr, state in settled.exits.items()
+        }
     if not domain._feasibility_callsite_bytes_current_8616(ctx, instruction):
-        return domain._census_resource_failure_8616(ctx) or refused
-    returns, exits = result
+        return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     failure = domain._reconcile_call_exit_8616(
         proof, None, returns, exits, registers, memory, returned_state=returned_state,
     )
     if failure is None:
         memory.initial_device_environment_sha256 = None
+        if scratch and settled is None:
+            domain._settle_feasibility_crossing_8616(ctx, proof, caller, instruction, initial, seed, exits)
     return failure
