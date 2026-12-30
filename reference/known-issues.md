@@ -1,5 +1,29 @@
 # Known issues and acceptance blockers
 
+### Call comparisons in Boolean ternaries, 30 December 2026
+
+`60a20cdf9` reads the call comparison beneath complementary integer literal
+arms (0, 1) or (1, 0) using the existing Boolean-arm owner. The call gate
+still requires the exact context wrapper or direct call, summary, register,
+comparison and constant. Branch direction remains a CFG obligation. The
+focus selection includes bare and wrapped calls, both orientations,
+wrong constants, identical arms and a side-effecting arm.
+
+Six tests failed before the change. Scoped lint and ty passed on production
+and tests. The three validation files passed 89 tests on source, private
+Cython builds and installed modules. Evidence under
+`.cache/agent-tool-output/cov-1224/gp30-bool-logs/` includes
+`resume.YkXagf`, `resume.Xiwg77`, `resume.9L0uja` and `resume.9ieJOA`.
+
+The same declared pointer main replay did not reach the branch probe on
+this build. See `gp30-bool1/result.json` and `resume.DKhubI`. The worker
+exited 0 with status validation_failed, no tail report and IR refusal
+application_empty at 0x22f5. The jump domain reports no bound preservation
+proof at 0x22b6 even though selector_projection is true. Do not conflate
+those proof scopes. Load was high, causation unknown. Check the scoped
+CFG producer before repeating the main worker. The four branch outcomes
+on the program remain unverified. No new acceptance or timing claim.
+
 ### GP word snapshots in comparison operands, 30 December 2026
 
 `9a6ef8f13` refines an independently proven live runtime word in

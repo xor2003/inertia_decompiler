@@ -36,6 +36,12 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   The full DOS cell still times out in main. See `gp30-cap-logs/gp30-cap4.out`
   for the four Boolean ternaries wrapping call comparisons and the distinct
   compound predicate failure at 0x23af.
+- `60a20cdf9` handles complementary literal Boolean arms in the direct
+  call gate (89 tests). The next pointer replay stopped earlier with IR
+  application_empty at 0x22f5. Compare the call preservation proof consumed
+  by the jump domain at 0x22b6 with the selector projection reported in
+  `gp30-bool-logs/gp30-bool1/result.json`. Confirm the four branch verdicts
+  on the original once this stage reaches validation again.
 - `cc31c83c4` joins possible calls to first caller uses. In
   `registers-use-30.json` 259 of 360 candidates match both witness address
   and AX or AL view. Check callee definitions and C carrier evidence
