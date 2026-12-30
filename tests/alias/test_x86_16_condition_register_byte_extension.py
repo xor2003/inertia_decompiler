@@ -7,17 +7,24 @@ from inertia.alias.condition_register_bindings import (
     bind_condition_register_sources_8616,
 )
 from inertia.cli.project_loading import _build_project_from_bytes
+from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 
 
-def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16):
+def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16, *, joined=False):
     """Use native decoded CFG facts, with the comparison in another block."""
     base = 0x1000
     producer = base + len(prefix) + 2
     code = prefix + bytes.fromhex("eb 00 " + compare + " 75 01 c3 c3")
     project = _build_project_from_bytes(code, base_addr=base, entry_point=base)
-    cfg = project.analyses.CFGFast(normalize=True, force_complete_scan=False)
+    # A bare blob supplies no CS for CFGFast to resolve the near jump.
+    function = exact_function_range_boundary_8616(project, base, base + len(code))
+    assert function is not None
+    assert producer in function.block_addrs_set
+    if joined:
+        assert set(function.predecessors_by_block[base + 10]) == {base + 2, base + 7}
+    assert set(function.predecessors_by_block[producer]) == {base + 10 if joined else base}
     condition = ConditionIR(
         op="ne",
         lhs=IRValue(MemSpace.REG, name=register, size=width_bits // 8),
@@ -29,7 +36,7 @@ def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16):
         block_addr=producer,
         producer_semantics=("cmp_reg_imm16", register, 1),
     )
-    return bind_condition_register_sources_8616(cfg.kb.functions[base], (condition,))
+    return bind_condition_register_sources_8616(function, (condition,))
 
 
 @pytest.mark.parametrize(
@@ -70,11 +77,10 @@ def test_zero_extended_register_binds_exact_byte(register, load, clear, compare,
         "8a 46 08 2a e4 fe c0",  # Later low-byte update.
         "8a 46 08 2a e4 c6 46 08 05",  # Memory no longer equals saved AL.
         "26 a0 34 12 2a e4",  # ES is not a proven DS storage source.
-        "74 05 8a 46 08 eb 03 8a 46 0a 2a e4",  # Conflicting reaching sources.
     ],
 )
 def test_byte_extension_refuses_incomplete_or_changed_sources(prefix):
-    """A missing lane, conflicting CFG path or stale memory must stay unknown."""
+    """A missing lane or stale memory must stay unknown."""
     result = _bind(bytes.fromhex(prefix))
 
     assert result.verdict is ConditionRegisterSourceBindingVerdict8616.UNKNOWN_REFUSE
@@ -83,9 +89,17 @@ def test_byte_extension_refuses_incomplete_or_changed_sources(prefix):
     assert result.stats.failure_count == 1
 
 
-def test_matching_byte_sources_join_across_both_cfg_arms():
+@pytest.mark.parametrize("left,right", [(8, 8), (8, 10), (10, 8)])
+def test_byte_sources_join_across_both_cfg_arms(left, right):
     """Every incoming path must agree on the same byte storage."""
-    result = _bind(bytes.fromhex("74 05 8a 46 08 eb 03 8a 46 08 2a e4"))
+    prefix = bytes.fromhex(f"74 05 8a 46 {left:02x} eb 03 8a 46 {right:02x} 2a e4")
+    result = _bind(prefix, joined=True)
+    if left != right:
+        assert result.verdict is ConditionRegisterSourceBindingVerdict8616.UNKNOWN_REFUSE
+        assert not result.conditions[0].register_bindings
+        assert result.stats.materialized_count == 0
+        assert result.stats.failure_count == 1
+        return
 
     assert result.verdict is ConditionRegisterSourceBindingVerdict8616.MATERIALIZED
     binding, = result.conditions[0].register_bindings
