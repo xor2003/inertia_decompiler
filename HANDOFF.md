@@ -197,16 +197,14 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP44 (`d48314337`) keeps 6/13 calls on installed long_shift main.
-   The first six cost 65681 units, down from 68539. Use gp44/pair.py
-   with and without FULL_SCAN=1 and the entry probe above.
-   GP45 (`e5644f4fe`) reduced native map comparisons at 0x2329 from
-   13 to 7. The 19-block terminal cone is linear, with eight proven
-   dead exits into other blocks (gp45/cfg2.py). Preserve these edges.
-   Budget refusal remains at 20001. GP46 (`4d32d6639`) reduced nested
-   work from 743 to 538 on repeated visits. Inspect the whole-selection
-   lookup at _censused_callee_blocks_cover_8616 (gp46/ids.py). See known issues for
-   the mixed LOAD/CALL cutoff regression and DOS controls.
+2. GP47 (`ff8ef8764`) reaches 7/13 long_shift main calls. Inspect
+   0x234d next. Run the entry probe above and use gp43/pair.py for
+   per-call work (gp47/long-new, gp47/ids-new). The previous call
+   costs 19946 of 20000. GP46 and GP47 now retain native bindings
+   across nested calls. Keep every store and return check. Look for
+   repeated feasibility work on the growing chain of branches, including
+   proved dead exits outside the predecessor cone. Verify prefix transfer
+   still consumes fresh source bindings. DOS validation still fails.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:

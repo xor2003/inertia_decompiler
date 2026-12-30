@@ -1,5 +1,40 @@
 # Known issues and acceptance blockers
 
+### GP47 complete callee coverage, 30 December 2026
+
+`ff8ef8764` looks up every requested native block by its address.
+The old whole-function path queried the address map with IRBlock objects,
+so it reimported identical rows and discarded prior bindings. Missing,
+truncated, misaddressed or stale rows cannot satisfy the lookup. A
+settled leaf carries its captured source key. Prefix capture checks
+the live producers before admitting this key, and reimports when
+the required key is absent. Later prefix consumption still checks
+all sources again.
+
+Local evidence in .cache/agent-tool-output/cov-1224/gp36/ includes
+resume.WHN0xA (red address lookup), resume.QnmEX3 (four prefix
+regressions with the lookup alone), gp47/trace (missing source for
+4192), resume.kWTrtx (red source control), resume.L1HtLL (16 passed).
+Staged and installed Cython each passed 374 checks in resume.bppazE
+and resume.FVwR4M. Type/doc ratchet passed. Scoped lint-iteration still
+has 19 Ruff findings. Scoped ty reports 501 diagnostics down from
+515. No broad gates run.
+
+For installed long_shift main the first six successful calls fell
+from 63318 to 58270 work units. All five ordinary nested visits
+at 0x2305 cost 538 units and check four stores each. The seventh
+at 0x2329 now fits at 19946. The eighth at 0x234d still fails at
+20001. The shared ledger also refuses (131402 charged). See
+resume.JFK8wC, gp47/ids-new and gp47/long-new. Microsoft mixwidth
+entry still projects both modes but retains only 2/9 records
+(resume.TFS865 and gp47/mix-new).
+
+gp47-address-dos/ (resume.R0lFsw) reproduces the five GP46 failures
+and payloads. The long_shift original returned 255 but main refused
+Alias consumption with unknown IR and there was no rebuild. Control
+enum_union_overlay@bc31-small rebuilt with matching stdout and exit
+255. Proof is conditional. Both suite exits 1. No new matrix credit.
+
 ### GP46 repeated leaf bindings, 30 December 2026
 
 `4d32d6639` retains a successful whole-block native comparison from
