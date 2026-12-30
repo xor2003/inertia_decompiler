@@ -1,5 +1,24 @@
 # Known issues and acceptance blockers
 
+### The stack pointer of a loop survives as a native variable, 30 December 2026
+
+**Open; owner-level stack modeling, not a bounded repair.** `sortdemo_patterns@bc31-small`
+0x2562 (`validation_failed` on both lanes, `run-k7c-sortbc-2562`) ends at the gcc check:
+`generated.c:157:35: error: expected expression before '=' token`. The line is
+`/* unsupported instruction */ = /* unsupported instruction */ - 6;`. It is not an
+instruction: the node is a `CDirtyExpression` that wraps an AIL virtual variable
+(`vvar_25{r20|2b}`, a 16-bit register variable, `spdirty_probe.py`,
+`spdirty-sortbc-2562b.out`), and angr's renderer prints that comment whenever the
+wrapped expression has no identifier callee. The same variable survives in two more
+statements of the function (`tmp_3 = /* unsupported instruction */;`,
+`/* unsupported instruction */ = tmp_5 + 2;`), beside `inertia_esp` assignments that
+did materialize. The function is Borland's shell-sort loop (`push bp; mov bp,sp; push
+si; push di`, then per iteration `push ax; push ax; call 0x225a; pop cx; pop cx` and
+`push di; push si; call 0x2224; pop cx; pop cx`): the caller-cleanup pushes around the
+calls make the stack pointer a loop-carried value, and that carried value is not
+recognized as the stack pointer register. The 24 December record shows ten such lines
+across the program (`SORTPAT.dec.txt`: seven in `main`, 0x24ef, three in 0x2562).
+
 ### A many-call `main` spends the request ledger on the same callee, 30 December 2026
 
 **Open; owner-level work in `inertia/ir/real16_invocation_domain.py`, not a bounded
