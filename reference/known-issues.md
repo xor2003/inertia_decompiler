@@ -1,5 +1,39 @@
 # Known issues and acceptance blockers
 
+### Folded LEA and possible call sources, 30 December 2026
+
+`57b96779c` restores the effective offset for an adjacent single-base
+LEA, CMP and branch with an exact reaching definition and a runtime base.
+The focused negative controls reject incomplete evidence. In the isolated
+Borland pointer main projection at 0x23de, AX now has 13 raw, 13 normalized,
+13 classified, one materialized and zero failed facts. DI has 3/3/3/1/0.
+Removing the write at 0x23d9 from the carrier hypothesis makes only AX
+refuse. The declared original returned 255. Three helpers are conditional
+and main timed out during decompilation (120 s budget). No rebuilt DOS
+result. See `.cache/agent-tool-output/cov-1224/gp30-lea-dos/`.
+
+`ae555cdff` asks the existing reaching-definition solver whether a unique
+call could supply a refused register. A partial overwrite blocks that
+hypothesis. Compare `registers-calls-30.json` with `registers-master-30.json`
+under the same log root. All fields except timing and the added diagnostics
+match. The scan exited 1 for the same seven incomplete cells. Across 9,874
+instructions (40 opcode IDs), 360 of 362 refused comparison operands have
+a possible source at 295 distinct call sites in 39 cells (272 AX, 73 DX,
+15 AL). The remaining two have no full write in the inventory, DX in
+Borland char_boundaries at 0x228d and CX in Microsoft at 0x2000. Check
+live-in evidence separately. The solver does not establish return roles,
+return widths or C carriers. All 362 operands still refuse.
+
+Focused tests passed on source and installed modules (96 lowering and
+definition checks, eight diagnostic checks). Scoped lint passed. Scoped
+ty passed on the diagnostic and still reports 14 existing findings on the
+lowering selection. No timing claims under host load.
+
+A separate worker stopped intentionally at the first predicate mismatch
+at 0x23de (exit 42, `gp30-lea-logs/gp30-lea3.out`). Expected CmpEQ with
+DI, observed CmpNE with virtual tmp_16 and the same left offset. Verify
+the temporary's definition and branch polarity before drawing conclusions.
+
 ### Native register census and call preservation, 30 December 2026
 
 `02b46331d` consumes exact call preservation evidence for runtime condition

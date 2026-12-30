@@ -15,11 +15,10 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Fast comparison replay
 
-- `02b46331d` proves the DI carrier across the call at 0x23c9 in Borland
-  pointer main. The right operand now materializes. **AX is still missing**
-  at the LEA at 0x23d9. Final replay remains open. The declared rerun
-  (`cov-1224/gp30-di-dos/`) returned 255 in DOS but main timed out.
-- Use `87877d02a` before another full worker. It checks native register
+- `02b46331d` and `57b96779c` project DI and AX at 0x23de in Borland
+  pointer main. The original returned 255, helpers remained conditional,
+  main timed out. A separate diagnostic caught a predicate mismatch.
+- Use `ae555cdff` before another full worker. It checks native register
   hypotheses over all declared ranges. This does not run C recovery.
   From the repo root run the following for the matrix or one changed
   write set. The matrix exits 1 for any incomplete cell and keeps results.
@@ -33,10 +32,13 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
 "${run_probe[@]}" "$q/build/$cell/case-000/PTROPS.EXE" --declared "$q/decl/$cell"/declared-*.json --omit-write 0x23d9 --out "$d/omit-rerun.json"
 ```
 
-- Only AX at 0x23de changes in that experiment. Next compare native
-  address production to the retained C address tree before changing
-  lowering. Do not assume BP is preserved by the call. Keep the proof
-  from the second LEA separate from the earlier copy into DI.
+- Only AX at 0x23de changes in that experiment. Next isolate the final
+  predicate (CmpEQ with DI versus CmpNE with tmp_16) and check both
+  provenance and branch orientation. See `gp30-lea-logs/gp30-lea3.out`.
+- Across 39 cells, 360 refused comparison reads have a possible reaching
+  call. Compare those addresses to typed return and caller-use evidence
+  before considering any change to storage proofs. The remaining two
+  reads in char_boundaries need separate live-in checks.
 - See [known issues](reference/known-issues.md) for test results and the
   limits of the matrix. Older runs below describe the state before DI.
 
