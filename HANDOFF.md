@@ -13,6 +13,33 @@ repairs is in [known issues](reference/known-issues.md) and in the
   `f6f96c67f`, `337b7222c`, `f56861212` and `4e2f57b47` have focused evidence. The two
   affected programs still fail decompilation.
 
+## Fast comparison replay
+
+- `02b46331d` proves the DI carrier across the call at 0x23c9 in Borland
+  pointer main. The right operand now materializes. **AX is still missing**
+  at the LEA at 0x23d9. Final replay remains open. The declared rerun
+  (`cov-1224/gp30-di-dos/`) returned 255 in DOS but main timed out.
+- Use `87877d02a` before another full worker. It checks native register
+  hypotheses over all declared ranges. This does not run C recovery.
+  From the repo root run the following for the matrix or one changed
+  write set. The matrix exits 1 for any incomplete cell and keeps results.
+
+```bash
+q=.cache/matrix-1224a
+d=.cache/agent-tool-output/cov-1224
+cell=pointer_ops-bc31-small
+run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools.dev.repro_condition_registers)
+"${run_probe[@]}" --matrix "$q" --out "$d/registers-rerun.json"
+"${run_probe[@]}" "$q/build/$cell/case-000/PTROPS.EXE" --declared "$q/decl/$cell"/declared-*.json --omit-write 0x23d9 --out "$d/omit-rerun.json"
+```
+
+- Only AX at 0x23de changes in that experiment. Next compare native
+  address production to the retained C address tree before changing
+  lowering. Do not assume BP is preserved by the call. Keep the proof
+  from the second LEA separate from the earlier copy into DI.
+- See [known issues](reference/known-issues.md) for test results and the
+  limits of the matrix. Older runs below describe the state before DI.
+
 ## Latest GP reload checkpoint
 
 - Both `pointer_ops@bc31-small` 0x225c and `union_widths@bc31-small`
@@ -22,7 +49,7 @@ repairs is in [known issues](reference/known-issues.md) and in the
   validates conditionally, including the branch at 0x2235. All three
   helpers are conditional on the declared rerun. Original DOS exit 255.
   The same three payloads are unchanged on `4e2f57b47`.
-- **Current declared run** on `4e2f57b47`, original KvikDOS exit 255,
+- **Previous declared run** on `4e2f57b47`, original KvikDOS exit 255,
   suite exit 1. Only main 0x227a fails. First isolate the Structuring
   refusal `branch-condition:invalid-fingerprint:jcc=0x23de:matches=0:cause=operands`.
   On `937a590c3` the focused replay reports the actual AX/DI comparison

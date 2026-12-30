@@ -1,5 +1,47 @@
 # Known issues and acceptance blockers
 
+### Native register census and call preservation, 30 December 2026
+
+`02b46331d` consumes exact call preservation evidence for runtime condition
+storage. On the pointer example the call at 0x23c9 preserves DI under
+the may-clobber proof. AX and BP did not receive that proof. Alias for
+DI changed from unknown to proven (39 raw and normalized, one classified,
+one materialized, zero failures). The isolated projection now binds DI
+but still lacks AX. The declared DOS original returned 255, three helpers
+remained conditional, main timed out at the 120 s worker budget. No
+rebuilt run or new acceptance. Previous postprocess failures remain open.
+
+`87877d02a` adds a diagnostic for every closed declared function. Its
+instruction rows contain block, PC, encoding, Capstone opcode and incoming
+read/write masks for eight 16-bit GP views. Omitted views have zero masks.
+Null means unavailable. These masks alone do not describe flags, memory,
+segment state or callee effects. Direct register operands of adjacent
+CMP/TEST and conditional jumps are checked separately, assuming every
+native full write has a corresponding storage carrier. A repeatable
+`--omit-write` removes selected addresses from that hypothesis only.
+No code is rewritten and no result is admission evidence.
+
+Both scans found 44 paired images and 209 closed ranges of 212. They
+agree on all 9,874 instruction rows and 577 queries. 215 native storage
+hypotheses proved and 362 refused (AX 272, DX 74, AL 15, CX 1). Counts
+include multiple operands per branch. Refusals can be correct, including
+unrepresented call results. Exit 1 retains four missing pairs and three
+unclosed ranges (both dense switches and Borland enum_variants). Both
+runs were above load 2. Omitting the AX producer at 0x23d9 changed
+only the AX query for the comparison at 0x23dc. The emitted C still
+needs its own proof.
+
+Local evidence in `.cache/agent-tool-output/cov-1224/` includes
+`registers-master-30.json`, `registers-30.json`, `omit-23d9.json`,
+`gp30-di-dos/` and `gp30-di-logs/`. See the latter for `gp30-role1.out`,
+`gp30-role2.out`, `gp30-di3.out` and the scoped logs. The call-preservation
+test failed before the repair (`resume.1Qkr1q`), then 86 passed on
+source and native. The new masks and omitted-write controls failed before
+implementation (`resume.MZw6Fb`, `resume.9m9gaR`). Final combined
+selection 139 passed on master (`resume.rX09Im`). Scoped lint passed,
+ty passed on the new tool and tests. The Alias selection retained its
+14 existing diagnostics. No broad gates.
+
 ### Register predicate at 0x23de, 30 December 2026
 
 `937a590c3` records the native producer, block, explicit operand binding
