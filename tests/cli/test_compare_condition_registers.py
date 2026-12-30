@@ -66,3 +66,29 @@ def test_incomplete_input_remains_visible(tmp_path):
     status, result = run(tmp_path, before, before)
     assert status == 1
     assert result["incomplete"] == ["missing"]
+
+
+def test_replay_redecodes_each_encoding_across_sites_without_claiming_query_results(tmp_path):
+    data = census()
+    rows = data["cells"]["demo"]["functions"][0]["instructions"]
+    rows.append({**rows[0], "address": 2, "effects": {"ax": [255, 65535]}})
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(data))
+    output = tmp_path / "delta.json"
+    assert main([str(source), "--replay", "--out", str(output)]) == 0
+    result = json.loads(output.read_text())
+    assert result["instructions"] == 2
+    assert result["unique_encodings"] == 1
+    assert result["effects"][0]["after"]["effects"] == {"ax": [255, 65535]}
+    assert len(result["effects"]) == 1
+    assert "checked_queries" not in result
+
+
+@pytest.mark.parametrize("encoding", ["", "66", "9899"])
+def test_replay_requires_one_complete_instruction(tmp_path, encoding):
+    data = census()
+    data["cells"]["demo"]["functions"][0]["instructions"][0]["encoding"] = encoding
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        main([str(source), "--replay", "--out", str(tmp_path / "delta.json")])
