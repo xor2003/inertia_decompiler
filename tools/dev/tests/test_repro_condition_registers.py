@@ -72,3 +72,33 @@ def test_call_candidate_is_not_a_storage_proof(intervening, expected) -> None:
     query, = report["queries"]
     assert query["native_storage"] == query["replay_storage"] == "unknown_refuse"
     assert query["call_candidate"] == expected
+
+@pytest.mark.parametrize(
+    ("after", "view", "witness", "verdict"),
+    [
+        ("3d0a00 7401 c3 c3", "ax", 3, "used"),
+        ("3c0a 7401 c3 c3", "al", 3, "used"),
+        ("33c0 0bc0 7505 83fa01 7401 c3 c3", None, 3, "unused"),
+    ],
+)
+def test_caller_witness_keeps_its_own_register_view(after, view, witness, verdict) -> None:
+    """A later DX comparison cannot turn an AX clobber into an AX use."""
+    from tools.dev.repro_condition_registers import attach_caller_uses
+
+    tail = bytes.fromhex(after)
+    body = b"\xe8" + len(tail).to_bytes(2, "little") + tail
+    end = 0x1000 + len(body)
+    image = body + bytes.fromhex("8b07 8b17 c3")
+    project = _build_project_from_bytes(image, base_addr=0x1000, entry_point=0x1000)
+    report = inspect_range(project, 0x1000, end)
+    query, = report["queries"]
+    attach_caller_uses(project, [report])
+    assert query["caller_uses"] == []
+    attach_caller_uses(project, [report, inspect_range(project, end, end + 5)])
+    fact, = query["caller_uses"]
+    assert fact["target"] == end
+    assert fact["complete"]
+    assert fact["view"] == view
+    assert fact["witness"] == 0x1000 + witness
+    assert fact["verdict"] == verdict
+    assert query["native_storage"] == "unknown_refuse"

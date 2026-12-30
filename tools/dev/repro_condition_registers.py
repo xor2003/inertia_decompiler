@@ -27,17 +27,34 @@ from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict
 from inertia.cli.real16_declared_project import build_declared_project_8616
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
+from inertia.semantics.caller_return_use_contracts import CallerReturnUseVerdict8616, CallsiteReturnUseKind8616
 from inertia.semantics.callsite_register_instruction_facts import DecodedInstructionFactSurface8616
 from inertia.semantics.callsite_register_provenance import (
     _call_instruction_preserves_register_8616,
     reset_call_preservation_memo_8616,
 )
+from inertia.semantics.callsite_summary import (
+    caller_return_use_program_scope_8616,
+    collect_caller_return_use_evidence_8616,
+)
 from inertia.semantics.register_source_block_inventory import (
     RegisterSourceBlockInventory8616,
     collect_register_source_block_inventory_8616,
 )
-from inertia.semantics.register_value_preservation import decoded_register_bit_effects_8616
+from inertia.semantics.register_value_preservation import AxValueView8616, decoded_register_bit_effects_8616
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+
+
+class CallerUse(TypedDict):
+    """Independent observation of the first caller use, possibly of another view."""
+
+    target: int
+    complete: bool
+    excluded: bool
+    verdict: CallerReturnUseVerdict8616
+    kind: CallsiteReturnUseKind8616 | None
+    witness: int | None
+    view: AxValueView8616 | None
 
 
 class Query(TypedDict):
@@ -52,6 +69,7 @@ class Query(TypedDict):
     native_storage: str
     replay_storage: str
     call_candidate: int | None
+    caller_uses: list[CallerUse] | None
 
 
 class Instruction(TypedDict):
@@ -171,6 +189,7 @@ def inspect_range(
                     project, inv, compare.address, branch.address, reg, size, frozenset(writes) - omit_writes,
                 ) if omit_writes.intersection(writes) else native
                 report["queries"].append(Query(
+                    caller_uses=None,
                     producer=compare.address, branch=branch.address, register=reg, size=size,
                     call_candidate=_call_candidate(inv, compare.address, reg, size, native, preserved),
                     writes=writes, preserved_calls=preserved, native_storage=native.value, replay_storage=replay.value,
@@ -198,6 +217,36 @@ class Batch(TypedDict):
     call_candidates_by_register: Counter[str]
 
 
+def attach_caller_uses(project: object, reports: list[Report]) -> None:
+    """Join by caller and callsite, retaining missing and conflicting observations.
+
+    None means unchecked. An empty list means no declared target supplied a
+    fact. Neither witness coincidence nor a use of AX proves a DX return.
+    """
+    candidates = [
+        (report["start"], query) for report in reports for query in report["queries"]
+        if query["call_candidate"] is not None
+    ]
+    if not candidates:
+        return
+    ranges = tuple(sorted({(report["start"], report["end"]) for report in reports}))
+    index: dict[tuple[int, int], list[CallerUse]] = {}
+    with caller_return_use_program_scope_8616(project, ranges):
+        for target, _ in ranges:
+            evidence = collect_caller_return_use_evidence_8616(project, target, ranges)
+            complete = evidence.fact_census_complete
+            for fact in evidence.facts:
+                index.setdefault((fact.caller_addr, fact.callsite_addr), []).append(CallerUse(
+                    target=target, complete=complete, excluded=fact.excluded_recursive_passthrough,
+                    verdict=fact.verdict, kind=fact.kind, witness=fact.witness_instruction_addr,
+                    view=fact.observed_value_view,
+                ))
+    for caller, query in candidates:
+        site = query["call_candidate"]
+        if site is not None:
+            query["caller_uses"] = index.get((caller, site), [])
+
+
 def _scan(binary: Path, declared: Path, omit_writes: frozenset[int] = frozenset()) -> Cell:
     """Use production loader verification and rebuild every fact on this run."""
     started = monotonic()
@@ -211,6 +260,7 @@ def _scan(binary: Path, declared: Path, omit_writes: frozenset[int] = frozenset(
     reset_call_preservation_memo_8616()
     reports = [inspect_range(project, item.spec.range_start, item.spec.range_end, omit_writes=omit_writes)
                for item in declaration.function_entries]
+    attach_caller_uses(project, reports)
     counts = Counter(q["native_storage"] for report in reports for q in report["queries"])
     return Cell(
         binary_sha256=sha256(data).hexdigest(), declared_sha256=sha256(declared.read_bytes()).hexdigest(),
