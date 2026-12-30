@@ -292,6 +292,7 @@ from .real16_repeated_store8616 import (
 )
 from .real16_scratch_protection import (
     CallerIntervalSelectionStatus8616,
+    FetchedCodeSpans8616,
     ScratchCallerRange8616,
     select_caller_intervals_8616,
     written_address_envelope_8616,
@@ -5616,7 +5617,7 @@ def _apply_settled_leaf_census_8616(
     cast(dict, ctx.native_blocks)[callee_addr] = dict(settled.native)
     cast(dict, ctx.native_block_boundaries)[callee_addr] = settled.boundary
     cast(set, ctx.censused_callees).add(callee_addr)
-    cast(set, ctx.manifest).update(settled.spans)
+    cast("set[tuple[int, int]] | FetchedCodeSpans8616", ctx.manifest).update(settled.spans)
     ctx.fetched_span_admissions += len(settled.encoded)
     cast(dict, ctx.machine_bytes).update(settled.encoded)
     ctx.work_units += len(settled.native) + len(settled.encoded)
@@ -6993,7 +6994,7 @@ def _feasibility_call_rows_8616(
 @cython.ccall
 def _feasibility_protected_union_8616(
     ctx: _PathCensusContext8616, *, caller_range: ScratchCallerRange8616 | None = None,
-    disjoint_outside: object = None,
+    disjoint_outside: tuple[int, int] | None = None,
 ) -> object:
     """Build an operation-local exact interval union under the census budget.
 
@@ -7014,6 +7015,10 @@ def _feasibility_protected_union_8616(
     intervals: object
     end: object
     start: object
+    manifest = ctx.manifest
+    if type(manifest) is FetchedCodeSpans8616 and disjoint_outside is not None and manifest.disjoint(disjoint_outside):
+        ctx.work_units += 1
+        return None if _census_resource_failure_8616(ctx) is not None else ()
     intervals, envelope = _feasibility_union_inputs_8616(ctx, caller_range)
     if intervals is None:
         return None
@@ -7063,7 +7068,7 @@ def _feasibility_code_unmodified_8616(
     written_bytes = len(memory.known) + len(memory.unknown)
     manifest_size = (
         len(ctx.manifest)
-        if type(ctx.manifest) in (set, frozenset, list, tuple) else 0
+        if type(ctx.manifest) in (set, frozenset, list, tuple, FetchedCodeSpans8616) else 0
     )
     disjoint_outside = written_address_envelope_8616(
         ctx, memory.known, memory.unknown, manifest_size, _census_work_exceeded_8616,
@@ -7402,7 +7407,7 @@ def _feasibility_call_effect_8616(
             return False
     else:
         # A settled callee's fetched bytes stay protected under this crossing's spans.
-        cast(set, ctx.manifest).update(settled.fetched)
+        cast("set[tuple[int, int]] | FetchedCodeSpans8616", ctx.manifest).update(settled.fetched)
     if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
         return False
     # Bind this detached replay to its own authenticated caller row.
@@ -7493,7 +7498,7 @@ def _feasibility_apply_call_8616(
 def _feasibility_call_scratch_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     instruction: IRInstr, registers: object, memory: PathMemory8616,
-    caller_spans: object,
+    caller_spans: Collection[tuple[int, int]],
     *, caller_range: ScratchCallerRange8616 | None = None,
 ) -> cython.bint:
     """Run unchanged fresh call authentication over detached protective data.
@@ -7515,7 +7520,7 @@ def _feasibility_call_scratch_8616(
         callsite_call_state=None,
         callsite_memory=None,
         callsite_direction=None,
-        manifest=set(protected_spans),
+        manifest=FetchedCodeSpans8616(protected_spans),
         fetched_span_admissions=0,
         machine_bytes={instruction.addr: ctx.machine_bytes[instruction.addr]} if instruction.addr in ctx.machine_bytes else {},
         native_blocks={},
@@ -10085,7 +10090,7 @@ def _derive_invocation_domain_body_8616(
         callsite_call_state=None,
         callsite_memory=None,
         callsite_direction=None,
-        manifest=set(),
+        manifest=FetchedCodeSpans8616(),
         machine_bytes={},
         native_blocks={},
         checked_stores=0,

@@ -9,7 +9,7 @@ import typing
 import cython
 
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -115,7 +115,7 @@ def _exact_span_8616(span: object) -> cython.bint:
 @cython.ccall
 def _exact_range_8616(caller_range: ScratchCallerRange8616, spans: object) -> cython.bint:
     """Only exact coordinates and an owned set authorize interval selection."""
-    if type(caller_range) is not ScratchCallerRange8616 or type(spans) is not set:
+    if type(caller_range) is not ScratchCallerRange8616 or type(spans) not in (set, FetchedCodeSpans8616):
         return False
     return (type(caller_range.start) is int and type(caller_range.end) is int
             and 0 <= caller_range.start < caller_range.end)
@@ -123,11 +123,11 @@ def _exact_range_8616(caller_range: ScratchCallerRange8616, spans: object) -> cy
 
 @cython.ccall
 def _written_key_envelope_8616(
-    budget: Budget, keys: Iterable[cython.longlong], initial: object,
+    budget: Budget, keys: Iterable[cython.longlong], initial: tuple[int, int] | None,
     charge: Callable[[Budget], cython.bint],
-) -> object:
+) -> tuple[int, int] | None:
     """Extend bounds by charged exact-key inspection; unknown input yields no bound."""
-    low: object
+    low: int | None
     address: object
     low, high = (None, 0) if initial is None else initial
     for address in keys:
@@ -144,7 +144,7 @@ def _written_key_envelope_8616(
 def written_address_envelope_8616(
     budget: Budget, known: Mapping[cython.longlong, cython.longlong], unknown: object, manifest_size: cython.longlong,
     charge: Callable[[Budget], cython.bint],
-) -> object:
+) -> tuple[int, int] | None:
     """Bound current writes without scanning a large canonical known-byte map.
 
     Small ordinary ledgers use a charged scan. Large canonical facades use
@@ -152,7 +152,6 @@ def written_address_envelope_8616(
     iterators never authorize exclusion. None means no usable bound; the
     caller must check its original resource owner before taking a fallback.
     """
-    envelope: object
     if type(unknown) is not set or type(known) not in (dict, PersistentBytes8616):
         return None
     if type(known) is PersistentBytes8616 and not canonical_known_root_8616(known):
@@ -170,6 +169,62 @@ def written_address_envelope_8616(
     if time.monotonic() > budget.deadline or charge(budget):
         return None
     envelope = known.address_envelope_8616()
-    if envelope is None:
+    if type(envelope) is not tuple or len(envelope) != 2:
         return None
-    return _written_key_envelope_8616(budget, unknown, envelope, charge)
+    low, high = envelope
+    if type(low) is not int or type(high) is not int:
+        return None
+    return _written_key_envelope_8616(budget, unknown, (low, high), charge)
+
+
+class FetchedCodeSpans8616(Set[tuple[int, int]]):
+    """Grow a private code manifest and its conservative bounds in one pass."""
+
+    def __init__(self, spans: Iterable[tuple[int, int]] = ()) -> None:
+        """Index the caller spans supplied at census entry."""
+        self._spans: set[tuple[int, int]] = set()
+        self._bounds: tuple[int, int] | None = None
+        self._exact = True
+        self.update(spans)
+
+    def __len__(self) -> int:
+        """Count distinct code spans."""
+        return len(self._spans)
+
+    def __iter__(self) -> Iterator[tuple[int, int]]:
+        """Visit the original spans for exact checks."""
+        return iter(self._spans)
+
+    def __contains__(self, span: object) -> bool:
+        """Check span membership without coercing extents."""
+        return span in self._spans
+
+    def update(self, spans: Iterable[tuple[int, int]]) -> None:
+        """Admit every fetched span, including spans inherited by scratch paths."""
+        for span in spans:
+            self.add(span)
+
+    def add(self, span: tuple[int, int]) -> None:
+        """Widen on insertion and permanently decline advice for foreign values."""
+        self._spans.add(span)
+        if type(span) is not tuple or len(span) != 2:
+            self._exact = False
+            return
+        start, extent = span
+        if type(start) is not int or type(extent) is not int or extent <= 0:
+            self._exact = False
+            return
+        end = start + extent
+        bounds = self._bounds
+        if bounds is None:
+            self._bounds = (start, end)
+        elif start < bounds[0] or end > bounds[1]:
+            self._bounds = (min(start, bounds[0]), max(end, bounds[1]))
+
+    def disjoint(self, writes: tuple[int, int]) -> bool:
+        """Prove separation of half-open ranges or require exact membership."""
+        bounds = self._bounds
+        return (self._exact and bounds is not None
+                and type(writes[0]) is int and type(writes[1]) is int
+                and writes[0] < writes[1]
+                and (writes[1] <= bounds[0] or bounds[1] <= writes[0]))

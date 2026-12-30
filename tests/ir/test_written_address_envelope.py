@@ -506,3 +506,29 @@ def test_expired_deadline_refuses() -> None:
     """An already-expired deadline refuses before any envelope work."""
     ctx = _ctx(_witness_spans(), deadline=time.monotonic() - 1)
     assert _check(ctx, _witness_memory(), caller_range=_CALLER_RANGE) is False
+
+
+def test_code_envelope_tracks_growth_without_rescanning_the_manifest():
+    spans = _witness_spans()
+    ctx = _ctx(spans)
+    manifest = owner.FetchedCodeSpans8616(spans)
+    ctx.manifest = manifest
+    end = _CALLER_RANGE.end
+    memory = _memory({end: 7})
+    assert _check(ctx, memory)
+    assert ctx.work_units < len(spans)
+    manifest.update(((end + 4, 1),))
+    assert _check(ctx, memory)  # gap within the envelope
+    manifest.add((end, 1))
+    assert not _check(ctx, memory)
+    assert not _check(ctx, _memory(unknown={end + 4}))
+
+
+def test_code_envelope_refuses_foreign_extents_and_exhausted_budget():
+    spans = _witness_spans()
+    ctx = _ctx(spans, limit=0)
+    manifest = owner.FetchedCodeSpans8616(spans)
+    ctx.manifest = manifest
+    assert not _check(ctx, _memory({_CALLER_RANGE.end: 1}))
+    manifest.update(((0, True),))
+    assert not manifest.disjoint((_CALLER_RANGE.end, _CALLER_RANGE.end + 1))
