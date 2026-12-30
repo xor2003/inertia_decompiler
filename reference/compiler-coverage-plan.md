@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP65 Strict MS C BITNBR replay, 31 December 2026
+
+On 6499c08fa the unchanged first16 bitfield_neighbors@msc51-small
+case recovered the unconditional full-program pass lost in GP58.
+No entry declaration was supplied. Suite exit 0, full_program_accepted
+true, 79.15 s elapsed with 72.32 s in decompilation. The four application
+functions and the modeled startup helper have stable tail stages.
+The helper does not establish CRT equivalence. One machine uninitialized
+read remains visible on main. This restores an individual prior result.
+The strict Borland case and the broader matrix remain open.
+
+The source and emitted main ASTs have four calls in the same order.
+Score, add, disarm and score each take an object pointer, and add
+also takes a scalar. The emitted C uses packed words rather than named
+bitfields. The proof concerns observable effects, not recovery of field names.
+Original and rebuilt DOS results were both 255 with empty stdout.
+A second DOSBox run compared those executables and rejected three source
+mutations. Return 254, omitted level update and inverted first level
+check returned 254, 2 and 2 respectively, each behavior_failed.
+
+See .cache/gp65-dos/bitfield_neighbors-msc51-small and GP65 in
+[known issues](known-issues.md) for evidence paths and hashes.
+
 ### GP64 Strict MS C CMP16 replay, 31 December 2026
 
 On 2e9f604da, word_comparisons@msc51-small passed the unchanged first16

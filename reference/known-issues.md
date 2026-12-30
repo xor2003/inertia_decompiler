@@ -11564,3 +11564,33 @@ bytes and validation=passed (gp64/main.log and gp64/after.log).
 The GP63 timeout no longer reproduced on this run. See the GP64 entry
 in compiler-coverage-plan.md. Headroom is still small. Do not infer
 stable timing from a single successful run.
+
+### GP65 Register copies of exposed local words, 31 December 2026
+
+The GP58 BITNBR rejection changed exposed_stack_values at SS:BP-0xe
+and SS:BP-0xd. A register captured a masked word before its two bytes
+were written. Projecting that word into a direct stack field lost the
+copy source and the comparison saw only reg:ax or virtual register IDs.
+6499c08fa accepts the field as a copy source only with the existing
+lowering proof for both target-bound packed layouts and exact machine
+stack byte locations. The copy and freshness checks remain in force.
+Fingerprint version 42 separates old receipts. An initial restriction
+to already-bound layouts failed on the real input. Rebinding both layouts
+restored stable postprocess validation without accepting mismatched fields.
+
+Local logs under .cache/agent-tool-output/cov-1224 include gp65/red.log
+(53.90 s, exit 4), gp65/debug.log (original rejected delta) and
+gp65/rebound.log (53.90 s, validation passed). Red controls in gp36/
+resume.QCA5Hr, resume.i52ymF and resume.8F9EpI cover the masked copy,
+wrong layout, pointer and rebound cases. Scoped lint passed. Source,
+compiled and installed owner tests each passed 192 (gp36/resume.Ae27ez,
+gp36/resume.qkw6At and gp36/resume.drEfhq). Both production modules
+together retain 142 ty diagnostics, unchanged by message.
+
+Full strict DOS and controls are recorded in gp36/resume.drEfhq,
+gp36/resume.6puINN and gp65/bitnbr-msc51/controls.json. Clang AST
+comparison used stdint.h for the standalone emitted function (gp65/main.ast
+and gp65/BITNBR.C.ast). The DOS suite compiled the generated program
+unchanged. Original SHA256 2fc60b2e1801714ee0f3b3ea79ee2f34105fe24d468d1f9cbfb60149a38b2e43.
+Rebuilt SHA256 f7326644e20e4747d4a04d1c8aefe74c80322c74feef0269999c09cbdb61001e.
+Main payload SHA256 e1a3907c9bcf994932cfd07b58c805d12a524515482f39ae4da63ed6ebcefde1.

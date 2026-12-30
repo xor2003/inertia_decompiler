@@ -17,13 +17,14 @@ strictly, including 8/8 functions, rebuild and three negative controls.
 The last worker still takes about 82 s. See GP64 in the plan. The BC31
 declared BITNBR DOS replay still matches with conditional proof.
 
-GP58 (9657acfcc) restored a second frozen BITNBR selector regression.
-The strict MS C BITNBR result from December 27 no longer reproduces.
-Start with the postprocess rejection at 0x11a2. The strict Borland
-0x1423 is conditional. See GP58 in known issues for evidence locations.
-No promotion.
+GP65 (6499c08fa) restored the strict MS C BITNBR round trip. Both
+tail stages are stable at 0x11a2. The single machine uninitialized
+read remains reported. Four application calls and their argument
+classes survive. See GP65 in the plan and known issues. The separate
+Borland 0x1423 strict proof is still conditional. Do not promote it
+from the declared run or infer a new matrix count.
 
-- The last change with a recovered round trip is `7db155895` (the Borland
+- An earlier recovered round trip is `7db155895` (the Borland
   data group and leading link object). Later repairs `3e197c064`,
   `f6f96c67f`, `337b7222c`, `f56861212` and `4e2f57b47` have focused evidence. The two
   affected programs still fail decompilation.
