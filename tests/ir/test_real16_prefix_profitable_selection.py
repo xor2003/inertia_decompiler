@@ -145,3 +145,24 @@ def test_optional_capture_preflight_never_exceeds_completed_request_budget():
     with segment_call_dependency_traversal_scope_8616() as traversal:
         assert owner._retain_prefix_census_8616(ctx, None, artifact, boundary, None) is None
         assert ctx.work_units == traversal.census_work_units == 0
+
+
+@pytest.mark.parametrize("local,shared,expected", [(5000, 5000, 3), (2, 5000, 2), (5000, 2, 2)])
+def test_capture_declines_when_native_rebinding_consumes_the_savings(local, shared, expected):
+    """Do not capture an unprofitable prefix or overspend optional preflight."""
+    block = IRBlock(1, tuple(IRInstr("NOP", None, (), addr=i) for i in range(10)))
+    artifact = IRFunctionArtifact(1, (block,))
+    boundary = ExactFunctionRangeBoundary8616(object(), 1, 11, frozenset((1,)), frozenset(), ())
+    # Structural work costs 19, rebinding the live block costs another 11.
+    capture = 3 * len(owner._CANONICAL_PREFIX_EXECUTION_PRODUCERS_8616)
+    ctx = SimpleNamespace(
+        prefix_consumed=False, prefix_capture_requested=True, prefix_terminal_call=object(),
+        service_consumptions=(), prefix_call_consumptions=(), prefix_simulation_work=30 + capture,
+        work_units=0, accounted_work_units=0, work_limit=local, deadline=monotonic()+10,
+        native_blocks={1: {1: block}}, edge_feasibility=SimpleNamespace(live_blocks=frozenset((1,))),
+    )
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.census_work_limit = shared
+        assert owner._retain_prefix_census_8616(ctx, None, artifact, boundary, None) is None
+        assert ctx.work_units == traversal.census_work_units == expected
+        assert not ctx.prefix_consumed

@@ -7763,28 +7763,46 @@ def _prefix_extension_profitable_8616(
     retained native rebinding. Ordinary shared feasibility/native work is not
     included. Advice may only choose whether independent proof checks run.
     """
-    lower: object
+    lower = _prefix_structural_extension_lower_8616(ctx, artifact, boundary, reject_at=data.simulation_work)
+    if lower is None:
+        return False
+    return _prefix_native_rebinding_profitable_8616(
+        ctx, data.context, data.artifact, lower, data.simulation_work, None,
+    )
+
+
+@cython.ccall
+def _prefix_native_rebinding_profitable_8616(
+    ctx: _PathCensusContext8616, old: _PathCensusContext8616, artifact: IRFunctionArtifact,
+    lower: int, saved: int, stop_at: int | None,
+) -> cython.bint:
+    """Count mandatory live native rows before capture and again at selection.
+
+    Optional capture runs after success. Stop before consuming more than
+    the remaining local or shared work, even when the inventory is large.
+    Selection still checks the current inventory and authenticates separately.
+    """
     address: object
     block: object
     blocks: object
     function: object
-    lower = _prefix_structural_extension_lower_8616(ctx, artifact, boundary, reject_at=data.simulation_work)
-    if lower is None:
-        return False
-    old = data.context
     if old.edge_feasibility is None:
         return False
     for function, blocks in old.native_blocks.items():
+        if stop_at is not None and ctx.work_units >= stop_at:
+            return False
         ctx.work_units += 1
         if _census_resource_failure_8616(ctx) is not None:
             return False
         for address, block in blocks.items():
+            if stop_at is not None and ctx.work_units >= stop_at:
+                return False
             ctx.work_units += 1
             if _census_resource_failure_8616(ctx) is not None or type(block) is not IRBlock:
                 return False
-            if operator.ne(function, data.artifact.function_addr) or address in old.edge_feasibility.live_blocks:
+            if operator.ne(function, artifact.function_addr) or address in old.edge_feasibility.live_blocks:
                 lower += len(block.instrs) + 1
-    return lower < data.simulation_work and _census_resource_failure_8616(ctx) is None
+    return lower < saved and _census_resource_failure_8616(ctx) is None
 
 
 @cython.ccall
@@ -10236,7 +10254,7 @@ def _derive_invocation_domain_body_8616(
     )
 
 
-@cython.ccall
+# Keep optional capture advice replaceable in both source and compiled runs.
 def _retain_prefix_census_8616(
     ctx: _PathCensusContext8616, seed: _PathState8616,
     artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
@@ -10264,8 +10282,18 @@ def _retain_prefix_census_8616(
         )
         if lower is None or lower >= ctx.prefix_simulation_work:
             return None
-        pending = ctx.work_units - ctx.accounted_work_units
+        # A successful extension consumes this prefix. Its one use must
+        # also repay the producer and call receipts required for capture.
         capture_work = 3 * len(_CANONICAL_PREFIX_EXECUTION_PRODUCERS_8616) + len(ctx.prefix_call_consumptions)
+        if lower + capture_work >= ctx.prefix_simulation_work:
+            return None
+        # Structural advice already settled pending work in the shared meter.
+        stop_at = min(ctx.work_limit, ctx.work_units + traversal.census_work_limit - traversal.census_work_units)
+        if not _prefix_native_rebinding_profitable_8616(
+            ctx, ctx, artifact, lower + capture_work, ctx.prefix_simulation_work, stop_at,
+        ):
+            return None
+        pending = ctx.work_units - ctx.accounted_work_units
         if (time.monotonic() > ctx.deadline or ctx.work_units + capture_work > ctx.work_limit
                 or traversal.census_work_units + pending + capture_work > traversal.census_work_limit):
             return None
