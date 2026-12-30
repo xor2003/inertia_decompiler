@@ -33,6 +33,11 @@ from inertia.structuring.condition_chain_provenance import (
     ConditionChainProvenance8616,
     condition_chain_provenance_8616,
 )
+from inertia.structuring.condition_evidence_closure import classify_condition_evidence_closure_8616
+from inertia.structuring.wide_stack_condition_chains import (
+    WideStackConditionChainResult8616,
+    WideStackConditionChainStats8616,
+)
 from tests.ir.source_module import load_source_module
 
 
@@ -2837,3 +2842,203 @@ def test_structuring_single_branch_refuses_shared_body_reachability(monkeypatch)
     assert stats.classified_fact_count == 0
     assert stats.materialized_count == 0
     assert stats.failure_count == 1
+
+
+def _wide_equality_chain() -> tuple[ConditionIR, ConditionIR, ConditionIR]:
+    """Build the two word comparisons of one 32-bit equality and the wide condition replacing them."""
+
+    def word(offset: int, size: int = 2) -> IRValue:
+        return IRValue(space=MemSpace.SS, name="bp", offset=offset, size=size)
+
+    root = ConditionIR(
+        op="ne",
+        lhs=word(6),
+        rhs=word(0xA),
+        src_insn=0x23F9,
+        block_addr=0x23F0,
+        taken_target=0x2403,
+        fallthrough_target=0x23FB,
+    )
+    low = ConditionIR(
+        op="ne",
+        lhs=word(4),
+        rhs=word(8),
+        src_insn=0x23FE,
+        block_addr=0x23FB,
+        taken_target=0x2403,
+        fallthrough_target=0x2400,
+    )
+    wide = ConditionIR(
+        op="eq",
+        lhs=word(4, 4),
+        rhs=word(8, 4),
+        src_insn=0x23F9,
+        block_addr=0x23F0,
+        width_bits=32,
+    )
+    return root, low, wide
+
+
+def test_cfg_wide_condition_chain_publishes_the_jccs_it_consumed(monkeypatch) -> None:
+    """The wide equality owns both word comparisons, as the generic chain owns its leaves."""
+    root, low, wide = _wide_equality_chain()
+    project = _Project()
+    codegen = _Codegen()
+
+    def _materialize(_project, active_codegen, condition, **_kwargs):
+        assert condition is wide
+        expression = CBinaryOp(
+            "CmpEQ",
+            CConstant(0, SimTypeShort(False), codegen=active_codegen),
+            CConstant(1, SimTypeShort(False), codegen=active_codegen),
+            codegen=active_codegen,
+        )
+        expression.tags = {
+            "ins_addr": root.src_insn,
+            "vex_block_addr": root.block_addr,
+            "inertia_structuring_condition_cfg_materialized_8616": True,
+        }
+        return expression
+
+    monkeypatch.setattr(
+        condition_materialization, "build_same_block_register_assignment_index_8616", lambda _codegen: None
+    )
+    monkeypatch.setattr(condition_materialization, "_proven_call_chain_expression_8616", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        condition_materialization,
+        "record_wide_condition_argument_type_evidence_8616",
+        lambda _codegen, _condition: None,
+    )
+    monkeypatch.setattr(condition_materialization, "materialize_condition_ir_expression_8616", _materialize)
+    monkeypatch.setattr(
+        condition_materialization,
+        "recover_wide_stack_condition_chain_8616",
+        lambda *_args, **_kwargs: WideStackConditionChainResult8616(
+            condition=wide,
+            stats=WideStackConditionChainStats8616(2, 2, 1, 1, 0),
+            consumed_conditions=(root, low),
+        ),
+    )
+
+    result = condition_materialization._materialize_cfg_condition_chain_expr_8616(
+        project,
+        codegen,
+        root,
+        {0x23F0: root, 0x23FB: low},
+        {},
+        0x2403,
+        0x2400,
+    )
+
+    assert isinstance(result, CExpression)
+    assert condition_chain_provenance_8616(result) == ConditionChainProvenance8616((0x23F9, 0x23FE))
+    closure = classify_condition_evidence_closure_8616(result, (root, low), {})
+    assert closure.complete is True
+
+
+def test_cfg_wide_condition_chain_without_consumed_conditions_stays_open(monkeypatch) -> None:
+    """A wide expression that consumed nothing owns only its own JCC."""
+    root, _low, wide = _wide_equality_chain()
+    project = _Project()
+    codegen = _Codegen()
+    expression = CBinaryOp(
+        "CmpEQ",
+        CConstant(0, SimTypeShort(False), codegen=codegen),
+        CConstant(1, SimTypeShort(False), codegen=codegen),
+        codegen=codegen,
+    )
+    expression.tags = {
+        "ins_addr": root.src_insn,
+        "vex_block_addr": root.block_addr,
+        "inertia_structuring_condition_cfg_materialized_8616": True,
+    }
+    monkeypatch.setattr(
+        condition_materialization, "build_same_block_register_assignment_index_8616", lambda _codegen: None
+    )
+    monkeypatch.setattr(condition_materialization, "_proven_call_chain_expression_8616", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        condition_materialization,
+        "record_wide_condition_argument_type_evidence_8616",
+        lambda _codegen, _condition: None,
+    )
+    monkeypatch.setattr(
+        condition_materialization,
+        "materialize_condition_ir_expression_8616",
+        lambda _project, _codegen, condition, **_kwargs: expression,
+    )
+    monkeypatch.setattr(
+        condition_materialization,
+        "recover_wide_stack_condition_chain_8616",
+        lambda *_args, **_kwargs: WideStackConditionChainResult8616(
+            condition=wide, stats=WideStackConditionChainStats8616(1, 1, 1, 1, 0)
+        ),
+    )
+
+    result = condition_materialization._materialize_cfg_condition_chain_expr_8616(
+        project, codegen, root, {0x23F0: root}, {}, 0x2403, 0x2400
+    )
+
+    assert result is expression
+    assert condition_chain_provenance_8616(result) is None
+
+
+def test_single_return_wide_proof_publishes_the_jccs_it_consumed(monkeypatch) -> None:
+    """A wide comparison that guards one return owns both word comparisons it replaced."""
+    root, low, wide = _wide_equality_chain()
+    project = _Project()
+    codegen = _Codegen()
+    recovered_return = CConstant(2, SimTypeShort(False), codegen=codegen)
+    expression = CBinaryOp(
+        "CmpNE",
+        CConstant(0, SimTypeShort(False), codegen=codegen),
+        CConstant(1, SimTypeShort(False), codegen=codegen),
+        codegen=codegen,
+    )
+    expression.tags = {
+        "ins_addr": root.src_insn,
+        "vex_block_addr": root.block_addr,
+        "inertia_structuring_condition_cfg_materialized_8616": True,
+    }
+    monkeypatch.setattr(
+        condition_materialization,
+        "materialize_condition_ir_expression_8616",
+        lambda _project, _codegen, condition, **_kwargs: None if condition is root else expression,
+    )
+    monkeypatch.setattr(
+        condition_materialization,
+        "_collect_return_exit_candidates_8616",
+        lambda _project, _codegen, _successors, _expected: (
+            {0x227E: recovered_return},
+            [recovered_return],
+            (recovered_return,),
+        ),
+    )
+    monkeypatch.setattr(
+        condition_materialization,
+        "recover_wide_stack_single_body_condition_8616",
+        lambda *_args, **_kwargs: WideStackConditionChainResult8616(
+            condition=wide,
+            stats=WideStackConditionChainStats8616(2, 2, 1, 1, 0),
+            consumed_conditions=(root, low),
+        ),
+    )
+    monkeypatch.setattr(
+        condition_materialization,
+        "lower_call_output_stack_fields_in_condition_8616",
+        lambda _codegen, lowered, _conditions: SimpleNamespace(expression=lowered),
+    )
+
+    proof = condition_materialization._proven_single_return_orientation_8616(
+        project,
+        codegen,
+        root,
+        expression,
+        CReturn(recovered_return, codegen=codegen),
+        recovered_return,
+        {0x23F0: root, 0x23FB: low},
+        {},
+        False,
+    )
+
+    assert isinstance(proof.expression, CExpression)
+    assert condition_chain_provenance_8616(proof.expression) == ConditionChainProvenance8616((0x23F9, 0x23FE))

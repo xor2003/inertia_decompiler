@@ -70,7 +70,7 @@ def test_width_contract_maps_source_order_to_exact_ss_bp_storage(monkeypatch) ->
     monkeypatch.setattr(
         width_module,
         "collect_callee_argument_count_evidence_8616",
-        lambda _project, _target: count_evidence,
+        lambda _project, _target, **_kwargs: count_evidence,
     )
 
     evidence = collect_callee_argument_width_evidence_8616(_project_without_decoded_body(), 0x200)
@@ -96,7 +96,7 @@ def test_width_contract_consumes_explicit_logical_widths_over_physical_pushes(mo
     monkeypatch.setattr(
         width_module,
         "collect_callee_argument_count_evidence_8616",
-        lambda _project, _target: count_evidence,
+        lambda _project, _target, **_kwargs: count_evidence,
     )
 
     evidence = collect_callee_argument_width_evidence_8616(_project_without_decoded_body(), 0x200)
@@ -114,7 +114,7 @@ def test_width_contract_accepts_proven_zero_argument_census(monkeypatch) -> None
     monkeypatch.setattr(
         width_module,
         "collect_callee_argument_count_evidence_8616",
-        lambda _project, _target: count_evidence,
+        lambda _project, _target, **_kwargs: count_evidence,
     )
 
     evidence = collect_callee_argument_width_evidence_8616(SimpleNamespace(), 0x200)
@@ -139,7 +139,7 @@ def test_width_contract_refuses_incomplete_count_census(monkeypatch) -> None:
     monkeypatch.setattr(
         width_module,
         "collect_callee_argument_count_evidence_8616",
-        lambda _project, _target: incomplete,
+        lambda _project, _target, **_kwargs: incomplete,
     )
 
     evidence = collect_callee_argument_width_evidence_8616(SimpleNamespace(), 0x200)

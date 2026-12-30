@@ -3,7 +3,8 @@
 
 Layer: Widening.
 Responsibility: join adjacent BP word operands only when carry-linked arithmetic
-or register-linked high-word comparison proves one logical parameter.
+or register-linked high-word comparison proves one logical parameter, in either
+load order.
 Consumes alias-proven storage identity and typed frontend instruction facts.
 Do not join values from rendered text, cosmetic shape, postprocess, or CLI/reporting evidence.
 """
@@ -146,21 +147,35 @@ def _mov_return_pairs_8616(
     tally: _WidthEvidenceTally8616,
     carry_mnemonic: dict[str, str],
 ) -> None:
-    """Census adjacent mov pairs returning AX:DX from adjacent BP words."""
+    """Census adjacent mov pairs returning AX:DX from adjacent BP words in either load order."""
     high: object
     index: object
     low: object
-    for index, (low, high) in enumerate(itertools.pairwise(instructions)):
+    for index, (first, second) in enumerate(itertools.pairwise(instructions)):
+        if first.mnemonic.lower() != "mov" or second.mnemonic.lower() != "mov":
+            continue
         if (
-            low.mnemonic.lower() != "mov"
-            or high.mnemonic.lower() != "mov"
-            or low.destination_role is not StackWordRegisterRole8616.AX_LOW_RETURN
-            or high.destination_role is not StackWordRegisterRole8616.DX_HIGH_RETURN
+            first.destination_role is StackWordRegisterRole8616.AX_LOW_RETURN
+            and second.destination_role is StackWordRegisterRole8616.DX_HIGH_RETURN
         ):
+            low, high = first, second
+        elif (
+            first.destination_role is StackWordRegisterRole8616.DX_HIGH_RETURN
+            and second.destination_role is StackWordRegisterRole8616.AX_LOW_RETURN
+        ):
+            low, high = second, first
+        else:
             continue
         # A complete four-instruction carry chain owns these movs as its seed,
         # not as a failed terminal AX:DX passthrough return.
-        if _exact_carry_seed_at_8616(instructions, index, carry_mnemonic):
+        if _carry_chain_owns_pair_8616(instructions, index, low, high, carry_mnemonic):
+            continue
+        # A proven high-word compare owns the swapped loads of its two
+        # operands (`mov ax,high; mov dx,low; cmp ax,…`): they are no return.
+        if first.destination_role is StackWordRegisterRole8616.AX_LOW_RETURN and _high_compare_owns_pair_8616(
+            instructions,
+            index,
+        ):
             continue
         tally.raw_fact_count += 1
         if low.source_bp_offset is None or high.source_bp_offset is None:
@@ -183,34 +198,36 @@ def _mov_return_pairs_8616(
 
 
 @cython.ccall
-def _exact_carry_seed_at_8616(
+def _carry_chain_owns_pair_8616(
     instructions: tuple[StackWordArithmeticFact8616, ...],
     index: cython.longlong,
+    low: StackWordArithmeticFact8616,
+    high: StackWordArithmeticFact8616,
     carry_mnemonic: dict[str, str],
 ) -> cython.bint:
-    """Identify only a fully matched mov/mov/add/adc or mov/mov/sub/sbb seed."""
+    """Identify only a fully matched mov/mov/add/adc or mov/mov/sub/sbb chain over the two movs."""
     if index + 4 > len(instructions):
         return False
-    seed_low, seed_high, low, high = tuple(instructions[index : index + 4])
+    low_op, high_op = instructions[index + 2], instructions[index + 3]
     if (
-        seed_low.mnemonic.lower() != "mov"
-        or seed_high.mnemonic.lower() != "mov"
-        or operator.ne(carry_mnemonic.get(low.mnemonic.lower()), high.mnemonic.lower())
+        low.source_bp_offset is None
+        or high.source_bp_offset is None
+        or low_op.source_bp_offset is None
+        or high_op.source_bp_offset is None
     ):
         return False
     if (
-        seed_low.source_bp_offset is None
-        or operator.ne(seed_high.source_bp_offset, seed_low.source_bp_offset + 2)
-        or low.source_bp_offset is None
+        operator.ne(carry_mnemonic.get(low_op.mnemonic.lower()), high_op.mnemonic.lower())
         or operator.ne(high.source_bp_offset, low.source_bp_offset + 2)
+        or operator.ne(high_op.source_bp_offset, low_op.source_bp_offset + 2)
     ):
         return False
     return (
-        low.destination_register is not None
-        and high.destination_register is not None
-        and operator.ne(low.destination_register, high.destination_register)
-        and operator.eq(seed_low.destination_register, low.destination_register)
-        and operator.eq(seed_high.destination_register, high.destination_register)
+        low_op.destination_register is not None
+        and high_op.destination_register is not None
+        and operator.ne(low_op.destination_register, high_op.destination_register)
+        and operator.eq(low.destination_register, low_op.destination_register)
+        and operator.eq(high.destination_register, high_op.destination_register)
     )
 
 
@@ -220,10 +237,11 @@ def _carry_pairs_8616(
     tally: _WidthEvidenceTally8616,
     carry_mnemonic: dict[str, str],
 ) -> None:
-    """Census carry-linked arithmetic pairs and their seeding mov pair."""
+    """Census carry-linked arithmetic pairs and their seeding mov pair in either load order."""
     high: object
     index: object
     low: object
+    ordered: tuple[StackWordArithmeticFact8616, StackWordArithmeticFact8616] | None
     for index, (low, high) in enumerate(itertools.pairwise(instructions)):
         if operator.ne(carry_mnemonic.get(low.mnemonic.lower()), high.mnemonic.lower()):
             continue
@@ -243,22 +261,24 @@ def _carry_pairs_8616(
         tally.classified_offsets.add(low.source_bp_offset)
         if index < 2:
             continue
-        seed_low, seed_high = tuple(instructions[index - 2 : index])
-        if seed_low.mnemonic.lower() != "mov" or seed_high.mnemonic.lower() != "mov":
+        seed_first, seed_second = tuple(instructions[index - 2 : index])
+        if seed_first.mnemonic.lower() != "mov" or seed_second.mnemonic.lower() != "mov":
             continue
         tally.raw_fact_count += 1
-        if seed_low.source_bp_offset is None or seed_high.source_bp_offset is None:
+        if seed_first.source_bp_offset is None or seed_second.source_bp_offset is None:
             tally.failure_count += 1
             continue
         tally.normalized_fact_count += 1
+        ordered = _ordered_seed_pair_8616(seed_first, seed_second)
         if (
-            operator.ne(seed_high.source_bp_offset, seed_low.source_bp_offset + 2)
-            or operator.ne(seed_low.destination_register, low.destination_register)
-            or operator.ne(seed_high.destination_register, high.destination_register)
+            ordered is None
+            or operator.ne(ordered[0].destination_register, low.destination_register)
+            or operator.ne(ordered[1].destination_register, high.destination_register)
         ):
             tally.failure_count += 1
             continue
-        tally.classified_offsets.add(seed_low.source_bp_offset)
+        if isinstance(ordered[0].source_bp_offset, int):
+            tally.classified_offsets.add(ordered[0].source_bp_offset)
 
 
 @cython.ccall
@@ -281,41 +301,81 @@ def _seeded_high_compare_8616(
 
 
 @cython.ccall
+def _ordered_seed_pair_8616(
+    first: StackWordArithmeticFact8616,
+    second: StackWordArithmeticFact8616,
+) -> tuple[StackWordArithmeticFact8616, StackWordArithmeticFact8616] | None:
+    """Return the low and high movs over two adjacent BP words in either load order."""
+    if first.source_bp_offset is None or second.source_bp_offset is None:
+        return None
+    if operator.eq(second.source_bp_offset, first.source_bp_offset + 2):
+        return first, second
+    if operator.eq(first.source_bp_offset, second.source_bp_offset + 2):
+        return second, first
+    return None
+
+
+@cython.ccall
+def _high_compare_owns_pair_8616(
+    instructions: tuple[StackWordArithmeticFact8616, ...],
+    index: cython.longlong,
+) -> cython.bint:
+    """Return whether a proven high-word compare starts with the two movs at ``index``."""
+    high_compare: object
+    ordered: object
+    if index + 3 > len(instructions):
+        return False
+    high_compare = instructions[index + 2]
+    if high_compare.source_bp_offset is None:
+        return False
+    ordered = _ordered_seed_pair_8616(instructions[index], instructions[index + 1])
+    return ordered is not None and _seeded_high_compare_8616(
+        ordered[0],
+        ordered[1],
+        high_compare,
+        high_compare.source_bp_offset - 2,
+    )
+
+
+@cython.ccall
 def _cmp_seed_triples_8616(
     instructions: tuple[StackWordArithmeticFact8616, ...],
     tally: _WidthEvidenceTally8616,
 ) -> None:
-    """Census mov/mov/cmp triples proving a wide logical argument."""
+    """Census mov/mov/cmp triples proving a wide logical argument in either load order."""
     high_compare: object
-    seed_high: object
-    seed_low: object
-    for seed_low, seed_high, high_compare in zip(
+    ordered: tuple[StackWordArithmeticFact8616, StackWordArithmeticFact8616] | None
+    second: object
+    first: object
+    for first, second, high_compare in zip(
         instructions,
         instructions[1:],
-        instructions[2:], strict=False,
+        instructions[2:],
+        strict=False,
     ):
         if (
-            seed_low.mnemonic.lower() != "mov"
-            or seed_high.mnemonic.lower() != "mov"
+            first.mnemonic.lower() != "mov"
+            or second.mnemonic.lower() != "mov"
             or high_compare.mnemonic.lower() != "cmp"
         ):
             continue
         tally.raw_fact_count += 1
-        if (
-            seed_low.source_bp_offset is None
-            or seed_high.source_bp_offset is None
-            or high_compare.source_bp_offset is None
-        ):
+        if first.source_bp_offset is None or second.source_bp_offset is None or high_compare.source_bp_offset is None:
             tally.failure_count += 1
             continue
         tally.normalized_fact_count += 1
         compared_low_offset = high_compare.source_bp_offset - 2
-        if not _seeded_high_compare_8616(
-            seed_low, seed_high, high_compare, compared_low_offset,
+        ordered = _ordered_seed_pair_8616(first, second)
+        if ordered is None or not _seeded_high_compare_8616(
+            ordered[0],
+            ordered[1],
+            high_compare,
+            compared_low_offset,
         ):
             tally.failure_count += 1
             continue
-        tally.classified_offsets.add(seed_low.source_bp_offset)
+        if isinstance(ordered[0].source_bp_offset, int):
+            tally.classified_offsets.add(ordered[0].source_bp_offset)
         tally.classified_offsets.add(compared_low_offset)
 
 

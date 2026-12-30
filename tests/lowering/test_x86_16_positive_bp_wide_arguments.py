@@ -165,7 +165,7 @@ def test_word_slot_replay_preserves_typed_value_view(
     monkeypatch.setattr(positive_bp_arguments, "collect_bp_word_stack_access_offsets_8616",
                         lambda _project, _function: frozenset({4}) if value_width == 2 else frozenset())
     monkeypatch.setattr(positive_bp_arguments, "collect_callee_argument_width_evidence_8616",
-                        lambda _project, addr: CalleeArgumentWidthEvidence8616(addr, CalleeArgumentWidthVerdict8616.UNKNOWN))
+                        lambda _project, addr, **_kwargs: CalleeArgumentWidthEvidence8616(addr, CalleeArgumentWidthVerdict8616.UNKNOWN))
     assert materialize_positive_bp_arguments_8616(project, codegen)
     assert candidate.variable.size == value_width
     assert candidate.variable_type.size == value_width * 8

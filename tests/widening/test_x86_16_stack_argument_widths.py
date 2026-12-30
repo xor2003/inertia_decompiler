@@ -6,9 +6,12 @@ import pytest
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypeFunction, SimTypeLong, SimTypeShort
 from angr.sim_variable import SimStackVariable
-from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.ir import AddressStatus, IRAddress, MemSpace, SegmentOrigin
+
 import inertia.lowering.stack_prototype_materialization as prototype_lowering
+from inertia.frontend.x86_16.arch_86_16 import Arch86_16
+from inertia.frontend.x86_16.calling_convention_compat import collect_wide_stack_argument_width_evidence_8616
+from inertia.ir import AddressStatus, IRAddress, MemSpace, SegmentOrigin
+from inertia.lowering.annotations import ANNOTATION_KEY
 from inertia.lowering.callee_argument_count_evidence import (
     CalleeArgumentCountEvidence8616,
     CalleeArgumentCountVerdict8616,
@@ -22,9 +25,6 @@ from inertia.lowering.stack_prototype_materialization import (
     materialize_annotated_stack_prototype_8616,
     reconcile_exact_stack_argument_prototype_8616,
 )
-
-from inertia.frontend.x86_16.calling_convention_compat import collect_wide_stack_argument_width_evidence_8616
-from inertia.lowering.annotations import ANNOTATION_KEY
 from inertia.widening.stack_argument_widths import (
     StackWordArithmeticFact8616,
     StackWordRegisterRole8616,
@@ -242,6 +242,58 @@ def test_types_add_long_instruction_bytes_prove_two_wide_arguments() -> None:
     assert project_logical_stack_argument_widths_8616((2, 2, 2, 2), evidence.classified_offsets) == (4, 4)
 
 
+def test_carry_chain_proves_a_high_word_first_seed() -> None:
+    """Borland loads `mov dx,high; mov ax,low; add ax,…; adc dx,…` for the same two arguments."""
+    evidence = analyze_wide_stack_argument_widths_8616(
+        (
+            (
+                _fact("mov", _DX, 6, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+                _fact("mov", _AX, 4, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("add", _AX, 8, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("adc", _DX, 10, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+            ),
+        )
+    )
+
+    assert evidence.raw_fact_count == 2
+    assert evidence.normalized_fact_count == 2
+    assert evidence.classified_offsets == (4, 8)
+    assert evidence.terminal_return_offsets == ()
+    assert evidence.failure_count == 0
+    assert evidence.closes_classification is True
+
+
+def test_ulong_add_instruction_bytes_prove_two_wide_arguments() -> None:
+    """The exact ULONG carry-chain bytes of Borland prove two wide BP arguments."""
+    # mov dx,[bp+6]; mov ax,[bp+4]; add ax,[bp+8]; adc dx,[bp+0xa]
+    instruction_bytes = bytes.fromhex("8b 56 06 8b 46 04 03 46 08 13 56 0a")
+    project = angr.Project(
+        io.BytesIO(instruction_bytes + bytes.fromhex("c3")),
+        main_opts={
+            "backend": "blob",
+            "arch": Arch86_16(),
+            "base_addr": 0x1000,
+            "entry_point": 0x1000,
+        },
+        auto_load_libs=False,
+    )
+    function = SimpleNamespace(
+        block_addrs_set={0x1000},
+        get_block_size=lambda _address: len(instruction_bytes) + 1,
+    )
+
+    assert project.loader.memory.load(0x1000, len(instruction_bytes)) == instruction_bytes
+    evidence = collect_wide_stack_argument_width_evidence_8616(project, function)
+
+    assert evidence.raw_fact_count == 2
+    assert evidence.normalized_fact_count == 2
+    assert evidence.classified_offsets == (4, 8)
+    assert evidence.terminal_return_offsets == ()
+    assert evidence.failure_count == 0
+    assert evidence.closes_classification
+    assert project_logical_stack_argument_widths_8616((2, 2, 2, 2), evidence.classified_offsets) == (4, 4)
+
+
 def test_return_seed_exception_refuses_nonadjacent_carry_source() -> None:
     """A broken high-word operand cannot hide a failed terminal pair."""
     evidence = analyze_wide_stack_argument_widths_8616(
@@ -308,6 +360,104 @@ def test_high_word_compare_refuses_mismatched_register_identity() -> None:
 
     assert evidence.classified_offsets == ()
     assert evidence.failure_count == 1
+
+
+_AX, _DX = 1, 2
+
+
+def test_high_word_compare_loaded_high_word_first_proves_both_adjacent_stack_pairs() -> None:
+    """Borland loads the compared high word first: `mov ax,[bp+6]; mov dx,[bp+4]; cmp ax,[bp+0xa]`."""
+    evidence = analyze_wide_stack_argument_widths_8616(
+        (
+            (
+                _fact("mov", _AX, 6, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("mov", _DX, 4, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+                _fact("cmp", None, 10, compared_register=_AX),
+                _fact("jl", None, None),
+            ),
+        )
+    )
+
+    assert evidence.raw_fact_count == 1
+    assert evidence.normalized_fact_count == 1
+    assert evidence.classified_offsets == (4, 8)
+    assert evidence.terminal_return_offsets == ()
+    assert evidence.failure_count == 0
+
+
+def test_high_word_compare_loaded_high_word_first_refuses_mismatched_register_identity() -> None:
+    evidence = analyze_wide_stack_argument_widths_8616(
+        (
+            (
+                _fact("mov", _AX, 6),
+                _fact("mov", _DX, 4),
+                _fact("cmp", None, 10, compared_register=3),
+            ),
+        )
+    )
+
+    assert evidence.classified_offsets == ()
+    assert evidence.failure_count == 1
+
+
+def test_terminal_dx_ax_stack_passthrough_written_high_word_first_proves_one_wide_parameter() -> None:
+    """`mov dx,[bp+6]; mov ax,[bp+4]; ret` returns the same two words as the AX-first form."""
+    evidence = analyze_wide_stack_argument_widths_8616(
+        (
+            (
+                _fact("mov", _DX, 6, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+                _fact("mov", _AX, 4, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("ret", None, None),
+            ),
+        )
+    )
+
+    assert evidence.raw_fact_count == 1
+    assert evidence.normalized_fact_count == 1
+    assert evidence.classified_offsets == (4,)
+    assert evidence.terminal_return_offsets == (4,)
+    assert evidence.failure_count == 0
+
+
+def test_terminal_dx_ax_stack_passthrough_high_word_first_refuses_later_low_word_write() -> None:
+    evidence = analyze_wide_stack_argument_widths_8616(
+        (
+            (
+                _fact("mov", _DX, 6, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+                _fact("mov", _AX, 4, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("add", _AX, None, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+                _fact("ret", None, None),
+            ),
+        )
+    )
+
+    assert evidence.classified_offsets == ()
+    assert evidence.terminal_return_offsets == ()
+    assert evidence.failure_count == 1
+
+
+def test_select_max_blocks_prove_both_wide_arguments_and_the_passthrough() -> None:
+    """The three blocks of Borland `select_max(long a, long b)` compare high first and return DX first."""
+    compare_high = (
+        _fact("mov", _AX, 6, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+        _fact("mov", _DX, 4, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+        _fact("cmp", None, 10, compared_register=_AX),
+    )
+    return_a = (
+        _fact("mov", _DX, 6, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+        _fact("mov", _AX, 4, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+    )
+    return_b = (
+        _fact("mov", _DX, 10, destination_role=StackWordRegisterRole8616.DX_HIGH_RETURN),
+        _fact("mov", _AX, 8, destination_role=StackWordRegisterRole8616.AX_LOW_RETURN),
+    )
+
+    evidence = analyze_wide_stack_argument_widths_8616((compare_high, return_a, return_b))
+
+    assert evidence.classified_offsets == (4, 8)
+    assert evidence.terminal_return_offsets == (4, 8)
+    assert evidence.failure_count == 0
+    assert evidence.closes_classification is True
 
 
 def test_wide_stack_projection_joins_two_word_pushes_into_one_logical_argument() -> None:
@@ -414,7 +564,7 @@ def test_parameter_lowering_prunes_surplus_argument_from_closed_incoming_layout(
     monkeypatch.setattr(
         prototype_lowering,
         "collect_callee_argument_width_evidence_8616",
-        lambda _project, _target: _closed_one_long_argument_evidence(),
+        lambda _project, _target, **_kwargs: _closed_one_long_argument_evidence(),
     )
     monkeypatch.setattr(
         prototype_lowering,
@@ -444,7 +594,7 @@ def test_parameter_lowering_refuses_to_prune_accessed_surplus_argument(
     monkeypatch.setattr(
         prototype_lowering,
         "collect_callee_argument_width_evidence_8616",
-        lambda _project, _target: _closed_one_long_argument_evidence(),
+        lambda _project, _target, **_kwargs: _closed_one_long_argument_evidence(),
     )
     monkeypatch.setattr(
         prototype_lowering,

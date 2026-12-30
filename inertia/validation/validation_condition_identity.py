@@ -16,6 +16,7 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 from __future__ import annotations
 
 import operator
+import re
 from collections.abc import Callable
 from copy import copy
 from typing import Protocol, cast
@@ -177,6 +178,34 @@ def condition_ir_semantic_fingerprint_8616(
     lhs = _typed_operand_fingerprint_8616(condition.lhs, expression.lhs, project)
     rhs = _typed_operand_fingerprint_8616(condition.rhs, expression.rhs, project)
     return f"{expression.op}({lhs},{rhs})"
+
+
+_TRUNCATING_CAST_FINGERPRINT_RE_8616 = re.compile(
+    r"SemanticCast\(SimType(?P<source_name>[A-Za-z]+):bits=(?P<source_bits>\d+):signed=(?:true|false)"
+    r"(?=->SimType(?P<destination_name>[A-Za-z]+):bits=(?P<destination_bits>\d+):signed=(?:true|false),)"
+)
+
+
+def project_truncating_cast_source_sign_8616(fingerprint: str) -> str:
+    """Drop the source signedness of every truncating integer cast in a fingerprint.
+
+    A cast to a narrower integer type keeps the low bits of its source, and
+    whether that wider source is signed selects no machine bit. A typed view
+    built before its owner's declaration was refined (``unsigned long`` then,
+    ``long`` now) therefore compares equal with the view built from the current
+    declaration. Widths, type names and the destination signedness stay, and a
+    cast that widens or keeps the width, whose result does depend on the source
+    signedness, is untouched.
+    """
+
+    def _project(match: re.Match[str]) -> str:
+        source_bits = int(match.group("source_bits"))
+        destination_bits = int(match.group("destination_bits"))
+        if destination_bits >= source_bits:
+            return match.group(0)
+        return f"SemanticCast(SimType{match.group('source_name')}:bits={source_bits}:signed=*"
+
+    return _TRUNCATING_CAST_FINGERPRINT_RE_8616.sub(_project, fingerprint)
 
 
 @cython.ccall

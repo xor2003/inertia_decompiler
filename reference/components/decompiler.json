@@ -1241,6 +1241,7 @@
     "tests/lowering/test_x86_16_unused_void_return_types.py",
     "tests/validation/test_x86_16_validation_additive_semantic_casts.py",
     "tests/validation/test_x86_16_validation_negated_condition_views.py",
+    "tests/validation/test_x86_16_validation_truncating_cast_views.py",
     "tests/validation/test_x86_16_validation_argument_coordinates.py",
     "tests/validation/test_x86_16_validation_branch_conditions.py",
     "tests/validation/test_x86_16_validation_stack_slot_copies.py",

@@ -385,7 +385,11 @@ def materialize_positive_bp_arguments_8616(project: object, codegen: object) -> 
 
     argument_plan = complete_positive_bp_argument_plan_8616(
         tuple(body_plan_entries),
-        collect_callee_argument_width_evidence_8616(run.project, run.cfunc.addr),
+        collect_callee_argument_width_evidence_8616(
+            run.project,
+            run.cfunc.addr,
+            callee_function=run.function,
+        ),
         default_argument_type=SimTypeShort(False),
     )
     if argument_plan.decision is PositiveBpArgumentPlanDecision8616.REFUSE:

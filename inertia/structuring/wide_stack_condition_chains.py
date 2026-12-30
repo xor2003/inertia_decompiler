@@ -14,12 +14,15 @@ instruction decoding, rendered-text matching, or function-specific recovery.
 """
 
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
+import typing
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
+
+import cython
 
 from inertia.alias.condition_register_bindings import (
     condition_operand_storage_binding_8616,
@@ -28,8 +31,6 @@ from inertia.ir.condition_ir import ConditionIR, ConditionOp
 from inertia.ir.core import IRValue
 
 from . import wide_condition_ordering
-import operator
-import builtins
 
 WideStackPairProver8616 = typing.TypeAliasType("WideStackPairProver8616", Callable[[IRValue, IRValue], bool])
 
@@ -51,10 +52,11 @@ class WideStackConditionChainStats8616:
 
 @dataclasses.dataclass(frozen=True, )
 class WideStackConditionChainResult8616:
-    """Return one proven wide condition plus its evidence accounting."""
+    """Return one proven wide condition, the word conditions it consumed and its evidence accounting."""
 
     condition: ConditionIR | None
     stats: WideStackConditionChainStats8616
+    consumed_conditions: tuple[ConditionIR, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -421,9 +423,17 @@ def recover_wide_stack_condition_chain_8616(
         # Keep source addresses, but not obsolete word-register operand bindings.
         producer_semantics=None,
         register_bindings=(),
-        source=tuple(root.source) + ("wide-stack-condition-chain",),
+        source=(*root.source, "wide-stack-condition-chain"),
+    )
+    # The wide comparison replaces exactly the word comparisons of the pair
+    # it was proven from; their JCC identities are the provenance the closure
+    # and the branch-condition guard attribute to the materialized expression.
+    consumed = tuple(
+        condition for condition in iter(conditions)
+        if relation_for_wide_stack_condition_8616(condition, pair, 0, 0) is not None
     )
     return WideStackConditionChainResult8616(
         condition=condition,
         stats=WideStackConditionChainStats8616(len(conditions), len(conditions), 1, 1, 0),
+        consumed_conditions=consumed,
     )

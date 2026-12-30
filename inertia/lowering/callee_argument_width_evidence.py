@@ -174,10 +174,20 @@ def _logical_widths_for_proven_count_8616(
 def collect_callee_argument_width_evidence_8616(
     project: object,
     target_addr: cython.longlong,
+    *,
+    callee_function: object = None,
 ) -> CalleeArgumentWidthEvidence8616:
-    """Join exact logical widths from every completely classified caller."""
+    """Join exact logical widths from every completely classified caller.
+
+    ``callee_function`` is the callee as its decompiler retained it; its
+    Widening proof joins the callers' word pushes into logical arguments.
+    """
     widths: object
-    count_evidence = collect_callee_argument_count_evidence_8616(project, target_addr)
+    count_evidence = collect_callee_argument_count_evidence_8616(
+        project,
+        target_addr,
+        callee_function=callee_function,
+    )
     summaries = count_evidence.callsite_summaries
     raw_count = count_evidence.raw_fact_count
     if count_evidence.closes_census and count_evidence.argument_count == 0:

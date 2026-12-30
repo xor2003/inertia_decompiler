@@ -80,6 +80,7 @@ from .validation_condition_coverage import missing_required_condition_keys_8616
 from .validation_condition_identity import (
     condition_precision_view_fingerprint_8616,
     condition_semantic_view_projection_fingerprint_8616,
+    project_truncating_cast_source_sign_8616,
 )
 from .validation_condition_precision import condition_precision_evidence_8616, condition_precision_token_8616
 from .validation_terminal_wide_conditions import TerminalWideValidation8616, validate_terminal_wide_condition_8616
@@ -535,7 +536,7 @@ def _normalized_fingerprint_8616(
     normalized = str(
         normalize_condition_fingerprint_algebraic_8616(
             normalize_condition_fingerprint_string_8616(
-                canonicalize_condition_storage_fingerprint_8616(fingerprint)
+                canonicalize_condition_storage_fingerprint_8616(project_truncating_cast_source_sign_8616(fingerprint))
             )
         )
     )
@@ -543,7 +544,9 @@ def _normalized_fingerprint_8616(
         normalized = str(
             normalize_condition_fingerprint_algebraic_8616(
                 normalize_condition_fingerprint_string_8616(
-                    canonicalize_condition_storage_fingerprint_8616(normalizer(normalized))
+                    canonicalize_condition_storage_fingerprint_8616(
+                        project_truncating_cast_source_sign_8616(normalizer(normalized))
+                    )
                 )
             )
         )

@@ -1763,6 +1763,10 @@ def _materialize_cfg_condition_chain_expr_8616(
         )
         if wide_expression is not None:
             record_wide_condition_argument_type_evidence_8616(codegen, wide_result.condition)
+            # Like the generic chain below, the wide comparison owns every JCC
+            # it consumed; without their provenance the second word comparison
+            # of an equality stays a required condition without a surface.
+            bind_condition_chain_provenance_8616(wide_expression, wide_result.consumed_conditions)
             return wide_expression
 
 
@@ -2169,7 +2173,7 @@ def _single_return_proofs_8616(
     """Collect the unique wide-chain proofs matching return candidates."""
     candidate_return: object
     classify_return_exit = _return_exit_classifier_8616(exit_expressions)
-    proofs: list[tuple[ConditionIR, CExpression]] = []
+    proofs: list[tuple[ConditionIR, tuple[ConditionIR, ...], CExpression]] = []
     for candidate_return in candidate_returns:
 
         def classify_bound_exit_8616(target: cython.longlong, candidate: CExpression = candidate_return) -> bool | None:
@@ -2185,7 +2189,7 @@ def _single_return_proofs_8616(
             required_root_outcome=root_orientation,
         )
         if wide_result.condition is not None:
-            proofs.append((wide_result.condition, candidate_return))
+            proofs.append((wide_result.condition, wide_result.consumed_conditions, candidate_return))
     return proofs
 
 
@@ -2283,7 +2287,7 @@ def _proven_single_return_orientation_8616(
         structured_token=_condition_structure_token_8616(structured_condition),
     )
     if len(proofs) == 1:
-        wide_condition, recovered_return = proofs[0]
+        wide_condition, consumed_conditions, recovered_return = proofs[0]
         materialized_wide = materialize_condition_ir_expression_8616(
             project, codegen, wide_condition
         )
@@ -2301,6 +2305,10 @@ def _proven_single_return_orientation_8616(
             lowering = lower_call_output_stack_fields_in_condition_8616(
                 codegen, materialized_wide, (wide_condition,)
             )
+            # The wide comparison owns every JCC it consumed; without their
+            # provenance the second word comparison of an equality that
+            # guards a return stays a required condition without a surface.
+            bind_condition_chain_provenance_8616(lowering.expression, consumed_conditions)
             return _SingleReturnProof8616(expression=lowering.expression)
     if expected_return is None:
         return _SingleReturnProof8616()

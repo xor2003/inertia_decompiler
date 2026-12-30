@@ -439,3 +439,64 @@ def test_wide_stack_single_body_refuses_unclassified_exit() -> None:
 
     assert result.condition is None
     assert result.stats.failure_count == 1
+
+
+def test_wide_stack_condition_chain_reports_the_word_conditions_it_consumed() -> None:
+    """The proven wide comparison names every word comparison it replaced."""
+    true_target = 0x1030
+    false_target = 0x1040
+    root = _condition("sle", 10, 6, 0x1000, 0x1010, false_target)
+    equal_or_less = _condition("sge", 10, 6, 0x1010, 0x1020, true_target)
+    low = _condition("ule", 8, 4, 0x1020, true_target, false_target)
+
+    result = recover_wide_stack_condition_chain_8616(
+        root,
+        {0x1000: root, 0x1010: equal_or_less, 0x1020: low},
+        {},
+        true_target,
+        false_target,
+        _adjacent,
+    )
+
+    assert result.consumed_conditions == (root, equal_or_less, low)
+
+
+def test_refused_wide_stack_condition_chain_consumes_nothing() -> None:
+    """Without a proven pair no word comparison is owned."""
+    true_target = 0x1030
+    false_target = 0x1040
+    root = _condition("sle", 10, 6, 0x1000, 0x1010, false_target)
+    equal_or_less = _condition("sge", 10, 6, 0x1010, 0x1020, true_target)
+    low = _condition("ule", 8, 4, 0x1020, true_target, false_target)
+
+    result = recover_wide_stack_condition_chain_8616(
+        root,
+        {0x1000: root, 0x1010: equal_or_less, 0x1020: low},
+        {},
+        true_target,
+        false_target,
+        lambda _high, _low: False,
+    )
+
+    assert result.condition is None
+    assert result.consumed_conditions == ()
+
+
+def test_wide_stack_single_body_reports_the_word_conditions_it_consumed() -> None:
+    """The proven single-body wide comparison names every word comparison it replaced."""
+    true_target = 0x1030
+    false_target = 0x1040
+    root = _condition("slt", 10, 6, 0x1000, true_target, 0x1010)
+    high_equal = _condition("eq", 10, 6, 0x1010, 0x1020, false_target)
+    low = _condition("ult", 8, 4, 0x1020, true_target, false_target)
+
+    result = recover_wide_stack_single_body_condition_8616(
+        root,
+        {0x1000: root, 0x1010: high_equal, 0x1020: low},
+        {},
+        _adjacent,
+        lambda target: True if target == true_target else False if target == false_target else None,
+    )
+
+    assert result.condition is not None
+    assert result.consumed_conditions == (root, high_equal, low)

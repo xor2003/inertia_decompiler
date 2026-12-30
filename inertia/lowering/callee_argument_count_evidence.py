@@ -85,6 +85,7 @@ class _ProjectSurface8616(Protocol):
     """Owned arity evidence extension on the dynamic angr project."""
 
     _inertia_callee_argument_count_evidence_8616: dict[int, CalleeArgumentCountEvidence8616]
+    _inertia_callee_projection_done_8616: set[cython.longlong]
 
 
 class _FunctionManager8616(Protocol):
@@ -105,6 +106,12 @@ class _EvidenceProject8616(Protocol):
     """Third-party project surface needed for callee Widening evidence."""
 
     kb: _KnowledgeBase8616
+
+
+class _RetainedCalleeSurface8616(Protocol):
+    """Third-party function surface of the callee as its decompiler retained it."""
+
+    addr: cython.longlong
 
 
 @cython.ccall
@@ -130,8 +137,14 @@ def _logical_argument_count_8616(summary: CallsiteSummary8616) -> int | None:
 def _project_summary_through_callee_widening_8616(
     fact: CalleeCallsiteFact8616,
     wide_offsets_by_target: dict[tuple[int, int], tuple[int, ...] | None],
+    callee_function: object = None,
 ) -> CalleeCallsiteFact8616:
-    """Attach logical widths when the callee proves a closed wide stack object."""
+    """Attach logical widths when the callee proves a closed wide stack object.
+
+    The callee is looked up in the fact's project KB; the function the
+    decompiler retained (``callee_function``) stands in when that KB does not
+    know it, because a retained function lives in its analysis owner.
+    """
     summary = fact.summary
     if summary is None or summary.logical_arg_widths:
         return fact
@@ -151,6 +164,12 @@ def _project_summary_through_callee_widening_8616(
             )
         except (AttributeError, KeyError, TypeError, ValueError):
             function = None
+        if function is None and callee_function is not None:
+            try:
+                retained_addr = cast(_RetainedCalleeSurface8616, callee_function).addr
+            except AttributeError:
+                retained_addr = None
+            function = callee_function if retained_addr == fact.evidence_target_addr else None
         if function is None:
             wide_offsets_by_target[evidence_key] = None
         else:
@@ -197,26 +216,28 @@ def _evidence_cache_8616(project: object) -> dict[int, CalleeArgumentCountEviden
 
 
 @cython.locals(argument_count=object, cached=object, count=object, fact=object, summary=object)
-def collect_callee_argument_count_evidence_8616(
-    project: object,
-    target_addr: cython.longlong,
-) -> CalleeArgumentCountEvidence8616:
-    """Collect and join logical argument counts from direct binary callers."""
-    cache = _evidence_cache_8616(project)
-    cached = cache.get(target_addr)
-    if cached is not None:
-        return cached
+@cython.ccall
+def _projection_cache_8616(project: object) -> set[cython.longlong]:
+    """Return the owned per-project set of callees already projected through a retained function."""
+    surface = cast(_ProjectSurface8616, project)
+    try:
+        cache = surface._inertia_callee_projection_done_8616
+    except AttributeError:
+        cache = set()
+        surface._inertia_callee_projection_done_8616 = cache
+    if not isinstance(cache, set):
+        raise TypeError("callee projection cache must be a set")
+    return cache
 
-    census = collect_callee_callsite_census_8616(project, target_addr)
-    wide_offsets_by_target: dict[tuple[cython.longlong, cython.longlong], tuple[int, ...] | None] = {}
-    facts = tuple(
-        _project_summary_through_callee_widening_8616(
-            fact,
-            wide_offsets_by_target,
-        )
-        for fact in iter(census.facts)
-    )
-    counts: dict[tuple[cython.longlong, cython.longlong], cython.longlong] = {}
+
+def _join_callsite_facts_8616(
+    target_addr: cython.longlong,
+    raw_fact_count: cython.longlong,
+    normalized_fact_count: cython.longlong,
+    facts: tuple[CalleeCallsiteFact8616, ...],
+) -> CalleeArgumentCountEvidence8616:
+    """Join the logical arity of projected callsite facts into one typed census."""
+    counts: dict[tuple[int, int], int] = {}
     summaries: list[CallsiteSummary8616] = []
     for fact in facts:
         summary = fact.summary
@@ -228,28 +249,69 @@ def collect_callee_argument_count_evidence_8616(
             counts[(id(fact.evidence_project), fact.callsite_addr)] = count
 
     distinct_counts = set(counts.values())
-    unclassified_count = census.raw_fact_count - len(counts)
+    unclassified_count = raw_fact_count - len(counts)
     if len(distinct_counts) == 1 and unclassified_count == 0:
         verdict = CalleeArgumentCountVerdict8616.CONSISTENT
-        argument_count = next(iter(distinct_counts))
+        argument_count: int | None = next(iter(distinct_counts))
     elif len(distinct_counts) > 1:
         verdict = CalleeArgumentCountVerdict8616.CONFLICT
         argument_count = None
     else:
         verdict = CalleeArgumentCountVerdict8616.UNKNOWN
         argument_count = None
-    evidence = CalleeArgumentCountEvidence8616(
+    return CalleeArgumentCountEvidence8616(
         target_addr=target_addr,
         verdict=verdict,
         argument_count=argument_count,
-        raw_fact_count=census.raw_fact_count,
-        normalized_fact_count=census.normalized_fact_count,
+        raw_fact_count=raw_fact_count,
+        normalized_fact_count=normalized_fact_count,
         classified_fact_count=len(counts),
         materialized_count=len(counts),
         failure_count=unclassified_count + int(verdict is CalleeArgumentCountVerdict8616.CONFLICT),
-        callsite_addrs=tuple(fact.callsite_addr for fact in iter(facts)),
+        callsite_addrs=tuple(fact.callsite_addr for fact in facts),
         callsite_summaries=tuple(summaries),
         callsite_facts=facts,
+    )
+
+
+def collect_callee_argument_count_evidence_8616(
+    project: object,
+    target_addr: cython.longlong,
+    *,
+    callee_function: object = None,
+) -> CalleeArgumentCountEvidence8616:
+    """Collect and join logical argument counts from direct binary callers.
+
+    ``callee_function`` is the callee as its decompiler retained it. A census
+    cached without it is joined again from its own facts, projected through
+    the retained function, and never collected from the callers again; a
+    cached census that keeps no facts is returned unchanged. Every later
+    consumer reads the projected arity.
+    """
+    cache = _evidence_cache_8616(project)
+    cached = cache.get(target_addr)
+    if cached is not None:
+        if callee_function is None or operator.contains(_projection_cache_8616(project), target_addr):
+            return cached
+        facts = cached.callsite_facts
+        if not facts:
+            return cached
+        raw_fact_count = cached.raw_fact_count
+        normalized_fact_count = cached.normalized_fact_count
+    else:
+        census = collect_callee_callsite_census_8616(project, target_addr)
+        facts = tuple(census.facts)
+        raw_fact_count = census.raw_fact_count
+        normalized_fact_count = census.normalized_fact_count
+    wide_offsets_by_target: dict[tuple[int, int], tuple[int, ...] | None] = {}
+    evidence = _join_callsite_facts_8616(
+        target_addr,
+        raw_fact_count,
+        normalized_fact_count,
+        tuple(
+            _project_summary_through_callee_widening_8616(fact, wide_offsets_by_target, callee_function)
+            for fact in facts
+        ),
     )
     if os.environ.get("INERTIA_DEBUG_CALLEE_ARITY") == "1":
         _LOGGER.warning(
@@ -264,6 +326,8 @@ def collect_callee_argument_count_evidence_8616(
             evidence.callsite_addrs,
         )
     cache[target_addr] = evidence
+    if callee_function is not None:
+        _projection_cache_8616(project).add(target_addr)
     return evidence
 
 

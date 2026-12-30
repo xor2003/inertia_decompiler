@@ -866,7 +866,7 @@ def test_internal_declaration_uses_whole_program_source_order_widths(monkeypatch
     monkeypatch.setattr(
         declaration_lowering,
         "collect_callee_argument_width_evidence_8616",
-        lambda _project, _target: SimpleNamespace(
+        lambda _project, _target, **_kwargs: SimpleNamespace(
             raw_fact_count=2,
             closes_census=True,
             argument_widths=(4, 2),
@@ -1628,7 +1628,7 @@ def test_program_arity_conflict_materializes_unprototyped_declaration(monkeypatc
     monkeypatch.setattr(
         declaration_lowering,
         "collect_callee_argument_width_evidence_8616",
-        lambda _project, _target_addr: SimpleNamespace(
+        lambda _project, _target_addr, **_kwargs: SimpleNamespace(
             raw_fact_count=2,
             closes_census=False,
             argument_widths=(),

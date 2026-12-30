@@ -14,11 +14,14 @@ Branch exits are classified by recovered return expressions, not by a shared
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
+import typing
 from collections.abc import Callable
 from dataclasses import replace
+
+import cython
 
 from inertia.ir.condition_ir import ConditionIR, ConditionOp
 
@@ -33,8 +36,6 @@ from .wide_stack_condition_chains import (
     relation_for_wide_stack_condition_8616,
     wide_stack_operator_result_8616,
 )
-import operator
-import builtins
 
 WideStackExitClassifier8616 = typing.TypeAliasType("WideStackExitClassifier8616", Callable[[int], bool | None])
 
@@ -204,9 +205,16 @@ def recover_wide_stack_single_body_condition_8616(
         # Keep source addresses, but not obsolete word-register operand bindings.
         producer_semantics=None,
         register_bindings=(),
-        source=tuple(root.source) + ("wide-stack-single-body",),
+        source=(*root.source, "wide-stack-single-body"),
+    )
+    # The wide condition replaces exactly the word comparisons of the pair
+    # it was proven from; the single-return proof binds them as provenance.
+    consumed = tuple(
+        condition for condition in iter(conditions)
+        if relation_for_wide_stack_condition_8616(condition, pair, 0, 0) is not None
     )
     return WideStackConditionChainResult8616(
         condition,
         WideStackConditionChainStats8616(len(conditions), len(conditions), 1, 1, 0),
+        consumed,
     )
