@@ -1,4 +1,4 @@
-# Inertia handoff, 30 December 2026 (replaced at the end of the day)
+# Inertia handoff, 30 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and report
 in Russian. This file is the short handoff; the per-change log of the December
@@ -8,30 +8,25 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
-- The latest accepted compiler-coverage repair is `7db155895`. Later
-  master commits record evidence and handoff updates.
-- Code commits of 30 December, in order: `50ff57d0f` (K7: order-independent
-  wide stack pair, caller projection through the retained callee, truncating
-  cast signedness, consumed conditions of a wide chain) and `7db155895`
-  (toolchain only: the Borland data-group image and the leading link object).
-  Everything after them is records.
-- The GP reload changes from `wip/gp-word-reload` are integrated in
-  `3e197c064` on master. `f6f96c67f` closes scalar register effects for
-  typed arithmetic shifts. The two changes have unit and function evidence.
-  The affected whole programs still fail decompilation.
+- The last change with a recovered round trip is `7db155895` (the Borland
+  data group and leading link object). Later repairs `3e197c064`,
+  `f6f96c67f` and `337b7222c` have unit and function evidence. The two
+  affected programs still fail decompilation.
 
 ## Latest GP reload checkpoint
 
 - Both `pointer_ops@bc31-small` 0x225c and `union_widths@bc31-small`
   0x2227 reach conditional validation. Their C hashes match across the
   source and native runs. The original DOS programs each return 255.
-- The new `pointer_ops` blockers on `f6f96c67f` are the final branch
-  condition at 0x2235 in `index_of` and two GP reloads in main at 0x2300
-  and 0x234a. The old unknown shift effect and the missing preservation
-  proof at 0x22b6 cleared on the same binary. For the guard compare the
-  initial SI copy in `gp30-idx-ast.out` with `gp30-jcc3.out`. The index
-  lacks the dephi assignment's block and original instruction provenance.
-  For main see `gp30-main1.out` for the overlapping byte and word stores.
+- On `337b7222c`, `pointer_ops@bc31-small` 0x2212 (`index_of`) now
+  validates conditionally, including the branch at 0x2235. All three
+  helpers are conditional on the declared rerun. Original DOS exit 255.
+  Only main 0x227a still fails. Its two word reloads (BX at 0x2300 and
+  AX at 0x234a) have no materialization. See `gp30-main1.out` lines 694–720.
+  The second read is nested in a subtraction at 0x234d. Keep the two
+  source words distinct and require both byte lanes. The current report
+  is `cov-1224/gp30-entry-dos/`. Checks and exact evidence are in
+  [known issues](reference/known-issues.md).
 - For `union_widths`, start with the two GP reloads in `round_dword`
   at 0x223c. The AST dump `gp30-wide1.out` shows paired byte stores from
   distinct temporaries, DX published through another temporary and the low

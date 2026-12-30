@@ -1,5 +1,37 @@
 # Known issues and acceptance blockers
 
+### Borland pointer loop entry, 30 December 2026
+
+`337b7222c` resolves the 0x2235 predicate failure recorded below. An
+untagged block address on a dephi assignment previously lost the entry
+write. The decoded MOV, contiguous jump, unique entry and exact retained
+word copy now supply that write to the existing all-path Alias proof.
+Unsigned 16-bit comparisons can read a near offset. Validation recognizes
+the low and high unsigned bytes of one typed stack pointer projection.
+A different source, shift, multiplier or signed byte still refuses.
+
+- The focused selection covered condition lowering, IR register definition,
+  fingerprints and branch validation. 195 passed on source, on the four
+  compiled modules, and on master. Scoped lint passed. `ty` exited 1 with
+  the same 189 diagnostics as the baseline after removing line numbers.
+  The broad gates were outside this focused run.
+- On the same EXE as below the isolated source and compiled-module payloads
+  match (`2dd4247c…`). The full declared worker produced a distinct payload
+  (`29637e9b…`, including different temporary names). Both validations
+  remain conditional. The C retains the unsigned loop bound, target test,
+  two-byte advance, index calculation and -1 exit. Source and C are call-free
+  apart from the generated storage helpers.
+- Original KvikDOS exit 255 as expected. Declared suite exit 1,
+  `decompile_failed`. Only main failed. The two reloads below remain at
+  raw 2, normalized 2, classified 2, materialized 0, failed 2. No rebuilt
+  execution or coverage credit.
+- Under `.cache/agent-tool-output/cov-1224/` see `gp30-entry-dos/` and
+  `gp30-entry-logs/`. The latter contains the paired runs `gp30-pair2`,
+  `gp30-pair3`, red logs `resume.zXdQUb` and `resume.q6XCN6`, and passing
+  logs `resume.CBwwZb`, `resume.pugFWD` and `resume.ypnoJf`. Earlier
+  guard tests failed in `.cache/agent-tool-output/resume.lK5c0y` and
+  `.cache/agent-tool-output/resume.BsgUcD`.
+
 ### GP word reloads and arithmetic shifts in Borland witnesses, 30 December 2026
 
 `3e197c064` checks the exact save instruction, local storage and reaching
