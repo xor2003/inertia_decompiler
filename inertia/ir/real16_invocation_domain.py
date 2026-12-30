@@ -6957,12 +6957,16 @@ def _feasibility_call_handler_8616(
 
 
 def _feasibility_call_rows_8616(
-    blocks: object, native: object,
-    dangerous: object, callsite_addr: cython.longlong,
+    blocks: Mapping[int, IRBlock], native: Mapping[int, IRBlock],
+    dangerous: Collection[int], callsite_addr: cython.longlong,
     *, call_cut: kb_owner_8616.Real16CallCutRequest8616 | None = None,
-    prefix_blocks: object = frozenset(),
+    prefix_blocks: Collection[int] = frozenset(),
+    load_rows: dict[int, tuple[IRInstr, IRInstr]] | None = None,
 ) -> dict[cython.longlong, tuple[IRBlock, IRInstr]]:
-    """Name native-bound interior CALLs for fresh branch or requested-cut state.
+    """Bind each candidate block once for the current LOAD and CALL maps.
+
+    LOADs are independent of the branch gate. Both maps share only the
+    pre-callback block comparison and keep their own consumption checks.
 
     An exact optional cut also needs current callee effects in a branchless
     scope. It opts into ordinary fresh hooks under the existing budgets; it
@@ -6970,25 +6974,33 @@ def _feasibility_call_rows_8616(
     ``prefix_blocks`` names blocks whose native copy is a consumed-row prefix;
     they bind at the exact ``callsite_addr`` cutoff, never as whole blocks.
     """
-    if call_cut is None and not any(row.op == "CJMP" for address in iter(dangerous) for row in iter(blocks[address].instrs)):
-        # This pass only proves branch edges. Ordinary census simulation still
-        # applies callee effects when a straight-line caller has no edge to prune.
+    calls_needed = call_cut is not None or any(
+        type(row) is IRInstr and row.op == "CJMP"
+        for address in iter(dangerous) for row in iter(blocks[address].instrs)
+    )
+    if not calls_needed and load_rows is None:
         return {}
-    return {
-        id(row): (block, row)
-        for address in iter(dangerous)
-        for block in iter((blocks[address],))
-        if any(type(row) is IRInstr and row.op == "CALL" and operator.ne(row.addr, callsite_addr) for row in iter(block.instrs))
-        if _native_block_bound_8616(
-            native.get(address), block,
-            stop_after=callsite_addr if address in prefix_blocks else None,
-        )
-        for row in iter(
-            block.instrs[:len(native[address].instrs)]
-            if address in prefix_blocks else block.instrs
-        )
-        if row.op == "CALL" and operator.ne(row.addr, callsite_addr)
-    }
+    calls: dict[int, tuple[IRBlock, IRInstr]] = {}
+    for address in dangerous:
+        block = blocks[address]
+        if not any(type(row) is IRInstr and (
+            (load_rows is not None and row.op == "LOAD")
+            or (calls_needed and row.op == "CALL" and operator.ne(row.addr, callsite_addr))
+        ) for row in iter(block.instrs)):
+            continue
+        twin = native.get(address)
+        stop = callsite_addr if address in prefix_blocks else None
+        if twin is None or not _native_block_bound_8616(twin, block, stop_after=stop):
+            continue
+        count = len(block.instrs) if stop is None else _native_prefix_count_8616(block, stop)
+        if count is None:
+            continue
+        for row, native_row in zip(block.instrs[:count], twin.instrs[:count], strict=True):
+            if load_rows is not None and row.op == "LOAD":
+                load_rows[id(row)] = (row, native_row)
+            elif calls_needed and row.op == "CALL" and operator.ne(row.addr, callsite_addr):
+                calls[id(row)] = (block, row)
+    return calls
 
 
 @cython.ccall
@@ -8311,20 +8323,7 @@ def _census_invocation_8616(
         address for function, address in iter(ctx.prefix_native_entries)
         if operator.eq(function, artifact.function_addr)
     )
-    load_rows = {
-        id(row): (row, native_row)
-        for addr in iter(dangerous)
-        if any(type(row) is IRInstr and row.op == "LOAD" for row in iter(blocks_by_addr[addr].instrs))
-        if _native_block_bound_8616(
-            native.get(addr), blocks_by_addr[addr],
-            stop_after=callsite_addr if addr in truncated else None,
-        )
-        for row, native_row in builtins.iter(zip(
-            blocks_by_addr[addr].instrs[:len(native[addr].instrs)],
-            native[addr].instrs, strict=True,
-        ))
-        if row.op == "LOAD"
-    }
+    load_rows: dict[int, tuple[IRInstr, IRInstr]] = {}
 
     def read_load(
         instruction: IRInstr, span: object, memory: PathMemory8616,
@@ -8346,8 +8345,8 @@ def _census_invocation_8616(
 
     call_cut = _prefix_feasibility_request_8616(prefix)
     call_rows = _feasibility_call_rows_8616(
-        blocks_by_addr, native, dangerous, callsite_addr, call_cut=call_cut,
-        prefix_blocks=truncated,
+        blocks_by_addr, cast("Mapping[int, IRBlock]", native), dangerous, callsite_addr, call_cut=call_cut,
+        prefix_blocks=truncated, load_rows=load_rows,
     )
 
     call_binding = _feasibility_call_handler_8616(ctx, artifact, boundary, call_rows)

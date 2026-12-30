@@ -35,7 +35,7 @@ def test_load_maps_skip_empty_blocks_and_rebind_callbacks(tmp_path, monkeypatch,
 
     def bind(native, block, **kwargs):
         caller = sys._getframe(1).f_code.co_name
-        if caller in {"_census_invocation_8616", "_callee_feasible_scope_8616"}:
+        if caller in {"_feasibility_call_rows_8616", "_callee_feasible_scope_8616"}:
             counted.append(block.addr)
         return original(native, block, **kwargs)
 
@@ -122,3 +122,49 @@ def test_malformed_call_block_remains_unbound(tmp_path, has_call):
     rows = (object(), block.instrs[index]) if has_call else (object(),)
     blocks[block.addr] = replace(block, instrs=rows)
     assert owner._feasibility_call_rows_8616(blocks, native, frozenset(blocks), 0, call_cut=cut) == {}
+
+
+@pytest.mark.parametrize("corrupt", [None, "LOAD", "CALL"])
+def test_mixed_block_binds_once_for_both_feasibility_maps(monkeypatch, corrupt):
+    """One proof covers both maps only for the same complete instruction stream."""
+    from copy import deepcopy
+
+    from tests.ir.test_segment_call_binding_regression import _coverage, _project
+
+    project = _project(bytes.fromhex("83f8007406a10020e80800c3") + b"\x90" * 7 + b"\xc3")
+    blocks = {b.addr: b for b in _coverage(project, 0x1000, 0x100C).artifact.blocks}
+    native = deepcopy(blocks)
+    block = blocks[0x1005]
+    rows = {row.op: row for row in block.instrs if row.op in {"LOAD", "CALL"}}
+    assert set(rows) == {"LOAD", "CALL"}
+    if corrupt:
+        object.__setattr__(rows[corrupt], "size", rows[corrupt].size + 1)
+    compared = []
+    bind = owner._native_block_bound_8616
+
+    def observe(twin, candidate, **kwargs):
+        compared.append(candidate.addr)
+        return bind(twin, candidate, **kwargs)
+
+    monkeypatch.setattr(owner, "_native_block_bound_8616", observe)
+    loads = {}
+    calls = owner._feasibility_call_rows_8616(blocks, native, frozenset(blocks), 0, load_rows=loads)
+    assert compared.count(block.addr) == 1
+    assert (id(rows["LOAD"]) in loads) == (corrupt is None)
+    assert (id(rows["CALL"]) in calls) == (corrupt is None)
+
+
+def test_joint_maps_never_publish_unchecked_suffix_rows_from_a_whole_twin():
+    """A partial comparison authorizes only rows through its terminal instruction."""
+    from inertia.ir.core import IRBlock, IRInstr
+
+    rows = tuple(IRInstr(op, None, (), addr=addr) for addr, op in enumerate(
+        ("CJMP", "LOAD", "CALL", "LOAD", "CALL"), 10,
+    ))
+    blocks = {10: IRBlock(10, rows)}
+    loads = {}
+    calls = owner._feasibility_call_rows_8616(
+        blocks, blocks, frozenset(blocks), 12, prefix_blocks=frozenset(blocks), load_rows=loads,
+    )
+    assert not calls
+    assert set(loads) == {id(rows[1])}
