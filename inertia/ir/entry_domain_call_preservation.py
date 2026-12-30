@@ -125,7 +125,7 @@ from .segment_effect_closure import (
     prove_segment_effect_closure_8616,
 )
 from .segment_state import SegmentStateArtifact, build_x86_16_segment_state_artifact
-from .segment_state_transfer import SEGMENT_REGISTERS
+from .segment_state_transfer import SEGMENT_REGISTERS, SegmentRestoreSource
 
 if not TYPE_CHECKING:
     CompilerHelperEvidence8616 = typing.TypeVar("CompilerHelperEvidence8616")
@@ -4619,6 +4619,55 @@ def _partition_callee_calls_8616(
     return probe_retentions, nested_sites
 
 
+def _instruction_locations_8616(artifact: IRFunctionArtifact) -> dict[int, set[int]]:
+    """Keep all containing blocks to reject ambiguous restore coordinates."""
+    locations: dict[int, set[int]] = {}
+    for block in artifact.blocks:
+        for ins in block.instrs:
+            if type(ins.addr) is int:
+                locations.setdefault(ins.addr, set()).add(block.addr)
+    return locations
+
+
+def _callee_restore_sources_8616(
+    artifact: IRFunctionArtifact, coverage: IRBoundaryCoverageResult8616,
+) -> tuple[SegmentRestoreSource, ...]:
+    """Consume source-bound Alias restores only over a closed native CFG.
+
+    Scoped successor substitutions require a matching Alias surface. A
+    saved SS word also needs protection from intervening non-SS stores.
+    """
+    from inertia.alias.saved_stack_store_window import unproved_cross_selector_store_on_restore_path_8616
+    from inertia.alias.segment_stack_restore import build_x86_16_segment_stack_restore_artifact
+
+    if coverage.artifact is not artifact or coverage.scoped_view is not None:
+        return ()
+    if not any(
+        isinstance(ins.dst, IRValue) and ins.dst.space is MemSpace.REG and ins.dst.name in SEGMENT_REGISTERS
+        for block in artifact.blocks for ins in block.instrs
+    ):
+        return ()
+    if not coverage.complete:
+        return ()
+    evidence = build_x86_16_segment_stack_restore_artifact(artifact)
+    if not evidence.restore_sources or not evidence.is_bound_to(artifact):
+        return ()
+    locations = _instruction_locations_8616(artifact)
+    accepted: list[SegmentRestoreSource] = []
+    for source in evidence.restore_sources:
+        saves = locations.get(source.saved_instruction_addr)
+        if source.source_artifact is not artifact or not saves or len(saves) != 1:
+            continue
+        if locations.get(source.restore_instruction_addr) != {source.block_addr}:
+            continue
+        if not unproved_cross_selector_store_on_restore_path_8616(
+            artifact, (next(iter(saves)), source.saved_instruction_addr),
+            (source.block_addr, source.restore_instruction_addr),
+        ):
+            accepted.append(source)
+    return tuple(accepted)
+
+
 @cython.ccall
 def _callee_effect_closure_8616(
     project: object,
@@ -4695,6 +4744,7 @@ def _callee_effect_closure_8616(
         return None, tuple(nested_proofs)
     state = build_x86_16_segment_state_artifact(
         artifact,
+        restore_sources=_callee_restore_sources_8616(artifact, coverage),
         call_preservations=tuple(nested_proofs),
         invocation_scope=invocation_scope,
         scoped_view=coverage.scoped_view,

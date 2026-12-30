@@ -487,3 +487,20 @@ def test_unknown_index_keeps_all_table_edges_pending() -> None:
     dispatch = next(block for block in raw.blocks if block.addr == 0x1015)
     assert any(item.kind is IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING for item in dispatch.refusals)
     assert registered_function_ir_artifact_8616(project, 0x1010).verdict is FunctionIRArtifactVerdict8616.UNKNOWN_REFUSE
+
+
+@pytest.mark.parametrize(("pushed", "preserves_cs"), [("0e", True), ("1e", False), ("0e a30001", False)])
+def test_saved_return_segment_requires_matching_stack_source(pushed: str, preserves_cs: bool) -> None:
+    """Two far exits must restore the original CS, never a different saved selector."""
+    # Pop the near return offset, insert the segment word, replace the offset.
+    # TEST AX,AX then JZ splits the two RETF paths.
+    helper = bytes.fromhex(f"5b {pushed} 53 85c0 7401 cb cb")
+    records = _collect(_calls_with_helper_8616(helper))
+    assert len(records) == 2
+    first = records[0]
+    assert first.callee is not None
+    if preserves_cs:
+        assert first.failure is None
+        assert len(first.callee.return_block_addrs) == 2
+    else:
+        assert first.failure is owner.EntryDomainCallPreservationFailure8616.CS_NOT_PRESERVED
