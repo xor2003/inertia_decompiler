@@ -1,5 +1,31 @@
 # Known issues and acceptance blockers
 
+### GP40 nested return replay, 30 December 2026
+
+On `c33e6c25c` the second call to the same shift function could not
+replay the first. The actual refusal was CALLEE_WRITE_UNPROVEN at
+0x221e inside 0x2212 (local gp36/resume.eLCJeV). `184cf0cda` admits a
+direct E8 leaf only with a unique complete native proof, current
+bytes and a known return word. Each simulated C3 or CB checks the
+original SS, stack position and IP. A CB also needs the original CS
+word and the actual CS write must reproduce that selector. No nested
+recursion, new budgets or scoped proof reuse.
+
+Red gp36/resume.6by4bA, then 104 passing tests in source,
+staged and installed Cython (resume.IjrDhl, pWTD99, hb95gS).
+Controls cover changed return offsets and a different saved selector.
+The type/doc ratchet passed. The 19 existing Ruff and 535 ty diagnostics
+in the selected modules remain unchanged after removing coordinates
+(gp39/lint40base, lint40, ty40base, ty40). Broad gates not run.
+
+The isolated long_shift main collector reached 4 of 13 calls before
+selector budget refusal (gp36/resume.phJlV0). Investigate cumulative
+prefix replay work before repeating the full run. KvikDOS evidence
+in gp40-nested-dos/ (under .cache/agent-tool-output/cov-1224/) still
+has five validation failures. Main now refuses consumption of unknown
+IR in structuring_lowering, elapsed 33.34 s. The suite exited 1 after
+100.85 s. No rebuilt comparison and no acceptance.
+
 ### GP39 nested segment restoration, 30 December 2026
 
 `6e37959ab` consumes Alias-proved stack restores for closed native
