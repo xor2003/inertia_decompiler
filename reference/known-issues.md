@@ -1,5 +1,32 @@
 # Known issues and acceptance blockers
 
+### GP36 source graph traversal, 30 December 2026
+
+`5980bf0e2` avoids queuing a second visit for every dependency-free
+node. On the 38-block main graph from `pointer_ops@bc31-small`, 10,003
+of 14,863 visits had no dependencies (7,010 values, 2,982 origins,
+11 refusals). This applies across opcodes. Projection modes and
+cycle checks remain separate. The canonical SHA-256 stayed
+`4d9cb12a713378eae03b0a6d597b3b7d92ea2b7ae59c674355f6a69f88738e64`.
+
+Local evidence in `.cache/agent-tool-output/cov-1224/gp36/` includes
+the red leaf test (resume.I0zUp9), focused lint and 125 passing
+tests in source and native builds (resume.In5tuC), installed GCC
+tests (125 passed, resume.PiUvRx) and unchanged scoped ty debt
+(36 diagnostics, resume.EphRug). For the trusted local fixture run
+`PYTHON_JIT=1 nice -n10 .venv/bin/python -BP "$G/installed.py" "$G/real.pkl" "$PWD"`
+with G set to that directory on this installed build. Twelve alternating
+pairs (resume.4gVZKM) gave median CPU ms for preparation 63.64 to
+54.08, serialization 89.44 to 82.14 and self-comparison 62.97 to
+55.04. These are isolated timings.
+
+The declared KvikDOS run in sibling `gp36-leaves-dos/` failed
+(exit 1, 230.84 s). Original exit 255, three conditional helpers,
+main clean worker deadline at 127.83 s with only conditional
+structuring recorded. No rebuilt comparison or acceptance.
+Investigate repeated entry authentication while preserving both
+call-target and control-only freshness checks.
+
 ### Source graph scalar keys, 30 December 2026
 
 On `8018df4ff`, the sampled direct worker hit pass six at 16:34:45.

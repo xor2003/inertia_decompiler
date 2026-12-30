@@ -65,9 +65,12 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   record replay. See GP35 in known issues for the paired check.
   The partial native profile identified graph preparation within entry
   authentication. The ordinary run in `gp35-keys-dos/` timed out in
-  main before a postprocess receipt. Next isolate repeated codegen
-  source binding with the warm replay, then verify projected byte
-  locations and the full postprocess delta with the original budget.
+  main before a postprocess receipt.
+- `5980bf0e2` reduces source graph traversal for all leaf nodes.
+  GP36 in known issues records the sub-minute main replay and
+  installed GCC comparison. The declared run in `gp36-leaves-dos/`
+  still hit the clean worker deadline. Check repeated entry
+  authentication before retrying the full postprocess delta.
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a
