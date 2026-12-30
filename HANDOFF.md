@@ -78,8 +78,8 @@ PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP
 
 For a reproducible entry probe without private caches or monkeypatches,
 use the following from the checkout. See GP38 in known issues for timings.
-The second command should currently report a structured IR refusal and
-exit nonzero. A successful probe only verifies boundary consumption.
+The second command currently reports scope_absent with selector
+budget_exceeded and exits nonzero. A successful probe only verifies boundary consumption.
 
 ```bash
 q=.cache/matrix-1224a
@@ -197,9 +197,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP39 (`6e37959ab`) moved the first unbound call in long_shift
-   main from 0x2253 to 0x2277. Use the entry probe above. The next
-   record lacks a callee despite the same target. See known issues.
+2. GP40 (`184cf0cda`) reached 4 of 13 calls in long_shift main.
+   Use the entry probe above. See gp36/resume.GsoGnt for local work
+   196 and shared work 131880 with no scope. Isolate repeated prefix
+   census charges without raising the budget. See known issues.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:

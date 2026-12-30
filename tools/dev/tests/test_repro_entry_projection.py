@@ -72,3 +72,23 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     report = json.loads(capsys.readouterr().out)
     assert report["details"] == {"pending": [67]}
     assert report["function_addr"] == report["address"] == 66
+
+
+def test_unproved_entry_keeps_selector_budget_and_obligation_coordinates() -> None:
+    from inertia.ir.declared_entry_pipeline import UnprovedDeclaredEntry8616
+    from inertia.ir.declared_selector_invariant import InvariantStatus, Obligation, ObligationKind
+
+    selector = SimpleNamespace(
+        status=InvariantStatus.REFUSED, work_units=9, shared_work_units=123,
+        obligations=(Obligation(ObligationKind.BUDGET_EXCEEDED, 66, None, "shared"),),
+    )
+    entry = cast(UnprovedDeclaredEntry8616, SimpleNamespace(
+        view=SimpleNamespace(failure=None), selector_scope=selector,
+    ))
+    report = probe.unproved_details(entry)
+    assert report["selector_status"] == "refused"
+    assert report["work_units"] == 9
+    assert report["shared_work_units"] == 123
+    assert report["obligations"] == [
+        {"kind": "budget_exceeded", "function_addr": 66, "instruction_addr": None, "detail": "shared"},
+    ]
