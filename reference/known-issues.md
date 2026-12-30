@@ -1,5 +1,33 @@
 # Known issues and acceptance blockers
 
+### GP48 decline unusable prefix capture, 30 December 2026
+
+`0d3483be8` uses the same leaf-closure predicate at capture and
+consumption. A crossing without a callee or with nested calls cannot
+be reauthenticated by prefix replay. Decline only optional capture
+after the live crossing succeeds. Charge capture from the size of the
+canonical producer inventory instead of a separately maintained offset.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp36/ includes
+resume.4qV0sN (two red controls), resume.W3AlL5 (90 passed), and
+391 passing tests on staged and installed builds (resume.7pdH65
+and resume.ib2IAJ). Scoped lint-iteration remains red with 19 Ruff
+findings. Scoped ty reports 500 diagnostics versus 501. The changed
+type/doc check passed. No broad gates run.
+
+Installed gp48/long retains 7/13 and spends 75878 units on those
+calls versus 78216 in gp47/long-new. 0x2329 costs 19117, 0x234d
+refuses at 20001 and the shared ledger refuses at 128691. gp48/mix
+still projects both modes with 2/9 scoped records (resume.zj2hut).
+Source diagnostics resume.gG8Jtu and resume.3owJLB show the
+unusable prefix enrollments falling from three to zero by 0x234d.
+
+gp48-leaf-dos/ matches all five GP47 long_shift validation failures
+and payloads. The original returned 255, main still refused Alias
+consumption on unknown IR and there was no rebuild. Control
+enum_union_overlay rebuilt and matched stdout and exit 255 under
+conditional proof. Both suite exits 1 (resume.gWveHC). No new cell.
+
 ### GP47 complete callee coverage, 30 December 2026
 
 `ff8ef8764` looks up every requested native block by its address.

@@ -197,14 +197,14 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP47 (`ff8ef8764`) reaches 7/13 long_shift main calls. Inspect
-   0x234d next. Run the entry probe above and use gp43/pair.py for
-   per-call work (gp47/long-new, gp47/ids-new). The previous call
-   costs 19946 of 20000. GP46 and GP47 now retain native bindings
-   across nested calls. Keep every store and return check. Look for
-   repeated feasibility work on the growing chain of branches, including
-   proved dead exits outside the predecessor cone. Verify prefix transfer
-   still consumes fresh source bindings. DOS validation still fails.
+2. GP48 (`0d3483be8`) retains 7/13 long_shift main calls. Use
+   gp43/pair.py (gp48/long) and gp48/after.py for work by stop.
+   0x2329 costs 19117 of 20000, 0x234d still runs out. Capture
+   now declines non-leaf prefixes early. At 0x234d inspect the
+   5244 units spent inside scratch calls, especially the repeated
+   outer crossing around the settled inner leaf. Preserve fresh
+   source, branch, frame, write and return evidence. The actual
+   DOS case still fails and enum_union_overlay remains conditional.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
