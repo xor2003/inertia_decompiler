@@ -953,3 +953,27 @@ def test_cyclic_record_refuses_not_crashes_subprocess() -> None:
         f"(139=SIGSEGV, -11=SIGSEGV) stderr={proc.stderr[-400:]}"
     )
     assert "OK RecursionError" in proc.stdout, proc.stdout
+
+
+def test_scalar_pair_reuses_only_immutable_exact_atoms() -> None:
+    """A ready scalar key should survive by identity, while tagged values still normalize."""
+    from inertia.ir.source_graph_binding import _record_key_8616
+
+    names = ("name", "size", "value")
+    ready = (names, ("ax", 2, None))
+    assert _record_key_8616(ready) is ready
+    assert _record_key_8616(ready) == _record_key_8616(dict(zip(*ready, strict=True)))
+    boolean = (names, ("ax", True, None))
+    assert _record_key_8616(boolean) != _record_key_8616((names, ("ax", 1, None)))
+    items = [True, 2]
+    composite = (names, ("ax", 2, items))
+    frozen = _record_key_8616(composite)
+    items[1] = 3
+    assert frozen != _record_key_8616(composite)
+    assert frozen == _record_key_8616((names, ("ax", 2, [True, 2])))
+
+    class Label(str):
+        __hash__ = None
+
+    assert _record_key_8616((names, (Label("ax"), 2, None))) == ready
+    assert hash(_record_key_8616((names, (Label("ax"), 2, None)))) == hash(ready)

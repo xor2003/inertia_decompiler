@@ -141,6 +141,20 @@ def _record_key_8616(
         # record dict is materialized only where the serialized surface
         # actually retains it.
         names, raw_values = record
+        # Exact immutable scalar atoms already have their canonical encoding.
+        # In particular, bool and str subclasses still need normalization.
+        if type(raw_values) is tuple:
+            normalized: list[object] | None = None
+            index: cython.longlong
+            for index, value in enumerate(raw_values):
+                if value is None or type(value) is int or type(value) is str:
+                    continue
+                if normalized is None:
+                    normalized = list(raw_values)
+                normalized[index] = _record_atom_8616(value)
+            if normalized is None:
+                return record
+            return names, tuple(normalized)
         return names, tuple(_record_atoms_8616(raw_values))
     mapping = typing.cast("dict[str, object]", record)
     if field_orders is None:
