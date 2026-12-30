@@ -39,7 +39,10 @@ from .gp_adjusted_restore import adjusted_restore
 from .gp_constant_restore import ConstantRestorePublication8616, publish_constant_gp_restore_8616
 from .gp_embedded_reload import embedded_reload
 from .gp_register_state import runtime_gp_state_expr_8616
-from .gp_stack_local_reload import has_materialized_gp_local_reload_8616
+from .gp_stack_local_reload import (
+    has_consumed_gp_local_reload_8616,
+    has_materialized_gp_local_reload_8616,
+)
 from .gp_stack_local_return import has_materialized_gp_local_return_8616
 from .gp_stack_restore_identity import (
     _entry_sp_byte_offset_8616,
@@ -592,10 +595,11 @@ def _already_satisfied(
     codegen: object, containers: tuple[structured_c.CStatements, ...],
     fact: SegmentStackRestoreFact8616, address: int,
 ) -> bool:
-    """Recognize an explicit reload or a proved redundant save/restore pair."""
+    """Recognize an explicit or consumed reload or a proved redundant save/restore pair."""
     return (
         has_materialized_gp_stack_bytes_8616(codegen, containers, fact)
         or has_materialized_gp_local_reload_8616(codegen, containers, fact)
+        or has_consumed_gp_local_reload_8616(codegen, containers, fact)
         or has_materialized_gp_local_return_8616(codegen, containers, fact)
         or _restore_reload_is_dead_8616(codegen, containers, fact)
         or unchanged_restore(codegen, containers, fact, address)

@@ -15,7 +15,7 @@ import cython
 from typing import cast
 
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
+from angr.sim_type import SimTypeChar, SimTypeNum, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.alias.segment_stack_restore import SegmentStackRestoreFact8616
@@ -106,21 +106,35 @@ def _word_local_from_byte_views_8616(
     codegen: object, node: object, fact: SegmentStackRestoreFact8616,
 ) -> structured_c.CVariable | None:
     """Find the local behind exact byte views; this alone does not prove its value."""
-    offset: object
+    local = _word_source_from_byte_views_8616(node)
+    if local is None:
+        return None
+    offset = _entry_sp_byte_offset_8616(codegen, local)
+    if offset is not None and operator.eq(fact.stack_offsets, (offset, offset + 1)):
+        return local
+    return None
+
+
+@cython.ccall
+def _word_source_from_byte_views_8616(node: object) -> structured_c.CVariable | None:
+    """Require the low byte and shifted high byte of the same source variable."""
     high: object
     low: object
     if not isinstance(node, structured_c.CBinaryOp) or node.op != "Or":
         return None
     for low, high in ((node.lhs, node.rhs), (node.rhs, node.lhs)):
         local = _unsigned_byte_view_8616(low)
+        # A word truncation preserves the shifted unsigned byte in bits 8..15.
+        if isinstance(high, structured_c.CTypeCast):
+            target = high.dst_type
+            if isinstance(target, SimTypeShort) or (isinstance(target, SimTypeNum) and target.size == 16):
+                high = high.expr
         upper = _shifted_view_8616(_unsigned_byte_view_8616(_shifted_view_8616(high, "Shl")), "Shr")
         if not isinstance(local, structured_c.CVariable) or not isinstance(upper, structured_c.CVariable):
             continue
         if operator.ne(local.variable, upper.variable) or local.variable.size not in {2, 4}:
             continue
-        offset = _entry_sp_byte_offset_8616(codegen, local)
-        if offset is not None and operator.eq(fact.stack_offsets, (offset, offset + 1)):
-            return local
+        return local
     return None
 
 
@@ -240,7 +254,7 @@ def _existing_byte_saves_8616(
 
 
 @cython.ccall
-def _unconditional_sequence_8616(container: structured_c.CStatements) -> object:
+def _unconditional_sequence_8616(container: structured_c.CStatements) -> list[object]:
     """Flatten only transparent statement lists, never control-flow bodies."""
     statement: object
     result: list[object] = []
