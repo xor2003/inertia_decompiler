@@ -23,6 +23,7 @@ import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimStruct, SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
+from archinfo import Arch
 
 from inertia.alias.segment_stack_restore import (
     SegmentStackRestoreArtifact8616,
@@ -169,6 +170,17 @@ def _published_register_word_store_8616(
     return False
 
 
+def _declares_word_8616(layout: object, member: structured_c.CStructField, arch: Arch) -> bool:
+    """Verify a packed word independently on the owner and the projected member."""
+    if not isinstance(layout, SimStruct) or not layout.pack:
+        return False
+    bound = layout.with_arch(arch)
+    if not isinstance(bound, SimStruct) or bound.offsets.get(member.field) != member.offset:
+        return False
+    scalar = bound.fields.get(member.field)
+    return isinstance(scalar, SimTypeShort) and scalar.size == 16
+
+
 @cython.ccall
 def _word_field_8616(node: object) -> tuple[structured_c.CVariable, int] | None:
     """Resolve a direct stack member against its own packed layout, never a pointer."""
@@ -180,16 +192,13 @@ def _word_field_8616(node: object) -> tuple[structured_c.CVariable, int] | None:
         return None
     if not isinstance(owner.variable, SimStackVariable) or type(owner.variable.size) is not int:
         return None
-    layout = owner.variable_type
-    if not isinstance(layout, SimStruct) or not layout.pack or member.struct_type is not layout:
-        return None
-    if not isinstance(layout.fields.get(member.field), SimTypeShort):
-        return None
     offset = member.offset
     if type(offset) is not int or not 0 <= offset <= owner.variable.size - _WORD_BYTES:
         return None
-    bound = layout.with_arch(node.codegen.project.arch)
-    if not isinstance(bound, SimStruct) or bound.offsets.get(member.field) != offset:
+    arch = node.codegen.project.arch
+    if not _declares_word_8616(owner.variable_type, member, arch):
+        return None
+    if not _declares_word_8616(member.struct_type, member, arch):
         return None
     return owner, offset
 

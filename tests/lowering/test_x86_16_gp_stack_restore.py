@@ -476,10 +476,18 @@ def _word_field_factory(cg, word, byte, field_case):
     assert isinstance(layout, SimStruct)
     base = SimStackVariable(-4, 2 if field_case == "bounds" else 4, base="bp", name="object")
 
+    member_layout = SimStruct({"low": byte, "high": word}, pack=True) if field_case == "disagree" else layout
+    if field_case == "rebound":
+        member_layout = SimStruct({"low": word, "high": word}, pack=True)
+    if field_case in {"rebound", "disagree"}:
+        member_layout = member_layout.with_arch(cg.project.arch)
+        assert isinstance(member_layout, SimStruct)
+        assert member_layout is not layout
+
     def field(offset, storage=base):
         owner = structured_c.CVariable(storage, variable_type=layout, codegen=cg)
         name = "low" if offset == 0 or field_case == "layout" else "high"
-        member = structured_c.CStructField(layout, offset, name, codegen=cg)
+        member = structured_c.CStructField(member_layout, offset, name, codegen=cg)
         return structured_c.CVariableField(owner, member, var_is_ptr=field_case == "pointer", codegen=cg)
 
     read_base = SimStackVariable(-4, 4, base="bp", name="other") if field_case == "owner" else base
@@ -603,11 +611,11 @@ def test_replayed_word_read_survives_register_carrier_pruning(damage: str) -> No
 
 
 @pytest.mark.parametrize("form", ["collapsed", "folded", "direct"])
-@pytest.mark.parametrize("field_case", ["valid", "width", "bounds", "pointer", "layout", "range", "sibling", "owner"])
+@pytest.mark.parametrize("field_case", ["valid", "width", "bounds", "pointer", "layout", "range", "sibling", "owner", "rebound", "disagree"])
 def test_stack_field_reload_requires_same_exact_word(form: str, field_case: str) -> None:
     """Late field projections preserve exact word reloads only inside the same object."""
     cg = _adjacent_word_case(form, field_case)
-    if field_case != "valid":
+    if field_case not in {"valid", "rebound"}:
         with pytest.raises(PipelineHardError):
             materialize_gp_stack_restores_8616(cg)
         return
