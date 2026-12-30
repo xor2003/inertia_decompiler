@@ -908,6 +908,9 @@ class _Derivation8616:
     )
     #: Private diagnostic ownership only; never a CURRENT admission or proof.
     prefix_census: _OwnedPrefixCensus8616 | None = field(default=None, compare=False, repr=False)
+    #: Detached native witness only for an isolated declared entry block.
+    declared_head: IRBlock | None = field(default=None, compare=False, repr=False)
+    declaration_digest: str | None = field(default=None, compare=False, repr=False)
     #: The root row this census refused at when another stop can inherit the
     #: refusal, or ``None``. Evidence for stop inheritance; never proof authority.
     root_row_refusal: _RootRowRefusal8616 | None = field(default=None, compare=False, repr=False)
@@ -10318,6 +10321,18 @@ def _derive_invocation_domain_body_8616(
         failure_count=failure_count,
         entry_call_pool_consultation=consultation,
         prefix_census=captured,
+        declared_head=(
+            cast(dict[int, dict[int, IRBlock]], ctx.native_blocks).get(artifact.function_addr, {}).get(artifact.function_addr)
+            if type(chain) is DeclaredFunctionEntryLink8616 and not consumptions
+            and consultation is _EntryCallPoolConsultation8616.UNUSED
+            and len(cast(Collection[int], path_blocks)) == 1 and artifact.function_addr in cast(Collection[int], path_blocks)
+            else None
+        ),
+        declaration_digest=(
+            chain.admission.declaration_sha256
+            if type(chain) is DeclaredFunctionEntryLink8616 and isinstance(chain.admission.declaration_sha256, str)
+            else None
+        ),
     )
 
 
@@ -10852,7 +10867,7 @@ def _construct_declared_chain_entry_8616(
         nonlocal captured, invocation
         if captured is not None:
             return None
-        captured = _construct_declared_invocation_domain_8616(target)
+        captured = _construct_declared_invocation_domain_8616(target, allow_parent=True)
         if captured is None:
             return None
         parent, _derived = captured
@@ -11242,17 +11257,76 @@ def _derive_construction_target_8616(
     return derived
 
 
-def _construct_declared_invocation_domain_8616(
+def _recent_declared_parent_8616(
     target: _DeclaredInvocationConstruction8616,
+) -> tuple[Real16InvocationDomain8616, _Derivation8616] | None:
+    """Recall only the most recently enrolled chain parent with identical root inputs.
+
+    This runs inside construction admission after the current native binding
+    callbacks. A hit supplies only the parent. The CALL use, transport and
+    callee still have to authenticate against their own current surfaces.
+    """
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    if type(target.surface) is not DeclaredFunctionEntryLink8616 or target.required_scope is not None:
+        return None
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        parents = cast(dict[int, tuple[Real16InvocationDomain8616, _Derivation8616]], traversal.chain_parent_replays)
+        if not parents:
+            return None
+        key = next(reversed(parents))
+        parent, prior = parents[key]
+        if (key != id(parent) or traversal.retained_domains.get(key) is not parent
+                or key in traversal.active_domains or traversal.domain_verdicts.get(key) is not True
+                or not _shared_replay_inputs_8616(parent, target)):
+            return None
+        current = _accepted_chain_parent_replay_8616(parent)
+        if (current is not prior or traversal.domain_verdicts.get(key) is not True
+                or traversal.retained_domains.get(key) is not parent or current.failure is not None
+                or not _shared_replay_inputs_8616(parent, target)):
+            return None
+        # Frozen objects can be altered by a binding callback. Bind the
+        # current premise and every consumed row to independent evidence.
+        link = target.surface
+        artifact = link.artifact
+        head = prior.declared_head
+        if head is None or prior.declaration_digest is None or not artifact.blocks or head is artifact.blocks[0]:
+            return None
+        if not _nested_capture_admitted_8616(1 + len(artifact.blocks) + len(head.instrs)):
+            return None
+        evidence = _invocation_boot_evidence_8616(target.boot)
+        if type(evidence) is Real16InvocationFailure8616:
+            return None
+        seed = _declared_function_entry_seed_8616(
+            target.project, artifact, link.boundary, evidence, link,
+        )
+        if (type(seed) is Real16InvocationFailure8616
+                or prior.declaration_digest != link.admission.declaration_sha256
+                or head.addr != artifact.function_addr):
+            return None
+        if (any(head.addr in block.successor_addrs for block in artifact.blocks)
+                or not _native_block_bound_8616(head, artifact.blocks[0], stop_after=target.callsite_addr)
+                or time.monotonic() > _census_deadline_8616()):
+            return None
+        return parent, current
+
+
+def _construct_declared_invocation_domain_8616(
+    target: _DeclaredInvocationConstruction8616, *, allow_parent: bool = False,
 ) -> object:
-    """Derive exactly once after normal admission, returning only current facts."""
+    """Authenticate the caller under normal admission, keeping fresh requests independent."""
     captured: object
     captured = None
+    recalled = False
 
     def verify() -> cython.bint:
-        """Run the canonical producer while construction remains active."""
-        nonlocal captured
-        captured = _derive_construction_target_8616(target)
+        """Recheck any enrolled parent while construction remains active."""
+        nonlocal captured, recalled
+        if allow_parent:
+            captured = _recent_declared_parent_8616(target)
+            recalled = captured is not None
+        if not recalled:
+            captured = _derive_construction_target_8616(target)
         if captured is None:
             return False
         domain, derived = captured
@@ -11262,6 +11336,8 @@ def _construct_declared_invocation_domain_8616(
         return None
     if captured is None:
         return None
+    if recalled:
+        return captured
     domain, _derived = captured
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
@@ -12475,7 +12551,7 @@ def _in_flight_scopes_coterminous_8616(
 @cython.ccall
 def _shared_replay_inputs_8616(
     offered: Real16InvocationDomain8616,
-    required: Real16InvocationDomain8616,
+    required: Real16InvocationDomain8616 | _DeclaredInvocationConstruction8616,
 ) -> cython.bint:
     """Require exact root replay inputs, including entry-call pool identity."""
     return (
@@ -12486,7 +12562,7 @@ def _shared_replay_inputs_8616(
 
 def _shared_root_replay_inputs_8616(
     offered: Real16InvocationDomain8616,
-    required: Real16InvocationDomain8616,
+    required: Real16InvocationDomain8616 | _DeclaredInvocationConstruction8616,
 ) -> cython.bint:
     """Bind root replay inputs apart from the separately observed entry pool.
 
@@ -12520,7 +12596,8 @@ def _shared_root_replay_inputs_8616(
         and _same_consumables(offered.declared_services, required.declared_services)
     ):
         return False
-    left, right = offered.chain, required.chain
+    left = offered.chain
+    right = required.surface if isinstance(required, _DeclaredInvocationConstruction8616) else required.chain
     if type(left) is not type(right):
         return False
     if type(left) is DeclaredFunctionEntryLink8616:

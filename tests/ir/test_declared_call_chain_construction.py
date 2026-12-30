@@ -592,3 +592,60 @@ def _intercept_internal_calls() -> Iterator[None]:
         patch.setattr(chain, "domain_owner", replay)
         patch.setattr(chain, "owner", collection)
         yield
+
+
+@pytest.mark.parametrize("change", ["none", "pool", "withdrawn", "active", "fresh", "limit", "ir", "native", "declaration", "environment", "source"])
+def test_repeated_chain_construction_uses_only_an_admitted_current_parent(
+    calls_with_pending_helper, monkeypatch, change,
+):
+    """A new CALL still binds its own target even when its parent census is current."""
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        _, scopes, _ = _resolve(calls_with_pending_helper, monkeypatch)
+        parent = scopes[0].chain.parent
+        assert id(parent) in traversal.chain_parent_replays
+        link = parent.chain
+        target = domain._DeclaredInvocationConstruction8616(
+            parent.project, domain.DeclaredFunctionEntryLink8616(link.admission, link.artifact, link.boundary),
+            parent.callsite_addr, parent.boot, parent.boot_recompute,
+            coverage=parent.coverage,
+            entry_call_preservations=(object(),) if change == "pool" else parent.entry_call_preservations,
+            declared_services=parent.declared_services,
+        )
+        if change == "withdrawn":
+            traversal.domain_verdicts.pop(id(parent))
+        if change == "active":
+            traversal.active_domains.add(id(parent))
+        if change == "limit":
+            traversal.remaining_domains = 0
+        _change_parent_input(parent, change)
+        with domain.observe_invocation_censuses_8616() as observations:
+            result = domain._construct_declared_invocation_domain_8616(target, allow_parent=change != "fresh")
+        if change == "limit":
+            assert result is None and not observations
+        elif change == "none":
+            assert result[0] is parent and not observations
+        elif change in {"ir", "native", "declaration", "environment", "source"}:
+            assert result is None
+        else:
+            assert observations or result is None
+            assert result is None or result[0] is not parent
+
+
+def _change_parent_input(parent, change):
+    """Model tampering by a caller binding callback between admissions."""
+    from dataclasses import replace
+
+    link = parent.chain
+    if change == "ir":
+        object.__setattr__(link.artifact.blocks[0].instrs[0], "op", "NOP")
+    if change == "native":
+        parent.project.loader.memory.store(0x1040, b"\x90")
+    if change == "declaration":
+        spec = link.admission.spec
+        object.__setattr__(link.admission, "spec", replace(spec, entry_offset=spec.entry_offset + 1))
+    if change == "environment":
+        env = parent.boot.environment
+        object.__setattr__(env, "psp_segment", env.psp_segment ^ 1)
+    if change == "source":
+        source = parent.boot.source
+        object.__setattr__(parent.boot, "source", bytes([source[0] ^ 1]) + source[1:])
