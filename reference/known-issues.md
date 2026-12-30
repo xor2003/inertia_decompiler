@@ -11613,3 +11613,16 @@ ports/moo.json with limit 16 per file for *EC/*ED/*6C/*6D passed 199
 modeled cases, eight undefined and one out of scope. Full vectors remain
 open. Installed focused tests passed 26 including wrong-AX detection,
 scoped lint passed and ty retained the same 225 diagnostics.
+
+### GP67 Hardware fixture loading, 31 December 2026
+
+The 80386 stack and IMUL tests repeatedly decoded whole MOO files. Use
+the same upstream decoder on complete TEST chunks, first record or 128
+for named lookups with full fallback. Keep record identity separate from
+position. Installed Cython, one pytest process, no cache flush, same 197
+tests in 65.79 s before and 17.45 s after. With the new selection control
+198 passed in 17.26 s. Scoped lint passed. Logs under
+.cache/agent-tool-output/cov-1224/gp67/{before,red,after,same}.
+Selection across test_x86_16_verify_borrow_real_mode.py,
+test_x86_16_80286_verifier.py and test_x86_16_80386_stack_imul_edges.py
+used -k 'verify_borrow_real_mode or port or insb or insw or high_ip or native_step or imul'.

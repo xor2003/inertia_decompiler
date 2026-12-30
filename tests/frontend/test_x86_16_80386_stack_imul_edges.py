@@ -2,44 +2,36 @@
 
 from __future__ import annotations
 
-import gzip
-import runpy
-from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from inertia.frontend.x86_16.verification_80286 import load_moo_cases
 from inertia.frontend.x86_16.verification_80386 import verify_straightline_case_80386
+from tools.dev.verify_borrow_real_mode import _load_sample
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MOO_ROOT = REPO_ROOT / "borrow" / "80386" / "v1_ex_real_mode"
-MOO_PARSER = REPO_ROOT / "borrow" / "80286" / "tools" / "moo2json.py"
 
 
 def _first_hardware_case(opcode: str) -> dict[str, Any]:
     """Load the first authoritative real-mode hardware case for *opcode*."""
-    parser_globals = runpy.run_path(str(MOO_PARSER))
-    parse_moo_bytes = cast(
-        Callable[[bytes], tuple[str, list[dict[str, Any]]]],
-        parser_globals["parse_moo_bytes"],
-    )
-    with gzip.open(MOO_ROOT / f"{opcode}.MOO.gz", "rb") as moo_file:
-        _, cases = parse_moo_bytes(moo_file.read())
+    _, cases = _load_sample(MOO_ROOT / f"{opcode}.MOO.gz", 1)
     return cases[0]
 
 
 def _first_hardware_case_named(opcode: str, name: str, *, index: int | None = None) -> dict[str, Any]:
     """Load the first authoritative hardware case with the requested disassembly."""
-    parser_globals = runpy.run_path(str(MOO_PARSER))
-    parse_moo_bytes = cast(
-        Callable[[bytes], tuple[str, list[dict[str, Any]]]],
-        parser_globals["parse_moo_bytes"],
-    )
     root = MOO_ROOT if (MOO_ROOT / f"{opcode}.MOO.gz").exists() else REPO_ROOT / "borrow" / "80286" / "v1_real_mode"
-    with gzip.open(root / f"{opcode}.MOO.gz", "rb") as moo_file:
-        _, cases = parse_moo_bytes(moo_file.read())
+    path = root / f"{opcode}.MOO.gz"
+    # Search a small prefix first. Record IDs need not follow file order.
+    _, cases = _load_sample(path, 128)
+    for case in cases:
+        if case["name"] == name and (index is None or case["idx"] == index):
+            return case
+    _, cases = cast(tuple[str, list[dict[str, Any]]], load_moo_cases(path))
     return next(case for case in cases if case["name"] == name and (index is None or case["idx"] == index))
 
 
@@ -520,3 +512,22 @@ def test_80386_near_and_far_calls_and_jumps_match_hardware() -> None:
     for opcode in ("669A", "66E8", "66E9", "66EA", "9A", "EA", "FF.3", "FF.5"):
         result = verify_straightline_case_80386(_first_hardware_case(opcode), opcode=opcode)
         assert result.passed, result
+
+
+def test_hardware_sample_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bound first reads and treat record indices as identities, never positions."""
+    first = {"name": "sample", "idx": 70}
+    later = {"name": "sample", "idx": 1}
+    limits = []
+
+    def sample(path: Path, limit: int) -> tuple[str, list[dict[str, Any]]]:
+        limits.append(limit)
+        return "80386", [first]
+
+    monkeypatch.setitem(globals(), "_load_sample", sample)
+    monkeypatch.setitem(globals(), "load_moo_cases", lambda path: ("80386", [first, later]))
+    assert _first_hardware_case("sample") == first
+    assert limits == [1]
+    assert _first_hardware_case_named("sample", "sample", index=1) == later
+    with pytest.raises(StopIteration):
+        _first_hardware_case_named("sample", "missing")
