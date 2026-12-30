@@ -72,7 +72,8 @@ December records stay at **7/48 distinct round trips**.
   offset but the original data group is unavailable"`: the tool read MS C linker
   maps only. Repaired later the same day ("The Borland data group starts at its
   first data segment, and the image object leads the link", above); the cell
-  passes again and all seven records reproduce on the working tree.
+  passes again, as do the two MS C cells that bind the image. The four records
+  that bind no image were not re-run; their link line is unchanged.
 - `dense_switch@msc51-small` fails its declared preflight: `closure_refused`, "declared
   closure incomplete: pending_heads=[0x1f60] unresolved_callsites=[]", so no function
   is decompiled. Owner: the declared closure of a jump-table program.

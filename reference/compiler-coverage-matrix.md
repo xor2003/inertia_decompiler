@@ -117,8 +117,9 @@ The Borland repair of 30 December restores the seventh record:
 and the two MS C cells that bind the image pass with the same leading link
 order
 ([plan](compiler-coverage-plan.md#the-borland-data-group-image-restores-the-seventh-record-30-december-2026)).
-All seven December records reproduce on the working tree; the scoreboard stays
-at **7/48 distinct round trips** and no matrix cell is promoted.
+The four records that bind no image were not re-run and their link line is
+unchanged; the scoreboard stays at **7/48 distinct round trips** and no matrix
+cell is promoted.
 
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a

@@ -71,8 +71,9 @@ with parity and a meaningful improvement beyond run-to-run variation.
 
 ### The Borland data-group image restores the seventh record, 30 December 2026
 
-`struct_array_fields@bc31-small` passes again with conditional proof, so all
-seven December records reproduce on the working tree. The repair stays in the
+`struct_array_fields@bc31-small` passes again with conditional proof, and so do
+the two MS C cells that bind the image. The four records that bind no image were
+not re-run; their link line is unchanged. The repair stays in the
 toolchain layer; the decompiler is unchanged (known issues, "The Borland data
 group starts at its first data segment, and the image object leads the link").
 
