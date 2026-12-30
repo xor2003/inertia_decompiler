@@ -1,5 +1,32 @@
 # Known issues and acceptance blockers
 
+### GP39 nested segment restoration, 30 December 2026
+
+`6e37959ab` consumes Alias-proved stack restores for closed native
+callee surfaces. A save and restore must bind the same artifact with
+unique blocks. A potentially aliasing cross-selector write refuses
+the relation. Scoped successor substitutions still need corresponding
+Alias authority. The test splits two far exits after saving CS and
+refuses both a DS replacement and an intervening non-SS store.
+
+In `.cache/agent-tool-output/cov-1224/gp36/`, resume.7oJM8E records
+the two existing proven byte pairs for 0x24d1 that the old closure
+missed. Red resume.JqQ872, then scoped lint and 72 passed each in
+source (resume.uWIXYc), staged Cython (resume.uIsFVW) and installed
+Cython (resume.pDO8bD). Scoped ty still exits 1 with 154 existing
+diagnostics (gp39/ty.before and ty.after, identical after removing
+coordinates). Repository gates were outside the focused run.
+
+Declared KvikDOS runs `gp39-long-dos/` and `gp39-restores-dos/`
+both exit 1. The first missing proof in LONGSHFT.dec.err.txt moved
+from 0x2253 to 0x2277. The first call now has a bound closure.
+The next call has no callee or required scope in the scoped collector
+(resume.IqDzi4). Investigate repeated target admission in the entry
+prefix before changing segment transfer again. Jump counts remain
+55/13/13/0/13. Both shift callers still lack stack inputs at 0x221e
+and 0x2237. Both runtime helpers still fail validation. No accepted
+function or rebuilt comparison.
+
 ### GP38 declared entry replay, 30 December 2026
 
 On `c0405a258` the timed KvikDOS run in

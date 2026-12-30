@@ -197,7 +197,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. `call_stack_input_missing`: `bounded_recursion` under both compilers,
+2. GP39 (`6e37959ab`) moved the first unbound call in long_shift
+   main from 0x2253 to 0x2277. Use the entry probe above. The next
+   record lacks a callee despite the same target. See known issues.
+   `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
    `scalar_types_io@msc51-small` 0x2087, `ulong_carry@msc51-small`
