@@ -3,9 +3,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import bitstring
+import pytest
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
-from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 from inertia.frontend.x86_16.lift_86_16 import Instruction_ANY
+from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
 
 
 def _register_operand(register_id: int) -> SimpleNamespace:
@@ -188,3 +190,33 @@ def test_register_add_keeps_normal_lift_and_typed_transfer_side_channel() -> Non
         "bx",
         ("bp", 0xFFFE, -2),
     )
+
+
+@pytest.mark.parametrize(
+    ("encoded", "use_stack"),
+    [
+        ("81 3c 34 12", False),  # [si], imm16
+        ("81 3d 34 12", False),  # [di], imm16
+        ("83 7f fe 34", False),  # [bx-2], imm8
+        ("83 7e fe 34", True),   # [bp-2], imm8
+        ("36 83 7f fe 34", True),  # ss:[bx-2], imm8
+    ],
+)
+def test_cmp_immediate_reads_selected_segment(encoded: str, use_stack: bool) -> None:
+    """Equal offsets in DS and SS must yield opposite equality flags."""
+    from inertia.frontend.x86_16.verification_80286 import _make_project, _step_with_bytes
+
+    project = _make_project()
+    insn = bytes.fromhex(encoded)
+    for match_stack in (False, True):
+        state = project.factory.blank_state(addr=0x100)
+        state.regs.ds = 0x100
+        state.regs.ss = 0x200
+        state.regs.si = state.regs.di = 0x20
+        state.regs.bp = state.regs.bx = 0x22
+        state.regs.flags = 2
+        match = b"\x34\x12" if insn[0] == 0x81 else b"\x34\x00"
+        state.memory.store(0x1020, bytes(2) if match_stack else match)
+        state.memory.store(0x2020, match if match_stack else bytes(2))
+        result = _step_with_bytes(project, state, insn)
+        assert bool(result.solver.eval(result.regs.flags) & 0x40) == (use_stack == match_stack)

@@ -526,7 +526,7 @@ def test_indexed_word_immediate_cmp_uses_architectural_di_index() -> None:
     try:
         Instruction_ANY._inertia_condition_index_reg_state_8616 = {}
         operands = instruction._condition_operands_from_cmp_semantics_8616(
-            ("cmp_mem_imm16", ("di", 0x25F6, 0x25F6), 0xFFFF),
+            ("cmp_indexed_abs_imm16", ("di", 0x25F6, 0x25F6), 0xFFFF),
         )
     finally:
         Instruction_ANY._inertia_condition_index_reg_state_8616 = original_index_state

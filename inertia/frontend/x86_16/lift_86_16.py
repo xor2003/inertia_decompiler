@@ -1132,6 +1132,7 @@ class Instruction_ANY(Instruction):  # type: ignore[misc]  # dynamic pyvex base
             "cmp_reg_abs16": _cond_cmp_reg_abs16_8616,
             "cmp_mem_reg16": _cond_cmp_mem_reg16_8616,
             "cmp_mem_imm16": _cond_cmp_mem_imm16_8616,
+            "cmp_indexed_abs_imm16": _cond_cmp_indexed_abs_imm16_8616,
             "cmp_abs_reg16": _cond_cmp_abs_reg16_8616,
             "cmp_abs_imm16": _cond_cmp_abs_imm16_8616,
             "cmp_mem_reg8": _cond_cmp_mem_reg8_8616,
@@ -2555,7 +2556,7 @@ def _cond_cmp_mem_reg16_8616(self: Instruction_ANY, semantics: object) -> object
 
 @cython.ccall
 def _cond_mem_imm_indexed_lhs_8616(self: Instruction_ANY, mem_spec: Any) -> Any:
-    """Build the indexed DS lhs for ``cmp [bp+..], imm`` when stack lookup fails."""
+    """Build the DS predicate for an indexed word compared with an immediate."""
     index_state: object
     lhs: object
     register_index: object
@@ -2586,11 +2587,19 @@ def _cond_mem_imm_indexed_lhs_8616(self: Instruction_ANY, mem_spec: Any) -> Any:
 
 @cython.ccall
 def _cond_cmp_mem_imm16_8616(self: Instruction_ANY, semantics: object) -> object:
+    """Use only stack evidence for a frame-relative immediate comparison."""
     lhs: object
     _, mem_spec, imm = semantics
     lhs = self._condition_stack_value_8616(mem_spec, width_bits=16, memory_access_insn=self.addr)
-    if lhs is None:
-        lhs = _cond_mem_imm_indexed_lhs_8616(self, mem_spec)
+    rhs = self._condition_const_value_8616(imm, width_bits=16)
+    return (lhs, rhs) if lhs is not None else None
+
+
+@cython.ccall
+def _cond_cmp_indexed_abs_imm16_8616(self: Instruction_ANY, semantics: object) -> object:
+    """Keep DS-indexed immediate comparisons separate from stack predicates."""
+    _, mem_spec, imm = semantics
+    lhs = _cond_mem_imm_indexed_lhs_8616(self, mem_spec)
     rhs = self._condition_const_value_8616(imm, width_bits=16)
     return (lhs, rhs) if lhs is not None else None
 
@@ -3310,6 +3319,7 @@ def _compute_result_8616(self: Instruction_ANY) -> None:
 _CMP_LIFT_SHAPES_8616: Mapping[str, tuple[str, str, cython.longlong]] = {
     "cmp_mem_reg16": ("mem16", "reg16", 16),
     "cmp_mem_imm16": ("mem16", "imm16", 16),
+    "cmp_indexed_abs_imm16": ("idx16", "imm16", 16),
     "cmp_mem_reg8": ("mem8", "reg8", 8),
     "cmp_mem_imm8": ("mem8", "imm8", 8),
     "cmp_reg_mem8": ("reg8", "mem8", 8),
@@ -3598,7 +3608,7 @@ def _match_cmp_byte_indexed_semantics_8616(
     if dst_reg8 and src_indexed_mem8 is not None:
         return ("cmp_reg_indexed_abs8", dst_reg8, src_indexed_mem8)
     if dst_indexed_mem16 is not None and src_imm is not None:
-        return ("cmp_mem_imm16", dst_indexed_mem16, src_imm)
+        return ("cmp_indexed_abs_imm16", dst_indexed_mem16, src_imm)
     if dst_indexed_mem16 is not None and src_reg:
         return ("cmp_indexed_abs_reg16", dst_indexed_mem16, src_reg)
     if dst_reg and src_indexed_mem16 is not None:
