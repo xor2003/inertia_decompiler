@@ -221,6 +221,12 @@ class FetchedCodeSpans8616(Set[tuple[int, int]]):
         elif start < bounds[0] or end > bounds[1]:
             self._bounds = (min(start, bounds[0]), max(end, bounds[1]))
 
+    def covered_by(self, span: tuple[int, int]) -> bool:
+        """Prove every fetched byte lies inside one independently supplied span."""
+        bounds = self._bounds
+        return (self._exact and bounds is not None and _exact_span_8616(span)
+                and span[0] <= bounds[0] and bounds[1] <= span[0] + span[1])
+
     def disjoint(self, writes: tuple[int, int]) -> bool:
         """Prove separation of half-open ranges or require exact membership."""
         bounds = self._bounds

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from inertia.ir import real16_invocation_domain as owner
+from tests.ir.test_caller_protective_footprint import _load_domain_source_lane
 from tests.ir.test_fused_callee_transfer import _world
 
 pytestmark = pytest.mark.decompiler
@@ -26,10 +27,11 @@ def test_scratch_retains_work_and_isolates_unpublished_memory(monkeypatch, outco
             raise ValueError("after charged speculative work")
         return outcome == "success"
 
-    monkeypatch.setattr(owner, "_feasibility_call_effect_8616", effect)
+    lane = _load_domain_source_lane()
+    monkeypatch.setattr(lane, "_feasibility_call_effect_8616", effect)
 
     def attempt():
-        return owner._feasibility_call_scratch_8616(
+        return lane._feasibility_call_scratch_8616(
             ctx, artifact, block, block.instrs[0], seed.registers, seed.memory, (),
         )
 
@@ -59,10 +61,27 @@ def test_large_known_snapshot_keeps_unknown_copy_budget(monkeypatch, unknown_byt
         assert len(state.memory.known) == 4096
         return True
 
-    monkeypatch.setattr(owner, "_feasibility_call_effect_8616", effect)
-    accepted = owner._feasibility_call_scratch_8616(
+    lane = _load_domain_source_lane()
+    monkeypatch.setattr(lane, "_feasibility_call_effect_8616", effect)
+    accepted = lane._feasibility_call_scratch_8616(
         ctx, artifact, block, block.instrs[0], seed.registers, seed.memory, (),
     )
     assert accepted is (unknown_bytes == 0)
     assert bool(calls) is accepted
     assert (ctx.work_units > ctx.work_limit) is (not accepted)
+
+
+def test_installed_scratch_declines_before_transfer_when_copy_exceeds_limit():
+    """The installed owner must retain the copy charge without an observation hook."""
+    ctx, artifact, block, seed = _world()
+    ctx.callsite_addr = 0x1100
+    seed.memory.unknown.update(range(0x4000, 0x4080))
+    expected = len(seed.registers) + seed.memory.copy_work_units_8616()
+    ctx.work_limit = expected - 1
+    before = dict(seed.registers)
+    assert not owner._feasibility_call_scratch_8616(
+        ctx, artifact, block, block.instrs[0], seed.registers, seed.memory, (),
+    )
+    assert ctx.work_units == expected
+    assert seed.registers == before
+    assert seed.memory.unknown == set(range(0x4000, 0x4080))

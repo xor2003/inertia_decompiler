@@ -6956,9 +6956,19 @@ class _FeasibilityCallBinding8616:
             return False
         start, end = self.captured
         whole_range = ScratchCallerRange8616(start, end) if self.native_spans == ((start, end - start),) else None
+        # The scratch copy protects a byte union. Only an actual contiguous
+        # native span can subsume the current manifest, never its envelope
+        # alone. Leave the original fetch receipts intact for publication.
+        manifest = ctx.manifest
+        covered = False
+        if whole_range is not None and type(manifest) is FetchedCodeSpans8616:
+            ctx.work_units += 1
+            if _census_resource_failure_8616(ctx) is not None:
+                return False
+            covered = manifest.covered_by(self.native_spans[0])
         return _feasibility_call_scratch_8616(
             ctx, self.artifact, pair[0], instruction, registers, memory,
-            (*ctx.manifest, *self.native_spans),
+            self.native_spans if covered else (*manifest, *self.native_spans),
             caller_range=whole_range,
         )
 

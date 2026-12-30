@@ -126,6 +126,9 @@ def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(
             (*boundary.blocks, SimpleNamespace(addr=120, size=1)),
         )
         expected_spans.add((120, 1))
+        # An instruction fetched in the hole is outside both native intervals.
+        ctx.manifest = lane.FetchedCodeSpans8616(((115, 2),))
+        expected_spans.add((115, 2))
     seen=[]
     def reject(_ctx: object,_artifact: IRFunctionArtifact,_block: IRBlock,
         _row: IRInstr,_regs: dict[str,int],_memory: owner.PathMemory8616,
@@ -150,3 +153,34 @@ def test_selected_geometry_is_local_and_fetched_manifest_stays_fresh(
     assert len(seen)==2 and (200,2) in seen[0] and (300,2) not in seen[0]
     assert {(200,2),(300,2)}<=seen[1]
     assert ctx.work_units == (6 if gap else 4)
+
+
+def test_scratch_copy_elides_only_current_fully_covered_manifest(monkeypatch):
+    """A later outside fetch must immediately restore all caller protection."""
+    lane = _load_domain_source_lane()
+    ctx = _context(lane=lane)
+    artifact, call, rows = _artifact()
+    boundary = _boundary(ctx, artifact)
+    ctx.manifest = lane.FetchedCodeSpans8616(((100, 1), (103, 4), (109, 2)))
+    seen = []
+
+    def observe(_ctx, _artifact, _block, _row, _regs, _memory, spans, *, caller_range):
+        seen.append(tuple(spans))
+        return False
+
+    monkeypatch.setattr(lane, "_feasibility_call_scratch_8616", observe)
+    with segment_call_dependency_traversal_scope_8616():
+        apply = lane._feasibility_call_handler_8616(ctx, artifact, boundary, rows)
+        assert apply is not None
+        assert not apply(call, {}, owner.PathMemory8616())
+        assert seen == [((100, 11),)]
+        assert set(ctx.manifest) == {(100, 1), (103, 4), (109, 2)}
+        ctx.manifest.add((110, 2))
+        assert not apply(call, {}, owner.PathMemory8616())
+        assert set(seen[-1]) == {(100, 11), *ctx.manifest}
+
+
+@pytest.mark.parametrize("extra", [(99, 2), (111, 1), (101, 0), (True, 1), (100, -1)])
+def test_scratch_envelope_rejects_outside_or_malformed_spans(extra):
+    manifest = owner.FetchedCodeSpans8616(((100, 11), extra))
+    assert not manifest.covered_by((100, 11))
