@@ -1,5 +1,37 @@
 # Known issues and acceptance blockers
 
+### GP50 byte-extension CFG coverage and fresh DOS runs, 30 December 2026
+
+The ten GP49 failures were test initialization failures. Without the
+x86-16 frontend bootstrap, CFGFast sends the near jump at 0x1005 to
+UnresolvableJumpTarget. The comparison at 0x1007 then belongs to another
+function. This also allowed negative tests to pass with a missing sink.
+dd5c37c9d and 12bdd7afe exercise both the exact-range and bootstrapped
+CFGFast boundaries. The join must retain both arms and reject disagreement
+in either order. No production semantics or proof budgets changed.
+
+Logs under .cache/agent-tool-output/cov-1224/gp36 include resume.5k7EFs
+(10 failed, 9 passed), resume.KAgBiw (missing sink),
+resume.Bq7cWe (bootstrap), resume.gpVfip (20 passed), resume.iMrTZV
+(250 passed) and resume.1Vtkci (27 adjacent tests passed). Scoped lint
+and ty passed. Full pipeline and hard gates remain open.
+
+Fresh bc31-small suite at dd5c37c9d, retained under gp50/results in the
+same evidence root, supersedes the two GP49 timeout observations. Both
+commands exit 1. enum_union_overlay rebuilds and runs in DOS in 91 s
+with conditional full-program proof. The original and rebuilt binaries
+respectively match the GP48 pair by SHA-256, with exit 255 and empty
+output. char_boundaries finishes in 132 s with five conditional functions
+and validation_failed at 0x229e. The IR stage cannot discharge the selector
+obligations. There is no rebuild. Neither cell earns strict acceptance.
+
+The byte-identical char_boundaries input reproduces the shared work limit
+in 11.3 s (gp36/resume.K2PXym, exit 1). Fourteen of 19 scoped calls
+succeed through 0x23a0. The first failed attempt at 0x23b8 spends 11925
+units. Four remaining attempts spend zero. The selector reports 132194
+shared units and four budget obligations. Compare repeated prefix work
+with long_shift before changing any transfer. Preserve both limits.
+
 ### GP49 implicit sign extension and instruction replay, 30 December 2026
 
 Use 5570d9386 together with 2c53ff4da. The 16-bit masks for opcode

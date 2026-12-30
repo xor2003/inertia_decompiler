@@ -29,8 +29,18 @@ compare=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools.d
 ```
 
 The final masks retain all 577 verdicts. Seven cells remain incomplete.
-See GP49 in known issues for the ten pre-existing byte-extension failures
-and the two timed-out Borland checks. Rerun on an idle host.
+GP50 closes the ten test failures by initializing the native frontend
+and comparing CFGFast with exact function ranges. See GP50 in known
+issues for the two fresh DOS runs and the 14/19 char_boundaries
+selector reproducer. The first failed call is 0x23b8. Compare with
+long_shift below using the same budgets.
+
+```bash
+cell=char_boundaries-bc31-small
+q=.cache/matrix-1224a
+d=.cache/agent-tool-output/cov-1224
+nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 PYTHONPATH="$PWD" .venv/bin/python -BP "$d/gp43/pair.py" "$q/build/$cell/case-000/CHARBND.EXE" "$q/decl/$cell"/declared-*.json 0x229e
+```
 
 - `02b46331d` and `57b96779c` project DI and AX at 0x23de in Borland
   pointer main. The original returned 255, helpers remained conditional,
