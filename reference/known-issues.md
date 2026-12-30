@@ -1,5 +1,49 @@
 # Known issues and acceptance blockers
 
+### A many-call `main` spends the request ledger on the same callee, 30 December 2026
+
+**Open; owner-level work in `inertia/ir/real16_invocation_domain.py`, not a bounded
+repair.** On the quiet pass restarted on `50ff57d0f` the first four cells with a refusal
+(`compare32` and `mixwidth`, both compilers) refuse `main` alone, with four
+`budget_exceeded` obligations, `call_preservations: []`, `call_budget_exhausted: 0` and
+`view_failure: scope_absent` (`mixwidth@msc51-small` 0x1fb5: 35 blocks, 269 bytes, 16 s
+at load 1.55). The callees end `conditional`.
+
+Measured on that `main` (`main_ledger_probe.py`, source lane, 19 s,
+`mainledger-mixmsc-1fb5c.out`, `mainledger-mixmsc-1fb5f.out`): the selector invariant's
+own induction is cheap and never runs out. Its private ledger stands at **118 of 20000**
+units when its first charge fails; the **shared request ledger stands at 129840 of
+128000**. All but 400 of those units come from one statement,
+`_census_work_exceeded_8616` flushing the simulation contexts of the callee
+entry-domain derivations (`_derive_declared_function_entry_domain_8616`, 19610 flushes).
+
+`main` calls one callee, 0x1f60 (45 bytes, three paths, one interior call to the stack
+probe 0x230a), at six sites, and 0x230a once. The derivation for the first site 0x1fcc
+succeeds with 7337 units (12127 in the second run). The derivations for the five later
+sites 0x1fec, 0x200a, 0x202a, 0x204a and 0x2068 each consume 21445 to 23799 units in
+1.6 to 3 s and end `census_work_exceeded`: each reaches the per-derivation cap
+(`_CENSUS_WORK_LIMIT_8616 = 20000`) inside one nested callee simulation, the earlier
+call of that same callee inside the caller prefix. Five such failures exhaust the
+request ledger; the sixth site stops at the shared cap, and the caller's own induction
+then refuses. The refusal is therefore ledger-bound on a quiet host, where the 28
+December measurement under load 20 saw the 50 s deadline bind.
+
+The derivation cost is not in the callee and not in concrete simulation: the same callee
+is proven once and fails five times as a nested prefix call, and the whole run simulates
+4505 instructions (one unit each). The units go to call authentication
+(`mainledger-mixmsc-1fb5g.out`, 66 contexts of limit 20000): the feasibility fixpoint
+of the mandatory census (`_census_invocation_8616` to
+`invocation_feasible_scope_8616`, `_kb_fixpoint_8616`, `_kb_call_row_8616`) sends
+every call row through the owned applicator (`real16_invocation_domain.py:6878`) into
+`_feasibility_call_scratch_8616`, one fresh authentication of the callee boundary per
+row, about 3800 units each and 25 in the run (`_native_effect_blocks_8616` 53745 units
+in 62 surveys, `_callee_feasible_scope_8616` 46682 in 16 calls,
+`_census_feasible_path_callees_8616` 10508 in 40). Five later sites times the nested
+census of the same earlier call is what exhausts the request ledger. The owner's rule
+is explicit ("still authenticate every crossing"), so the way out is a cheaper
+authentication or a consumed domain for a call the same traversal already proved, not a
+memo of verdicts. Budgets stay as they are.
+
 ### The wide stack proof reads the high word first, and callers project through the retained callee, 30 December 2026
 
 **Closed at Widening for the order of the compared and returned words, at Lowering for the

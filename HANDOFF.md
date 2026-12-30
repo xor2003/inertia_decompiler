@@ -409,6 +409,14 @@ Still open after these repairs:
   bind; one scoped call site spends the whole wall-time deadline of the
   shared record collection and the other sites refuse at entry. It needs a
   cheaper derivation, which is owner-level work and not a bounded repair.
+  On a quiet host the ledger binds instead (30 December,
+  `mixwidth@msc51-small` `main` 0x1fb5, known issues, "A many-call `main`
+  spends the request ledger on the same callee"): the first call site of
+  callee 0x1f60 is proven, each of the five later sites spends about 22000
+  units on the nested authentication of that same earlier call and ends
+  `census_work_exceeded`, and the request ledger (128000) is spent before
+  the caller's own induction (118 units) runs; `main_ledger_probe.py`
+  reproduces it in 19 s on the source lane.
   The typed non-proof of that IR is now carried in the refusal details.
   Under host load 13 to 15 the `main` worker times out under the frozen
   budget before any refusal (`Timed out after 95s.`, no failure record), and
