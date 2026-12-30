@@ -1,5 +1,35 @@
 # Known issues and acceptance blockers
 
+### GP word snapshots in comparison operands, 30 December 2026
+
+`9a6ef8f13` refines an independently proven live runtime word in
+`condition_register_storage`. Require a unique tagged capture, an adjacent
+canonical low-word publication reading that exact unsigned temporary,
+a single immutable definition without escape, a structured suffix
+containing all consumer coordinates without an entry label, and a second
+Alias proof with only that publication. The shared lane proof by itself
+permits different writes at joins. Flatten only unconditional grouping.
+A refused refinement retains the existing proven live view. No change to
+the branch validator or to the acceptance criteria.
+
+Focused red cases included the positive publication, nested grouping,
+signed conversion and self-read. Scoped lint and ty on both production
+modules passed. The lowering and register definition selection passed 109
+tests in the checkout with rebuilt Cython modules. See
+`.cache/agent-tool-output/cov-1224/gp30-cap-logs/` for retained logs.
+The source worker at `gp30-cap3.out` stopped at the first branch report
+(exit 42). The earlier 0x23de issue disappeared. Of five remaining issues,
+0x22bf, 0x22dc, 0x22f3 and 0x23d1 report candidate_shape. All four
+have an exact AX witness in `registers-use-30.json`. The comparison at
+0x23af still has a compound predicate mismatch. Keep these separate.
+
+The rebuilt modules reproduced those five issues at the first validation
+(`gp30-cap4.out`, diagnostic exit 42). The four calls appear inside
+comparisons wrapped in Boolean ternaries. In `gp30-cap-dos/` the original
+returned 255 under KvikDOS. All three helpers remained conditional with
+unchanged payload hashes. Main timed out during decompilation (120 s
+budget), so there is no rebuilt run and no acceptance gain.
+
 ### Caller-use evidence for comparison hypotheses, 30 December 2026
 
 `cc31c83c4` joins the production caller census on exact caller and callsite

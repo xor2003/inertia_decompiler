@@ -32,11 +32,10 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
 "${run_probe[@]}" "$q/build/$cell/case-000/PTROPS.EXE" --declared "$q/decl/$cell"/declared-*.json --omit-write 0x23d9 --out "$d/omit-rerun.json"
 ```
 
-- Only AX at 0x23de changes in that experiment. The remaining mismatch
-  involves a captured GP version. See `gp30-use-logs/gp30-lea5.out`.
-  At 0x23c2 the tagged assignment defines tmp_16, then DI receives it.
-  Check the current AST publication and all paths to the branch. Never
-  equate an arbitrary temporary with a register by tag or name.
+- `9a6ef8f13` removes the 0x23de mismatch on both first branch reports.
+  The full DOS cell still times out in main. See `gp30-cap-logs/gp30-cap4.out`
+  for the four Boolean ternaries wrapping call comparisons and the distinct
+  compound predicate failure at 0x23af.
 - `cc31c83c4` joins possible calls to first caller uses. In
   `registers-use-30.json` 259 of 360 candidates match both witness address
   and AX or AL view. Check callee definitions and C carrier evidence
