@@ -61,7 +61,14 @@ in 62 surveys, `_callee_feasible_scope_8616` 46682 in 16 calls,
 census of the same earlier call is what exhausts the request ledger. The owner's rule
 is explicit ("still authenticate every crossing"), so the way out is a cheaper
 authentication or a consumed domain for a call the same traversal already proved, not a
-memo of verdicts. Budgets stay as they are.
+memo of verdicts. Two facts narrow it further (`prefix_probe.py`,
+`prefix-mixmsc-1fb5b.out`): the prefix continuation of the owner never engages,
+because its advice compares the extension's structural lower bound (1328 for
+`main`) with the retained prefix's simulation work alone (1267 for the site
+0x1fcc, 120 for the stack-probe site), and declines; and it would not remove
+the main cost anyway, since `_try_prefix_extension_8616` runs the terminal
+CALL fresh (`real16_invocation_domain.py`, "Authenticate once, transfer exact
+ledgers, then run fresh CALL and suffix effects"). Budgets stay as they are.
 
 ### The wide stack proof reads the high word first, and callers project through the retained callee, 30 December 2026
 
