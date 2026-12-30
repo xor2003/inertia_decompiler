@@ -46,7 +46,7 @@ def calls_with_unconditional_helper() -> tuple[object, ...]:
     return _calls_with_helper_8616(bytes.fromhex("eb13c3") + b"\x90" * 18 + bytes.fromhex("33c0ebe9"))
 
 
-def _calls_with_helper_8616(helper: bytes) -> tuple[object, ...]:
+def _calls_with_helper_8616(helper: bytes, *, leaf: bytes = b"") -> tuple[object, ...]:
     """Build authentic caller inputs for a declared native helper body."""
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
@@ -54,7 +54,10 @@ def _calls_with_helper_8616(helper: bytes) -> tuple[object, ...]:
     source = bytearray(original.source)
     source[0x60:0x60+len(caller)] = caller
     source[0x30:0x30+len(helper)] = helper
+    if leaf:
+        source[0x40:0x40 + len(leaf)] = leaf
     boot = program_from_mz_bytes(bytes(source),original.environment,code_ranges=(
+        *((LinearRange(0x1020, len(leaf)),) if leaf else ()),
         LinearRange(0x1000,2),LinearRange(0x1010,len(helper)),LinearRange(0x1040,len(caller)),LinearRange(0x1070,1),
     ))
     module = boot.image.chunks[0][1]
@@ -504,3 +507,24 @@ def test_saved_return_segment_requires_matching_stack_source(pushed: str, preser
         assert len(first.callee.return_block_addrs) == 2
     else:
         assert first.failure is owner.EntryDomainCallPreservationFailure8616.CS_NOT_PRESERVED
+
+
+@pytest.mark.parametrize(("leaf", "accepted"), [
+    ("c3", True),
+    ("5b 43 53 c3", False),
+    ("5b 0e 53 cb", True),
+    ("5b 0e 43 53 cb", False),
+    ("5b 1e 53 cb", False),
+])
+def test_nested_leaf_return_requires_transport_of_selector_and_offset(leaf: str, accepted: bool) -> None:
+    """A nested leaf inserting a CS word must return to the exact near continuation."""
+    world = _calls_with_helper_8616(bytes.fromhex("e80d00 c3"), leaf=bytes.fromhex(leaf))
+    project, boot, artifact, boundary, _, admission = world
+    records = _collect(world)
+    assert len(records) == 2
+    with direct_evidence_deadline_scope_8616(project, time.monotonic() + 20), native_import_request_8616():
+        prefix = prove_real16_declared_function_entry_domain_8616(
+            project, DeclaredFunctionEntryLink8616(admission, artifact, boundary), 0x1046,
+            boot=boot, boot_recompute=_recompute, entry_call_preservations=records,
+        )
+    assert prefix.complete is accepted, (prefix.failure, prefix.refusal_site)

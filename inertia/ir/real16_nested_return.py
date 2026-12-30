@@ -229,3 +229,93 @@ def probe_dependencies_current_8616(closure: SegmentEffectClosureResult8616, sel
         if _probe_boundary_8616(boundary, site, selector) is None:
             return False
     return True
+
+
+def nested_leaf_return_failure_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
+    registers: dict[str, int], tmps: object, entry: dict[str, int], memory: PathMemory8616,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Require the original near IP and an unchanged selector on each actual RET."""
+    refused = domain.Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    frame = ctx.nested_leaf_frame
+    if frame is None or frame.artifact is not artifact or instruction.addr != block.instrs[-1].addr:
+        return refused
+    encoded = ctx.machine_bytes.get(instruction.addr)
+    if encoded not in (b"\xc3", b"\xcb") or block.instrs[-1].op != "RET":
+        return refused
+    far = encoded == b"\xcb"
+    if (entry.get("ss") != frame.ss or entry.get("sp") != frame.sp - (2 if far else 0)
+            or registers.get("sp") != frame.sp + 2 or registers.get("cs") != ctx.selector
+            or not _frame_holds_continuation_8616(entry, memory, frame.ip)):
+        return refused
+    if far and not _frame_holds_continuation_8616({"ss": frame.ss, "sp": frame.sp}, memory, ctx.selector):
+        return refused
+    if instruction.op == "RET":
+        return None if instruction is block.instrs[-1] and instruction.dst is None else refused
+    if not far or instruction.op != "MOV" or len(instruction.args) != 1:
+        return refused
+    value = domain._eval_atom_8616(instruction.args[0], registers, tmps)
+    return None if value == ctx.selector else refused
+
+
+def _native_leaf_frame_8616(
+    ctx: domain._PathCensusContext8616, proof: SegmentCallPreservationResult8616, block: IRBlock,
+    instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616,
+) -> domain.NestedLeafFrame8616 | None:
+    """Bind a direct near CALL to its unique successor, callee and pushed IP."""
+    site = instruction.addr
+    encoded = ctx.machine_bytes.get(site)
+    if type(site) is not int or not encoded or len(encoded) != 3 or encoded[0] != 0xE8:
+        return None
+    base = ctx.selector << 4
+    ip = site + 3 - base
+    target = base + ((ip + int.from_bytes(encoded[1:], "little", signed=True)) & 0xFFFF)
+    artifact = proof.callee.coverage.artifact
+    if (not 0 <= ip <= 0xFFFF or block.successor_addrs != (site + 3,)
+            or target != artifact.function_addr or registers.get("cs") != ctx.selector
+            or not _frame_holds_continuation_8616(registers, memory, ip)):
+        return None
+    return domain.NestedLeafFrame8616(artifact, registers["ss"], registers["sp"], ip)
+
+
+def cross_native_leaf_8616(
+    ctx: domain._PathCensusContext8616, caller: SegmentEffectClosureResult8616, block: IRBlock,
+    instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
+    returned_state: domain._PathState8616 | None,
+) -> domain.Real16InvocationFailure8616 | None:
+    """Replay a uniquely authenticated direct leaf with no recursive authority."""
+    refused = domain.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    proofs = [p for p in caller.state.call_preservations
+              if type(p) is SegmentCallPreservationResult8616 and p.callsite_addr == instruction.addr]
+    if len(proofs) != 1 or not caller.complete:
+        return refused
+    proof = proofs[0]
+    if (proof.caller.artifact is not caller.coverage.artifact or proof.callee.callsite_addrs
+            or not proof.complete_for(None) or not proof.callee.complete
+            or not domain._feasibility_callsite_bytes_current_8616(ctx, instruction)):
+        return domain._census_resource_failure_8616(ctx) or refused
+    frame = _native_leaf_frame_8616(ctx, proof, block, instruction, registers, memory)
+    if frame is None:
+        return refused
+    failure = domain._census_callee_bytes_8616(ctx, proof)
+    if failure is not None:
+        return failure
+    if not domain._feasibility_code_unmodified_8616(ctx, memory):
+        return domain._census_resource_failure_8616(ctx) or refused
+    seed = domain._PathState8616(dict(registers), memory.copy(), direction)
+    ctx.nested_leaf_frame = frame
+    try:
+        result = domain._callee_effects_8616(ctx, proof, seed)
+    finally:
+        ctx.nested_leaf_frame = None
+    if isinstance(result, domain.Real16InvocationFailure8616):
+        return result
+    if not domain._feasibility_callsite_bytes_current_8616(ctx, instruction):
+        return domain._census_resource_failure_8616(ctx) or refused
+    returns, exits = result
+    failure = domain._reconcile_call_exit_8616(
+        proof, None, returns, exits, registers, memory, returned_state=returned_state,
+    )
+    if failure is None:
+        memory.initial_device_environment_sha256 = None
+    return failure

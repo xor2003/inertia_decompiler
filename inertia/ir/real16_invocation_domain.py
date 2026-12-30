@@ -1450,6 +1450,16 @@ class _OwnedPrefixCensus8616:
     consumed_calls: object = field(default=(), repr=False)
 
 
+@dataclasses.dataclass(frozen=True)
+class NestedLeafFrame8616:
+    """Exact near continuation consumed only while replaying its universal leaf."""
+
+    artifact: IRFunctionArtifact
+    ss: int
+    sp: int
+    ip: int
+
+
 @cython.dataclasses.dataclass()
 class _PathCensusContext8616:
     """Shared authority for one root-to-callsite raw-effect census.
@@ -1572,6 +1582,7 @@ class _PathCensusContext8616:
     callee_return_rows: tuple[IRInstr, ...] = ()
     #: Present only during transfer under the exact authenticated return partition.
     nested_return_scope: Real16InvocationDomain8616 | None = None
+    nested_leaf_frame: NestedLeafFrame8616 | None = None
     accounted_work_units: cython.longlong = 0
     #: The first classified instruction row the census refused — real
     #: diagnostic evidence for the exact failing site, never a guess.
@@ -3400,8 +3411,14 @@ def _simulate_instruction_8616(
     ctx.normalized_facts.add(row)
     ctx.classified_facts.add(row)
     op = instruction.op
-    if _writes_segment_register_8616(instruction, "cs"):
-        failure = Real16InvocationFailure8616.CS_PATH_UNPROVEN
+    writes_cs = _writes_segment_register_8616(instruction, "cs")
+    if writes_cs or (ctx.nested_leaf_frame is not None and op == "RET"):
+        from .real16_nested_return import nested_leaf_return_failure_8616
+
+        failure = nested_leaf_return_failure_8616(
+            ctx, artifact, block, instruction, cast(dict[str, int], registers), tmps,
+            cast(dict[str, int], instruction_entry), memory,
+        )
     elif op == "STORE":
         failure = _census_store_8616(
             ctx, instruction, instruction_entry, dirty, tmps, memory
@@ -5087,6 +5104,13 @@ def _callee_scope_crossing_8616(
 
             return cross_chained_probe_8616(
                 ctx, callee.coverage.boundary, artifact, block, instruction, registers, memory, direction, returned_state,
+            )
+        if (type(callee) is SegmentEffectClosureResult8616 and callee.coverage.artifact is artifact
+                and callee.state.call_preservations and ctx.nested_leaf_frame is None):
+            from .real16_nested_return import cross_native_leaf_8616
+
+            return cross_native_leaf_8616(
+                ctx, callee, block, instruction, cast(dict[str, int], registers), memory, direction, returned_state,
             )
     if _entry_nested_call_8616(artifact, block, instruction):
         _record_unsimulable_callee_8616(artifact, block, instruction)
