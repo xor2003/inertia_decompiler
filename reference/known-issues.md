@@ -11594,3 +11594,22 @@ and gp65/BITNBR.C.ast). The DOS suite compiled the generated program
 unchanged. Original SHA256 2fc60b2e1801714ee0f3b3ea79ee2f34105fe24d468d1f9cbfb60149a38b2e43.
 Rebuilt SHA256 f7326644e20e4747d4a04d1c8aefe74c80322c74feef0269999c09cbdb61001e.
 Main payload SHA256 e1a3907c9bcf994932cfd07b58c805d12a524515482f39ae4da63ed6ebcefde1.
+### GP66 Cross-CPU input-width checks, 31 December 2026
+
+The unregistered DX input helper returned a symbolic 32-bit value even
+for byte and word reads, clobbering AH or failing a 16-bit shift. In
+ce1be3038 both CPU verifiers use the existing all-ones no-device input
+at the requested width for concrete unhandled reads. Keep explicit
+handlers and symbolic ports untouched. Audit schema 3 reports model use.
+This checks CPU effects under that assumption, without proving device
+behavior or compiler-cell equivalence.
+
+Under .cache/agent-tool-output/cov-1224/gp66, first/moo.json records
+one vector per file on both CPUs, two workers. Of 1267 vectors, 1083
+required hardware comparisons passed, 37 were pyvex-proven, 69 undefined,
+74 out of scope and four oracle defects. Only nine failed counts changed
+from GP63, all to zero (286 6C/6D/EC/ED and 386 66ED/676C/6C/EC/ED).
+ports/moo.json with limit 16 per file for *EC/*ED/*6C/*6D passed 199
+modeled cases, eight undefined and one out of scope. Full vectors remain
+open. Installed focused tests passed 26 including wrong-AX detection,
+scoped lint passed and ty retained the same 225 diagnostics.

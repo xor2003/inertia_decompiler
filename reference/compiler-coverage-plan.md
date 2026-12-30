@@ -30,6 +30,16 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP66 Cross-CPU input-width checks, 31 December 2026
+
+The unregistered DX input helper returned a symbolic 32-bit value even
+for byte and word reads, clobbering AH or failing a 16-bit shift. In
+ce1be3038 both CPU verifiers use the existing all-ones no-device input
+at the requested width for concrete unhandled reads. Keep explicit
+handlers and symbolic ports untouched. Audit schema 3 reports model use.
+This checks CPU effects under that assumption, without proving device
+behavior or compiler-cell equivalence.
+
 ### GP65 Strict MS C BITNBR replay, 31 December 2026
 
 On 6499c08fa the unchanged first16 bitfield_neighbors@msc51-small

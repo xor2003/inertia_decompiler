@@ -9,9 +9,9 @@ repairs is in [known issues](reference/known-issues.md) and in the
 ## Tree state
 
 GP62–63 (a40012eb6, 4242bba6d) fixed the sampled E8 return-IP
-failures and DS-indexed immediate CMP reads. The bounded cross-CPU
-screen now has nine remaining failures, all port-related. See GP59
-and GP62–63 in known issues for the command, evidence and limitations.
+failures and DS-indexed immediate CMP reads. GP66 (ce1be3038) resolved the
+nine remaining sampled port reads using explicit verifier-only no-device
+inputs. All 1083 required first cases passed. Full vectors remain open.
 GP64 (2e9f604da) rechecked CMP16 on MS C after the timeout. It passed
 strictly, including 8/8 functions, rebuild and three negative controls.
 The last worker still takes about 82 s. See GP64 in the plan. The BC31
