@@ -60,9 +60,14 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   pass. Use `tests/validation/test_stack_byte_locations.py` for the
   fast loop. See `gp34-bytes-dos/` and `gp34/trace.out`. The real
   input showed correct coordinates through pass seven. Both workers
-  timed out before late replay. Next isolate the interval between
-  passes six and seven, then verify the projected field locations
-  and full postprocess delta under the unchanged budget.
+  timed out before late replay.
+- `d6a4a2b7b` reuses 37,516 exact scalar keys on the captured 98,920
+  record replay. See GP35 in known issues for the paired check.
+  The partial native profile identified graph preparation within entry
+  authentication. The ordinary run in `gp35-keys-dos/` timed out in
+  main before a postprocess receipt. Next isolate repeated codegen
+  source binding with the warm replay, then verify projected byte
+  locations and the full postprocess delta with the original budget.
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a

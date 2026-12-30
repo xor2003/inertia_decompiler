@@ -1,5 +1,53 @@
 # Known issues and acceptance blockers
 
+### Source graph scalar keys, 30 December 2026
+
+On `8018df4ff`, the sampled direct worker hit pass six at 16:34:45.
+The partial gprofng window after it attributed 17.07 inclusive CPU
+seconds to entry premise collection, 9.97 to graph preparation and
+1.52 to record keys. These are nested samples. See `gp35/head/gap.txt`
+under `.cache/agent-tool-output/cov-1224/`. The profile was stopped
+before pass seven (exit 143, `resume.V0PuX2`). No acceptance claim.
+Most PySet_Add samples have no usable caller, so they do not identify
+a producer. The earlier timing gap is not fully explained.
+
+`d6a4a2b7b` keeps a raw pair only for an exact tuple of exact integers,
+strings and None. It makes one mutable copy on the first atom needing
+normalization. Booleans, subclasses and nested lists retain the same
+typed normalization. This does not cache a graph or an entry verdict.
+The identity regression failed on the original (`resume.fY6iie`).
+Scoped lint passed. The same 124 tests passed on source and Clang
+(`resume.6MQHFy`), GCC (`resume.eZZ5yC`) and installed master
+(`resume.ChpC7G`). Scoped ty retains the same 36 diagnostics
+(`resume.uBfiWB`).
+
+The diagnostic capture (`batch.py`, `resume.3feikT`) observed one
+second view of pointer main with four previously retained raw import
+records. 37,516 of 98,920 pairs returned by identity. No producer
+wrapper was used for DOS acceptance. An initial comparison with
+different compilers and separate processes varied in both directions.
+The paired GCC check instead loads both verified extensions in one
+process, alternates their order and checks every key for equality.
+Run from the checkout with the local GP35 artifacts:
+
+```bash
+g=.cache/agent-tool-output/cov-1224/gp35
+PYTHONPATH=$PWD PYTHONHASHSEED=0 PYTHON_JIT=1 nice -n10 .venv/bin/python -BP "$g/paired.py" "$g/batch.json" "$PWD"
+```
+
+All keys agreed (`resume.AFzJiw`, `resume.ywJHTR`). The installed
+candidate used less CPU time in 12/12 paired trials both retaining
+and discarding keys. Load exceeded two, so keep these as diagnostics
+only. No wall-time gain or full cell acceptance established.
+
+The ordinary declared run in `gp35-keys-dos/` exited 1. KvikDOS ran
+the original (255). All three helpers remained conditional with
+unchanged C files. Main stopped on the 120 s worker deadline (127.84 s
+including termination). Only conditional structuring was recorded.
+Rebuild and comparison remain outstanding. Next inspect repeated
+`_codegen_source_bound_8616` work in the entry premise on one fresh
+view. Preserve the distinct validation modes and final live seals.
+
 ### Byte access to exposed stack words, 30 December 2026
 
 The two stores at 0x2363 in pointer main exposed an indexed location
