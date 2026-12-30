@@ -260,7 +260,7 @@ def _census_terminal_prefix_8616(
 
 
 def _detach_census_selection_8616(
-    projection: _CensusProjection, address: int, selected: object,
+    projection: _CensusProjection, selected: object,
     census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None,
 ) -> tuple[dict[int, IRBlock], int]:
     """Charge for actual copies and share frozen rows only within one census."""
@@ -268,14 +268,19 @@ def _detach_census_selection_8616(
     # memo. Share its detached whole blocks too, never the mutable index.
     # The active session and source key were checked above. A projection
     # replacement (even under the same key) forces a fresh copy.
-    retained = census_rows.get(address) if census_rows is not None else None
+    # A single address can alternate authenticated return premises. Retain
+    # each projection separately and pin its identity until eviction.
+    key = id(projection)
+    retained = census_rows.get(key) if census_rows is not None else None
     if retained is not None and retained[0] is projection:
         detached = retained[1].copy()
         return detached, len(detached)
     detached = _copy_census_blocks_8616(selected)
     work_units = len(detached) + sum(len(block.instrs) for block in builtins.iter(detached.values()))
     if census_rows is not None:
-        census_rows[address] = (projection, detached.copy())
+        if len(census_rows) >= _MAX_RECORDS:
+            del census_rows[next(iter(census_rows))]
+        census_rows[key] = (projection, detached.copy())
         work_units += len(detached)
     return detached, work_units
 
@@ -375,7 +380,7 @@ def _request_native_census_blocks_8616(
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
     detached, copy_work = _detach_census_selection_8616(
-        projection, boundary.addr, selected,
+        projection, selected,
         census_rows if selected_blocks is None and terminal is None and not prefix_rows else None,
     )
     work_units += copy_work

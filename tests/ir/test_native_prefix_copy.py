@@ -351,3 +351,30 @@ def test_full_rows_are_shared_only_within_one_census_and_projection(native_world
     with cache.native_import_request_8616():
         fresh = _select(project, boundary, census_rows=rows)
         assert fresh and fresh.blocks[head] is not first.blocks[head]
+
+
+def test_alternating_projections_keep_independent_detached_rows():
+    """Two callers can alternate return premises for the same helper address."""
+    rows = {}
+    block = IRBlock(10, instrs=(IRInstr(op="RET", dst=None, args=(), addr=10),))
+    first = cache._CensusProjection(object(), (), {10: block}, True, ())
+    second = replace(first, key=object())
+
+    def select(projection):
+        return cache._detach_census_selection_8616(projection, projection.blocks, rows)
+
+    a, cold = select(first)
+    b, other = select(second)
+    again, warm = select(first)
+    assert a[10] is not block and b[10] is not a[10]
+    assert again is not a and again[10] is a[10]
+    assert warm == 1 < cold == other
+    replaced, work = select(replace(first))
+    assert replaced[10] is not a[10] and work == cold
+
+    # Replacement and eviction must both require fresh detachment.
+    for _ in range(cache._MAX_RECORDS):
+        select(replace(first))
+    assert len(rows) == cache._MAX_RECORDS
+    evicted, work = select(first)
+    assert evicted[10] is not a[10] and work == cold

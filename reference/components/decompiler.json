@@ -32,6 +32,7 @@
     "tests/ir/test_interior_call_refusal_inheritance.py",
     "tests/ir/test_invocation_domain_verdict_recall.py",
     "tests/ir/test_scoped_selector_prerequisite_calls.py",
+    "tests/ir/test_entry_retry_work.py",
     "tests/ir/test_selector_indirect_control_binding.py",
     "tests/ir/test_selector_loop_entry_state.py",
     "tests/ir/test_selector_native_callee_record.py",

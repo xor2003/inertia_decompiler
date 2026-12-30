@@ -209,6 +209,7 @@ class EntryDomainCallPreservationFailure8616(StrEnum):
     CALLEE_INCOMPLETE = "entry_domain_call_callee_incomplete"
     DEPENDENCY_UNPROVEN = "entry_domain_call_dependency_unproven"
     BUDGET_EXHAUSTED = "entry_domain_call_budget_exhausted"
+    RETRY_DEFERRED = "entry_domain_call_retry_deferred"
     CS_NOT_PRESERVED = "entry_domain_call_cs_not_preserved"
     ACCOUNTING_INCOMPLETE = "entry_domain_call_accounting_incomplete"
 
@@ -5876,6 +5877,52 @@ def _entry_retry_phase_8616(
     return None
 
 
+@dataclasses.dataclass
+class _DeclaredRetryWork8616:
+    """Schedule optional retries within one collection and its live traversal.
+
+    After a successful retry, two consecutive incomplete attempts for the
+    same target and phase give a local cost estimate. If neither would fit,
+    keep the first-pass binding
+    and explicitly defer this retry. This never predicts its semantic result
+    or authorizes any consumption. Independent targets get their own attempt.
+    """
+
+    owner: object = None
+    target: int | None = None
+    phase: _CallCollectionPhase8616 | None = None
+    seen_success: bool = False
+    latest: int = 0
+    previous: int = 0
+
+    def attempt(
+        self, record: EntryDomainCallPreservation8616, phase: _CallCollectionPhase8616,
+        retry: Callable[[], EntryDomainCallPreservation8616],
+    ) -> EntryDomainCallPreservation8616:
+        """Charge only real work and retain both binding and counts on deferral."""
+        target = None if record.binding is None else record.binding.target_addr
+        # Observe only an enclosing ledger. Do not extend a traversal around
+        # an independent retry or share its transient proof state.
+        with segment_call_dependency_traversal_scope_8616() as traversal:
+            before = traversal.census_work_units
+            same = (self.owner is traversal and self.phase is phase
+                    and target is not None and target == self.target)
+            remaining = traversal.census_work_limit - before
+            if same and self.seen_success and 0 <= remaining < min(self.previous, self.latest):
+                return replace(record, failure=EntryDomainCallPreservationFailure8616.RETRY_DEFERRED)
+        result = retry()
+        self.owner = traversal
+        self.target = target
+        self.phase = phase
+        self.seen_success = (same and self.seen_success) or result.failure is None
+        self.previous = self.latest if same else 0
+        self.latest = (
+            traversal.census_work_units - before
+            if result.failure is EntryDomainCallPreservationFailure8616.CALLEE_INCOMPLETE else 0
+        )
+        return result
+
+
 def collect_entry_domain_call_preservations_8616(
     project: object,
     artifact: IRFunctionArtifact,
@@ -5993,18 +6040,23 @@ def collect_entry_domain_call_preservations_8616(
             ):
                 declared_entry = _function_entry_for_head_8616(source, artifact.function_addr) is not None
                 refreshed_records = list(records)
+                retry_work = _DeclaredRetryWork8616() if declared_entry else None
                 for record_index, record in enumerate(records):
                     phase = _entry_retry_phase_8616(record, declared_entry=(
                         declared_entry or _boot_service_callee_retry_8616(source, artifact.function_addr, record.binding)
                     ))
                     if phase is not None:
-                        refreshed_records[record_index] = prove_entry_domain_call_preservation_8616(
+                        retry = partial(
+                            prove_entry_domain_call_preservation_8616,
                             project, artifact, boundary, record.block,
                             record.instruction,
                             index=index, decoded_by_addr=decoded_by_addr,
                             resolution=resolution,
                             entry_call_preservations=(*entry_call_preservations, *refreshed_records),
                             collection_phase=phase, return_domain=return_domain,
+                        )
+                        refreshed_records[record_index] = (
+                            retry() if retry_work is None else retry_work.attempt(record, phase, retry)
                         )
                 records = tuple(refreshed_records)
             return records
