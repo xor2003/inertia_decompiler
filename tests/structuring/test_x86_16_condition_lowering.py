@@ -909,3 +909,50 @@ def test_unsigned_word_guard_uses_guest_near_pointer_offset(kind):
     else:
         assert viewed is None
         assert expression.lhs is lhs and expression.rhs is pointer
+
+
+@pytest.mark.parametrize("damage", ["none", "unknown", "overwrite", "wide", "second_call", "call_write"])
+def test_runtime_register_guard_requires_proven_call_preservation(monkeypatch, damage):
+    """Only an exact call preservation proof lets a retained DI definition reach CMP."""
+    from inertia.lowering.gp_register_state import runtime_gp_expression_view_8616, runtime_gp_state_expr_8616
+    from inertia.semantics import callsite_register_provenance as provenance
+    from inertia.structuring.condition_lowering import build_same_block_register_assignment_index_8616
+    from inertia.structuring.condition_register_storage import materialized_register_storage_8616
+
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, compare = REACH_FUNC_ADDR, 0x3200
+    di = runtime_gp_state_expr_8616("edi", codegen=codegen, function_addr=entry)
+    initial = CAssignment(di, CConstant(0, SimTypeLong(False), codegen=codegen), codegen=codegen,
+                          tags={"ins_addr": entry, "vex_block_addr": entry})
+    stmts = [initial]
+    if damage == "call_write":
+        stmts.append(CAssignment(di, initial.rhs, codegen=codegen,
+                                 tags={"ins_addr": entry + 2, "vex_block_addr": entry}))
+    codegen.cfunc.statements = CStatements(stmts, codegen=codegen)
+    extra = {"overwrite": "bf4200", "wide": "6689c7", "second_call": "e85000"}.get(damage, "")
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (), bytes.fromhex("31ffe85000")),
+        (entry + 5, (entry,), bytes.fromhex("90" + extra)),
+        (compare, (entry + 5,), bytes.fromhex("3bc77402")),
+    ))
+
+    def preserves(owner, instruction, register, caller_inventory):
+        assert owner is project and caller_inventory.function_addr == entry
+        assert register == "di"
+        return damage != "unknown" and instruction.address == entry + 2
+
+    monkeypatch.setattr(provenance, "_call_instruction_preserves_register_8616", preserves)
+    condition = ConditionIR("eq", IRValue(MemSpace.REG, name="ax", size=2),
+                            IRValue(MemSpace.REG, name="di", size=2), width_bits=16,
+                            producer_insn=compare, src_insn=compare + 2, block_addr=compare)
+    expression = materialized_register_storage_8616(
+        build_same_block_register_assignment_index_8616(codegen), "di", project.arch.registers["di"][0], 2,
+        condition, compare, project, codegen,
+    )
+    if damage == "none":
+        assert expression is not None
+        view = runtime_gp_expression_view_8616(expression)
+        assert view is not None and view.register_name == "di"
+    else:
+        assert expression is None

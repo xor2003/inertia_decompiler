@@ -147,6 +147,7 @@ def materialized_register_storage_8616(
     proof = resolve_condition_register_storage_8616(
         inventory, instruction_addr=bind, consumption_addr=consumption,
         register=register, size=size, materialized_writes=writes, identity=identity,
+        storage_project=project if carrier.runtime_name is not None else None,
     )
     if proof.verdict is not RegisterReachingSourceVerdict8616.PROVEN:
         return None

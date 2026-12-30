@@ -22,11 +22,13 @@ from capstone.x86_const import X86_OP_REG
 
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
 from inertia.ir.condition_ir import ConditionIR
+from inertia.semantics import callsite_register_provenance
 from inertia.semantics.callsite_register_instruction_facts import DecodedInstructionFactSurface8616
 from inertia.semantics.register_source_block_inventory import RegisterSourceBlockInventory8616
 from inertia.semantics.register_value_preservation import decoded_register_bit_effects_8616
 
 from .condition_register_bindings import condition_self_test_register_binding_8616
+from .domains import register_view_for_name
 from .register_reaching_source import (
     RegisterBlockTransfer8616,
     RegisterBlockTransferKind8616,
@@ -50,8 +52,10 @@ def _transfer_kind(
     register: str,
     size: cython.longlong,
     candidate_addrs: frozenset[int],
+    inventory: RegisterSourceBlockInventory8616,
+    storage_project: object | None,
 ) -> RegisterBlockTransferKind8616:
-    """Refuse unknown/partial writes; calls need an explicit result candidate."""
+    """Calls require a represented result or a proven preserved storage view."""
     effects: object
     effects = decoded_register_bit_effects_8616(instruction, register)
     is_call = is_x86_16_call_mnemonic_8616(str(instruction.mnemonic).lower())
@@ -59,6 +63,16 @@ def _transfer_kind(
     represented_definition = instruction.address in candidate_addrs
     if represented_definition and (full_write or is_call):
         return RegisterBlockTransferKind8616.REPLACE
+    if is_call and storage_project is not None:
+        view = register_view_for_name(register.lower())
+        if (
+            view is not None and view.bit_width == size * 8
+            and callsite_register_provenance._call_instruction_preserves_register_8616(
+                storage_project, instruction, register, inventory,
+            )
+        ):
+            # Preserve the incoming token, including an earlier kill.
+            return RegisterBlockTransferKind8616.PRESERVE
     if is_call or effects is None or effects[1]:
         return RegisterBlockTransferKind8616.KILL
     return RegisterBlockTransferKind8616.PRESERVE
@@ -104,6 +118,7 @@ def _resolve_definition_tokens_8616(
     size: cython.longlong,
     candidate_addrs: frozenset[int],
     shared_storage: cython.bint = False,
+    storage_project: object | None = None,
     preserve_self_test: bool = False,
 ) -> RegisterReachingSourceResult8616:
     """Resolve a represented full-register definition, never nearest address.
@@ -136,7 +151,9 @@ def _resolve_definition_tokens_8616(
                 if preserve_self_test:
                     # The full block also feeds later iterations of the same loop.
                     continue
-            effect = _transfer_kind(instruction, register, size, candidate_addrs)
+            effect = _transfer_kind(
+                instruction, register, size, candidate_addrs, inventory, storage_project if shared_storage else None,
+            )
             if effect is RegisterBlockTransferKind8616.PRESERVE:
                 continue
             kind, source = _transfer_source_8616(effect, instruction, register, size, shared_storage)
@@ -221,12 +238,15 @@ def resolve_condition_register_storage_8616(
     inventory: RegisterSourceBlockInventory8616,
     *, instruction_addr: cython.longlong, consumption_addr: cython.longlong, register: str, size: cython.longlong,
     materialized_writes: frozenset[int],
+    storage_project: object | None = None,
     identity: LogicalRegisterIdentity8616 | None = None,
 ) -> RegisterReachingSourceResult8616:
     """Prove a single retained mutable lane is current on every incoming path.
 
     The consumer supplies writes to ONE authenticated C storage identity. Each
-    must be a full native write; missing/partial writes and calls kill coverage.
+    must be a full native write; missing or partial writes kill coverage.
+    A runtime register survives a call only with exact may-clobber evidence
+    and no represented replacement at that instruction.
     Unlike a value-definition proof, different writes to that storage may join.
     Its live read is valid only with an unchanged lane from CMP through JCC.
     """
@@ -252,4 +272,5 @@ def resolve_condition_register_storage_8616(
     return _resolve_definition_tokens_8616(
         inventory, instruction_addr=instruction_addr, register=register, size=size,
         candidate_addrs=materialized_writes, shared_storage=True, preserve_self_test=identity is not None,
+        storage_project=storage_project,
     )
