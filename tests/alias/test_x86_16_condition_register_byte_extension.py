@@ -7,9 +7,16 @@ from inertia.alias.condition_register_bindings import (
     bind_condition_register_sources_8616,
 )
 from inertia.cli.project_loading import _build_project_from_bytes
+from inertia.frontend.x86_16.bootstrap import apply_x86_16_bootstrap
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.core import IRBinaryValue, IRValue, MemSpace
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _initialize_native_frontend() -> None:
+    """Install near-branch resolution even when this module runs alone."""
+    apply_x86_16_bootstrap()
 
 
 def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16, *, joined=False):
@@ -18,7 +25,6 @@ def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16, *, joined=Fa
     producer = base + len(prefix) + 2
     code = prefix + bytes.fromhex("eb 00 " + compare + " 75 01 c3 c3")
     project = _build_project_from_bytes(code, base_addr=base, entry_point=base)
-    # A bare blob supplies no CS for CFGFast to resolve the near jump.
     function = exact_function_range_boundary_8616(project, base, base + len(code))
     assert function is not None
     assert producer in function.block_addrs_set
@@ -36,7 +42,18 @@ def _bind(prefix, register="ax", compare="83 f8 01", width_bits=16, *, joined=Fa
         block_addr=producer,
         producer_semantics=("cmp_reg_imm16", register, 1),
     )
-    return bind_condition_register_sources_8616(function, (condition,))
+    expected = bind_condition_register_sources_8616(function, (condition,))
+    cfg = project.analyses.CFGFast(normalize=True, force_complete_scan=False)
+    recovered = cfg.kb.functions[base]
+    assert producer in recovered.block_addrs_set
+    for node in recovered.graph.nodes:
+        if node.addr == producer or (joined and node.addr == base + 10):
+            assert {pred.addr for pred in recovered.graph.predecessors(node)} == set(
+                function.predecessors_by_block[node.addr]
+            )
+    actual = bind_condition_register_sources_8616(recovered, (condition,))
+    assert actual == expected
+    return actual
 
 
 @pytest.mark.parametrize(
