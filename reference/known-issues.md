@@ -11666,3 +11666,36 @@ four-vector screen changed only 660F8E. 4302/4307 comparisons passed,
 exit 1. The five remaining GP68 mismatches match the invalid scaled SIB
 behavior documented in borrow/80386/README.md lines 231–240. Keep
 architectural addressing distinct from these 386 hardware observations.
+### GP70 Isolated 386EX addressing and DOS replay, 31 December 2026
+
+b10adf309 gives the 80386 hardware verifier a dedicated 386EX project.
+The corpus documents invalid SIB forms with a suppressed index and
+non-unit scale in borrow/80386/README.md lines 231–240. Only that
+profile scales the base for these forms, including segment-limit
+checks. Normal DOS projects retain architectural addressing. The
+opcode list excluding SIB traces as oracle defects has been removed.
+
+The two-worker audit with --cpu all --limit-per-file 4 covered 5068
+records in 1267 files. All 4315 required comparisons passed, including
+the five GP69 differences. Of the former 16 oracle exclusions, eight
+became required and eight follow the existing fault exclusion. All
+eight vector-13 cases passed separate direct checks. Counts outside
+the required lane were 150 pyvex-proven, 264 undefined and 339 outside
+scope. There were 47 modeled port inputs. This sample leaves full
+vector coverage open.
+
+The strict bitfield_neighbors@msc51-small full program passed again
+with unconditional proof. Original and rebuilt returned 255. DOSBox
+rejected the changed return (254), missing store (2) and inverted
+branch (2). This rechecks an existing cell. Matrix totals are unchanged.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp70 includes red,
+red2, green, source and installed (366 passed each), installed-final
+(372 passed including six additional vector-13 cases, 44.36 s), faults,
+after/moo.json (audit schema 6) and bitnbr-msc51/controls.json. Scoped
+lint passed. The five frontend files plus audit tool retained 278 ty
+diagnostics, down from 279. Mutation of EBX exposed a fault comparator
+gap. Segment-limit checks now enforce preservation of general registers
+other than the independently checked stack pointer. DOS round trip in
+.cache/gp70-dos/bitfield_neighbors-msc51-small/case-000, 66.99 s.
+No repository-wide gates or full hardware audit were run.

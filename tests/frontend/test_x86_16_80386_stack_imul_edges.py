@@ -568,7 +568,11 @@ def test_80386_overlapping_branch_requires_recorded_termination() -> None:
     assert not result.passed and result.error is not None
 
 
-@pytest.mark.parametrize("opcode,index", [("6723", 1), ("676623", 1), ("670FAD", 2), ("67660FAD", 2), ("670F9C", 2), ("67D1.0", 0), ("6766D1.0", 0)])
+@pytest.mark.parametrize(
+    "opcode,index",
+    [("6723", 1), ("676623", 1), ("670FAD", 2), ("67660FAD", 2), ("670F9C", 2)]
+    + [(f"{prefix}D1.{index}", index) for prefix in ("67", "6766") for index in range(4)],
+)
 def test_386ex_scaled_sib_hardware_records(opcode: str, index: int) -> None:
     """Check captured reads, writes and flags with an independent register mutation."""
     case = _load_sample(MOO_ROOT / f"{opcode}.MOO.gz", index + 1)[1][index]

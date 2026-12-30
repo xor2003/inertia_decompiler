@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP70 Isolated 386EX addressing and DOS replay, 31 December 2026
+
+b10adf309 gives the 80386 hardware verifier a dedicated 386EX project.
+The corpus documents invalid SIB forms with a suppressed index and
+non-unit scale in borrow/80386/README.md lines 231–240. Only that
+profile scales the base for these forms, including segment-limit
+checks. Normal DOS projects retain architectural addressing. The
+opcode list excluding SIB traces as oracle defects has been removed.
+
+The two-worker audit with --cpu all --limit-per-file 4 covered 5068
+records in 1267 files. All 4315 required comparisons passed, including
+the five GP69 differences. Of the former 16 oracle exclusions, eight
+became required and eight follow the existing fault exclusion. All
+eight vector-13 cases passed separate direct checks. Counts outside
+the required lane were 150 pyvex-proven, 264 undefined and 339 outside
+scope. There were 47 modeled port inputs. This sample leaves full
+vector coverage open.
+
+The strict bitfield_neighbors@msc51-small full program passed again
+with unconditional proof. Original and rebuilt returned 255. DOSBox
+rejected the changed return (254), missing store (2) and inverted
+branch (2). This rechecks an existing cell. Matrix totals are unchanged.
+
 ### GP66 Cross-CPU input-width checks, 31 December 2026
 
 The unregistered DX input helper returned a symbolic 32-bit value even
