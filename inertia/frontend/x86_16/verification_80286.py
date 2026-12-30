@@ -6,21 +6,21 @@ Forbidden: using verification fixtures as decompiler semantic shortcuts or corpu
 """
 
 from __future__ import annotations
-import dataclasses
-import typing
-import cython
 
 import builtins
+import dataclasses
 import gzip
 import importlib.util
 import json
+import operator
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, field
 from pathlib import Path
 from typing import Any, cast
 
 import angr
+import cython
 from angr import options as o
 from capstone.x86_const import X86_OP_MEM, X86_OP_REG
 
@@ -29,7 +29,6 @@ from capstone.x86_const import X86_OP_MEM, X86_OP_REG
 from . import lift_86_16  # noqa: F401
 from .arch_86_16 import Arch86_16
 from .control_coordinates import ControlAddressDomain
-import operator
 
 _AngrState = Any
 
@@ -347,12 +346,13 @@ def _concrete_word(state: _AngrState, addr: cython.longlong) -> cython.longlong:
 
 @cython.ccall
 def _step_with_bytes(project: angr.Project, state: _AngrState, insn_bytes: object) -> Any:  # noqa: ANN401
-    """Execute one instruction, mirroring IPs reserved by angr's extern object."""
-    original_addr = int(state.addr)
-    mirrored = original_addr >= 0xFE00
-    execution_state = state.copy() if mirrored else state
-    if mirrored:
-        execution_state.regs.ip = 0x0800
+    """Execute guest bytes at the original IP, bypassing host hooks for this step only."""
+    execution_state = state
+    if project.is_hooked(int(state.addr)):
+        # Relocation would change the return address saved by CALL and move
+        # absolute control destinations. Leave the caller's history untouched.
+        execution_state = state.copy()
+        execution_state.history.jumpkind = "Ijk_NoHook"
     simgr = project.factory.simgr(execution_state)
     simgr.step(num_inst=1, insn_bytes=insn_bytes)
     if simgr.errored:
@@ -363,9 +363,6 @@ def _step_with_bytes(project: angr.Project, state: _AngrState, insn_bytes: objec
         stepped = simgr.deadended[0]
     else:
         raise RuntimeError("Execution produced no active or deadended state")
-    if mirrored:
-        mirrored_ip = _solver_eval_int_8616(stepped, stepped.regs.ip)
-        stepped.regs.ip = (original_addr + mirrored_ip - 0x0800) & 0xFFFF
     return stepped
 
 
@@ -547,21 +544,6 @@ def _manual_flow_call_far_8616(
 
 
 @cython.ccall
-def _manual_flow_call_near_8616(
-    state: _AngrState, case: object, insn_bytes: object, idx: cython.longlong, initial: object
-) -> cython.bint:
-    if (initial["ip"] & 0xFFFF) < 0xFE00:
-        return False
-    displacement = insn_bytes[idx + 1] | (insn_bytes[idx + 2] << 8)
-    if displacement >= 0x8000:
-        displacement -= 0x10000
-    return_ip = (initial["ip"] + len(insn_bytes)) & 0xFFFF
-    _push16_concrete(state, return_ip)
-    state.regs.ip = (return_ip + displacement) & 0xFFFF
-    return True
-
-
-@cython.ccall
 def _manual_flow_interrupt_8616(
     state: _AngrState, initial: object, insn_len: cython.longlong, vector: cython.longlong
 ) -> cython.bint:
@@ -594,29 +576,6 @@ def _manual_flow_retf_8616(
 ) -> cython.bint:
     state.regs.ip = _pop16_concrete(state)
     state.regs.cs = _pop16_concrete(state)
-    return True
-
-
-@cython.ccall
-def _manual_flow_ret_8616(
-    state: _AngrState, case: object, insn_bytes: object, idx: cython.longlong, initial: object
-) -> cython.bint:
-    if (initial["ip"] & 0xFFFF) < 0xFE00:
-        return False
-    state.regs.ip = _pop16_concrete(state)
-    return True
-
-
-@cython.ccall
-def _manual_flow_ret_imm_8616(
-    state: _AngrState, case: object, insn_bytes: object, idx: cython.longlong, initial: object
-) -> cython.bint:
-    if (initial["ip"] & 0xFFFF) < 0xFE00:
-        return False
-    state.regs.ip = _pop16_concrete(state)
-    state.regs.sp = (
-        state.solver.eval(state.regs.sp) + (insn_bytes[idx + 1] | (insn_bytes[idx + 2] << 8))
-    ) & 0xFFFF
     return True
 
 
@@ -707,12 +666,9 @@ _MANUAL_FLOW_HANDLERS_8616: dict[cython.longlong, _ManualFlowHandler8616] = {
     0xEB: _manual_flow_jmp_short_8616,
     0xEA: _manual_flow_jmp_far_8616,
     0x9A: _manual_flow_call_far_8616,
-    0xE8: _manual_flow_call_near_8616,
     0xCD: _manual_flow_int_8616,
     0xCC: _manual_flow_int3_8616,
     0xCB: _manual_flow_retf_8616,
-    0xC3: _manual_flow_ret_8616,
-    0xC2: _manual_flow_ret_imm_8616,
     0xCA: _manual_flow_retf_imm_8616,
     0xCF: _manual_flow_iret_8616,
     0xFF: _manual_flow_ff_8616,
@@ -1162,7 +1118,7 @@ def discover_moo_files(root: Path, opcodes: object = None) -> object:
     if root.is_file():
         return [root]
     selected = {op.lower() for op in iter(opcodes)} if opcodes else None
-    files = sorted(tuple(root.glob("*.MOO*")))
+    files = sorted(root.glob("*.MOO*"))
     if selected is None:
         return files
     return [path for path in iter(files) if opcode_name_for_path(path).lower() in selected]

@@ -104,7 +104,9 @@ def architectural_offset(
     ty = _type_for(width)
     if domain is ControlAddressDomain.ARCHITECTURAL_OFFSET:
         if isinstance(linear, int):
-            return linear & ((1 << width.value) - 1)
+            offset = linear & ((1 << width.value) - 1)
+            # A symbolic stack store needs an expression even for a known IP.
+            return offset if isinstance(cs, int) else constant(offset, ty)
         return linear.cast_to(ty)
     if isinstance(linear, int) and isinstance(cs, int):
         return (linear - ((cs & 0xFFFF) << 4)) & ((1 << width.value) - 1)

@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from inertia.frontend.x86_16.coverage_manifest import COMPARE_VERIFIED_MOO_OPCODES
-
 from inertia.frontend.x86_16.verification_80286 import (
     REPO_ROOT,
     load_moo_cases,
@@ -493,7 +492,7 @@ def test_verify_80286_high_ip_register_call_pushes_architectural_return() -> Non
 
 
 def test_verify_80286_high_ip_relative_call_pushes_architectural_return() -> None:
-    """Push the architectural return IP when a relative call is mirrored below FE00h."""
+    """Push the architectural return IP for a high-IP relative call."""
     case = load_moo_cases(_moo("E8"))[1][3]
 
     result = verify_case(case, opcode="E8")
@@ -502,7 +501,7 @@ def test_verify_80286_high_ip_relative_call_pushes_architectural_return() -> Non
 
 
 def test_verify_80286_high_ip_near_return_uses_unrelocated_stack_target() -> None:
-    """Preserve the absolute popped target when a near return is mirrored below FE00h."""
+    """Preserve the absolute popped target for a high-IP near return."""
     case = load_moo_cases(_moo("C3"))[1][177]
 
     result = verify_case(case, opcode="C3")
@@ -640,3 +639,22 @@ def test_update_passed_cache_adds_new_passing_opcodes(tmp_path):
 
     assert updated == {"00", "60"}
     assert cache.read_text().splitlines() == ["00", "60"]
+
+
+def test_native_step_keeps_guest_ip_for_hooked_and_wrapping_calls() -> None:
+    """The instruction stream owns IP, including addresses occupied by angr hooks."""
+    from inertia.frontend.x86_16.verification_80286 import _concrete_word, _make_project, _step_with_bytes
+
+    project = _make_project()
+    assert project.is_hooked(0xFE00)
+    for ip in (0xFE00, 0xFE48, 0xFFFF):
+        state = project.factory.blank_state(addr=ip)
+        state.regs.cs = 0
+        state.regs.ss = 0
+        state.regs.sp = 0x300
+        original_jumpkind = state.history.jumpkind
+        result = _step_with_bytes(project, state, bytes.fromhex("e8 05 00"))
+        assert result.addr == (ip + 8) & 0xFFFF
+        assert _concrete_word(result, 0x2FE) == (ip + 3) & 0xFFFF
+        assert state.history.jumpkind == original_jumpkind
+    assert project.is_hooked(0xFE00)

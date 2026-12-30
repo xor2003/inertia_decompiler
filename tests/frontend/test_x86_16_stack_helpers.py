@@ -715,3 +715,21 @@ def test_loader_far_call_retains_symbolic_segment_in_control_target():
     # to the composed control target rather than stack-address arithmetic.
     emit_far_jump16(emu, Coordinate(0x1234), Coordinate(0x5678))
     assert emu.irsb.next.value == (0x1234 << 4) + 0x5678
+
+
+@pytest.mark.parametrize("width", [16, 32])
+def test_native_saved_offset_preserves_expression_type(width):
+    """Mixed symbolic execution must store a typed, wrapped IP without reading CS."""
+    from pyvex.lifting.util import Type
+
+    from inertia.frontend.x86_16.control_coordinates import ControlWidth, architectural_offset
+
+    def constant(value, ty):
+        return value, ty
+
+    args = (ControlWidth(width), constant)
+    domain = ControlAddressDomain.ARCHITECTURAL_OFFSET
+    next_address = (1 << width) + 2
+    expected_type = Type.int_16 if width == 16 else Type.int_32
+    assert architectural_offset(next_address, object(), *args, domain=domain) == (2, expected_type)
+    assert architectural_offset(next_address, 0xACED, *args, domain=domain) == 2
