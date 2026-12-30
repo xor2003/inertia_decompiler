@@ -60,3 +60,15 @@ def test_missing_write_changes_one_operand_without_changing_native_input() -> No
     assert ax["native_storage"] == "proven"
     assert ax["replay_storage"] == "unknown_refuse"
     assert di["native_storage"] == di["replay_storage"] == "proven"
+
+@pytest.mark.parametrize(("intervening", "expected"), [("", 0x1000), ("b001", None)])
+def test_call_candidate_is_not_a_storage_proof(intervening, expected) -> None:
+    """A partial write after a call kills even a hypothetical AX result."""
+    after = bytes.fromhex(intervening + "3d0a00 7401 c3 c3")
+    body = b"\xe8" + len(after).to_bytes(2, "little") + after
+    image = body + bytes.fromhex("8b07 c3")
+    project = _build_project_from_bytes(image, base_addr=0x1000, entry_point=0x1000)
+    report = inspect_range(project, 0x1000, 0x1000 + len(body))
+    query, = report["queries"]
+    assert query["native_storage"] == query["replay_storage"] == "unknown_refuse"
+    assert query["call_candidate"] == expected

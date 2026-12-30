@@ -19,7 +19,10 @@ from typing import Any, TypedDict, cast
 from capstone import CS_GRP_JUMP, CsInsn
 from capstone.x86_const import X86_INS_CMP, X86_INS_JMP, X86_INS_TEST, X86_OP_REG
 
-from inertia.alias.condition_register_definition import resolve_condition_register_storage_8616
+from inertia.alias.condition_register_definition import (
+    resolve_condition_register_definition_8616,
+    resolve_condition_register_storage_8616,
+)
 from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict8616
 from inertia.cli.real16_declared_project import build_declared_project_8616
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
@@ -48,6 +51,7 @@ class Query(TypedDict):
     preserved_calls: list[int]
     native_storage: str
     replay_storage: str
+    call_candidate: int | None
 
 
 class Instruction(TypedDict):
@@ -109,6 +113,29 @@ def _storage(
     ).verdict
 
 
+def _call_candidate(
+    inv: RegisterSourceBlockInventory8616, producer: int, reg: str, size: int,
+    native: RegisterReachingSourceVerdict8616, preserved: list[int],
+) -> int | None:
+    """Locate a unique call whose hypothetical result reaches a refused comparison.
+
+    Ask the definition solver to treat only non-preserved calls as
+    potential definitions. Any intervening write kills the candidate.
+    Neither the result role nor its C representation is inferred here.
+    """
+    if native is RegisterReachingSourceVerdict8616.PROVEN:
+        return None
+    calls = frozenset(
+        row.address for block in inv.blocks for row in cast(tuple[Any, ...], block.instructions)
+        if is_x86_16_call_mnemonic_8616(row.mnemonic) and row.address not in preserved
+    )
+    if not calls:
+        return None
+    return resolve_condition_register_definition_8616(
+        inv, instruction_addr=producer, register=reg, size=size, candidate_addrs=calls,
+    ).instruction_addr
+
+
 def inspect_range(
     project: object, start: int, end: int, *, omit_writes: frozenset[int] = frozenset(),
 ) -> Report:
@@ -145,6 +172,7 @@ def inspect_range(
                 ) if omit_writes.intersection(writes) else native
                 report["queries"].append(Query(
                     producer=compare.address, branch=branch.address, register=reg, size=size,
+                    call_candidate=_call_candidate(inv, compare.address, reg, size, native, preserved),
                     writes=writes, preserved_calls=preserved, native_storage=native.value, replay_storage=replay.value,
                 ))
     return report
@@ -167,6 +195,7 @@ class Batch(TypedDict):
     incomplete: list[str]
     unknown_effects_by_opcode: Counter[int]
     refusals_by_register: Counter[str]
+    call_candidates_by_register: Counter[str]
 
 
 def _scan(binary: Path, declared: Path, omit_writes: frozenset[int] = frozenset()) -> Cell:
@@ -201,11 +230,16 @@ def _record(batch: Batch, name: str, cell: Cell) -> None:
         for query in report["queries"]:
             if query["native_storage"] != RegisterReachingSourceVerdict8616.PROVEN.value:
                 batch["refusals_by_register"][query["register"]] += 1
+            if query["call_candidate"] is not None:
+                batch["call_candidates_by_register"][query["register"]] += 1
 
 
 def _batch() -> Batch:
     """Allocate independent counters for a scan."""
-    return Batch(cells={}, incomplete=[], unknown_effects_by_opcode=Counter(), refusals_by_register=Counter())
+    return Batch(
+        cells={}, incomplete=[], unknown_effects_by_opcode=Counter(),
+        refusals_by_register=Counter(), call_candidates_by_register=Counter(),
+    )
 
 
 def scan_matrix(root: Path) -> Batch:
