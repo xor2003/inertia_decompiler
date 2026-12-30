@@ -123,3 +123,26 @@ def test_mutated_value_metaclass_equality_is_never_called() -> None:
 
     Local.A._value_ = Foreign()
     assert not owner._standard_enum_repr_8616(Local.A)
+
+
+def test_enum_purity_visits_each_member_once_per_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shared enum leaves are rechecked for each independent ordering decision."""
+    class Mode(StrEnum):
+        READ = "read"
+        WRITE = "write"
+
+    seen = []
+    original = owner._standard_enum_repr_8616
+
+    def observe(value: object) -> bool:
+        seen.append(value)
+        return original(value)
+
+    monkeypatch.setattr(owner, "_standard_enum_repr_8616", observe)
+    items = [(i, (Mode.READ, Mode.WRITE)) for i in range(32)]
+    assert owner._pure_mapping_atoms_8616(items)
+    assert seen == [Mode.WRITE, Mode.READ]
+    seen.clear()
+    monkeypatch.setattr(Mode.WRITE, "_value_", object())
+    assert not owner._pure_mapping_atoms_8616(items)
+    assert seen == [Mode.WRITE]

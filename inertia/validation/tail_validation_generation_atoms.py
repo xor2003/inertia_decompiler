@@ -143,6 +143,13 @@ def _pure_mapping_atoms_8616(items: object) -> cython.bint:
             continue
         if item is None or item_type is bool or item_type is int or item_type is str:
             continue
+        # The pending graph retains its leaves. Reuse a member proof only
+        # within this scan, before any user repr can run. Distinct members
+        # of one enum can have different value representations.
+        seen.add(id(item))
+        if len(seen) == seen_count:
+            continue
+        seen_count = len(seen)
         if not _standard_enum_repr_8616(item):
             return False
     return True
