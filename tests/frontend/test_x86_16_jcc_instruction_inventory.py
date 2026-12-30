@@ -5,8 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from angr.analyses.decompiler.structured_codegen.c import CFunctionCall
-import inertia.postprocess.decompiler_postprocess_jcc as decompiler_postprocess_jcc
 
+import inertia.postprocess.decompiler_postprocess_jcc as decompiler_postprocess_jcc
 from inertia.frontend.x86_16.frontend_function_instructions import (
     FunctionInstructionInventory8616,
     FunctionInstructionInventoryStatus8616,
@@ -25,6 +25,7 @@ class _Instruction:
 
     def __init__(self, address: int, mnemonic: str) -> None:
         self.address = address
+        self.size = 2
         self.mnemonic = mnemonic
         self.operands = (_Operand(),) if mnemonic == "call" else ()
 
@@ -96,12 +97,15 @@ def test_complete_inventory_skips_linear_instruction_rescue(monkeypatch) -> None
         lambda project, *, function_entry: _inventory(call, guard, complete=True),
     )
 
-    def refuse_linear_rescue(*args: object, **kwargs: object) -> tuple[object, ...]:
-        raise AssertionError("complete frontend evidence must bypass linear rescue")
+    rescue_calls: list[int] = []
+
+    def refuse_linear_rescue(project: object, addr: int, **kwargs: object) -> tuple[object, ...]:
+        rescue_calls.append(addr)
+        return ()
 
     monkeypatch.setattr(
         decompiler_postprocess_jcc,
-        "_linear_insns_before_addr_8616",
+        "decoded_block_instructions_8616",
         refuse_linear_rescue,
     )
     codegen = _Codegen()
@@ -110,6 +114,7 @@ def test_complete_inventory_skips_linear_instruction_rescue(monkeypatch) -> None
         _project(), codegen, 0x1002
     )
 
+    assert rescue_calls == []
     assert isinstance(result, CFunctionCall)
 
 
@@ -120,24 +125,21 @@ def test_incomplete_inventory_keeps_linear_instruction_rescue(monkeypatch) -> No
     monkeypatch.setattr(
         decompiler_postprocess_jcc,
         "collect_function_instruction_inventory_8616",
-        lambda project, *, function_entry: _inventory(call, complete=False),
+        lambda project, *, function_entry: _inventory(guard, complete=False),
     )
     rescue_calls: list[int] = []
 
     def linear_rescue(
-        project: object,
-        codegen: object,
-        ins_addr: int,
-        *,
-        max_bytes: int = 0x800,
+        project: object, addr: int, *, num_inst: int, opt_level: int
     ) -> tuple[object, ...]:
-        del project, codegen, max_bytes
-        rescue_calls.append(ins_addr)
-        return call, guard
+        del project
+        rescue_calls.append(addr)
+        assert (num_inst, opt_level) == (1, 0)
+        return (call,)
 
     monkeypatch.setattr(
         decompiler_postprocess_jcc,
-        "_linear_insns_before_addr_8616",
+        "decoded_block_instructions_8616",
         linear_rescue,
     )
     codegen = _Codegen()
@@ -147,4 +149,4 @@ def test_incomplete_inventory_keeps_linear_instruction_rescue(monkeypatch) -> No
     )
 
     assert isinstance(result, CFunctionCall)
-    assert rescue_calls == [0x1002]
+    assert rescue_calls == [0x1000]

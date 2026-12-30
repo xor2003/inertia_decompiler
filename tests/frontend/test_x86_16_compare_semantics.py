@@ -3,11 +3,29 @@ from __future__ import annotations
 import contextlib
 
 import angr
+import pytest
 import pyvex
 from angr import options as o
+from angr.engines.vex.heavy import dirty
+from archinfo import ArchX86
+
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.frontend.x86_16.control_coordinates import ControlAddressDomain
-from archinfo import ArchX86
+from inertia.frontend.x86_16.lift_86_16 import Lifter86_16
+from inertia.frontend.x86_16.patch_dirty import _default_in
+
+
+@pytest.fixture(scope="module", autouse=True)
+def registered_real_mode_lifter() -> None:
+    """Require the real-mode lifter independently of test collection order."""
+    assert Lifter86_16 in pyvex.lifting.lifters[Arch86_16().name]
+
+
+def _check_instruction_step(simgr: angr.SimulationManager) -> None:
+    """Expose execution errors before checking the successor count."""
+    if simgr.errored:
+        simgr.errored[0].reraise()
+    assert len(simgr.active) == 1, simgr
 
 
 def _run_one_instruction(arch, code: bytes, ax: int = 0x125A, di: int = 0x200):
@@ -31,7 +49,7 @@ def _run_one_instruction(arch, code: bytes, ax: int = 0x125A, di: int = 0x200):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -57,7 +75,7 @@ def _run_one_instruction_with_flags(arch, code: bytes, ax: int, flags: int, dx: 
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -80,7 +98,7 @@ def _run_loop_instruction(arch, code: bytes, cx: int, flags: int = 0):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -103,7 +121,7 @@ def _run_jcc_instruction(arch, code: bytes, *, cx: int = 0, flags: int = 0):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -144,7 +162,7 @@ def _run_one_instruction_with_regs(arch, code: bytes, regs: dict[str, int]):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -169,7 +187,7 @@ def _run_xlat_instruction(arch, code: bytes, table: bytes, bx: int = 0x220, ax: 
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -200,7 +218,7 @@ def _run_movs_instruction(arch, code: bytes, src: bytes, si: int = 0x220, di: in
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -260,7 +278,7 @@ def _run_load_instruction(arch, code: bytes, mem: bytes, si: int = 0x220):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -305,7 +323,7 @@ def _run_scan_instruction(arch, code: bytes, ax: int, mem: bytes, di: int = 0x20
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -347,7 +365,7 @@ def _run_cmps_instruction(
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -379,7 +397,7 @@ def _run_far_load_instruction(code: bytes, si: int = 0x220):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -401,7 +419,7 @@ def _run_iret_instruction(code: bytes, sp: int = 0x300):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     block = project.factory.block(0x100, num_inst=1, insn_bytes=code)
     return simgr.active[0], block
 
@@ -429,7 +447,7 @@ def _run_control_flow_instruction(
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -470,7 +488,7 @@ def _run_stack_instruction(arch, code: bytes, regs: dict[str, int], stack: bytes
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -508,7 +526,7 @@ def _run_pop_rm16_instruction(code: bytes, sp: int = 0x300, bx: int = 0x220):
 
     simgr = project.factory.simgr(state)
     simgr.step(num_inst=1, insn_bytes=code)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     return simgr.active[0]
 
 
@@ -1276,7 +1294,7 @@ def test_jmpf_ptr16_16_preserves_segment_and_executes_linear_target():
     assert state.solver.eval(state.regs.sp) == 0x300
     simgr = state.project.factory.simgr(state)
     simgr.step(num_inst=1)
-    assert len(simgr.active) == 1
+    _check_instruction_step(simgr)
     target_state = simgr.active[0]
     assert target_state.addr == target_linear + 3
     assert target_state.solver.eval(target_state.regs.ax) == 0xABCD
@@ -1365,6 +1383,12 @@ def test_into_branches_to_interrupt_vector_when_overflow_set():
     assert state.addr == 0xF004
 
 
+@pytest.fixture
+def disconnected_input_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the DOS no-device contract even when compatibility setup has not run."""
+    monkeypatch.setattr(dirty, "x86g_dirtyhelper_IN", _default_in)
+
+
 def _assert_same_in_effect(code16: bytes, code32: bytes, *, regs: dict[str, int], expected_ax: int):
     state32 = _run_one_instruction_with_regs(ArchX86(), code32, regs)
     state16 = _run_one_instruction_with_regs(Arch86_16(), code16, regs)
@@ -1375,14 +1399,17 @@ def _assert_same_in_effect(code16: bytes, code32: bytes, *, regs: dict[str, int]
     assert state32.solver.eval(state32.regs.ip) == state16.solver.eval(state16.regs.ip)
 
 
+@pytest.mark.usefixtures("disconnected_input_port")
 def test_in_al_dx_matches_upstream_x86_vex_effect():
     _assert_same_in_effect(b"\xec", b"\xec", regs={"ax": 0x12AA, "dx": 0x0040}, expected_ax=0x12FF)
 
 
+@pytest.mark.usefixtures("disconnected_input_port")
 def test_in_al_imm8_matches_upstream_x86_vex_effect():
     _assert_same_in_effect(b"\xe4\x40", b"\xe4\x40", regs={"ax": 0x12AA}, expected_ax=0x12FF)
 
 
+@pytest.mark.usefixtures("disconnected_input_port")
 def test_insb_advances_di_and_writes_byte():
     state = _run_control_flow_instruction(
         b"\x6c",
@@ -1393,6 +1420,7 @@ def test_insb_advances_di_and_writes_byte():
     assert state.solver.eval(state.memory.load(0x200, 1)) == 0xFF
 
 
+@pytest.mark.usefixtures("disconnected_input_port")
 def test_insw_advances_di_by_word():
     state = _run_control_flow_instruction(
         b"\x6d",
