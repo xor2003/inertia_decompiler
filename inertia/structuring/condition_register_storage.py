@@ -23,6 +23,7 @@ from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict
 from inertia.ir.condition_ir import ConditionIR
 from inertia.lowering.gp_register_state import runtime_gp_name_for_variable_8616, runtime_gp_state_expr_8616
 
+from .condition_effective_address import folded_effective_offset_8616
 from .condition_entry_copy import loop_entry_copy_write_8616
 from .condition_register_expression import condition_register_inventory_8616
 
@@ -135,11 +136,11 @@ def materialized_register_storage_8616(
         return None
     identity = logical_register_identity_8616(condition, register, size, bind)
     census = _storage_write_census_8616(index, offset, size, bind, consumption, identity)
-    if census is None:
-        return None
     inventory = condition_register_inventory_8616(project, codegen)
     if inventory is None:
         return None
+    if census is None:
+        return folded_effective_offset_8616(codegen, inventory, condition, register, size, bind)
     carrier, writes = census
     entry_write = loop_entry_copy_write_8616(codegen, inventory, carrier.variable, register, size, condition.block_addr)
     if entry_write is not None:

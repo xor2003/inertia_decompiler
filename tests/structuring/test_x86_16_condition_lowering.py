@@ -956,3 +956,47 @@ def test_runtime_register_guard_requires_proven_call_preservation(monkeypatch, d
         assert view is not None and view.register_name == "di"
     else:
         assert expression is None
+
+
+@pytest.mark.parametrize(("encoding", "base", "expected"), [
+    ("8d46ec", "ebp", 0xffec),
+    ("8d4704", "ebx", 4),
+    ("8d46ec", "ebx", None),
+    ("8d46ec45", "ebp", None),
+    ("8d46ec40", "ebp", None),
+    ("8d46ece81000", "ebp", None),
+    ("8d56ec", "ebp", None),
+    ("8b46ec", "ebp", None),
+    ("8d42ec", "ebp", None),
+    ("668d46ec", "ebp", None),
+])
+def test_folded_lea_guard_requires_an_unchanged_runtime_base(monkeypatch, encoding, base, expected):
+    """A LEA offset is a wrapping word, never the stack contents or a host address."""
+    from angr.analyses.decompiler.structured_codegen.c import CTypeCast
+
+    from inertia.lowering.gp_register_state import runtime_gp_expression_view_8616, runtime_gp_state_expr_8616
+
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    state = runtime_gp_state_expr_8616(base, codegen=codegen, function_addr=REACH_FUNC_ADDR)
+    write = CAssignment(state, CConstant(4, SimTypeLong(False), codegen=codegen), codegen=codegen)
+    codegen.cfunc.statements = CStatements([write], codegen=codegen)
+    data = bytes.fromhex(encoding)
+    compare = REACH_FUNC_ADDR + len(data)
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (REACH_FUNC_ADDR, (), data + bytes.fromhex("3bc77402")),
+    ))
+    fact = ConditionIR("eq", IRValue(MemSpace.REG, name="ax", size=2), IRValue(MemSpace.REG, name="di", size=2),
+                       producer_insn=compare, src_insn=compare + 2, block_addr=REACH_FUNC_ADDR)
+    result = materialize_reaching_register_projection_8616(fact.lhs, fact, project, codegen)
+    if expected is None:
+        assert result.expression is None
+        return
+    assert result.stats.materialized_count == 1 and not result.stats.failure_count
+    offset = result.expression
+    assert isinstance(offset, CTypeCast) and isinstance(offset.dst_type, SimTypeShort)
+    assert offset.dst_type.signed is False
+    assert isinstance(offset.expr, CBinaryOp) and offset.expr.op == "Add"
+    assert isinstance(offset.expr.lhs, CConstant) and offset.expr.lhs.value == expected
+    view = runtime_gp_expression_view_8616(offset.expr.rhs)
+    assert view is not None and view.register_name == base[1:]
