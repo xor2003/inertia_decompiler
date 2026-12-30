@@ -1180,6 +1180,7 @@
     "tests/structuring/test_x86_16_tagged_terminal_return_values.py",
     "tests/integration/test_x86_16_tail_callsite_inventory.py",
     "tests/validation/test_x86_16_tail_validation.py",
+    "tests/validation/test_stack_byte_locations.py",
     "tests/validation/test_x86_16_tail_validation_alias_cycles.py",
     "tests/validation/test_x86_16_tail_validation_fingerprint.py",
     "tests/validation/test_x86_16_tail_validation_generation_atoms.py",

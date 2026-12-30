@@ -106,7 +106,7 @@ __all__ = [
 ]
 
 
-TAIL_VALIDATION_FINGERPRINT_VERSION: cython.longlong = 40
+TAIL_VALIDATION_FINGERPRINT_VERSION: cython.longlong = 41
 _SUB_TARGET_RE = re.compile(r"^(?:sub_|0x)(?P<addr>[0-9a-fA-F]+)$")
 log: logging.Logger = logging.getLogger(__name__)
 _EXPR_FINGERPRINT_CACHE_LIMIT_8616 = 500000
@@ -1906,6 +1906,54 @@ def _indexed_deref_bridge_offset_8616(node: Any, operand: Any) -> int | None:
     return bridged if isinstance(bridged, int) else None
 
 
+@cython.ccall
+def stack_word_byte_locations_8616(node: object) -> tuple[str, ...]:
+    """Locate each byte of a stack word using its owner's machine BP projection."""
+    owner = node
+    delta = 0
+    if isinstance(node, CVariableField) and not node.var_is_ptr:
+        owner = node.variable
+        delta = node.field.offset
+        if type(delta) is not int or delta < 0 or _stack_field_width_bytes_8616(node.field, node.codegen) != 2:
+            return ()
+    elif not isinstance(node, CVariable) or not isinstance(node.variable_type, SimTypeShort):
+        return ()
+    if not isinstance(owner, CVariable) or not isinstance(owner.variable, SimStackVariable):
+        return ()
+    variable = owner.variable
+    if variable.base != "bp" or type(variable.size) is not int or delta + 2 > variable.size:
+        return ()
+    if owner is node and variable.size != 2:
+        return ()
+    start = machine_bp_offset_for_stack_variable_8616(owner.codegen, variable)
+    if start is None or start + delta + 1 >= 0:
+        return ()
+    return (
+        _stack_slot_fingerprint_from_slot_8616(start + delta, 1),
+        _stack_slot_fingerprint_from_slot_8616(start + delta + 1, 1),
+    )
+
+
+def _addressed_word_byte_8616(node: CIndexedVariable) -> str | None:
+    """Keep the access width when indexing a byte pointer to a word or word field."""
+    pointer = node.variable
+    if not isinstance(pointer, CTypeCast) or not isinstance(pointer.dst_type, SimTypePointer):
+        return None
+    pointee = pointer.dst_type.pts_to
+    if not isinstance(pointee, SimTypeChar) or pointee.size != 8:
+        return None
+    address = pointer.expr
+    if not isinstance(address, CUnaryOp) or address.op != "Reference":
+        return None
+    if not isinstance(node.index, CConstant) or pointer.dst_type.offset != 0:
+        return None
+    index = node.index.value
+    if type(index) is not int or index not in (0, 1):
+        return None
+    lanes = stack_word_byte_locations_8616(address.operand)
+    return lanes[index] if lanes else None
+
+
 def _stack_indexed_location_fingerprint_8616(node: object, project: object | None = None) -> object:
     def _impl() -> object:
         dynamic_near_pointer: object
@@ -1917,6 +1965,9 @@ def _stack_indexed_location_fingerprint_8616(node: object, project: object | Non
                 node = node.expr
         if not isinstance(node, CIndexedVariable):
             return None
+        byte_location = _addressed_word_byte_8616(node)
+        if byte_location is not None:
+            return byte_location
         base, index = _indexed_base_index_normalized_8616(node)
         index_value = _c_constant_int_value(index)
         codegen = _dynamic_tail_validation_getattr_8616(node, "codegen", None)

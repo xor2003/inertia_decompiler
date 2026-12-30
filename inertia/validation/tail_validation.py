@@ -145,6 +145,7 @@ from .tail_validation_fingerprint import (
     _target_abi_type_size_bytes_8616,
     _wrap_not_fingerprint,
     build_x86_16_contextual_call_fingerprints,
+    stack_word_byte_locations_8616,
 )
 from .tail_validation_generation import (
     TailValidationSummaryInputGeneration8616,
@@ -4929,7 +4930,9 @@ def _record_expr_locations(
     if isinstance(node, CUnaryOp):
         observed_locations.add(_location_fingerprint(node, project))
         if node.op == "Reference":
-            observed_locations.address_exposed_locations.add(_location_fingerprint(node.operand, project))
+            exposed = cast(set[object], observed_locations.address_exposed_locations)
+            exposed.add(_location_fingerprint(node.operand, project))
+            exposed.update(stack_word_byte_locations_8616(node.operand))
         _record_expr_locations(node.operand, project, observed_locations)
         return
     if isinstance(node, CBinaryOp):
