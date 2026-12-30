@@ -31,12 +31,15 @@ compare=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools.d
 The final masks retain all 577 verdicts. Seven cells remain incomplete.
 GP50 closes the ten test failures by initializing the native frontend
 and comparing CFGFast with exact function ranges. See GP50 in known
-issues for the two fresh DOS runs and the 14/19 char_boundaries
-selector reproducer. The first failed call is 0x23b8. Compare with
+issues for the two GP50 DOS runs and the original char_boundaries
+selector reproducer. Compare with
 long_shift below using the same budgets.
 GP51 (8f17c462f) reduces successful char_boundaries call work by 3863.
 The failed site is unchanged. See gp51/char and gp51-preflight-dos under
 the same evidence root. All 14 function results match GP50 or GP48.
+GP52 (9ea94ac4d) reaches 15/19. Call 0x23b8 now succeeds. The first
+failed attempt is 0x23d0. See gp52/char and gp52-covered-dos. The
+first seven long_shift calls cost 73847 and 0x234d still hits 20001.
 
 ```bash
 cell=char_boundaries-bc31-small

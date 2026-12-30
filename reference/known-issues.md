@@ -1,5 +1,37 @@
 # Known issues and acceptance blockers
 
+### GP52 fully covered caller fetches, 30 December 2026
+
+9ea94ac4d avoids duplicating the current fetched spans in a private
+feasibility scratch manifest only when a single actual native interval
+covers every fetched byte. This uses the tracked exact bounds at each
+crossing. Gaps, malformed extents, foreign containers and later outside
+fetches keep the full copy. The original receipts remain intact. The
+scratch effect injection tests now use the existing source loader,
+since intra-module compiled calls bypass their hooks (also reproduced
+on GP51). An independent installed test checks the copy budget directly.
+
+In .cache/agent-tool-output/cov-1224/gp52, the char, long and mix
+per-site verdicts and work agree with their source-* counterparts.
+Relative to GP51, char_boundaries uses 109727 instead of 116064 units
+for the same first 14 calls. 0x23b8 succeeds in 16900 units and the
+shared limit stops 0x23d0 after 2782 units (15/19). long_shift uses
+73847 instead of 75878 for seven calls. The 20000 local limit still
+stops 0x234d. The mixwidth selector still refuses. No limits changed.
+
+70 focused source checks and 429 tests in each compiled environment
+passed, including the explicit source instrumentation tests (gp36/
+resume.doatmQ for the initial run with four compiled failures,
+resume.MBzwVR and resume.HexPTX for the final runs). Scoped lint still
+fails. Normalized Ruff and ty diagnostics on the production change
+match the baseline. Full gates pending.
+
+gp52-covered-dos preserves the fresh bc31-small runs. All 14 function
+payloads, partial payloads and tail results match GP51. The control
+enum_union_overlay rebuilt and matched DOS stdout and exit 255 with
+conditional proof. Both other mains still fail IR selector budgets.
+All suite exits are 1. No promotion.
+
 ### GP51 prefix capture preflight, 30 December 2026
 
 8f17c462f accounts for the one-use handoff and mandatory native rebinding
