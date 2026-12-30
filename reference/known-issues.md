@@ -1,5 +1,38 @@
 # Known issues and acceptance blockers
 
+### GP43 whole native blocks within one census, 30 December 2026
+
+`2f6d5f1be` shares detached frozen IR blocks across scratch paths
+of one census. Each selection owns its block dictionary. A fresh
+request still checks the current source and producer key. Only the
+same projection can supply whole rows. Partial and terminal requests
+continue to detach their own rows. No effects or proof verdicts are
+published by this cache.
+
+Local evidence under `.cache/agent-tool-output/cov-1224/` uses gp36/
+for captured runs. The new unit test failed in resume.NwsUWe, then
+23 passed in resume.FO7bcw. Staged and installed Cython each passed
+161 tests (resume.tilZRa and resume.8ljdu2). The changed type/doc
+check passed. lint-iteration remains red with 22 existing Ruff findings.
+ty reports 608 diagnostics across the two production modules, down
+from 616 (gp43/tybase and tynew). No broad gates run.
+
+On installed long_shift-bc31-small main, gp43/pair.py with FRESH_ROWS=1
+and then normal selection (gp43/fresh and reuse, resume.zLifoq)
+retained 5/13 and 6/13 records. The fifth call fell from 19750 to
+16979 units. The sixth at 0x2305 fits at 19943. At 0x2329 the local
+20000 limit still refuses and the shared selector budget still fails.
+The two repeated whole selections cost 3 units each on hits instead of
+224 and 530. These are logical charges. Pointer_ops main entry projections
+still passed twice in both modes (resume.vAZCD9 and resume.vcKQ7c),
+with no measured wall-time improvement on the loaded host.
+
+KvikDOS original returned the expected 255 (resume.qNlUBp).
+gp43-rows-dos/ exited 1 after 110.80 s (resume.qe9anR). All five
+validation failures, payloads and tail results match GP42 (resume.pxndYH).
+Main still refused Alias consumption with unknown IR evidence.
+No rebuild or additional acceptance.
+
 ### GP42 detached nested feasibility, 30 December 2026
 
 `2487da9b8` keeps a universal leaf's simulated exits per parent CALL

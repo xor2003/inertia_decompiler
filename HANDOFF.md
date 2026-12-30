@@ -197,11 +197,12 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP42 (`2487da9b8`) reached 5/13 calls on installed long_shift
-   main, still 4/13 in the isolated checkout. Inspect 0x2305 next.
-   Run the entry probe above for the shared selector budget. Local
-   gp42/pair.py compares fresh nested feasibility (FRESH_CHILD=1)
-   and normal lookup. See known issues for the measured units.
+2. GP43 (`2f6d5f1be`) reached 6/13 calls on installed long_shift
+   main. Run the entry probe above. Use gp43/pair.py with and without
+   FRESH_ROWS=1 for the detached block control. Inspect 0x2329 next,
+   separating repeated feasibility work from native copy work. The
+   local and shared budgets still refuse. All five DOS validation
+   failures match GP42. See known issues for measurements.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
