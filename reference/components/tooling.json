@@ -58,6 +58,7 @@
     "tools/dev/tests/test_navigation_tasks.py",
     "tools/dev/tests/test_parallel_job_defaults.py",
     "tools/dev/tests/test_prefork_job_pool.py",
+    "tools/dev/tests/test_repro_condition_registers.py",
     "tools/dev/tests/test_repro_near_call_stack_effect.py",
     "tools/dev/tests/test_pytest_directory_cache.py",
     "tools/dev/tests/test_pytest_dynamic_schedule.py",
