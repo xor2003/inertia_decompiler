@@ -15,6 +15,16 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Fast comparison replay
 
+GP57 (433a08fb7) rechecks ordinary leaf writes and consumes a current
+feasibility transfer only after full materialization. The installed
+char_boundaries trace in gp57/installed-char.json reaches 15/19.
+Successful local work is 117782. The first refusal at 0x23d0 now has
+9286 units available. The other two probes remain at their GP56 sites.
+See known issues for comparisons and exact logs. The next candidate is
+caller binding and simulation. The caller fusion gate needs more than
+205 rows with the measured 188 producers. Most caller blocks are shorter.
+Any amortization must detect changes at callback boundaries.
+
 GP55–56 (ccd4c42c5) retains alternating native projections within one
 census and bounds optional repeated CALL retries. See known issues for
 the negative controls, the deferred work and four DOS runs. Use

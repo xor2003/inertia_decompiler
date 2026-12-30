@@ -11388,3 +11388,37 @@ char_boundaries. All match. The former two rebuilt and matched stdout
 and exit 255 conditionally. The latter two failed decompilation, with
 five and one validation failures respectively. All four suite exits
 were 1 and full_program_accepted was false for each.
+
+### GP57 ordinary leaf transfer after full materialization, 30 December 2026
+
+433a08fb7 retains the exact intervals of ordinary stores in scratch call
+simulation. An unaccounted store, nested frame or service prevents their
+use for ordinary transfer. A caller has to have materialized every row of
+the same universal leaf in this census first. An exact current feasibility
+crossing then provides detached exits only after every write is disjoint
+from the current manifest. A miss keeps ordinary simulation and refusal
+attribution. Callsite authentication and return reconciliation still run.
+
+Under .cache/agent-tool-output/cov-1224, gp36/resume.2NpPdH is the red
+leaf test. resume.MsSNBQ exposed three incomplete call mocks. Two further
+boot mock failures also reproduce on the parent (resume.2wbgkE).
+resume.mIWCpy reports 635 compiled tests passed and 12 skipped (missing
+canonical BITNBR input). resume.pKyayy adds 66 passing boot and interrupt
+tests. The installed subset passed 106 tests (resume.P3x11G). Scoped
+lint-iteration still exits 2 on existing issues. The 19 Ruff diagnostics
+are unchanged and ty reports 498 instead of 500. No full quality gate claim.
+
+Compare gp56 and gp57 installed-{char,long,mix}.json. For every successful
+census the function, callsite and five fact counts match. char_boundaries
+successful local units drop from 125856 to 117782. Call 0x23d0 still
+fails on shared work (128001 of 128000) after 9286 local units instead
+of 2782. The other totals remain 73847 and 34515. This does not establish
+a wall-time speedup. gp57/long.cross and char.cross are exploratory
+source probes. Only char showed matching scratch states on repeated calls.
+
+gp57-crossing-dos and gp36/resume.ITsSoA retain the four installed runs
+and comparison with GP56. All 16 function statuses, payloads, partial
+payloads and tail validations match. mixed_width_compare and
+enum_union_overlay rebuilt with matching stdout and exit 255 conditional
+on their declarations. long_shift and char_boundaries failed decompilation.
+All four suite exits were 1. No unconditional acceptance.
