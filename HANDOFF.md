@@ -203,8 +203,9 @@ minute, red test, fix at the owning layer, green test, then the cell.
    GP45 (`e5644f4fe`) reduced native map comparisons at 0x2329 from
    13 to 7. The 19-block terminal cone is linear, with eight proven
    dead exits into other blocks (gp45/cfg2.py). Preserve these edges.
-   Budget refusal remains at 20001. Inspect repeated transfer of nested
-   callee rows under the same incoming state next. See known issues for
+   Budget refusal remains at 20001. GP46 (`4d32d6639`) reduced nested
+   work from 743 to 538 on repeated visits. Inspect the whole-selection
+   lookup at _censused_callee_blocks_cover_8616 (gp46/ids.py). See known issues for
    the mixed LOAD/CALL cutoff regression and DOS controls.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).

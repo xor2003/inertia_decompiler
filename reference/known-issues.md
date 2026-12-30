@@ -1,5 +1,38 @@
 # Known issues and acceptance blockers
 
+### GP46 repeated leaf bindings, 30 December 2026
+
+`4d32d6639` retains a successful whole-block native comparison from
+the canonical fused transfer in the existing census verdict map. Each
+verdict pins both frozen objects so recycled identities cannot alias
+a previous pair. Repeated visits use the ordinary transfer with the
+current registers, memory, write protections and return frame. No
+outgoing state is reused. A different native or artifact block must
+bind again. Only a full success can donate a fused verdict.
+
+Local evidence under .cache/agent-tool-output/cov-1224/gp36/ includes
+the failing second visit (resume.ukDNRF), a flag-policy fixture missing
+the GP43 census_rows field (resume.AT8Lwc), 56 passing targeted checks
+(resume.AtyNAg), and 371 passing tests on staged and installed cohorts
+(resume.lMzFKx and resume.iXmUK3). Changed type/doc checks passed.
+Scoped lint-iteration still has 19 Ruff findings. Scoped ty reports
+515 diagnostics, previously 518. Broad gates have not run.
+
+For long_shift-bc31-small main, gp46/states.py measured 743 units
+(resume.YdenbR) then 538 (gp46/states-new) on repeated 0x24d1 visits
+at stop 0x2305. Each still checks four stores. State index 1 still
+costs 1061. gp45/long and gp46/long-new show 65681 and 63318 units
+for the first six successful calls. Call 0x2329 still refuses at
+20001. The shared budget also refuses (132306 charged). Both entry
+probes exit 1.
+
+gp46/ids.py shows state 1 got a new native block map under the same
+artifact and boundary (resume.1coEwg). Check the whole-selection key
+in _censused_callee_blocks_cover_8616. gp46-verdict-dos/ matches
+all five GP45 long_shift failures and payloads, with no rebuild.
+The enum_union_overlay control rebuilt and matched stdout and exit 255
+under conditional proof. Both suite exits 1 (resume.POXrH4).
+
 ### GP45 shared native LOAD and CALL checks, 30 December 2026
 
 `e5644f4fe` binds each candidate block once during feasibility map
