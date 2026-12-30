@@ -46,11 +46,11 @@ def calls_with_unconditional_helper() -> tuple[object, ...]:
     return _calls_with_helper_8616(bytes.fromhex("eb13c3") + b"\x90" * 18 + bytes.fromhex("33c0ebe9"))
 
 
-def _calls_with_helper_8616(helper: bytes, *, leaf: bytes = b"") -> tuple[object, ...]:
+def _calls_with_helper_8616(helper: bytes, *, leaf: bytes = b"", branch: bool = False) -> tuple[object, ...]:
     """Build authentic caller inputs for a declared native helper body."""
     apply_x86_16_bootstrap()
     _project,original,old_link = _world()
-    caller = bytes.fromhex('b83412e8caffe8c7ffc3')
+    caller = bytes.fromhex("b83412e8caff3d00007505bb0100eb03bb0200e8baffc3" if branch else "b83412e8caffe8c7ffc3")
     source = bytearray(original.source)
     source[0x60:0x60+len(caller)] = caller
     source[0x30:0x30+len(helper)] = helper

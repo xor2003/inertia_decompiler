@@ -2555,6 +2555,7 @@ def _census_block_bytes_8616(
     stop_after: object,
     boundary: ExactFunctionRangeBoundary8616 | None = None,
     boot_calls: BootCallCensus8616 | None = None,
+    leaf_spans: set[tuple[int, int]] | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Census current block bytes before adding distinct protected spans.
 
@@ -2566,12 +2567,10 @@ def _census_block_bytes_8616(
     """
     failure: object
     address: object
-    successor: object
     window_base = ctx.selector << _SEGMENT_SHIFT_8616
     window_end = window_base + _WORD_LIMIT_8616
-    for successor in block.successor_addrs:
-        if not window_base <= successor <= window_end:
-            return Real16InvocationFailure8616.FETCH_WINDOW_VIOLATION
+    if any(not window_base <= successor <= window_end for successor in block.successor_addrs):
+        return Real16InvocationFailure8616.FETCH_WINDOW_VIOLATION
     machine_addrs = _machine_census_8616(ctx, block.addr)
     if isinstance(machine_addrs, Real16InvocationFailure8616):
         return machine_addrs
@@ -2594,11 +2593,12 @@ def _census_block_bytes_8616(
     failure = _bind_census_fetched_bytes_8616(ctx, machine_addrs, in_scope)
     if failure is not None:
         return failure
-    ctx.manifest.update(
-        (address, machine_addrs[address][0]) for address in builtins.iter(sorted(in_scope))
-    )
-    ctx.fetched_span_admissions += len(in_scope)
-    for address in sorted(in_scope):
+    admitted = tuple((address, machine_addrs[address][0]) for address in builtins.iter(sorted(in_scope)))
+    ctx.manifest.update(admitted)
+    if leaf_spans is not None:
+        leaf_spans.update(admitted)
+    ctx.fetched_span_admissions += len(admitted)
+    for address, _size in admitted:
         ctx.machine_bytes[address] = machine_addrs[address][1]
     return None
 
@@ -5539,16 +5539,18 @@ def _census_callee_bytes_8616(
     ctx.native_blocks[callee_addr] = native
     ctx.native_block_boundaries[callee_addr] = callee.coverage.boundary
     if not censused:
-        protected = frozenset(cast(set, ctx.manifest))
+        # A caller may already protect part or all of this callee's code.
+        # Keep exactly the leaf's own admitted spans even on such overlap.
+        leaf_spans: set[tuple[int, int]] | None = set() if leaf is not None else None
         for block in sorted(artifact.blocks, key=lambda entry: entry.addr):
             failure = _census_block_bytes_8616(
-                ctx, block, stop_after=None, boundary=callee.coverage.boundary,
+                ctx, block, stop_after=None, boundary=callee.coverage.boundary, leaf_spans=leaf_spans,
             )
             if failure is not None:
                 return failure
         ctx.censused_callees.add(callee_addr)
-        if leaf is not None:
-            _settle_leaf_callee_census_8616(ctx, leaf, native, protected)
+        if leaf is not None and leaf_spans is not None:
+            _settle_leaf_callee_census_8616(ctx, leaf, native, leaf_spans)
     return None
 
 
@@ -5620,12 +5622,11 @@ def _apply_settled_leaf_census_8616(
 @cython.ccall
 def _settle_leaf_callee_census_8616(
     ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
-    native: object, protected: frozenset,
+    native: object, spans: set[tuple[int, int]],
 ) -> None:
     """Record one derived byte census with private copies of everything it retains."""
     from .segment_call_preservation import settle_censused_leaf_callee_8616
 
-    spans = frozenset(cast(set, ctx.manifest)) - protected
     encoded_bytes = cast(dict, ctx.machine_bytes)
     settle_censused_leaf_callee_8616(callee.coverage.boundary, _CensusedLeafCallee8616(
         callee.coverage.boundary, ctx, dict(cast(dict, native)), tuple(sorted(spans)),
@@ -7272,11 +7273,25 @@ def _settled_feasibility_callee_8616(
     return settled
 
 
+def _scratch_leaf_spans_8616(
+    machine_bytes: Mapping[int, bytes], callsite_addr: int,
+) -> frozenset[tuple[int, int]]:
+    """Retain all bytes the leaf bound, including those already protected.
+
+    Scratch starts with the caller's CALL alone. Only the leaf's byte
+    census adds machine instructions before settlement.
+    """
+    return frozenset(
+        (address, len(encoded)) for address, encoded in machine_bytes.items()
+        if address != callsite_addr
+    )
+
+
 @cython.ccall
 def _settle_feasibility_crossing_8616(
     ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
     instruction: IRInstr, seed: _PathState8616, reconciled: _PathState8616,
-    fetched: object, exits: object,
+    exits: object,
 ) -> None:
     """Record one applied crossing with private copies of everything it retains."""
     from .segment_call_preservation import settle_feasibility_crossing_8616
@@ -7288,6 +7303,7 @@ def _settle_feasibility_crossing_8616(
     if callee is None or type(callee.coverage.boundary) is not ExactFunctionRangeBoundary8616:
         return
     callee_artifact = callee.coverage.artifact
+    fetched = _scratch_leaf_spans_8616(ctx.machine_bytes, callsite_addr)
     retained: dict = {}
     exit_state: object
     for address, exit_state in cast(dict, exits).items():
@@ -7300,7 +7316,7 @@ def _settle_feasibility_crossing_8616(
             caller, callsite_addr, callee_artifact, callee.coverage.boundary, ctx,
             _PathState8616(dict(seed.registers), seed.memory.copy(), seed.direction),
             _PathState8616(dict(reconciled.registers), reconciled.memory.copy(), reconciled.direction),
-            cast(frozenset[tuple[int, int]], fetched), retained,
+            fetched, retained,
             _prefix_execution_producers_8616(),
         ),
     )
@@ -7324,7 +7340,6 @@ def _feasibility_call_effect_8616(
     """
     consumed: _ConsumedCallBoundary8616 | None
     settled: _SettledFeasibilityCrossing8616 | None
-    protected: object
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None or consumed.preserved_registers is None or "cs" not in consumed.preserved_registers:
         return False
@@ -7345,9 +7360,7 @@ def _feasibility_call_effect_8616(
             if required is None or state.direction is not required.callsite_direction:
                 return False
     settled = _settled_feasibility_callee_8616(ctx, proof, artifact, instruction, state)
-    protected = None
     if settled is None:
-        protected = frozenset(cast(set, ctx.manifest))
         if _census_callee_bytes_8616(ctx, proof) is not None:
             return False
     else:
@@ -7359,7 +7372,7 @@ def _feasibility_call_effect_8616(
     # A parent crossing cannot authorize the scoped return partition.
     ctx.crossing_row = (block, instruction, proof)
     return _apply_feasibility_callee_exit_8616(
-        ctx, proof, artifact, instruction, state, settled, consumed, protected,
+        ctx, proof, artifact, instruction, state, settled, consumed,
     )
 
 
@@ -7367,7 +7380,7 @@ def _feasibility_call_effect_8616(
 def _apply_feasibility_callee_exit_8616(
     ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
     instruction: IRInstr, state: _PathState8616, settled: _SettledFeasibilityCrossing8616 | None,
-    consumed: _ConsumedCallBoundary8616, protected: object,
+    consumed: _ConsumedCallBoundary8616,
 ) -> cython.bint:
     """Reconcile the callee's exits into the crossing's state and settle the crossing.
 
@@ -7407,7 +7420,7 @@ def _apply_feasibility_callee_exit_8616(
     if settled is None:
         _settle_feasibility_crossing_8616(
             ctx, proof, caller, instruction, seed, reconciled,
-            frozenset(cast(set, ctx.manifest)) - cast(frozenset, protected), exits,
+            exits,
         )
     return True
 

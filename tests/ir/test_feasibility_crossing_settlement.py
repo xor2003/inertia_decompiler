@@ -19,7 +19,7 @@ from tests.ir.test_raw_callee_scoped_call_chain import calls_with_pending_helper
 pytestmark = pytest.mark.decompiler
 
 
-def _first_consult(monkeypatch: pytest.MonkeyPatch, world: tuple) -> tuple:
+def _first_consult(monkeypatch: pytest.MonkeyPatch, world: tuple, *, prepared: bool = False) -> tuple:
     """Keep the binding and the incoming state of the branch world's first scratch consult."""
     real_scope = owner.invocation_feasible_scope_8616
     consults: list[tuple] = []
@@ -35,7 +35,7 @@ def _first_consult(monkeypatch: pytest.MonkeyPatch, world: tuple) -> tuple:
         return real_scope(**kwargs)
 
     monkeypatch.setattr(owner, "invocation_feasible_scope_8616", scope)
-    assert _collect(_branch_world(world))
+    assert _collect(world if prepared else _branch_world(world))
     assert len(consults) == 1
     binding, instruction, registers, memory = consults[0]
     binding.ctx.deadline = time.monotonic() + 60.0
@@ -225,3 +225,32 @@ def test_a_refused_callee_part_never_settles(
         assert binding(instruction, dict(registers), memory.copy()) is True
     assert len(derivations) == 2
     assert len(simulations) == 1
+
+
+def test_nested_leaf_replays_bytes_already_protected_by_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scratch manifest already includes the nested leaf but its byte map starts empty."""
+    from tests.ir.test_raw_callee_scoped_call_chain import _calls_with_helper_8616
+
+    world = _calls_with_helper_8616(bytes.fromhex("e80d00 c3"), leaf=bytes.fromhex("5b 0e 53 cb"), branch=True)
+    binding, instruction, registers, memory = _first_consult(monkeypatch, world, prepared=True)
+    first, second = dict(registers), dict(registers)
+    first_memory, second_memory = memory.copy(), memory.copy()
+    with segment_call_dependency_traversal_scope_8616():
+        assert binding(instruction, first, first_memory)
+        assert binding(instruction, second, second_memory)
+        assert first == second and first_memory == second_memory
+        changed = dict(registers, di=0x1234)
+        assert binding(instruction, changed, memory.copy())
+        assert changed["di"] == 0x1234
+
+
+def test_settled_leaf_protects_previously_covered_instructions(calls_with_pending_helper, monkeypatch):
+    """An already protected instruction is still a dependency of later scratch crossings."""
+    binding, instruction, registers, memory = _first_consult(monkeypatch, calls_with_pending_helper)
+    prior_span = (0x1010, 2)
+    binding.ctx.manifest.add(prior_span)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        assert binding(instruction, dict(registers), memory.copy())
+        crossing, = traversal.feasibility_crossings.values()
+        assert prior_span in crossing.fetched
+        assert (0x1040, 3) not in crossing.fetched
