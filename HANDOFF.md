@@ -85,7 +85,7 @@ exit nonzero. A successful probe only verifies boundary consumption.
 q=.cache/matrix-1224a
 probe_entry() {
   local cell="$1"
-  PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection "$q/build/$cell/case-000/"*.EXE "$q/decl/$cell/"declared-*.json "$2"
+  PYTHONPATH="$PWD" PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection "$q/build/$cell/case-000/"*.EXE "$q/decl/$cell/"declared-*.json "$2"
 }
 probe_entry pointer_ops-bc31-small 0x227a
 probe_entry long_shift-bc31-small 0x223e
