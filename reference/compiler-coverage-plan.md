@@ -69,6 +69,38 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### The Borland data-group image restores the seventh record, 30 December 2026
+
+`struct_array_fields@bc31-small` passes again with conditional proof, so all
+seven December records reproduce on the working tree. The repair stays in the
+toolchain layer; the decompiler is unchanged (known issues, "The Borland data
+group starts at its first data segment, and the image object leads the link").
+
+- `tools/compiler_toolchain/msc6_data_group_image.py` proves the default group
+  of a Turbo Link map from its detailed rows: the paragraph of the lowest
+  `G=DGROUP` row, with every such row ending within one 64 KiB window above it.
+  An origin table, when a map prints one, decides alone as before.
+- `CompilerToolchain.link_argv` takes leading objects. The four registry
+  profiles and the built-in MS C 6 profile bind `{leading_objs}` first in
+  `link_argument` and render it with `leading_object_format`. With an image
+  bound the runner links `INERTIA.OBJ` first; without one every link line is
+  byte for byte the previous one.
+- Reruns under the frozen budgets on a quiet host: `struct_array_fields@bc31-small`
+  97 s, `struct_array_fields@msc51-small` 116 s and `globals_statics@msc51-small`
+  83 s, each `passed`, scope `full_program`, proof `conditional`. The other four
+  records bind no image, so their link line did not change.
+- Controls: `tests/integration/test_msc6_data_group_image_dos.py` runs MS C 6
+  and Borland C++ 3.1, each placed at 23 and at 24 after one image byte
+  changes; the static tests keep their refusals (a foreign group name, a row
+  outside the window, an origin table above detailed rows, a link template
+  without the leading slot).
+
+The December records stay at **7/48 distinct round trips**; no cell is
+promoted because `main` stays conditional. Evidence: `.cache/matrix-1224a/run/`
+and `run-dec30-stale/*-before-leading`, `*-before-image`; verdicts in
+`.cache/matrix-1224a/verdicts.txt`; logs under
+`.cache/agent-tool-output/cov-1224/dgi/`.
+
 ### The declared pass of the second batch on the fourteenth-change tree, 30 December 2026
 
 The declared lane ran the 44 cells that have a declared input on `50ff57d0f` under

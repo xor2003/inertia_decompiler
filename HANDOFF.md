@@ -1,8 +1,10 @@
 # Inertia handoff, 30 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `50ff57d0f`; the later
-commits are records only. It follows `160315b60` (records), `fd0eaca6e`, `52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `7db155895` (toolchain
+only: the Borland data-group image and the leading link object). It follows
+`1ac953ca4`, `1c6ff0271`, `39df0f8ec`, `bb45a85e4`, `174df95d8`, `11accd5e7`
+(records), `50ff57d0f` and `160315b60` (records); before those `fd0eaca6e`, `52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -21,8 +23,11 @@ The [plan](reference/compiler-coverage-plan.md) remains open.
 The [matrix](reference/compiler-coverage-matrix.md) records 5/16 first-batch
 round trips across revisions, including one conditional result. The second
 batch records 7/48 distinct round trips, two unconditional and five
-conditional; the declared rerun of 30 December on `50ff57d0f` reproduces six of
-them (known issues, "The declared pass of 30 December"). Strict
+conditional; the declared rerun of 30 December on `50ff57d0f` reproduced six of
+them (known issues, "The declared pass of 30 December") and the Borland
+data-group repair of the same day restored the seventh,
+`struct_array_fields@bc31-small` (known issues, "The Borland data group starts
+at its first data segment, and the image object leads the link"). Strict
 acceptance remains 0/118. No matrix cell is promoted.
 
 `globals_statics@msc51-small` passed on a quiet host with the frozen
@@ -42,7 +47,18 @@ closed it.
   carries a typed `data_group_image` record. The rebuilt map must show
   the image offset, the entry wrapper returns exit code 167 when the copy
   is misplaced, and a generated `main`, a missing map or a non-MZ image
-  refuse the run.
+  refuse the run. Since 30 December the tool also proves the group of a
+  Turbo Link map (Borland C++ 3.1), which prints no origin table: the
+  paragraph of the lowest `G=DGROUP` detailed row, all such rows inside one
+  64 KiB window. And the object that defines the image is linked first:
+  `CompilerToolchain.link_argv` takes leading objects, every profile binds
+  `{leading_objs}` in `link_argument` and renders it with
+  `leading_object_format`, and the Borland startup object `C0S`/`C0L` no
+  longer holds the first 0AAh bytes of `DGROUP`. Without an image the link
+  line is unchanged. Red tests and controls:
+  `tools/compiler_toolchain/tests/test_msc6_data_group_image.py`,
+  `test_compiler_coverage_profile.py`, and
+  `tests/integration/test_msc6_data_group_image_dos.py` on both toolchains.
 
 A second owner closed a loss before the owned stages. In the declared clean
 worker the Clinic owns a knowledge base separate from `project.kb`, which is
@@ -437,8 +453,9 @@ Still open after these repairs:
   43 cells in 1 h 44 min at load 1.2 to 2.5; `word32_comparisons@msc51-small` ran
   by hand at 08:30 after its 29 December directory moved to
   `.cache/matrix-1224a/run-dec29-stale/`. Result: 6 `passed` with conditional
-  proof, 36 `decompile_failed`, one `recompile_failed` (`struct_array_fields@bc31-small`:
-  the original data group image has no Turbo Link map support) and one
+  proof, 36 `decompile_failed`, one `recompile_failed` (`struct_array_fields@bc31-small`,
+  since repaired: the original data group image had no Turbo Link map support
+  and the Borland startup object was linked first) and one
   `harness_failed` (`dense_switch@msc51-small`: declared preflight closure refused);
   four cells have no declared input. Eighteen cells stop at `main` refusing with
   four `budget_exceeded` obligations (known issues, "A many-call `main` spends the
@@ -473,6 +490,10 @@ Still open after these repairs:
   `k7/cmp32/`), where the test expects `int sub_1004e(long a, long b)`. The
   four formals overlap, so the wide argument plan of that MS C 6 build is not
   proven. Not repaired.
+- `tools/compiler_toolchain/tests/test_compiler_coverage_matrix.py::`
+  `test_passing_execution_alone_cannot_earn_matrix_cell[conditional_case-value1]`
+  is red on this tree and on the untouched tree at `11accd5e7`: the audit
+  names no "full-program acceptance" issue. Not repaired.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -492,6 +513,13 @@ Local logs and artifacts are under
   mismatch control on its rebuilt program.
 - `tests/integration/test_msc6_data_group_image_dos.py` runs under MS C 6
   through kvikdos: 23 for the linked image, 24 after one byte changes.
+- `dgi/` holds the Borland data-group repair of 30 December: `red.log` (five
+  new tests red before the change), `green2.log` (187 passed in the two
+  static modules), `dos_both.log` (the four DOS tests: MS C 6 and Borland
+  C++ 3.1, placed 23 and one changed byte 24), `toolchain_tests.log` (the
+  package: 715 passed, 1 failed, the matrix audit test that is red on the
+  untouched tree too), `ty.log`, `lint.log`, and the three cell launches
+  `cell_*.launch.log`.
 - 111 toolchain tests passed with the manifest and entry suites
   (`store_fixB_tests5.log`). The lowering owner selection passed 306
   tests with the compiled owner (`store_fixA_compiled_lowering.log`).

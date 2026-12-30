@@ -1,5 +1,61 @@
 # Known issues and acceptance blockers
 
+### The Borland data group starts at its first data segment, and the image object leads the link, 30 December 2026
+
+**Fixed; `struct_array_fields@bc31-small` passes again.** Since 28 December a
+rebuild that reads DS storage by offset links the original data group, and the
+tool read Microsoft linker maps only. A Turbo Link map prints no "Origin Group"
+table, so `data_group_origin` returned None and the cell refused its rebuilt
+program with "generated code reads DS storage by offset but the original data
+group is unavailable". Two toolchain facts were missing; neither is a
+decompiler fact.
+
+- **The group of a Turbo Link map.** Turbo Link names the group only in its
+  "Detailed map of segments" rows (`00D0:0000 000AA C=DATA S=_DATA G=DGROUP
+  M=C0.ASM ACBP=68`); its stack row says `G=(none)`. The origin is now the
+  paragraph of the lowest `G=DGROUP` row, provided every such row ends within
+  one 64 KiB window above it. A map that prints an origin table is decided by
+  that table alone, exactly as before. For `medium_structs-bc31-small` this
+  yields the origin 00D00H, a range from `_DATA` 00D00H to `_STACK` 00FD0H,
+  `group_offset` 0 and 720 bytes.
+- **The link order.** The Borland profiles linked `C0S`/`C0L` ahead of every
+  user object, so the startup module's 0xAA bytes of `_DATA` would hold DGROUP
+  offsets 0 to 0A9h and the image would start at 0AAh; the runtime guard would
+  then stop the rebuilt program with exit 167. `CompilerToolchain.link_argv`
+  now takes leading objects. Every profile's `link_argument` binds
+  `{leading_objs}` first and `leading_object_format` (`c:\{leading_obj}+`)
+  renders them; the profile validator requires the slot and its format
+  together, and a template without the slot refuses a leading object instead
+  of dropping it. With an image bound the runner links `INERTIA.OBJ` first on
+  every profile. On the Microsoft profiles the startup module comes from the
+  library, so the new order only guards a generated object that defines data.
+- **Proof.** Red, then green, on the same tests:
+  `tools/compiler_toolchain/tests/test_msc6_data_group_image.py` reads the
+  Turbo Link origin, range and placement (a foreign group name, a row outside
+  the window and an origin table above detailed rows still refuse) and
+  `tests/test_compiler_coverage_profile.py` renders `c:\INERTIA.OBJ+e:\LIB\C0S+
+  c:\CASE.OBJ` and refuses a slotless template; 187 pass in the two modules.
+  `tests/integration/test_msc6_data_group_image_dos.py` passes on MS C 6 and
+  on Borland C++ 3.1 with the leading order: placed 23, one changed image
+  byte 24, four tests.
+  `struct_array_fields@bc31-small` passes with conditional proof in 97 s
+  (`data_group_image.status = placed`, `link_group_offset = 0`); its rebuilt
+  map starts `_DATA` with `INERTIA.C` 02F0h at 011B:0000, then `C0.ASM` 00AAh.
+  `struct_array_fields@msc51-small` and `globals_statics@msc51-small` pass
+  again with the same link order. The previous directories are kept as
+  `run-dec30-stale/*-before-leading`.
+- **Scope note.** The image covers constant DS offsets only. A near pointer the
+generated code dereferences through the DS state carries the rebuilt runtime's
+own offset, which is what `struct_array_fields` does with `pairs`; its pass
+  therefore shows the placement, not the image bytes. The five toolchain files
+  were not `ruff format` clean before this change and are not reformatted here.
+- **Observed beside the repair, not caused by it.**
+  `tools/compiler_toolchain/tests/test_compiler_coverage_matrix.py::`
+  `test_passing_execution_alone_cannot_earn_matrix_cell[conditional_case-value1]`
+  is red (the audit names no "full-program acceptance" issue) on this tree and
+  on the untouched tree at `11accd5e7`; the package gives 715 passed and 1
+  failed (`dgi/toolchain_tests.log`). Owner: the matrix audit test.
+
 ### The declared pass of 30 December: six of the seven records reproduce, 30 December 2026
 
 **Recorded; two bounded owners named.** The declared lane ran the 44 cells with a
@@ -9,16 +65,14 @@ conditional proof, 36 `decompile_failed`, 1 `recompile_failed`, 1 `harness_faile
 (plan, "The declared pass of the second batch on the fourteenth-change tree"). The
 December records stay at **7/48 distinct round trips**.
 
-- `struct_array_fields@bc31-small` (27 December: passes under declared intake) is the
-  one that does not reproduce. All four functions are still `conditional`; the suite
-  does not run the rebuilt program because the decompiler profile carries
-  `data_group_image.detail = "generated code reads DS storage by offset but the
-  original data group is unavailable"`. Since 28 December the toolchain links the
-  original data group into such a rebuild, and `tools/compiler_toolchain/
-  msc6_data_group_image.py` reads MS C linker maps only. Owner: that tool; a Turbo
-  Link map (`medium_structs-bc31-small/case-000/MEDIUM.MAP`: `_DATA` 00D00H to
-  00F85H, the base of `DGROUP` at 00D0:0000, then `_INIT_` and the uninitialized
-  segments) has to yield the same typed image record.
+- `struct_array_fields@bc31-small` (27 December: passes under declared intake) was
+  the one that did not reproduce on `50ff57d0f`. All four functions are still
+  `conditional`; the suite did not run the rebuilt program because the decompiler
+  profile carried `data_group_image.detail = "generated code reads DS storage by
+  offset but the original data group is unavailable"`: the tool read MS C linker
+  maps only. Repaired later the same day ("The Borland data group starts at its
+  first data segment, and the image object leads the link", above); the cell
+  passes again and all seven records reproduce on the working tree.
 - `dense_switch@msc51-small` fails its declared preflight: `closure_refused`, "declared
   closure incomplete: pending_heads=[0x1f60] unresolved_callsites=[]", so no function
   is decompiled. Owner: the declared closure of a jump-table program.

@@ -112,6 +112,14 @@ Eighteen cells stop at one cause, the request ledger spent on the call-site
 derivations of `main`. The records stay at **7/48 distinct round trips**; no
 matrix cell is promoted.
 
+The Borland repair of 30 December restores the seventh record:
+`struct_array_fields@bc31-small` passes again with conditional proof (97 s),
+and the two MS C cells that bind the image pass with the same leading link
+order
+([plan](compiler-coverage-plan.md#the-borland-data-group-image-restores-the-seventh-record-30-december-2026)).
+All seven December records reproduce on the working tree; the scoreboard stays
+at **7/48 distinct round trips** and no matrix cell is promoted.
+
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a
 first refusal at a named function (three of those functions are repaired
