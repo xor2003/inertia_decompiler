@@ -34,6 +34,9 @@ and comparing CFGFast with exact function ranges. See GP50 in known
 issues for the two fresh DOS runs and the 14/19 char_boundaries
 selector reproducer. The first failed call is 0x23b8. Compare with
 long_shift below using the same budgets.
+GP51 (8f17c462f) reduces successful char_boundaries call work by 3863.
+The failed site is unchanged. See gp51/char and gp51-preflight-dos under
+the same evidence root. All 14 function results match GP50 or GP48.
 
 ```bash
 cell=char_boundaries-bc31-small

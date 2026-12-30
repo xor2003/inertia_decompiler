@@ -1,5 +1,36 @@
 # Known issues and acceptance blockers
 
+### GP51 prefix capture preflight, 30 December 2026
+
+8f17c462f accounts for the one-use handoff and mandatory native rebinding
+before retaining a completed prefix. A decline affects optional advice
+only. Capture preflight stops within the remaining local and shared
+budgets. Selection checks the inventory again. The compiled module now
+respects the same optional capture hook as Python. Previously direct
+Cython calls bypassed the high-savings test fixture, leaving seven
+ownership tests dependent on the incidental cost of a tiny example.
+
+Under .cache/agent-tool-output/cov-1224, compare gp36/resume.K2PXym
+with gp51/char. Summed successful work for the first 14 calls fell from
+119927 to 116064. At 0x23a0 the cost fell from 17299 to 16351.
+0x23b8 still exceeds the shared budget and all four following calls
+remain unresolved. The final shared total of 128195 includes work
+after exhaustion. GP48 long and mix per-site counts and costs are
+unchanged. Check repeated native row copies and comparisons next,
+preserving independent source ownership and post-callback verification.
+
+61 source tests and 394 compiled tests passed (gp36/resume.yc8tQL,
+resume.nzEftA). Scoped lint still fails. Ruff and ty diagnostics matched
+the baseline after line normalization (gp51/{ruff,ty}{base,new}).
+The changed-definition check passed. Full gates are pending.
+
+gp51-preflight-dos retains the three fresh bc31-small suite runs.
+All 14 function payloads, partial payloads and tail results matched
+GP50 (char_boundaries and enum_union) or GP48 (long_shift) exactly.
+Only enum_union_overlay rebuilt, with equal stdout and exit 255 under
+conditional proof. char_boundaries and long_shift still fail at IR
+selector budgets in main. All three suite exits are 1. No promotion.
+
 ### GP50 byte-extension CFG coverage and fresh DOS runs, 30 December 2026
 
 The ten GP49 failures were test initialization failures. Without the
