@@ -16,6 +16,7 @@ import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
 
+from inertia.lowering.gp_stack_local_reload import gp_restore_word_save_ids_8616
 from inertia.lowering.outgoing_stack_store_coordinates import REGISTER_SAVE_BYTE_TAG_8616
 from inertia.postprocess.optimization.local_liveness import (
     has_architectural_register_storage_8616,
@@ -136,6 +137,7 @@ class _DeadLocalPruneRun:
     unwrap_c_casts: Callable[[object], object]
     describe_alias_storage: Callable[[object], _AliasStorageLike]
     reads: set[tuple[object, ...]]
+    gp_restore_word_save_ids: frozenset[int]
     protected_stack_offsets: frozenset[cython.longlong]
     direct_stack_move_protected_keys: set[tuple[object, ...]]
     changed: cython.bint = False
@@ -394,6 +396,7 @@ class _DeadLocalPruneRun:
             isinstance(stmt, structured_c.CAssignment)
             and isinstance(stmt.lhs, structured_c.CVariable)
             and _is_local_variable_8616(stmt.lhs.variable)
+            and id(stmt) not in self.gp_restore_word_save_ids
             and not _expr_has_side_effects(stmt.rhs, iter_c_nodes_deep=self.iter_c_nodes_deep)
         )
 
@@ -639,6 +642,7 @@ def _prune_dead_local_assignments(
         unwrap_c_casts=unwrap_c_casts,
         describe_alias_storage=describe_alias_storage,
         reads=reads,
+        gp_restore_word_save_ids=gp_restore_word_save_ids_8616(codegen, root),
         protected_stack_offsets=protected_stack_offsets,
         direct_stack_move_protected_keys=protected_keys,
     )

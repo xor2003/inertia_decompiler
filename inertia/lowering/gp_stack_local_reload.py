@@ -21,7 +21,11 @@ from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
 
-from inertia.alias.segment_stack_restore import SegmentStackRestoreFact8616, SegmentStackRestoreVerdict8616
+from inertia.alias.segment_stack_restore import (
+    SegmentStackRestoreArtifact8616,
+    SegmentStackRestoreFact8616,
+    SegmentStackRestoreVerdict8616,
+)
 from inertia.ir.core import IRBlock, IRFunctionArtifact, IRInstr, IRValue, MemSpace
 from inertia.lowering.c_ast_utils import _iter_c_nodes_deep_8616
 
@@ -154,11 +158,12 @@ def _published_register_word_8616(
         statement = statements[index]
         if not isinstance(statement, structured_c.CAssignment) or not isinstance(statement.lhs, structured_c.CVariable):
             return False
-        if any(isinstance(node, (
-            structured_c.CFunctionCall, structured_c.CAssignment,
-            structured_c.CMultiStatementExpression, structured_c.CDirtyExpression,
-        )) for node in builtins.iter(_iter_c_nodes_deep_8616(statement.rhs))):
-            return False
+        for node in _iter_c_nodes_deep_8616(statement.rhs):
+            if isinstance(node, (
+                structured_c.CFunctionCall, structured_c.CAssignment,
+                structured_c.CMultiStatementExpression, structured_c.CDirtyExpression,
+            )):
+                return False
         if _writes_saved_register_8616(statement, register):
             return _runtime_restore_word_8616(statement, register) is not None
     return False
@@ -426,6 +431,65 @@ def _dominates_reload(
     return True
 
 
+def gp_restore_word_save_ids_8616(codegen: object, root: object) -> frozenset[int]:
+    """Protect exact AST stores still needed to replay proven stack restoration."""
+    # Angr supplies this typed Alias artifact through the codegen boundary.
+    artifact = getattr(codegen, "_inertia_stack_register_restore_artifact_8616", None)
+    if not isinstance(artifact, SegmentStackRestoreArtifact8616):
+        return frozenset()
+    saves: dict[int, list[SegmentStackRestoreFact8616]] = {}
+    for fact in artifact.facts:
+        if fact.verdict is SegmentStackRestoreVerdict8616.PROVEN and fact.saved_instruction_addr is not None:
+            saves.setdefault(fact.saved_instruction_addr, []).append(fact)
+    if not saves:
+        return frozenset()
+    protected: set[int] = set()
+    for node in _iter_c_nodes_deep_8616(root):
+        if not isinstance(node, structured_c.CAssignment):
+            continue
+        for address in instruction_addrs_from_node_8616(node):
+            facts = saves.get(address)
+            if facts and any(_exact_local(codegen, node.lhs, fact) for fact in facts):
+                protected.add(id(node))
+    return frozenset(protected)
+
+
+def _has_forwarded_word_reload_8616(
+    codegen: object, containers: object, statements: object, index: int,
+    value: object, fact: SegmentStackRestoreFact8616,
+) -> bool:
+    """Verify a forwarded reload using the adjacent store and its disjoint source word."""
+    if index == 0 or not isinstance(value, structured_c.CVariable):
+        return False
+    if value.variable.size != _WORD_BYTES or not isinstance(value.variable_type, SimTypeShort):
+        return False
+    store = statements[index - 1]
+    if not isinstance(store, structured_c.CAssignment) or not _exact_local(codegen, store.lhs, fact):
+        return False
+    if not _same_local(store.rhs, value) or store.rhs.variable_type != value.variable_type:
+        return False
+    offset = _entry_sp_byte_offset_8616(codegen, value)
+    if offset is None or offset in fact.stack_offsets or offset + 1 in fact.stack_offsets:
+        return False
+    prior = _assignment_prefix_before_origin_8616(statements, fact.saved_instruction_addr)
+    stores = _stores_for_local(codegen, containers, store.lhs, fact, prior)
+    return len(stores) == 1 and stores[0] is store
+
+
+def _has_dominating_local_reload_8616(
+    codegen: object, containers: object, statements: object, index: int,
+    value: object, fact: SegmentStackRestoreFact8616,
+) -> bool:
+    """Verify a runtime local word or its byte projections against the reaching stores."""
+    if not _exact_local(codegen, value, fact):
+        value = _word_local_from_byte_views_8616(codegen, value, fact)
+    if not isinstance(value, structured_c.CVariable) or not _exact_local(codegen, value, fact):
+        return False
+    prior = _assignment_prefix_before_origin_8616(statements, fact.saved_instruction_addr)
+    stores = _stores_for_local(codegen, containers, value, fact, prior)
+    return _dominates_reload(statements, index, stores)
+
+
 def has_materialized_gp_local_reload_8616(
     codegen: object, containers: object, fact: SegmentStackRestoreFact8616,
 ) -> cython.bint:
@@ -450,14 +514,9 @@ def has_materialized_gp_local_reload_8616(
                 continue
             candidates.add(id(statement))
             local = _runtime_restore_word_8616(statement, fact.restore_register)
-            if not _exact_local(codegen, local, fact):
-                local = _word_local_from_byte_views_8616(codegen, local, fact)
-            if not _exact_local(codegen, local, fact):
-                continue
-            assert isinstance(local, structured_c.CVariable)
-            prior = _assignment_prefix_before_origin_8616(statements, fact.saved_instruction_addr)
-            stores = _stores_for_local(codegen, containers, local, fact, prior)
-            if _dominates_reload(statements, index, stores):
+            if _has_dominating_local_reload_8616(codegen, containers, statements, index, local, fact) or (
+                _has_forwarded_word_reload_8616(codegen, containers, statements, index, local, fact)
+            ):
                 verified.add(id(statement))
     # Transparent nested containers can revisit a statement without its
     # parent's prefix. A proof in that parent still dominates the same node.

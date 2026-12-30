@@ -352,7 +352,7 @@ def _ir_after_reload(blocks: tuple[tuple[tuple[object, ...], ...], ...]) -> IRFu
     )
 
 
-@pytest.mark.parametrize("source", ["published", "live_in", "other_register"])
+@pytest.mark.parametrize("source", ["published", "live_in", "other_register", "forwarded", "changed_input"])
 def test_whole_word_store_and_reload_of_a_published_register_needs_no_snapshot(source: str) -> None:
     """`mov ax, arg; mov [bp-2], ax; mov ax, [bp-2]` reloads through the local that holds the store.
 
@@ -366,22 +366,34 @@ def test_whole_word_store_and_reload_of_a_published_register_needs_no_snapshot(s
     local = _stack_word(codegen, -2, "local_2")
     publication = _store(codegen, _native_word(codegen, "dx" if source == "other_register" else "ax"), arg_4, 0x0FFE)
     store = _store(codegen, local, _native_word(codegen, "ax") if source == "live_in" else arg_4, 0x1000)
-    reload = _store(codegen, _native_word(codegen, "ax"), local, 0x1008)
+    reload_rhs = arg_4 if source in {"forwarded", "changed_input"} else local
+    reload = _store(codegen, _native_word(codegen, "ax"), reload_rhs, 0x1008)
     statements = [] if source == "live_in" else [publication]
+    reload_sequence = [*statements, store]
+    if source == "changed_input":
+        reload_sequence.append(_store(codegen, arg_4, _native_word(codegen, "dx"), 0x1004))
+    reload_sequence.append(reload)
     codegen.cfunc = SimpleNamespace(
         addr=0x1000,
-        statements=structured_c.CStatements([*statements, store, reload], codegen=codegen),
+        statements=structured_c.CStatements(reload_sequence, codegen=codegen),
         unified_local_vars={},
         variables_in_use={},
     )
     codegen._inertia_stack_register_restore_artifact_8616 = _artifact()
 
-    if source == "other_register":
+    if source in {"other_register", "changed_input"}:
         with pytest.raises(PipelineHardError):
             materialize_gp_stack_restores_8616(codegen)
         return
     assert materialize_gp_stack_restores_8616(codegen) is False
-    assert reload.rhs is local
+    assert reload.rhs is reload_rhs
+
+    if source == "forwarded":
+        from inertia.cli.cli_c_ast_rewrites import _prune_dead_local_assignments
+
+        _prune_dead_local_assignments(codegen)
+        assert store in codegen.cfunc.statements.statements
+        assert materialize_gp_stack_restores_8616(codegen) is False
     stats = codegen._inertia_gp_stack_restore_lowering_stats_8616
     assert (stats.classified_fact_count, stats.materialized_count, stats.failure_count) == (1, 1, 0)
 
