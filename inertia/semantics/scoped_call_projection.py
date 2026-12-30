@@ -198,7 +198,6 @@ class ScopedCallSemanticInput8616:
                     and effects.function.condition_evidence is self.input_ir.condition_evidence
                     and outputs.function.condition_evidence is self.input_ir.condition_evidence
                     and function_ssa.condition_evidence is self.input_ir.condition_evidence
-                    and operator.eq(effects.to_dict(), current_effects.to_dict())
                     and operator.eq(outputs.to_dict(), current_outputs.to_dict())
                     and operator.eq(outputs.function.to_dict(), current_outputs.function.to_dict())
                     and operator.eq(effects.function.to_dict(), current_effects.function.to_dict())
@@ -214,7 +213,14 @@ class ScopedCallSemanticInput8616:
     def _proofs_bound(
         self, effects: CallStackEffectArtifact8616, current: CallStackEffectArtifact8616,
     ) -> cython.bint:
-        """Authenticate retained proof identities omitted from diagnostics."""
+        """Compare the complete effect records and bind non-serialized identities.
+
+        The owned effect serializer observes BP completeness once per fact
+        on each side. Repeating that property here would revalidate the
+        entire callee body twice inside a single comparison.
+        """
+        from .call_stack_effects import CallStackEffectArtifact8616
+
         bp: object
         fresh_bp: object
         fresh_target: object
@@ -222,12 +228,18 @@ class ScopedCallSemanticInput8616:
         target: object
         fresh: object
         retained: object
-        for retained, fresh in zip(effects.facts, current.facts, strict=False):
+        if (
+            type(effects) is not CallStackEffectArtifact8616 or type(current) is not CallStackEffectArtifact8616
+            or not isinstance(effects.facts, tuple) or not isinstance(current.facts, tuple)
+            or len(effects.facts) != len(current.facts)
+        ):
+            return False
+        for retained, fresh in zip(effects.facts, current.facts, strict=True):
             bp, fresh_bp = retained.bp_preservation, fresh.bp_preservation
             if (bp is None) != (fresh_bp is None):
                 return False
             if (bp is not None and fresh_bp is not None
-                    and (bp.project is not self.project or operator.ne(bp, fresh_bp) or operator.ne(bp.complete, fresh_bp.complete))):
+                    and (bp.project is not self.project or fresh_bp.project is not self.project or operator.ne(bp, fresh_bp))):
                 return False
             target, fresh_target = retained.target_binding, fresh.target_binding
             if (target is None) != (fresh_target is None):
@@ -243,7 +255,7 @@ class ScopedCallSemanticInput8616:
                     or not any(invocation.block is block for block in iter(self.input_ir.blocks))
                 ):
                     return False
-        return True
+        return bool(operator.eq(effects.to_dict(), current.to_dict()))
 
 
 @cython.ccall

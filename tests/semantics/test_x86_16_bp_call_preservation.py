@@ -38,6 +38,7 @@ def test_real_leaf_call_preservation_and_production_projection(body: str, accept
         IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x1004, size=2),), addr=0x1000),
     )),))
     effects = materialize_call_stack_effects_8616(caller, {0x1000: summary}, project=project)
+    assert isinstance(effects.facts, tuple)
     assert effects.facts[0].effect.bp_preserved is accepted
     if accepted:
         assert effects.facts[0].bp_preservation is not None
@@ -66,6 +67,7 @@ def test_bp_effect_refuses_disagreeing_ir_call_target() -> None:
         IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x1005, size=2),), addr=0x1000),
     )),))
     effects = materialize_call_stack_effects_8616(caller, {0x1000: summary}, project=project)
+    assert isinstance(effects.facts, tuple)
     assert not effects.facts[0].effect.bp_preserved
 
 
@@ -75,3 +77,46 @@ def test_bp_call_proof_does_not_require_optional_function_ranges() -> None:
     del project._inertia_caller_function_ranges_8616
     proof = prove_direct_bp_call_preservation_8616(project, 0x1000, 0x1003, 0x1004, CallsiteMachineFrameKind8616.NEAR)
     assert proof.complete, proof.failure
+
+def test_bp_observation_is_once_per_side_and_fresh_on_next_authentication(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compare two real effect sets and vary only the retained BP observation."""
+    from inertia.ir.ssa_function import build_x86_16_function_ssa
+    from inertia.semantics import call_stack_effect_pipeline
+    from inertia.semantics.bp_call_preservation import BPCallPreservationResult8616
+    from inertia.semantics.call_outputs import materialize_call_outputs_8616
+    from inertia.semantics.scoped_call_projection import ScopedCallSemanticInput8616
+    from tests.semantics.test_declared_semantic_identity import _input
+
+    project = _project(bytes.fromhex("55 89 e5 89 ec 5d c3"))
+    summary = CallsiteSummary8616(callsite_addr=0x1000, target_addr=0x1004, return_addr=0x1003,
+                                 kind="direct_near", arg_count=0, arg_widths=(), stack_cleanup=0,
+                                 return_register=None, return_used=False)
+    caller = IRFunctionArtifact(0x1000, (IRBlock(0x1000, instrs=(
+        IRInstr("CALL", None, (IRValue(MemSpace.CONST, const=0x1004, size=2),), addr=0x1000),
+    )),))
+    effects = materialize_call_stack_effects_8616(caller, {0x1000: summary}, project=project)
+    fresh = materialize_call_stack_effects_8616(caller, {0x1000: summary}, project=project)
+    outputs = materialize_call_outputs_8616(effects.function, {})
+    ssa = build_x86_16_function_ssa(outputs.function)
+    source = replace(_input(), project=project, input_ir=caller)
+    monkeypatch.setattr(ScopedCallSemanticInput8616, "authenticate", lambda self: True)
+    monkeypatch.setattr(call_stack_effect_pipeline, "build_semantic_function_ssa_8616",
+                        lambda *args, **kwargs: (fresh, outputs, ssa))
+    assert isinstance(effects.facts, tuple) and isinstance(fresh.facts, tuple)
+    retained_bp = effects.facts[0].bp_preservation
+    fresh_bp = fresh.facts[0].bp_preservation
+    assert retained_bp is not fresh_bp and retained_bp.complete and fresh_bp.complete
+    observed = []
+    damaged = False
+
+    def current(proof):
+        observed.append(id(proof))
+        return not damaged or proof is not retained_bp
+
+    monkeypatch.setattr(BPCallPreservationResult8616, "complete", property(current))
+    assert source.authenticates_outputs(effects, outputs, ssa)
+    assert observed == [id(retained_bp), id(fresh_bp)]
+    damaged = True
+    observed.clear()
+    assert not source.authenticates_outputs(effects, outputs, ssa)
+    assert observed == [id(retained_bp), id(fresh_bp)]
