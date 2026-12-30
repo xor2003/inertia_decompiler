@@ -2,13 +2,17 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
     CAssignment,
     CBinaryOp,
     CConstant,
+    CFunctionCall,
     CIfElse,
+    CMultiStatementExpression,
     CReturn,
     CStatements,
+    CUnaryOp,
     CVariable,
 )
 from angr.sim_type import SimTypeShort
@@ -21,6 +25,8 @@ from inertia.widening.widening_copyprop_8616 import (
 
 
 class _Codegen:
+    cfunc: SimpleNamespace
+
     def __init__(self) -> None:
         self._idx = 0
         self.project = SimpleNamespace(arch=Arch86_16())
@@ -106,3 +112,34 @@ def test_widening_copyprop_refuses_initializer_after_conditional_update() -> Non
     _widening_copy_propagation_8616(codegen, enable_nested=True)
 
     assert returned.retval is mask
+
+
+@pytest.mark.parametrize("form", ["standalone", "group", "expression", "logical", "pure"])
+def test_copyprop_kills_pre_call_value_before_condition(form: str) -> None:
+    """A call may replace an escaped pointer even when its result is discarded."""
+    codegen = _Codegen()
+    word = SimTypeShort(False)
+    local = SimStackVariable(-8, 2, base="bp", region=0x1000)
+    slot = CVariable(local, variable_type=word, codegen=codegen)
+    zero = CConstant(0, word, codegen=codegen)
+    init = CAssignment(slot, zero, codegen=codegen)
+    call = CFunctionCall("opaque", None, [CUnaryOp("Reference", slot, codegen=codegen)], codegen=codegen)
+    intervening = {
+        "standalone": call,
+        "group": CStatements([call], codegen=codegen),
+        "expression": CMultiStatementExpression(CStatements([call], codegen=codegen), zero, codegen=codegen),
+        "pure": CStatements([], codegen=codegen),
+        "logical": CStatements([], codegen=codegen),
+    }[form]
+    compare = CBinaryOp("CmpNE", slot, CConstant(7, word, codegen=codegen), codegen=codegen)
+    condition = CBinaryOp("LogicalOr", call, compare, codegen=codegen) if form == "logical" else compare
+    guard = CIfElse([(condition, CStatements([], codegen=codegen))], codegen=codegen)
+    root = CStatements([init, intervening, guard], codegen=codegen)
+    codegen.cfunc = SimpleNamespace(addr=0x1000, statements=root, body=root)
+
+    _widening_copy_propagation_8616(codegen, enable_nested=True)
+
+    if form == "pure":
+        assert isinstance(compare.lhs, CConstant) and compare.lhs.value == 0
+    else:
+        assert compare.lhs is slot

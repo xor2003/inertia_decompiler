@@ -174,14 +174,14 @@ class _CopypropRun8616:
 
     typed_codegen: _WideningCopypropCodegen8616
     enable_nested: cython.bint
-    call_push_instruction_addrs: object
+    call_push_instruction_addrs: frozenset[int]
     call_push_definition_guard: SemanticLaneState
     nontrivial_definition_guard: SemanticLaneState
     register_version_guard: SemanticLaneState
     copy_width_guard: SemanticLaneState
     mutate: cython.bint = True
     changed: cython.bint = False
-    guarded_call_push_assignment_ids: object = field(default_factory=set)
+    guarded_call_push_assignment_ids: set[int] = field(default_factory=set)
     block_defs: dict[object, _ReusableDefinition8616] = field(default_factory=dict)
     virtual_defs: dict[VirtualValueIdentity8616, object] = field(default_factory=dict)
 
@@ -403,6 +403,13 @@ class _CopypropRun8616:
             # `is not` write guard stays closed and no AST field is assigned.
             return _clone_c_ast_tree_8616(replacement) if self.mutate else expr
         if not self.enable_nested:
+            return expr
+
+        # Child traversal is not an evaluation-order proof. In particular,
+        # a short-circuit RHS may read through a pointer changed by the LHS.
+        if (self.block_defs or self.virtual_defs) and _is_side_effecting(expr):
+            self.block_defs.clear()
+            self.virtual_defs.clear()
             return expr
 
         if _replace_c_children_8616(
@@ -678,9 +685,9 @@ class _CopypropRun8616:
             self.virtual_defs.clear()
         self._propagate_direct_condition(stmt)
         self._walk_node(stmt)
-        if isinstance(stmt, (structured_c.CIfElse, structured_c.CSwitchCase)) and _is_side_effecting(stmt):
-            # A branch-local write may reach the continuation. Without a
-            # path-sensitive join, every inherited definition is stale.
+        if (self.block_defs or self.virtual_defs) and _is_side_effecting(stmt):
+            # A discarded call result still carries memory effects. A wrapper
+            # or branch may also have written a previously tracked location.
             self.block_defs.clear()
             self.virtual_defs.clear()
 
