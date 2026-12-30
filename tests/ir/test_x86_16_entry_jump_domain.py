@@ -555,3 +555,29 @@ def test_tampered_proof_product_refuses(
     assert result.applied == ()
     assert [r.kind for r in result.refusals] == [_STALE_KIND]
     assert detail in result.refusals[0].detail
+
+
+@pytest.mark.parametrize("count_bytes", [1, 2])
+def test_arithmetic_shift_on_jump_path_requires_vex_count_width(
+    artifact: IRFunctionArtifact, project: angr.Project, count_bytes: int,
+) -> None:
+    """A pure AX shift to a temporary preserves CS only with a valid operand shape."""
+    shift = IRInstr(
+        "Iop_Sar16",
+        IRValue(MemSpace.TMP, name="t30", size=2, source_tmp=30),
+        (IRValue(MemSpace.REG, name="ax", size=2), IRValue(MemSpace.CONST, const=1, size=count_bytes)),
+        size=2, addr=_FUNCTION_ADDR,
+    )
+    shifted = _with_block(
+        artifact, _FUNCTION_ADDR, instrs=(shift, *_block(artifact, _FUNCTION_ADDR).instrs),
+    )
+    proof = prove_entry_jump_domains_8616(shifted, _pending(), project=project)
+    assert proof.stats.closed
+    assert isinstance(proof.admitted, tuple)
+    assert isinstance(proof.refusals, tuple)
+    if count_bytes == 1:
+        assert [edge.block_addr for edge in proof.admitted] == [_JMP_BLOCK], proof.refusals
+        assert proof.stats.materialized_count == 1
+    else:
+        assert not proof.admitted
+        assert any(r.kind == _Reason.UNKNOWN_EFFECT_ON_PATH.value for r in proof.refusals)

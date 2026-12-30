@@ -294,3 +294,30 @@ def test_effect_serializes_typed_clobber_deterministically() -> None:
         "control_target": 0x105D1,
     }
     assert rendered == _effect(_cjmp()).to_dict()
+
+
+@pytest.mark.parametrize("bits", [8, 16, 32, 64])
+def test_arithmetic_shift_has_only_an_explicit_destination(bits: int) -> None:
+    """VEX Sar consumes a data operand and an I8 count, including variable counts."""
+    width = bits // 8
+    for count in (_const(1, 1), _reg("cl", 1)):
+        shift = _binop(f"Iop_Sar{bits}", _tmp(30, width), _tmp(29, width), count, width)
+        effect = _effect(shift)
+        assert effect.kind is Kind.CLOSED_DESTINATION
+        assert effect.clobber is Clobber.NONE
+
+
+def test_arithmetic_shift_requires_typed_operands_and_destination() -> None:
+    """Exercise the AX shift and refuse malformed widths or non-scalar arguments."""
+    shift = _binop("Iop_Sar16", _tmp(30), _reg("ax"), _const(1, 1), 2)
+    assert _effect(shift).kind is Kind.CLOSED_DESTINATION
+    write = _binop("Iop_Sar16", _reg("ax"), _reg("ax"), _const(1, 1), 2)
+    assert _effect(write).clobber is Clobber.DATA_REGISTER
+    for invalid in (
+        _binop("Iop_Sar16", _tmp(30), _reg("al", 1), _const(1, 1), 2),
+        _binop("Iop_Sar16", _tmp(30), _reg("ax"), _const(1, 2), 2),
+        _binop("Iop_Sar32", _tmp(30), _reg("ax"), _const(1, 1), 2),
+        _binop("Iop_Sar16", _const(0), _reg("ax"), _const(1, 1), 2),
+        IRInstr("Iop_Sar16", _tmp(30), (_reg("ax"),), size=2),
+    ):
+        assert _effect(invalid).kind is Kind.UNKNOWN

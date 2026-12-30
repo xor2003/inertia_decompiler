@@ -483,6 +483,30 @@ def _classify_widening_product_8616(
     return effect if effect is not None else _unknown_8616("widening_product_shape")
 
 
+_SAR_BYTES_8616: dict[str, int] = {f"Iop_Sar{bits}": bits // 8 for bits in (8, 16, 32, 64)}
+
+
+def _classify_arithmetic_shift_8616(instruction: IRInstr) -> ScalarInstructionEffect8616:
+    """Close only the explicit destination of a typed VEX arithmetic right shift.
+
+    VEX takes an I8 count independent of the width of the value. Effect
+    closure proves which storage can change, leaving value evaluation to
+    consumers with signed shift semantics.
+    """
+    if not isinstance(instruction.op, str):
+        return _unknown_8616("arithmetic_shift_op")
+    width = _SAR_BYTES_8616.get(instruction.op)
+    if width is None or instruction.size != width or len(instruction.args) != 2:
+        return _unknown_8616("arithmetic_shift_shape")
+    value, count = instruction.args
+    if not _readable_scalar_source_8616(value) or not _readable_scalar_source_8616(count):
+        return _unknown_8616("arithmetic_shift_operand")
+    if value.size != width or count.size != 1:
+        return _unknown_8616("arithmetic_shift_width")
+    effect = _closed_write_8616(instruction, "arithmetic_shift")
+    return effect if effect is not None else _unknown_8616("arithmetic_shift_destination")
+
+
 _CLASSIFIERS_8616: object = (
     ("MOV", _classify_mov_8616),
     ("LOAD", _classify_load_8616),
@@ -491,6 +515,7 @@ _CLASSIFIERS_8616: object = (
     ("JMP", _classify_jmp_8616),
     ("STORE", _classify_store_8616),
     (NO_EFFECT_INSTRUCTION_OP_8616, _classify_nop_8616),
+    *((op, _classify_arithmetic_shift_8616) for op in _SAR_BYTES_8616),
 )
 
 
