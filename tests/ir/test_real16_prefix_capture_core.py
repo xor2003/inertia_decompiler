@@ -634,3 +634,44 @@ def test_terminal_resume_rechecks_carried_writes_and_resources(changed, monkeypa
     assert owner._resume_terminal_call_8616(ctx, artifact, terminal, state) is expected
     assert not calls
     assert (state.registers, state.memory) == before
+
+
+def test_census_observations_are_local_and_leave_the_work_ledger_unchanged():
+    """Observe actual row counts without duplicating or authorizing a census."""
+    ordinary, work = derive(capture=False)
+    with owner.observe_invocation_censuses_8616() as outer:
+        with owner.observe_invocation_censuses_8616() as inner:
+            result, measured = derive(capture=False)
+        assert not outer
+        derive(capture=False)
+    derive(capture=False)
+    assert len(outer) == len(inner) == 1
+    row, = inner
+    assert row.callsite_addr == 0x1032
+    assert row.failure is result.failure is ordinary.failure is None
+    assert measured == work
+    assert 0 < row.local_work_units <= measured
+    assert row.raw_fact_count == result.raw_fact_count > 0
+    assert row.normalized_fact_count == result.normalized_fact_count
+    assert row.classified_fact_count == result.classified_fact_count
+    assert row.materialized_count == result.materialized_count
+    assert row.failure_count == result.failure_count == 0
+    assert row.elapsed_s >= 0
+
+
+def test_census_observation_distinguishes_shared_exhaustion_from_local_work():
+    """Retain the failing stop coordinate and both budgets on refusal."""
+    boot = _boot(stack_sp=0x100, stack_ss=0x10)
+    project, coverage, _, preservation = _world(boot)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.census_work_limit = 10
+        with owner.observe_invocation_censuses_8616() as observations:
+            result = owner._derive_invocation_domain_8616(
+                project, coverage, 0x1032, boot, _recompute, (preservation,),
+            )
+    row, = observations
+    assert row.callsite_addr == 0x1032
+    assert row.failure is result.failure is owner.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+    assert row.shared_work_units > row.shared_work_limit == 10
+    assert row.local_work_units < row.local_work_limit
+    assert row.refusal_site is None

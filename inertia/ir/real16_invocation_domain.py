@@ -121,6 +121,8 @@ import re
 import time
 import typing
 from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import field, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, cast
@@ -321,6 +323,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DeclaredFunctionEntryLink8616",
+    "InvocationCensusObservation8616",
     "Real16CallChainLink8616",
     "Real16CallInvocation8616",
     "Real16EnclosedEntryLink8616",
@@ -329,6 +332,7 @@ __all__ = [
     "Real16InvocationFailure8616",
     "Real16InvocationKind8616",
     "Real16InvocationRefusalSite8616",
+    "observe_invocation_censuses_8616",
     "prove_fresh_real16_chained_invocation_domain_8616",
     "prove_fresh_real16_declared_function_entry_domain_8616",
     "prove_real16_chained_invocation_domain_8616",
@@ -759,6 +763,42 @@ class Real16InvocationRefusalSite8616:
     function_addr: cython.longlong
     block_addr: cython.longlong
     instruction_addr: cython.longlong
+
+
+@dataclasses.dataclass(frozen=True)
+class InvocationCensusObservation8616:
+    """Diagnostic snapshot at census exit, before optional prefix capture or admission."""
+
+    function_addr: int
+    callsite_addr: int
+    failure: Real16InvocationFailure8616 | None
+    refusal_site: Real16InvocationRefusalSite8616 | None
+    local_work_units: int
+    local_work_limit: int
+    shared_work_units: int
+    shared_work_limit: int
+    raw_fact_count: int
+    normalized_fact_count: int
+    classified_fact_count: int
+    materialized_count: int
+    failure_count: int
+    elapsed_s: float
+
+
+_CENSUS_OBSERVATIONS_8616: ContextVar[list[InvocationCensusObservation8616] | None] = ContextVar(
+    "invocation_census_observations", default=None,
+)
+
+
+@contextmanager
+def observe_invocation_censuses_8616() -> typing.Generator[list[InvocationCensusObservation8616]]:
+    """Collect completed census attempts in exit order without retaining proof objects."""
+    rows: list[InvocationCensusObservation8616] = []
+    token = _CENSUS_OBSERVATIONS_8616.set(rows)
+    try:
+        yield rows
+    finally:
+        _CENSUS_OBSERVATIONS_8616.reset(token)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -9946,6 +9986,25 @@ _DEBUG_DERIVE_SECONDS_8616: cython.double = 0.0
 
 
 @cython.ccall
+def _observe_census_exit_8616(
+    observations: list[InvocationCensusObservation8616] | None, started: float,
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, callsite_addr: int,
+    failure: Real16InvocationFailure8616 | None, counts: tuple[int, int, int, int, int],
+) -> None:
+    """Read the ambient ledger at exit without charging or retaining the proof context."""
+    if observations is None:
+        return
+    from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        observations.append(InvocationCensusObservation8616(
+            artifact.function_addr, callsite_addr, failure, ctx.first_failure_site,
+            ctx.work_units, ctx.work_limit, traversal.census_work_units, traversal.census_work_limit,
+            *counts, time.perf_counter() - started,
+        ))
+
+
+@cython.ccall
 def _derive_invocation_domain_8616(
     project: object,
     coverage: IRBoundaryCoverageResult8616 | None,
@@ -10177,16 +10236,14 @@ def _derive_invocation_domain_body_8616(
         prefix_capture_requested=prefix_capture,
         prefix_boot_recompute=boot_recompute,
     )
+    observations = _CENSUS_OBSERVATIONS_8616.get()
+    census_started = time.perf_counter() if observations is not None else 0.0
     failure = _census_invocation_8616(
         ctx, artifact, boundary, dangerous, call_block, callsite_addr, seed
     )
-    (
-        raw_fact_count,
-        normalized_fact_count,
-        classified_fact_count,
-        materialized_count,
-        failure_count,
-    ) = _census_counts_8616(ctx)
+    counts = _census_counts_8616(ctx)
+    raw_fact_count, normalized_fact_count, classified_fact_count, materialized_count, failure_count = counts
+    _observe_census_exit_8616(observations, census_started, ctx, artifact, callsite_addr, failure, counts)
     consultation = (
         _EntryCallPoolConsultation8616.READ
         if ctx.entry_call_pool_consulted

@@ -24,6 +24,7 @@ from inertia.ir.declared_selector_invariant import Obligation
 from inertia.ir.entry_projection_mode import EntryProjectionMode8616, entry_projection_mode_for_scope_8616
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageFailure8616, consume_scoped_ir_boundary_projection_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
+from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
 from inertia.pipeline.errors import PipelineHardError
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
@@ -94,7 +95,8 @@ def main() -> int:
     rows: list[Observation] = []
     details: dict[str, object] = {}
     try:
-        entry = prepare_declared_entry_pipeline_8616(project, SimpleNamespace(), args.address)
+        with observe_invocation_censuses_8616() as censuses:
+            entry = prepare_declared_entry_pipeline_8616(project, SimpleNamespace(), args.address)
         setup = perf_counter() - started
         if isinstance(entry, DeclaredEntryPipeline8616):
             rows = replay(project, entry, entry_projection_mode_for_scope_8616(entry.scope))
@@ -102,12 +104,14 @@ def main() -> int:
             details = unproved_details(entry)
     except PipelineHardError as error:
         print(json.dumps({
-            **context, "elapsed_s": perf_counter() - started, "layer": error.layer,
+            **context, "setup_censuses": [asdict(row) for row in censuses],
+            "elapsed_s": perf_counter() - started, "layer": error.layer,
             "function_addr": error.function_addr, "details": error.details, "error": str(error),
         }, default=str), flush=True)
         raise
     print(json.dumps({
-        **context, "details": details, "setup_s": setup, "entry_type": type(entry).__name__, "observations": [asdict(row) for row in rows],
+        **context, "setup_censuses": [asdict(row) for row in censuses],
+        "details": details, "setup_s": setup, "entry_type": type(entry).__name__, "observations": [asdict(row) for row in rows],
     }, sort_keys=True))
     return int(not rows or rows[-1].failure is not None)
 
