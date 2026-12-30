@@ -49,7 +49,7 @@ CORPUS_ROOTS = {
     "80386": REPO_ROOT / "borrow" / "80386" / "v1_ex_real_mode",
 }
 MAX_FAILURE_EVIDENCE = 20
-AUDIT_SCHEMA_VERSION: int = 4
+AUDIT_SCHEMA_VERSION: int = 5
 
 
 class FailureGroup(StrEnum):

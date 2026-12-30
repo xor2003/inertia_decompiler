@@ -2,8 +2,8 @@
 """Compare straight-line 80386 real-mode execution with hardware MOO states.
 
 Layer: Frontend verification.
-Responsibility: execute one modeled 80386 instruction and compare its register
-and memory effects with hardware-captured before/after state.
+Responsibility: execute a modeled 80386 instruction or recorded overlapping Jcc chain
+and compare its register and memory effects with hardware-captured state.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import angr
 import cython
+from capstone import CsInsn
 
 from inertia.frontend.x86_16.verification_80286 import (
     CaseMismatch,
@@ -524,7 +525,7 @@ def verify_straightline_case_80386(
     opcode: object,
     project: angr.Project | None = None,
 ) -> CaseResult:
-    """Verify one non-faulting, non-control-flow 80386 case against hardware state."""
+    """Compare one 80386 hardware record, including recorded overlapping branches."""
     fault: object
     address: object
     byte: object
@@ -550,9 +551,12 @@ def verify_straightline_case_80386(
                 result.error = message
             return result
         state = _execute_straightline_case_80386(case, instruction, local_project, state)
+        state, retired = _retire_overlapping_branches_80386(
+            cast(dict[str, Any], case), cast(bytes, instruction), local_project, state
+        )
         eflags_mask = _defined_eflags_mask_80386(case)
         mismatches = _case_register_mismatches_80386(
-            case, instruction, local_project, state, eflags_mask
+            case, retired, local_project, state, eflags_mask
         )
         mismatches += _case_ram_mismatches_80386(case, state)
         result.mismatches = mismatches
@@ -619,6 +623,45 @@ def _execute_straightline_case_80386(
         state.regs.ip = (_solver_eval_int_8616(state, state.regs.ip) + len(instruction)) & 0xFFFF
     return state
 
+
+def _retire_overlapping_branches_80386(
+    case: dict[str, Any], instruction: bytes, project: angr.Project, state: angr.SimState
+) -> tuple[angr.SimState, bytes]:
+    """Follow recorded interior conditional jumps until the hardware sentinel retires."""
+    regs = case["initial"]["regs"]
+    start = int(regs["eip"])
+    end = start + len(instruction)
+    if not start < state.addr < end:
+        return state, instruction
+    decoder = project.arch.capstone
+    first = next(decoder.disasm(instruction, start, 1), None)
+    if first is None or not _conditional_jump_80386(first):
+        return state, instruction
+    base = int(regs["cs"]) << 4
+    ram = dict(case["initial"]["ram"])
+    for index, byte in enumerate(instruction):
+        if ram.get(base + start + index) != byte:
+            raise ValueError("overlapping jump lacks matching instruction bytes in recorded RAM")
+    visited = {start}
+    while start <= state.addr < end:
+        ip = state.addr
+        if ip in visited:
+            raise ValueError("cycle in overlapping conditional jumps")
+        visited.add(ip)
+        decoded = next(decoder.disasm(instruction[ip - start :], ip, 1), None)
+        if decoded is None or not _conditional_jump_80386(decoded):
+            raise ValueError("unverified interior instruction in overlapping jump")
+        state = _step_with_lock_retry(project, state, bytes(decoded.bytes), advance_ip_for_stripped_lock=True)
+    if state.addr > 0xFFFF or ram.get(base + state.addr) != 0xF4:
+        raise ValueError("overlapping jumps did not reach a recorded HLT")
+    halt = bytes([0xF4])
+    return _step_with_lock_retry(project, state, halt, advance_ip_for_stripped_lock=True), halt
+
+
+def _conditional_jump_80386(decoded: CsInsn) -> bool:
+    """Recognize only short and near Jcc forms from decoded opcode fields."""
+    opcode = decoded.opcode
+    return 0x70 <= opcode[0] <= 0x7F or (opcode[0] == 0x0F and 0x80 <= opcode[1] <= 0x8F)
 
 @cython.ccall
 def _case_register_mismatches_80386(

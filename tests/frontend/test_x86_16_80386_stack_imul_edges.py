@@ -531,3 +531,38 @@ def test_hardware_sample_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _first_hardware_case_named("sample", "sample", index=1) == later
     with pytest.raises(StopIteration):
         _first_hardware_case_named("sample", "missing")
+
+
+def test_80386_overlapping_branch_retires_through_recorded_halt() -> None:
+    """Follow both conditional transfers, including the omitted unchanged EIP."""
+    opcode = "660F8E"
+    case = _load_sample(MOO_ROOT / f"{opcode}.MOO.gz", 2)[1][1]
+    assert "eip" not in case["final"]["regs"]
+    result = verify_straightline_case_80386(case, opcode=opcode)
+    assert result.passed, result
+    for register in ("eip", "eax"):
+        changed = deepcopy(case)
+        changed["final"]["regs"][register] = case["initial"]["regs"][register] + 1
+        result = verify_straightline_case_80386(changed, opcode=opcode)
+        assert not result.passed and any(m.name == register for m in result.mismatches)
+
+    changed = deepcopy(case)
+    changed["final"]["ram"] = [[case["initial"]["ram"][0][0], 0]]
+    result = verify_straightline_case_80386(changed, opcode=opcode)
+    assert not result.passed and any(m.kind == "mem" for m in result.mismatches)
+
+
+def test_80386_overlapping_branch_requires_recorded_termination() -> None:
+    """Refuse a missing halt and a conditional self-loop inside a prefix."""
+    case = _load_sample(MOO_ROOT / "660F8E.MOO.gz", 2)[1][1]
+    regs = case["initial"]["regs"]
+    start = (regs["cs"] << 4) + regs["eip"]
+    case["initial"]["ram"] = [pair for pair in case["initial"]["ram"] if pair[0] != start - 1]
+    result = verify_straightline_case_80386(case, opcode="660F8E")
+    assert not result.passed and result.error is not None
+
+    case["bytes"] = [0x66, 0x70, 0xFE, 0xF4]
+    case["initial"]["ram"] = [[start + i, byte] for i, byte in enumerate(case["bytes"])]
+    regs["eflags"] |= 0x800
+    result = verify_straightline_case_80386(case, opcode="6670")
+    assert not result.passed and result.error is not None
