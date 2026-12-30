@@ -294,6 +294,25 @@ def _tail_failure_diagnostic_8616(
     return None
 
 
+def _validation_evidence_8616(snapshot: object) -> tuple[str | None, tuple[str, ...]]:
+    """Summarize reported stages without inferring why a conditional result failed."""
+    if not isinstance(snapshot, Mapping):
+        return None, ()
+    modes: set[str] = set()
+    status: str | None = None
+    for layer in ("structuring", "postprocess"):
+        stage = snapshot.get(layer)
+        if not isinstance(stage, Mapping):
+            continue
+        if stage.get("mode") is not None:
+            modes.add(str(stage["mode"]))
+        if stage.get("status") == "changed":
+            status = "changed"
+        elif stage.get("status") == "conditional" and status is None:
+            status = "conditional"
+    return status, tuple(sorted(modes))
+
+
 @cython.ccall
 def record_function_diagnostic_8616(
     *,
@@ -328,8 +347,14 @@ def record_function_diagnostic_8616(
     encoded: object
     if not _STATE_8616.enabled:
         return None
-    if terminal_failure is None and _status_text_8616(status) == "validation_failed":
-        terminal_failure = _tail_failure_diagnostic_8616(tail_validation_snapshot, function_addr)
+    if _status_text_8616(status) == "validation_failed":
+        stage_status, stage_modes = _validation_evidence_8616(tail_validation_snapshot)
+        if tail_validation_status is None:
+            tail_validation_status = stage_status
+        if not tail_validation_modes:
+            tail_validation_modes = stage_modes
+        if terminal_failure is None:
+            terminal_failure = _tail_failure_diagnostic_8616(tail_validation_snapshot, function_addr)
     details = terminal_failure.details if terminal_failure is not None else None
     status_text = _status_text_8616(status)
     record = FunctionDiagnosticRecord8616(
@@ -674,6 +699,9 @@ def merge_result_diagnostics_8616(
         same_family_retry_stops=result.same_family_retry_stops,
         fallback_family_labels=result.fallback_family_labels,
         execution_origin=result.execution_origin,
+        tail_validation_snapshot=(
+            result.tail_validation if _status_text_8616(result.status) == "validation_failed" else None
+        ),
     )
 
 

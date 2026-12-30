@@ -497,10 +497,16 @@ def test_merge_dedupes_already_recorded_id() -> None:
     assert report["summary"]["functions"] == 1
 
 
-def test_native_provenance_correspondence_is_unknown_without_receipt() -> None:
+def test_native_provenance_correspondence_is_unknown_without_receipt(tmp_path, monkeypatch) -> None:
     """A loaded .so never implies source correspondence without a receipt."""
+    import sys
+
     import inertia.cli.failure_diagnostics as diagnostics
-    native = diagnostics._module_provenance_8616("inertia.cli.telemetry")
+
+    origin = tmp_path / "fixture.so"
+    origin.write_bytes(b"native provenance fixture")
+    monkeypatch.setitem(sys.modules, "fixture_native", SimpleNamespace(__file__=str(origin)))
+    native = diagnostics._module_provenance_8616("fixture_native")
     assert native["kind"] == "native"
     assert native["source_correspondence"] == "unknown_no_build_receipt"
     source = diagnostics._module_provenance_8616("inertia.cli.failure_diagnostics")
@@ -604,3 +610,33 @@ def test_direct_worker_transports_terminal_cause(source_modules, tmp_path):
     assert failure["details"]["refusals"][0]["block_addr"] == 0x26FB
     assert failure["index"] == 4
     assert failure["execution_origin"] == "clean_process"
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "expected", "layer"),
+    [
+        ("stable", "changed", "changed", "postprocess"),
+        ("changed", "changed", "changed", "structuring"),
+        ("conditional", "changed", "changed", "postprocess"),
+        ("conditional", "conditional", "conditional", None),
+        ("stable", "stable", None, None),
+    ],
+)
+def test_parent_retains_unattached_validation_evidence(first, last, expected, layer):
+    """A conditional stage alone cannot identify the terminal cause."""
+    result = SimpleNamespace(
+        index=1, status="validation_failed", failure_stage=None, elapsed=0.1,
+        from_cache=False, skip_heavy_fallbacks=False, same_family_retry_stops=0,
+        fallback_family_labels=(), execution_origin="clean_process",
+        diagnostics_records=(),
+        tail_validation={
+            "structuring": {"status": first, "mode": "live_out", "summary_text": "first"},
+            "postprocess": {"status": last, "mode": "helper_model", "verdict": "last"},
+        },
+    )
+    merge_result_diagnostics_8616(result, function_addr=123)
+    failure = build_failure_diagnostics_report_8616()["first_unresolved"]
+    assert failure["tail_validation_modes"] == ["helper_model", "live_out"]
+    assert failure["tail_validation_status"] == expected
+    assert failure["terminal"]["layer"] == layer
+    assert ("terminal_failure" in failure["missing_diagnostics"]) == (layer is None)
