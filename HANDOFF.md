@@ -197,12 +197,13 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP43 (`2f6d5f1be`) reached 6/13 calls on installed long_shift
-   main. Run the entry probe above. Use gp43/pair.py with and without
-   FRESH_ROWS=1 for the detached block control. Inspect 0x2329 next,
-   separating repeated feasibility work from native copy work. The
-   local and shared budgets still refuse. All five DOS validation
-   failures match GP42. See known issues for measurements.
+2. GP44 (`d48314337`) keeps 6/13 calls on installed long_shift main.
+   The first six cost 65681 units, down from 68539. Use gp44/pair.py
+   with and without FULL_SCAN=1 and the entry probe above. At 0x2329
+   inspect the conditional edges remaining in the predecessor cone
+   (gp44/cfg2.py shows the full graph). Preserve branch evidence and
+   both budgets. DOS failures match GP43. The positive control
+   enum_union_overlay@bc31-small still passes only conditionally.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:

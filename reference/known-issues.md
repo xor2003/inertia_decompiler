@@ -1,5 +1,41 @@
 # Known issues and acceptance blockers
 
+### GP44 disjoint write and code intervals, 30 December 2026
+
+`d48314337` tracks half-open bounds during fetched span insertion.
+Only exact disjoint envelopes can skip the manifest walk. Overlap
+(including a possible gap), foreign span metadata and unbounded writes
+keep the existing membership checks. Resource refusal remains mandatory.
+
+Evidence in .cache/agent-tool-output/cov-1224/gp36/ includes the red
+tests (resume.OuBFZs), 68 passing focused tests (resume.biPAOC), and
+229 passing staged and installed tests (resume.h84f8h and resume.rkYQUn).
+Type/doc ratchet passed. Scoped lint-iteration remains red with the same
+24 Ruff findings. Scoped ty reports 540 diagnostics, previously 547
+(gp44/tynew and tybase). No broad gates run.
+
+The installed gp44/pair.py probe for long_shift-bc31-small main with
+FULL_SCAN=1 and with normal bounds (gp44/scan and bounds, resume.8YQCyh)
+charged 68539 and 65681 units for the first six successful call records.
+Normal bounds skipped 96 scans over 9480 spans across the entire run.
+Both retained 6/13, with local exhaustion at 0x2329. More calls were
+attempted before the shared refusal (130051 charged versus 128004).
+No wall-time speedup established. The CFG at the seventh stop has two
+conditional exits between calls (gp44/cfg2.py, resume.WEzcQq). Check
+which successors actually remain in the terminal predecessor cone
+before considering reuse of any edge evidence.
+
+KvikDOS long_shift original returned 255 as expected. All five failed
+validations and payloads match GP43 (gp44-bounds-dos/, resume.x4hrXI).
+Main still refused Alias consumption on unknown IR. No rebuild.
+
+The control uses enum_union_overlay@bc31-small (the shorter construct
+name was rejected by argument selection). In gp44-overlay-dos/ the
+original and rebuild both returned 255 with equal stdout. The report
+records a successful round trip and stable environment and implementation
+(resume.481NCs and resume.QojmX0). Conditional proof still leaves
+full_program_accepted=false and the suite exits 1. No new matrix credit.
+
 ### GP43 whole native blocks within one census, 30 December 2026
 
 `2f6d5f1be` shares detached frozen IR blocks across scratch paths
