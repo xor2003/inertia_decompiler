@@ -1,5 +1,47 @@
 # Known issues and acceptance blockers
 
+### GP word reloads and arithmetic shifts in Borland witnesses, 30 December 2026
+
+`3e197c064` checks the exact save instruction, local storage and reaching
+word source. Two mutation tests exposed that the initial draft accepted
+a different instruction and a different argument. Both now refuse.
+Byte recomposition requires both halves of the same source and preserves
+the upper byte through a 16-bit cast. The adjacent forwarded case refuses a
+changed source. CLI dead-local pruning retains a store needed for replay
+only at the Alias-proven instruction and stack word.
+
+On the declared Borland small-model inputs, `pointer_ops` 0x225c
+(`read_shifted`) still reads DS at base plus twice the index and
+`union_widths` 0x2227 (`round_word`) retains the local write and returns
+the argument. Both helpers are call-free in the source and in generated C.
+Both reached conditional validation, with identical payloads across the
+source and native VEX runs. Original DOS exit was 255 in both cases.
+The first two suite runs started above load 2. Use their typed failures
+only. Neither case earned a round trip.
+
+- `union_widths` at 0x223c has two failed obligations for DX and AX
+  (entry SP offsets -4/-3 and -6/-5). At 0x2286 and 0x233a the stage
+  reports also require investigation. See `gp30-wide1.out` before attempting
+  the paired reload. The sortdemo duplicate save at 0x2238 remains open.
+- On `pointer_ops` the 0x2212 helper first refused IR effects at 0x222b.
+  The executable operation is `Iop_Sar16` with a word value and an I8
+  count. `f6f96c67f` closes the explicit destination without assuming an
+  arithmetic result. A two-byte count still refuses the pending edge.
+  In a fresh declared run of the identical EXE (SHA-256
+  `bcb8da8630eb0f9f7a0fca23cce7093beb453e9379837d741cfe8d73cb367c78`),
+  structuring reached conditional validation, then the final guard rejected
+  the branch fingerprint at 0x2235. Main 0x227a advanced from missing
+  preservation at 0x22b6 to two stack reload failures, BX at 0x2300
+  and AX at 0x234a. Rebuild and comparison remain pending.
+
+The GP selection passed 41 tests in both modes, the IR selection 301.
+The three IR files retained the same 30 ty diagnostics. The GP selection
+fell from 51 to 33 with no new diagnostics. Scoped Ruff remains red on
+the inherited import and tuple findings. Full repository gates remain open.
+Under `.cache/agent-tool-output/` the master native test logs are
+`resume.20XSKg` and `resume.wwAoeN`. The suite reports and retained function
+results are in `cov-1224/gp30-dos/` and `cov-1224/gp30-sar-dos/`.
+
 ### The Borland data group starts at its first data segment, and the image object leads the link, 30 December 2026
 
 **Fixed; `struct_array_fields@bc31-small` passes again.** Since 28 December a

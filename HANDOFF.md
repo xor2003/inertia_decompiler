@@ -15,35 +15,27 @@ repairs is in [known issues](reference/known-issues.md) and in the
   cast signedness, consumed conditions of a wide chain) and `7db155895`
   (toolchain only: the Borland data-group image and the leading link object).
   Everything after them is records.
-- The GP reload work is on `origin/wip/gp-word-reload` at `24fc8914f`,
-  checked out in `/tmp/inertia-wt-j`. Its patch series is also in
-  `.cache/agent-tool-output/cov-1224/gpsr/gp_word_reload_resume.mbox`.
-  The checked worktree extensions are disposable.
+- The GP reload changes from `wip/gp-word-reload` are integrated in
+  `3e197c064` on master. `f6f96c67f` closes scalar register effects for
+  typed arithmetic shifts. The two changes have unit and function evidence.
+  The affected whole programs still fail decompilation.
 
 ## Latest GP reload checkpoint
 
-- For `union_widths@bc31-small` at 0x2227, the exact word save and
-  reload share an unchanged argument after value forwarding. The Lowering
-  check now verifies an adjacent reaching store, matching typed word
-  source and a disjoint stack range. A rewritten source word still refuses.
-- CLI dead-local pruning had removed the save at 0x2230 after forwarding.
-  It now retains stores that match a proven restoration's save instruction
-  and exact word storage. The focused test reproduces the loss and checks
-  that the final Lowering replay still succeeds.
-- The same 35 focused tests passed from source and with three verified
-  Cython extensions. The native test run took 1.99 seconds. The three
-  existing Ruff findings remain. Repository gates and whole cells were
-  outside this checkpoint's verification.
-- Function 0x2227 advanced from `validation_failed` to `conditional`
-  on the same declared input. The source and compiled module runs produced
-  the same payload hash. Both used the Python VEX backend. Read
-  `gpsr-resume-dce-native/result.json` and `gpsr-resume-dce-kept/result.json`
-  under `cov-1224/`. Focused test and build logs are in `cov-1224/gpsr/`.
-- Continue with the final AST of `pointer_ops@bc31-small` at 0x225c. The
-  0x226D reload is folded into its reader, so the adjacent word projection
-  from 0x2227 is a separate case. The remaining duplicate-save form from
-  sortdemo also needs its own proof. The compiler-coverage counts remain
-  at the last recorded matrix.
+- Both `pointer_ops@bc31-small` 0x225c and `union_widths@bc31-small`
+  0x2227 reach conditional validation. Their C hashes match across the
+  source and native runs. The original DOS programs each return 255.
+- The new `pointer_ops` blockers on `f6f96c67f` are the final branch
+  condition at 0x2235 in `index_of` and two GP reloads in main at 0x2300
+  and 0x234a. The old unknown shift effect and the missing preservation
+  proof at 0x22b6 cleared on the same binary.
+- For `union_widths`, start with the two GP reloads in `round_dword`
+  at 0x223c. The AST dump `gp30-wide1.out` shows paired byte stores from
+  distinct temporaries, DX published through another temporary and the low
+  word consumed directly by the return. Keep the two stack ranges separate.
+- The latest reports are in `cov-1224/gp30-dos/` (both cases) and
+  `cov-1224/gp30-sar-dos/` (pointer rerun). See the 30 December GP
+  reload entry in [known issues](reference/known-issues.md) for checks.
 
 ## Rules that are easy to break
 
@@ -102,67 +94,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
   passes on MS C 6 and on Borland C++ 3.1, each placed at 23 and at 24 after
   one image byte changes.
 
-## Work in flight: GP stack reloads through a word local (not accepted)
-
-Three Borland cells stop at "GP stack-restore facts were classified but none
-materialized" (Lowering, `materialize_gp_stack_restores_8616`): Alias proves
-the fact and the materializer can neither recognize nor snapshot it.
-
-- `union_widths@bc31-small` 0x2227: `mov ax,[bp+4]; mov [bp-6],ax;
-  mov ax,[bp-6]`. The C is `inertia_ax = arg_4; local_4 = arg_4;
-  inertia_ax = local_4`. `_stores_for_local` accepted a whole-word store only
-  for a call result, so the reload was not "already the local".
-- `pointer_ops@bc31-small` 0x225c: `mov [bp-2],ax; ...; mov bx,[bp-2];
-  add bx,ax`. The structurer folds the reload into its reader:
-  `inertia_bx = local_2 + (arg_6 << 1)`, tagged 0x2268, 0x226b, 0x2270 and
-  not 0x226d, so no leaf owns the reload address and the saved register (ax)
-  differs from the restored one (bx).
-- `sortdemo_patterns-bc31-small` 0x2224: the reload is a standalone
-  `tmp_2 = local_2`, but its save at 0x2238 renders as two byte stores of
-  `tmp_0` plus a word store `local_2 = g_00CA[arg_4]`. Not covered by the
-  patch. (0x223c of that cell is not a declared entry and cannot be run by
-  the clean worker.)
-
-The branch `wip/gp-word-reload` changes three files:
-
-- `inertia/lowering/gp_stack_local_reload.py`: a whole-word store into the
-  exact local is a reaching store when it writes the saved register's own
-  value or follows a word publication of that register in the same
-  unconditional sequence of pure assignments
-  (`_published_register_word_8616`). A reload folded into the first reader
-  of its register is accepted through the IR (`_register_reader_after_8616`):
-  the one statement owning that reader's address must assign the register
-  from an expression that reads the exact local, and the local's proven
-  stores must dominate it (`has_consumed_gp_local_reload_8616`).
-- `inertia/lowering/gp_stack_restore.py`: `_already_satisfied` calls the
-  new recognizer.
-- `tests/lowering/test_x86_16_gp_stack_restore.py`: six tests. Two accept
-  cases were red before (they raised `PipelineHardError`); four refusal
-  controls were red-and-stay-red by design (a publication of another
-  register, a reader that does not read the local, a reader in another IR
-  block, a write to the register between reload and reader).
-
-Verified on the source lane only (`PYTHONPATH=/tmp/inertia-wt-j:...`,
-`INERTIA_VEX_BACKEND=python`): 21 passed (`gpsr/green_src3.log`, red in
-`gpsr/red.log`); 0x225c and 0x2227 pass the materializer with classified 1,
-materialized 1, no snapshot (`gpsr-fix3-*`), and then end
-`validation_failed` (tail validation, mode `live_out`; `postprocess/changed`
-False at 0x225c, True at 0x2227). The cause of that failure is not examined.
-Ruff (read-only) reports only the three findings the module already had at
-`65dd0a7fb` (import block order, two literal concatenations at lines 327 and
-362).
-
-The observations above describe the first WIP revision. The latest
-checkpoint resolves its final materialization failure at 0x2227. The
-0x225c replay, the other family members and whole-cell verification
-remain open.
-
 ## Next bounded repairs
 
 Pick one, reproduce at the earliest failing boundary with a probe under one
 minute, red test, fix at the owning layer, green test, then the cell.
 
-1. The in-flight repair above.
+1. The open reload obligations above and the duplicate byte/word save in
+   `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
 2. `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
