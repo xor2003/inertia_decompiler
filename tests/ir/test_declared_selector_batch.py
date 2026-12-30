@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -74,22 +73,14 @@ from inertia.semantics.direct_near_call_target_binding import (
     _seal_declared_selector_binding_8616,
     prepare_declared_near_call_target_binding_pending_8616,
 )
+from tests.ir.declared_bitfield_corpus import BitfieldCorpus
+from tests.ir.declared_bitfield_corpus import bitfield_corpus as bitfield_corpus
 from tests.ir.source_module import install_source_module
 from tools.dosunit.catalog.real16_declared_input import (
     read_declared_real16_input_8616,
 )
 
-_ROOT = Path(__file__).resolve().parents[2]
-_BINARY = _ROOT / ".cache/bitfield-route/original-dosbox/BITNBR.EXE"
-_DECLARED = _ROOT / ".cache/bitfield-route/main-declared-input.json"
-_HEAD = 0x1D43
-
 pytestmark = pytest.mark.decompiler
-
-_CORPUS_MARK = pytest.mark.skipif(
-    not (_BINARY.is_file() and _DECLARED.is_file()),
-    reason="canonical BITNBR corpus not staged",
-)
 
 
 def _synthetic(monkeypatch: pytest.MonkeyPatch) -> tuple[
@@ -436,29 +427,28 @@ def test_seal_refuses_post_prepare_graph_mutation(mutation: str) -> None:
     assert sealed.verdict is DirectNearCallTargetBindingVerdict8616.UNKNOWN_REFUSE
 
 
-@_CORPUS_MARK
 class TestCanonicalBatch:
     """Corpus-backed controls over the real BITNBR declared proof."""
 
     @staticmethod
-    def _prove() -> tuple[object, object, DeclaredFunctionEntryLink8616,
+    def _prove(corpus: BitfieldCorpus) -> tuple[object, object, DeclaredFunctionEntryLink8616,
                           DeclaredSegmentInvariant]:
         """Reproduce the canonical declared-selector proof for the module."""
         apply_x86_16_bootstrap()
         declaration = read_declared_real16_input_8616(
-            _DECLARED, _BINARY.read_bytes())
+            corpus.declaration, corpus.binary.read_bytes())
         boot = declaration.boot
         project = build_declared_project_8616(
-            _BINARY, _DECLARED, force_blob=False,
+            corpus.binary, corpus.declaration, force_blob=False,
             base_addr=boot.image.load_segment, entry_point=boot.entry.linear())
         deadline = time.monotonic() + 25
         with native_import_request_8616(), \
-                segment_call_dependency_traversal_scope_8616() as traversal:
+                corpus.traversal() as traversal:
             traversal.census_deadline = deadline
             with direct_evidence_deadline_scope_8616(project, deadline):
-                source = _declared_source_8616(project, _HEAD)
+                source = _declared_source_8616(project, corpus.head)
                 assert source is not None
-                admission = _function_entry_for_head_8616(source, _HEAD)
+                admission = _function_entry_for_head_8616(source, corpus.head)
                 assert admission is not None
                 spec = admission.spec
                 boundary = exact_function_range_boundary_8616(
@@ -474,10 +464,10 @@ class TestCanonicalBatch:
 
     @pytest.fixture(scope="class")
     @staticmethod
-    def proven() -> tuple[object, object, DeclaredFunctionEntryLink8616,
+    def proven(bitfield_corpus: BitfieldCorpus) -> tuple[object, object, DeclaredFunctionEntryLink8616,
                               DeclaredSegmentInvariant]:
         """One shared canonical proof for every corpus control."""
-        return TestCanonicalBatch._prove()
+        return TestCanonicalBatch._prove(bitfield_corpus)
 
     @staticmethod
     def _projections(
@@ -505,7 +495,7 @@ class TestCanonicalBatch:
             projected.append(projection)
         return tuple(projected)
 
-    def test_batch_rebinds_root_once_for_all_callsites(self, proven, monkeypatch) -> None:
+    def test_batch_rebinds_root_once_for_all_callsites(self, proven, bitfield_corpus, monkeypatch) -> None:
         """Four callsites share one root-surface rebind in a single admission."""
         project, _source, entry, receipt = proven
         projections = self._projections(receipt)
@@ -522,14 +512,14 @@ class TestCanonicalBatch:
             return real_native(project_arg, boundary, caller=caller, before=before)
 
         monkeypatch.setattr(invariant, "_prepare_scoped_native_rebind_8616", spy)
-        with native_import_request_8616():
+        with native_import_request_8616(), bitfield_corpus.traversal():
             verdicts = consume_declared_selector_callsite_batch_8616(project, projections)
         assert verdicts == (True,) * len(projections)
         assert len(rebound) == 1
         assert rebound[0] is entry.boundary
 
     def test_collection_materializes_every_call_under_batch(
-        self, proven, monkeypatch,
+        self, proven, bitfield_corpus, monkeypatch,
     ) -> None:
         """All four calls materialize; single-call consume is never invoked."""
         project, _source, _entry, receipt = proven
@@ -544,7 +534,7 @@ class TestCanonicalBatch:
             invariant, "consume_declared_selector_callsite_8616", spy)
         deadline = time.monotonic() + 25
         with native_import_request_8616(), \
-                segment_call_dependency_traversal_scope_8616() as traversal:
+                bitfield_corpus.traversal() as traversal:
             traversal.census_deadline = deadline
             with direct_evidence_deadline_scope_8616(project, deadline):
                 records = collector.collect_declared_selector_call_preservations_8616(
@@ -558,13 +548,20 @@ class TestCanonicalBatch:
         # the entire invocation to fit one shared production request budget.
         for record in records:
             with native_import_request_8616(), \
-                    segment_call_dependency_traversal_scope_8616() as traversal:
+                    bitfield_corpus.traversal() as traversal:
                 traversal.census_deadline = time.monotonic() + 25
                 with direct_evidence_deadline_scope_8616(project, traversal.census_deadline):
-                    assert record.complete_for_selector(receipt)
+                    if bitfield_corpus.requires_invocation:
+                        scope = record.required_scope
+                        assert scope is not None and scope.chain.admission is _entry.admission
+                        assert scope.chain.artifact is _entry.artifact and scope.chain.boundary is _entry.boundary
+                        assert record.selector_projection is None and not record.complete_for_selector(receipt)
+                        assert not record.complete and record.complete_for(scope)
+                    else:
+                        assert record.complete_for_selector(receipt)
 
     def test_late_operand_and_provenance_mutation_refuses(
-        self, proven, monkeypatch,
+        self, proven, bitfield_corpus, monkeypatch,
     ) -> None:
         """A later batch callback mutating an earlier CALL fails its seal."""
         project, _source, _entry, receipt = proven
@@ -586,7 +583,7 @@ class TestCanonicalBatch:
         deadline = time.monotonic() + 25
         try:
             with native_import_request_8616(), \
-                    segment_call_dependency_traversal_scope_8616() as traversal:
+                    bitfield_corpus.traversal() as traversal:
                 traversal.census_deadline = deadline
                 with direct_evidence_deadline_scope_8616(project, deadline):
                     records = collector.collect_declared_selector_call_preservations_8616(
@@ -603,7 +600,7 @@ class TestCanonicalBatch:
         assert all(record.failure is not None for record in records)
 
     def test_final_native_callback_mutating_root_refuses(
-        self, proven, monkeypatch,
+        self, proven, bitfield_corpus, monkeypatch,
     ) -> None:
         """The last surface rebind cannot replace the retained root blocks."""
         project, _source, entry, receipt = proven
@@ -624,14 +621,14 @@ class TestCanonicalBatch:
 
         monkeypatch.setattr(invariant, "_prepare_scoped_native_rebind_8616", corrupt)
         try:
-            with native_import_request_8616():
+            with native_import_request_8616(), bitfield_corpus.traversal():
                 verdicts = consume_declared_selector_callsite_batch_8616(
                     project, projections)
             assert verdicts == (False,) * len(projections)
         finally:
             object.__setattr__(artifact, "blocks", original)
 
-    def test_unfetched_module_byte_mutation_refuses(self, proven) -> None:
+    def test_unfetched_module_byte_mutation_refuses(self, proven, bitfield_corpus) -> None:
         """Module bytes outside every fetched span are covered by authority."""
         project, source, _entry, receipt = proven
         projections = self._projections(receipt)
@@ -640,7 +637,7 @@ class TestCanonicalBatch:
         original = project.loader.memory.load(address, 1)
         try:
             project.loader.memory.store(address, bytes([module[-1] ^ 1]))
-            with native_import_request_8616():
+            with native_import_request_8616(), bitfield_corpus.traversal():
                 verdicts = consume_declared_selector_callsite_batch_8616(
                     project, projections)
             assert verdicts == (False,) * len(projections)
@@ -663,12 +660,12 @@ class TestCanonicalBatch:
         assert all(record.materialized_count == 0 for record in records)
         assert any(record.failure is Failure.BUDGET_EXHAUSTED for record in records)
 
-    def test_public_complete_replays_after_later_mutation(self, proven) -> None:
+    def test_public_complete_replays_after_later_mutation(self, proven, bitfield_corpus) -> None:
         """Batch admission never waives fresh public consumption checks."""
         project, _source, _entry, receipt = proven
         deadline = time.monotonic() + 25
         with native_import_request_8616(), \
-                segment_call_dependency_traversal_scope_8616() as traversal:
+                bitfield_corpus.traversal() as traversal:
             traversal.census_deadline = deadline
             with direct_evidence_deadline_scope_8616(project, deadline):
                 records = collector.collect_declared_selector_call_preservations_8616(
@@ -676,16 +673,23 @@ class TestCanonicalBatch:
         materialized = [record for record in records if record.failure is None]
         assert materialized
         record = materialized[0]
+        with native_import_request_8616(), bitfield_corpus.traversal():
+            if bitfield_corpus.requires_invocation:
+                assert record.required_scope is not None and record.complete_for(record.required_scope)
+            else:
+                assert record.complete_for_selector(receipt)
         original = bytes(project.loader.memory.load(record.callsite_addr, 3))
         try:
             project.loader.memory.store(record.callsite_addr, b"\x90" * 3)
             with native_import_request_8616(), \
-                    segment_call_dependency_traversal_scope_8616() as traversal:
+                    bitfield_corpus.traversal() as traversal:
                 traversal.census_deadline = time.monotonic() + 25
                 with direct_evidence_deadline_scope_8616(
                     project, traversal.census_deadline,
                 ):
                     assert not record.complete_for_selector(receipt)
+                    if bitfield_corpus.requires_invocation:
+                        assert not record.complete_for(record.required_scope)
                     if record.binding is not None:
                         assert not record.binding.complete
                     assert not record.complete

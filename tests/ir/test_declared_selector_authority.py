@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from pathlib import Path
 from typing import cast
 
 import pytest
@@ -39,6 +38,7 @@ from inertia.ir.declared_selector_invariant import (
     selector_callsite_8616,
 )
 from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_scope_8616
+from inertia.ir.ir_boundary_cfg import ScopedNativeSurfaceSnapshot8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.real16_invocation_domain import (
     DeclaredFunctionEntryLink8616,
@@ -47,42 +47,33 @@ from inertia.ir.real16_invocation_domain import (
 from inertia.ir.segment_call_preservation import (
     segment_call_dependency_traversal_scope_8616,
 )
+from tests.ir.declared_bitfield_corpus import BitfieldCorpus
+from tests.ir.declared_bitfield_corpus import bitfield_corpus as bitfield_corpus
 from tools.dosunit.catalog.real16_declared_input import (
     read_declared_real16_input_8616,
 )
 
-_ROOT = Path(__file__).resolve().parents[2]
-_BINARY = _ROOT / ".cache/bitfield-route/original-dosbox/BITNBR.EXE"
-_DECLARED = _ROOT / ".cache/bitfield-route/main-declared-input.json"
-_HEAD = 0x1D43
-
-pytestmark = [
-    pytest.mark.decompiler,
-    pytest.mark.skipif(
-        not (_BINARY.is_file() and _DECLARED.is_file()),
-        reason="canonical BITNBR corpus not staged",
-    ),
-]
+pytestmark = pytest.mark.decompiler
 
 
-def _prove() -> tuple[object, object, DeclaredFunctionEntryLink8616,
+def _prove(corpus: BitfieldCorpus) -> tuple[object, object, DeclaredFunctionEntryLink8616,
                      DeclaredSegmentInvariant]:
     """One canonical proof over the real corpus."""
     apply_x86_16_bootstrap()
     declaration = read_declared_real16_input_8616(
-        _DECLARED, _BINARY.read_bytes())
+        corpus.declaration, corpus.binary.read_bytes())
     boot = declaration.boot
     project = build_declared_project_8616(
-        _BINARY, _DECLARED, force_blob=False,
+        corpus.binary, corpus.declaration, force_blob=False,
         base_addr=boot.image.load_segment, entry_point=boot.entry.linear())
     deadline = time.monotonic() + 25
     with native_import_request_8616(), \
-            segment_call_dependency_traversal_scope_8616() as traversal:
+            corpus.traversal() as traversal:
         traversal.census_deadline = deadline
         with direct_evidence_deadline_scope_8616(project, deadline):
-            source = _declared_source_8616(project, _HEAD)
+            source = _declared_source_8616(project, corpus.head)
             assert source is not None
-            admission = _function_entry_for_head_8616(source, _HEAD)
+            admission = _function_entry_for_head_8616(source, corpus.head)
             assert admission is not None
             spec = admission.spec
             boundary = exact_function_range_boundary_8616(
@@ -98,10 +89,10 @@ def _prove() -> tuple[object, object, DeclaredFunctionEntryLink8616,
 
 
 @pytest.fixture(scope="module")
-def proven() -> tuple[object, object, DeclaredFunctionEntryLink8616,
+def proven(bitfield_corpus: BitfieldCorpus) -> tuple[object, object, DeclaredFunctionEntryLink8616,
                       DeclaredSegmentInvariant]:
     """Shared canonical proof for the module."""
-    return _prove()
+    return _prove(bitfield_corpus)
 
 
 def _projection(
@@ -212,29 +203,29 @@ def test_projection_refuses_without_retained_link(proven) -> None:
         projected.target_addr, projected.next_addr) is None
 
 
-def test_consumption_accepts_current_authority(proven) -> None:
+def test_consumption_accepts_current_authority(proven, bitfield_corpus) -> None:
     """The real callsite consumes under unchanged authority."""
     project, _source, _entry, receipt = proven
     projected = _projection(receipt)
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             project, projected) is True
 
 
-def test_consumption_refuses_foreign_project(proven) -> None:
+def test_consumption_refuses_foreign_project(proven, bitfield_corpus) -> None:
     """A different project object never satisfies exact source identity."""
     _project, _source, _entry, receipt = proven
     projected = _projection(receipt)
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             object(), projected) is False
 
 
-def test_consumption_refuses_forged_geometry(proven) -> None:
+def test_consumption_refuses_forged_geometry(proven, bitfield_corpus) -> None:
     """Tampered target/continuation/CS never consumes."""
     project, _source, _entry, receipt = proven
     projected = _projection(receipt)
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             project,
             dataclasses.replace(
@@ -251,20 +242,20 @@ def test_consumption_refuses_forged_geometry(proven) -> None:
             project, cast(DeclaredSelectorCallsite8616, object())) is False
 
 
-def test_consumption_refuses_refused_scope(proven) -> None:
+def test_consumption_refuses_refused_scope(proven, bitfield_corpus) -> None:
     """A receipt that lost its proven status cannot feed consumption."""
     project, _source, _entry, receipt = proven
     projected = _projection(receipt)
     refused = dataclasses.replace(
         projected,
         scope=dataclasses.replace(receipt, status=InvariantStatus.REFUSED))
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             project, refused) is False
 
 
 def test_consumption_refuses_stale_loader_bytes(
-    proven, monkeypatch,
+    proven, bitfield_corpus, monkeypatch,
 ) -> None:
     """Live bytes that no longer decode the bound E8 target refuse."""
     import inertia.ir.declared_selector_invariant as invariant
@@ -274,13 +265,13 @@ def test_consumption_refuses_stale_loader_bytes(
     monkeypatch.setattr(
         invariant, "_loaded_bytes_8616",
         lambda project_arg, addr, size: b"\x90" * size)
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             project, projected) is False
 
 
 def test_consumption_refuses_stale_native_surface(
-    proven, monkeypatch,
+    proven, bitfield_corpus, monkeypatch,
 ) -> None:
     """A consumed surface failing the live rebind never waives freshness."""
     import inertia.ir.declared_selector_invariant as invariant
@@ -290,12 +281,12 @@ def test_consumption_refuses_stale_native_surface(
     monkeypatch.setattr(
         invariant, "_scoped_native_rebind_failure_8616",
         lambda boundary, artifact, facts, before: object())
-    with native_import_request_8616():
+    with native_import_request_8616(), bitfield_corpus.traversal():
         assert consume_declared_selector_callsite_8616(
             project, projected) is False
 
 
-def test_consumption_refuses_post_native_loader_mutation(proven, monkeypatch) -> None:
+def test_consumption_refuses_post_native_loader_mutation(proven, bitfield_corpus, monkeypatch) -> None:
     """Producer callbacks cannot change authenticated bytes before acceptance."""
     import inertia.ir.declared_selector_invariant as invariant
 
@@ -305,16 +296,23 @@ def test_consumption_refuses_post_native_loader_mutation(proven, monkeypatch) ->
     address = base + len(module) - 1
     prepare_native = invariant._prepare_scoped_native_rebind_8616
 
-    def corrupt(current: object, boundary: object, *, caller: IRFunctionArtifact | None = None) -> object:
+    mutations = []
+
+    def corrupt(
+        current: object, boundary: object, *, caller: IRFunctionArtifact | None = None,
+        before: ScopedNativeSurfaceSnapshot8616 | None = None,
+    ) -> object:
         """Forward the exact caller before simulating loader-byte corruption."""
-        facts = prepare_native(current, boundary, caller=caller)
+        facts = prepare_native(current, boundary, caller=caller, before=before)
+        mutations.append(boundary)
         project.loader.memory.store(address, bytes([module[-1] ^ 1]))
         return facts
 
     monkeypatch.setattr(invariant, "_prepare_scoped_native_rebind_8616", corrupt)
     try:
-        with native_import_request_8616():
+        with native_import_request_8616(), bitfield_corpus.traversal():
             accepted = consume_declared_selector_callsite_8616(project, projected)
+            assert mutations
             assert accepted is False
     finally:
         project.loader.memory.store(address, module[-1:])

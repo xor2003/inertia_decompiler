@@ -7,7 +7,6 @@ later generated-C, same-toolchain rebuild or whole-program round trip.
 from __future__ import annotations
 
 import time
-from pathlib import Path
 
 import pytest
 
@@ -21,28 +20,20 @@ from inertia.ir.declared_entry_pipeline import (
 from inertia.ir.direct_evidence_deadline import direct_evidence_deadline_scope_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+from tests.ir.declared_bitfield_corpus import BitfieldCorpus
+from tests.ir.declared_bitfield_corpus import bitfield_corpus as bitfield_corpus
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
-_ROOT = Path(__file__).resolve().parents[2]
-_BINARY = _ROOT / ".cache/bitfield-route/original-dosbox/BITNBR.EXE"
-_DECLARED = _ROOT / ".cache/bitfield-route/main-declared-input.json"
-_HEAD = 0x1D43
-
-pytestmark = [
-    pytest.mark.decompiler,
-    pytest.mark.skipif(
-        not (_BINARY.is_file() and _DECLARED.is_file()),
-        reason="frozen bitfield main corpus not staged",
-    ),
-]
+pytestmark = pytest.mark.decompiler
 
 
-def test_frozen_bitfield_main_preparation_closes_in_production_budget() -> None:
+def test_frozen_bitfield_main_preparation_closes_in_production_budget(bitfield_corpus: BitfieldCorpus) -> None:
     """All main CALLs and full invocation must close in one unchanged request."""
+    corpus = bitfield_corpus
     apply_x86_16_bootstrap()
-    declaration = read_declared_real16_input_8616(_DECLARED, _BINARY.read_bytes())
+    declaration = read_declared_real16_input_8616(corpus.declaration, corpus.binary.read_bytes())
     project = build_declared_project_8616(
-        _BINARY, _DECLARED, force_blob=False,
+        corpus.binary, corpus.declaration, force_blob=False,
         base_addr=declaration.boot.image.load_segment,
         entry_point=declaration.boot.entry.linear(),
     )
@@ -53,9 +44,9 @@ def test_frozen_bitfield_main_preparation_closes_in_production_budget() -> None:
     with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616() as ledger:
         ledger.census_deadline = deadline
         with direct_evidence_deadline_scope_8616(project, deadline):
-            source = _declared_source_8616(project, _HEAD)
+            source = _declared_source_8616(project, corpus.head)
             assert source is not None
-            admission = _function_entry_for_head_8616(source, _HEAD)
+            admission = _function_entry_for_head_8616(source, corpus.head)
             assert admission is not None
             prepared = _prepare_native_entry_8616(project, source, admission)
             assert prepared.source is source
