@@ -311,3 +311,45 @@ def test_consumer_dependency_cannot_observe_unbound_rows(monkeypatch, module_nam
     monkeypatch.setattr(consumer, dependency_name, forbidden)
     assert _run(ctx, artifact, replace(block, instrs=tuple(rows)), seed) is owner.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
     assert not calls and not ctx.materialized_facts
+
+
+def test_second_leaf_visit_keeps_binding_but_replays_every_effect():
+    """An already verified block can spend one row walk on a different seed."""
+    code = bytes.fromhex("83c001") * 80 + bytes.fromhex("c3")
+    ctx, artifact, block, seed = _world(code)
+    seed.registers["ax"] = 1
+    first = _run(ctx, artifact, block, seed)
+    assert isinstance(first, owner._PathState8616)
+    assert first.registers["ax"] == 81
+    ctx.work_limit = ctx.work_units + len(block.instrs) + 8
+    seed.registers["ax"] = 7
+    second = _run(ctx, artifact, block, seed)
+    assert isinstance(second, owner._PathState8616)
+    assert second.registers["ax"] == 87
+    assert len(ctx.raw_facts) == len(ctx.materialized_facts) == len(block.instrs)
+    assert ctx.failures == 0
+
+
+@pytest.mark.parametrize("replace_native", [False, True])
+def test_second_leaf_visit_rejects_replaced_twin(replace_native):
+    ctx, artifact, block, seed = _world()
+    assert isinstance(_run(ctx, artifact, block, seed), owner._PathState8616)
+    rows = list(block.instrs)
+    rows[-2] = replace(rows[-2], size=rows[-2].size + 1)
+    changed = replace(block, instrs=tuple(rows))
+    if replace_native:
+        ctx.native_blocks[artifact.function_addr][block.addr] = changed
+    else:
+        block = changed
+    assert _run(ctx, artifact, block, seed) is owner.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+
+
+def test_reused_leaf_binding_checks_newly_protected_code_before_store():
+    """The shared verdict concerns instructions only, never a store destination."""
+    store = bytes.fromhex("c70600020100")
+    ctx, artifact, block, seed = _world(store + bytes.fromhex("83c001") * 80 + bytes.fromhex("c3"))
+    ctx.machine_bytes[0x1000] = store
+    assert isinstance(_run(ctx, artifact, block, seed), owner._PathState8616)
+    assert ctx.checked_stores > 0
+    ctx.manifest.add((0x1200, 2))
+    assert _run(ctx, artifact, block, seed) is owner.Real16InvocationFailure8616.CODE_WRITE_VIOLATION

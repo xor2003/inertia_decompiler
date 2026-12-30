@@ -1461,6 +1461,15 @@ class NestedLeafFrame8616:
     ip: int
 
 
+@dataclasses.dataclass(frozen=True)
+class _NativeBlockVerdict8616:
+    """Pin both frozen blocks for the lifetime of an identity-keyed comparison."""
+
+    native: object
+    block: object
+    bound: bool
+
+
 @cython.dataclasses.dataclass()
 class _PathCensusContext8616:
     """Shared authority for one root-to-callsite raw-effect census.
@@ -1564,7 +1573,7 @@ class _PathCensusContext8616:
     # same object pair. A mutated or replaced block is a different object
     # identity and recompares.
     binding_memo: object = None
-    binding_verdicts: object = field(default_factory=dict)
+    binding_verdicts: dict[tuple[int, int, object], _NativeBlockVerdict8616] = field(default_factory=dict)
     census_rows: dict[int, tuple[object, dict[int, IRBlock]]] = field(default_factory=dict, repr=False)
     # Strong references retain the exact native and scalar blocks whose REP shape matched.
     comparison_bindings: dict[tuple[int, bytes], tuple[object, IRBlock]] = field(default_factory=dict)
@@ -12956,6 +12965,7 @@ def _make_fused_callee_operations_8616() -> FusedCalleeOperations8616:
     )
 
 
+_CANONICAL_FUSED_TRANSFER_8616 = try_fused_callee_transfer_8616
 _CANONICAL_FUSED_FACTORY_8616 = _make_fused_callee_operations_8616
 _CANONICAL_FUSED_PRODUCER_BUILDER_8616 = _fused_callee_producers_8616
 _CANONICAL_CALLER_PRODUCER_BUILDER_8616 = caller_prefix_owner_8616.fused_caller_prefix_producers_8616
@@ -13005,17 +13015,30 @@ def _try_active_fused_callee_transfer_8616(
         return None
     # Builders themselves must be canonical before any callback-capable
     # producer discovery executes. The next existing gate charges these visits.
+    native = cast("Mapping[int, Mapping[int, IRBlock]]", ctx.native_blocks).get(artifact.function_addr, {}).get(block.addr)
+    key = (id(native), id(block), None)
+    prior = ctx.binding_verdicts.get(key)
+    if prior is not None and prior.bound:
+        # The ordinary path charges the binding hit and applies every row
+        # to the current state, including stores and the return frame.
+        return None
     ctx.work_units += 2
     if (_make_fused_callee_operations_8616 is not _CANONICAL_FUSED_FACTORY_8616
             or _fused_callee_producers_8616 is not _CANONICAL_FUSED_PRODUCER_BUILDER_8616):
         return None
-    return try_fused_callee_transfer_8616(
+    transfer = try_fused_callee_transfer_8616
+    result = transfer(
         ctx, artifact, block, entry, stop_after=stop_after,
         operations=_make_fused_callee_operations_8616(),
     )
+    # Only a complete, canonical, whole-block comparison can mint a verdict.
+    # Never retain the outgoing state or treat a refusal as a successful bind.
+    if (type(result) is _PathState8616 and stop_after is None
+            and transfer is _CANONICAL_FUSED_TRANSFER_8616 and type(native) is IRBlock):
+        ctx.binding_verdicts[key] = _NativeBlockVerdict8616(native, block, True)
+    return result
 
 
-@cython.ccall
 @cython.ccall
 def _ctx_bound_native_block_8616(
     ctx: _PathCensusContext8616, native: object, block: object, stop_after: object,
@@ -13031,13 +13054,13 @@ def _ctx_bound_native_block_8616(
     """
     verdict: object
     key = (id(native), id(block), stop_after)
-    verdict = ctx.binding_verdicts.get(key)
-    if verdict is not None:
-        return verdict
+    prior = ctx.binding_verdicts.get(key)
+    if prior is not None:
+        return prior.bound
     if ctx.binding_memo is None:
         ctx.binding_memo = _NativeTermMemo8616()
     verdict = _native_block_bound_8616(native, block, stop_after=stop_after, memo=ctx.binding_memo)
-    ctx.binding_verdicts[key] = verdict
+    ctx.binding_verdicts[key] = _NativeBlockVerdict8616(native, block, verdict)
     return verdict
 
 
@@ -13150,7 +13173,8 @@ def _bind_path_block_before_transfer_8616(
     native_block = (
         None if native_blocks is None else native_blocks.get(block.addr)
     )
-    if ctx.binding_verdicts.get((id(native_block), id(block), stop_after)) is True:
+    prior = ctx.binding_verdicts.get((id(native_block), id(block), stop_after))
+    if prior is not None and prior.bound:
         # The census already compared this exact frozen pair at this cutoff.
         ctx.work_units += 1
         return _census_resource_failure_8616(ctx)

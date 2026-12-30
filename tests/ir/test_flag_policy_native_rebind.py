@@ -92,6 +92,7 @@ def _census_ctx(project: angr.Project, boundary: Any, native: Any) -> SimpleName
         native_block_boundaries={HEAD: boundary},
         flag_policy_native_blocks={},
         binding_verdicts={},
+        census_rows={},
         binding_memo=None,
         prefix_native_entries={},
         prefix_capture_requested=False,
