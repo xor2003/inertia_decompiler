@@ -1,5 +1,151 @@
 # Known issues and acceptance blockers
 
+### The wide stack proof reads the high word first, and callers project through the retained callee, 30 December 2026
+
+**Closed at Widening for the order of the compared and returned words, at Lowering for the
+caller-width projection through the callee the decompiler retained, and for the two defects
+that the now proven wide arguments exposed: a validator false failure on the source
+signedness of a truncating cast (Validation) and a merged 32-bit equality that did not
+publish the second JCC it consumed (Structuring).** `compare32@bc31` 0x2212
+(`select_max`), 0x2239 (`compare_signed`), 0x22d1 (`clamp_window`) and 0x2397
+(`rel_unsigned32`) take 32-bit arguments now (`long sub_2212(long arg_4, unsigned long
+arg_8)`, `unsigned short sub_2239(long arg_4, unsigned long arg_8)`, `long
+sub_22d1(long arg_4, unsigned long arg_8, unsigned long arg_c)`, `unsigned short
+sub_2397(unsigned long arg_4, unsigned long arg_8)`), all `conditional` on both lanes.
+They stay short of a round trip (the synthesized argument is `unsigned long` where the
+source says `long`, the relational compares stay word chains with `goto`, a dead
+byte-wise copy of the high word).
+
+After the terminal census repair 0x2212 kept four scalar formals for two `long` arguments
+although the frontend builds `(long, long) -> long` during function discovery
+(`apply_x86_16_wide_stack_prototype_evidence`, `k7p1.out`) and the clinic preserves it.
+Lowering's positive-BP materialization replaces it with one `short` per word
+(`positive_bp_arguments.py`, `k7p3.out`) because its plan sees no wide body entries and a
+caller census of four word pushes.
+
+- Widening (`inertia/widening/stack_argument_widths.py`) read one load order only:
+  `_cmp_seed_triples_8616` wanted `mov low; mov high; cmp high` where Borland emits
+  `mov ax,[bp+6]; mov dx,[bp+4]; cmp ax,[bp+a]`, and `_mov_return_pairs_8616` wanted AX
+  before DX where Borland returns `mov dx,[bp+6]; mov ax,[bp+4]`; the swapped compare
+  loads were even counted as a failed passthrough return. Both orders are read now: the
+  mov pair over two adjacent words is oriented by its offsets (`_ordered_seed_pair_8616`),
+  the compare must test the register that loaded the higher word, the movs of a proven
+  compare (`_high_compare_owns_pair_8616`) or of a complete carry chain belong to that
+  chain (not a return pair), and a later AX/DX write still refuses the pair.
+- Lowering (`inertia/lowering/callee_argument_count_evidence.py`): the caller-width
+  projection looked the callee up in the fact's project KB and gave up when that KB does
+  not know it; the function the decompiler retained lives in its analysis owner
+  (`codegen_function_8616`), so the four word pushes stayed four arguments and
+  `complete_positive_bp_argument_plan_8616` refused the two wide body entries (`k7p4.out`,
+  `k7p5.out`). The positive-BP materializer now hands the retained callee
+  (`callee_function=run.function`) to `collect_callee_argument_width_evidence_8616`; a
+  retained function stands in only at the target address, and a census cached without it
+  is joined again from its own facts through the retained function
+  (`_join_callsite_facts_8616`, per-project marker): the callers are never collected
+  again, and a cached census that keeps no facts is returned unchanged. Every later
+  consumer reads the projected arity. The first form of the rule collected the callers
+  again and so replaced a census supplied without facts by a callerless one (three
+  `test_x86_16_positive_bp_argument_plan.py` regressions in `k7/focused_src.log`);
+  `..._keeps_a_cached_census_without_facts` is the control.
+- Validation (`inertia/validation/validation_condition_identity.py`): with two wide
+  arguments the typed conditions of `compare_signed` (0x2239) compare the high words as
+  `(short)((arg_4 >> 16) & 0xffff)`. That view is built by
+  `condition_stack_operands.project_contained_stack_integer_view_8616` with the cast
+  source `unsigned long`, the declaration's type when it was built; the declaration of
+  `arg_4` was refined to `long` afterwards, and the guard's detached current-type view
+  says `signed`. The final semantic guard failed on exactly that
+  (`predicate-mismatch:jcc=0x2245`, `k7p6.out`, `k7p7.out`). A cast to a narrower integer
+  type keeps the low bits of its source whatever its signedness, so
+  `project_truncating_cast_source_sign_8616` drops the source signedness of every
+  truncating cast inside the fingerprint normalizer `_normalized_fingerprint_8616`.
+  It reads the fingerprint text because that is the form in which the guard already
+  compares its typed facts; it normalizes them and recovers nothing from text, and a
+  typed fingerprint would absorb it.
+  Widths, type names and the destination signedness stay; a cast that widens or keeps the
+  width, whose result does depend on the source signedness, is untouched
+  (`test_x86_16_validation_truncating_cast_views.py`: the guard red before, four
+  controls).
+- Structuring (`inertia/structuring/wide_stack_condition_chains.py`,
+  `condition_materialization.py`): once the pair `(4, 8)` is proven, the chain
+  `cmp ax,[bp+0xa]; jne; cmp dx,[bp+8]; jne` of `a == b` is recovered by
+  `recover_wide_stack_condition_chain_8616` as one 32-bit equality and materialized as
+  `arg_4 == arg_8`, but `_materialize_cfg_condition_chain_expr_8616` returned that
+  expression without the chain provenance the generic chain path binds. The second JCC
+  stayed a required condition without a surface (`missing-surface:jcc=0x2278` at 0x2239,
+  `jcc=0x23fe` at 0x2397, `k7p8.out`, `k7p9.out`). The recovery result now carries
+  `consumed_conditions`, the word comparisons of the proven pair, and the wide expression
+  is bound to them like every other chain
+  (`test_cfg_wide_condition_chain_publishes_the_jccs_it_consumed`, with the control that
+  a wide expression which consumed nothing owns only its own JCC).
+- Structuring, the single-return path (`inertia/structuring/wide_stack_single_branches.py`,
+  `condition_materialization.py`): `compare_signed` (0x2239) returns from the guard of
+  `a == b` through `_proven_single_return_orientation_8616`, whose recovery
+  `recover_wide_stack_single_body_condition_8616` returned the wide condition alone; the
+  `missing-surface:jcc=0x2278` of that guard stayed after the chain repair
+  (`run-k7p-cmp32bc-2239`, `family_surface_k7p_k7b_k7c.log`: that tree had already
+  moved 0x22d1, 0x2397 and 0x2212). The single-body recovery
+  carries `consumed_conditions` now and the orientation binds them to the lowered guard
+  (`test_wide_stack_single_body_reports_the_word_conditions_it_consumed`,
+  `test_single_return_wide_proof_publishes_the_jccs_it_consumed`).
+
+Contracts, red before: six of the seven decoded width tests fail on master's compiled
+code, the mismatched-register control passes (`k7_red2.log`); the two cached-census
+evidence tests and the three positive-BP plan tests fail under the first recollect rule
+(`k7/red_prefix_rule.log`); the truncating-cast guard test fails unwired with the replay's
+own `predicate-mismatch` token (`k7/k7b_red.log`); the consumed-conditions contract and
+the provenance binding fail on the pre-fix modules (`k7/k7c_red_src.log`, two failures;
+`k7/k7c2_red_src.log`, two failures). Green: the
+five Lowering/Widening owner files together (73), the truncating-cast views (5), the
+structuring chain, materialization and single-return owners with the validation view
+files (84 from source, 120 compiled, `k7/owner_final_compiled.log`). ty
+adds no error on the touched lines; Ruff is clean except the repo-wide
+`non-pep695-type-alias` convention of `TypeAliasType`.
+
+Evidence (`.cache/agent-tool-output/cov-1224/`): `k7p1.out` to `k7p6.out` (the
+frontend prototype, the positive-BP plan, the width evidence, the projected arity, the
+guard tokens), `k7p8.out` and `k7p9.out` (the missing surfaces), `k7_red2.log`, and
+under `k7/`: `focused_src.log`, `red_prefix_rule.log`, `k7b_red.log`, `k7b_green.log`,
+`k7c_red_src.log`, `k7c_green_src.log`, `k7c2_red_src.log`, `k7c2_green_src.log`,
+`owner_final_compiled.log`, `final3_compiled.log` (the 90-file selection) and
+`cmp32/` (the fixture CLI runs). Replays: `run-k7a-*` (the width proof alone, source),
+`run-k7p-*` (without the single-return part, source), `run-k7-*` and `run-k7c-*` (the
+final tree, source and compiled) beside `run-k5-*` and `run-k5c-*`; logs
+`family_surface_k7a_k7alone.log`, `family_surface_k7p_k7b_k7c.log`,
+`family_surface_k7.log`, `family_surface_k7c.log`. The 90-file selection ends 7 failed /
+1857 passed: the three known failures and the four `compare32` CLI tests below.
+
+Open after this change:
+
+- the synthesized wide argument takes the signedness of the default word type
+  (`unsigned long arg_8` at 0x2212 for the source `long b`); the typed conditions carry
+  their own `(short)` casts, so the rebuilt value is right; a signed header needs the
+  signed compare over the argument's words as evidence;
+- only the equality chain is merged into `a == b`; the relational compares stay word
+  chains: `select_max` reads `if (high >= high) { if (high == high && !(low < low)) goto
+  LABEL_222f; return a; } else { LABEL_222f: return b; }`, `compare_signed` nests
+  `if (high <= high) { if (high < high) return -1; if (low >= low) goto LABEL_2253; ...
+  }`, and the high word of the first operand of `select_max` is rebuilt byte-wise into a
+  dead `v5`;
+- the refusals of `char_boundaries@bc31` 0x229e, `ulong_carry@bc31` 0x226a and, under
+  load, `loops_jumps@msc51` 0x1f60 (`Alias consumption refused: IR evidence is
+  unknown_refuse`, `deadline_exceeded`) depend on the IR budget, on both lanes;
+- `test_closed_local_access_refusal_cannot_prove_catalog_unnecessary` (`exact IR/SSA
+  construction refused: artifact_conflict`) and
+  `test_live_les_segment_return_has_defined_input_bytes` fail on the pre-K7 tree too
+  (`k7/base_two_tests_src.log`); not caused by this change, not repaired;
+- `tests/integration/test_x86_16_msc6_cmp32_regression.py` (four `requires_kvm` CLI tests
+  on `tests/fixtures/msc6/compare32/COMP32.EXE`) is red on the pre-K7 tree too:
+  `decompile.py --no-alternate-source-c --addr 0x1004e --window 0x75 --timeout 60` ends
+  `validation=failed` with `unsigned short sub_1004e(long local_bp_plus, long local_6,
+  long local_8, short local_a)` on `160315b60` and on this tree (`k7/cmp32/base_1004e.err`,
+  `run2_1004e.err`), where the test expects `int sub_1004e(long a, long b)`. The four
+  formals overlap (`bp+4`, `bp+6`, `bp+8`, `bp+0xa`), so the wide argument plan of this
+  MS C 6 build is not proven; not repaired here. The first run after the host reboot took
+  194 s, 143 s of them before the decompile (`run_1004e.err`), the next one 39 s like the
+  baseline: a cold signature cache, not this tree.
+
+The repository gates (`quality-fast`, `test-pipeline`, `quality-hard`) were not run.
+
 ### A DX:AX pair written DX first, and a jump into a block, prove the wide return, 29 December 2026
 
 **Closed at Semantics for the terminal return census. `compare32@bc31` 0x2212

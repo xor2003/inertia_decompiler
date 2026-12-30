@@ -1,8 +1,8 @@
-# Inertia handoff, 29 December 2026
+# Inertia handoff, 30 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `fd0eaca6e`, after
-`52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `50ff57d0f`, after
+`160315b60` (records), `fd0eaca6e`, `52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -252,6 +252,55 @@ high; cmp high` where Borland emits `mov high; mov low; cmp high`
 (`mov ax,[bp+6]; mov dx,[bp+4]; cmp ax,[bp+a]`), and
 `_mov_return_pairs_8616` wants AX before DX.
 
+A fourteenth change closes the `compare32@bc31` wide arguments. Widening
+(`inertia/widening/stack_argument_widths.py`) read one load order only: it orients the
+mov pair over two adjacent BP words by its offsets now (`_ordered_seed_pair_8616`), the
+compare must test the register that loaded the higher word, and the movs of a proven
+compare (`_high_compare_owns_pair_8616`) or of a complete carry chain belong to that
+chain, not to the passthrough return. Lowering
+(`inertia/lowering/callee_argument_count_evidence.py`) projects the callers' word pushes
+through the callee the decompiler retained: the positive-BP materializer passes
+`callee_function=run.function`, which lives in its analysis owner and not in the default
+project KB; a census cached without it is joined again from its own facts through the
+retained function, the callers are never collected again, and a census that keeps no
+facts is returned unchanged (the first form collected them again and replaced a supplied
+census by a callerless one: three positive-BP plan tests, `k7/focused_src.log`). The
+proven pairs then exposed two defects of the consumers. Validation
+(`inertia/validation/validation_condition_identity.py`) failed the guard on the source
+signedness of a truncating cast: the live typed view of `compare_signed` was built with
+`unsigned long`, the declaration's type at that time, and the guard's current-type view
+says `long`; `project_truncating_cast_source_sign_8616` drops that signedness for
+narrowing casts only. Structuring
+(`inertia/structuring/wide_stack_condition_chains.py`, `condition_materialization.py`)
+materialized the `a == b` chain as one 32-bit equality without binding the provenance of
+the second JCC it consumed, a `missing-surface` failure at 0x2239 and 0x2397; the
+recovery result carries `consumed_conditions` now and the wide expression is bound to
+them. The return guard of `compare_signed` (0x2239) takes the single-return path
+(`inertia/structuring/wide_stack_single_branches.py`) and had the same gap
+(`missing-surface:jcc=0x2278`); that recovery carries the consumed word conditions and
+the orientation binds them after lowering. Seven decoded width tests (six red before,
+one control, `k7_red2.log`), five evidence tests, five truncating-cast view tests and
+six chain provenance tests. Green from source and compiled (the Lowering and
+Widening owners (73), the structuring and validation owners (84 from source,
+120 compiled), the 90-file selection (1857 passed; the failures are the three
+known ones and the four `compare32` CLI tests, which fail on the previous tree
+with the same header, `k7/final3_compiled.log` and `k7/cmp32/`)). Replayed on
+both lanes (16 functions, `run-k7-*` and `run-k7c-*`; the earlier source
+replays stay as `run-k7a-*` with the width proof alone and as `run-k7p-*`
+without the single-return part): 0x2212, 0x2239 (`compare_signed`), 0x22d1 and
+0x2397 take 32-bit
+arguments (`long sub_2212(long arg_4, unsigned long arg_8)`, `unsigned short
+sub_2239(long arg_4, unsigned long arg_8)`, `long sub_22d1(long arg_4, unsigned long
+arg_8, unsigned long arg_c)`, `unsigned short sub_2397(unsigned long arg_4, unsigned
+long arg_8)`) and stay `conditional`; with the width proof alone 0x2239, 0x22d1 and
+0x2397 ended `validation_failed`, and 0x2239 still did with the chain repair alone
+(`run-k7a-*`, `run-k7p-*`); the other twelve keep their statuses and payloads, and
+both lanes print the same payloads. Open for these functions: the synthesized
+argument is `unsigned long` where the source says `long`, only the equality
+chain is merged into `a == b` while the relational compares stay word chains
+with `goto`, and the high word of the first operand of `select_max` is rebuilt
+byte-wise into a dead `v5`.
+
 The frozen `STORE.EXE` has SHA-256
 `5bbe85c5414a943c0ebf016170fe32eaa65d5732576b56c0df5c0fd195fdeacb`.
 The original and the rebuilt program both return 255. The decompile took
@@ -301,14 +350,13 @@ Still open after these repairs:
   change) and the two-test predicate under a structured condition is closed
   (tenth change); on the compiled tree `compare32@bc31` 0x2397, 0x2239,
   `mixwidth@bc31` 0x2212 and `loops_jumps` are `conditional`, and 0x2212
-  passes the semantic guard (`family_surface_k2.log`). Still open there: the
-  next contract is the 32-bit argument through the stack: since the
-  thirteenth change `compare32@bc31-small` 0x2212 is a `long` function that
-  passes the whole-tail validation (`run-k5-cmp32bc-2212`), but it has four
-  scalar formals for two `long` arguments (`unsigned short arg, short
-  arg_6, unsigned short arg_2, short arg_a`) and carries the `>=` chain as
-  `goto`; the owner is the order-dependent Widening width proof named in the
-  thirteenth-change paragraph above. The two `char_boundaries` functions (0x1FE0 at
+  passes the semantic guard (`family_surface_k2.log`). Still open there: since
+  the fourteenth change `compare32@bc31-small` 0x2212, 0x2239, 0x22d1 and
+  0x2397 take 32-bit arguments and end `conditional` on both lanes (`run-k7-*`,
+  `run-k7c-*`); what separates them from the source is the `unsigned long` of a
+  synthesized argument that the source declares `long`, the relational compares
+  that stay word chains with `goto` (only the equality chain is merged into
+  `a == b`) and the dead byte-wise copy of the high word. The two `char_boundaries` functions (0x1FE0 at
   `msc51`, 0x2272 at `bc31`) pass the whole-tail validation since the twelfth
   change (`postprocess conditional` on both lanes). What separates them from
   the source `a = (signed char)av; b = (unsigned char)bv; return (int)a <
@@ -376,12 +424,17 @@ Still open after these repairs:
   after the render-binding repair and at 12:09 on 29 December on
   `11da6ac23`, resumed at 19:25 on `9e8176a31`, stopped at 19:38:57 in a
   gate wait between cells for the twelfth change and at 21:56:47 for the
-  thirteenth change: `ps -o stat -p 482218`
-  shows `T`; resume with `kill -CONT 482218` once no heavy job is pending).
-  Its first cell on that tree, `word32_comparisons@msc51-small`, ended
-  `decompile_failed` after 312 s at load 1.88; its next cell is
-  `compare32-bc31-small`, and the cells after the resume import the tree
-  with the thirteenth change. The five repairs of that day (two
+  thirteenth change, resumed at 23:31:17 on `fd0eaca6e`. The host rebooted at
+  about 04:25 on 30 December and ended that runner (its last gate line is
+  00:11:25 at `compare32-bc31-small`, load 14.81; `/tmp` was wiped with it).
+  It was restarted at 06:36:11 on `50ff57d0f` with the same gate
+  (`ps -o stat -p 77360` shows its state, `T` while stopped; stop it only in a
+  gap between cells and resume with `kill -CONT 77360` once no heavy job is
+  pending).
+  Its first cell on the `fd0eaca6e` tree, `word32_comparisons@msc51-small`, ended
+  `decompile_failed` after 312 s at load 1.88; the restarted pass begins at
+  `compare32-bc31-small`, and its cells import the tree
+  with the fourteenth change. The five repairs of that day (two
   flag-test retypings, the frame-byte provenance, the stack slot copy
   proof and the terminal census) were landed under it without a restart: it was stopped for each
   build and replay. `kill -STOP` on the runner does not stop a cell's clean
@@ -407,6 +460,15 @@ Still open after these repairs:
   `angr.load_shellcode` project with `Arch86_16` yields no bytes, so the
   tests fail at `insns[0]`. Owner: frontend block decoding of shellcode
   projects.
+- The four `requires_kvm` CLI tests of
+  `tests/integration/test_x86_16_msc6_cmp32_regression.py` are red on the
+  previous tree and on this one: `decompile.py --no-alternate-source-c --addr
+  0x1004e --window 0x75 --timeout 60` on `tests/fixtures/msc6/compare32/COMP32.EXE`
+  ends `validation=failed` with `unsigned short sub_1004e(long local_bp_plus,
+  long local_6, long local_8, short local_a)` (39 s on both trees,
+  `k7/cmp32/`), where the test expects `int sub_1004e(long a, long b)`. The
+  four formals overlap, so the wide argument plan of that MS C 6 build is not
+  proven. Not repaired.
 - EUNION startup prefix to 1258h, the Borland accumulator, far-call entry
   capture for `explicit_far_abi`, and the MS C originals `array_init` and
   `bitfield_signed`. Watcom remains 0 of 40.
@@ -601,6 +663,21 @@ Local logs and artifacts are under
   `repair-k5.patch` is the landed patch. `k6_probe1.py` (`k6p1.out`) traces
   the AX header decision and `k7_probe1.py` to `k7_probe3.py`
   (`k7p1.out`, `k7p3.out`) the prototype history of 0x2212.
+- `.cache/agent-tool-output/cov-1224/k7/` holds the fourteenth change:
+  `focused_src.log` the source-lane owners under the first cache rule (three
+  positive-BP plan regressions), `red_prefix_rule.log` its red tests,
+  `owner_after_cache_fix.log` the Lowering and Widening owners (73 passed),
+  `k7b_red.log` and `k7b_green.log`, `k7c_red_src.log` and
+  `k7c_green_src.log`, `k7c2_red_src.log` and `k7c2_green_src.log` the three
+  consumer repairs red and green, `owner_final_compiled.log` the compiled
+  structuring and validation owners (120 passed), `final3_compiled.log` the
+  compiled 90-file selection (1857 passed), and `cmp32/` the `COMP32.EXE`
+  fixture CLI runs on the previous tree and on this one. `k7p1.out` to
+  `k7p6.out`, `k7p8.out`, `k7p9.out` and `k7_red2.log` in the parent directory
+  are the probes and the red width tests. `k5_status.py run-k5c- run-k7c-` and
+  `run-k5- run-k7-` compare the replays: `run-k7a-*` is the source lane with
+  the width proof alone, `run-k7p-*` without the single-return part, `run-k7-*`
+  and `run-k7c-*` the final tree; `family_surface_k7*.log` are their logs.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings

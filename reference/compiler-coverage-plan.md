@@ -116,6 +116,32 @@ inverse operator and carries no typed tag (known issues, "A JCC's two flag
 tests take their typed fact"). No round trip changed; the second batch
 stays at **7/48** on the December records.
 
+### The wide stack proof reads the high word first, and callers project through the retained callee, 30 December 2026
+
+`compare32@bc31` 0x2212 (`select_max`) kept four scalar formals for two `long` arguments
+after its return was proven: the Widening width proof read only `mov low; mov high; cmp
+high` and `mov ax; mov dx`, where Borland compares, returns and seeds its carry chains
+high word first, and the caller-width projection could not see the callee the decompiler
+retained, so four word pushes stayed four arguments and the positive-BP plan refused the
+two wide body entries. Widening now orients the mov pair by its offsets and lets a proven
+compare or carry chain own its movs; Lowering projects the callers through the retained
+callee and joins a census cached without it again from its own facts. The proven wide
+arguments exposed two more defects, both closed here: the final semantic guard compared
+the source signedness of a truncating cast built before its declaration was refined, and a
+merged 32-bit equality published only the first of the two JCCs it consumed, on the chain
+path and on the single-return path of `compare_signed`. Seven decoded width tests, five
+evidence tests, five truncating-cast view tests and six chain provenance tests pin the
+contracts (sixteen red before beside the controls). Replayed on both lanes (16
+functions): `compare32@bc31` 0x2212, 0x2239, 0x22d1 and 0x2397 take 32-bit arguments
+(`long sub_2212(long arg_4, unsigned long arg_8)`, `unsigned short sub_2239(long arg_4,
+unsigned long arg_8)`, `long sub_22d1(long arg_4, unsigned long arg_8, unsigned long
+arg_c)`, `unsigned short sub_2397(unsigned long arg_4, unsigned long arg_8)`) and keep
+`conditional`; with the width proof alone 0x2239, 0x22d1 and 0x2397 had ended
+`validation_failed`. The other twelve keep their statuses and payloads. No
+cell was re-run on this tree; the second batch stays at **7/48** on the December records
+(known issues, "The wide stack proof reads the high word first, and callers project
+through the retained callee").
+
 ### A DX:AX pair written DX first, and a jump into a block, prove the wide return, 29 December 2026
 
 `compare32@bc31` 0x2212 (`select_max`) ended at the gcc check with a
