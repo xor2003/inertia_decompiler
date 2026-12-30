@@ -8,18 +8,42 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
-- `master` == `origin/master` == `65dd0a7fb`. The tree is clean and no pass,
-  worker or build is running.
+- The latest accepted compiler-coverage repair is `7db155895`. Later
+  master commits record evidence and handoff updates.
 - Code commits of 30 December, in order: `50ff57d0f` (K7: order-independent
   wide stack pair, caller projection through the retained callee, truncating
   cast signedness, consumed conditions of a wide chain) and `7db155895`
   (toolchain only: the Borland data-group image and the leading link object).
   Everything after them is records.
-- Work in flight is on the local branch `wip/gp-word-reload` (`783574425`,
-  not pushed, not on `master`), checked out in the worktree
-  `/tmp/inertia-wt-j`. A copy of its patch is
-  `.cache/agent-tool-output/cov-1224/gpsr/gp_word_reload_wip.patch`. `/tmp`
-  does not survive a reboot; the branch does.
+- The GP reload work is on `origin/wip/gp-word-reload` at `24fc8914f`,
+  checked out in `/tmp/inertia-wt-j`. Its patch series is also in
+  `.cache/agent-tool-output/cov-1224/gpsr/gp_word_reload_resume.mbox`.
+  The checked worktree extensions are disposable.
+
+## Latest GP reload checkpoint
+
+- For `union_widths@bc31-small` at 0x2227, the exact word save and
+  reload share an unchanged argument after value forwarding. The Lowering
+  check now verifies an adjacent reaching store, matching typed word
+  source and a disjoint stack range. A rewritten source word still refuses.
+- CLI dead-local pruning had removed the save at 0x2230 after forwarding.
+  It now retains stores that match a proven restoration's save instruction
+  and exact word storage. The focused test reproduces the loss and checks
+  that the final Lowering replay still succeeds.
+- The same 35 focused tests passed from source and with three verified
+  Cython extensions. The native test run took 1.99 seconds. The three
+  existing Ruff findings remain. Repository gates and whole cells were
+  outside this checkpoint's verification.
+- Function 0x2227 advanced from `validation_failed` to `conditional`
+  on the same declared input. The source and compiled module runs produced
+  the same payload hash. Both used the Python VEX backend. Read
+  `gpsr-resume-dce-native/result.json` and `gpsr-resume-dce-kept/result.json`
+  under `cov-1224/`. Focused test and build logs are in `cov-1224/gpsr/`.
+- Continue with the final AST of `pointer_ops@bc31-small` at 0x225c. The
+  0x226D reload is folded into its reader, so the adjacent word projection
+  from 0x2227 is a separate case. The remaining duplicate-save form from
+  sortdemo also needs its own proof. The compiler-coverage counts remain
+  at the last recorded matrix.
 
 ## Rules that are easy to break
 
@@ -128,13 +152,10 @@ Ruff (read-only) reports only the three findings the module already had at
 `65dd0a7fb` (import block order, two literal concatenations at lines 327 and
 362).
 
-Not done, in this order: read why the two functions fail tail validation
-(the contract violation was only the first boundary); rebuild the two
-modules for the compiled lane and run the owner file there; replay the two
-functions and the family on the compiled lane; rerun the cells
-`pointer_ops@bc31-small` and `union_widths@bc31-small`; records; merge to
-`master`. Do not apply the patch to `master` before the rebuild: it would
-leave two edited Cython sources unbuilt.
+The observations above describe the first WIP revision. The latest
+checkpoint resolves its final materialization failure at 0x2227. The
+0x225c replay, the other family members and whole-cell verification
+remain open.
 
 ## Next bounded repairs
 
