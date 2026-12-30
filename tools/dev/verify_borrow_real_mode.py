@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fnmatch
+import gzip
 import io
 import json
 import os
@@ -18,19 +19,20 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from inertia.frontend.x86_16.borrow_verification import BorrowCaseDisposition, classify_borrow_case  # noqa: E402
-from inertia.frontend.x86_16.verification_80286 import _make_project as _make_project_80286  # noqa: E402
 from inertia.frontend.x86_16.verification_80286 import (  # noqa: E402
+    _load_moo_parser,
     load_moo_cases,
     opcode_name_for_path,
     verify_case,
 )
+from inertia.frontend.x86_16.verification_80286 import _make_project as _make_project_80286  # noqa: E402
 from inertia.frontend.x86_16.verification_80386 import _make_project as _make_project_80386  # noqa: E402
 from inertia.frontend.x86_16.verification_80386 import (  # noqa: E402
     verify_straightline_case_80386,
@@ -42,6 +44,36 @@ CORPUS_ROOTS = {
 }
 MAX_FAILURE_EVIDENCE = 20
 AUDIT_SCHEMA_VERSION = 2
+
+
+def _moo_prefix(stream: io.Reader[bytes], limit: int) -> bytes:
+    """Read whole top-level chunks through the requested TEST, leaving payload decoding upstream."""
+    data = bytearray()
+    remaining = limit
+    while not data or remaining > 0:
+        header = stream.read(8)
+        if not header and data:
+            break
+        if len(header) != 8:
+            raise ValueError("truncated MOO chunk header")
+        if not data and header[:4] != b"MOO ":
+            raise ValueError("invalid MOO header")
+        size = int.from_bytes(header[4:], "little")
+        payload = stream.read(size)
+        if len(payload) != size:
+            raise ValueError("truncated MOO chunk payload")
+        data.extend(header)
+        data.extend(payload)
+        if header[:4] == b"TEST":
+            remaining -= 1
+    return bytes(data)
+
+
+def _load_sample(path: Path, limit: int) -> tuple[str, list[dict[str, Any]]]:
+    """Decode a bounded prefix with the same parser as full verification."""
+    with gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb") as stream:
+        data = _moo_prefix(stream, limit)
+    return cast(tuple[str, list[dict[str, Any]]], _load_moo_parser().parse_moo_bytes(data))
 
 
 def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
@@ -59,10 +91,11 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
         ):
             return cached
     with contextlib.redirect_stdout(io.StringIO()):
-        _cpu_name, cases = load_moo_cases(path)
-    if limit is not None:
-        cases = cases[:limit]
-    opcode = opcode_name_for_path(path)
+        if limit is None:
+            _cpu_name, cases = cast(tuple[str, list[dict[str, Any]]], load_moo_cases(path))
+        else:
+            _cpu_name, cases = _load_sample(path, limit)
+    opcode = cast(str, opcode_name_for_path(path))
     counts = {disposition.value: 0 for disposition in BorrowCaseDisposition}
     passed = 0
     failed = 0
@@ -124,7 +157,10 @@ def _parse_args() -> argparse.Namespace:
         type=Path,
         default=REPO_ROOT / ".cache" / "borrow-real-mode-verification-files",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.limit_per_file is not None and args.limit_per_file < 1:
+        parser.error("--limit-per-file must be positive")
+    return args
 
 
 def main() -> int:
@@ -134,7 +170,7 @@ def main() -> int:
     tasks = []
     for cpu in cpus:
         for path in sorted(CORPUS_ROOTS[cpu].glob("*.MOO.gz")):
-            opcode = opcode_name_for_path(path)
+            opcode = cast(str, opcode_name_for_path(path))
             if args.opcode_patterns and not any(fnmatch.fnmatchcase(opcode, pattern.upper()) for pattern in args.opcode_patterns):
                 continue
             tasks.append((cpu, str(path), args.limit_per_file, str(args.resume_dir)))
@@ -145,6 +181,7 @@ def main() -> int:
     summary: dict[str, Any] = {
         "suite": "borrow_real_mode_defined_cases",
         "workers": workers,
+        "limit_per_file": args.limit_per_file,
         "files": files,
         "total_files": len(files),
     }

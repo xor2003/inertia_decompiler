@@ -273,6 +273,7 @@
     "tests/postprocess/test_postprocess_stable_accept_premise.py",
     "tests/cli/test_tail_validation_display_outcome.py",
     "tests/cli/test_x86_16_80286_verifier.py",
+    "tests/cli/test_x86_16_verify_borrow_real_mode.py",
     "tests/frontend/test_x86_16_80386_stack_imul_edges.py",
     "tests/frontend/test_x86_16_80386_verifier.py",
     "tests/frontend/test_x86_16_access.py",
