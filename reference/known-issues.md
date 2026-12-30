@@ -1,5 +1,44 @@
 # Known issues and acceptance blockers
 
+### Authentication cost in pointer main, 30 December 2026
+
+On `0cf7e3071` the instrumented direct worker reached two unchanged
+comparisons before timing out. See `gp30-profile1.out` under
+`.cache/agent-tool-output/cov-1224/gp31-bp-logs/`. Its signal samples
+stop during setup, so use the explicit timing records for the validator.
+`gp30-profile2.out` and `resume.LpfM3O` show that the worker already
+retains four raw import records. Fresh entry authentication ran before
+every boundary summary, including cache hits. Call-target projection
+and control-only replay have different contracts. Keep both checks.
+
+`815150d8f` removes a duplicate BP observation from each scoped
+call-effect comparison. The exact owned effects serializer rechecks
+each BP proof on both sides in the same comparison. Project identity,
+proof structure, target bindings, cardinality, output graphs and SSA
+remain independently checked. No cross-comparison verdict cache.
+The test first saw four observations instead of two (`resume.cHrlsE`).
+The fixed test changes the retained observation on the next check and
+requires refusal. Scoped lint passed. Fifteen tests passed on source and
+private Cython builds, and 35 passed in the installed native checkout
+including native-only fixtures (`resume.9Me9NZ`). Scoped ty still fails
+with 12 diagnostics versus 21 on the original selection. No speed claim
+under load.
+
+The declared Borland pointer_ops rerun (`gp31-bp-dos/`) returned 255
+under KvikDOS. The three conditional helpers have the same validation
+and gcc payload hashes as `gp30-q-dos/`. The worker hit its 120 s
+deadline in main (127.44 s including termination, no tail report).
+No rebuilt run or new acceptance.
+
+For the next repair use `warm-replay.py` in the log directory with the
+same matrix, cell and address arguments as the entry probe. It passes
+only private raw records from the first request to a fresh second
+request for profiling. The Python-source run (`resume.iYK64G`) reached
+a true view verdict twice. cProfile counted 38 calls to the source graph
+encoder's prepare and 113,794 calls to _record_atoms_8616 in the second
+replay alone. Inspect repeated source binding and retain mutation checks.
+The profile has instrumentation overhead and is not a native benchmark.
+
 ### Stale pointer values after discarded calls, 30 December 2026
 
 On Borland pointer_ops main 0x227a, the fresh declared-entry probe

@@ -36,14 +36,17 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   guards passed the first branch check. The earlier application_empty
   refusal did not recur. `68fdc2024` prevents stale propagation past
   feed_slot. The first branch check now reports zero issues at 0x227a.
-- The declared cell still times out in main. See `gp30-q-dos/` and
-  `gp30-q-logs/gp30-q2.out`. Next capture the first complete tail report
-  on the frozen EXE and identify the first expensive stage. The
-  `capshape.py` diagnostic intentionally exits before the rest of tail
-  validation. For the entry scope alone, reuse the environment above.
+- `815150d8f` checks BP evidence once per side in scoped call
+  authentication. The declared cell still times out in main. See
+  `gp31-bp-dos/` and `gp31-bp-logs/`. Before this change two summary
+  comparisons reported unchanged and entry premise checks dominated
+  repeated summary collection. Four raw records were already cached.
+  Next isolate repeated source graph preparation within one view
+  replay (38 calls on the source profile). Preserve the separate
+  control-only and call-target checks and all fresh source seals.
 
 ```bash
-PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp30-q-logs/entry-replay.py" "$q" "$cell" 0x227a
+PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a
 ```
 
 - `cc31c83c4` joins possible calls to first caller uses. In
