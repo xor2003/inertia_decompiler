@@ -69,6 +69,43 @@ validation outcomes, including corrupted controls. Record repeated
 end-to-end timings and peak memory on the same host. Switch defaults only
 with parity and a meaningful improvement beyond run-to-run variation.
 
+### The declared pass of the second batch on the fourteenth-change tree, 30 December 2026
+
+The declared lane ran the 44 cells that have a declared input on `50ff57d0f` under
+the frozen budgets on a quiet host: restarted at 06:36:11 after the reboot, 43 cells in
+1 h 44 min at load 1.2 to 2.5, and `word32_comparisons@msc51-small` by hand at 08:30
+after its 29 December directory moved to `run-dec29-stale/`. **6 pass with conditional
+proof** (`enum_union_overlay` and `nested_loop_goto` under both compilers,
+`struct_array_fields@msc51-small`, `globals_statics@msc51-small`), 36 end
+`decompile_failed`, one `recompile_failed` and one `harness_failed`. The December
+records stay at **7/48 distinct round trips**; six of the seven reproduce on this tree.
+
+- `struct_array_fields@bc31-small` does not: since 28 December the rebuild links the
+  original data group when the generated code reads DS storage by offset, and the tool
+  reads MS C linker maps only. For the Borland map it reports "generated code reads DS
+  storage by offset but the original data group is unavailable" and the rebuilt program
+  is not run, although its four functions are `conditional` as before (known issues,
+  "The declared pass of 30 December").
+- 19 cells hold a first refusal "Alias consumption refused: IR evidence is unknown_refuse".
+  In 18 of them the typed cause is four `budget_exceeded` obligations with
+  `call_budget_exhausted: 0` and `view_failure: scope_absent`: the request ledger spent
+  on the call-site derivations of one function (known issues, "A many-call `main` spends
+  the request ledger on the same callee"). Sixteen of the eighteen functions are `main`
+  by the cell's extent line; the two MS C cells `scalar_types_io` and
+  `sortdemo_patterns` name no main there.
+- 13 cells stop at "declared entry scoped CFG is unproved", three at
+  `call_stack_input_missing`, three at "GP stack-restore facts were classified but none
+  materialized", two each at the carry-bit Lowering materialization, a destructive
+  rejected postprocess delta, a function-parameter class mismatch and missing call
+  contexts; the rest are single cells (gcc syntax in `library_call_boundary` and
+  `long_arith@bc31-small`, a duplicate branch surface in `sortdemo_interactions@bc31-small`).
+- `dense_switch@msc51-small` fails its declared preflight: "declared closure incomplete:
+  pending_heads=[0x1f60]".
+
+Evidence: `.cache/matrix-1224a/run/` (per cell `report.json` and
+`coverage-result.json`), `verdicts.txt`, `cell-log.txt`, `quiet-run-log.txt`;
+`.cache/agent-tool-output/cov-1224/pass1230/` (`refusal_families.txt`, `cell_table.txt`).
+
 ### A JCC's flag test takes its typed fact, 29 December 2026
 
 Borland's 32-bit signed compare (`cmp hi; jl; jne; cmp lo; jb`) left the

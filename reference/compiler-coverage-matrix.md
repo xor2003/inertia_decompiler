@@ -101,6 +101,17 @@ original data group. One changed image byte makes the same program exit 1.
 This gives **7/48 distinct round trips**, two unconditional and five
 conditional. Main stays conditional, so no matrix cell is promoted.
 
+The declared pass of 30 December on `50ff57d0f` (frozen budgets, quiet
+host, the 44 cells with a declared input) reproduces six of the seven with
+conditional proof: 6 `passed`, 36 `decompile_failed`, one `recompile_failed`
+and one `harness_failed`. `struct_array_fields@bc31-small` does not
+reproduce: its rebuild reads DS storage by offset and the original data
+group image has no Borland map support since 28 December
+([plan](compiler-coverage-plan.md#the-declared-pass-of-the-second-batch-on-the-fourteenth-change-tree-30-december-2026)).
+Eighteen cells stop at one cause, the request ledger spent on the call-site
+derivations of `main`. The records stay at **7/48 distinct round trips**; no
+matrix cell is promoted.
+
 The first pass of the
 declared lane attempted 16 cells under load: 0 accepted; nine cells hold a
 first refusal at a named function (three of those functions are repaired

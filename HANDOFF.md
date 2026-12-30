@@ -1,8 +1,8 @@
 # Inertia handoff, 30 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and
-report in Russian. The last code commit in this batch is `50ff57d0f`, after
-`160315b60` (records), `fd0eaca6e`, `52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
+report in Russian. The last code commit in this batch is `50ff57d0f`; the later
+commits are records only. It follows `160315b60` (records), `fd0eaca6e`, `52257602e` (records), `cf98c2eda`, `9e8176a31` (records), `7c4ece1d9`, `d38fe96d1` (records), `6d3114f8f`, `f2bcedad8` (records), `f1de99b66`, `8305795c0` (records), `11da6ac23`, `822bbcf41` (records), `adcf3f5ac`
 (records), `9bcf3a3f4`, `b0cd0148f` (records), `573cf9b01`, `6e8212429` (records), `bb2c79fdd`,
 `ceb870162`, `4de13c36b`, `dcf64180d`,
 `4adf68ce3`, `c672badc6` and `f24327ffd`. Run any clang at the lowest
@@ -20,7 +20,9 @@ apply the patch to this tree, rebuild and resume the pass.
 The [plan](reference/compiler-coverage-plan.md) remains open.
 The [matrix](reference/compiler-coverage-matrix.md) records 5/16 first-batch
 round trips across revisions, including one conditional result. The second
-batch now records 7/48, two unconditional and five conditional. Strict
+batch records 7/48 distinct round trips, two unconditional and five
+conditional; the declared rerun of 30 December on `50ff57d0f` reproduces six of
+them (known issues, "The declared pass of 30 December"). Strict
 acceptance remains 0/118. No matrix cell is promoted.
 
 `globals_statics@msc51-small` passed on a quiet host with the frozen
@@ -427,32 +429,26 @@ Still open after these repairs:
   without the segment access policy. No corpus case exercises one yet.
 - The fallback lane `_build_from_function_decompiles` and ES-based statics
   link no image. DS reads through a generated `main` are a typed refusal.
-- A full rerun of the second batch on the current tree is running behind the
-  host gate (`.cache/matrix-1224a/quiet-run-log.txt`, restarted at 22:09
-  after the render-binding repair and at 12:09 on 29 December on
-  `11da6ac23`, resumed at 19:25 on `9e8176a31`, stopped at 19:38:57 in a
-  gate wait between cells for the twelfth change and at 21:56:47 for the
-  thirteenth change, resumed at 23:31:17 on `fd0eaca6e`. The host rebooted at
-  about 04:25 on 30 December and ended that runner (its last gate line is
-  00:11:25 at `compare32-bc31-small`, load 14.81; `/tmp` was wiped with it).
-  It was restarted at 06:36:11 on `50ff57d0f` with the same gate
-  (`ps -o stat -p 77360` shows its state, `T` while stopped; stop it only in a
-  gap between cells and resume with `kill -CONT 77360` once no heavy job is
-  pending).
-  Its first cell on the `fd0eaca6e` tree, `word32_comparisons@msc51-small`, ended
-  `decompile_failed` after 312 s at load 1.88; the restarted pass begins at
-  `compare32-bc31-small`, and its cells import the tree
-  with the fourteenth change. The five repairs of that day (two
-  flag-test retypings, the frame-byte provenance, the stack slot copy
-  proof and the terminal census) were landed under it without a restart: it was stopped for each
-  build and replay. `kill -STOP` on the runner does not stop a cell's clean
-  worker, so pause it only between cells
-  (`.cache/agent-tool-output/cov-1224/pass_pause.sh`; never put its `pgrep`
-  patterns on the same command line, the waiting shell matches itself). The
-  24 December
-  run directories no longer describe the current refusals; they moved to
-  `.cache/matrix-1224a/run-dec24-stale/`. A cell starts only when the
-  machine probe is at most 1.10 s and the load is at most 2.0, and other
+- The second batch's declared rerun on the current tree is done
+  (`.cache/matrix-1224a/quiet-run-log.txt`, `verdicts.txt`, `cell-log.txt`). The
+  host rebooted at about 04:25 on 30 December and ended the previous runner
+  (its last gate line is 00:11:25 at `compare32-bc31-small`, load 14.81;
+  `/tmp` was wiped with it). It was restarted at 06:36:11 on `50ff57d0f` and ran
+  43 cells in 1 h 44 min at load 1.2 to 2.5; `word32_comparisons@msc51-small` ran
+  by hand at 08:30 after its 29 December directory moved to
+  `.cache/matrix-1224a/run-dec29-stale/`. Result: 6 `passed` with conditional
+  proof, 36 `decompile_failed`, one `recompile_failed` (`struct_array_fields@bc31-small`:
+  the original data group image has no Turbo Link map support) and one
+  `harness_failed` (`dense_switch@msc51-small`: declared preflight closure refused);
+  four cells have no declared input. Eighteen cells stop at `main` refusing with
+  four `budget_exceeded` obligations (known issues, "A many-call `main` spends the
+  request ledger on the same callee"). The 24 December run directories are in
+  `.cache/matrix-1224a/run-dec24-stale/`. To rerun a cell: move its directory out
+  of `.cache/matrix-1224a/run/`, then `MAXLOAD=2.0
+  .cache/agent-tool-output/cov-1224/matrix_cell.sh .cache/matrix-1224a <source>
+  <profile> dsuite` and append the last `cell-log.txt` line to `verdicts.txt`;
+  the quiet runner skips every cell that has a run directory. A cell starts only
+  when the machine probe is at most 1.10 s and the load is at most 2.0, and other
   sessions have kept the gate closed all day, so expect no result under
   load. Do not start a heavy job while a cell runs, and pause the pass
   before editing a Cython source: `kill -STOP` the `matrix_quiet_run.sh`
@@ -686,6 +682,24 @@ Local logs and artifacts are under
   `run-k5- run-k7-` compare the replays: `run-k7a-*` is the source lane with
   the width proof alone, `run-k7p-*` without the single-return part, `run-k7-*`
   and `run-k7c-*` the final tree; `family_surface_k7*.log` are their logs.
+- `.cache/agent-tool-output/cov-1224/pass1230/` holds the declared rerun of 30
+  December: `refusal_families.txt` (the first refusals of the 36 cells that hold
+  one) and `cell_table.py` (`cell_table.txt`; its verdict column does not map
+  the manifest case names to the run directories, use `verdicts.txt`). The run
+  directories are named by source stem (`medium_structs` is `struct_array_fields`,
+  `loops_jumps` is `nested_loop_goto`, `enum_union` is `enum_union_overlay`,
+  `storage_classes` is `globals_statics`, `sortdemo_patterns` is
+  `sortdemo_interactions`, `compare32@msc51` is `word32_comparisons`).
+- The probes of 30 December, all source-lane workers through `src_probe.sh`:
+  `main_ledger_probe.py` (`mainledger-mixmsc-1fb5c.out` to `1fb5g.out`: the
+  request ledger, the shared ledger by statement, the local census by statement),
+  `prefix_probe.py` (`prefix-mixmsc-1fb5b.out`: the retention and selection
+  gates of the prefix continuation), `spdirty_probe.py`
+  (`spdirty-sortbc-2562b.out`: the AIL variable inside a `CDirtyExpression`),
+  `fold_probe.py` (`fold-storebc-2221/result.json`: the source-lane refusal of
+  `storage_classes@bc31-small` 0x2221). A probe writes its trace to the file
+  named by its `*_OUT` variable; lines printed to stderr during a run do not
+  reach the worker log.
 
 Not run in this batch: `make quality-fast`, `make test-pipeline` and
 `make quality-hard`. The repository-wide Ruff, ty and dead-code findings

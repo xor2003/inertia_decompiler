@@ -1,5 +1,31 @@
 # Known issues and acceptance blockers
 
+### The declared pass of 30 December: six of the seven records reproduce, 30 December 2026
+
+**Recorded; two bounded owners named.** The declared lane ran the 44 cells with a
+declared input on `50ff57d0f` under the frozen budgets on a quiet host (43 cells in
+1 h 44 min, `word32_comparisons@msc51-small` by hand afterwards): 6 `passed` with
+conditional proof, 36 `decompile_failed`, 1 `recompile_failed`, 1 `harness_failed`
+(plan, "The declared pass of the second batch on the fourteenth-change tree"). The
+December records stay at **7/48 distinct round trips**.
+
+- `struct_array_fields@bc31-small` (27 December: passes under declared intake) is the
+  one that does not reproduce. All four functions are still `conditional`; the suite
+  does not run the rebuilt program because the decompiler profile carries
+  `data_group_image.detail = "generated code reads DS storage by offset but the
+  original data group is unavailable"`. Since 28 December the toolchain links the
+  original data group into such a rebuild, and `tools/compiler_toolchain/
+  msc6_data_group_image.py` reads MS C linker maps only. Owner: that tool; a Turbo
+  Link map (`medium_structs-bc31-small/case-000/MEDIUM.MAP`: `_DATA` 00D00H to
+  00F85H, the base of `DGROUP` at 00D0:0000, then `_INIT_` and the uninitialized
+  segments) has to yield the same typed image record.
+- `dense_switch@msc51-small` fails its declared preflight: `closure_refused`, "declared
+  closure incomplete: pending_heads=[0x1f60] unresolved_callsites=[]", so no function
+  is decompiled. Owner: the declared closure of a jump-table program.
+- 18 cells stop at one cause, `main` refusing with four `budget_exceeded` obligations
+  after the request ledger is spent on its call-site derivations ("A many-call `main`
+  spends the request ledger on the same callee", below).
+
 ### The lanes disagree on one typed loop condition, 30 December 2026
 
 **Open.** `storage_classes@bc31-small` 0x2221 (5 blocks, 38 bytes: `mov al,[si+0xac];
