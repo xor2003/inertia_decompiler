@@ -11446,3 +11446,40 @@ _replay_lowering_projections_after_cleanup_8616. One uninitialized machine
 read was recorded. Causality is unproven. Both failure summaries lacked
 terminal diagnostics despite retained tail evidence. Recheck validation,
 calls, rebuild and DOS controls before restoring acceptance.
+
+### GP59–61 Cross-instruction troubleshooting, 30 December 2026
+
+b401309bc restores tail evidence when diagnostics are merged without
+attached records. Replaying GP58 clean-process results at that boundary
+now reports changed postprocess at 0x11a2 and conditional at 0x1423.
+Conditional alone supplies no terminal cause. Both remain validation_failed.
+
+2198f3df3 reads through the requested complete TEST chunk for bounded
+MOO samples. Full runs retain the upstream full decoder. From the repo run
+`PYTHON_JIT=1 nice -n10 .venv/bin/python -m tools.dev.verify_borrow_real_mode --cpu all --workers 2 --limit-per-file 1 --resume-dir .cache/moo-sample-new --output .cache/moo-sample-new.json`.
+Use a fresh resume directory after code changes. This is a first-case
+screen, not exhaustive verification or DOS acceptance. Truncation after
+the selected prefix and gzip trailer integrity require the full read.
+
+Local evidence under .cache/agent-tool-output/cov-1224/ includes
+gp59/moo.json and gp60/moo.json. The files arrays matched exactly.
+Baseline log gp36/resume.NzcxVL spans 413.4 s including contention with
+the frontend suite. Candidate gp36/resume.yEAQ9y took 37.88 s under lower
+load. Both exited 1. Of 1,267 files, 1,083 required comparison, 1,069
+passed and 14 failed. Separately 37 were pyvex_proven, 69 undefined,
+74 out of scope and four oracle defects. Group by first observation:
+
+- IN and INS family, nine failures. 80286 6C, 6D, EC, ED and 80386
+  66ED, 676C, 6C, EC, ED. Separate the 6D shift exception from port
+  value and destination memory differences.
+- CMP flags, three failures. 81.7 on both and 80386 83.7.
+- Near CALL E8 on both. An integer lacks cast_to. Trace the typed
+  target through lifting before drawing a semantic conclusion.
+
+The installed frontend run (gp36/resume.v6mkSQ) exited 1 after 448.24 s
+with 3,496 passed, 27 skipped and 18 failed. f94f0930e repairs seven
+stale intake fixtures with typed source and registry lookup, checks
+actual import attempts and accounts for independent reentry. Eleven
+other failures remain open, including RET successor count. No full rerun.
+Scoped lint passed. The three changed test modules passed 49/49 in source
+and installed modes (gp36/resume.Mk6mZz and gp36/resume.5QroUm).

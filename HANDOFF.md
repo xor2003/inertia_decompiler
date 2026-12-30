@@ -8,6 +8,11 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP59–61 added a bounded 80286/80386 sweep and recovered missing tail
+evidence. See GP59 in known issues for the command, raw logs and 14
+remaining first-case failures. Start with E8 on both CPUs. No change
+to compiler coverage acceptance.
+
 GP58 (9657acfcc) restored a second frozen BITNBR selector regression.
 The strict MS C BITNBR result from December 27 no longer reproduces.
 Start with the postprocess rejection at 0x11a2. The strict Borland
