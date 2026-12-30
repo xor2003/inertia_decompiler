@@ -314,6 +314,7 @@ if TYPE_CHECKING:
     from inertia.semantics.direct_near_call_target_binding import DirectNearCallTargetBinding8616
 
     from .declared_selector_invariant import DeclaredSegmentInvariant
+    from .native_import_surface_cache import NativeCensusSourceBinding8616
     from .real16_boot_return import BootCallCensus8616
     from .scoped_function_ir_view import ScopedFunctionCFGProjection8616
 
@@ -1414,7 +1415,7 @@ class _PrefixTerminalCall8616:
 class _PrefixSourceBindings8616:
     """Shared capture metadata; scratch scopes cannot hide missing authority."""
 
-    bindings: object = field(default_factory=dict)
+    bindings: dict[int, NativeCensusSourceBinding8616] = field(default_factory=dict)
     complete: cython.bint = True
 
 
@@ -1814,10 +1815,9 @@ def _record_native_prefix_selection_8616(
 @cython.ccall
 def _retain_prefix_source_binding_8616(
     ctx: _PathCensusContext8616, boundary: ExactFunctionRangeBoundary8616,
-    binding: object,
+    binding: NativeCensusSourceBinding8616 | None,
 ) -> None:
     """Retain existing source keys without rescanning facts or granting reuse."""
-    previous: object
     if not ctx.prefix_capture_requested:
         return
     retained = ctx.prefix_sources
@@ -5476,7 +5476,7 @@ def _universal_callee_native_blocks_8616(
 
 def _callee_selected_native_blocks_8616(
     callee: SegmentEffectClosureResult8616, artifact: IRFunctionArtifact,
-) -> object:
+) -> frozenset[int] | Real16InvocationFailure8616 | None:
     """Select scoped native blocks only under the callee's exact invocation authority."""
     projection: object
     scope: object
@@ -5510,7 +5510,7 @@ def _census_callee_bytes_8616(
     the first call's selection cannot bind the rows the second one executes.
     """
     failure: object
-    selected_blocks: object
+    selected_blocks: frozenset[int] | Real16InvocationFailure8616 | None
     block: object
     callee = proof.callee
     if callee is None:
@@ -5584,6 +5584,7 @@ class _CensusedLeafCallee8616:
     native: dict[int, IRBlock]
     spans: tuple[tuple[int, int], ...]
     encoded: dict[int, bytes]
+    source: NativeCensusSourceBinding8616 | None
 
 
 @cython.ccall
@@ -5613,6 +5614,18 @@ def _settled_leaf_callee_census_8616(
     return settled
 
 
+def _current_census_producers_8616() -> tuple[object, ...]:
+    """Identify the live native fetch and import owners for a retained key."""
+    from .vex_import import (
+        _census_finishing_producers_8616,
+        _census_raw_native_blocks_8616,
+        _native_import_producers_8616,
+    )
+
+    return (_census_raw_native_blocks_8616, _census_reimport_8616,
+                 *_census_finishing_producers_8616(), *_native_import_producers_8616())
+
+
 @cython.ccall
 def _apply_settled_leaf_census_8616(
     ctx: _PathCensusContext8616, callee_addr: cython.longlong, settled: _CensusedLeafCallee8616,
@@ -5623,6 +5636,14 @@ def _apply_settled_leaf_census_8616(
     machine bytes and the census marker a derivation leaves; only the copy is
     charged.
     """
+    from .native_import_surface_cache import native_census_source_current_8616
+
+    source = settled.source
+    if (ctx.prefix_capture_requested and source is not None
+            and source.project is ctx.project and source.boundary is settled.boundary
+            and native_census_source_current_8616(
+                source, producers=_current_census_producers_8616(), allow_conditional_source=True)):
+        _retain_prefix_source_binding_8616(ctx, settled.boundary, source)
     cast(dict, ctx.native_blocks)[callee_addr] = dict(settled.native)
     cast(dict, ctx.native_block_boundaries)[callee_addr] = settled.boundary
     cast(set, ctx.censused_callees).add(callee_addr)
@@ -5645,13 +5666,14 @@ def _settle_leaf_callee_census_8616(
     settle_censused_leaf_callee_8616(callee.coverage.boundary, _CensusedLeafCallee8616(
         callee.coverage.boundary, ctx, dict(cast(dict, native)), tuple(sorted(spans)),
         {address: encoded_bytes[address] for address, _size in iter(spans)},
+        ctx.prefix_sources.bindings.get(callee.coverage.boundary.addr),
     ))
 
 
 @cython.ccall
 def _censused_callee_blocks_cover_8616(
     ctx: _PathCensusContext8616, callee: SegmentEffectClosureResult8616,
-    selected_blocks: object,
+    selected_blocks: frozenset[int] | None,
 ) -> cython.bint:
     """Return whether the rows a censused callee already keeps serve this call.
 
@@ -5662,16 +5684,28 @@ def _censused_callee_blocks_cover_8616(
     selection excluded, and a stored truncated prefix never serves a whole
     block; either case leaves the call uncovered.
     """
+    from .native_import_surface_cache import native_boundary_source_current_8616
+
     artifact = callee.coverage.artifact
     callee_addr = artifact.function_addr
     boundary = callee.coverage.boundary
-    retained = ctx.native_blocks.get(callee_addr)
-    if retained is None or ctx.native_block_boundaries.get(callee_addr) is not boundary:
+    retained = cast("Mapping[int, Mapping[int, IRBlock]]", ctx.native_blocks).get(callee_addr)
+    boundaries = cast("Mapping[int, ExactFunctionRangeBoundary8616]", ctx.native_block_boundaries)
+    if retained is None or boundaries.get(callee_addr) is not boundary:
         return False
-    for block in iter(artifact.blocks) if selected_blocks is None else iter(selected_blocks):
-        if block not in retained or (boundary.addr, block) in ctx.prefix_native_entries:
+    # Settled byte censuses can populate native rows without the current
+    # source key. Prefix transfer needs that independent producer binding.
+    if ctx.prefix_capture_requested and callee_addr not in ctx.prefix_sources.bindings:
+        return False
+    # Both the native map and the prefix markers are indexed by address.
+    prefixes = cast("Mapping[tuple[int, int], object]", ctx.prefix_native_entries)
+    for candidate in artifact.blocks if selected_blocks is None else selected_blocks:
+        address = candidate.addr if type(candidate) is IRBlock else candidate
+        block = retained.get(address)
+        if (type(block) is not IRBlock or block.addr != address
+                or (boundary.addr, address) in prefixes):
             return False
-    return True
+    return native_boundary_source_current_8616(ctx.project, boundary)
 
 
 @cython.ccall
@@ -7841,18 +7875,11 @@ def _prefix_sources_current_8616(ctx: _PathCensusContext8616, data: _OwnedPrefix
     address: object
     binding: object
     from .native_import_surface_cache import native_census_source_current_8616
-    from .vex_import import (
-        _census_finishing_producers_8616,
-        _census_raw_native_blocks_8616,
-        _native_import_producers_8616,
-    )
-
     old = data.context
     if (not old.prefix_sources.complete or not ctx.prefix_sources.complete
         or data.artifact.function_addr not in old.prefix_sources.bindings):
         return False
-    producers = (_census_raw_native_blocks_8616, _census_reimport_8616,
-                 *_census_finishing_producers_8616(), *_native_import_producers_8616())
+    producers = _current_census_producers_8616()
     for address, binding in old.prefix_sources.bindings.items():
         current = ctx.prefix_sources.bindings.get(address)
         ctx.work_units += len(binding.boundary.reachable_instruction_addrs) + binding.boundary.size + 1

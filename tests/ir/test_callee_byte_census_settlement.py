@@ -137,3 +137,59 @@ def test_a_byte_census_is_not_served_after_its_callee_surface_changes(
         second = _census(_fresh(ctx), proof)
     assert _same_bytes(second, first, proof)
     assert second.work_units == first.work_units
+
+
+def test_same_census_retains_whole_leaf_only_while_all_addresses_are_complete(
+    calls_with_unconditional_helper: tuple, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A whole request uses the same address domain as a scoped selection."""
+    ctx, proof = _census_input(monkeypatch, calls_with_unconditional_helper)
+    leaf = _leaf(proof)
+    artifact = leaf.coverage.artifact
+    ctx = _census(_fresh(ctx), proof)
+    retained = ctx.native_blocks[artifact.function_addr]
+    work = ctx.work_units
+    addresses = frozenset(block.addr for block in artifact.blocks)
+    assert owner._censused_callee_blocks_cover_8616(ctx, leaf, addresses)
+    assert owner._censused_callee_blocks_cover_8616(ctx, leaf, None)
+    _census(ctx, proof)
+    assert ctx.work_units == work
+    assert ctx.native_blocks[artifact.function_addr] is retained
+
+    address = artifact.blocks[-1].addr
+    key = (leaf.coverage.boundary.addr, address)
+    ctx.prefix_native_entries[key] = (leaf.coverage.boundary, address)
+    assert not owner._censused_callee_blocks_cover_8616(ctx, leaf, None)
+    assert not owner._censused_callee_blocks_cover_8616(ctx, leaf, addresses)
+    del ctx.prefix_native_entries[key]
+    with monkeypatch.context() as changed:
+        changed.setattr(surface_cache, "native_boundary_source_current_8616", lambda project, boundary: False)
+        assert not owner._censused_callee_blocks_cover_8616(ctx, leaf, None)
+    del retained[address]
+    assert not owner._censused_callee_blocks_cover_8616(ctx, leaf, None)
+    assert not owner._censused_callee_blocks_cover_8616(ctx, leaf, addresses)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_settled_leaf_reauthenticates_its_source_for_prefix_capture(
+    calls_with_unconditional_helper: tuple, monkeypatch: pytest.MonkeyPatch, stale: bool,
+) -> None:
+    ctx, proof = _census_input(monkeypatch, calls_with_unconditional_helper)
+    address = _leaf(proof).coverage.artifact.function_addr
+
+    def fresh():
+        return replace(_fresh(ctx), prefix_capture_requested=True, prefix_sources=owner._PrefixSourceBindings8616())
+
+    with surface_cache.native_import_request_8616(), segment_call_dependency_traversal_scope_8616():
+        first = _census(fresh(), proof)
+        source = first.prefix_sources.bindings[address]
+        if stale:
+            monkeypatch.setattr(surface_cache, "native_census_source_current_8616", lambda *_a, **_kw: False)
+        second = _census(fresh(), proof)
+        assert _same_bytes(second, first, proof)
+        if stale:
+            assert address not in second.prefix_sources.bindings
+            assert not owner._censused_callee_blocks_cover_8616(second, _leaf(proof), None)
+        else:
+            assert second.prefix_sources.bindings[address].key is source.key
+            assert owner._censused_callee_blocks_cover_8616(second, _leaf(proof), None)
