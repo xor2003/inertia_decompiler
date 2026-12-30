@@ -41,9 +41,17 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   `gp31-bp-dos/` and `gp31-bp-logs/`. Before this change two summary
   comparisons reported unchanged and entry premise checks dominated
   repeated summary collection. Four raw records were already cached.
-  Next isolate repeated source graph preparation within one view
-  replay (38 calls on the source profile). Preserve the separate
-  control-only and call-target checks and all fresh source seals.
+  On `5cdefc0a0` the selector rebind reuses its input snapshot. The
+  source replay now makes 37 graph preparations including five instead
+  of six full root traversals. See `gp31-bp-logs/graph-pass.py` with the
+  warm replay arguments below in a source checkout. Instrumentation of
+  internal calls requires source dispatch. Keep the live final seals
+  and the separate control-only and call-target checks.
+- Latest declared run in `gp31-graph-dos/` on that commit reached the
+  late stack failure below. Start with the first divergence after the
+  sixth successful lowering pass for both reloads. The original exited
+  255. All helper C hashes match the BP run. No rebuilt main.
+
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a

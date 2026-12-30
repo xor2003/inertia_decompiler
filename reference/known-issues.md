@@ -1,5 +1,47 @@
 # Known issues and acceptance blockers
 
+### Selector graph replay, 30 December 2026
+
+`5cdefc0a0` passes the existing pre-callback selector snapshot into the
+native caller rebind. It still checks the live graph after callbacks and
+does not reuse verdicts across views. Six mutation controls now intercept
+the imported dependency that Cython actually invokes. The previous local
+function patches missed direct compiled calls.
+
+Evidence is under `.cache/agent-tool-output/cov-1224/gp31-bp-logs/`.
+The new input identity check failed on the old path (`resume.q3JriJ`).
+Scoped lint and the selector batch, scoped seal and native import cache
+tests passed in the isolated source and rebuilt configurations
+(`resume.sG6tA4`) and on installed master (`resume.xxSRQ7`). Each run
+had 68 passes and seven skips. Scoped ty still exits 1 with 253
+diagnostics across the two production files and the batch test
+(`resume.ZKYmcT`, previously 254 in `resume.AXcuOD`).
+
+The optional BITNBR DOSBox paths are absent. A separate copy of the
+batch tests used the matching BC31 binary and its authenticated entry
+at 0x2273, offset 803. Both baseline and candidate refused at setup
+(`resume.eK4OiZ`, `resume.RbWSS5`). The latter reported BUDGET_EXCEEDED
+under load. None of those seven controls ran on that input. Retry on
+an idle host with the canonical fixture before counting coverage.
+
+Source probe `graph-pass.py` on pointer main (0x227a) counted 38 then
+37 graph preparations on a second view seeded with four import records.
+The 38-block graph dropped from six encodings to five, with all smaller
+counts unchanged (`resume.NfDsWF`, `resume.9rZDyK`). Installed native
+warm replay was ready (`resume.vRCmVW`). These counts do not establish
+an end-to-end time saving.
+
+The installed declared `pointer_ops@bc31-small` run in
+`cov-1224/gp31-graph-dos/` exited 1. The original built and ran under
+KvikDOS (255). All three conditional helpers retain the previous C
+hashes. Main reached the previously observed late stack lowering
+failure. Structuring was conditional and postprocess changed with
+PipelineHardError. The ordered raw, normalized, classified, materialized
+and failed counts were 2, 2, 2, 0, 2. Inspect `0000227a.result.json`
+at `.failure_diagnostics[-1].details.restore_obligations` for BX at
+0x2300 (BP-8 through BP-7) and AX at 0x234a (BP-10 through BP-9).
+This run did not reach recompilation or comparison. No cell gained.
+
 ### Authentication cost in pointer main, 30 December 2026
 
 On `0cf7e3071` the instrumented direct worker reached two unchanged
