@@ -138,6 +138,7 @@
     "tests/cli/test_cache_source_module_resolution.py",
     "tests/frontend/test_callsite_complement_sources.py",
     "tests/cli/test_check_sortd_sidecar_free.py",
+    "tests/cli/test_compare_condition_registers.py",
     "tests/cli/test_cli_assignment_effect_preservation.py",
     "tests/cli/test_cli_batch_c_output.py",
     "tests/cli/test_cli_c_text_postprocess.py",
