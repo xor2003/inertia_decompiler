@@ -1,5 +1,49 @@
 # Known issues and acceptance blockers
 
+### Byte access to exposed stack words, 30 December 2026
+
+The two stores at 0x2363 in pointer main exposed an indexed location
+error. For the typed reference to an SS word, validation assigned the
+owner's width to each byte and used the entry-SP coordinate as a BP
+displacement. Once object recovery projected the word onto member +2,
+both indices became anonymous CIndexedVariable locations.
+
+Fingerprint version 41 uses the projected machine BP coordinate and
+the constant byte index for direct byte views of local words. Exposure
+of the word also exposes both byte locations. The summary still records
+the written values. No delta is filtered. The change does not establish
+a general proof for variable indices or pointer-based member storage.
+
+Run `tests/validation/test_stack_byte_locations.py` to exercise both
+locations and mutate either byte independently. The initial four tests
+failed on the original implementation (`resume.d6K1dk` under
+`.cache/agent-tool-output/cov-1224/gp34/`). The new controls also
+cover a missing high byte, non-byte indexing and indirect members.
+
+On `d8944156e` scoped lint and ty on the new test passed. The two
+validation modules retain 179 scoped ty diagnostics, down from 180
+(`resume.RxMUkZ`). The eight focused controls passed with the changed
+sources. Both modules were rebuilt and all 357 selected validation tests
+passed on the private and installed Cython builds (`resume.rS1Bli`,
+`resume.ZqI40R`). The original independent `gp33/lanes.py` now returns
+SS:BP-6 and SS:BP-5, size 1 each, in both representations. The broad
+pipeline and hard gate remain unverified.
+
+Declared `pointer_ops@bc31-small` in `gp34-bytes-dos/` exited 1
+(`resume.MhkED5`). The original KvikDOS exit was 255. All three
+conditional helper C files still match GP31. Main timed out after
+128 s including termination. Only conditional structuring was
+reported. A separate direct worker (`gp34/trace.out`,
+`gp34/worker5/result.json`) confirmed the corrected byte locations
+on the original EXE for the first seven passes. Its timeout prevented
+observation of the projected fields. The late pair is covered in the
+unit fixture only. No postprocess acceptance, rebuild or comparison.
+
+The direct trace took 32 s to reach pass six and 117 s to reach
+pass seven under contention. Do not use these as benchmark results.
+Isolate the work between those callbacks with the existing worker
+timing records before another full replay. Keep the 120 s deadline.
+
 ### Pointer argument replay, 30 December 2026
 
 On `59c88c01f`, the direct worker produced four char-pointer conversions

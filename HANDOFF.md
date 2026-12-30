@@ -55,10 +55,14 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   replay. The 47 scoped tests and ty passed. Both clean runs timed
   out in main. Only the instrumented worker reported a single remaining
   exposed value delta and it had a probe error. No new cell accepted.
-- Start with `gp33/lanes.py` (4.2 s). It reproduces the wrong size and
-  coordinate of both byte stores at 0x2363 and loss of their location
-  after field projection. See the top of known issues for the command,
-  typed owners, exposure controls and remaining verification.
+- `d8944156e` corrects the indexed stack byte locations and preserves
+  partial writes to exposed words. The GP33 reproducer and 357 tests
+  pass. Use `tests/validation/test_stack_byte_locations.py` for the
+  fast loop. See `gp34-bytes-dos/` and `gp34/trace.out`. The real
+  input showed correct coordinates through pass seven. Both workers
+  timed out before late replay. Next isolate the interval between
+  passes six and seven, then verify the projected field locations
+  and full postprocess delta under the unchanged budget.
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a
