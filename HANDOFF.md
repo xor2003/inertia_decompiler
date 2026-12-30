@@ -28,7 +28,10 @@ repairs is in [known issues](reference/known-issues.md) and in the
 - The new `pointer_ops` blockers on `f6f96c67f` are the final branch
   condition at 0x2235 in `index_of` and two GP reloads in main at 0x2300
   and 0x234a. The old unknown shift effect and the missing preservation
-  proof at 0x22b6 cleared on the same binary.
+  proof at 0x22b6 cleared on the same binary. For the guard compare the
+  initial SI copy in `gp30-idx-ast.out` with `gp30-jcc3.out`. The index
+  lacks the dephi assignment's block and original instruction provenance.
+  For main see `gp30-main1.out` for the overlapping byte and word stores.
 - For `union_widths`, start with the two GP reloads in `round_dword`
   at 0x223c. The AST dump `gp30-wide1.out` shows paired byte stores from
   distinct temporaries, DX published through another temporary and the low

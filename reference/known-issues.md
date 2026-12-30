@@ -34,6 +34,26 @@ only. Neither case earned a round trip.
   preservation at 0x22b6 to two stack reload failures, BX at 0x2300
   and AX at 0x234a. Rebuild and comparison remain pending.
 
+The four remaining reload obligations have different C surfaces. In
+`gp30-main1.out` each save in `pointer_ops` has a whole-word assignment
+plus an indexed high-byte assignment. BX reloads into a temporary through
+two byte views and AX feeds a difference. The pointer also advances in
+later blocks. The two pairs in `gp30-wide1.out` for `union_widths` are
+complete byte stores with independent sources, followed by a temporary
+and a direct low-word use by the return. Preserve the refusal until the
+specific store set, range and value use are proved for each fact.
+
+For the 0x2235 guard, the first missing input is the SI reaching definition.
+`gp30-jcc1.out` records unsigned SI versus the stack word at BP+6.
+`gp30-jcc2.out` records the missing register operand. The register storage
+census in `gp30-jcc3.out` sees the loop update at 0x222f and the restore at
+0x223c. `gp30-idx-ast.out` also has the initial ESI low-word copy from
+ECX. That assignment carries the dephi tag and address 0x221c without
+a VEX block. The index in `inertia/structuring/condition_lowering.py`
+requires both coordinates. The original SI write is at 0x2219. Establish
+the edge and reaching copy through IR and Alias before counting it as
+the initial write. An address adjustment alone cannot prove this link.
+
 The GP selection passed 41 tests in both modes, the IR selection 301.
 The three IR files retained the same 30 ty diagnostics. The GP selection
 fell from 51 to 33 with no new diagnostics. Scoped Ruff remains red on
