@@ -8,6 +8,12 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Tree state
 
+GP58 (9657acfcc) restored a second frozen BITNBR selector regression.
+The strict MS C BITNBR result from December 27 no longer reproduces.
+Start with the postprocess rejection at 0x11a2. The strict Borland
+0x1423 is conditional. See GP58 in known issues for evidence locations.
+No promotion.
+
 - The last change with a recovered round trip is `7db155895` (the Borland
   data group and leading link object). Later repairs `3e197c064`,
   `f6f96c67f`, `337b7222c`, `f56861212` and `4e2f57b47` have focused evidence. The two

@@ -11422,3 +11422,27 @@ payloads and tail validations match. mixed_width_compare and
 enum_union_overlay rebuilt with matching stdout and exit 255 conditional
 on their declarations. long_shift and char_boundaries failed decompilation.
 All four suite exits were 1. No unconditional acceptance.
+
+### GP58 BITNBR frozen selector regressions and strict main failures, 30 December 2026
+
+9657acfcc adds a second checked load (0x2273, 63 stores and four scoped
+calls). It needs 40,624 steps under the production 128,000 limit and
+refuses at the ordinary 20,000 limit. The 0x1d43 load retains its original
+limits. Scoped lint passed. Source and installed runs each passed 55 tests,
+31 skipped for the missing original load. The synthetic checks run without
+either image. Logs under .cache/agent-tool-output/cov-1224 include
+gp36/resume.RmgfgV and gp36/resume.DgJJps.
+
+The declared BC31 small case (gp58-bit-dos) rebuilt with identical empty
+stdout and exit 255. Return, omitted update and inverted branch controls
+returned 254, 2 and 2, all behavior_failed (gp58/bitnbr-bc31/controls.json).
+All four functions were conditional. Suite exit 1 is expected for strict
+acceptance. The undeclared runs (gp58-strict-dos, gp36/resume.SQayaP
+and gp36/resume.e4jNxF) both exited 1 before rebuild. BC31 main 0x1423
+was conditional at both stages. MS C 5.1 small main 0x11a2 regressed
+on SHA256 2fc60b2e1801714ee0f3b3ea79ee2f34105fe24d468d1f9cbfb60149a38b2e43.
+Structuring was stable, postprocess changed at
+_replay_lowering_projections_after_cleanup_8616. One uninitialized machine
+read was recorded. Causality is unproven. Both failure summaries lacked
+terminal diagnostics despite retained tail evidence. Recheck validation,
+calls, rebuild and DOS controls before restoring acceptance.

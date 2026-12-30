@@ -30,6 +30,16 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### BITNBR recheck, 30 December 2026 (GP58)
+
+The December 27 unconditional MS C result is historical. On 9657acfcc
+the identical executable fails strict validation at main (0x11a2).
+Borland strict main (0x1423) remains conditional. Both original programs
+returned 255 and neither strict run reached rebuild. At the separately
+declared Borland load all four functions were conditional, both DOS
+executions returned 255 and all three mutations were detected. Keep the
+strict cells open. See GP58 in [known issues](known-issues.md).
+
 ### Feedback time and enforcement
 
 | Measurement | Development target |
