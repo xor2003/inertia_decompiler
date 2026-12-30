@@ -1,4 +1,4 @@
-# Inertia handoff, 30 December 2026
+# Inertia handoff, 31 December 2026
 
 The checkout is `/home/xor/vextest` on `master`. Work in English and report
 in Russian. This file is the short handoff; the per-change log of the December
@@ -12,8 +12,9 @@ GP62–63 (a40012eb6, 4242bba6d) fixed the sampled E8 return-IP
 failures and DS-indexed immediate CMP reads. The bounded cross-CPU
 screen now has nine remaining failures, all port-related. See GP59
 and GP62–63 in known issues for the command, evidence and limitations.
-CMP16 on MS C validated 8/8 functions but the process timed out before
-rebuild. Isolate the last function and shutdown separately. The BC31
+GP64 (2e9f604da) rechecked CMP16 on MS C after the timeout. It passed
+strictly, including 8/8 functions, rebuild and three negative controls.
+The last worker still takes about 82 s. See GP64 in the plan. The BC31
 declared BITNBR DOS replay still matches with conditional proof.
 
 GP58 (9657acfcc) restored a second frozen BITNBR selector regression.

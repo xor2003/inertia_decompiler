@@ -11527,7 +11527,8 @@ registers or count unsupported bus behavior as a pass.
 In .cache/gp63-dos/word_comparisons-msc51-small/case-000 the original
 CMP16 SHA256 be15d9c8d6bcd5d3b148efab0de1b404bf51839af6bfd3db53a9d0d4e6a381f0
 ran with exit 255. CMP16.dec.err.txt records 8/8 and validation=passed
-for all eight including 12CDh, despite only seven worker result files.
+for all eight including 12CDh. Seven worker files were observed while
+the run was active. All eight are present in the final attempt directory.
 The process exceeded 120 s before successful exit (gp36/resume.otqK6y).
 No recompile or round-trip credit. Check the final function and process
 shutdown separately before another suite attempt.
@@ -11539,3 +11540,27 @@ GP58 executable, including DBITN01.EXE SHA256
 2a16abb6ba8e4bec3d41eae45554722501415362ef213eb282498035de760364.
 The mutation controls are historical GP58 evidence. Full-program proof
 is conditional, suite exit 1, no promotion.
+
+
+### GP64 Mapping purity and strict MS C CMP16 recheck, 31 December 2026
+
+2e9f604da checks a repeated enum member once per mapping scan. The identity
+set expires with that scan, so mutations still require fresh checks. The
+original regression observed 64 checks for two members. The new test also
+changes one member between scans and requires refusal.
+
+Logs under .cache/agent-tool-output/cov-1224 include gp36/resume.382CDV
+(red), gp36/resume.WkHziu (11 source tests) and gp36/resume.oJbqDz
+(80 installed tests). Scoped lint passed. The 25 ty diagnostics match
+the previous source. For 30 scans of 4,096 tuples containing the same
+four actual enum members, installed elapsed time fell from
+1.740 s to 0.085 s. The builtin-only control took 0.055 and 0.053 s
+(gp36/resume.RT27zP and gp36/resume.oJbqDz). Do not extrapolate this
+to full functions. The 12CDh worker took 81.99 s in GP63 and 82.23 s
+in GP64. All eight worker statuses are ok and their validated payload
+hashes are unchanged. Both isolated 12CDh logs contain the same 15,459
+bytes and validation=passed (gp64/main.log and gp64/after.log).
+
+The GP63 timeout no longer reproduced on this run. See the GP64 entry
+in compiler-coverage-plan.md. Headroom is still small. Do not infer
+stable timing from a single successful run.

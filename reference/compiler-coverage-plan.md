@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP64 Strict MS C CMP16 replay, 31 December 2026
+
+On 2e9f604da, word_comparisons@msc51-small passed the unchanged first16
+suite with full_program_accepted=true and unconditional proof. The run
+took 116.07 s, including 109.41 s decompilation under the 120 s budget.
+This rechecks a historical pass and adds no new cell. The GP63 timeout
+remains evidence of timing variability. No whole-suite claim.
+
+- Original SHA256 be15d9c8d6bcd5d3b148efab0de1b404bf51839af6bfd3db53a9d0d4e6a381f0.
+  Rebuilt SHA256 ed2debe7012937b4e7febc81d78ab2d4376bd7c74d022d22f4e14ab55fab88e6.
+- All eight results were ok. The 12CDh C payload hash is
+  6de1e2dac8e606365e913c8c2879b62854ba50aff8f5b0a0ce759b24a06e249c.
+  Clang AST checks on source and emitted C counted the same 20 helper
+  calls, all scalar arguments, with counts 3/5/5/2/2/3 in source
+  definition order. This checks argument classes, not signedness.
+- DOS executions returned 255 with empty output. An independent DOSBox
+  replay matched. Changing the return to 254, omitting the signed
+  comparison mask update and inverting the first check yielded 254, 4
+  and 1 respectively. The comparator reported behavior_failed for all.
+- Local evidence in .cache/gp64-dos/word_comparisons-msc51-small and
+  .cache/agent-tool-output/cov-1224 includes gp36/resume.XxhY8D,
+  gp36/resume.uv1Ldy, gp36/resume.H5iz9I and gp64/cmp16-msc51/controls.json.
+
 ### Instruction screen and DOS rechecks, 30 December 2026 (GP62–63)
 
 On 4242bba6d the first-case 80286/80386 screen improved from 14 to
