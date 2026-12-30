@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import cython
 from angr.analyses.decompiler.structured_codegen.c import (
+    CITE,
     CAssignment,
     CBinaryOp,
     CConstant,
@@ -75,6 +76,7 @@ from inertia.semantics.callsite_summary import (
 )
 
 from .tail_validation_fingerprint import _stack_slot_fingerprint_from_slot_8616
+from .validation_call_return_storage import _boolean_arms_inverted_8616
 from .validation_condition_chains import validate_complete_condition_chain_8616
 from .validation_condition_coverage import missing_required_condition_keys_8616
 from .validation_condition_identity import (
@@ -382,11 +384,15 @@ def _call_return_operands_8616(fact: ConditionIR, candidate: object) -> tuple:
     Returns either ``(gate,)`` with the refusing gate, or ``(None, zero-input
     projection, call operands, constant operands)`` for one direct call
     compared against one integer constant for (in)equality, under logical
-    negation or not.
+    negation or a complementary literal Boolean ternary, or directly.
     """
     from inertia.ir.condition_zero_input import project_register_zero_input_8616
 
     comparison = _without_logical_negation_8616(candidate)
+    # As for logical negation, CFG validation owns the branch direction.
+    # Only complementary literal arms evaluate just the condition once.
+    if isinstance(comparison, CITE) and _boolean_arms_inverted_8616(comparison) is not None:
+        comparison = _without_logical_negation_8616(comparison.cond)
     if not isinstance(comparison, CBinaryOp) or comparison.op not in {"CmpEQ", "CmpNE"}:
         return (CallReturnProofGate8616.CANDIDATE_SHAPE,)
     input_projection = project_register_zero_input_8616(fact)

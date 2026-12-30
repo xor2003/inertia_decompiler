@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
+    CITE,
     CAssignment,
     CBinaryOp,
     CConstant,
+    CExpression,
     CFunctionCall,
     CMultiStatementExpression,
     CStatements,
@@ -17,6 +19,7 @@ from angr.analyses.decompiler.structured_codegen.c import (
 from angr.sim_type import SimTypeShort
 from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
+from inertia.alias.call_stack_positions import CallStackPosition8616
 from inertia.ir.condition_ir import ConditionIR
 from inertia.ir.condition_zero_input import project_register_zero_input_8616
 from inertia.ir.core import IRValue, MemSpace
@@ -27,6 +30,7 @@ from inertia.lowering.call_stack_input_contracts import (
 )
 from inertia.semantics.callsite_summary import (
     CallsiteReturnUseKind8616,
+    CallsiteSummary8616,
     bind_structured_callsite_identity_8616,
 )
 from inertia.validation.validation_branch_conditions import (
@@ -40,7 +44,7 @@ from inertia.validation.validation_branch_conditions import (
 from tests.structuring.test_x86_16_call_return_conditions import _summary, _surface
 
 
-def _bound_inc_fact(summary: object) -> ConditionIR:
+def _bound_inc_fact(summary: CallsiteSummary8616) -> ConditionIR:
     """Build the fact of ``inc ax; jne`` over one call's returned AX."""
     return ConditionIR(
         "nonzero", IRValue(MemSpace.REG, name="ax", offset=8, size=2),
@@ -73,7 +77,12 @@ def _context_wrapper(codegen: object, call: CFunctionCall, *, marked: bool = Tru
     tags = {}
     if marked:
         tags[CALL_STACK_INPUT_BINDING_TAG_8616] = CallStackInputBinding8616(
-            authority=None, entry_tmp_id=2, argument_tmp_ids=(1,), result_tmp_id=3,
+            authority=CallStackPosition8616(
+                function_addr=0x10080, block_addr=0x100A3, instruction_index=0,
+                callsite_addr=0x100A3, target_addr=0x10010, return_addr=0x100A6,
+                return_frame_bytes=2, caller_before_offset=2, callee_entry_offset=0, caller_after_offset=2,
+            ),
+            entry_tmp_id=2, argument_tmp_ids=(1,), result_tmp_id=3,
         )
     return CMultiStatementExpression(statements, result, codegen=codegen, tags=tags)
 
@@ -148,6 +157,7 @@ def test_call_return_proof_gate_names_the_first_refusing_gate(corruption, gate):
     elif corruption == "producer":
         fact, constant = replace(fact, producer_semantics=("opaque", "ax", 1)), 0xFFFF
     elif corruption == "block":
+        assert summary.return_addr is not None
         fact, constant = replace(fact, block_addr=summary.return_addr + 4), 0xFFFF
     else:
         constant = 0xFFFF
@@ -210,12 +220,19 @@ def test_input_projection_matches_every_word_result(operation, delta, predicate)
         assert result_is_zero == input_matches
 
 
-def _negated_candidates_8616(codegen: object, operand: object) -> dict:
+def _negated_candidates_8616(codegen: object, operand: CExpression) -> dict:
     """Build negated shapes over one call result: the guard clause of CMP16 main and its refusals."""
     word = SimTypeShort(False)
     constant = CConstant(0xFFFF, word, codegen=codegen)
     equal = CBinaryOp("CmpEQ", operand, constant, codegen=codegen)
+    zero = CConstant(0, word, codegen=codegen)
+    one = CConstant(1, word, codegen=codegen)
     return {
+        "inverse-arms": CITE(equal, zero, one, codegen=codegen),
+        "direct-arms": CITE(equal, one, zero, codegen=codegen),
+        "same-arms": CITE(equal, one, one, codegen=codegen),
+        "effect-arm": CITE(equal, operand, zero, codegen=codegen),
+        "wrong-comparison": CITE(CBinaryOp("CmpEQ", operand, zero, codegen=codegen), zero, one, codegen=codegen),
         "guard-clause": CUnaryOp("Not", CBinaryOp("CmpNE", operand, constant, codegen=codegen), codegen=codegen),
         "twice-negated": CUnaryOp("Not", CUnaryOp("Not", equal, codegen=codegen), codegen=codegen),
         "negated-ordering": CUnaryOp("Not", CBinaryOp("CmpLT", operand, constant, codegen=codegen), codegen=codegen),
@@ -233,6 +250,11 @@ def _negated_candidates_8616(codegen: object, operand: object) -> dict:
     [
         ("guard-clause", CallReturnProofGate8616.PROVEN),
         ("twice-negated", CallReturnProofGate8616.PROVEN),
+        ("inverse-arms", CallReturnProofGate8616.PROVEN),
+        ("direct-arms", CallReturnProofGate8616.PROVEN),
+        ("same-arms", CallReturnProofGate8616.CANDIDATE_SHAPE),
+        ("effect-arm", CallReturnProofGate8616.CANDIDATE_SHAPE),
+        ("wrong-comparison", CallReturnProofGate8616.CONSTANT_MISMATCH),
         ("negated-ordering", CallReturnProofGate8616.CANDIDATE_SHAPE),
         ("negated-other-constant", CallReturnProofGate8616.CONSTANT_MISMATCH),
         ("negated-call", CallReturnProofGate8616.CANDIDATE_SHAPE),
