@@ -1,5 +1,36 @@
 # Known issues and acceptance blockers
 
+### GP49 implicit sign extension and instruction replay, 30 December 2026
+
+Use 5570d9386 together with 2c53ff4da. The 16-bit masks for opcode
+98 read AL and define AX. Opcode 99 reads AX and defines DX. Operand
+size override promotes the operations to AX/EAX and EAX/EDX. Treating
+only the newly filled bits as a definition lost two char_boundaries
+storage hypotheses. Both are retained in the final version.
+
+5709aa76c and 28d025d44 compare saved native inventories and replay
+unique encodings. Evidence under .cache/agent-tool-output/cov-1224/gp49
+includes before.json, intermediate after.json, candidate.json and
+delta-{after,candidate}.json. Of 9874 rows in 44 cells, 2044 encodings
+are distinct. Nine CBW and thirteen CWD observations changed in 11
+cells. All 577 native and replay query verdicts agree with the baseline.
+Seven incomplete inputs still give exit 1. This is diagnostic evidence.
+
+Source and compiled checks each passed 188 tests. All ten comparison
+tests passed. Scoped lint and ty passed. Expanded installed selection
+had 239 passed and 10 failures in test_x86_16_condition_register_byte_extension.py.
+The original extension independently reproduced the same ten failures
+(9 passed, 10 failed). Investigate Alias binding of a loaded byte with
+a separately cleared high byte, including both write orders and CFG joins.
+See gp36/resume.{UbCz4m,5k7EFs} under the same evidence root.
+
+The intermediate scalar_widths Borland run timed out. At 28d025d44,
+enum_union_overlay and char_boundaries on bc31-small also timed out
+under sustained host load. Both original DOS programs ran. No rebuilt
+comparison or admission followed. See gp49/dos/ and the full artifacts
+in /tmp/inertia-wt-j/.cache/gp49-final-dos/. Repeat on an idle host.
+The full pipeline and hard gates remain pending.
+
 ### GP48 decline unusable prefix capture, 30 December 2026
 
 `0d3483be8` uses the same leaf-closure predicate at capture and

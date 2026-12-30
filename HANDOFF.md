@@ -15,6 +15,23 @@ repairs is in [known issues](reference/known-issues.md) and in the
 
 ## Fast comparison replay
 
+GP49 (28d025d44) adds two fast checks for any opcode in a saved
+matrix census. Run from the repo root. Both commands retain all sites
+and exit 1 on incomplete coverage. The second also fails on a lost
+storage proof. Only the second checks condition queries. Both are
+diagnostics. Use the original suite for acceptance.
+
+```bash
+d=.cache/agent-tool-output/cov-1224/gp49
+compare=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools.dev.compare_condition_registers)
+"${compare[@]}" "$d/before.json" --replay --out "$d/recheck.json"
+"${compare[@]}" "$d/before.json" "$d/candidate.json" --out "$d/comparison.json"
+```
+
+The final masks retain all 577 verdicts. Seven cells remain incomplete.
+See GP49 in known issues for the ten pre-existing byte-extension failures
+and the two timed-out Borland checks. Rerun on an idle host.
+
 - `02b46331d` and `57b96779c` project DI and AX at 0x23de in Borland
   pointer main. The original returned 255, helpers remained conditional,
   main timed out. A separate diagnostic caught a predicate mismatch.
