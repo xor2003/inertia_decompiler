@@ -193,3 +193,26 @@ def test_settled_leaf_reauthenticates_its_source_for_prefix_capture(
         else:
             assert second.prefix_sources.bindings[address].key is source.key
             assert owner._censused_callee_blocks_cover_8616(second, _leaf(proof), None)
+
+
+@pytest.mark.parametrize("kind", ["nested", "absent", "leaf"])
+def test_prefix_capture_only_retains_replayable_callees(
+    calls_with_unconditional_helper: tuple, monkeypatch: pytest.MonkeyPatch, kind: str,
+) -> None:
+    """An unservable crossing must not spend the budget for a future extension."""
+    binding, instruction, _, _ = _first_consult(monkeypatch, calls_with_unconditional_helper)
+    ctx = replace(binding.ctx, prefix_capture_requested=True, prefix_call_consumptions=[])
+    block = _block_of(binding, instruction)
+    consumed = owner._consume_call_boundary_8616(ctx, binding.artifact, block, instruction)
+    assert consumed is not None
+    leaf = _leaf(consumed.proof)
+    consumed = replace(consumed, preserved_registers=("cs",), selector_scope=None)
+    if kind != "leaf":
+        callee = None if kind == "absent" else replace(leaf, callsite_addrs=(0x1234,))
+        consumed = replace(consumed, proof=replace(consumed.proof, callee=callee))
+    before = ctx.work_units
+    with segment_call_dependency_traversal_scope_8616():
+        owner._record_prefix_call_8616(ctx, binding.artifact, block, instruction, consumed)
+    assert ctx.prefix_capture_requested is (kind == "leaf")
+    assert len(ctx.prefix_call_consumptions) == (kind == "leaf")
+    assert ctx.work_units - before == (kind == "leaf")

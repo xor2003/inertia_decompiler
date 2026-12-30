@@ -5273,6 +5273,12 @@ def _cross_call_8616(
 
 
 @cython.ccall
+def _prefix_callee_replayable_8616(callee: object) -> bool:
+    """Require the leaf closure that prefix reauthentication can consume."""
+    return type(callee) is SegmentEffectClosureResult8616 and not callee.callsite_addrs
+
+
+@cython.ccall
 def _record_prefix_call_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
     instruction: IRInstr, consumed: _ConsumedCallBoundary8616,
@@ -5281,7 +5287,9 @@ def _record_prefix_call_8616(
     names: object
     from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
-    if consumed.selector_scope is not None:
+    # Only optional continuation capture is declined. The live crossing
+    # has already been authenticated, simulated and reconciled.
+    if consumed.selector_scope is not None or not _prefix_callee_replayable_8616(consumed.proof.callee):
         ctx.prefix_capture_requested = False
         return
     with segment_call_dependency_traversal_scope_8616() as traversal:
@@ -7619,7 +7627,7 @@ def _prefix_execution_producers_8616() -> tuple[object, ...]:
     """Name current ordinary effect owners, including mutable dispatch owners."""
     return (*_fused_callee_producers_8616(), _simulate_scope_8616, _resume_path_block_8616,
             _cross_call_8616, _consume_cross_call_boundary_8616, _reconcile_call_exit_8616,
-            _record_prefix_call_8616, _prefix_call_pools_bound_8616,
+            _record_prefix_call_8616, _prefix_callee_replayable_8616, _prefix_call_pools_bound_8616,
             _prefix_call_bound_8616, _prefix_calls_current_8616,
             _PrefixConsumedCall8616, _PrefixConsumedCall8616.__init__,
             new_census_fact_sets_8616, census_fact_ownership_8616, census_fact_ownership_current_8616)
@@ -7706,8 +7714,7 @@ def _prefix_call_pools_bound_8616(ctx: _PathCensusContext8616, data: _OwnedPrefi
         return False
     for consumed in data.consumed_calls:
         callee = consumed.proof.callee
-        if (consumed.artifact is not data.artifact or callee is None or type(callee) is not SegmentEffectClosureResult8616
-            or callee.callsite_addrs):
+        if consumed.artifact is not data.artifact or not _prefix_callee_replayable_8616(callee):
             return False
         if not any(proof is consumed.proof for proof in iter(ctx.call_preservations)) and not any(
             proof is consumed.proof for proof in iter(ctx.entry_call_preservations)
@@ -10258,7 +10265,7 @@ def _retain_prefix_census_8616(
         if lower is None or lower >= ctx.prefix_simulation_work:
             return None
         pending = ctx.work_units - ctx.accounted_work_units
-        capture_work = 3 * len(_BASE_FUSED_CALLEE_OPERATIONS_8616.producers) + 39 + len(ctx.prefix_call_consumptions)
+        capture_work = 3 * len(_CANONICAL_PREFIX_EXECUTION_PRODUCERS_8616) + len(ctx.prefix_call_consumptions)
         if (time.monotonic() > ctx.deadline or ctx.work_units + capture_work > ctx.work_limit
                 or traversal.census_work_units + pending + capture_work > traversal.census_work_limit):
             return None
