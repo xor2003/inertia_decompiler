@@ -1,5 +1,39 @@
 # Known issues and acceptance blockers
 
+### GP45 shared native LOAD and CALL checks, 30 December 2026
+
+`e5644f4fe` binds each candidate block once during feasibility map
+construction. Fresh callback and path consumption checks remain separate.
+A marked prefix limits both maps to the compared instruction count even
+when the native block contains further rows. In the old compiled module,
+a cutoff at 12 could offer CALL 14 (resume.5Y3vcD). The new compiled
+module retains LOAD 11 and offers no CALL (resume.DK3MA8).
+
+Local logs in .cache/agent-tool-output/cov-1224/gp36/ include the
+mixed-block and suffix red tests (resume.4nWrgP, resume.2szEyg),
+114 passing focused tests (resume.d1kdl8), and 320 passing tests on
+staged and installed Cython cohorts (resume.zYLe5T, resume.DK3MA8).
+The changed type/doc check passed. Scoped lint-iteration still reports
+19 Ruff findings. Scoped ty reports 518 diagnostics, previously 529.
+No broad gates run.
+
+At long_shift-bc31-small main 0x2329 the terminal predecessor cone
+had 19 blocks, one successor each before the terminal, with eight
+proved dead edges leading outside it (resume.rRVtI3). Keep that
+evidence. Source instrumentation counted 13 native map comparisons
+before and 7 after, eliminating 6 duplicate comparisons. All 22
+census bindings remained. Work exhaustion at 20001 is unchanged
+(resume.XAlF7f and resume.mbXDQ2). This is an operation count only.
+
+Installed probes retained 6/13 for long_shift and 2/9 for mixwidth
+on Microsoft C. The latter still obtained its entry projection in
+both modes (resume.aT19i0 and resume.09m0KW). This is not acceptance.
+In gp45-maps-dos/ both originals returned the expected 255. All five
+long_shift validation failures and payloads match GP44. Borland
+enum_union_overlay rebuilt with matching stdout and exit 255
+(resume.eER2oO). Proof remains conditional, suite exit 1 for each.
+No new matrix credit.
+
 ### GP44 disjoint write and code intervals, 30 December 2026
 
 `d48314337` tracks half-open bounds during fetched span insertion.
