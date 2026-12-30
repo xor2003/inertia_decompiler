@@ -1,5 +1,36 @@
 # Known issues and acceptance blockers
 
+### GP42 detached nested feasibility, 30 December 2026
+
+`2487da9b8` keeps a universal leaf's simulated exits per parent CALL
+inside one traversal of detached feasibility. The ordinary census
+continues to simulate every row. Scratch still authenticates the proof,
+checks the native surface, code writes and return frame, compares
+the incoming register and memory state and rechecks exit reconciliation.
+A new traversal, different state or changed effect owner requires replay.
+
+Local logs in `.cache/agent-tool-output/cov-1224/gp36/` include the red
+duplicate simulation (resume.70O2DD), 124 passing source tests and
+a staged Cython control (resume.ynVksQ), then 124 passing installed
+tests (resume.jpSD1s). The type/doc ratchet passed. Scoped Ruff and
+ty still report the same 19 and 535 diagnostics (gp42/lint and
+gp42/ty), so lint-iteration is not green. No broad gates run.
+
+For long_shift-bc31-small main on the installed build, gp42/pair.py
+with FRESH_CHILD=1 forced fresh nested simulations (resume.8cUWLE,
+4/13, fifth call at 0x22e0 exceeded the 20000 local allowance).
+With normal lookup, resume.6ni2Ie retained 5/13 and charged 19750
+units at that call. A separate collector observation (resume.JdYrWy)
+also reached 5/13. The isolated worktree reached only 4/13 in
+resume.hFs1pi. These are per-run counts, not a timing guarantee.
+The next unbound call was 0x2305. The shared selector budget is
+still exhausted. Do not raise either allowance.
+
+KvikDOS original exit 255 matched. gp42-leaf-dos/ suite exit 1,
+all five validation failures and payloads identical to GP41
+(resume.xQD7p7). Main still refused Alias consumption with unknown IR.
+No rebuilt comparison or new function acceptance.
+
 ### GP41 overlapping byte census, 30 December 2026
 
 `2ff0c32b4` retains the exact spans admitted by a universal leaf's
