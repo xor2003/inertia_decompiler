@@ -51,12 +51,14 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   the direct probe. Pass ten changed from 0/2 to 2/2 for both BX and AX
   (`gp32/pass3.out`, `gp32/pass4.out`). Run the 30 short field cases
   with `-k stack_field_reload` in the GP restore test file.
-- Latest declared run `gp32-rebound-dos/` timed out in main. Before
-  another full worker, isolate the retained changed postprocess delta
-  in `0000227a.result.json`. Track the lost exposed SS:BP-8 word
-  separately from the pointer casts in three index_of predicates and
-  the four replaced control effects. See the top of known issues for
-  counts and logs. Keep all validation and resource limits intact.
+- `64f851778` skips redundant scalar pointer conversions at render
+  replay. The 47 scoped tests and ty passed. Both clean runs timed
+  out in main. Only the instrumented worker reported a single remaining
+  exposed value delta and it had a probe error. No new cell accepted.
+- Start with `gp33/lanes.py` (4.2 s). It reproduces the wrong size and
+  coordinate of both byte stores at 0x2363 and loss of their location
+  after field projection. See the top of known issues for the command,
+  typed owners, exposure controls and remaining verification.
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a

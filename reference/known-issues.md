@@ -1,5 +1,50 @@
 # Known issues and acceptance blockers
 
+### Pointer argument replay, 30 December 2026
+
+On `59c88c01f`, the direct worker produced four char-pointer conversions
+on the reference to the array slot. The separate word-to-byte conversions
+in the same worker are required. See `gp33/casts.out` under
+`.cache/agent-tool-output/cov-1224/`. A second diagnostic run stopped
+before capturing the later casts, so the displayed type alone does not
+establish equivalence.
+
+`64f851778` checks scalar pointer compatibility at the renderer that
+creates the conversion. Constructing a fresh pointer made the old
+identity check ineffective. Preserve the original reference only for
+matching project-bound scalar views with matching signedness, pointer
+offset, direction, qualifiers and labels. Keep explicit casts when the
+views differ. No validator rule changed.
+
+The byte and word controls failed before the change (`resume.TbRp9e`).
+Run `tests/lowering/test_call_stack_input_render.py` for the short
+reproducer. The final render, input and replay files passed 47 tests
+in both source and compiled configurations (`resume.pvap8e`) and on
+installed master (`resume.Fgv9TP`). Scoped lint and ty passed.
+
+Declared `pointer_ops@bc31-small` in `gp33-cast-dos/` exited 1.
+KvikDOS original exit 255. Helper C files matched the GP31 run and
+remained conditional. Main timed out (127.22 s, 120 s requested)
+before posting a postprocess result. The clean direct worker also
+timed out (`gp33/worker6/result.json`). In the diagnostic run only
+the exposed write delta remained. Its probe raised AttributeError
+while formatting Cython stats after replay (`resume.XRrYzF`), so
+`worker5/result.json` cannot establish function acceptance or clean
+removal of the other deltas. No rebuilt program or comparator result.
+
+**Next boundary.** `gp33/trace.out` captured both byte stores at
+0x2363 before the diagnostic error. Indexed access to the local
+reported entry offsets -8 and -7 as BP slots of width two. After
+projection onto member +2, both locations became CIndexedVariable.
+Reproduce with `PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 .venv/bin/python -BP .cache/agent-tool-output/cov-1224/gp33/lanes.py`
+(4.2 s, exit 1, `resume.RguzeK`). The registered test coordinates
+require SS:BP-6 and SS:BP-5 at one byte each. Check
+`_indexed_location_fingerprint_tail_8616` and the direct-slot fallback
+in `tail_validation_fingerprint.py`. Preserve exposure of partial
+writes through the containing word in `tail_validation_stack_policy.py`.
+A shared rejection or hidden write on both sides cannot prove equality.
+Include independent low and high byte mutations before accepting a fix.
+
 ### Late register reloads after stack object projection, 30 December 2026
 
 The first nine lowering calls in pointer main on `069a57753` reported
