@@ -56,6 +56,7 @@ from inertia.lowering.native_stack_gp_outputs import (
 from inertia.pipeline.errors import PipelineHardError
 
 from .gp_register_state import runtime_gp_live_in_name_8616, runtime_gp_state_names_8616
+from .gp_stack_local_reload import is_gp_word_restore_read_8616
 from .register_overwrite_evidence import (
     stack_initializer_overwrites_register_8616,
 )
@@ -444,7 +445,7 @@ class _CarrierPruneScan8616:
         elif not has_stack_source:
             self.no_stack_refused += 1
             decision = LoweredRegisterCarrierDecision8616.NO_STACK_SOURCE
-        elif caller_visible_state or (
+        elif caller_visible_state or is_gp_word_restore_read_8616(node) or (
             identity is not None and any(operator.ne(owner, id(node)) for owner in builtins.iter(self.read_owner_ids.get(identity, ())))
         ):
             self.live_refused += 1

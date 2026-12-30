@@ -503,6 +503,28 @@ def _adjacent_reload_operand_8616(
     return _word_local_from_byte_views_8616(codegen, value, fact)
 
 
+def is_gp_word_restore_read_8616(statement: structured_c.CAssignment) -> bool:
+    """Retain exact read evidence when downstream users now read the local directly.
+
+    This is a liveness check only. Replay must still prove the reaching stores.
+    """
+    if not statement.tags:
+        return False
+    # The dynamic angr codegen boundary may have no stack restore inventory.
+    artifact = getattr(statement.codegen, "_inertia_stack_register_restore_artifact_8616", None)
+    if not isinstance(artifact, SegmentStackRestoreArtifact8616):
+        return False
+    for fact in artifact.facts:
+        if fact.verdict is not SegmentStackRestoreVerdict8616.PROVEN:
+            continue
+        if statement.tags.get("ins_addr") != fact.restore_instruction_addr:
+            continue
+        value = _runtime_restore_word_8616(statement, fact.restore_register)
+        if _adjacent_reload_operand_8616(statement.codegen, statement, value, fact) is not None:
+            return True
+    return False
+
+
 def _same_save_site_8616(
     store: structured_c.CAssignment, high: structured_c.CAssignment, fact: SegmentStackRestoreFact8616,
 ) -> bool:

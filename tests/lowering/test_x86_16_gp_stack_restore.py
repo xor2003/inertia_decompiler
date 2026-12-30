@@ -544,3 +544,29 @@ def test_adjacent_word_and_high_store_require_an_uninterrupted_register_copy(dam
     stats = cg._inertia_gp_stack_restore_lowering_stats_8616
     assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count,
             stats.materialized_count, stats.failure_count) == (1, 1, 1, 1, 0)
+
+
+@pytest.mark.parametrize("damage", ["none", "register", "range", "address", "block"])
+def test_replayed_word_read_survives_register_carrier_pruning(damage: str) -> None:
+    """A restored word remains live for proof even after its users consume the local directly."""
+    from inertia.lowering.dead_register_carriers import prune_unread_stack_lowered_register_carriers_8616
+
+    cg = _adjacent_word_case("collapsed")
+    root = cg.cfunc.statements
+    reload = root.statements[2]
+    if damage == "register":
+        reload.lhs = _native_word(cg, "cx")
+    if damage == "range":
+        reload.rhs = _stack_word(cg, -4, "other")
+    if damage == "address":
+        reload.tags["ins_addr"] += 1
+    if damage == "block":
+        reload.tags["vex_block_addr"] += 1
+    reload.lhs.variable.ident = "ir_5"
+    reload.lhs.variable.region = 0x1000
+    prune_unread_stack_lowered_register_carriers_8616(cg)
+    assert (reload in root.statements) is (damage == "none")
+    if damage == "none":
+        assert materialize_gp_stack_restores_8616(cg) is False
+        stats = cg._inertia_gp_stack_restore_lowering_stats_8616
+        assert stats.materialized_count == 1 and stats.failure_count == 0
