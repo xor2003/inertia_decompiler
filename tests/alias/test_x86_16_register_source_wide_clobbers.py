@@ -154,9 +154,9 @@ def test_reaching_source_replaces_stale_word_after_dword_replacement(code, regis
 
 
 @pytest.mark.parametrize("code,accumulator,data,promotes_byte", [
-    ("98", (0xFF, 0xFF00), (0, 0), True),
-    ("67 98", (0xFF, 0xFF00), (0, 0), True),
-    ("66 98", (0xFFFF, 0xFFFF0000), (0, 0), False),
+    ("98", (0xFF, 0xFFFF), (0, 0), True),
+    ("67 98", (0xFF, 0xFFFF), (0, 0), True),
+    ("66 98", (0xFFFF, 0xFFFFFFFF), (0, 0), False),
     ("99", (0xFFFF, 0), (0, 0xFFFF), False),
     ("66 99", (0xFFFFFFFF, 0), (0, 0xFFFFFFFF), False),
 ])
@@ -169,11 +169,11 @@ def test_implicit_sign_extension_masks_follow_operand_size(code, accumulator, da
         assert decoded_byte_return_extension_8616(instruction) is expected
 
 
-def test_sign_extension_keeps_source_and_replaces_only_high_bits():
-    assert decoded_register_bit_effects_8616(decode("98"), "al") == (0xFF, 0)
+def test_sign_extension_reads_the_source_and_defines_the_whole_result():
+    assert decoded_register_bit_effects_8616(decode("98"), "al") == (0xFF, 0xFF)
     assert decoded_register_bit_effects_8616(decode("98"), "ah") == (0, 0xFF)
     assert decoded_register_bit_effects_8616(decode("99"), "ax") == (0xFFFF, 0)
-    assert decoded_register_bit_effects_8616(decode("66 98"), "ax") == (0xFFFF, 0)
+    assert decoded_register_bit_effects_8616(decode("66 98"), "ax") == (0xFFFF, 0xFFFF)
 
 
 def test_sign_extension_without_operand_size_is_unproved():

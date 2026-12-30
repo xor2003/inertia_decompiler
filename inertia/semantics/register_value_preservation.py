@@ -160,8 +160,8 @@ _PAIR_EXTENSIONS = frozenset({X86_INS_CWD, X86_INS_CDQ})
 def _extension_masks_8616(decoded: _DecodedInstruction8616, register: str) -> tuple[int, int] | None:
     """Project implicit sign extension onto a GP view using real-mode operand size.
 
-    Capstone reports 32-bit effects even for unprefixed 98 and 99. Only
-    the newly filled bits change. The sign source itself remains live.
+    Capstone reports 32-bit effects even for unprefixed 98 and 99. The
+    full result is defined, including the bits copied from the input.
     """
     # Third-party instruction adapters may omit native opcode details.
     try:
@@ -180,7 +180,7 @@ def _extension_masks_8616(decoded: _DecodedInstruction8616, register: str) -> tu
         destination = _register_overlap_mask_8616(register, "edx" if wide else "dx")
     if read is None or destination is None:
         return None
-    return read, destination & ~read
+    return read, destination
 
 
 @cython.ccall
@@ -297,7 +297,7 @@ def decoded_byte_return_extension_8616(
     except AttributeError:
         return None
     if mnemonic in {"cbw", "cwde"}:
-        if decoded_register_bit_effects_8616(instruction, "ax") == (0xFF, 0xFF00):
+        if decoded_register_bit_effects_8616(instruction, "ax") == (0xFF, 0xFFFF):
             return ByteReturnExtensionKind8616.SIGN_EXTEND_AL_TO_AX
         return None
     if mnemonic in {"sub", "xor"} and _same_decoded_register_pair_8616(instruction) == "ah":
