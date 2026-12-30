@@ -166,10 +166,15 @@ class BranchConditionIssue8616:
     actual: str | None = None
     precision_candidates: tuple[str, ...] = ()
     block_addr: int | None = None
-    #: Typed refusal cause when the typed fact itself cannot be fingerprinted.
+    #: The independent call-return fallback gate, not a diagnosis of a register definition.
     cause: CallReturnProofGate8616 | None = None
     #: Why each frame slot of the typed fact could not be read through its copy.
     stack_copy_causes: tuple[StackSlotCopyProofKind8616, ...] = ()
+
+    #: Native coordinates and direct register inputs of an unavailable typed predicate.
+    producer_insn: int | None = None
+    operand_bind_insn: int | None = None
+    register_inputs: tuple[str, ...] = ()
 
     def token(self) -> str:
         """Return a deterministic validation issue token."""
@@ -185,8 +190,15 @@ class BranchConditionIssue8616:
             token += f":actual={self.actual}"
         if self.precision_candidates:
             token += ":precision=" + "|".join(self.precision_candidates)
+        if self.producer_insn is not None:
+            token += f":producer={self.producer_insn:#x}"
+        if self.register_inputs:
+            token += ":registers=" + ",".join(self.register_inputs)
+        if self.operand_bind_insn is not None:
+            token += f":bind={self.operand_bind_insn:#x}"
         if self.cause is not None:
-            token += f":cause={self.cause.value}"
+            gate = "call_return_gate" if self.register_inputs else "cause"
+            token += f":{gate}={self.cause.value}"
         if self.stack_copy_causes:
             token += ":stack_copy=" + ",".join(kind.value for kind in self.stack_copy_causes)
         return token
@@ -580,6 +592,11 @@ def _logical_reload_address_fingerprint_8616(
 def _empty_logical_reload_validation_context_8616() -> _LogicalReloadValidationContext8616:
     """Return an explicit unproven logical-reload validation context."""
     return _LogicalReloadValidationContext8616(None, None, {}, {})
+
+
+def _direct_register_names_8616(fact: ConditionIR) -> tuple[str, ...]:
+    """Retain register operand order without implying which binding was unavailable."""
+    return tuple(value.name for value in _condition_register_operands_8616(fact) if isinstance(value.name, str))
 
 
 def _condition_register_operands_8616(fact: ConditionIR) -> tuple[IRValue, ...]:
@@ -1418,6 +1435,10 @@ def _validate_jcc_surface_8616(
             BranchConditionIssueKind8616.INVALID_FINGERPRINT,
             jcc_addr,
             cause=proof_gate,
+            block_addr=facts[0].block_addr,
+            producer_insn=facts[0].producer_insn,
+            operand_bind_insn=facts[0].operand_bind_insn,
+            register_inputs=_direct_register_names_8616(facts[0]),
         )
     views = _jcc_fingerprint_views_8616(vctx, facts[0], candidates[0], expected_raw)
     if (

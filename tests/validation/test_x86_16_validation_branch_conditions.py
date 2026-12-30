@@ -732,3 +732,31 @@ def test_final_branch_condition_normalizes_proven_dword_storage_views() -> None:
         "Dereference(Add(Mul(reg:ds,const:16),const:306))"
         "),const:0)"
     ) == "CmpEQ(ds_global:0x132,const:0)"
+
+
+@pytest.mark.parametrize("bind", [None, 0x4011])
+def test_missing_register_fingerprint_reports_input_coordinates(bind: int | None) -> None:
+    """Keep the unavailable typed predicate distinct from its call-return fallback."""
+    from dataclasses import replace
+
+    fact = replace(
+        _fact(), op="eq", lhs=IRValue(MemSpace.REG, name="ax", size=2),
+        rhs=IRValue(MemSpace.REG, name="di", size=2), operand_bind_insn=bind,
+    )
+    codegen = _Codegen(fact)
+    report = validate_materialized_branch_conditions_8616(
+        codegen,
+        _root(codegen, keep_increment=True),
+        condition_fingerprint=_fingerprint,
+        condition_ir_fingerprint=lambda _fact: None,
+    )
+    assert not report.passed and report.materialized_count == 0
+    issue, = report.issues
+    assert issue.kind is BranchConditionIssueKind8616.INVALID_FINGERPRINT
+    assert issue.block_addr == 0x4010
+    assert issue.producer_insn == 0x4012
+    assert issue.operand_bind_insn == bind
+    assert issue.register_inputs == ("ax", "di")
+    assert ":producer=0x4012:registers=ax,di" in issue.token()
+    assert (":bind=0x4011" in issue.token()) == (bind is not None)
+    assert ":call_return_gate=" in issue.token()
