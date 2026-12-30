@@ -15,6 +15,7 @@ inputs. All 1083 required first cases passed. Full vectors remain open.
 GP67 reduced the same 197-test selection from 65.79 to 17.45 s.
 GP68 expanded to four vectors per file. Six comparisons still fail,
 five sharing SIB evidence and one overlapping branch. See known issues.
+GP69 (4a8065d7d) resolved the branch. Only the five SIB differences remain.
 GP64 (2e9f604da) rechecked CMP16 on MS C after the timeout. It passed
 strictly, including 8/8 functions, rebuild and three negative controls.
 The last worker still takes about 82 s. See GP64 in the plan. The BC31

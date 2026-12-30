@@ -11651,3 +11651,18 @@ scoped lint and ty on the audit tool passed.
   consistent with omitted EIP in the delta. This local diagnostic
   checks IP only. A bounded multi-step contract in verification_80386
   needs complete effects and a negative control before closing it.
+
+### GP69 Recorded overlapping conditional branches, 31 December 2026
+
+4a8065d7d resolves GP68's 660F8E index 1. The 80386 verifier follows
+only conditional jumps within the recorded instruction, bounds the path
+by distinct IPs and retires the recorded HLT. Missing bytes, cycles and
+unverified continuation fail closed. Schema 5 invalidates earlier runs.
+Under .cache/agent-tool-output/cov-1224/gp69 the red EIP was 7409 vs
+7408. Source and Cython selections each passed 235 tests, installed
+selection 9 including EIP, EAX and RAM mutations. Scoped lint passed,
+ty retained 98 diagnostics on verification_80386.py. The fresh after/moo.json
+four-vector screen changed only 660F8E. 4302/4307 comparisons passed,
+exit 1. The five remaining GP68 mismatches match the invalid scaled SIB
+behavior documented in borrow/80386/README.md lines 231–240. Keep
+architectural addressing distinct from these 386 hardware observations.
