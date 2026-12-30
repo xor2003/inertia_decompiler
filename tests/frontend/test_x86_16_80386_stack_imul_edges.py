@@ -566,3 +566,16 @@ def test_80386_overlapping_branch_requires_recorded_termination() -> None:
     regs["eflags"] |= 0x800
     result = verify_straightline_case_80386(case, opcode="6670")
     assert not result.passed and result.error is not None
+
+
+@pytest.mark.parametrize("opcode,index", [("6723", 1), ("676623", 1), ("670FAD", 2), ("67660FAD", 2), ("670F9C", 2), ("67D1.0", 0), ("6766D1.0", 0)])
+def test_386ex_scaled_sib_hardware_records(opcode: str, index: int) -> None:
+    """Check captured reads, writes and flags with an independent register mutation."""
+    case = _load_sample(MOO_ROOT / f"{opcode}.MOO.gz", index + 1)[1][index]
+    result = verify_straightline_case_80386(case, opcode=opcode)
+    assert result.passed, result
+    changed = deepcopy(case)
+    changed["final"]["regs"]["ebx"] = case["initial"]["regs"]["ebx"] ^ 1
+    result = verify_straightline_case_80386(changed, opcode=opcode)
+    assert not result.passed
+    assert result.error is not None or any(m.name == "ebx" for m in result.mismatches)

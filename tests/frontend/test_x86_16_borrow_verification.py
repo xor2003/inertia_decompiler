@@ -68,14 +68,14 @@ def test_non_divide_fault_is_outside_practical_scope() -> None:
     assert classification.disposition is BorrowCaseDisposition.OUT_OF_SCOPE_EXCLUDED
 
 
-def test_known_386e_sib_trace_is_an_oracle_defect() -> None:
+def test_known_386e_sib_trace_requires_hardware() -> None:
     classification = classify_borrow_case("80386", "6783.3", _case(b"\x67\x83\x5c\x24\x4d\x2a"))
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
-def test_386e_div_suppressed_scaled_sib_index_is_an_oracle_defect() -> None:
+def test_386e_div_suppressed_scaled_sib_index_requires_hardware() -> None:
     classification = classify_borrow_case("80386", "67F7.6", _case(b"\x67\xf7\x34\xa2"))
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
 def test_386e_div_real_sib_index_remains_hardware_required() -> None:
@@ -153,31 +153,31 @@ def test_80286_sal_extension_masks_undefined_adjust_flag() -> None:
 def test_80286_immediate_shift_masks_overflow_unless_count_is_one() -> None:
     case = {"bytes": [0xC1, 0xE0, 0x04, 0xF4], "initial": {"regs": {"cx": 0}}}
     assert _case_flags_mask("C1.4", case) == REAL_MODE_FLAGS_MASK & ~0x0810
-def test_suppressed_sib_index_oracle_defect_includes_address32_xchg16() -> None:
-    """386E must not treat SIB index field 100 as ESP in address-size-32 XCHG."""
+def test_386ex_requires_hardware_for_address32_xchg16() -> None:
+    """The 386EX profile must compare this no-index SIB against hardware."""
     case = {"bytes": [0x67, 0x87, 0x6C, 0xA4, 0xFE]}
 
     classification = classify_borrow_case("80386", "6787", case)
 
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
-def test_suppressed_sib_index_oracle_defect_includes_group2_rotates() -> None:
-    """386E must not duplicate a Group-2 SIB base through suppressed index 100."""
+def test_386ex_requires_hardware_for_group2_rotates() -> None:
+    """The 386EX profile must compare this no-index SIB against hardware."""
     case = {"bytes": [0x67, 0xC0, 0x5C, 0x60, 0x84, 0xB7]}
 
     classification = classify_borrow_case("80386", "67C0.3", case)
 
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
-def test_suppressed_sib_index_oracle_defect_includes_byte_idiv() -> None:
-    """386E must not scale a suppressed SIB index for address-size-32 byte IDIV."""
+def test_386ex_requires_hardware_for_byte_idiv() -> None:
+    """The 386EX profile must compare this no-index SIB against hardware."""
     case = {"bytes": [0x67, 0xF6, 0x3C, 0xA2]}
 
     classification = classify_borrow_case("80386", "67F6.7", case)
 
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
 def test_missing_idiv8_overflow_fault_is_an_oracle_defect() -> None:
@@ -193,19 +193,19 @@ def test_missing_idiv8_overflow_fault_is_an_oracle_defect() -> None:
     assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
 
 
-def test_suppressed_sib_index_oracle_defect_includes_two_byte_btc() -> None:
-    """386E must not materialize SIB index 100 for two-byte BT-family opcodes."""
+def test_386ex_requires_hardware_for_two_byte_btc() -> None:
+    """The 386EX profile must compare this no-index SIB against hardware."""
     case = {"bytes": [0x67, 0x66, 0x0F, 0xBB, 0x3C, 0xE6]}
 
     classification = classify_borrow_case("80386", "67660FBB", case)
 
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED
 
 
-def test_suppressed_sib_index_oracle_defect_includes_immediate_bt_family() -> None:
-    """386E must not materialize SIB index 100 for immediate BT-family opcodes."""
+def test_386ex_requires_hardware_for_immediate_bt_family() -> None:
+    """The 386EX profile must compare this no-index SIB against hardware."""
     case = {"bytes": [0x67, 0x0F, 0xBA, 0x34, 0xE6, 0xFF]}
 
     classification = classify_borrow_case("80386", "670FBA.6", case)
 
-    assert classification.disposition is BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED
+    assert classification.disposition is BorrowCaseDisposition.HARDWARE_REQUIRED

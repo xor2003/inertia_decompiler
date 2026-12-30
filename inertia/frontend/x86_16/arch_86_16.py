@@ -6,15 +6,15 @@ Forbidden: decompiler semantic recovery, alias/type ownership, or rewrite cleanu
 """
 
 from __future__ import annotations
-import cython
 
+import operator
 import os
 from typing import Any, ClassVar, cast
 
+import cython
 from archinfo import ArchError, Endness, RegisterOffset
 
 from .control_coordinates import ControlAddressDomain
-import operator
 
 try:
     import capstone as _capstone
@@ -347,6 +347,15 @@ class Arch86_16(Arch):  # type: ignore[misc, unused-ignore] # dynamic archinfo b
             ks.syntax = keystone_mod.KS_OPT_SYNTAX_RADIX16
         else:
             ks.syntax = keystone_mod.KS_OPT_SYNTAX_INTEL
+
+
+class Arch386EX(Arch86_16):
+    """Unregistered hardware verifier profile for 386EX invalid SIB encodings."""
+
+
+def sib_base_scale(arch: object, has_index: bool, scale: int) -> int:
+    """Apply the documented 386EX no-index quirk only in that CPU profile."""
+    return scale if isinstance(arch, Arch386EX) and not has_index else 1
 
 
 register_arch([r"86_16"], 16, cast(Any, "Iend_LE"), Arch86_16)

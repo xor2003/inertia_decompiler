@@ -1,3 +1,5 @@
+from pyvex.lifting.util.vex_helper import Type
+
 from inertia.frontend.x86_16.addressing_helpers import (
     ResolvedMemoryOperand,
     WidthProfile,
@@ -28,10 +30,11 @@ from inertia.frontend.x86_16.addressing_helpers import (
     store_resolved_operand,
 )
 from inertia.frontend.x86_16.regs import reg16_t, reg32_t, sgreg_t
-from pyvex.lifting.util.vex_helper import Type
 
 
 class _FakeEmu:
+    arch = None
+
     def __init__(self):
         self.calls = []
         self.loads = []
@@ -208,6 +211,13 @@ def test_modrm32_effective_offset_handles_sib_base_and_no_index():
 
     addr = modrm32_effective_offset(emu, _Modrm(0, 4), _SIB(6, 4, 3), 0x10, 0x4444)
     assert addr == 0x0800
+
+    from inertia.frontend.x86_16.arch_86_16 import Arch386EX
+
+    emu.arch = Arch386EX()
+    assert modrm32_effective_offset(emu, _Modrm(2, 4), _SIB(0, 4, 2), 0, 7) == 0x8007
+    assert modrm32_effective_offset(emu, _Modrm(0, 4), _SIB(5, 4, 1), 0, 0x4444) == 0x4444
+    assert modrm32_effective_offset(emu, _Modrm(0, 4), _SIB(0, 1, 2), 0, 0) == 0x2100
 
 
 def test_resolve_modrm_address_pairs_segment_and_offset():

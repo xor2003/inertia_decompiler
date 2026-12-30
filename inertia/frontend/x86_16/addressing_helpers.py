@@ -6,19 +6,18 @@ Forbidden: flattening SS/DS/ES into semantic storage identity.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
+import dataclasses
+import operator
 from typing import Protocol, cast
 
+import cython
 from pyvex.lifting.util.vex_helper import Type
 
+from inertia.frontend.x86_16.arch_86_16 import sib_base_scale
 from inertia.ir.core import AddressStatus, IRAddress, MemSpace, SegmentOrigin
 
 from .regs import reg16_t, reg32_t, sgreg_t
-import dataclasses
-import operator
 
 
 class _AddressValue(Protocol):
@@ -35,6 +34,7 @@ class _AddressValue(Protocol):
 
 class _AddressingEmulator(Protocol):
     """Frontend emulator surface needed by addressing helpers."""
+    arch: object
 
     def constant(self, value: cython.longlong, _ty: object) -> _AddressValue:
         """Return a VEX constant wrapper."""
@@ -541,6 +541,10 @@ def modrm32_effective_offset(
             base = emulator.get_gpreg(reg32_t.ESP)
         else:
             base = emulator.get_gpreg(reg32_t(sib.base))
+        # The 386EX corpus documents base scaling on invalid no-index forms.
+        # Never scale a displacement-only operand or a normal DOS project.
+        if sib.index == 4 and sib.scale and not (sib.base == 5 and modrm.mod == 0):
+            return addr + base * sib_base_scale(emulator.arch, False, 1 << sib.scale)
         index = emulator.constant(0, Type.int_32) if sib.index == 4 else emulator.get_gpreg(reg32_t(sib.index))
         addr = addr + base + index * (1 << sib.scale)
         return addr

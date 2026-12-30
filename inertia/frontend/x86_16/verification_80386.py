@@ -16,18 +16,19 @@ import angr
 import cython
 from capstone import CsInsn
 
+from inertia.frontend.x86_16.arch_86_16 import Arch386EX, sib_base_scale
 from inertia.frontend.x86_16.verification_80286 import (
     CaseMismatch,
     CaseResult,
     _AngrState,
     _concrete_byte,
-    _make_project,
     _solver_eval_int_8616,
     _state_reg_expr_8616,
     _state_reg_set_8616,
     _step_with_lock_retry,
     verifier_state,
 )
+from inertia.frontend.x86_16.verification_80286 import _make_project as _make_verifier_project
 
 # The x86-16 lifter registers with pyvex only when its module is imported.
 # Verification must not depend on which module happens to import it first.
@@ -313,13 +314,16 @@ def _verified_real_mode_segment_limit_fault_80386(
     if decoded[0].mnemonic == "lea":
         return None
     initial_regs = case["initial"]["regs"]
-    if not _modeled_segment_limit_fault_80386(decoded[0], initial_regs, address_bits):
+    if not _modeled_segment_limit_fault_80386(decoded[0], initial_regs, address_bits, project.arch):
         return None
 
     initial_ram = dict(case["initial"].get("ram", []))
     final_regs = case["final"].get("regs", {})
     if _matching_fault_vector_80386(initial_ram, final_regs) is None:
         return False
+    for register in ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp"):
+        if register in final_regs and final_regs[register] != initial_regs[register]:
+            return False
     final_sp = int(final_regs.get("esp", -1)) & 0xFFFF
     stack_base = (int(initial_regs["ss"]) << 4) + final_sp
     frame_values = (
@@ -361,7 +365,7 @@ def _instruction_address_bits_80386(instruction: object) -> cython.longlong:
 
 
 def _modeled_segment_limit_fault_80386(
-    insn: object, initial_regs: object, address_bits: cython.longlong
+    insn: object, initial_regs: object, address_bits: cython.longlong, arch: object
 ) -> cython.bint:
     """Model whether any memory operand breaches the 64KiB segment limit."""
     operand: object
@@ -383,6 +387,8 @@ def _modeled_segment_limit_fault_80386(
         base_name = decoded.reg_name(memory.base) if memory.base else ""
         index_name = decoded.reg_name(memory.index) if memory.index else ""
         base = address_register_value(base_name)
+        if address_bits == 32 and base_name and decoded.sib:
+            base *= sib_base_scale(arch, bool(memory.index), int(decoded.sib_scale))
         index = address_register_value(index_name)
         address_mask = 0xFFFFFFFF if address_bits == 32 else 0xFFFF
         effective_offset = (base + index * int(memory.scale) + int(memory.disp)) & address_mask
@@ -713,3 +719,8 @@ def _case_ram_mismatches_80386(case: object, state: angr.SimState) -> object:
         if actual != expected:
             mismatches.append(CaseMismatch("mem", f"{address:#x}", expected, actual, address=int(address)))
     return mismatches
+
+
+def _make_project() -> angr.Project:
+    """Execute 386EX records in a project separate from architectural 16-bit DOS."""
+    return _make_verifier_project(Arch386EX)

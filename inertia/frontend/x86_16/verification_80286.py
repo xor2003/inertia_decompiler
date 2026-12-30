@@ -199,11 +199,11 @@ def opcode_name_for_path(path: Path) -> object:
 
 
 @cython.ccall
-def _make_project() -> angr.Project:
+def _make_project(arch_type: type[Arch86_16] = Arch86_16) -> angr.Project:
     """Create a verifier project covering the complete real-mode IP range."""
     return angr.load_shellcode(
         b"\x90" * 0xFE00,
-        arch=Arch86_16(control_address_domain=ControlAddressDomain.ARCHITECTURAL_OFFSET),
+        arch=arch_type(control_address_domain=ControlAddressDomain.ARCHITECTURAL_OFFSET),
         start_offset=0,
         load_address=0,
         selfmodifying_code=False,

@@ -49,7 +49,7 @@ CORPUS_ROOTS = {
     "80386": REPO_ROOT / "borrow" / "80386" / "v1_ex_real_mode",
 }
 MAX_FAILURE_EVIDENCE = 20
-AUDIT_SCHEMA_VERSION: int = 5
+AUDIT_SCHEMA_VERSION: int = 6
 
 
 class FailureGroup(StrEnum):
@@ -176,6 +176,7 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
     result = {
         "schema_version": AUDIT_SCHEMA_VERSION,
         "input_port_model": INPUT_PORT_MODEL,
+        "address_profile": "386EX" if cpu == "80386" else "80286",
         "modeled_input_cases": modeled_inputs,
         "source_mtime_ns": source_mtime_ns,
         "limit_per_file": limit,

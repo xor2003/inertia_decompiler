@@ -7,16 +7,14 @@ is already symbolically proven by pyvex comparison, or has undefined results.
 """
 
 from __future__ import annotations
-import typing
+
+import builtins
+import dataclasses
+from enum import StrEnum
+
 import cython
 
-from dataclasses import dataclass
-from enum import StrEnum
-from typing import Any
-
 from inertia.frontend.x86_16.coverage_manifest import COMPARE_VERIFIED_MOO_OPCODES
-import dataclasses
-import builtins
 
 
 class BorrowCaseDisposition(StrEnum):
@@ -196,34 +194,6 @@ def _double_shift_width_and_count(case: object) -> object:
     return width, count
 
 
-def _has_suppressed_sib_index_oracle_defect(case: object) -> cython.bint:
-    """Return whether a 386E witness incorrectly materializes SIB index field 100."""
-    raw = bytes(int(value) for value in builtins.iter(case.get("bytes", [])))
-    index = 0
-    address32 = False
-    while index < len(raw) and raw[index] in _PREFIX_BYTES:
-        if raw[index] == 0x67:
-            address32 = not address32
-        index += 1
-    if not address32 or index >= len(raw):
-        return False
-    one_byte_opcodes = {0x83, 0x87, 0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7}
-    two_byte_opcodes = {0xA3, 0xAB, 0xB3, 0xBA, 0xBB}
-    if raw[index] == 0x0F:
-        if index + 3 >= len(raw) or raw[index + 1] not in two_byte_opcodes:
-            return False
-        modrm_index = index + 2
-    else:
-        if index + 2 >= len(raw) or raw[index] not in one_byte_opcodes:
-            return False
-        modrm_index = index + 1
-    modrm = raw[modrm_index]
-    if (modrm >> 6) == 3 or (modrm & 7) != 4:
-        return False
-    sib = raw[modrm_index + 1]
-    return ((sib >> 3) & 7) == 4
-
-
 @cython.ccall
 def _idiv8_divisor_byte_8616(
     case: object, modrm: cython.longlong, regs: object
@@ -334,11 +304,6 @@ def _classify_80386_case_8616(
         return BorrowCaseClassification(
             BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED,
             "386E trace omits the mandatory signed-byte divide error",
-        )
-    if _has_suppressed_sib_index_oracle_defect(case):
-        return BorrowCaseClassification(
-            BorrowCaseDisposition.ORACLE_DEFECT_EXCLUDED,
-            "386E trace applies a SIB index that architectural decoding suppresses",
         )
     first_opcode, second_opcode = _instruction_opcode(case)
     if 0xD8 <= first_opcode <= 0xDF:
