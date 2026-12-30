@@ -9,11 +9,12 @@ source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from typing import cast
 
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypeNum, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimStackVariable
@@ -29,8 +30,6 @@ from .segment_register_state import runtime_segment_name_for_variable_8616
 from .stack_variable_coordinates import stack_variable_coordinate_registry_8616
 from .stack_word_recomposition import recognize_stack_word_recomposition_8616
 from .terminal_return_expressions import _safe_scalar_expression_8616
-import operator
-import builtins
 
 
 @cython.ccall
@@ -118,6 +117,20 @@ def _word_local_from_byte_views_8616(
 @cython.ccall
 def _word_source_from_byte_views_8616(node: object) -> structured_c.CVariable | None:
     """Require the low byte and shifted high byte of the same source variable."""
+    pair = word_byte_sources_8616(node)
+    if pair is None:
+        return None
+    local, upper = pair
+    if not isinstance(local, structured_c.CVariable) or not isinstance(upper, structured_c.CVariable):
+        return None
+    if operator.ne(local.variable, upper.variable) or local.variable.size not in {2, 4}:
+        return None
+    return local
+
+
+@cython.ccall
+def word_byte_sources_8616(node: object) -> tuple[object, object] | None:
+    """Extract the exact low/high byte operands. Callers must prove storage identity."""
     high: object
     low: object
     if not isinstance(node, structured_c.CBinaryOp) or node.op != "Or":
@@ -130,11 +143,8 @@ def _word_source_from_byte_views_8616(node: object) -> structured_c.CVariable | 
             if isinstance(target, SimTypeShort) or (isinstance(target, SimTypeNum) and target.size == 16):
                 high = high.expr
         upper = _shifted_view_8616(_unsigned_byte_view_8616(_shifted_view_8616(high, "Shl")), "Shr")
-        if not isinstance(local, structured_c.CVariable) or not isinstance(upper, structured_c.CVariable):
-            continue
-        if operator.ne(local.variable, upper.variable) or local.variable.size not in {2, 4}:
-            continue
-        return local
+        if local is not None and upper is not None:
+            return local, upper
     return None
 
 

@@ -468,7 +468,36 @@ def test_reload_consumed_by_the_next_reader_of_its_register_needs_no_snapshot(mu
     assert (stats.classified_fact_count, stats.materialized_count, stats.failure_count) == (1, 1, 0)
 
 
-def _adjacent_word_case(damage: str) -> _Codegen:
+def _word_field_factory(cg, word, byte, field_case):
+    """Make independently projected views of one packed stack object."""
+    from angr.sim_type import SimStruct
+
+    layout = SimStruct({"low": word, "high": byte if field_case == "width" else word}, pack=True).with_arch(cg.project.arch)
+    assert isinstance(layout, SimStruct)
+    base = SimStackVariable(-4, 2 if field_case == "bounds" else 4, base="bp", name="object")
+
+    def field(offset, storage=base):
+        owner = structured_c.CVariable(storage, variable_type=layout, codegen=cg)
+        name = "low" if offset == 0 or field_case == "layout" else "high"
+        member = structured_c.CStructField(layout, offset, name, codegen=cg)
+        return structured_c.CVariableField(owner, member, var_is_ptr=field_case == "pointer", codegen=cg)
+
+    read_base = SimStackVariable(-4, 4, base="bp", name="other") if field_case == "owner" else base
+    read = field(0 if field_case in {"range", "sibling"} else 2, read_base)
+    return field(0 if field_case == "range" else 2), field(0), read
+
+
+def _word_read(damage, binary, store, bx, local, pair, other):
+    """Read a word directly or in the next register-consuming operation."""
+    folded = damage in {"folded", "missing_reader", "reversed"}
+    value = binary("Sub", other, pair) if damage == "reversed" else binary("Sub", pair, other)
+    reload = store(bx, value if folded else pair, 0x100B if folded else 0x1008)
+    if damage in {"collapsed", "wrong_local"}:
+        reload.rhs = local if damage == "collapsed" else other
+    return reload
+
+
+def _adjacent_word_case(damage: str, field_case: str = "") -> _Codegen:
     """Build an Alias-proven register reload and an unrelated outgoing jump."""
     from angr.sim_type import SimTypePointer
 
@@ -491,6 +520,10 @@ def _adjacent_word_case(damage: str) -> _Codegen:
         result.tags["vex_block_addr"] = 0x1000
         return result
 
+    read = local
+    if field_case:
+        local, other, read = _word_field_factory(cg, word, byte, field_case)
+
     first = store(local, ax, 0x1000)
     address = structured_c.CUnaryOp("Reference", other if damage == "target" else local, codegen=cg)
     ptr = structured_c.CTypeCast(None, SimTypePointer(byte), address, codegen=cg)
@@ -499,16 +532,13 @@ def _adjacent_word_case(damage: str) -> _Codegen:
     mirror = store(lane, high, 0x1001 if damage == "save_pc" else 0x1000)
     if damage == "block":
         mirror.tags["vex_block_addr"] = 0x1003
+    local = read
     lo = structured_c.CTypeCast(None, SimTypeChar(damage == "signed"), local, codegen=cg)
     shifted = binary("Shr", other if damage == "other_operand" else local, number(8))
     hi = structured_c.CTypeCast(None, byte, shifted, codegen=cg)
     pair = binary("Or", lo, structured_c.CTypeCast(None, word, binary("Shl", hi, number(8)), codegen=cg))
     pair.tags = {"ins_addr": 0x1007 if damage == "other_reload" else 0x1008}
-    folded = damage in {"folded", "missing_reader", "reversed"}
-    value = binary("Sub", other, pair) if damage == "reversed" else binary("Sub", pair, other)
-    reload = store(bx, value if folded else pair, 0x100B if folded else 0x1008)
-    if damage in {"collapsed", "wrong_local"}:
-        reload.rhs = local if damage == "collapsed" else other
+    reload = _word_read(damage, binary, store, bx, local, pair, other)
     seq = [first, mirror, reload]
     if damage == "gap":
         seq.insert(2, store(local, bx, 0x1004))
@@ -570,3 +600,18 @@ def test_replayed_word_read_survives_register_carrier_pruning(damage: str) -> No
         assert materialize_gp_stack_restores_8616(cg) is False
         stats = cg._inertia_gp_stack_restore_lowering_stats_8616
         assert stats.materialized_count == 1 and stats.failure_count == 0
+
+
+@pytest.mark.parametrize("form", ["collapsed", "folded", "direct"])
+@pytest.mark.parametrize("field_case", ["valid", "width", "bounds", "pointer", "layout", "range", "sibling", "owner"])
+def test_stack_field_reload_requires_same_exact_word(form: str, field_case: str) -> None:
+    """Late field projections preserve exact word reloads only inside the same object."""
+    cg = _adjacent_word_case(form, field_case)
+    if field_case != "valid":
+        with pytest.raises(PipelineHardError):
+            materialize_gp_stack_restores_8616(cg)
+        return
+    assert not materialize_gp_stack_restores_8616(cg)
+    stats = cg._inertia_gp_stack_restore_lowering_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count,
+            stats.materialized_count, stats.failure_count) == (1, 1, 1, 1, 0)

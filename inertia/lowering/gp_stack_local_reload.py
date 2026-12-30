@@ -21,8 +21,8 @@ import typing
 
 import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
-from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
-from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
+from angr.sim_type import SimStruct, SimTypeChar, SimTypePointer, SimTypeShort
+from angr.sim_variable import SimRegisterVariable, SimStackVariable, SimTemporaryVariable
 
 from inertia.alias.segment_stack_restore import (
     SegmentStackRestoreArtifact8616,
@@ -48,6 +48,7 @@ from .gp_stack_restore_identity import (
     _unconditional_sequence_8616,
     _word_local_from_byte_views_8616,
     _word_source_from_byte_views_8616,
+    word_byte_sources_8616,
 )
 from .physical_registers import physical_register_name_8616
 from .segment_access_policy import instruction_addrs_from_node_8616
@@ -169,13 +170,42 @@ def _published_register_word_store_8616(
 
 
 @cython.ccall
-def _same_local(node: object, local: structured_c.CVariable) -> cython.bint:
-    """Compare owned C storage, never generated names or equal offsets alone."""
-    return isinstance(node, structured_c.CVariable) and operator.eq(node.variable, local.variable)
+def _word_field_8616(node: object) -> tuple[structured_c.CVariable, int] | None:
+    """Resolve a direct stack member against its own packed layout, never a pointer."""
+    if not isinstance(node, structured_c.CVariableField) or node.var_is_ptr:
+        return None
+    owner = node.variable
+    member = node.field
+    if not isinstance(owner, structured_c.CVariable) or not isinstance(member, structured_c.CStructField):
+        return None
+    if not isinstance(owner.variable, SimStackVariable) or type(owner.variable.size) is not int:
+        return None
+    layout = owner.variable_type
+    if not isinstance(layout, SimStruct) or not layout.pack or member.struct_type is not layout:
+        return None
+    if not isinstance(layout.fields.get(member.field), SimTypeShort):
+        return None
+    offset = member.offset
+    if type(offset) is not int or not 0 <= offset <= owner.variable.size - _WORD_BYTES:
+        return None
+    bound = layout.with_arch(node.codegen.project.arch)
+    if not isinstance(bound, SimStruct) or bound.offsets.get(member.field) != offset:
+        return None
+    return owner, offset
+
+
+def _same_local(node: object, local: object) -> cython.bint:
+    """Match a scalar or the same word of the identical stack object."""
+    if isinstance(local, structured_c.CVariable):
+        return isinstance(node, structured_c.CVariable) and operator.eq(node.variable, local.variable)
+    left = _word_field_8616(node)
+    right = _word_field_8616(local)
+    return (left is not None and right is not None and left[0].variable is right[0].variable
+            and left[1] == right[1])
 
 
 @cython.ccall
-def _stored_byte(node: object, local: structured_c.CVariable) -> int | None:
+def _stored_byte(node: object, local: object) -> int | None:
     """Require an unsigned-byte lvalue into the exact word object."""
     if not isinstance(node, structured_c.CIndexedVariable):
         return None
@@ -481,16 +511,30 @@ def _reader_artifact_8616(codegen: object) -> object:
     return getattr(typing.cast(_IRCodegenBoundary8616, codegen), "_inertia_vex_ir_artifact", None)
 
 
+def _exact_word_storage_8616(codegen: object, node: object, fact: SegmentStackRestoreFact8616) -> bool:
+    """Match a scalar local or a projected word to both Alias entry-SP bytes."""
+    if isinstance(node, structured_c.CVariable):
+        return bool(_exact_local(codegen, node, fact))
+    field = _word_field_8616(node)
+    if field is None:
+        return False
+    base = _entry_sp_byte_offset_8616(codegen, field[0])
+    if base is None:
+        return False
+    start = base + field[1]
+    return bool(operator.eq(fact.stack_offsets, (start, start + 1)))
+
+
 def _adjacent_reload_operand_8616(
     codegen: object, statement: structured_c.CAssignment, value: object, fact: SegmentStackRestoreFact8616,
-) -> structured_c.CVariable | None:
+) -> object | None:
     """Require an exact word read or its projection into the first IR reader."""
     if not statement.tags or statement.tags.get("vex_block_addr") != fact.block_addr:
         return None
     pc = statement.tags.get("ins_addr")
-    if pc == fact.restore_instruction_addr and isinstance(value, structured_c.CVariable):
+    if pc == fact.restore_instruction_addr and isinstance(value, (structured_c.CVariable, structured_c.CVariableField)):
         # Canonicalization may already have joined the two byte reads.
-        return value if _exact_local(codegen, value, fact) else None
+        return value if _exact_word_storage_8616(codegen, value, fact) else None
     if pc != fact.restore_instruction_addr:
         if not isinstance(pc, int) or not isinstance(value, structured_c.CBinaryOp) or value.op not in {"Add", "Sub"}:
             return None
@@ -500,7 +544,10 @@ def _adjacent_reload_operand_8616(
         value = value.lhs
     if fact.restore_instruction_addr not in instruction_addrs_from_node_8616(value):
         return None
-    return _word_local_from_byte_views_8616(codegen, value, fact)
+    pair = word_byte_sources_8616(value)
+    if pair is None or not _same_local(pair[0], pair[1]):
+        return None
+    return pair[0] if _exact_word_storage_8616(codegen, pair[0], fact) else None
 
 
 def is_gp_word_restore_read_8616(statement: structured_c.CAssignment) -> bool:
@@ -558,7 +605,7 @@ def _adjacent_mirrored_store_8616(
     if not _same_save_site_8616(store, high, fact):
         return False
     local = store.lhs
-    if not isinstance(local, structured_c.CVariable) or not _exact_local(codegen, local, fact):
+    if not _exact_word_storage_8616(codegen, local, fact):
         return False
     if _stored_byte(high.lhs, local) != 1:
         return False
