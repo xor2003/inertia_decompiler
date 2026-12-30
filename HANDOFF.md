@@ -32,13 +32,15 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
 "${run_probe[@]}" "$q/build/$cell/case-000/PTROPS.EXE" --declared "$q/decl/$cell"/declared-*.json --omit-write 0x23d9 --out "$d/omit-rerun.json"
 ```
 
-- Only AX at 0x23de changes in that experiment. Next isolate the final
-  predicate (CmpEQ with DI versus CmpNE with tmp_16) and check both
-  provenance and branch orientation. See `gp30-lea-logs/gp30-lea3.out`.
-- Across 39 cells, 360 refused comparison reads have a possible reaching
-  call. Compare those addresses to typed return and caller-use evidence
-  before considering any change to storage proofs. The remaining two
-  reads in char_boundaries need separate live-in checks.
+- Only AX at 0x23de changes in that experiment. The remaining mismatch
+  involves a captured GP version. See `gp30-use-logs/gp30-lea5.out`.
+  At 0x23c2 the tagged assignment defines tmp_16, then DI receives it.
+  Check the current AST publication and all paths to the branch. Never
+  equate an arbitrary temporary with a register by tag or name.
+- `cc31c83c4` joins possible calls to first caller uses. In
+  `registers-use-30.json` 259 of 360 candidates match both witness address
+  and AX or AL view. Check callee definitions and C carrier evidence
+  independently. A DX comparison cannot inherit an AX observation.
 - See [known issues](reference/known-issues.md) for test results and the
   limits of the matrix. Older runs below describe the state before DI.
 

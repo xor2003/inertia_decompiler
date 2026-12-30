@@ -1,5 +1,34 @@
 # Known issues and acceptance blockers
 
+### Caller-use evidence for comparison hypotheses, 30 December 2026
+
+`cc31c83c4` joins the production caller census on exact caller and callsite
+addresses. The diagnostic preserves all target facts, including the observed
+AX-family view and instruction. Null means unchecked and [] means checked
+with no matching fact. A witness does not establish the callee return value.
+
+The declared scan in `.cache/agent-tool-output/cov-1224/registers-use-30.json`
+exited 1 (44 scanned, seven incomplete). All pre-existing fields except
+elapsed time match `registers-calls-30.json`. Of 360 candidates, 244 AX and
+15 AL reads match a complete, non-excluded USED fact at the same comparison
+and exact view. For 22 DX reads the address matches without an AX-family
+view. Another 22 AX and 50 DX reads have a different USED witness. In
+Borland ulong_carry, AX is overwritten at 0x23dd before the DX comparison
+at 0x23e3. The UNUSED fact cannot decide DX. Four Microsoft
+library_call_boundary and two Borland storage_classes reads have no matching
+fact. Keep all storage verdicts unchanged. Scoped lint and ty passed, with
+11 focused tests passing on source and installed modules.
+
+The pointer worker's first mismatch remains at 0x23de. A diagnostic AST
+snapshot (`gp30-use-logs/gp30-lea5.out`, intentional exit 42) shows a
+tagged GP capture at 0x23c2 from the LEA at 0x23bf. The following word
+publication assigns that temporary to DI. The temporary feeds both the
+stack argument and final comparison. The branch checker already compares
+both polarities. Test capture and publication identity, exact width,
+dominance, and intervening clobbers before reusing this evidence. The
+constant-only GP capture resolver cannot establish this equivalence.
+No decompiler output or acceptance changed in this diagnostic increment.
+
 ### Folded LEA and possible call sources, 30 December 2026
 
 `57b96779c` restores the effective offset for an adjacent single-base
