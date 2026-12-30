@@ -11314,3 +11314,35 @@ instead of 255. Track the live value before SI restoration and the
 two BX byte offsets at 13d6 separately. The caller also retains a
 conditional near call from 1258 to 1440. Recheck both the strict
 status and the DOS result after each repair.
+
+### GP54 repeated declared entry parent, 30 December 2026
+
+8ceec95bf limits reuse to the most recent enrolled parent in the same
+traversal, a one-block entry without incoming edges, no service consumption
+and an unused entry-call pool. Revalidate the boot and declaration, charge
+the current row check and compare against the detached native prefix.
+Child binding, transport, admission and fresh APIs remain independent.
+The initial shortcut failed the IR, declaration and environment mutation
+controls. All 11 controls pass after rebinding, including changed bytes,
+source, pool, active domain, withdrawn enrollment and exhaustion.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp36 includes resume.A2cH8M
+(red), resume.SVh0gy (536 compiled tests passed) and resume.1bNvlb
+(95 installed tests passed and DOS logs). Scoped lint-iteration still exits
+2 with existing findings. Normalized Ruff and ty output matches baseline
+(19 and 500 diagnostics respectively). No full quality or pipeline claim.
+
+Compare gp53 and gp54 mix.json. At 0x1fb5 the 0x1fbb census count drops
+from 26 to 8 and total attempts from 61 to 43. Single setup measurements
+were 20.01 and 17.12 seconds. The first 0x1fec attempt still hits 20001
+of 20000, with shared work down from 28979 to 28379. The paired probe
+still yields two of nine records and a refused invariant. The 0x230a
+callee still needs 26 censuses. long_shift and char_boundaries retain the
+same failing sites and amounts of work as GP53.
+
+gp54-parent-dos retains mixed_width_compare@msc51-small and
+enum_union_overlay@bc31-small. Both DOS originals and rebuilt programs
+matched stdout and exit 255. Both conditional cases passed, with unchanged
+environment and implementation. Both suite exits were 1 and both report
+full_program_accepted=false. The three enum_union function payloads and
+tail validations match GP53. No unconditional acceptance credited.

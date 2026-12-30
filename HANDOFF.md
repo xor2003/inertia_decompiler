@@ -14,6 +14,13 @@ repairs is in [known issues](reference/known-issues.md) and in the
   affected programs still fail decompilation.
 
 ## Fast comparison replay
+GP54 (8ceec95bf) reuses a single enrolled declared parent only after
+checking its independent native head and current declaration. See GP54
+in known issues for the negative controls and two conditional DOS runs.
+The next repeated work is the callee at 0x230a in mixwidth (26 censuses).
+Check live binding and transfer separately before sharing any work.
+The first failures on all three probes are resource limits.
+
 
 GP53 exposes census failures without a patched probe. Use the matrix
 root from this checkout. Exit 1 is expected for an unproved entry.
