@@ -54,7 +54,7 @@ from inertia.ir.entry_domain_call_preservation import (
 from inertia.ir.entry_domain_call_preservation import (
     Real16InvocationSource8616,
 )
-from inertia.ir.ir_boundary_cfg import ScopedNativeRebindFacts8616
+from inertia.ir.ir_boundary_cfg import ScopedNativeRebindFacts8616, ScopedNativeSurfaceSnapshot8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
 from inertia.ir.real16_invocation_domain import (
     DeclaredFunctionEntryLink8616,
@@ -139,6 +139,7 @@ def _clean_native(
     def prepare(
         project_arg: object, boundary: object,
         caller: IRFunctionArtifact | None = None,
+        before: ScopedNativeSurfaceSnapshot8616 | None = None,
     ) -> ScopedNativeRebindFacts8616:
         assert project_arg is project
         return ScopedNativeRebindFacts8616(
@@ -166,12 +167,24 @@ def test_batch_consumes_each_projection_under_one_admission(
     rebound: list[object] = []
     real_native = invariant._prepare_scoped_native_rebind_8616
 
+    snapshots: list[ScopedNativeSurfaceSnapshot8616] = []
+    original_capture = invariant._capture_scoped_native_surface_8616
+
+    def capture(*args):
+        snapshot = original_capture(*args)
+        snapshots.append(snapshot)
+        return snapshot
+
+    monkeypatch.setattr(invariant, "_capture_scoped_native_surface_8616", capture)
+
     def spy(
         project_arg: object, boundary: object,
         caller: IRFunctionArtifact | None = None,
+        before: ScopedNativeSurfaceSnapshot8616 | None = None,
     ) -> ScopedNativeRebindFacts8616:
+        assert len(snapshots) == 1 and before is snapshots[0]
         rebound.append(boundary)
-        return real_native(project_arg, boundary, caller=caller)
+        return real_native(project_arg, boundary, caller=caller, before=before)
 
     monkeypatch.setattr(invariant, "_prepare_scoped_native_rebind_8616", spy)
     assert scope.root_link is not None
@@ -252,8 +265,9 @@ def test_batch_refuses_native_callback_mutating_retained_root(
     def corrupt(
         project_arg: object, boundary: object,
         caller: IRFunctionArtifact | None = None,
+        before: ScopedNativeSurfaceSnapshot8616 | None = None,
     ) -> ScopedNativeRebindFacts8616:
-        facts = real_native(project_arg, boundary, caller=caller)
+        facts = real_native(project_arg, boundary, caller=caller, before=before)
         object.__setattr__(artifact, "blocks", ())
         return facts
 
@@ -502,9 +516,10 @@ class TestCanonicalBatch:
         def spy(
             project_arg: object, boundary: object,
             caller: IRFunctionArtifact | None = None,
+            before: ScopedNativeSurfaceSnapshot8616 | None = None,
         ) -> ScopedNativeRebindFacts8616:
             rebound.append(boundary)
-            return real_native(project_arg, boundary, caller=caller)
+            return real_native(project_arg, boundary, caller=caller, before=before)
 
         monkeypatch.setattr(invariant, "_prepare_scoped_native_rebind_8616", spy)
         with native_import_request_8616():
@@ -600,8 +615,9 @@ class TestCanonicalBatch:
         def corrupt(
             project_arg: object, boundary: object,
             caller: IRFunctionArtifact | None = None,
+            before: ScopedNativeSurfaceSnapshot8616 | None = None,
         ) -> ScopedNativeRebindFacts8616:
-            result = real_native(project_arg, boundary, caller=caller)
+            result = real_native(project_arg, boundary, caller=caller, before=before)
             if boundary is entry.boundary:
                 object.__setattr__(artifact, "blocks", ())
             return result

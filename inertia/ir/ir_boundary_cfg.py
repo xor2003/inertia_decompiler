@@ -629,6 +629,7 @@ def _prepare_scoped_native_rebind_8616(
     project: object,
     boundary: ExactFunctionRangeBoundary8616,
     caller: IRFunctionArtifact | None = None,
+    *, before: ScopedNativeSurfaceSnapshot8616 | None = None,
 ) -> ScopedNativeRebindFacts8616:
     """Complete native import/no-effect callbacks and detach facts for a pure seal.
 
@@ -636,11 +637,15 @@ def _prepare_scoped_native_rebind_8616(
     native record may authenticate the caller's freshly captured canonical
     facts instead of a second whole import; a missing, stale or replaced
     authority falls back to the guarded census import unchanged.
+    A caller supplying its pre-callback snapshot must still compare the
+    live surface against that snapshot after all callbacks finish.
     """
     rebound: object
     rederived: object
     if caller is not None:
-        rebound = _rebind_scoped_native_facts_8616(project, boundary, caller)
+        rebound = _rebind_scoped_native_facts_8616(
+            project, boundary, caller, before.graph if before is not None else None,
+        )
         if rebound is not None:
             return rebound
     from .real16_invocation_domain import real16_native_census_import_8616

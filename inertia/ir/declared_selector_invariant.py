@@ -652,7 +652,7 @@ def _scoped_native_projection_8616(
 @cython.ccall
 def _prepare_selector_native_rebind_8616(
     project: object, boundary: ExactFunctionRangeBoundary8616,
-    artifact: IRFunctionArtifact,
+    artifact: IRFunctionArtifact, before: ScopedNativeSurfaceSnapshot8616,
 ) -> ScopedNativeRebindFacts8616:
     """Reproduce the consumed representation through its canonical producer.
 
@@ -669,7 +669,7 @@ def _prepare_selector_native_rebind_8616(
     registered = registered_function_ir_artifact_8616(project, artifact.function_addr)
     if (registered.artifact is not artifact
             or registered.verdict is not FunctionIRArtifactVerdict8616.PROVEN):
-        return _prepare_scoped_native_rebind_8616(project, boundary, caller=artifact)
+        return _prepare_scoped_native_rebind_8616(project, boundary, caller=artifact, before=before)
     rederived = build_x86_16_ir_function_artifact(project, boundary)
     return ScopedNativeRebindFacts8616(
         boundary, capture_immutable_source_graph_facts_8616(
@@ -707,7 +707,7 @@ def _native_blocks(
         return Obligation(ObligationKind.DECLARED_AUTHORITY_STALE, head, None,
                           "boundary outside declared range")
     snapshot = _capture_scoped_native_surface_8616(boundary, artifact)
-    facts = _prepare_selector_native_rebind_8616(project, boundary, artifact)
+    facts = _prepare_selector_native_rebind_8616(project, boundary, artifact, snapshot)
     if _scoped_native_rebind_failure_8616(boundary, artifact, facts, snapshot) is not None:
         return Obligation(ObligationKind.NATIVE_MISMATCH, head, None)
     projection = _scoped_native_projection_8616(head, artifact, boundary, scoped)
@@ -2180,7 +2180,7 @@ def _rebind_consumed_surfaces(
         before = snapshots.get((id(boundary), id(artifact)))
         if before is None:
             before = _capture_scoped_native_surface_8616(boundary, artifact)
-        facts = _prepare_selector_native_rebind_8616(project, boundary, artifact)
+        facts = _prepare_selector_native_rebind_8616(project, boundary, artifact, before)
         if _scoped_native_rebind_failure_8616(boundary, artifact, facts, before) is not None:
             obligations.append(Obligation(
                 ObligationKind.CONSUMED_SURFACE_STALE, boundary.addr, None,
@@ -2939,7 +2939,7 @@ def _consume_selector_callsite_batch_8616(
         or not scoped_selector_records_current_8616(scope.scoped_call_preservations, before=scoped_facts)
     ):
         return tuple(verdicts)
-    native_facts = _prepare_selector_batch_surfaces_8616(project, scope, surfaces, budget)
+    native_facts = _prepare_selector_batch_surfaces_8616(project, scope, surfaces, budget, snapshots)
     if native_facts is None:
         return tuple(verdicts)
     detached = _selector_batch_call_bytes_8616(project, projections, planned)
@@ -3017,6 +3017,7 @@ def _prepare_selector_batch_surfaces_8616(
     scope: DeclaredSegmentInvariant,
     surfaces: Mapping[cython.longlong, tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact]],
     budget: _Budget,
+    snapshots: Mapping[cython.longlong, ScopedNativeSurfaceSnapshot8616],
 ) -> object:
     """Charge fresh native preparation once for every exact retained surface."""
     artifact: object
@@ -3028,7 +3029,7 @@ def _prepare_selector_batch_surfaces_8616(
             scope.declared_entry,
         ):
             return None
-        facts = _prepare_selector_native_rebind_8616(project, boundary, artifact)
+        facts = _prepare_selector_native_rebind_8616(project, boundary, artifact, snapshots[id(artifact)])
         native_facts[id(artifact)] = facts
     return native_facts
 
@@ -3037,7 +3038,7 @@ def _capture_selector_batch_surfaces_8616(
     scope: DeclaredSegmentInvariant,
     surfaces: Mapping[cython.longlong, tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact]],
     budget: _Budget,
-) -> object:
+) -> dict[cython.longlong, ScopedNativeSurfaceSnapshot8616] | None:
     """Charge and capture current graphs before the first authority callback."""
     artifact: object
     boundary: object

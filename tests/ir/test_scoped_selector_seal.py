@@ -13,27 +13,22 @@ from tests.ir.test_scoped_selector_callee import _prove
 @pytest.mark.parametrize("mutation", ["none", "edge", "entry_binding", "prior_proof", "record_entry", "selector_binding"])
 def test_post_native_callback_mutation_refuses(monkeypatch, mutation):
     captured = []
-    active = []
     changed = []
-    original_scoped = selector._seal_scoped_receipt_8616
-    original_seal = selector._seal_positive_receipt
+    original_current = selector.scoped_selector_records_current_8616
     original_native = selector._prepare_scoped_native_rebind_8616
 
-    def scoped(*args, **kwargs):
-        captured.append(args[-1])
-        return original_scoped(*args, **kwargs)
-
-    def seal(*args, **kwargs):
-        active.append(True)
-        try:
-            return original_seal(*args, **kwargs)
-        finally:
-            active.pop()
+    def current(records, **kwargs):
+        # Intercept the imported freshness check. Cython dispatches calls
+        # between local ccall functions without a Python attribute lookup.
+        valid = original_current(records, **kwargs)
+        if valid and records and "before" not in kwargs:
+            captured.append(records)
+        return valid
 
     def native(*args, **kwargs):
         value = original_native(*args, **kwargs)
-        if active and captured and not changed:
-            records = captured[-1].records
+        if captured and not changed:
+            records = captured[-1]
             assert len(records) == 2
             record = records[0]
             chain = record.callee.state.invocation_scope.chain
@@ -52,8 +47,7 @@ def test_post_native_callback_mutation_refuses(monkeypatch, mutation):
             changed.append(True)
         return value
 
-    monkeypatch.setattr(selector, "_seal_scoped_receipt_8616", scoped)
-    monkeypatch.setattr(selector, "_seal_positive_receipt", seal)
+    monkeypatch.setattr(selector, "scoped_selector_records_current_8616", current)
     monkeypatch.setattr(selector, "_prepare_scoped_native_rebind_8616", native)
     result = _prove(_forward_world())
     assert changed, result.obligations
