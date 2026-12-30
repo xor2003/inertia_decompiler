@@ -25,6 +25,7 @@ from inertia.lowering.gp_register_state import runtime_gp_name_for_variable_8616
 
 from .condition_effective_address import folded_effective_offset_8616
 from .condition_entry_copy import loop_entry_copy_write_8616
+from .condition_register_capture import captured_condition_word_8616
 from .condition_register_expression import condition_register_inventory_8616
 
 if TYPE_CHECKING:
@@ -152,4 +153,15 @@ def materialized_register_storage_8616(
     )
     if proof.verdict is not RegisterReachingSourceVerdict8616.PROVEN:
         return None
-    return _storage_view_8616(carrier, inventory.function_addr, register, codegen)
+    live = _storage_view_8616(carrier, inventory.function_addr, register, codegen)
+    if live is not None and size == 2 and identity is None and carrier.runtime_name is not None:
+        parent = runtime_gp_state_expr_8616(carrier.runtime_name, codegen=codegen, function_addr=inventory.function_addr)
+        # Dynamic angr codegen boundary: partial projections may lack a function tree.
+        function = getattr(codegen, "cfunc", None)
+        if function is not None:
+            snapshot = captured_condition_word_8616(
+                function.statements, parent, inventory, project, register, bind, consumption, writes,
+            )
+            if snapshot is not None:
+                return snapshot
+    return live

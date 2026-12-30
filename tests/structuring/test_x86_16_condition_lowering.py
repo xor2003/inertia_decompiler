@@ -1000,3 +1000,66 @@ def test_folded_lea_guard_requires_an_unchanged_runtime_base(monkeypatch, encodi
     assert isinstance(offset.expr.lhs, CConstant) and offset.expr.lhs.value == expected
     view = runtime_gp_expression_view_8616(offset.expr.rhs)
     assert view is not None and view.register_name == base[1:]
+
+@pytest.mark.parametrize("damage", [
+    "none", "clobber", "changed", "collision", "bypass", "missing_tag", "other_lane", "address", "late", "group",
+    "signed", "self", "redefined",
+])
+def test_captured_word_guard_requires_reaching_publication(monkeypatch, damage):
+    """A snapshot must be the exact published word and still dominate its use."""
+    from angr.analyses.decompiler.structured_codegen.c import CIfElse, CUnaryOp
+
+    from inertia.lowering.gp_register_state import _runtime_gp_subview_write_8616, runtime_gp_state_expr_8616
+    from inertia.lowering.gp_register_versions import _CAPTURE_TAG
+    from inertia.semantics import callsite_register_provenance as provenance
+    from inertia.structuring.condition_lowering import build_same_block_register_assignment_index_8616
+    from inertia.structuring.condition_register_storage import materialized_register_storage_8616
+
+    project = SimpleNamespace(arch=Arch86_16())
+    codegen = _reach_codegen(project)
+    entry, compare = REACH_FUNC_ADDR, 0x3200
+    di = runtime_gp_state_expr_8616("edi", codegen=codegen, function_addr=entry)
+    word = SimTypeShort(damage == "signed").with_arch(project.arch)
+    tmp = CVariable(SimTemporaryVariable(7, 2), variable_type=word, codegen=codegen)
+    other = CVariable(SimTemporaryVariable(7, 2), variable_type=word, codegen=codegen)
+    tags = {"ins_addr": entry, "vex_block_addr": entry}
+    literal = CConstant(9, word, codegen=codegen)
+    capture = CAssignment(tmp, tmp if damage == "self" else literal, codegen=codegen,
+                          tags={**tags, _CAPTURE_TAG: damage != "missing_tag"})
+    publication = _runtime_gp_subview_write_8616(
+        "esi" if damage == "other_lane" else "edi", 0, 2, di, other if damage == "collision" else tmp,
+        entry, tags=tags,
+    )
+    body = CStatements([], codegen=codegen)
+    guard = CIfElse([(tmp, body)], codegen=codegen, tags={"ins_addr": compare + 2})
+    stmts = [capture, publication]
+    if damage == "redefined":
+        stmts.append(CAssignment(di, literal, codegen=codegen,
+                                 tags={"ins_addr": entry + 6, "vex_block_addr": entry + 6}))
+    if damage == "changed":
+        stmts.append(CAssignment(tmp, literal, codegen=codegen))
+    if damage == "address":
+        stmts.append(CAssignment(di, CUnaryOp("Reference", tmp, codegen=codegen), codegen=codegen))
+    if damage == "bypass":
+        stmts = [CIfElse([(literal, CStatements(stmts, codegen=codegen))], codegen=codegen)]
+    if damage == "group":
+        stmts = [CStatements(stmts, codegen=codegen)]
+    stmts.insert(0 if damage == "late" else len(stmts), guard)
+    codegen.cfunc.statements = CStatements(stmts, codegen=codegen)
+    _install_reach_inventory(monkeypatch, project, codegen, (
+        (entry, (), bytes.fromhex("bf0900e85000")),
+        (entry + 6, (entry,), bytes.fromhex("bf0400" if damage == "redefined" else "90")),
+        (compare, (entry + 6,), bytes.fromhex("3bc77402")),
+    ))
+    monkeypatch.setattr(provenance, "_call_instruction_preserves_register_8616",
+                        lambda *args: damage != "clobber")
+    condition = ConditionIR("eq", IRValue(MemSpace.REG, name="ax", size=2),
+                            IRValue(MemSpace.REG, name="di", size=2), width_bits=16,
+                            producer_insn=compare, src_insn=compare + 2, block_addr=compare)
+    expression = materialized_register_storage_8616(
+        build_same_block_register_assignment_index_8616(codegen), "di", project.arch.registers["di"][0], 2,
+        condition, compare, project, codegen,
+    )
+    assert (expression is tmp) == (damage in {"none", "group"})
+    if damage == "clobber":
+        assert expression is None
