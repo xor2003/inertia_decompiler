@@ -1,5 +1,32 @@
 # Known issues and acceptance blockers
 
+### GP41 overlapping byte census, 30 December 2026
+
+`2ff0c32b4` retains the exact spans admitted by a universal leaf's
+own byte census. A caller manifest can already cover all those spans
+before the leaf executes. Taking the difference lost the bytes needed
+by later scratch crossings (STORE_ADDRESS_UNPROVEN at 0x1021 on the
+second identical crossing). Feasibility settlement now keeps those
+protected spans too, without importing unrelated caller instructions.
+
+Local evidence under `.cache/agent-tool-output/cov-1224/gp36/`:
+resume.Mdt1pS and geBBOW red, 3pcnd7 source suite 79 passed, 2eK9lJ
+focused tests after cleanup, Qvryhq staged Cython 79 passed, J2TkN5
+installed Cython 79 passed. The type/doc check passed. The selected
+modules retain prior Ruff/ty findings (gp41/lint, gp41/ty). No broad
+gates. KvikDOS original exited 255 as expected, suite exit 1.
+In gp41-manifest-dos all five results retained identical payload,
+partial payload and tail validation versus GP40 (resume.kFKaND).
+Main remains blocked at Alias consumption, no rebuilt program.
+
+The source probe still saw four authenticated records (resume.hlW94J).
+A separate diagnostic counted 42 nested crossings, 38 matching an
+earlier input state and root (resume.UsvEzk). Only three matched
+the immediately preceding state for this leaf (resume.oN3oKm).
+Investigate parent-call-specific settlement only for detached
+feasibility, retaining fresh byte, selector, frame, authority, state
+and code-write checks. Do not skip the ordinary simulation ledger.
+
 ### GP40 nested return replay, 30 December 2026
 
 On `c33e6c25c` the second call to the same shift function could not

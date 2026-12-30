@@ -200,7 +200,9 @@ minute, red test, fix at the owning layer, green test, then the cell.
 2. GP40 (`184cf0cda`) reached 4 of 13 calls in long_shift main.
    Use the entry probe above. See gp36/resume.GsoGnt for local work
    196 and shared work 131880 with no scope. Isolate repeated prefix
-   census charges without raising the budget. See known issues.
+   census charges without raising the budget. GP41 restores lost
+   leaf bytes on repeated crossings. See known issues for the measured
+   nested inputs and remaining repeated feasibility simulations.
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
