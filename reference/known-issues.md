@@ -1,5 +1,39 @@
 # Known issues and acceptance blockers
 
+### Stale pointer values after discarded calls, 30 December 2026
+
+On Borland pointer_ops main 0x227a, the fresh declared-entry probe
+returned a pipeline with two successful CS batches of six records
+(`resume.hofO7S`). The previous application_empty result did not recur.
+The first validation on `60a20cdf9` reached 0x23af with just the compound
+guard failure (`gp30-bool2.out`), confirming that all four Boolean call
+conditions now pass that check. The cause of the earlier scope refusal
+remains unknown.
+
+The original `feed_slot(&q, &backup)` at 0x23a4 may overwrite SS:BP-8.
+Native code reloads BX from this slot and compares [BX] with 77, then
+compares the backup offset with the slot. The typed AST trace
+(`gp30-q1.out`) caught Widening copying the old initializer 0 into
+both reads. `68fdc2024` invalidates tracked copies after a discarded
+call and refuses unordered traversal through effectful expressions.
+Tests cover a direct call, nested statements, a statement expression,
+a short-circuit expression and a pure continuation that still folds.
+Four regressions failed first (`resume.Tml0YP`). Scoped lint and ty
+passed. The three copy-propagation files passed 32 tests on source and
+rebuilt Cython (`resume.Y7P6Ma`) and installed modules (`resume.BFMona`).
+The first branch report now has zero issues (`gp30-q2.out`, intentional
+diagnostic exit 42). This does not prove the complete tail.
+
+Evidence is under `.cache/agent-tool-output/cov-1224/gp30-q-logs/`.
+In `gp30-q-dos/` the original Borland small model EXE reproduced SHA-256
+`bcb8da8630eb0f9f7a0fca23cce7093beb453e9379837d741cfe8d73cb367c78`
+and exit 255 under KvikDOS. The three conditional helpers retained the
+previous validation and gcc payload hashes. Main hit the unchanged 120 s
+worker deadline in decompilation (127.14 s including termination, empty
+tail report). Suite exit 1. No rebuilt run or acceptance. Host load was
+above the timing threshold. Check the first full tail report before
+retrying the cell. No evidence yet of which stage exhausts the budget.
+
 ### Call comparisons in Boolean ternaries, 30 December 2026
 
 `60a20cdf9` reads the call comparison beneath complementary integer literal
