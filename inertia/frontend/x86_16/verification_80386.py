@@ -7,13 +7,13 @@ and memory effects with hardware-captured before/after state.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
 from typing import Any, cast
 
 import angr
-import angr.sim_options as o
+import cython
 
 from inertia.frontend.x86_16.verification_80286 import (
     CaseMismatch,
@@ -25,12 +25,12 @@ from inertia.frontend.x86_16.verification_80286 import (
     _state_reg_expr_8616,
     _state_reg_set_8616,
     _step_with_lock_retry,
+    verifier_state,
 )
+
 # The x86-16 lifter registers with pyvex only when its module is imported.
 # Verification must not depend on which module happens to import it first.
 from . import lift_86_16  # noqa: F401
-import operator
-import builtins
 
 _UNMODELED_DEBUG_REGISTERS: frozenset[str] = frozenset({"dr6", "dr7"})
 _DEFINED_REAL_MODE_EFLAGS_MASK = 0x00000FD5
@@ -534,10 +534,7 @@ def verify_straightline_case_80386(
     result = CaseResult(opcode=opcode, idx=case["idx"], name=case["name"], hash=case.get("hash"), passed=False)
     try:
         initial_regs = case["initial"]["regs"]
-        state = local_project.factory.blank_state(
-            addr=int(initial_regs["eip"]) & 0xFFFF,
-            add_options={o.ZERO_FILL_UNCONSTRAINED_MEMORY, o.ZERO_FILL_UNCONSTRAINED_REGISTERS},
-        )
+        state = verifier_state(local_project, int(initial_regs["eip"]), result)
         for register, value in initial_regs.items():
             if register in local_project.arch.registers:
                 _state_reg_set_8616(state, register, int(value))

@@ -16,12 +16,15 @@ import operator
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, field
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import angr
+import claripy
 import cython
 from angr import options as o
+from angr.state_plugins.inspect import NO_OVERRIDE
 from capstone.x86_const import X86_OP_MEM, X86_OP_REG
 
 # The x86-16 lifter registers with pyvex only when its module is imported.
@@ -29,6 +32,7 @@ from capstone.x86_const import X86_OP_MEM, X86_OP_REG
 from . import lift_86_16  # noqa: F401
 from .arch_86_16 import Arch86_16
 from .control_coordinates import ControlAddressDomain
+from .patch_dirty import _default_in
 
 _AngrState = Any
 
@@ -103,6 +107,7 @@ class CaseResult:
     skipped: cython.bint = False
     error: object = None
     mismatches: object = field(default_factory=list)
+    modeled_input: bool = False
 
 
 @cython.ccall
@@ -298,17 +303,47 @@ def _first_insn(case: object, insn_bytes: object) -> Any:  # noqa: ANN401
     return insns[0]
 
 
+INPUT_PORT_MODEL: str = "unregistered_all_ones"
+
+
+def _model_unregistered_input(result: CaseResult, state: _AngrState) -> None:
+    """Apply the no-device port contract only to concrete verifier inputs."""
+    event = state.inspect.attrs
+    if event.dirty_name != "x86g_dirtyhelper_IN" or event.dirty_result is not NO_OVERRIDE:
+        return
+    if event.dirty_handler is not None and event.dirty_handler is not NO_OVERRIDE:
+        return
+    port, width = event.dirty_args
+    if not isinstance(port, claripy.ast.BV) or not port.concrete:
+        return
+    if not isinstance(width, claripy.ast.BV) or not width.concrete:
+        return
+    bits = width.concrete_value
+    if bits not in (8, 16, 32):
+        raise ValueError(f"Unsupported verifier input width {bits}")
+    event.dirty_result, _ = _default_in(state, port, bits)
+    result.modeled_input = True
+
+
+def verifier_state(project: angr.Project, ip: int, result: CaseResult) -> _AngrState:
+    """Create a standalone CPU verifier state without altering project or global helpers."""
+    state = project.factory.blank_state(
+        addr=ip & 0xFFFF,
+        add_options={o.ZERO_FILL_UNCONSTRAINED_MEMORY, o.ZERO_FILL_UNCONSTRAINED_REGISTERS},
+    )
+    state.inspect.b("dirty", when=angr.BP_BEFORE, action=partial(_model_unregistered_input, result))
+    return state
+
+
 @cython.ccall
-def _initial_state(project: angr.Project, case: object) -> Any:  # noqa: ANN401
+def _initial_state(project: angr.Project, case: object, result: CaseResult) -> Any:  # noqa: ANN401
+    """Load the case registers and RAM into a new device-free verifier state."""
     addr: object
     byte: object
     reg: object
     value: object
     regs = case["initial"]["regs"]
-    state = project.factory.blank_state(
-        addr=regs["ip"] & 0xFFFF,
-        add_options={o.ZERO_FILL_UNCONSTRAINED_MEMORY, o.ZERO_FILL_UNCONSTRAINED_REGISTERS},
-    )
+    state = verifier_state(project, regs["ip"], result)
     for reg, value in regs.items():
         _state_reg_set_8616(state, reg, value)
     for addr, byte in case["initial"].get("ram", []):
@@ -923,7 +958,7 @@ def verify_case(
         result = CaseResult(opcode=opcode, idx=case["idx"], name=case["name"], hash=case.get("hash"), passed=False)
 
         try:
-            state = _initial_state(local_project, case)
+            state = _initial_state(local_project, case, result)
             exc = case.get("exception")
             insn_bytes = _case_instruction_bytes_8616(case, state, exc, result, opcode)
             if insn_bytes is None:

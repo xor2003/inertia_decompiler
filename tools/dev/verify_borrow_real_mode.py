@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from inertia.frontend.x86_16.borrow_verification import BorrowCaseDisposition, classify_borrow_case  # noqa: E402
 from inertia.frontend.x86_16.verification_80286 import (  # noqa: E402
+    INPUT_PORT_MODEL,
     _load_moo_parser,
     load_moo_cases,
     opcode_name_for_path,
@@ -43,7 +44,7 @@ CORPUS_ROOTS = {
     "80386": REPO_ROOT / "borrow" / "80386" / "v1_ex_real_mode",
 }
 MAX_FAILURE_EVIDENCE = 20
-AUDIT_SCHEMA_VERSION = 2
+AUDIT_SCHEMA_VERSION: int = 3
 
 
 def _moo_prefix(stream: io.Reader[bytes], limit: int) -> bytes:
@@ -99,6 +100,7 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
     counts = {disposition.value: 0 for disposition in BorrowCaseDisposition}
     passed = 0
     failed = 0
+    modeled_inputs = 0
     failures: list[dict[str, Any]] = []
     project = _make_project_80286() if cpu == "80286" else _make_project_80386()
     for case in cases:
@@ -111,6 +113,7 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
             if cpu == "80286"
             else verify_straightline_case_80386(case, opcode=opcode, project=project)
         )
+        modeled_inputs += int(result.modeled_input)
         if result.passed:
             passed += 1
             continue
@@ -122,6 +125,8 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
         raise RuntimeError(f"incomplete accounting for {cpu} {opcode}")
     result = {
         "schema_version": AUDIT_SCHEMA_VERSION,
+        "input_port_model": INPUT_PORT_MODEL,
+        "modeled_input_cases": modeled_inputs,
         "source_mtime_ns": source_mtime_ns,
         "limit_per_file": limit,
         "cpu": cpu,
@@ -181,12 +186,14 @@ def main() -> int:
     summary: dict[str, Any] = {
         "suite": "borrow_real_mode_defined_cases",
         "workers": workers,
+        "input_port_model": INPUT_PORT_MODEL,
         "limit_per_file": args.limit_per_file,
         "files": files,
         "total_files": len(files),
     }
     for field in (
         "total",
+        "modeled_input_cases",
         "pyvex_proven",
         "hardware_required",
         "undefined_excluded",

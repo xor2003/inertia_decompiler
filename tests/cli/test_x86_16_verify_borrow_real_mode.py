@@ -40,3 +40,60 @@ def test_invalid_sample_size_cannot_report_empty_success(monkeypatch, limit):
     with pytest.raises(SystemExit) as caught:
         audit._parse_args()
     assert caught.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("cpu", "opcode"),
+    [("80286", "EC"), ("80286", "ED"), ("80286", "6C"), ("80286", "6D"),
+     ("80386", "EC"), ("80386", "ED"), ("80386", "66ED"), ("80386", "676C")],
+)
+def test_unregistered_port_inputs_preserve_operand_width(cpu, opcode, tmp_path):
+    path = audit.CORPUS_ROOTS[cpu] / f"{opcode}.MOO.gz"
+    if not path.exists():
+        pytest.skip("optional borrowed corpus unavailable")
+    row = audit._verify_file((cpu, str(path), 1, str(tmp_path)))
+    assert row["passed"] == 1, row["failures"]
+    assert row["modeled_input_cases"] == 1
+    assert row["input_port_model"] == "unregistered_all_ones"
+
+
+def test_port_input_preserves_ah_and_refuses_wrong_expected_value():
+    from inertia.frontend.x86_16 import verification_80286 as v
+
+    # MOO records IP after the terminating HLT. This probe steps only IN.
+    case = {
+        "idx": 0, "name": "in al,dx", "bytes": [0xEC],
+        "initial": {"regs": {"ax": 0x1234, "dx": 0x3456, "ip": 0x101, "cs": 0}, "ram": [[0x101, 0xEC]]},
+        "final": {"regs": {"ax": 0x12FF, "ip": 0x103}, "ram": []},
+    }
+    project = v._make_project()
+    assert v.verify_case(case, opcode="EC", project=project, execute_halt=False, allow_ip_relocation_retry=False).passed
+    case["final"]["regs"]["ax"] = 0xFFFF
+    failed = v.verify_case(case, opcode="EC", project=project, execute_halt=False, allow_ip_relocation_retry=False)
+    assert not failed.passed and failed.mismatches
+    assert failed.modeled_input
+
+
+def test_input_model_leaves_symbolic_ports_and_explicit_devices_alone():
+    from types import SimpleNamespace
+
+    import claripy
+    from angr.state_plugins.inspect import NO_OVERRIDE
+
+    from inertia.frontend.x86_16 import verification_80286 as v
+
+    result = v.CaseResult("EC", 0, "in", None, False)
+    attrs = SimpleNamespace(dirty_name="x86g_dirtyhelper_IN", dirty_result=NO_OVERRIDE,
+                            dirty_handler=None, dirty_args=(claripy.BVS("port", 16), claripy.BVV(8, 8)))
+    state = SimpleNamespace(inspect=SimpleNamespace(attrs=attrs))
+    v._model_unregistered_input(result, state)
+    assert attrs.dirty_result is NO_OVERRIDE
+    attrs.dirty_args = (claripy.BVV(42, 16), claripy.BVV(8, 8))
+    attrs.dirty_handler = object()
+    v._model_unregistered_input(result, state)
+    assert attrs.dirty_result is NO_OVERRIDE
+    attrs.dirty_handler = None
+    attrs.dirty_result = device = claripy.BVV(42, 8)
+    v._model_unregistered_input(result, state)
+    assert attrs.dirty_result is device
+    assert not result.modeled_input
