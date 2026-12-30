@@ -16,10 +16,15 @@ import io
 import json
 import os
 import sys
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
+
+from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+from capstone.x86 import X86_OP_MEM
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -44,7 +49,49 @@ CORPUS_ROOTS = {
     "80386": REPO_ROOT / "borrow" / "80386" / "v1_ex_real_mode",
 }
 MAX_FAILURE_EVIDENCE = 20
-AUDIT_SCHEMA_VERSION: int = 3
+AUDIT_SCHEMA_VERSION: int = 4
+
+
+class FailureGroup(StrEnum):
+    """Observed geometry only. Never changes a comparison verdict."""
+
+    OTHER = "other"
+    SCALED_BASE = "suppressed_index_scaled_base_observed"
+
+
+def failure_evidence(case: dict[str, Any]) -> dict[str, Any]:
+    """Compare a no-index SIB address with the scaled-base hypothesis in recorded RAM."""
+    raw = bytes(case["bytes"])
+    evidence: dict[str, Any] = {"group": FailureGroup.OTHER, "bytes": raw.hex()}
+    decoder = Cs(CS_ARCH_X86, CS_MODE_16)
+    decoder.detail = True
+    insn = next(decoder.disasm(raw, 0, 1), None)
+    if insn is None or insn.addr_size != 4 or insn.sib & 0x38 != 0x20 or insn.sib_scale <= 1:
+        return evidence
+    operands = [op.mem for op in insn.operands if op.type == X86_OP_MEM]
+    if len(operands) != 1 or not operands[0].base or operands[0].index:
+        return evidence
+    mem = operands[0]
+    base = insn.reg_name(mem.base)
+    segment = insn.reg_name(mem.segment) if mem.segment else ("ss" if base in ("esp", "ebp") else "ds")
+    regs = case["initial"]["regs"]
+    if base not in regs or segment not in regs:
+        return evidence
+    offset = (regs[base] + mem.disp) & 0xFFFFFFFF
+    scaled = (regs[base] * insn.sib_scale + mem.disp) & 0xFFFFFFFF
+    if max(offset, scaled) > 0xFFFF:
+        return evidence
+    # MOO uses physical byte addresses. Keep the decoded offsets segment-relative.
+    observed = {
+        address - (regs[segment] << 4)
+        for phase in ("initial", "final")
+        for address, _ in case.get(phase, {}).get("ram", [])
+    }
+    if scaled in observed and offset not in observed:
+        evidence.update(group=FailureGroup.SCALED_BASE, segment=segment, base=base,
+                        scale=insn.sib_scale, offset=offset, scaled_base_offset=scaled)
+    return evidence
+
 
 
 def _moo_prefix(stream: io.Reader[bytes], limit: int) -> bytes:
@@ -101,6 +148,7 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
     passed = 0
     failed = 0
     modeled_inputs = 0
+    groups: Counter[str] = Counter()
     failures: list[dict[str, Any]] = []
     project = _make_project_80286() if cpu == "80286" else _make_project_80386()
     for case in cases:
@@ -118,8 +166,10 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
             passed += 1
             continue
         failed += 1
+        evidence = failure_evidence(case)
+        groups[evidence["group"]] += 1
         if len(failures) < MAX_FAILURE_EVIDENCE:
-            failures.append(asdict(result))
+            failures.append({**asdict(result), "evidence": evidence})
     accounted = sum(counts.values())
     if accounted != len(cases) or passed + failed != counts[BorrowCaseDisposition.HARDWARE_REQUIRED.value]:
         raise RuntimeError(f"incomplete accounting for {cpu} {opcode}")
@@ -136,6 +186,7 @@ def _verify_file(task: tuple[str, str, int | None, str]) -> dict[str, Any]:
         **counts,
         "passed": passed,
         "failed": failed,
+        "failure_groups": dict(groups),
         "failures": failures,
     }
     resume_path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,11 +234,15 @@ def main() -> int:
     with ProcessPoolExecutor(max_workers=workers) as executor:
         files = list(executor.map(_verify_file, tasks, chunksize=1))
     files.sort(key=lambda item: (str(item["cpu"]), str(item["opcode"])))
+    groups: Counter[str] = Counter()
+    for item in files:
+        groups.update(item["failure_groups"])
     summary: dict[str, Any] = {
         "suite": "borrow_real_mode_defined_cases",
         "workers": workers,
         "input_port_model": INPUT_PORT_MODEL,
         "limit_per_file": args.limit_per_file,
+        "failure_groups": dict(groups),
         "files": files,
         "total_files": len(files),
     }

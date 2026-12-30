@@ -11626,3 +11626,28 @@ tests in 65.79 s before and 17.45 s after. With the new selection control
 Selection across test_x86_16_verify_borrow_real_mode.py,
 test_x86_16_80286_verifier.py and test_x86_16_80386_stack_imul_edges.py
 used -k 'verify_borrow_real_mode or port or insb or insw or high_ip or native_step or imul'.
+
+### GP68 Four-vector cross-CPU screen, 31 December 2026
+
+Run tools/dev/verify_borrow_real_mode.py --cpu all --limit-per-file 4
+--workers 2. Under .cache/agent-tool-output/cov-1224/gp68, four/moo.json
+and after/moo.json agree exactly after dropping schema and new diagnostic
+fields. Both exit 1. Of 5068 vectors in 1267 files, 4301/4307 comparisons
+passed, 47 modeled inputs, 150 pyvex-proven, 264 undefined, 331 outside
+scope and 16 existing oracle exclusions. No new exclusions. Audit schema
+4 counts groups before clipping evidence. Focused CLI tests 25 passed,
+scoped lint and ty on the audit tool passed.
+
+- 80386 6723 and 676623 index 1, 670FAD, 67660FAD and 670F9C index 2
+  have no SIB index. Recorded RAM contains the scaled-base candidate
+  and lacks the architectural address. Inspect the MOO producer and
+  independent CPU evidence before assigning fault. The observation
+  cannot justify scaling the base in addressing_helpers or excluding
+  more encodings in borrow_verification.
+- 80386 660F8E index 1, c7758fea455820ad2c345728f83bfe4e3129db46,
+  has initial IP 1cf0. The verifier stops at 1cf1. Stepping original
+  guest bytes (gp68/trace.py) gives 1cf0 660f8efaffffff, then 1cf1
+  0f8efaff, then 1cef f4. The post-HLT IP matches the initial IP,
+  consistent with omitted EIP in the delta. This local diagnostic
+  checks IP only. A bounded multi-step contract in verification_80386
+  needs complete effects and a negative control before closing it.

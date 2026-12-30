@@ -12,6 +12,9 @@ GP62–63 (a40012eb6, 4242bba6d) fixed the sampled E8 return-IP
 failures and DS-indexed immediate CMP reads. GP66 (ce1be3038) resolved the
 nine remaining sampled port reads using explicit verifier-only no-device
 inputs. All 1083 required first cases passed. Full vectors remain open.
+GP67 reduced the same 197-test selection from 65.79 to 17.45 s.
+GP68 expanded to four vectors per file. Six comparisons still fail,
+five sharing SIB evidence and one overlapping branch. See known issues.
 GP64 (2e9f604da) rechecked CMP16 on MS C after the timeout. It passed
 strictly, including 8/8 functions, rebuild and three negative controls.
 The last worker still takes about 82 s. See GP64 in the plan. The BC31

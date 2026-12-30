@@ -97,3 +97,41 @@ def test_input_model_leaves_symbolic_ports_and_explicit_devices_alone():
     v._model_unregistered_input(result, state)
     assert attrs.dirty_result is device
     assert not result.modeled_input
+
+
+@pytest.mark.parametrize("opcode,index", [("6723", 1), ("676623", 1), ("670FAD", 2), ("67660FAD", 2), ("670F9C", 2)])
+def test_scaled_base_evidence_across_opcodes(opcode, index):
+    path = audit.CORPUS_ROOTS["80386"] / f"{opcode}.MOO.gz"
+    if not path.exists():
+        pytest.skip("80386 corpus unavailable")
+    case = audit._load_sample(path, index + 1)[1][index]
+    evidence = audit.failure_evidence(case)
+    assert evidence["group"] == "suppressed_index_scaled_base_observed"
+    assert evidence["scale"] in (2, 4)
+    assert evidence["offset"] != evidence["scaled_base_offset"]
+
+
+def test_sib_evidence_requires_distinct_observed_address():
+    case = {"bytes": [0x67, 0x23, 0x04, 0xA2], "initial": {"regs": {"edx": 3, "ds": 0}, "ram": [[3, 1]]}}
+    assert audit.failure_evidence(case)["group"] == "other"
+    case["initial"]["ram"] = [[12, 1]]
+    assert audit.failure_evidence(case)["group"] == "suppressed_index_scaled_base_observed"
+    case["bytes"][-1] = 0x82  # An actual index register.
+    assert audit.failure_evidence(case)["group"] == "other"
+
+
+def test_failure_groups_count_beyond_evidence_limit(tmp_path, monkeypatch):
+    from inertia.frontend.x86_16.verification_80286 import CaseResult
+
+    path = audit.CORPUS_ROOTS["80386"] / "6723.MOO.gz"
+    if not path.exists():
+        pytest.skip("80386 corpus unavailable")
+    monkeypatch.setattr(audit, "MAX_FAILURE_EVIDENCE", 1)
+    monkeypatch.setattr(
+        audit, "verify_straightline_case_80386",
+        lambda case, **kwargs: CaseResult(idx=case["idx"], opcode="6723", name="", hash="", passed=False),
+    )
+    row = audit._verify_file(("80386", str(path), 2, str(tmp_path)))
+    assert row["failed"] == 2
+    assert len(row["failures"]) == 1
+    assert row["failure_groups"] == {"other": 1, "suppressed_index_scaled_base_observed": 1}
