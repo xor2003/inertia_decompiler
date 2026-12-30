@@ -11,6 +11,8 @@ from angr.sim_variable import SimRegisterVariable, SimStackVariable
 
 from inertia.alias.segment_stack_restore import (
     SegmentStackRestoreArtifact8616 as StackRegisterRestoreArtifact8616,
+)
+from inertia.alias.segment_stack_restore import (
     StackRegisterRestoreFact8616,
     StackRegisterRestoreVerdict8616,
 )
@@ -464,3 +466,81 @@ def test_reload_consumed_by_the_next_reader_of_its_register_needs_no_snapshot(mu
     assert isinstance(consumer.rhs, structured_c.CBinaryOp) and consumer.rhs.lhs is local
     stats = codegen._inertia_gp_stack_restore_lowering_stats_8616
     assert (stats.classified_fact_count, stats.materialized_count, stats.failure_count) == (1, 1, 0)
+
+
+def _adjacent_word_case(damage: str) -> _Codegen:
+    """Build an Alias-proven register reload and an unrelated outgoing jump."""
+    from angr.sim_type import SimTypePointer
+
+    cg = _Codegen(project=SimpleNamespace(arch=Arch86_16()))
+    local = _stack_word(cg, -2, "local_2")
+    other = _stack_word(cg, -4, "local_4")
+    ax = _native_word(cg, "ax")
+    bx = _native_word(cg, "bx")
+    byte = SimTypeChar(False)
+    word = SimTypeShort(False)
+
+    def number(value):
+        return structured_c.CConstant(value, byte, codegen=cg)
+
+    def binary(op, left, right):
+        return structured_c.CBinaryOp(op, left, right, codegen=cg)
+
+    def store(dst, src, pc):
+        result = _store(cg, dst, src, pc)
+        result.tags["vex_block_addr"] = 0x1000
+        return result
+
+    first = store(local, ax, 0x1000)
+    address = structured_c.CUnaryOp("Reference", other if damage == "target" else local, codegen=cg)
+    ptr = structured_c.CTypeCast(None, SimTypePointer(byte), address, codegen=cg)
+    lane = structured_c.CIndexedVariable(ptr, number(0 if damage == "lane" else 1), codegen=cg)
+    high = binary("Shr", bx if damage == "source" else ax, number(7 if damage == "shift" else 8))
+    mirror = store(lane, high, 0x1001 if damage == "save_pc" else 0x1000)
+    if damage == "block":
+        mirror.tags["vex_block_addr"] = 0x1003
+    lo = structured_c.CTypeCast(None, SimTypeChar(damage == "signed"), local, codegen=cg)
+    shifted = binary("Shr", other if damage == "other_operand" else local, number(8))
+    hi = structured_c.CTypeCast(None, byte, shifted, codegen=cg)
+    pair = binary("Or", lo, structured_c.CTypeCast(None, word, binary("Shl", hi, number(8)), codegen=cg))
+    pair.tags = {"ins_addr": 0x1007 if damage == "other_reload" else 0x1008}
+    folded = damage in {"folded", "missing_reader", "reversed"}
+    value = binary("Sub", other, pair) if damage == "reversed" else binary("Sub", pair, other)
+    reload = store(bx, value if folded else pair, 0x100B if folded else 0x1008)
+    if damage in {"collapsed", "wrong_local"}:
+        reload.rhs = local if damage == "collapsed" else other
+    seq = [first, mirror, reload]
+    if damage == "gap":
+        seq.insert(2, store(local, bx, 0x1004))
+    if damage == "label":
+        seq.insert(2, structured_c.CLabel("join", codegen=cg))
+    if damage == "missing_byte":
+        seq.remove(mirror)
+    seq.append(structured_c.CGoto(0x1100, None, codegen=cg))
+    cg.cfunc = SimpleNamespace(
+        addr=0x1000, statements=structured_c.CStatements(seq, codegen=cg),
+        unified_local_vars={}, variables_in_use={},
+    )
+    cg._inertia_stack_register_restore_artifact_8616 = _cross_fact("bx", "ax")
+    if damage != "missing_reader":
+        cg._inertia_vex_ir_artifact = _ir_after_reload((
+            ((0x1008, "MOV", "bx", ("t0",)), (0x100B, "Iop_Sub16", "t1", ("bx", "ax"))),
+        ))
+    return cg
+
+
+@pytest.mark.parametrize("damage", [
+    "direct", "folded", "collapsed", "wrong_local", "gap", "label", "source", "lane", "shift", "target", "save_pc", "block",
+    "missing_byte", "other_operand", "missing_reader", "reversed", "other_reload", "signed",
+])
+def test_adjacent_word_and_high_store_require_an_uninterrupted_register_copy(damage: str) -> None:
+    """A jump outside the three assignments cannot enter between either store and the read."""
+    cg = _adjacent_word_case(damage)
+    if damage not in {"direct", "folded", "collapsed"}:
+        with pytest.raises(PipelineHardError):
+            materialize_gp_stack_restores_8616(cg)
+        return
+    assert materialize_gp_stack_restores_8616(cg) is False
+    stats = cg._inertia_gp_stack_restore_lowering_stats_8616
+    assert (stats.raw_fact_count, stats.normalized_fact_count, stats.classified_fact_count,
+            stats.materialized_count, stats.failure_count) == (1, 1, 1, 1, 0)

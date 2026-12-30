@@ -14,9 +14,12 @@ Do not recover semantics from COD, source, assembly, or rendered C text.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import operator
+import typing
+
+import cython
 from angr.analyses.decompiler.structured_codegen import c as structured_c
 from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimRegisterVariable, SimTemporaryVariable
@@ -41,14 +44,13 @@ from .gp_stack_restore_identity import (
     _is_saved_register_byte_8616,
     _masked_value_8616,
     _runtime_restore_word_8616,
+    _shifted_view_8616,
     _unconditional_sequence_8616,
     _word_local_from_byte_views_8616,
     _word_source_from_byte_views_8616,
 )
 from .physical_registers import physical_register_name_8616
 from .segment_access_policy import instruction_addrs_from_node_8616
-import operator
-import builtins
 
 _WORD_BYTES = 2
 _WORD_MASK = 0xFFFF
@@ -311,7 +313,7 @@ def _call_snapshot_stores(
     for container in containers:
         statements = _unconditional_sequence_8616(container)
         indices = [index for index, statement in builtins.iter(enumerate(statements))
-                   if any(statement is owner for owner in iter((definition, ) + tuple(stores)))]
+                   if any(statement is owner for owner in iter((definition, *tuple(stores))))]
         if operator.ne(len(indices), 1 + _WORD_BYTES) or statements[indices[0]] is not definition or operator.ne(indices[2], indices[1] + 1):
             continue
         pure_prefix = all(isinstance(statement, structured_c.CAssignment) and not any(
@@ -346,7 +348,7 @@ def _complete_byte_stores(
 def _local_writers(nodes: object, local: structured_c.CVariable) -> tuple[structured_c.CAssignment, ...]:
     """Collect all assignments whose destination contains the exact local storage."""
     return tuple(node for node in builtins.iter(nodes.values()) if isinstance(node, structured_c.CAssignment)
-                 and any(_same_local(child, local) for child in iter((node.lhs, ) + tuple(_iter_c_nodes_deep_8616(node.lhs)))))
+                 and any(_same_local(child, local) for child in iter((node.lhs, *_iter_c_nodes_deep_8616(node.lhs)))))
 
 
 def _stores_for_local(
@@ -474,6 +476,80 @@ def _has_dominating_local_reload_8616(
     return _dominates_reload(statements, index, stores)
 
 
+def _reader_artifact_8616(codegen: object) -> object:
+    """Read the optional IR attachment at the dynamic angr codegen boundary."""
+    return getattr(typing.cast(_IRCodegenBoundary8616, codegen), "_inertia_vex_ir_artifact", None)
+
+
+def _adjacent_reload_operand_8616(
+    codegen: object, statement: structured_c.CAssignment, value: object, fact: SegmentStackRestoreFact8616,
+) -> structured_c.CVariable | None:
+    """Require an exact word read or its projection into the first IR reader."""
+    if not statement.tags or statement.tags.get("vex_block_addr") != fact.block_addr:
+        return None
+    pc = statement.tags.get("ins_addr")
+    if pc == fact.restore_instruction_addr and isinstance(value, structured_c.CVariable):
+        # Canonicalization may already have joined the two byte reads.
+        return value if _exact_local(codegen, value, fact) else None
+    if pc != fact.restore_instruction_addr:
+        if not isinstance(pc, int) or not isinstance(value, structured_c.CBinaryOp) or value.op not in {"Add", "Sub"}:
+            return None
+        artifact = _reader_artifact_8616(codegen)
+        if _register_reader_after_8616(artifact, fact.restore_instruction_addr, fact.restore_register) != pc:
+            return None
+        value = value.lhs
+    if fact.restore_instruction_addr not in instruction_addrs_from_node_8616(value):
+        return None
+    return _word_local_from_byte_views_8616(codegen, value, fact)
+
+
+def _same_save_site_8616(
+    store: structured_c.CAssignment, high: structured_c.CAssignment, fact: SegmentStackRestoreFact8616,
+) -> bool:
+    """Bind both parts of a projected word store to the same Alias instruction."""
+    for assignment in (store, high):
+        if not assignment.tags or assignment.tags.get("ins_addr") != fact.saved_instruction_addr:
+            return False
+        if assignment.tags.get("vex_block_addr") != fact.block_addr:
+            return False
+    return True
+
+
+def _adjacent_mirrored_store_8616(
+    codegen: object, statements: list[object], index: int, value: object, fact: SegmentStackRestoreFact8616,
+) -> bool:
+    """Prove the unconditional word store, duplicate high byte and word read.
+
+    Each statement must own its instruction in the same Alias block. A label,
+    branch or other intervening statement breaks adjacency. A jump elsewhere
+    cannot enter between these assignments, even if the local is reused later.
+    """
+    if index < 2 or fact.saved_instruction_addr is None or fact.saved_register is None:
+        return False
+    store = statements[index - 2]
+    high = statements[index - 1]
+    reload = statements[index]
+    if not isinstance(store, structured_c.CAssignment) or not isinstance(high, structured_c.CAssignment):
+        return False
+    if not isinstance(reload, structured_c.CAssignment):
+        return False
+    if not _same_save_site_8616(store, high, fact):
+        return False
+    local = store.lhs
+    if not isinstance(local, structured_c.CVariable) or not _exact_local(codegen, local, fact):
+        return False
+    if _stored_byte(high.lhs, local) != 1:
+        return False
+    source = store.rhs
+    if not isinstance(source, structured_c.CVariable) or not isinstance(source.variable, SimRegisterVariable):
+        return False
+    if not _reads_saved_register_8616(codegen, source, fact.saved_register):
+        return False
+    if not _same_local(_shifted_view_8616(high.rhs, "Shr"), source):
+        return False
+    return bool(_same_local(_adjacent_reload_operand_8616(codegen, reload, value, fact), local))
+
+
 def has_materialized_gp_local_reload_8616(
     codegen: object, containers: typing.Sequence[structured_c.CStatements], fact: SegmentStackRestoreFact8616,
 ) -> cython.bint:
@@ -483,8 +559,10 @@ def has_materialized_gp_local_reload_8616(
     statement: object
     if fact.verdict is not SegmentStackRestoreVerdict8616.PROVEN:
         return False
-    if any(isinstance(node, structured_c.CGoto) for container in iter(containers) for node in builtins.iter(_iter_c_nodes_deep_8616(container))):
-        return False
+    has_goto = any(
+        isinstance(node, structured_c.CGoto)
+        for container in containers for node in _iter_c_nodes_deep_8616(container)
+    )
     candidates: set[cython.longlong] = set()
     verified: set[cython.longlong] = set()
     for container in containers:
@@ -498,8 +576,12 @@ def has_materialized_gp_local_reload_8616(
                 continue
             candidates.add(id(statement))
             local = _runtime_restore_word_8616(statement, fact.restore_register)
-            if _has_dominating_local_reload_8616(codegen, containers, statements, index, local, fact) or (
-                _has_forwarded_word_reload_8616(codegen, containers, statements, index, local, fact)
+            if _adjacent_mirrored_store_8616(codegen, statements, index, local, fact):
+                verified.add(id(statement))
+                continue
+            if not has_goto and (
+                _has_dominating_local_reload_8616(codegen, containers, statements, index, local, fact)
+                or _has_forwarded_word_reload_8616(codegen, containers, statements, index, local, fact)
             ):
                 verified.add(id(statement))
     # Transparent nested containers can revisit a statement without its
@@ -631,7 +713,7 @@ def has_consumed_gp_local_reload_8616(
     if _reload_address_owned_8616(nodes.values(), fact):
         return False
     reader = _register_reader_after_8616(
-        getattr(typing.cast(_IRCodegenBoundary8616, codegen), "_inertia_vex_ir_artifact", None),
+        _reader_artifact_8616(codegen),
         fact.restore_instruction_addr,
         fact.restore_register,
     )
