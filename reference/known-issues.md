@@ -11346,3 +11346,45 @@ matched stdout and exit 255. Both conditional cases passed, with unchanged
 environment and implementation. Both suite exits were 1 and both report
 full_program_accepted=false. The three enum_union function payloads and
 tail validations match GP53. No unconditional acceptance credited.
+
+### GP55–56 alternating native rows and optional retry admission, 30 December 2026
+
+ccd4c42c5 retains detached whole rows per exact projection identity within
+one census, bounded by the native record cap. Full input authentication
+still runs. The retained object pins the key. A new projection even with
+equal fields, eviction, a different census or a partial selection requires
+fresh detachment. Mutable indexes remain distinct. The 0x230a evidence
+showed two alternating projections over the same 41 blocks.
+
+With just this change the first 0x1fec attempt succeeded but later retries
+consumed the whole ledger before entry proof. In one declared collection,
+after a successful retry and two consecutive incomplete retries for the
+same target and phase, defer another optional retry if neither measured
+cost fits the remaining shared ledger. The estimate can defer a call that
+would have cost less. It has no semantic authority. RETRY_DEFERRED retains
+the first-pass binding and counts and cannot authorize a proof. The first
+pass, independent targets, unseen targets and fresh requests remain live.
+An earlier version without the success requirement exposed a hard scoped
+CFG failure on long_shift. The unseen-target test and final replay guard it.
+
+Under .cache/agent-tool-output/cov-1224, gp56/installed-mix.json shows
+18686 units at the first 0x1fec, then 20001 at 0x200a. gp56/records-mix
+shows 3/9 successful (previously 2), four incomplete and two deferred at
+0x2088 and 0x20a2. The selector remains refused. The later view again
+exhausts shared work. No net setup speedup established. Installed long and
+char JSON match GP54 excluding timings. Local and shared caps unchanged.
+
+gp36 logs resume.C3Voq2, resume.n1RSGP and resume.G7P6tC are red controls.
+resume.y1h0yC reports 628 compiled tests passed, resume.NrHXv2 reports
+75 installed tests passed. Both skipped the same 12 missing canonical
+BITNBR controls. Entry collector lint-iteration passed. Native cache lint
+still exits 2 on three baseline findings. Normalized ty diagnostics match
+the baselines (154 collector, 73 cache). No full quality gate claim.
+
+gp56-retry-dos holds all four installed runs. resume.LDElsX compares all
+16 function statuses, payloads, partial payloads and tail validations
+against GP54 for mixwidth and enum_union and GP53 for long_shift and
+char_boundaries. All match. The former two rebuilt and matched stdout
+and exit 255 conditionally. The latter two failed decompilation, with
+five and one validation failures respectively. All four suite exits
+were 1 and full_program_accepted was false for each.
