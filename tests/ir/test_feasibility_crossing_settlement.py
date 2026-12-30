@@ -281,3 +281,63 @@ def test_settled_leaf_protects_previously_covered_instructions(calls_with_pendin
         crossing, = traversal.feasibility_crossings.values()
         assert prior_span in crossing.fetched
         assert (0x1040, 3) not in crossing.fetched
+
+
+@pytest.mark.parametrize("change", ["current", "overlap", "missing", "other", "limit", "partial"])
+def test_leaf_transfer_needs_prior_materialization_and_all_current_store_checks(
+    calls_with_pending_helper, monkeypatch, change,
+):
+    """Only an already covered leaf may consume detached exits and exact writes."""
+    binding, instruction, registers, memory = _first_consult(monkeypatch, calls_with_pending_helper)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        assert binding(instruction, dict(registers), memory.copy())
+        crossing, = traversal.feasibility_crossings.values()
+        ctx = replace(binding.ctx, checked_stores=0, manifest={(0x1100, 1)})
+        ctx.materialized_leaf = crossing.callee if change != "other" else None
+        writes = ((0x10ff, 2 if change == "overlap" else 1),)
+        crossing = replace(crossing, ordinary_writes=None if change == "missing" else writes)
+        if change == "limit":
+            ctx.work_limit = ctx.work_units
+        if change == "partial":
+            crossing = replace(crossing, exits={})
+        result = owner._materialized_leaf_exits_8616(ctx, crossing)
+        if change == "current":
+            assert result == crossing.exits and result is not crossing.exits
+            for address, state in result.items():
+                assert state.memory is not crossing.exits[address].memory
+                assert state.registers is not crossing.exits[address].registers
+            assert ctx.checked_stores == 1
+        else:
+            assert result is None and ctx.checked_stores == 0
+
+
+def test_actual_leaf_requires_full_transfer_before_same_seed_replay(calls_with_pending_helper, monkeypatch):
+    """A scratch result cannot create actual facts or serve a changed input."""
+    binding, instruction, registers, memory = _first_consult(monkeypatch, calls_with_pending_helper)
+    consumed = owner._consume_call_boundary_8616(binding.ctx, binding.artifact, _block_of(binding, instruction), instruction)
+    assert consumed is not None
+    simulations = _count_callee_simulations(monkeypatch)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        assert binding(instruction, dict(registers), memory.copy())
+        crossing, = traversal.feasibility_crossings.values()
+        scratch = crossing.context
+        assert owner._ordinary_leaf_writes_8616(replace(scratch, checked_stores=scratch.checked_stores + 1)) is None
+        assert owner._ordinary_leaf_writes_8616(replace(scratch, service_consumptions=[object()])) is None
+        ctx = replace(scratch, feasibility_parent=None, scratch_writes=None, checked_stores=0,
+                      raw_facts=set(), normalized_facts=set(), classified_facts=set(), materialized_facts=set())
+        simulations.clear()
+
+        def transfer(seed):
+            return owner._verified_leaf_transfer_8616(
+                ctx, consumed.proof, consumed.proof.callee, seed, binding.artifact, instruction,
+            )
+
+        first = transfer(crossing.seed)
+        assert len(simulations) == 1 and ctx.materialized_leaf is crossing.callee
+        assert ctx.materialized_facts == scratch.materialized_facts and ctx.materialized_facts
+        assert transfer(crossing.seed) == first
+        assert len(simulations) == 1 and ctx.checked_stores == scratch.checked_stores * 2
+        changed = dict(crossing.seed.registers)
+        changed["ax"] = changed.get("ax", 0) ^ 1
+        transfer(replace(crossing.seed, registers=changed))
+        assert len(simulations) == 2

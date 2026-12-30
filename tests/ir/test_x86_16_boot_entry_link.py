@@ -601,6 +601,7 @@ def test_typed_compound_jump_target_closes_or_refuses_without_attribute_error(kn
     row = (block.addr, block.instrs.index(jump))
     ctx = SimpleNamespace(
         callsite_addr=0x10010, callee_return_rows=(), chain=RawBootEntrySurface8616(raw, boundary),
+        nested_leaf_frame=None,
         work_units=1, accounted_work_units=0, work_limit=100,
         raw_facts={row}, normalized_facts=set(), classified_facts=set(), materialized_facts=set(),
         failures=0, first_failure_site=None,

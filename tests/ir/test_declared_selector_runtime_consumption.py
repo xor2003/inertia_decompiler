@@ -71,6 +71,7 @@ def surface():
         0x1020, 0x1040, None, 1, 1, 1, 1, 0, selector_binding=projection,
     )
     ctx = SimpleNamespace(project=project, boot=boot, chain=link, selector=0x100,
+                          materialized_leaf=None, materialized_facts=set(), deadline=float("inf"),
                           callsite_addr=0x1090, prefix_capture_requested=True,
                           call_preservations=(), entry_call_preservations=(record,),
                           work_units=0, accounted_work_units=0, work_limit=100)

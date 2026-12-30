@@ -1663,6 +1663,10 @@ class _PathCensusContext8616:
     prefix_simulation_work: cython.longlong = 0
     prefix_boot_recompute: Callable[[object], object] | None = field(default=None, repr=False)
     prefix_terminal_call: _PrefixTerminalCall8616 | None = None
+    #: Last complete ordinary leaf whose entire row ledger this census owns.
+    materialized_leaf: IRFunctionArtifact | None = None
+    #: Scratch only. Every successful ordinary store records its exact interval.
+    scratch_writes: list[tuple[int, int]] | None = None
     prefix_call_consumptions: object = field(default_factory=list, repr=False)
     #: Existing immutable import keys retained only for opt-in capture. Missing
     #: or changed authority keeps the data ineligible for future continuation.
@@ -3694,6 +3698,8 @@ def _census_store_8616(
         if base < start + extent and base + size > start:
             return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     ctx.checked_stores += 1
+    if ctx.scratch_writes is not None:
+        ctx.scratch_writes.append((base, size))
     memory.apply_write(
         base,
         size,
@@ -5300,6 +5306,7 @@ def _cross_call_8616(
     preserved_scope = consumed.scope
     derived = _callee_effects_8616(
         ctx, proof, _PathState8616(dict(registers), memory.copy(), direction),
+        caller=artifact, instruction=instruction,
     )
     if isinstance(derived, Real16InvocationFailure8616):
         return derived
@@ -5953,7 +5960,7 @@ def _simulate_helper_surface_8616(
 def _callee_effects_8616(
     ctx: _PathCensusContext8616,
     proof: _BoundaryProof8616,
-    seed: _PathState8616,
+    seed: _PathState8616, *, caller: IRFunctionArtifact | None = None, instruction: IRInstr | None = None,
 ) -> tuple[frozenset[int], dict[int, _PathState8616]] | Real16InvocationFailure8616:
     """Return ``(return_block_addrs, exits)`` for the bound callee, or refuse.
 
@@ -5974,7 +5981,10 @@ def _callee_effects_8616(
             return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee = proof.callee
     if callee is None:
-        return _helper_callee_exits_8616(ctx, proof, seed)
+        return cast(
+            tuple[frozenset[int], dict[int, _PathState8616]] | Real16InvocationFailure8616,
+            _helper_callee_exits_8616(ctx, proof, seed),
+        )
     if (
         type(callee) is not SegmentEffectClosureResult8616
         or type(callee.coverage.artifact) is not IRFunctionArtifact
@@ -5984,10 +5994,38 @@ def _callee_effects_8616(
     window_base = ctx.selector << _SEGMENT_SHIFT_8616
     if not window_base <= callee_addr <= window_base + _WORD_LIMIT_8616:
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
-    exits = _simulate_callee_8616(ctx, proof, seed)
+    exits = _verified_leaf_transfer_8616(ctx, proof, callee, seed, caller, instruction)
     if isinstance(exits, Real16InvocationFailure8616):
         return exits
-    return callee.return_block_addrs, exits
+    return cast(frozenset[int], callee.return_block_addrs), exits
+
+
+def _verified_leaf_transfer_8616(
+    ctx: _PathCensusContext8616, proof: _BoundaryProof8616, callee: SegmentEffectClosureResult8616,
+    seed: _PathState8616, caller: IRFunctionArtifact | None, instruction: IRInstr | None,
+) -> dict[int, _PathState8616] | Real16InvocationFailure8616:
+    """Use a current scratch transfer only after the ordinary ledger owns every row."""
+    leaf = callee.coverage.artifact
+    if caller is not None and instruction is not None and ctx.materialized_leaf is leaf:
+        settled = _settled_feasibility_callee_8616(ctx, proof, caller, instruction, seed)
+        if settled is not None:
+            replay = _materialized_leaf_exits_8616(ctx, settled)
+            if replay is not None:
+                return replay
+    facts = cast(Collection[object], ctx.materialized_facts)
+    before = len(facts)
+    exits = cast(dict[int, _PathState8616] | Real16InvocationFailure8616, _simulate_callee_8616(ctx, proof, seed))
+    if isinstance(exits, Real16InvocationFailure8616):
+        return exits
+    if (caller is not None and ctx.materialized_leaf is not leaf
+            and _universal_leaf_closure_8616(callee) is not None and len(exits) == len(leaf.blocks)):
+        ctx.work_units += len(leaf.blocks)
+        failure = _census_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+        if len(facts) - before == sum(len(block.instrs) for block in leaf.blocks):
+            ctx.materialized_leaf = leaf
+    return exits
 
 
 @cython.ccall
@@ -7306,11 +7344,13 @@ class _SettledFeasibilityCrossing8616:
     exits: dict[int, _PathState8616]
     producers: tuple[object, ...]
     nested_frame: NestedLeafFrame8616 | None = None
+    ordinary_writes: tuple[tuple[int, int], ...] | None = None
 
 
 def _crossing_producers_8616(ctx: _PathCensusContext8616) -> tuple[object, ...]:
     """Bind nested replay to the owners of its additional return-frame checks."""
-    producers = _prefix_execution_producers_8616()
+    producers = (*_prefix_execution_producers_8616(), _simulate_callee_8616, _verified_leaf_transfer_8616,
+                 _ordinary_leaf_writes_8616, _materialized_leaf_exits_8616)
     if ctx.nested_leaf_frame is None:
         return producers
     from . import real16_nested_return as nested
@@ -7429,6 +7469,44 @@ def _settled_feasibility_callee_8616(
     return settled
 
 
+def _ordinary_leaf_writes_8616(ctx: _PathCensusContext8616) -> tuple[tuple[int, int], ...] | None:
+    """Exclude implicit stores, services and nested effects from ordinary replay."""
+    writes = ctx.scratch_writes
+    if (writes is None or len(writes) != ctx.checked_stores or ctx.service_consumptions
+            or ctx.nested_leaf_frame is not None or ctx.failures):
+        return None
+    return tuple(writes)
+
+
+def _materialized_leaf_exits_8616(
+    ctx: _PathCensusContext8616, settled: _SettledFeasibilityCrossing8616,
+) -> dict[int, _PathState8616] | None:
+    """Recheck all scratch stores after exact crossing authentication.
+
+    Only a full transfer already materialized in this ledger can benefit.
+    Every store, including overwritten bytes, must miss the current complete
+    manifest. A miss leaves ordinary simulation responsible for attribution.
+    """
+    writes = settled.ordinary_writes
+    if (writes is None or ctx.materialized_leaf is not settled.callee
+            or ctx.nested_leaf_frame is not None or ctx.feasibility_parent is not None
+            or len(settled.exits) != len(settled.callee.blocks)):
+        return None
+    ctx.work_units += len(writes) + len(settled.exits) + 1
+    if _census_resource_failure_8616(ctx) is not None:
+        return None
+    for base, size in writes:
+        for start, extent in cast(Iterable[tuple[int, int]], ctx.manifest):
+            if base < start + extent and base + size > start:
+                return None
+    exits = {
+        address: _PathState8616(dict(state.registers), state.memory.copy(), state.direction)
+        for address, state in settled.exits.items()
+    }
+    ctx.checked_stores += len(writes)
+    return exits
+
+
 def _scratch_leaf_spans_8616(
     machine_bytes: Mapping[int, bytes], callsite_addr: int,
 ) -> frozenset[tuple[int, int]]:
@@ -7476,6 +7554,7 @@ def _settle_feasibility_crossing_8616(
             _PathState8616(dict(reconciled.registers), reconciled.memory.copy(), reconciled.direction),
             fetched, retained,
             _crossing_producers_8616(ctx), ctx.nested_leaf_frame,
+            _ordinary_leaf_writes_8616(ctx),
         ),
     )
 
@@ -7630,7 +7709,7 @@ def _feasibility_call_scratch_8616(
     before = ctx.work_units
     protected_spans = caller_spans
     scratch = replace(
-        ctx, feasibility_parent=instruction,
+        ctx, feasibility_parent=instruction, scratch_writes=[], materialized_leaf=None,
         service_consumptions=[],
         prefix_call_consumptions=[],
         callsite_call_state=None,

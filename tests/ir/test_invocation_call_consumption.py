@@ -30,6 +30,7 @@ pytestmark = pytest.mark.decompiler
 def _call_context(**fields: object) -> SimpleNamespace:
     """Provide call-consumption bookkeeping without enabling prefix capture."""
     return SimpleNamespace(
+        materialized_leaf=None, materialized_facts=set(),
         work_units=0, accounted_work_units=0, prefix_capture_requested=False,
         work_limit=owner._CENSUS_WORK_LIMIT_8616, deadline=float("inf"),
         **fields,
