@@ -1,5 +1,36 @@
 # Known issues and acceptance blockers
 
+### Register predicate at 0x23de, 30 December 2026
+
+`937a590c3` records the native producer, block, explicit operand binding
+when supplied, and ordered register inputs on invalid fingerprints.
+The call-return fallback now has a separate label for register predicates.
+These fields describe inputs. The regression keeps the refusal and zero
+materialized facts.
+
+On the declared PTROPS.EXE, isolated main 0x227a reports
+`branch-condition:invalid-fingerprint:jcc=0x23de:matches=0:block=0x23d9:producer=0x23dc:registers=ax,di:call_return_gate=candidate_shape`.
+The fallback saw a conditional expression. The full run below saw different
+candidate operands. Neither fallback label identifies the missing definition.
+
+- AX is the offset computed by LEA at 0x23d9 (BP minus 20). The assignment
+  census has no write at that site. The operand builder returns None.
+- DI receives AX at 0x23c2 after the same LEA at 0x23bf. The census finds
+  the write, but Alias returns UNKNOWN_REFUSE. The intervening direct call
+  at 0x23c9 targets 0x225c. Shared register storage currently kills every
+  call in `inertia/alias/condition_register_definition.py`. Require explicit
+  callee preservation before carrying DI across this edge. Preserve refusal
+  on missing evidence, clobbers or a mismatched reaching source.
+- Under `.cache/agent-tool-output/cov-1224/gp30-jde/`, see `gp30-jde1.out`
+  (fact and candidate), `gp30-jde2.out` (binding census), `resume.bVB3jX`
+  (decoded instructions), and `gp30-jde3.out` (new token). Each diagnostic
+  worker deliberately stopped at the target with exit 42. Scoped lint
+  passed. Two new tests failed before the change (`resume.Nc6Mlg`).
+  The focused set passed 66 tests on source, compiled worktree and master
+  (`resume.2PMCXk`, `resume.t5zWq0`, `resume.aEOJQO`). Scoped ty still
+  exits 1 with the same ten diagnostics. No new full cell or gate was run
+  for the reporting change. The last declared result below still stands.
+
 ### Borland pointer main and repeated lowering, 30 December 2026
 
 `f56861212` handles an Alias-proven register word store followed by

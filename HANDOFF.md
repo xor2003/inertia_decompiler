@@ -25,6 +25,10 @@ repairs is in [known issues](reference/known-issues.md) and in the
 - **Current declared run** on `4e2f57b47`, original KvikDOS exit 255,
   suite exit 1. Only main 0x227a fails. First isolate the Structuring
   refusal `branch-condition:invalid-fingerprint:jcc=0x23de:matches=0:cause=operands`.
+  On `937a590c3` the focused replay reports the actual AX/DI comparison
+  at 0x23dc, block 0x23d9. AX has no retained LEA assignment and DI
+  crosses a call at 0x23c9. See the 0x23de entry in known issues and
+  `cov-1224/gp30-jde/` for the register census and decoded input.
   Separately, Postprocess calls `replay_final_codegen_projections` and
   loses both reloads (BX at 0x2300 and AX at 0x234a, materialized 0/2).
   No generated main passed validation or went to DOS.
