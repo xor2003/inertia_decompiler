@@ -1,5 +1,62 @@
 # Known issues and acceptance blockers
 
+### Late register reloads after stack object projection, 30 December 2026
+
+The first nine lowering calls in pointer main on `069a57753` reported
+2/2. On call ten the base and high-byte stores and the reloads had
+become packed field accesses and both proofs failed. See lines 153 and
+402 in `.cache/agent-tool-output/cov-1224/gp32/pass3.out` and
+`resume.Kep8R4`. The diagnostic stops deliberately with exit 42 at the
+first partial result. BX reads the member at +2, AX consumes the member
+at +0 in a subtraction. The two ranges remain distinct.
+
+`8c858ebe8` verifies the direct member layout, owner identity, width,
+bounds and entry-SP bytes for the existing adjacent mirrored-store
+proof. It preserves the same-block, source register, provenance and
+first-reader requirements. No field names or instruction addresses
+identify a reload. The scalar and field checks share byte extraction.
+
+Run the short repair loop from the checkout with
+`nice -n10 env PYTHON_JIT=1 .venv/bin/python -m pytest -q --tb=short tests/lowering/test_x86_16_gp_stack_restore.py -k stack_field_reload`.
+All three positive forms initially failed with 18 passing controls
+(`resume.Wi5XXH`). With the extra distinct-owner controls the full
+restore and dead-local files passed 88 tests in source and Cython
+(`resume.WrsCCg`) and installed master (`resume.1t66fN`). Scoped
+lint passed. Scoped ty still exits 1 with 33 diagnostics both before
+and after the repair (`resume.p4dYve`).
+
+The first DOS test on `8c858ebe8` still lost both proofs
+(`gp32-field-dos/`, exit 1). `gp32/pass5.out` showed different layout
+instances on the same stack object after projection. Requiring Python
+identity for those descriptions was too strict. The rebound-layout
+tests then failed on all three forms while the 27 controls passed
+(`resume.wdiGis`). `4aa49ceef` checks each layout independently for
+the declared word at the exact member offset, retaining object identity
+for the underlying storage. A conflicting offset still refuses.
+
+The final focused set passed 94 tests in each of the source, rebuilt
+and installed configurations (`resume.ZIzBxT`, `resume.ocBPGE`).
+Scoped lint passed and scoped ty retained 33 diagnostics
+(`resume.4Sk3Pd`). No broad pipeline gate is claimed.
+
+The same installed direct worker now proves both BX and AX on pass
+ten, with raw/normalized/classified/materialized/failure counts
+2/2/2/2/0 (`gp32/pass4.out`, `resume.j0posB`). Exit 43 means the
+probe stopped intentionally after that check. Startup architecture
+passed (`resume.GdiqZC`). This is local proof only.
+
+Full declared rerun `gp32-rebound-dos/` on `4aa49ceef` exited 1
+(`resume.LhA5T4`). Original KvikDOS exit 255, all three conditional
+helper C files byte-identical to `gp31-graph-dos/`. Main timed out
+(requested 120 s, reported 127.69 s). Its retained postprocess delta
+is changed, with one missing exposed SS:BP-8 word, three conditions
+and four control effects replaced. The condition pairs for the three
+index_of calls at target 0x2212 differ by pointer casts on array
+references. Check the typed pointees, segments and exposed value
+independently before attributing any change to presentation. Inspect
+`0000227a.result.json` under `.tail_validation.postprocess.delta`.
+No accepted main, rebuilt program or comparator result.
+
 ### Selector graph replay, 30 December 2026
 
 `5cdefc0a0` passes the existing pre-callback selector snapshot into the

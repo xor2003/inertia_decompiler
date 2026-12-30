@@ -47,11 +47,16 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
   warm replay arguments below in a source checkout. Instrumentation of
   internal calls requires source dispatch. Keep the live final seals
   and the separate control-only and call-target checks.
-- Latest declared run in `gp31-graph-dos/` on that commit reached the
-  late stack failure below. Start with the first divergence after the
-  sixth successful lowering pass for both reloads. The original exited
-  255. All helper C hashes match the BP run. No rebuilt main.
-
+- `8c858ebe8` and `4aa49ceef` close the late field reload refusal on
+  the direct probe. Pass ten changed from 0/2 to 2/2 for both BX and AX
+  (`gp32/pass3.out`, `gp32/pass4.out`). Run the 30 short field cases
+  with `-k stack_field_reload` in the GP restore test file.
+- Latest declared run `gp32-rebound-dos/` timed out in main. Before
+  another full worker, isolate the retained changed postprocess delta
+  in `0000227a.result.json`. Track the lost exposed SS:BP-8 word
+  separately from the pointer casts in three index_of predicates and
+  the four replaced control effects. See the top of known issues for
+  counts and logs. Keep all validation and resource limits intact.
 
 ```bash
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a
@@ -64,7 +69,7 @@ PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP
 - See [known issues](reference/known-issues.md) for test results and the
   limits of the matrix. Older runs below describe the state before DI.
 
-## Latest GP reload checkpoint
+## Earlier GP reload checkpoint
 
 - Both `pointer_ops@bc31-small` 0x225c and `union_widths@bc31-small`
   0x2227 reach conditional validation. Their C hashes match across the
