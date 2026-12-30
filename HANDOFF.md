@@ -76,6 +76,21 @@ run_probe=(nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -m tools
 PYTHONPATH=$PWD nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 .venv/bin/python -BP "$d/gp31-bp-logs/warm-replay.py" "$q" "$cell" 0x227a
 ```
 
+For a reproducible entry probe without private caches or monkeypatches,
+use the following from the checkout. See GP38 in known issues for timings.
+The second command should currently report a structured IR refusal and
+exit nonzero. A successful probe only verifies boundary consumption.
+
+```bash
+q=.cache/matrix-1224a
+probe_entry() {
+  local cell="$1"
+  PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection "$q/build/$cell/case-000/"*.EXE "$q/decl/$cell/"declared-*.json "$2"
+}
+probe_entry pointer_ops-bc31-small 0x227a
+probe_entry long_shift-bc31-small 0x223e
+```
+
 - `cc31c83c4` joins possible calls to first caller uses. In
   `registers-use-30.json` 259 of 360 candidates match both witness address
   and AX or AL view. Check callee definitions and C carrier evidence

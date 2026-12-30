@@ -1,5 +1,33 @@
 # Known issues and acceptance blockers
 
+### GP38 declared entry replay, 30 December 2026
+
+On `c0405a258` the timed KvikDOS run in
+`.cache/agent-tool-output/cov-1224/gp38-scoped-dos/` exited 1 after
+226.49 s. Three conditional helpers, main clean worker deadline
+127.84 s, only conditional structuring, no rebuilt comparison.
+In PTROPS.dec.err.txt the 15 logged main projection authentications
+spent 34.915 s in boundary consumption, 1.159 s comparing graphs.
+The 10 entry checks spent 11.064 s on separate control completion.
+These inclusive timings overlap other stages. Do not cache verdicts
+across calls or substitute one projection mode for another.
+
+Use `tools.dev.repro_entry_projection` as in HANDOFF. It runs the
+declared entry producer and both required modes twice in one native
+import request without the full worker. GP36 log directory under
+cov-1224 (`gp36/`) contains resume.Y82PZ9, pointer main setup 5.53 s,
+call targets 2.44/1.68 s and control 0.98/0.95 s, all consumed.
+This does not authenticate semantic outputs or establish equivalence.
+
+The independent `long_shift-bc31-small` main probe at 0x223e
+(resume.Qv3cc8) failed during IR preparation in 9.61 s.
+The selector was refused and call preservations were empty. The
+first jump refusal at 0x2286 names an unbound call at 0x2253.
+Counts raw/normalized/classified/materialized/failed were
+55/13/13/0/13. Check the selector refusal and entry authority before
+attributing this to the older postprocess failure. No full-cell
+regression conclusion from this standalone project.
+
 ### GP36 source graph traversal, 30 December 2026
 
 `5980bf0e2` avoids queuing a second visit for every dependency-free
