@@ -65,8 +65,9 @@
         "c:\\{source}"
       ],
       "cod_argument": "/Fcc:\\{cod}",
-      "link_argument": "c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\SLIBCE.LIB;",
-      "extra_object_format": "+c:\\{extra_obj}"
+      "link_argument": "{leading_objs}c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\SLIBCE.LIB;",
+      "extra_object_format": "+c:\\{extra_obj}",
+      "leading_object_format": "c:\\{leading_obj}+"
     },
     {
       "id": "msc51-large",
@@ -136,8 +137,9 @@
         "c:\\{source}"
       ],
       "cod_argument": "/Fcc:\\{cod}",
-      "link_argument": "c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\LLIBCE.LIB+e:\\lib\\LIBH.LIB;",
-      "extra_object_format": "+c:\\{extra_obj}"
+      "link_argument": "{leading_objs}c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\LLIBCE.LIB+e:\\lib\\LIBH.LIB;",
+      "extra_object_format": "+c:\\{extra_obj}",
+      "leading_object_format": "c:\\{leading_obj}+"
     },
     {
       "id": "bc31-small",
@@ -218,8 +220,9 @@
         "c:\\{source}"
       ],
       "cod_argument": null,
-      "link_argument": "/m /s e:\\LIB\\C0S+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\LIB\\CS e:\\LIB\\EMU e:\\LIB\\MATHS",
+      "link_argument": "/m /s {leading_objs}e:\\LIB\\C0S+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\LIB\\CS e:\\LIB\\EMU e:\\LIB\\MATHS",
       "extra_object_format": "+c:\\{extra_obj}",
+      "leading_object_format": "c:\\{leading_obj}+",
       "kvikdos_dpmi_mode": "off"
     },
     {
@@ -301,8 +304,9 @@
         "c:\\{source}"
       ],
       "cod_argument": null,
-      "link_argument": "/m /s e:\\LIB\\C0L+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\LIB\\CL e:\\LIB\\EMU e:\\LIB\\MATHL",
+      "link_argument": "/m /s {leading_objs}e:\\LIB\\C0L+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\LIB\\CL e:\\LIB\\EMU e:\\LIB\\MATHL",
       "extra_object_format": "+c:\\{extra_obj}",
+      "leading_object_format": "c:\\{leading_obj}+",
       "kvikdos_dpmi_mode": "off"
     }
   ],

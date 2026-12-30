@@ -69,8 +69,12 @@ MANIFEST_COMPILER_NAMES: dict[CompilerIdentity, str] = {
 }
 _MANIFEST_IDENTITIES = {name: identity for identity, name in MANIFEST_COMPILER_NAMES.items()}
 
-_ARGUMENT_FIELDS = frozenset({"source", "obj", "exe", "map", "cod", "extra_objs", "cod_option"})
+_ARGUMENT_FIELDS = frozenset(
+    {"source", "obj", "exe", "map", "cod", "extra_objs", "cod_option", "leading_objs"}
+)
 _EXTRA_OBJECT_FIELD = "extra_obj"
+_LEADING_OBJECT_FIELD = "leading_obj"
+_LEADING_OBJECTS_FIELD = "leading_objs"
 _ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9_.$-]+$")
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -85,7 +89,7 @@ _REGISTRY_PROFILE_FIELDS = frozenset({
     "compile_arguments", "cod_argument", "link_argument", "extra_object_format",
 })
 _REGISTRY_TOOL_KINDS = frozenset({"compiler", "linker"})
-_REGISTRY_OPTIONAL_PROFILE_FIELDS = frozenset({"kvikdos_dpmi_mode"})
+_REGISTRY_OPTIONAL_PROFILE_FIELDS = frozenset({"kvikdos_dpmi_mode", "leading_object_format"})
 _REGISTRY_FIELDS = frozenset({"schema", "profiles", "runners", "probe_evidence", "dependencies"})
 _TOOL_FIELDS = frozenset({"dos_path", "sha256"})
 _PROBE_PRODUCT_MARKERS: dict[CompilerIdentity, str] = {
@@ -209,9 +213,13 @@ class CompilerToolchain:
     """Verified compiler/linker settings for one compiler and memory model.
 
     ``compile_arguments``/``link_argument``/``cod_argument``/
-    ``extra_object_format`` carry ``str.format`` placeholders drawn from
-    {source, obj, exe, map, cod, extra_objs, cod_option, extra_obj}; literal
-    DOS paths (``c:\\``/``e:\\``) are embedded by the profile, never guessed.
+    ``extra_object_format``/``leading_object_format`` carry ``str.format``
+    placeholders drawn from {source, obj, exe, map, cod, extra_objs,
+    cod_option, leading_objs, extra_obj, leading_obj}; literal DOS paths
+    (``c:\\``/``e:\\``) are embedded by the profile, never guessed.
+    ``leading_object_format`` renders the objects the runner must link ahead
+    of every profile object, the startup object included; it exists exactly
+    when ``link_argument`` binds ``{leading_objs}``.
     ``compile_backend`` selects the emulator hosting compiler/linker stages;
     linked 16-bit output always executes under ``run_backend``.
     ``kvikdos_dpmi_mode`` selects a measured kvikdos host policy for both
@@ -246,6 +254,7 @@ class CompilerToolchain:
     kvikdos_executable: Path | None = None
     kvikdos_sha256: str | None = None
     kvikdos_dpmi_mode: KvikdosDPMIMode = KvikdosDPMIMode.AUTO
+    leading_object_format: str | None = None
 
     def __post_init__(self) -> None:
         """Reject structural settings the shared runner cannot honor."""
@@ -302,6 +311,22 @@ class CompilerToolchain:
             _require_field((self.cod_argument,), "cod")
         if _template_fields(self.extra_object_format) != frozenset({_EXTRA_OBJECT_FIELD}):
             raise ValueError("extra_object_format must bind exactly {extra_obj}")
+        # The leading slot and its format exist together: either one alone drops or
+        # misplaces the objects the runner must link first. The format must end
+        # with the separator that joins the next object; the extra-object format
+        # starts with one instead and would glue the startup object onto the image.
+        binds_leading = _LEADING_OBJECTS_FIELD in _template_fields(self.link_argument)
+        if binds_leading and (
+            self.leading_object_format is None
+            or _template_fields(self.leading_object_format) != frozenset({_LEADING_OBJECT_FIELD})
+            or not self.leading_object_format.endswith("+")
+        ):
+            raise ValueError(
+                "link_argument binds {leading_objs}, so leading_object_format must bind "
+                "exactly {leading_obj} and end with the + that joins the next object"
+            )
+        if not binds_leading and self.leading_object_format is not None:
+            raise ValueError("leading_object_format is set but link_argument does not bind {leading_objs}")
 
     @property
     def compiler_program(self) -> str:
@@ -342,15 +367,32 @@ class CompilerToolchain:
 
     def link_argv(
         self, *, obj_name: str, exe_name: str, map_name: str,
-        extra_obj_names: tuple[str, ...] = (),
+        extra_obj_names: tuple[str, ...] = (), leading_obj_names: tuple[str, ...] = (),
     ) -> list[str]:
-        """Render the verified link argument, including runner-built objects."""
-        for name in (obj_name, exe_name, map_name, *extra_obj_names):
+        """Render the verified link argument, including runner-built objects.
+
+        Leading objects precede every object the profile names, the startup
+        object included. A profile whose link argument has no leading slot
+        cannot honor one and refuses rather than dropping the object.
+        """
+        for name in (*leading_obj_names, obj_name, exe_name, map_name, *extra_obj_names):
             _require_artifact_name(name)
+        leading_format = self.leading_object_format
+        if leading_obj_names and leading_format is None:
+            raise ValueError(
+                f"{self.profile_id}: link_argument does not bind {{leading_objs}}, "
+                f"so it cannot link {', '.join(leading_obj_names)} first"
+            )
         extra_objs = "".join(
             self.extra_object_format.format(**{_EXTRA_OBJECT_FIELD: name}) for name in extra_obj_names
         )
-        fields = self._fields(obj=obj_name, exe=exe_name, map=map_name, extra_objs=extra_objs)
+        leading_objs = (
+            "".join(leading_format.format(**{_LEADING_OBJECT_FIELD: name}) for name in leading_obj_names)
+            if leading_format is not None else ""
+        )
+        fields = self._fields(
+            obj=obj_name, exe=exe_name, map=map_name, extra_objs=extra_objs, leading_objs=leading_objs,
+        )
         return [self.link_argument.format(**fields)]
 
     def compile_dos_command(
@@ -364,13 +406,13 @@ class CompilerToolchain:
 
     def link_dos_command(
         self, *, obj_name: str, exe_name: str, map_name: str,
-        extra_obj_names: tuple[str, ...] = (),
+        extra_obj_names: tuple[str, ...] = (), leading_obj_names: tuple[str, ...] = (),
     ) -> str:
         """Render the complete DOS link line for a DOSBox batch."""
         return " ".join(
             [self.linker_program, *self.link_argv(
                 obj_name=obj_name, exe_name=exe_name, map_name=map_name,
-                extra_obj_names=extra_obj_names)]
+                extra_obj_names=extra_obj_names, leading_obj_names=leading_obj_names)]
         )
 
     def dosbox_conf(self) -> str:
@@ -472,6 +514,7 @@ class CompilerToolchain:
             "cod_argument": self.cod_argument,
             "link_argument": self.link_argument,
             "extra_object_format": self.extra_object_format,
+            "leading_object_format": self.leading_object_format,
             "probe_id": self.probe_id,
             "aliases": list(self.aliases),
             "dependency_group": self.dependency_group,
@@ -556,9 +599,10 @@ def msc6_ax_toolchain(*, root: Path, memory_model: MSCMemoryModel) -> CompilerTo
         ),
         cod_argument="/Fcc:\\{cod}",
         link_argument=(
-            f"c:\\{{obj}}{{extra_objs}},c:\\{{exe}},c:\\{{map}},E:\\LIB\\{memory_model.runtime_library};"
+            f"{{leading_objs}}c:\\{{obj}}{{extra_objs}},c:\\{{exe}},c:\\{{map}},E:\\LIB\\{memory_model.runtime_library};"
         ),
         extra_object_format="+c:\\{extra_obj}",
+        leading_object_format="c:\\{leading_obj}+",
     )
 
 
@@ -684,6 +728,10 @@ def _registry_toolchain(
         ),
         link_argument=_text(record["link_argument"], "profile.link_argument"),
         extra_object_format=_text(record["extra_object_format"], "profile.extra_object_format"),
+        leading_object_format=(
+            None if record.get("leading_object_format") is None
+            else _text(record["leading_object_format"], "profile.leading_object_format")
+        ),
         probe_id=_text(record["probe_id"], "profile.probe_id"),
         aliases=_strings(record["aliases"], "profile.aliases", allow_empty=True),
         dependency_group=dependency_group,

@@ -48,6 +48,27 @@ _ORIGINAL_MAP = (
     "\nProgram entry point at 0000:0000\n"
 )
 _DS_READER = "unsigned short sub_112c(void) { return SEG_U16((uint32_t)inertia_ds, 66); }\n"
+#: Turbo Link prints no origin table: its group is known from detailed rows only,
+#: and its stack is outside the group. Row shapes come from a Borland 3.1 map.
+_TURBO_ORIGINAL_MAP = (
+    "\n Start  Stop   Length Name               Class\n"
+    "\n 00000H 00CF3H 00CF4H _TEXT              CODE\n"
+    " 00D00H 00F85H 00286H _DATA              DATA\n"
+    " 00F86H 00F8BH 00006H _INIT_             INITDATA\n"
+    " 00F8CH 00FCBH 00040H _BSS               BSS\n"
+    " 00FCCH 00FCCH 00000H _BSSEND            BSSEND\n"
+    " 00FD0H 0104FH 00080H _STACK             STACK\n"
+    "\nDetailed map of segments\n"
+    "\n 00D0:0000 000AA C=DATA   S=_DATA          G=DGROUP  M=C0.ASM     ACBP=68\n"
+    " 00D0:00AA 00000 C=DATA   S=_DATA          G=DGROUP  M=C:\\MEDIUM.C ACBP=48\n"
+    " 00D0:028C 0000 C=BSS    S=_BSS           G=DGROUP  M=C0.ASM     ACBP=48\n"
+    " 00D0:028C 0040 C=BSS    S=_BSS           G=DGROUP  M=ATEXIT     ACBP=48\n"
+    " 00FD:0000 0080 C=STACK  S=_STACK         G=(none)  M=C0.ASM     ACBP=74\n"
+    "\n  Address         Publics by Name\n"
+    "\n 00D0:00AA       _INERTIA_GP_EAX\n"
+)
+#: A group row one window above the others cannot share their DS.
+_TURBO_LATE_ROW = " 10D0:0000 0001 C=DATA   S=_DATA          G=DGROUP  M=LATE      ACBP=48\n"
 
 
 def _mz(load: bytes) -> bytes:
@@ -112,6 +133,16 @@ def test_data_group_origin_requires_exactly_one_default_group(origin_line: str) 
     assert data_group_origin(_ORIGINAL_MAP) == 0x10
 
 
+def test_data_group_origin_reads_a_turbo_link_group_from_its_detailed_rows() -> None:
+    """Without an origin table the group base is the paragraph of its lowest detailed row."""
+    assert data_group_origin(_TURBO_ORIGINAL_MAP) == 0xD00
+    # A foreign group name is no proof, and rows that cannot share one 64 KiB DS are none either.
+    assert data_group_origin(_TURBO_ORIGINAL_MAP.replace("G=DGROUP", "G=DGRUP")) is None
+    assert data_group_origin(_TURBO_ORIGINAL_MAP + _TURBO_LATE_ROW) is None
+    # An origin table stays authoritative: a map that prints one never falls back to rows.
+    assert data_group_origin(" Origin   Group\n" + _TURBO_ORIGINAL_MAP) is None
+
+
 def test_load_image_returns_the_bytes_behind_the_header() -> None:
     """The header size counts paragraphs; the page count bounds the image."""
     assert load_image(_mz(_ORIGINAL_IMAGE)) == _ORIGINAL_IMAGE
@@ -150,6 +181,23 @@ def test_recover_zero_fills_uninitialized_storage_beyond_the_file() -> None:
     assert recovery.image is not None
     assert recovery.image.size == 0x1E
     assert recovery.image.initial_bytes == _USER_DATA + bytes(0x16)
+
+
+def test_recover_copies_a_turbo_link_data_group_from_its_first_data_segment() -> None:
+    """The Turbo Link range runs from _DATA, which begins at the group base, up to _STACK."""
+    load = bytes(0xD00) + b"\xAA\x55" + bytes(0x1000 - 0xD02)
+
+    recovery = recover_data_group_image(_mz(load), _TURBO_ORIGINAL_MAP)
+
+    assert recovery.status is DataGroupImageStatus.RECOVERED
+    assert recovery.image is not None
+    assert recovery.image.group_offset == 0
+    assert recovery.image.size == 0x2D0
+    assert recovery.image.initial_bytes[:3] == b"\xAA\x55\x00"
+    assert [segment.name for segment in recovery.image.segments] == ["_DATA", "_INIT_", "_BSS", "_BSSEND"]
+    refused = recover_data_group_image(_mz(load), _TURBO_ORIGINAL_MAP.replace("G=DGROUP", "G=(none)"))
+    assert refused.status is DataGroupImageStatus.REFUSED_MAP_GROUP
+    assert refused.image is None and "DGROUP" in refused.detail
 
 
 @pytest.mark.parametrize(
@@ -249,6 +297,39 @@ def test_placement_refuses_a_map_without_rows_or_group() -> None:
             DataGroupImagePlacementStatus.REFUSED_MAP_SEGMENTS
         )
     assert check_data_group_image_placement(_rebuilt_map(0x42).replace("DGROUP", "OTHER"), _image()).status is (
+        DataGroupImagePlacementStatus.REFUSED_MAP_GROUP
+    )
+
+
+def _turbo_rebuilt_map(data_start: int) -> str:
+    """Render a rebuilt Turbo Link map whose data begins at ``data_start``, the image object first."""
+    return (
+        "\n Start  Stop   Length Name               Class\n"
+        "\n 00000H 0118FH 01190H _TEXT              CODE\n"
+        f" {data_start:05X}H 01465H 002D6H _DATA              DATA\n"
+        " 01470H 0147FH 00010H _BSS               BSS\n"
+        "\nDetailed map of segments\n"
+        "\n"
+        " 0119:0000 002D0 C=DATA   S=_DATA          G=DGROUP  M=C:\\INERTIA.C ACBP=68\n"
+        " 0119:02D0 000AA C=DATA   S=_DATA          G=DGROUP  M=C0.ASM     ACBP=68\n"
+        " 0147:0000 0010 C=BSS    S=_BSS           G=DGROUP  M=C0.ASM     ACBP=48\n"
+        " 0148:0000 0000 C=BSSEND S=_BSSEND        G=DGROUP  M=C0.ASM     ACBP=28\n"
+        " 0149:0000 0080 C=STACK  S=_STACK         G=(none)  M=C0.ASM     ACBP=74\n"
+    )
+
+
+def test_placement_reads_a_turbo_link_rebuilt_map() -> None:
+    """The rebuilt data start is compared with the base of the detailed group rows."""
+    image = DataGroupImage(0, bytes(0x2D0), (), "0" * 64)
+
+    placed = check_data_group_image_placement(_turbo_rebuilt_map(0x1190), image)
+
+    assert placed.status is DataGroupImagePlacementStatus.PLACED
+    assert placed.group_offset == 0
+    misplaced = check_data_group_image_placement(_turbo_rebuilt_map(0x11A0), image)
+    assert misplaced.status is DataGroupImagePlacementStatus.MISPLACED
+    assert misplaced.group_offset == 0x10
+    assert check_data_group_image_placement(_turbo_rebuilt_map(0x1190).replace("G=DGROUP", "G=(none)"), image).status is (
         DataGroupImagePlacementStatus.REFUSED_MAP_GROUP
     )
 

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -31,6 +32,7 @@ from tools.compiler_toolchain.compiler_profile import (
     resolve_case_toolchain,
     select_manifest_profile,
 )
+from tools.compiler_toolchain.msc6_data_group_image import DataGroupImage
 from tools.compiler_toolchain.msc6_memory_model import MSCMemoryModel
 
 
@@ -110,10 +112,11 @@ def _borland_record(root: Path, **overrides) -> dict:
         "compile_arguments": ["-Od", "-ms", "-IE:\\INCLUDE", "-c", "-oc:\\{obj}", "c:\\{source}"],
         "cod_argument": None,
         "link_argument": (
-            "/m /s e:\\LIB\\C0S+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},"
+            "/m /s {leading_objs}e:\\LIB\\C0S+c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},"
             "e:\\LIB\\CS e:\\LIB\\EMU e:\\LIB\\MATHS"
         ),
         "extra_object_format": "+c:\\{extra_obj}",
+        "leading_object_format": "c:\\{leading_obj}+",
     }
     record.update(overrides)
     return record
@@ -143,8 +146,9 @@ def _msc51_record(root: Path, **overrides) -> dict:
         "linker_environment": [["LIB", "E:\\LIB"]],
         "compile_arguments": ["/AS", "/Od", "/W3", "/c", "/Foc:\\{obj}", "{cod_option}", "c:\\{source}"],
         "cod_argument": "/Fcc:\\{cod}",
-        "link_argument": "c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\SLIBCE.LIB;",
+        "link_argument": "{leading_objs}c:\\{obj}{extra_objs},c:\\{exe},c:\\{map},e:\\lib\\SLIBCE.LIB;",
         "extra_object_format": "+c:\\{extra_obj}",
+        "leading_object_format": "c:\\{leading_obj}+",
     }
     record.update(overrides)
     return record
@@ -264,6 +268,42 @@ def test_builtin_toolchain_renders_the_legacy_commands(tmp_path):
         obj_name="CASE.OBJ", exe_name="CASE.EXE", map_name="CASE.MAP",
         extra_obj_names=("INERTIA.OBJ",),
     ) == ["c:\\CASE.OBJ+c:\\INERTIA.OBJ,c:\\CASE.EXE,c:\\CASE.MAP,E:\\LIB\\SLIBCE.LIB;"]
+    # The data-group image object leads every other object, the startup object included.
+    assert toolchain.link_argv(
+        obj_name="CASE.OBJ", exe_name="CASE.EXE", map_name="CASE.MAP",
+        leading_obj_names=("INERTIA.OBJ",),
+    ) == ["c:\\INERTIA.OBJ+c:\\CASE.OBJ,c:\\CASE.EXE,c:\\CASE.MAP,E:\\LIB\\SLIBCE.LIB;"]
+
+
+def test_link_argv_links_leading_objects_ahead_of_the_startup_object(tmp_path):
+    """A Borland startup object precedes the user objects, so the image object must lead it."""
+    registry, _root = _borland_registry(tmp_path)
+    toolchain = resolve_case_toolchain("bc31-small", evidence_path=registry)
+
+    assert toolchain.link_argv(
+        obj_name="CASE.OBJ", exe_name="CASE.EXE", map_name="CASE.MAP", leading_obj_names=("INERTIA.OBJ",),
+    ) == [
+        "/m /s c:\\INERTIA.OBJ+e:\\LIB\\C0S+c:\\CASE.OBJ,c:\\CASE.EXE,c:\\CASE.MAP,"
+        "e:\\LIB\\CS e:\\LIB\\EMU e:\\LIB\\MATHS"
+    ]
+    # A template without the slot cannot honor a leading object and must say so, never drop it.
+    slotless = replace(
+        toolchain, link_argument=toolchain.link_argument.replace("{leading_objs}", ""), leading_object_format=None,
+    )
+    assert slotless.link_argv(obj_name="CASE.OBJ", exe_name="CASE.EXE", map_name="CASE.MAP") == [
+        "/m /s e:\\LIB\\C0S+c:\\CASE.OBJ,c:\\CASE.EXE,c:\\CASE.MAP,e:\\LIB\\CS e:\\LIB\\EMU e:\\LIB\\MATHS"
+    ]
+    with pytest.raises(ValueError, match="leading_objs"):
+        slotless.link_argv(
+            obj_name="CASE.OBJ", exe_name="CASE.EXE", map_name="CASE.MAP", leading_obj_names=("INERTIA.OBJ",),
+        )
+    # The slot and its format exist together: one without the other is a broken profile.
+    with pytest.raises(ValueError, match="leading_object_format"):
+        replace(toolchain, leading_object_format=None)
+    with pytest.raises(ValueError, match="leading_object_format"):
+        replace(slotless, leading_object_format="c:\\{leading_obj}+")
+    with pytest.raises(ValueError, match="leading_object_format"):
+        replace(toolchain, leading_object_format="+c:\\{leading_obj}")
 
 
 def test_builtin_large_model_uses_far_settings(tmp_path):
@@ -977,6 +1017,37 @@ def test_compile_and_link_uses_dosbox_for_every_stage(tmp_path, monkeypatch):
     assert "call c:\\RC.BAT" in commands[1]
     link_bat = (tmp_path / "LK.BAT").read_text()
     assert "e:\\LIB\\C0S+c:\\CASE.OBJ+c:\\INERTIA.OBJ,c:\\CASE.EXE" in link_bat
+
+
+def test_compile_and_link_links_the_image_object_ahead_of_the_startup_object(tmp_path, monkeypatch):
+    """With a data-group image the runtime object leads, so its data is first in the default group."""
+    registry, _root = _borland_registry(tmp_path)
+    toolchain = resolve_case_toolchain("bc31-small", evidence_path=registry)
+    commands: list[list[str]] = []
+    built_artifacts: list[str] = []
+    monkeypatch.setattr(
+        profile_owner, "_run", _dosbox_pipeline_run(tmp_path, commands, built_artifacts),
+    )
+    image = DataGroupImage(0, bytes(0x2D0), (), "0" * 64)
+
+    built, *_ = harness._compile_and_link_unlocked(
+        tmp_path / "CASE.C",
+        tmp_path,
+        kvikdos=tmp_path / "kvikdos.bin",
+        msc6_root=toolchain.toolchain_root,
+        obj_name="CASE.OBJ",
+        exe_name="CASE.EXE",
+        map_name="CASE.MAP",
+        runtime_support=True,
+        stage_timeout=37,
+        toolchain=toolchain,
+        data_group_image=image,
+    )
+
+    assert built
+    assert built_artifacts == ["CASE.OBJ", "INERTIA.OBJ", "CASE.EXE"]
+    link_bat = (tmp_path / "LK.BAT").read_text()
+    assert "c:\\INERTIA.OBJ+e:\\LIB\\C0S+c:\\CASE.OBJ,c:\\CASE.EXE" in link_bat
 
 
 @pytest.mark.parametrize("mode", ["auto", "off"])

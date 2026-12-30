@@ -1511,6 +1511,11 @@ def _compile_and_link_unlocked(
     )
     stage_ok = stage_ok and extra_ok
 
+    # The object holding the original data-group image must be the first object
+    # of the link, ahead of the startup object, or the startup module's data
+    # holds the first bytes of the default group instead of the image.
+    leading_obj_names = runtime_extra_objs if data_group_image is not None else ()
+    link_extra_obj_names = extra_objs if leading_obj_names else (*runtime_extra_objs, *extra_objs)
     link_ok_receipt = _run_tool_stage(
         spec,
         out_dir,
@@ -1521,13 +1526,15 @@ def _compile_and_link_unlocked(
             obj_name=obj_name,
             exe_name=exe_name,
             map_name=map_name,
-            extra_obj_names=(*runtime_extra_objs, *extra_objs),
+            extra_obj_names=link_extra_obj_names,
+            leading_obj_names=leading_obj_names,
         ),
         command_line=spec.link_dos_command(
             obj_name=obj_name,
             exe_name=exe_name,
             map_name=map_name,
-            extra_obj_names=(*runtime_extra_objs, *extra_objs),
+            extra_obj_names=link_extra_obj_names,
+            leading_obj_names=leading_obj_names,
         ),
         path_dos=spec.linker_path_dos,
         environment=spec.linker_environment,

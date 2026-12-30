@@ -41,6 +41,12 @@ _SEGMENT_ROW = re.compile(
     r"^ ([0-9A-F]{4,5})H ([0-9A-F]{4,5})H ([0-9A-F]{4,5})H (\S+)[ \t]+(\S+)[ \t]*$", re.MULTILINE
 )
 _GROUP_ROW = re.compile(r"^ ([0-9A-F]{4}):([0-9A-F]{1,4})[ \t]+(\S+)[ \t]*$", re.MULTILINE)
+#: Microsoft maps print this header above one row per group; Turbo Link prints none.
+_ORIGIN_TABLE_HEADER = re.compile(r"^ Origin[ \t]+Group[ \t]*$", re.MULTILINE)
+#: One Turbo Link "Detailed map of segments" row: linear address, length, class, segment, group.
+_DETAILED_GROUP_ROW = re.compile(
+    r"^ ([0-9A-F]{4}):([0-9A-F]{4}) ([0-9A-F]{4,5}) C=(\S+)[ \t]+S=(\S+)[ \t]+G=(\S+)", re.MULTILINE
+)
 _INITIALIZER_COLUMNS = 16
 
 
@@ -176,15 +182,35 @@ def parse_linker_segments(map_text: str) -> tuple[LinkerSegment, ...]:
 def data_group_origin(map_text: str) -> int | None:
     """Return the linear load-image offset of the default group, or None.
 
-    A map must name the group exactly once; zero or several origins are not a
-    proof of where DS-relative offsets begin.
+    A Microsoft map must name the group exactly once in its origin table;
+    zero or several origins are not a proof of where DS-relative offsets
+    begin. A Turbo Link map prints no origin table, so the group must be
+    proved by its detailed rows instead: they have to share one 64 KiB DS
+    window above the paragraph of their lowest address. A map that prints an
+    origin table is decided by that table alone.
     """
-    origins = [
-        int(match[1], 16) * _DOS_PARAGRAPH + int(match[2], 16)
-        for match in _GROUP_ROW.finditer(map_text)
-        if match[3] == DATA_GROUP_NAME
+    if _ORIGIN_TABLE_HEADER.search(map_text) is not None:
+        origins = [
+            int(match[1], 16) * _DOS_PARAGRAPH + int(match[2], 16)
+            for match in _GROUP_ROW.finditer(map_text)
+            if match[3] == DATA_GROUP_NAME
+        ]
+        return origins[0] if len(origins) == 1 else None
+    rows = [
+        (
+            int(match[1], 16) * _DOS_PARAGRAPH + int(match[2], 16),
+            int(match[3], 16),
+        )
+        for match in _DETAILED_GROUP_ROW.finditer(map_text)
+        if match[6] == DATA_GROUP_NAME
     ]
-    return origins[0] if len(origins) == 1 else None
+    if not rows:
+        return None
+    lowest = min(start for start, _length in rows)
+    origin = lowest - lowest % _DOS_PARAGRAPH
+    if max(start + length for start, length in rows) - origin > _GROUP_OFFSET_LIMIT:
+        return None
+    return origin
 
 
 def load_image(exe_bytes: bytes) -> bytes | None:
@@ -227,7 +253,7 @@ def recover_data_group_image(exe_bytes: bytes, map_text: str) -> DataGroupImageR
     if origin is None:
         return DataGroupImageRecovery(
             DataGroupImageStatus.REFUSED_MAP_GROUP,
-            detail=f"linker map does not name {DATA_GROUP_NAME} exactly once",
+            detail=f"linker map proves no {DATA_GROUP_NAME} origin",
         )
     start = min(segment.start for segment in data_rows)
     end = min(segment.start for segment in stack_rows)
@@ -270,7 +296,7 @@ def check_data_group_image_placement(rebuilt_map_text: str, image: DataGroupImag
     if origin is None:
         return DataGroupImagePlacement(
             DataGroupImagePlacementStatus.REFUSED_MAP_GROUP,
-            detail=f"rebuilt linker map does not name {DATA_GROUP_NAME} exactly once",
+            detail=f"rebuilt linker map proves no {DATA_GROUP_NAME} origin",
         )
     observed = min(segment.start for segment in data_rows) - origin
     if observed == image.group_offset:
@@ -311,6 +337,9 @@ def data_group_image_support_source(image: DataGroupImage) -> str:
 
     The array carries only the leading bytes up to its last nonzero one; C
     zero-fills the rest, which reproduces the original uninitialized storage.
+    The runtime object must also be linked ahead of every other object
+    (``CompilerToolchain.link_argv`` leading objects): a startup object that
+    precedes it would hold the first bytes of the default group instead.
     """
     written = image.initial_bytes.rstrip(b"\x00") or b"\x00"
     rows = [
