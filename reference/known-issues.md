@@ -1,5 +1,21 @@
 # Known issues and acceptance blockers
 
+### The lanes disagree on one typed loop condition, 30 December 2026
+
+**Open.** `storage_classes@bc31-small` 0x2221 (5 blocks, 38 bytes: `mov al,[si+0xac];
+mov ah,0; add dx,ax` in a `cmp si,4; jl` loop) fails differently on the two lanes of
+the same tree (`50ff57d0f`). Compiled, alone and in the pass: `validation_failed` with
+the final semantic guard `def_use: uninitialized-read:register-carrier:reg+0x0:size2`
+(`run-k7c-storebc-2221`, 6 s); the loop body prints
+`v9 = (((v9 & 0xff00) | (SEG_U8(ds, 172 + si) & 0xff)) & 0xff) | ((0 & 0xff) << 8);`, a
+read of AX whose bits the following masks discard. From source: `validation_failed`
+with `Pipeline contract violation: classified typed loop condition was not
+materialized` (`fold-storebc-2221/result.json`, 2 s). The compiled expression is a
+candidate for a mask fold in the cleanup owner; the source refusal is a lane
+divergence to isolate first, since the focused tests are required to be red and green
+on the same unit test. The other 15 functions of the replayed family print the same
+payload on both lanes.
+
 ### The stack pointer of a loop survives as a native variable, 30 December 2026
 
 **Open; owner-level stack modeling, not a bounded repair.** `sortdemo_patterns@bc31-small`
