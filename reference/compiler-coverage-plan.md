@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP117 Shared validation comparison, 31 December 2026
+
+80596d8d9 peels one identical field prefix and one matching tagged
+payload prefix per tuple edge. Only identity and exact string equality
+qualify. Remaining pairs still use ordered comparison with DAG memoization
+and native fallback. No mutable evidence is cached between snapshots.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp117. Replay bench.py
+with the GP100 projection arguments and --tail-premise. This diagnostic
+wraps premise collection. Both snapshots had 173593 unique codegen tuples.
+Six equal comparisons per build took 60.50–65.89 ms before and 24.44–29.89
+ms after (before.err and candidate.err). Snapshot construction still took
+99–294 ms. No end-to-end speedup established.
+
+The queue regression failed before and passed on source and installed
+Cython. 392 validation tests passed. Scoped lint passed with the same
+25 existing ty findings on the atom module. The HANDOFF cross-opcode smoke
+passed 1349 tests with two opt-in cases deselected in 41.97 s.
+GP99 SIMPLE exited 4 in 82.61 s with all five scalar calls intact.
+BITNBR passed full_program unconditional in .cache/gp117-dos, 255/255.
+Return, store and branch mutations failed behavior at 254, 2 and 2.
+No new accepted cell.
+
 ### GP116 Missing capture cannot prove equality, 31 December 2026
 
 6f0d717be and 8192f38ab. With the GP99 input, slower diagnostic

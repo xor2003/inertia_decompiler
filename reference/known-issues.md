@@ -12724,3 +12724,14 @@ rollback preparation. INERTIA_DEBUG_TIMING alone did not expose the
 pre-validation counters in the captured worker output. Inspect snapshot
 costs and call reauthentication with a scoped probe. Keep independent
 after-state validation, including after rollback.
+
+### GP117, 31 December 2026, shared capture expiry remains
+
+The GP99 Borland SIMPLE replay with the unchanged 20 s rescue budget
+first reported capture_unavailable at 0x229b with -2.815 s remaining.
+All five sites expired together. The preceding full collection started
+near the deadline. Check repeated premise collection across validation
+boundaries before attributing this to an opcode. See gp117/verified-times
+and verified-err under .cache/agent-tool-output/cov-1224. Structuring
+conditional, postprocess failed. The partial C retains classify(7),
+sum_to(6), switch_fold(2), classify(-4) and classify(0) as scalar calls.
