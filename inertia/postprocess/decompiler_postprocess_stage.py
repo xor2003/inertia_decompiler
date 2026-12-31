@@ -20600,9 +20600,9 @@ def _collect_discard_salvages_8616(
         )
         return salvages
     # Cleanup cannot renew a scoped proof on the restored IR generation.
-    from inertia.lowering.scoped_call_overlay import scoped_call_source_expired_8616
+    from inertia.validation.validation_call_stack_inputs import call_stack_validation_retry_allowed_8616
 
-    if scoped_call_source_expired_8616(self.codegen):
+    if not call_stack_validation_retry_allowed_8616(self.codegen):
         log.warning(
             "Skipped postprocess rollback salvage because the current scoped call proof expired"
         )

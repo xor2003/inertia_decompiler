@@ -558,6 +558,17 @@ def _validate_call_inputs_under_request_8616(
     )
 
 
+def call_stack_validation_retry_allowed_8616(codegen: object) -> bool:
+    """Reject retries that require renewal of the current source's scoped proof.
+
+    Permission to retry never certifies a call. Each candidate still needs
+    independent validation, including after replacement of the source IR.
+    """
+    from inertia.lowering.scoped_call_overlay import scoped_call_source_expired_8616
+
+    return not scoped_call_source_expired_8616(codegen)
+
+
 @cython.ccall
 def validate_call_stack_inputs_8616(codegen: object, root: object) -> CallStackInputValidation8616:
     """Require one independently verified architectural input per real source CALL.
