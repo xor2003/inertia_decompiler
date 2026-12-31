@@ -368,6 +368,27 @@ def test_reinduction_retains_earliest_source_snapshot(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.usefixtures("_survey_callbacks")
+def _bind_survey_fixture(
+    monkeypatch: pytest.MonkeyPatch, project: object, artifact: IRFunctionArtifact,
+    boundary: ExactFunctionRangeBoundary8616,
+) -> None:
+    """Check the immutable input snapshot before isolating survey admission."""
+    from inertia.ir import declared_selector_invariant as owner
+
+    snapshot = owner._capture_scoped_native_surface_8616(boundary, artifact)
+
+    def prepare_rebind(
+        actual_project: object, actual_boundary: object, *, caller: IRFunctionArtifact, before: object,
+    ) -> object:
+        assert actual_project is project and actual_boundary is boundary
+        assert caller is artifact and before == snapshot
+        return object()
+
+    monkeypatch.setattr(owner, '_prepare_scoped_native_rebind_8616', prepare_rebind)
+    monkeypatch.setattr(owner, '_scoped_native_rebind_failure_8616', lambda *args: None)
+    monkeypatch.setattr(owner, 'closed_ir_boundary_cfg_8616', lambda *args: True)
+
+
 def test_refused_machine_preparation_never_runs_native_survey(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -395,14 +416,7 @@ def test_refused_machine_preparation_never_runs_native_survey(
     def forbidden_survey(*args: object, **kwargs: object) -> NativeEffectSurvey8616:
         raise AssertionError('native census classified rows whose machine refused')
 
-    def prepare_rebind(actual_project: object, actual_boundary: object, *, caller: IRFunctionArtifact) -> object:
-        assert actual_project is project and actual_boundary is boundary
-        assert caller is artifact
-        return object()
-
-    monkeypatch.setattr(owner, '_prepare_scoped_native_rebind_8616', prepare_rebind)
-    monkeypatch.setattr(owner, '_scoped_native_rebind_failure_8616', lambda *args: None)
-    monkeypatch.setattr(owner, 'closed_ir_boundary_cfg_8616', lambda *args: True)
+    _bind_survey_fixture(monkeypatch, project, artifact, boundary)
     monkeypatch.setattr(owner, '_prepare_machine', refuse_prepare)
     monkeypatch.setattr(owner, 'survey_native_effects_8616', forbidden_survey)
     budget = _Budget(float('inf'), 100)
@@ -445,14 +459,7 @@ def test_deferred_survey_keeps_census_and_budget_gates(
         return covered if control != 'unclassified' else replace(covered, unclassified=1)
 
     monkeypatch.setattr(owner, 'survey_native_effects_8616', survey)
-    def prepare_rebind(actual_project: object, actual_boundary: object, *, caller: IRFunctionArtifact) -> object:
-        assert actual_project is project and actual_boundary is boundary
-        assert caller is artifact
-        return object()
-
-    monkeypatch.setattr(owner, '_prepare_scoped_native_rebind_8616', prepare_rebind)
-    monkeypatch.setattr(owner, '_scoped_native_rebind_failure_8616', lambda *args: None)
-    monkeypatch.setattr(owner, 'closed_ir_boundary_cfg_8616', lambda *args: True)
+    _bind_survey_fixture(monkeypatch, project, artifact, boundary)
     monkeypatch.setattr(owner, '_prepare_machine', lambda *args, **kwargs: ({}, {}, {}))
     monkeypatch.setattr(owner, '_stabilize', lambda *args, **kwargs: ({}, set()))
     monkeypatch.setattr(owner, '_record_instructions', lambda *args, **kwargs: True)
@@ -489,14 +496,7 @@ def test_deferred_survey_keeps_preparation_budget_admission(
     from inertia.ir import declared_selector_invariant as owner
 
     project, artifact, boundary = _bound_fixture()
-    def prepare_rebind(actual_project: object, actual_boundary: object, *, caller: IRFunctionArtifact) -> object:
-        assert actual_project is project and actual_boundary is boundary
-        assert caller is artifact
-        return object()
-
-    monkeypatch.setattr(owner, '_prepare_scoped_native_rebind_8616', prepare_rebind)
-    monkeypatch.setattr(owner, '_scoped_native_rebind_failure_8616', lambda *args: None)
-    monkeypatch.setattr(owner, 'closed_ir_boundary_cfg_8616', lambda *args: True)
+    _bind_survey_fixture(monkeypatch, project, artifact, boundary)
     budget = _Budget(0 if exhaustion == 'deadline' else float('inf'), 100)
     if exhaustion == 'local_work':
         budget.units = 101
@@ -525,3 +525,23 @@ def _survey_callbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(globals(), "_record_fetch", survey._record_fetch)
     monkeypatch.setitem(globals(), "_record_fetch_census", survey._record_fetch_census)
     monkeypatch.setitem(globals(), "_selector_rows_from_survey_8616", survey._selector_rows_from_survey_8616)
+
+
+def test_fetch_refusal_identifies_unknown_and_conflicting_visited_predecessors() -> None:
+    """Keep missing CS distinct from an unvisited predecessor, even after state mutation."""
+    from types import SimpleNamespace
+
+    from inertia.ir.declared_entry_pipeline import _selector_obligation_details_8616
+
+    row = IRInstr("NOP", None, (), addr=0x1000)
+    exits = {1: {"cs": 0x100}, 3: {}, 4: {"cs": 0x101}}
+    obligations = []
+    with segment_call_dependency_traversal_scope_8616():
+        assert not _record_fetch(
+            0x1000, row, b"\x90", {}, set(), _Budget(float("inf"), 100), obligations,
+            incoming_blocks=[4, 2, 1, 3], block_exit=exits,
+        )
+    exits[3]["cs"] = 0x100
+    assert obligations[0].incoming_cs == ((1, 0x100), (3, None), (4, 0x101))
+    details, = _selector_obligation_details_8616(SimpleNamespace(obligations=obligations))
+    assert details["incoming_cs"] == obligations[0].incoming_cs

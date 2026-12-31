@@ -228,6 +228,7 @@ def _selector_obligation_details_8616(
             "function_addr": obligation.function_addr,
             "instruction_addr": obligation.instruction_addr,
             "detail": obligation.detail,
+            **({"incoming_cs": obligation.incoming_cs} if obligation.incoming_cs else {}),
         }
         for obligation in builtins.iter(open_obligations)
     )

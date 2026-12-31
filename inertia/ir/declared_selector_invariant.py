@@ -224,6 +224,8 @@ class Obligation:
     function_addr: cython.longlong
     instruction_addr: int | None
     detail: str = ""
+    #: Visited predecessor exits at a refused block head. None means unknown CS.
+    incoming_cs: tuple[tuple[int, int | None], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -1394,6 +1396,8 @@ def _record_fetch(
     budget: _Budget, obligations: object,
     *,
     covered: object = None,
+    incoming_blocks: list[int] | None = None,
+    block_exit: Mapping[int, dict[str, int]] | None = None,
 ) -> cython.bint:
     """Check each fetched head once and fuse its global census collection."""
     addr = instr.addr
@@ -1408,8 +1412,13 @@ def _record_fetch(
         return False
     check = check_instruction_fetch_8616(addr, encoded, state.get("cs"))
     if check.verdict is FetchVerdict8616.REFUSED:
+        incoming: list[tuple[int, int | None]] = []
+        if incoming_blocks and block_exit is not None:
+            for pred in sorted(incoming_blocks):
+                if pred in block_exit:
+                    incoming.append((pred, block_exit[pred].get("cs")))
         obligations.append(Obligation(ObligationKind.FETCH_OUT_OF_WINDOW, head, addr,
-                                      check.detail))
+                                      check.detail, tuple(incoming)))
         return False
     if covered is not None:
         covered.add(addr)
@@ -1559,7 +1568,9 @@ def _record_instructions(
         for instr in recording[block_addr]:
             encoded = _instruction_encoding(machine_bytes, instr)
             if not _record_fetch(head, instr, encoded, state, seen_fetches,
-                                 budget, obligations, covered=covered_fetches):
+                                 budget, obligations, covered=covered_fetches,
+                                 incoming_blocks=predecessors[block_addr] if instr.addr == block_addr else None,
+                                 block_exit=block_exit):
                 return False
             if not _record_incoming_instruction_state(
                 head, artifact, block, instr, state, states, obligations,
