@@ -414,3 +414,48 @@ def test_census_memo_caps_total_detached_blocks(monkeypatch):
     result, _ = select(first, blocks, rows)
     assert set(result) == set(blocks)
     assert list(rows) == [id(second)]
+
+
+def test_terminal_growth_can_publish_the_fresh_raw_clone_once(native_world, monkeypatch):
+    """A second terminal only needs to detach growth for the private projection."""
+    project, boundary = native_world
+    head = boundary.addr
+    calls = []
+    original = cache.deepcopy
+
+    def observe(value, memo=None):
+        if isinstance(value, dict):
+            calls.append(set(value))
+        return original(value, memo)
+
+    monkeypatch.setattr(cache, "deepcopy", observe)
+    with cache.native_import_request_8616():
+        first = _select(project, boundary, frozenset({head}), (head, head), census_rows={})
+        assert first and first.prefix_rows == ((head, head),)
+        calls.clear()
+        full = _select(project, boundary, None, (head, head + 3), census_rows={})
+        assert full and not full.prefix_rows and len(full.blocks) == 2
+        assert len(calls) == 1
+        assert full.blocks[head] is not first.blocks[head]
+        object.__setattr__(full.blocks[head].instrs[0], "addr", -1)
+        again = _select(project, boundary, census_rows={})
+        assert again and again.blocks[head].instrs[0].addr == head
+        assert first.blocks[head].instrs[0].addr == head
+
+
+def test_terminal_growth_declines_cold_and_observable_clones(native_world, monkeypatch):
+    """Only an owned cache hit can bypass the final detachment."""
+    project, boundary = native_world
+    fetch = vex._census_raw_native_blocks_8616
+    with cache.native_import_request_8616():
+        cold, owned = vex._fetch_terminal_census_rows_8616(project, boundary, fetch)
+        assert cold and not owned
+        warm, owned = vex._fetch_terminal_census_rows_8616(project, boundary, fetch)
+        assert warm and owned and warm[0] is not cold[0]
+        supplied, owned = vex._fetch_terminal_census_rows_8616(project, boundary, lambda *_: cold)
+        assert supplied is cold and not owned
+        original = vex._copy_native_surface_8616
+        monkeypatch.setattr(vex, "_copy_native_surface_8616", lambda surface: original(surface))
+        for _ in range(2):
+            rows, owned = vex._fetch_terminal_census_rows_8616(project, boundary, fetch)
+            assert rows and not owned

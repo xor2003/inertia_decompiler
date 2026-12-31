@@ -1604,7 +1604,7 @@ class RawIRFunctionImportBundle8616:
 
 @cython.ccall
 def _import_x86_16_function_surface_8616(
-    project: object, function: object,
+    project: object, function: object, *, detached_hits: list[_X86_16ImportedSurface8616] | None = None,
 ) -> _X86_16ImportedSurface8616:
     """Reuse isolated native facts while retaining fresh proof and finishing work."""
     function = _native_import_boundary_8616(project, function)
@@ -1612,7 +1612,7 @@ def _import_x86_16_function_surface_8616(
         project, function, _lift_x86_16_function_surface_8616,
         producers=_native_import_producers_8616(),
         admit=_native_surface_copyable_8616,
-        clone=_copy_native_surface_8616,
+        clone=_copy_native_surface_8616, detached_hits=detached_hits,
     )
 
 
@@ -2495,7 +2495,9 @@ def build_x86_16_ir_function_artifact_identity_stable_8616(
     return artifact
 
 
-def _census_raw_native_blocks_8616(project: object, function: object) -> object:
+def _census_raw_native_blocks_8616(
+    project: object, function: object, *, detached_hits: list[_X86_16ImportedSurface8616] | None = None,
+) -> object:
     """Expose unchanged raw blocks only under the canonical census producers.
 
     Census imports skip entry discharge. Their finalizer adds annotations and
@@ -2509,7 +2511,9 @@ def _census_raw_native_blocks_8616(project: object, function: object) -> object:
         offered is not required for offered, required in builtins.iter(zip(current, canonical, strict=True))
     ):
         return None
-    return _import_x86_16_function_surface_8616(project, function).blocks
+    if detached_hits is None:
+        return _import_x86_16_function_surface_8616(project, function).blocks
+    return _import_x86_16_function_surface_8616(project, function, detached_hits=detached_hits).blocks
 
 
 @cython.ccall
@@ -3050,3 +3054,23 @@ def apply_x86_16_vex_ir_artifact(project: object, codegen: object) -> cython.bin
 
 # Producer identities authenticate a block-preserving canonical finishing path.
 _CANONICAL_CENSUS_FINISHING_PRODUCERS_8616 = _census_finishing_producers_8616()
+
+_CANONICAL_RAW_CENSUS_FETCH_8616 = _census_raw_native_blocks_8616
+_CANONICAL_RAW_CLONE_OWNERS_8616 = (
+    request_native_surface_8616, deepcopy, _native_import_producers_8616, *_native_import_producers_8616(),
+)
+
+
+def _fetch_terminal_census_rows_8616(
+    project: object, boundary: object, fetch: Callable[[object, object], tuple[IRBlock, ...] | None],
+) -> tuple[tuple[IRBlock, ...] | None, bool]:
+    """Identify a fresh canonical cache clone, never a cold lift or a replacement callback."""
+    canonical = _CANONICAL_RAW_CLONE_OWNERS_8616
+    owners = (request_native_surface_8616, deepcopy, _native_import_producers_8616, *_native_import_producers_8616())
+    if (fetch is not _CANONICAL_RAW_CENSUS_FETCH_8616 or fetch is not _census_raw_native_blocks_8616
+            or len(owners) != len(canonical)
+            or any(current is not expected for current, expected in zip(owners, canonical, strict=True))):
+        return fetch(project, boundary), False
+    hits: list[_X86_16ImportedSurface8616] = []
+    rows = cast(tuple[IRBlock, ...] | None, _census_raw_native_blocks_8616(project, boundary, detached_hits=hits))
+    return rows, len(hits) == 1 and hits[0].blocks is rows

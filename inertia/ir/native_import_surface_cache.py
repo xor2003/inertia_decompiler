@@ -104,7 +104,7 @@ class _CensusProjection:
     pinned: object
     blocks: object
     complete_inventory: cython.bint
-    prefix_rows: object
+    prefix_rows: tuple[tuple[int, int], ...]
 
 
 def _projection_covers_8616(
@@ -129,7 +129,7 @@ def _projection_covers_8616(
 def _select_census_rows_8616(
     blocks: object, selected_blocks: object,
     terminal: object,
-) -> object:
+) -> tuple[dict[int, IRBlock], tuple[tuple[int, int], ...]]:
     """Choose raw row references before allocating any detached graph."""
     selected = blocks if selected_blocks is None else {
         addr: block for addr, block in builtins.iter(blocks.items()) if addr in selected_blocks
@@ -292,6 +292,33 @@ def _detach_census_selection_8616(
     return detached, work_units
 
 
+def _publish_census_rows_8616(
+    projection: _CensusProjection, selected_blocks: object, terminal: object,
+    census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None,
+    fresh: tuple[dict[int, IRBlock], tuple[tuple[int, int], ...]] | None,
+) -> tuple[dict[int, IRBlock], tuple[tuple[int, int], ...], int]:
+    """Transfer the fresh clone's selection or detach private projection rows."""
+    if fresh is not None:
+        detached, prefixes = fresh
+        return detached, prefixes, len(detached)
+    selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
+    inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
+    prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
+    detached, copy_work = _detach_census_selection_8616(
+        projection, selected,
+        census_rows if terminal is None and not prefix_rows else None,
+    )
+    return detached, prefix_rows, copy_work
+
+
+def _index_census_rows_8616(rows: tuple[IRBlock, ...]) -> dict[int, IRBlock] | None:
+    """Refuse an oversized, unaddressed or ambiguous raw inventory."""
+    if len(rows) > _MAX_BLOCKS or any(type(row.addr) is not int for row in rows):
+        return None
+    blocks = {row.addr: row for row in rows}
+    return blocks if len(blocks) == len(rows) else None
+
+
 def _request_native_census_blocks_8616(
     project: object,
     boundary: ExactFunctionRangeBoundary8616,
@@ -351,19 +378,26 @@ def _request_native_census_blocks_8616(
     record = session.records.get(slot)
     projection = None if record is None else record.census
     work_units = 0
+    fresh: object = None
     if (projection is None or operator.ne(projection.key, before[0])
             or not _projection_covers_8616(projection, selected_blocks, terminal)):
-        rows = fetch(project, boundary)
+        # A growing terminal selection can consume the raw cache hit's own
+        # detached graph. Keep the private projection independently copied.
+        if terminal is not None and census_rows is not None and projection is not None:
+            from .vex_import import _fetch_terminal_census_rows_8616
+
+            rows, detached_hit = _fetch_terminal_census_rows_8616(project, boundary, fetch)
+        else:
+            rows = fetch(project, boundary)
+            detached_hit = False
         if rows is None or direct_evidence_deadline_expired_8616(project):
             return None
         after = _source_key_8616(project, boundary, authorities)
         record = session.records.get(slot)
         if after is None or operator.ne(before[0], after[0]) or record is None:
             return None
-        if len(rows) > _MAX_BLOCKS or any(type(row.addr) is not int for row in iter(rows)):
-            return None
-        blocks = {row.addr: row for row in iter(rows)}
-        if operator.ne(len(blocks), len(rows)):
+        blocks = _index_census_rows_8616(rows)
+        if blocks is None:
             return None
         if projection is None and not retain_cold_projection:
             # A terminal chained proof already owns its returned blocks locally.
@@ -372,6 +406,7 @@ def _request_native_census_blocks_8616(
             work_units = len(rows)
         else:
             selected, prefix_rows = _select_census_rows_8616(blocks, selected_blocks, terminal)
+            fresh = (selected, prefix_rows) if detached_hit else None
             private_rows, stored_prefixes, growth_work = _grow_census_projection_8616(
                 projection, after[0], blocks, selected, prefix_rows)
             if direct_evidence_deadline_expired_8616(project):
@@ -383,12 +418,8 @@ def _request_native_census_blocks_8616(
             _retain_8616(session, slot, replace(record, census=projection))
             # Index every raw block header, but copy only the rows not already private.
             work_units = len(rows) + growth_work
-    selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
-    inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
-    prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
-    detached, copy_work = _detach_census_selection_8616(
-        projection, selected,
-        census_rows if terminal is None and not prefix_rows else None,
+    detached, prefix_rows, copy_work = _publish_census_rows_8616(
+        projection, selected_blocks, terminal, census_rows, fresh,
     )
     work_units += copy_work
     if direct_evidence_deadline_expired_8616(project):
@@ -628,6 +659,12 @@ def _retain_8616(
     session.records[slot] = record
 
 
+def _note_surface_hit_8616(hits: list[Any] | None, result: object, private: object) -> None:
+    """Identify the exact returned cache clone to a caller checking its copy producer."""
+    if hits is not None and result is not private:
+        hits.append(result)
+
+
 @cython.ccall
 def request_native_surface_8616(
     project: object,
@@ -637,6 +674,7 @@ def request_native_surface_8616(
     producers: object,
     admit: Callable[[T, ExactFunctionRangeBoundary8616], cython.bint],
     clone: Callable[[T], T] = deepcopy,
+    detached_hits: list[T] | None = None,
 ) -> T:
     """Reuse private fact copies only; the caller always reruns proof and finishing.
 
@@ -676,6 +714,7 @@ def request_native_surface_8616(
                 result = clone(cast(T, record.surface))
                 if not direct_evidence_deadline_expired_8616(project):
                     _retain_8616(session, slot, record)
+                    _note_surface_hit_8616(detached_hits, result, record.surface)
                     return result
     result = importer(project, function)
     if before is None or direct_evidence_deadline_expired_8616(project) or not admit(result, boundary):
