@@ -7505,7 +7505,16 @@ def _crossing_producers_8616(ctx: _PathCensusContext8616) -> tuple[object, ...]:
     from . import real16_nested_return as nested
 
     return (*producers, _callee_effects_8616, nested.nested_leaf_return_failure_8616,
-            nested._frame_holds_continuation_8616, nested._native_leaf_frame_8616)
+            nested._frame_holds_continuation_8616, nested._native_leaf_frame_8616,
+            nested._apply_leaf_8616, _nested_parent_8616)
+
+
+def _nested_parent_8616(ctx: _PathCensusContext8616) -> IRInstr | None:
+    """Identify the outer CALL that owns this freshly authenticated inner frame."""
+    if ctx.feasibility_parent is not None:
+        return ctx.feasibility_parent
+    row = ctx.crossing_row
+    return None if row is None else row[1]
 
 
 def _nested_crossing_bound_8616(
@@ -7516,9 +7525,9 @@ def _nested_crossing_bound_8616(
     prior = settled.nested_frame
     if frame is None:
         return prior is None
+    parent = _nested_parent_8616(ctx)
     return (prior is not None and prior.artifact is frame.artifact
-            and ctx.feasibility_parent is not None
-            and settled.context.feasibility_parent is ctx.feasibility_parent
+            and parent is not None and settled.context.feasibility_parent is parent
             and (prior.ss, prior.sp, prior.ip) == (frame.ss, frame.sp, frame.ip))
 
 
@@ -7595,7 +7604,7 @@ def _settled_feasibility_callee_8616(
     boundary = callee.coverage.boundary
     # Keep distinct input states for the same interior CALL reached
     # from different parents, still checking the actual caller below.
-    key = caller if ctx.nested_leaf_frame is None else ctx.feasibility_parent
+    key = caller if ctx.nested_leaf_frame is None else _nested_parent_8616(ctx)
     entry = traversal_feasibility_crossing_8616(key, callsite_addr, callee_artifact)
     if entry is None:
         return None
@@ -7618,13 +7627,19 @@ def _settled_feasibility_callee_8616(
     return settled
 
 
-def _ordinary_leaf_writes_8616(ctx: _PathCensusContext8616) -> tuple[tuple[int, int], ...] | None:
-    """Exclude implicit stores, services and nested effects from ordinary replay."""
+def _ordinary_leaf_writes_8616(
+    ctx: _PathCensusContext8616, nested_start: int | None = None,
+) -> tuple[tuple[int, int], ...] | None:
+    """Retain explicit stores of this leaf only, excluding all earlier parent stores."""
     writes = ctx.scratch_writes
     if (writes is None or len(writes) != ctx.checked_stores or ctx.service_consumptions
-            or ctx.nested_leaf_frame is not None or ctx.failures):
+            or ctx.failures):
         return None
-    return tuple(writes)
+    if ctx.nested_leaf_frame is None:
+        return tuple(writes) if nested_start is None else None
+    if nested_start is None or not 0 <= nested_start <= len(writes):
+        return None
+    return tuple(writes[nested_start:])
 
 
 def _materialized_leaf_exits_8616(
@@ -7638,7 +7653,7 @@ def _materialized_leaf_exits_8616(
     """
     writes = settled.ordinary_writes
     if (writes is None or ctx.materialized_leaf is not settled.callee
-            or ctx.nested_leaf_frame is not None or ctx.feasibility_parent is not None
+            or ctx.feasibility_parent is not None or not _nested_crossing_bound_8616(ctx, settled)
             or len(settled.exits) != len(settled.callee.blocks)):
         return None
     ctx.work_units += len(writes) + len(settled.exits) + 1
@@ -7674,7 +7689,7 @@ def _scratch_leaf_spans_8616(
 def _settle_feasibility_crossing_8616(
     ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
     instruction: IRInstr, seed: _PathState8616, reconciled: _PathState8616,
-    exits: object,
+    exits: object, *, nested_start: int | None = None,
 ) -> None:
     """Record one applied crossing with private copies of everything it retains."""
     from .segment_call_preservation import settle_feasibility_crossing_8616
@@ -7703,7 +7718,7 @@ def _settle_feasibility_crossing_8616(
             _PathState8616(dict(reconciled.registers), reconciled.memory.copy(), reconciled.direction),
             fetched, retained,
             _crossing_producers_8616(ctx), ctx.nested_leaf_frame,
-            _ordinary_leaf_writes_8616(ctx),
+            _ordinary_leaf_writes_8616(ctx, nested_start),
         ),
     )
 

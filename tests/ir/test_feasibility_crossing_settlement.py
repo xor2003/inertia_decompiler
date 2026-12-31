@@ -236,10 +236,10 @@ def test_nested_leaf_replays_bytes_already_protected_by_caller(monkeypatch: pyte
     simulate = owner._callee_effects_8616
     simulations = []
 
-    def observe(ctx, proof, seed):
+    def observe(ctx, proof, seed, **kwargs):
         if proof.callee.coverage.artifact.function_addr == 0x1020:
             simulations.append(seed)
-        return simulate(ctx, proof, seed)
+        return simulate(ctx, proof, seed, **kwargs)
 
     monkeypatch.setattr(owner, "_callee_effects_8616", observe)
     first, second = dict(registers), dict(registers)
@@ -341,3 +341,63 @@ def test_actual_leaf_requires_full_transfer_before_same_seed_replay(calls_with_p
         changed["ax"] = changed.get("ax", 0) ^ 1
         transfer(replace(crossing.seed, registers=changed))
         assert len(simulations) == 2
+
+
+def test_nested_transfer_requires_the_exact_outer_call_frame_and_store_slice(
+    calls_with_pending_helper, monkeypatch,
+):
+    """Reusing a nested return must protect inner writes and keep outer stores separate."""
+    binding, instruction, registers, memory = _first_consult(monkeypatch, calls_with_pending_helper)
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        assert binding(instruction, dict(registers), memory.copy())
+        crossing, = traversal.feasibility_crossings.values()
+        frame = owner.NestedLeafFrame8616(crossing.callee, 1, 2, 3)
+        scratch = replace(crossing.context, nested_leaf_frame=frame, feasibility_parent=instruction,
+                          checked_stores=2, scratch_writes=[(0x1100, 1), (0x1200, 2)])
+        nested = replace(crossing, context=scratch, nested_frame=frame, ordinary_writes=((0x1200, 2),))
+        ctx = replace(scratch, feasibility_parent=None, crossing_row=(_block_of(binding, instruction), instruction, None),
+                      checked_stores=0, scratch_writes=None, materialized_leaf=crossing.callee, manifest={(0x1100, 1)})
+        assert owner._nested_crossing_bound_8616(ctx, nested)
+        assert not owner._nested_crossing_bound_8616(replace(ctx, crossing_row=None), nested)
+        assert not owner._nested_crossing_bound_8616(
+            replace(ctx, crossing_row=(ctx.crossing_row[0], replace(instruction), None)), nested,
+        )
+        assert not owner._nested_crossing_bound_8616(replace(ctx, nested_leaf_frame=replace(frame, sp=4)), nested)
+        assert owner._ordinary_leaf_writes_8616(scratch) is None
+        assert owner._ordinary_leaf_writes_8616(scratch, 1) == nested.ordinary_writes
+        assert owner._ordinary_leaf_writes_8616(replace(scratch, checked_stores=3), 1) is None
+        assert owner._materialized_leaf_exits_8616(ctx, nested) == nested.exits
+        assert ctx.checked_stores == 1
+        ctx.manifest.add((0x1201, 1))
+        assert owner._materialized_leaf_exits_8616(ctx, nested) is None
+        assert ctx.checked_stores == 1
+
+
+def test_actual_nested_leaf_rechecks_seeds_after_ordinary_materialization(monkeypatch):
+    """A real far-return leaf runs once ordinarily and again on any changed entry."""
+    from tests.ir.test_raw_callee_scoped_call_chain import _calls_with_helper_8616
+
+    world = _calls_with_helper_8616(bytes.fromhex("e80d00 c3"), leaf=bytes.fromhex("5b 0e 53 cb"), branch=True)
+    binding, instruction, registers, memory = _first_consult(monkeypatch, world, prepared=True)
+    ctx = replace(binding.ctx, materialized_leaf=None, raw_facts=set(), normalized_facts=set(),
+                  classified_facts=set(), materialized_facts=set())
+    simulations = _count_callee_simulations(monkeypatch)
+
+    def cross(inputs):
+        output = dict(inputs)
+        overlay = memory.copy()
+        assert owner._cross_call_8616(
+            ctx, binding.artifact, _block_of(binding, instruction), instruction, output, overlay,
+        ) is None
+        return output, overlay
+
+    with segment_call_dependency_traversal_scope_8616():
+        assert binding(instruction, dict(registers), memory.copy())
+        simulations.clear()
+        first = cross(registers)
+        assert len(simulations) == 2
+        assert ctx.materialized_leaf is not None
+        assert cross(registers) == first
+        assert len(simulations) == 3
+        cross(dict(registers, di=0x1234))
+        assert len(simulations) == 5

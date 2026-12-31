@@ -314,7 +314,7 @@ def _apply_leaf_8616(
     instruction: IRInstr, registers: dict[str, int], memory: PathMemory8616,
     direction: bool | None, returned_state: domain._PathState8616 | None,
 ) -> domain.Real16InvocationFailure8616 | None:
-    """Only scratch simulation may reuse detached exits. Reconcile every crossing."""
+    """Reconcile every crossing. Ordinary reuse also requires a fully materialized leaf."""
     seed = domain._PathState8616(dict(registers), memory.copy(), direction)
     caller = proof.caller.artifact
     scratch = ctx.feasibility_parent is not None
@@ -323,7 +323,11 @@ def _apply_leaf_8616(
         # Keep the incoming state independent of the simulation and of the
         # caller memory that exit reconciliation will modify in place.
         initial = domain._PathState8616(dict(registers), memory.copy(), direction) if scratch else seed
-        result = domain._callee_effects_8616(ctx, proof, seed)
+        nested_start = ctx.checked_stores
+        result = domain._callee_effects_8616(
+            ctx, proof, seed, caller=None if scratch else caller,
+            instruction=None if scratch else instruction,
+        )
         if isinstance(result, domain.Real16InvocationFailure8616):
             return result
         returns, exits = result
@@ -341,5 +345,7 @@ def _apply_leaf_8616(
     if failure is None:
         memory.initial_device_environment_sha256 = None
         if scratch and settled is None:
-            domain._settle_feasibility_crossing_8616(ctx, proof, caller, instruction, initial, seed, exits)
+            domain._settle_feasibility_crossing_8616(
+                ctx, proof, caller, instruction, initial, seed, exits, nested_start=nested_start,
+            )
     return failure
