@@ -12430,3 +12430,25 @@ At the end the proof for 0x22b1 remains unavailable. Next isolate
 the first lost call-input observation between the first two TV
 collections. Check the remaining deadline and projection identities
 at each collection before drawing conclusions from the late refusal.
+
+### GP102, 31 December 2026, call evidence revoked during tail validation
+
+6b481f101 closes the warm/cold discrepancy on a declared CALL after
+expiry or withdrawal. Reproduce in tests/lowering with
+test_scoped_call_rescue_regeneration_contract.py -k warm_tail.
+The universal path keeps its fast lookup. Scoped entries revalidate
+the call inputs and retain no context or authority in the new key fields.
+
+The GP99 SIMPLE run (0x2291, opt-in 20 s rescue, timeout 120 s) still
+returns 4 in 120.65 s. Partial C retains classify(7), sum_to(6),
+switch_fold(2), classify(-4) and classify(0) as scalar calls.
+Structuring rejects all five inputs. After regeneration the binding
+checks 5/5, then postprocess rejects 0x229b and 0x22a6 with two invalid
+inputs. This stage changed from conditional in GP101 to failed here.
+The later position_unproven at 0x22b1 does not explain the earlier loss.
+No speedup or acceptance claimed. Next capture the first typed reason
+per input in validation_call_stack_inputs at observation time, including
+remaining authority lifetime and whether the solved artifact still
+matches. Separate expiration from a changed proof before optimizing.
+Keep the same budgets and warm/cold controls. Logs in
+.cache/agent-tool-output/cov-1224/gp102/bl-{times,out,err}.

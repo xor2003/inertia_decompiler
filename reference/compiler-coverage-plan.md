@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP102 Scoped call proof lifetime in tail summaries, 31 December 2026
+
+6b481f101 separates scoped and universal boundary entries. A live
+publication requires validation before cache reuse. Only the counts,
+typed issues and bound and transfer sites extend the key. A miss reuses
+the observation from this collection. No instruction or compiler filter.
+
+On the declared CALL fixture, both expiry and withdrawal used to return
+a cached success while a cold lookup reported invalid input and a missing
+argument at 0x1023. Both controls failed in 9.63 s before the repair.
+They pass with restored authority too (source 11.40 s, installed 12.02 s).
+The native cache and regeneration selection passed 16 in 34.31 s.
+Scoped lint passed. The 58 existing ty diagnostics in tail_validation.py
+were unchanged after normalizing locations. The HANDOFF 286/386 smoke
+selection passed 1349 in 42.15 s with two opt-in cases deselected.
+This checks lifting only. Evidence in .cache/agent-tool-output/cov-1224/gp102.
+
+BITNBR bitfield_neighbors@msc51-small passed full_program unconditional
+under DOS, original and rebuilt 255. Return (254), store and branch
+(both 2) mutations each produced behavior_failed. See .cache/gp102-dos.
+SIMPLE 0x2291 still exits 4 in 120.65 s. Structuring fails for five
+calls and postprocess now fails for two. See GP102 in known issues.
+
 ### GP101 Indirect leaf exit projections, 31 December 2026
 
 a02634d53 uses one freshly authenticated indirect projection to check
