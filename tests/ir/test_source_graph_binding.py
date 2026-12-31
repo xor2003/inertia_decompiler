@@ -991,3 +991,27 @@ def test_leaf_value_has_no_pending_dependencies() -> None:
     encoder.prepare((parent, leaf))
     assert encoder._value(leaf) == 0
     assert encoder._value(parent) == 1
+
+
+def test_prepared_values_do_not_reenter_lazy_builders(monkeypatch) -> None:
+    """A prepared value graph needs no recursive build, even with shared indices."""
+    source = _load_source_graph_binding_source_lane()
+    encoder_type = source._SourceGraphEncoder8616
+    leaf = IRValue(MemSpace.CONST, const=7, size=2)
+    left = replace(leaf, index=leaf)
+    right = replace(left, index=replace(leaf))
+    lazy = encoder_type()
+    expected = [lazy._value(node) for node in (left, right, leaf)]
+    calls = []
+    original = encoder_type._intern_node
+
+    def watch(self, node, build):
+        calls.append(node)
+        return original(self, node, build)
+
+    monkeypatch.setattr(encoder_type, "_intern_node", watch)
+    prepared = encoder_type()
+    prepared.prepare((left, right, leaf))
+    assert [prepared._value(node) for node in (left, right, leaf)] == expected
+    assert prepared.records == lazy.records
+    assert not calls

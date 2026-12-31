@@ -299,8 +299,11 @@ class _SourceGraphEncoder8616:
     @cython.ccall
     def _encode_ready(self, node: object) -> None:
         """Build a shallow record after all of its child identities are bound."""
-        if (type(node) is IRValue or type(node) is IRBinaryValue
-                or type(node) is IRAddress or type(node) is IRCondition):
+        if type(node) is IRValue:
+            # prepare already checked identity and cycles and bound all children.
+            self._pinned.append(node)
+            self._store_record(id(node), self._value_record(node))
+        elif type(node) is IRBinaryValue or type(node) is IRAddress or type(node) is IRCondition:
             atom: IRAtom = node
             self._atom(atom)
         elif type(node) is IRBlock:
@@ -407,7 +410,6 @@ class _SourceGraphEncoder8616:
     ) -> cython.longlong:
         """Encode one owned node structurally, interning equal subtrees."""
         memoized: object
-        node_id: object
         identity = id(node)
         memoized = self._identity.get(identity)
         if memoized is not None:
@@ -422,6 +424,12 @@ class _SourceGraphEncoder8616:
             record: _SourceRecord8616 = build()
         finally:
             self._visiting.discard(identity)
+        return self._store_record(identity, record)
+
+    @cython.ccall
+    def _store_record(self, identity: object, record: _SourceRecord8616) -> cython.longlong:
+        """Publish one fully validated shallow record and its pinned identity."""
+        node_id: object
         key = _record_key_8616(record, self._field_orders)
         node_id = self._interned.get(key)
         if node_id is None:
@@ -580,33 +588,36 @@ class _SourceGraphEncoder8616:
         bound = self._identity.get(id(node))
         if bound is not None:
             return bound
-        def build() -> _SourceRecordPair8616:
-            space = self._enum("IRValue", "space", node.space, MemSpace)
-            name = self._str_or_none("IRValue", "name", node.name)
-            offset = self._int("IRValue", "offset", node.offset)
-            const = self._int_or_none("IRValue", "const", node.const)
-            size = self._int("IRValue", "size", node.size)
-            version = self._int_or_none("IRValue", "version", node.version)
-            expr = self._str_tuple_or_none("IRValue", "expr", node.expr)
-            index = self._value_or_binary_or_none(node.index)
-            index_shift = self._int("IRValue", "index_shift", node.index_shift)
-            memory_access_size = self._int_or_none(
-                "IRValue", "memory_access_size", node.memory_access_size
-            )
-            memory_access_insn = self._int_or_none(
-                "IRValue", "memory_access_insn", node.memory_access_insn
-            )
-            source_tmp = self._int_or_none(
-                "IRValue", "source_tmp", node.source_tmp
-            )
-            call_output = self._call_output_or_none(node.call_output)
-            active_unary = self._active_unary_or_none(node.active_unary)
-            return _NAMES_VALUE_8616, (
-                active_unary, call_output, const, expr, index, index_shift,
-                memory_access_insn, memory_access_size, name, "value", offset,
-                size, source_tmp, space, version,
-            )
-        return self._intern_node(node, build)
+        return self._intern_node(node, lambda: self._value_record(node))
+
+    @cython.ccall
+    def _value_record(self, node: IRValue) -> _SourceRecordPair8616:
+        """Validate all value fields for both prepared and lazy graph traversal."""
+        space = self._enum("IRValue", "space", node.space, MemSpace)
+        name = self._str_or_none("IRValue", "name", node.name)
+        offset = self._int("IRValue", "offset", node.offset)
+        const = self._int_or_none("IRValue", "const", node.const)
+        size = self._int("IRValue", "size", node.size)
+        version = self._int_or_none("IRValue", "version", node.version)
+        expr = self._str_tuple_or_none("IRValue", "expr", node.expr)
+        index = self._value_or_binary_or_none(node.index)
+        index_shift = self._int("IRValue", "index_shift", node.index_shift)
+        memory_access_size = self._int_or_none(
+            "IRValue", "memory_access_size", node.memory_access_size
+        )
+        memory_access_insn = self._int_or_none(
+            "IRValue", "memory_access_insn", node.memory_access_insn
+        )
+        source_tmp = self._int_or_none(
+            "IRValue", "source_tmp", node.source_tmp
+        )
+        call_output = self._call_output_or_none(node.call_output)
+        active_unary = self._active_unary_or_none(node.active_unary)
+        return _NAMES_VALUE_8616, (
+            active_unary, call_output, const, expr, index, index_shift,
+            memory_access_insn, memory_access_size, name, "value", offset,
+            size, source_tmp, space, version,
+        )
 
     def _binary(self, node: IRBinaryValue) -> cython.longlong:
         """Intern one ``IRBinaryValue`` with both operand children."""
