@@ -12677,3 +12677,16 @@ proof (394 ms) and application (207 ms). These times overlap the 921 ms
 of canonical source encoding. GP113 targets encoding only. Trace the
 callers of those 19 projections within one premise observation next.
 Preserve the post-simulation, source drift and table mutation checks.
+
+### GP114, 31 December 2026, indirect projections during the SIMPLE premise
+
+8a168aa1e. GP100 live receipt and census summary unchanged. GP99 SIMPLE
+is still partial after postprocess lost the call evidence at 102401.77.
+See gp114/trace.py, trace.err, after.err and verified-times. The first
+two traces distinguish the four removed byte-copy queries from eleven
+closure checks and four independent return-row projections that remain.
+Reconciliation follows simulation and must reauthenticate the callee.
+The two late caller sites each run feasibility and crossing. Profile
+the late invocation prefix extension and the preserved-register checks
+before trying to share any more callee work. Byte-copy selection confers
+no branch authority. Keep the jump-table mutation controls.

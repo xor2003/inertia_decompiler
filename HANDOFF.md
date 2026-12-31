@@ -327,10 +327,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
    still needs the other eleven results. GP98 restores all five
    scalar calls after expiry and regeneration in Borland SIMPLE
-   0x2291. GP112 reopens all five twice. Structuring conditional.
+   0x2291. GP114 reopens all five twice. Structuring conditional.
    The baseline has live proof, then postprocess fails after expiry
-   (exit 4 in 94.41 s, regressed from GP111 conditional exit 5).
-   See GP112 in known-issues.md for 0x225a closure timings. Preserve budgets.
+   (exit 4 in 88.38 s). See GP114 in known-issues.md for the 15
+   remaining projections and trace. Keep the existing budgets.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

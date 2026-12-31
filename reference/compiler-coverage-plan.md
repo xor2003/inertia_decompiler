@@ -30,6 +30,35 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP114 Indirect callee byte selection, 31 December 2026
+
+The GP100 SIMPLE tail-premise trace separated 19 indirect projections
+into eleven segment closure checks, four native copy selections and
+four return-row checks. In the same synchronous authenticated call
+consumption, an indirect view on the exact callee, scope, source and
+boundary can copy all raw blocks instead of deriving a reachability
+subset for copying. That selection cannot establish control flow.
+Standalone calls still require their projection. The simulator must
+independently validate reachable blocks, return rows and exit effects.
+
+The focused test was red in 6.71 s and green in 6.76 s. The instrumented
+source replay retained the same receipt and census summary. The four
+copy projections disappeared and all fifteen other checks remained.
+See trace.err and after.err in .cache/agent-tool-output/cov-1224/gp114.
+Scope lint and ty remain red with unchanged diagnostics.
+
+8a168aa1e. Native selection 160 passed in 105.53 s, installed subset
+seven passed in 15.50 s. The GP100 installed premise probe retained
+the GP113 receipt and census summary. Prefix 23.57 s, premise 3.42 s
+(previously 25.90 and 3.78 s). The same GP99 Borland SIMPLE replay
+took 88.38 s (previously 93.17 s). Structuring conditional, postprocess
+failed, exit 4. Five scalar calls and arguments match simple_control.c.
+First expired capture at 0x229b, wall 102401.77, 0.64 s late. Render
+refresh still rejects lost BP-9 and BP-10 writes. No new acceptance.
+
+BITNBR full_program unconditional passed in .cache/gp114-dos, 255/255.
+Return 254, store 2 and branch 2 all produced behavior_failed.
+
 ### GP113 Direct interning of prepared IR values, 31 December 2026
 
 897e29159 uses the graph traversal's existing dependency and cycle
