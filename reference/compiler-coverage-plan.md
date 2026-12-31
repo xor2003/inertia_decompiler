@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP88–89 Guarded CS table diagnostics, 31 December 2026
+
+134e2e262 rechecks the unsigned guard against the final instruction
+partition. A recovered arm can bypass the guard or enter its branch
+without the comparison. Both now refuse. Repeated words remain legal.
+
+92992b66e adds an opt-in diagnostic shared by declared functions. Run
+`python -m tools.dev.repro_entry_projection EXE DECLARATION HEAD --switch-dispatch`.
+Each index starts with CS, the guarded register and declared memory.
+The native IR must reproduce the corresponding word's destination.
+A single unknown or conflicting target withholds the entire map.
+
+MS C DENSW.EXE at 0x1f60, under the GP85 supplemental observation,
+reproduced 12/12 destinations (0x1f71 through 0x1fb3 in steps of six)
+at 0x1fcd in 3.73 s including startup. The frozen declaration refused
+at index zero in 3.66 s with dispatch_target_unknown. Both ordinary
+control-only projections still succeeded in 6.83 s combined.
+This does not establish the incoming state at dispatch. Prove the
+prefix preserves the table and reaches the guard with the right CS,
+then carry distinct successors and the default through validation.
+
+The 57.72 s DOS run still failed at main (0x1ff0). Call 0x2018
+lacks a preservation proof. Both dispatch tail checks were conditional
+and unchanged, with only 37 and -1 emitted. MS C BITNBR passed the
+unconditional full cycle again (255/255) and rejected all three DOS
+mutations (return 254, store 2, branch 2). No new accepted cell.
+
 ### GP87 Relative jumps after a probe in a declared switch, 31 December 2026
 
 56628ffd4 replays independently complete CALL preservation records from

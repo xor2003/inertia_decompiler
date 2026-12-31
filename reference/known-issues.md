@@ -12145,3 +12145,18 @@ Evidence under .cache/agent-tool-output/cov-1224/gp87 (log, red2,
 test, private, installed, compiled-1f60.json, compiled-1ff0.json, cell,
 dos-control) and .cache/gp87-dos. Both source and compiled selections
 passed 110 tests, scoped lint and owner ty passed. No broad gates.
+
+### GP88–89, 31 December 2026, guarded table coverage
+
+See the plan for the CLI and exact DENSW refusal. The diagnostic
+checks individual transfers under declared bytes. Keep main blocked
+until all arm effects and incoming state are proved. The frozen input
+still lacks the table bytes.
+
+Evidence under .cache/agent-tool-output/cov-1224. GP88 (gp88/red,
+test, private, installed) went from two guard failures to 25 focused
+and 102 installed passes. GP89 (gp89/red, redcli, try, test, native,
+installed, native-{captured,original}.json, 1f60.json, cell, dos-control)
+passed 115 tests in source and installed runs. Scoped lint passed.
+The 15 scoped ty diagnostics match the baseline after normalizing line
+numbers. DOS artifacts are under .cache/gp89-dos. No broad gates.

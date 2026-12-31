@@ -318,8 +318,11 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP87 dense_switch@msc51-small. Use gp85/capture/declared-densw.json
+5. GP89 dense_switch@msc51-small. Use gp85/capture/declared-densw.json
    for the supplemental table input. The frozen input lacks those bytes.
+   Use repro_entry_projection --switch-dispatch for all guarded indices.
+   gp89/native-captured.json checks 12 destinations in 3.73 s. Prove
+   incoming memory and CS before consuming them as feasible edges.
    gp87/compiled-1f60.json verifies two control projections. The C is
    conditional on case zero. gp87/compiled-1ff0.json reproduces the
    callee_missing refusal at 0x2018 (11.58 s). Prove all reachable
