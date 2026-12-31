@@ -12867,3 +12867,10 @@ Clinic converted six blocks in gp133/probe-times.ail while the guarded
 graph has eight. The frontend must bind the full private partition and
 consume the replayed terminal table index before structuring. Recheck
 all six GP128 DOS inputs and preserve the separate invocation proof.
+
+GP134 closes the two missing SIMPLE arms from GP127–133 under
+the declaration. The original observed edge remains private to its
+invocation proof. The generated arms now agree on all six GP128
+DOS probes, including 0 and 3, under the full suite rebuild.
+See GP134 in the plan for controls. This does not certify universal
+entry semantics, cyclic dispatch, or the frozen DENSW table.

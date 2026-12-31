@@ -339,7 +339,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    GP129–130 checks dispatch independently of the observed word.
    GP131–132 binds that graph to native blocks and the default jump.
    GP133 records the terminal table index for each slot, including AX to BX exchange.
-   Clinic still consumes the singleton. See GP131 in known issues.
+   GP134 carries all four slots into private Clinic control. Borland
+   SIMPLE matches all six function inputs and full_program remains
+   conditional. Keep the GP128 vectors and GP134 negative controls.
+   The strict selector and declaration obligations are still open.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP134 Guarded switch branches reach generated C, 31 December 2026
+
+ea7bcec13. The private Clinic partition can consume the declared
+guarded graph when the singleton is its restriction, all relative
+obligations are covered, the guard dominates dispatch with no re-entry,
+and the terminal register keys are complete. Check the proof again at
+transport and handoff. Keep the original Function graph and invocation
+projection intact. The pre-SSA branch chain uses AIL-only labels above
+real-mode memory. No instruction is lifted there. The emitted function
+now has the zero, shared middle, double and default arms from SIMPLE.C.
+The test checks each key, the original singleton and stale arm refusal.
+
+Borland SIMPLE at 0x225a remains conditional (exit 5, 12.96 s).
+GP128 DOS vectors improved from 4/6 to 6/6 both for this isolated C
+and the fresh full-program C. Inputs 0,1,2,3,4,65535 returned
+10,21,22,6,65535,65530. The retained MS C control matched 6/6.
+The declared branches_loops@bc31-small run took 98.46 s. It retained
+all five value calls from main and passed full_program with exit
+255/255. The comparator rejected RET 254, STORE 4 and BRANCH 3.
+Suite exit 1, conditional. No strict acceptance change.
+
+Evidence in .cache/gp134-dos and .cache/agent-tool-output/cov-1224/gp134.
+158 scoped Cython tests passed in 32.58 s and two installed tests
+passed in 7.46 s with one third-party warning. The scoped lint and
+ty commands still fail on clinic_scoped_control.py with the same six
+Ruff and 45 ty diagnostics as before, none on the new module.
+
 ### GP133 Terminal register values for guarded dispatch, 31 December 2026
 
 d883759fd and 4a464c171. The guard distinguishes the compared word
