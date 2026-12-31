@@ -30,6 +30,30 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP87 Relative jumps after a probe in a declared switch, 31 December 2026
+
+56628ffd4 replays independently complete CALL preservation records from
+the unchanged native rows before applying the relative-jump proof to the
+conditional dispatch. A backward call which can wrap IP in a different
+selector window still refuses, as does a changed helper after discovery.
+
+MS C DENSW.EXE with the GP85 supplemental table observation. The original
+0x1f60 refusal was a missing CS-preservation record at 0x1f66 on the
+path to the pending relative jump at 0x1fc7. Both control projections now
+succeed (6.95 s total compiled probe). The worker produced C for 7 blocks
+and 45 bytes in 14.56 s. Structuring and postprocess both reported
+conditional, changed=false. The C has the observed arm (37) and the
+out-of-range result (-1). It does not implement the other eleven source
+results. The source loops over all twelve and checks 12 and -3 as well.
+Do not promote a single observed edge to a general switch or reuse it
+for all callers.
+
+The declared cell remains decompile_failed (55.97 s). At 0x1ff0 the
+0x2018 CALL to 0x1f60 still has callee_missing, so no scoped edge was
+admitted for 0x2033. No rebuilt DENSW or new matrix credit.
+MS C BITNBR passed unconditionally (255/255). DOS rejected all three
+mutations (return 254, store 2, branch 2).
+
 ### GP86 Reproduce declared IR failures with CLI setup, 31 December 2026
 
 92268d2b2 routes the entry projection, condition register and near-call

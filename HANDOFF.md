@@ -318,11 +318,12 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP85 dense_switch@msc51-small. Frozen input lacks table memory.
-   Use gp85/capture/declared-densw.json to reach the actual IR refusal
-   at 0x1f60. Check 0x1fc7 and the pending 0x1fca dispatch before main.
-   GP86 repro_entry_projection now matches CLI setup. See gp86/1f60.json
-   (4.95 s) and gp86/1ff0.json (11.45 s). Use the supplemental input.
+5. GP87 dense_switch@msc51-small. Use gp85/capture/declared-densw.json
+   for the supplemental table input. The frozen input lacks those bytes.
+   gp87/compiled-1f60.json verifies two control projections. The C is
+   conditional on case zero. gp87/compiled-1ff0.json reproduces the
+   callee_missing refusal at 0x2018 (11.58 s). Prove all reachable
+   dispatch arms before using the function for the whole loop.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).
