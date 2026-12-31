@@ -12769,3 +12769,14 @@ checks took 0.98–0.99 s. Inspect overlap between entry-premise and
 call-input traversal in a single tail summary before attempting reuse.
 Recheck live evidence at every independent validation boundary.
 See gp121/verified-times and gp121/verified-err.
+
+### GP122, 31 December 2026, SIMPLE tail checks still miss the deadline
+
+GP99 unchanged budget, gp122/verified-times. After three successful
+input checks at 107915.77, 107923.09 and 107927.16 the final collection
+reported capture_unavailable at 0x229b (-0.716 s). Input checks are now
+about half a second. The prerequisite still costs over two seconds per
+summary. The GP121 samples in the pre-change validation interval
+8.40–9.44 s relative to the third summary show scoped callee stack
+coordinate checks outside invocation admission. Reprofile the current
+owner before changing it. Preserve fresh checks for independent requests.

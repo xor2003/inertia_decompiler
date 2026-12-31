@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP122 One declared traversal per scoped summary, 31 December 2026
+
+edfcc00dd. GP121 diagnostic replay in a separate checkout placed a
+declared traversal around each of premise and argument collection.
+In all six nonempty pairs the five input verdicts matched a subset
+of the seven premise verdicts (gp122/overlap). The scoped summary
+now shares one traversal across these checks. Its lifetime ends before
+the remaining reports. Both owners still check their live authority.
+The universal path opens no new traversal.
+
+Logs under .cache/agent-tool-output/cov-1224/gp122. The focused caller
+regression went from two replays to one per collection. A warm collection
+replays again. A changed callee byte after the premise causes refusal.
+366 Cython tests passed, four frozen CMP16S tests skipped. Four installed
+tests passed. Scoped lint passed with 57 unchanged ty findings.
+
+GP99 SIMPLE input checks took 0.50–0.55 s before expiry versus GP121's
+0.98–0.99 s. Overall 79.87 s, exit 4. Five scalar calls survived. No
+overall speedup established. Structuring conditional, postprocess failed.
+BITNBR passed full_program unconditional in .cache/gp122-dos, 255/255.
+Return, store and branch controls failed behavior at 254, 2 and 2.
+No new accepted cell.
+
 ### GP121 Scoped call diagnostics within one AST observation, 31 December 2026
 
 7cda0d9d9. A sampled GP99 worker showed structured AST call diagnostics
