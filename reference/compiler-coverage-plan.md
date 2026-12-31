@@ -30,6 +30,34 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP128 DOS function vectors, 31 December 2026
+
+The original SIMPLE main calls switch_fold only with 2. Run both C
+translation units with explicit word inputs to exercise other arms.
+The diagnostic uses the existing compiler profile and DOS runner,
+includes each translation unit unchanged under a renamed main and
+initializes the generated runtime. Inputs share one process per vector.
+Use this for scalar functions with one word argument and a word result.
+Each output must echo its input in order. The saved comparison includes
+both source hashes. Exit 1 means a difference when comparison.json is
+present. A missing receipt is a harness error. No full-program credit.
+
+```sh
+case_dir=.cache/gp127-dos/branches_loops-bc31-small/case-000
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m tools.dev.repro_word_function_dos \
+  "$case_dir/SIMPLE.C" switch_fold "$case_dir/DSIMP01.C" sub_225a \
+  --profile bc31-small --out .cache/simple-switch-vector 0 1 2 3 4 65535
+```
+
+Choose a fresh output directory for each comparison. GP127 Borland
+SIMPLE failed 2/6 in 5.03 s. At input 0, 10 became 20. At input 3,
+6 became 23. The other four inputs matched. Borland classify/sub_2212
+matched all of 0, 1, 9, 10, 32767, 32768, 65532 and 65535 in 5.08 s.
+The 27 December MS C SIMPLE switch_fold/sub_119e matched all six inputs
+in 5.33 s using .cache/agent-tool-output/cov-1227/run-simple_control-msc51-small-s1/case-000.
+Receipts under .cache/agent-tool-output/cov-1224/gp128/check{1,2,3}.
+Scoped lint and ty passed. Twelve unit checks passed in 0.09 s.
+
 ### GP127 Both exits of a guarded switch, 31 December 2026
 
 c58acd27e. The frontend retains the out-of-range successor of the

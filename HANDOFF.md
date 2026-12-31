@@ -334,6 +334,8 @@ minute, red test, fix at the owning layer, green test, then the cell.
    in reference/known-issues.md before repeating the full run.
    GP127 binds both guard exits. Verify SIMPLE indices 0 and 3 before
    claiming complete switch recovery. See GP127 in known issues.
+   GP128 in the plan gives the 5 s DOS function probe. It reproduces
+   the missing arms at 0 and 3 and passes on the MS C control.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

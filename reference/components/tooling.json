@@ -61,6 +61,7 @@
     "tools/dev/tests/test_repro_condition_registers.py",
     "tools/dev/tests/test_repro_entry_projection.py",
     "tools/dev/tests/test_repro_near_call_stack_effect.py",
+    "tools/dev/tests/test_repro_word_function_dos.py",
     "tools/dev/tests/test_pytest_directory_cache.py",
     "tools/dev/tests/test_pytest_dynamic_schedule.py",
     "tools/dev/tests/test_pytest_inventory_check.py",

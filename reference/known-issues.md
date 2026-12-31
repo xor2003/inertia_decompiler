@@ -12833,3 +12833,11 @@ The original returns 10 for zero and doubles three. Retain these as
 controls for CFG recovery. The replay holds prefix memory fixed across
 indices. Do not publish those slots as universally reachable without a
 separate selector, input and table stability proof. GP126 remains open.
+
+GP128 confirmed both lost arms in Borland SIMPLE with a separate
+DOS driver. See the plan for the 5 s reproducer. At the declared
+boundary the entry-specific proof owns one observed edge. Clinic's
+private CFG consumes only that edge. Keep its scope intact and require
+independent evidence before offering the other successors. The two
+additional inputs are outside the declared invocation. Matching them
+is a generalization check, not a condition of that invocation alone.
