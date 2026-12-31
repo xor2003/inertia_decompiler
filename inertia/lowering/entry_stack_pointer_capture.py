@@ -483,6 +483,30 @@ def _retained_uses(captures: list[c.CAssignment]) -> tuple[EntryStackPointerUse8
     return cast(tuple[EntryStackPointerUse8616, ...], marker.uses)
 
 
+def _reproject_capture_use(
+    use: EntryStackPointerUse8616, source: IRFunctionArtifact, context: ScopedCallStackContext8616,
+    caller: Real16InvocationDomain8616 | None,
+) -> EntryStackPointerUse8616:
+    """Replace a stale declared projection only when both solves prove the same position.
+
+    Keep every other use intact for the ordinary current-source check. Neither
+    an old position nor the shared native caller alone authorizes the capture.
+    """
+    if not isinstance(use, ScopedCallPositionAuthority8616) or use.result.artifact is source:
+        return use
+    old = use.result
+    if old.context is None or old.carrier is not None or not old.context.same_declared_path(context):
+        return use
+    if old.proof is None or old.position_for(old.caller_scope, None) != old.proof:
+        return use
+    fresh = prove_scoped_call_stack_position_8616(
+        source, old.block_addr, old.instruction_index, caller, None, context=context,
+    )
+    if fresh.failure is not None or fresh.proof != old.proof:
+        return use
+    return ScopedCallPositionAuthority8616(fresh)
+
+
 def prepare_entry_stack_pointer_capture_8616(
     codegen: object, source: IRFunctionArtifact, uses: Iterable[EntryStackPointerUse8616],
     *, preferred_tmp_id: cython.longlong = -1,
@@ -516,6 +540,9 @@ def prepare_entry_stack_pointer_capture_8616(
     if retained is None:
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE)
     combined_uses = {*retained, *uses}
+    if scoped_context is not None and scoped_context.declared_calls:
+        combined_uses = {_reproject_capture_use(use, source, scoped_context, scoped_caller_scope)
+                         for use in combined_uses}
     if not combined_uses or not all(
             _use_is_current(source, use, scoped_context, scoped_caller_scope) for use in iter(combined_uses)):
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.SOURCE_CHANGED)

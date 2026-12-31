@@ -648,10 +648,100 @@ def test_selector_path_consumes_only_a_complete_root_replay(case):
     assert proof.path_binding is not None
     assert proof.path_binding.current(project)
     assert len(proof.path_binding.visits) == 4
+    binding = proof.path_binding
+    assert binding.balanced_near_call(0x1024, HEAD, 0x1027)
+    assert not binding.balanced_near_call(0x1024, HEAD, 0x1028)
+    assert not binding.balanced_near_call(0x1024, HEAD + 1, 0x1027)
+    damaged = replace(binding, frames=(*binding.frames[:-1], (40, 41)))
+    assert not damaged.balanced_near_call(0x1024, HEAD, 0x1027)
     block = census._callsite_block_8616(proof.root_link.artifact, 0x1024)
     projection = selector.selector_callsite_8616(proof, block, block.instrs[-1], HEAD, 0x1027)
     assert projection is not None
     assert selector.consume_declared_selector_cs_preservation_8616(project, projection)
+    from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
+    context = ScopedCallStackContext8616(chain_artifact=proof.root_link.artifact, declared_calls=(projection,))
+    assert context.same_declared_path(replace(context))
+    assert not context.same_declared_path(replace(context, chain_artifact=None))
+    assert not context.same_declared_path(replace(context, declared_calls=()))
     project.loader.memory.store(0x131E, b"\x90")
     assert not proof.path_binding.current(project)
     assert not selector.consume_declared_selector_cs_preservation_8616(project, projection)
+
+
+def test_scoped_frame_coordinates_do_not_change_universal_proof():
+    from inertia.alias.call_stack_positions import _call_coordinates
+    from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
+    from inertia.ir import declared_selector_invariant as selector
+    from inertia.ir.call_stack_coordinates import CallStackCoordinateRefusal8616, IRCallStackCoordinates8616
+    from inertia.ir.core import IRCallStackEffect8616
+    from inertia.semantics.call_stack_coordinate_source import CallStackCoordinateSource8616
+    from inertia.semantics.callsite_summary import CallsiteSummary8616
+
+    project, proof = _selector_path("loop")
+    block = census._callsite_block_8616(proof.root_link.artifact, 0x1024)
+    row = block.instrs[-1]
+    edge = selector.selector_callsite_8616(proof, block, row, HEAD, 0x1027)
+    context = ScopedCallStackContext8616(chain_artifact=proof.root_link.artifact, declared_calls=(edge,))
+    summary = CallsiteSummary8616(row.addr, HEAD, 0x1027, None, None, (), None, None, None)
+    coords = IRCallStackCoordinates8616(
+        row.addr, HEAD, 0x1027, 2, source=CallStackCoordinateSource8616(project, summary, row, block, None),
+        refusals=(CallStackCoordinateRefusal8616.CALLEE_STACK_EFFECT_UNPROVEN,),
+    )
+
+    def with_effect(coordinates):
+        return replace(row, call_stack_effect=IRCallStackEffect8616(stack_coordinates=coordinates))
+
+    assert _call_coordinates(with_effect(coords)) is None
+    assert context.declared_coordinates(with_effect(coords)) is coords
+    for changed in (replace(coords, return_frame_bytes=4), replace(coords, return_addr=0x1028),
+                    replace(coords, target_addr=HEAD + 2), replace(coords, refusals=()),
+                    replace(coords, net_sp_delta=2), replace(coords, callee_purged_bytes=2)):
+        assert context.declared_coordinates(with_effect(changed)) is None
+
+
+def test_declared_call_positions_survive_only_a_reproved_projection():
+    from inertia.alias.scoped_call_stack_positions import prove_scoped_call_stack_position_8616
+    from inertia.ir.ssa_function import build_x86_16_function_ssa
+    from inertia.lowering.entry_stack_pointer_capture import ScopedCallPositionAuthority8616, _reproject_capture_use
+    from inertia.lowering.scoped_call_overlay import effective_scoped_call_inputs_8616
+    from inertia.semantics.call_outputs import materialize_call_outputs_8616
+    from inertia.semantics.call_stack_effect_pipeline import CallSemanticProjection8616
+    from inertia.semantics.call_stack_effects import materialize_call_stack_effects_8616
+
+    project, _ = _selector_path("loop")
+    codegen = SimpleNamespace(project=project)
+    entry = pipeline.prepare_declared_entry_pipeline_8616(project, codegen, 0x1020)
+    assert isinstance(entry, pipeline.DeclaredEntryPipeline8616)
+    pipeline.retain_declared_entry_pipeline_8616(codegen, entry)
+    raw = entry.bundle.artifact
+
+    from inertia.semantics.callsite_summary import CallsiteSummary8616
+
+    summary = CallsiteSummary8616(0x1024, HEAD, 0x1027, "near", 1, (2,), None, None, None, push_arg_instruction_addrs=(0x1023,))
+
+    def regenerate():
+        effects = materialize_call_stack_effects_8616(raw, {0x1024: summary}, project=project)
+        outputs = materialize_call_outputs_8616(effects.function, {})
+        source = outputs.function
+        ssa = build_x86_16_function_ssa(source)
+        codegen._inertia_vex_ir_function_ssa = ssa
+        codegen._inertia_call_semantic_projection_8616 = CallSemanticProjection8616(raw, effects, outputs, ssa)
+        context, caller = effective_scoped_call_inputs_8616(codegen, source, None, None)
+        assert caller is entry.scope and context is not None
+        return source, context
+
+    previous, context = regenerate()
+    block = census._callsite_block_8616(previous, 0x1024)
+    index = next(i for i, row in enumerate(block.instrs) if row.op == "CALL")
+    result = prove_scoped_call_stack_position_8616(previous, block.addr, index, entry.scope, None, context=context)
+    assert result.failure is None
+    use = ScopedCallPositionAuthority8616(result)
+    current, second = regenerate()
+    assert previous is not current
+    fresh = _reproject_capture_use(use, current, second, entry.scope)
+    assert fresh is not use and fresh.position == use.position
+    assert fresh.result.artifact is current
+    assert _reproject_capture_use(use, current, second, replace(entry.scope)) is use
+    project.loader.memory.store(0x131E, b"\x90")
+    assert _reproject_capture_use(use, current, second, entry.scope) is use
+    assert second.call_deltas_for(entry.scope, current) is None

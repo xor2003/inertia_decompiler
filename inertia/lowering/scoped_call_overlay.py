@@ -38,6 +38,7 @@ from inertia.ir.declared_entry_pipeline import DeclaredEntryPipeline8616
 from inertia.ir.direct_evidence_deadline import deadline_reached_8616
 from inertia.ir.entry_domain_call_preservation import EntryDomainCallPreservation8616
 from inertia.ir.real16_invocation_domain import (
+    DeclaredFunctionEntryLink8616,
     Real16CallChainLink8616,
     Real16InvocationDomain8616,
     same_real16_entry_scope_8616,
@@ -368,6 +369,38 @@ def rescue_scoped_call_overlay_8616(
     return None
 
 
+def _declared_overlay(codegen: object, source: IRFunctionArtifact) -> ScopedCallStackOverlay8616 | None:
+    """Use an already completed root replay only on its original declared caller."""
+    boundary = cast(_OverlayCodegenBoundary8616, codegen)
+    pipeline = getattr(boundary, "_inertia_declared_entry_pipeline_8616", None)
+    if type(pipeline) is not DeclaredEntryPipeline8616:
+        return None
+    scope = pipeline.selector_scope
+    chain = pipeline.scope.chain
+    if (scope is None or scope.path_binding is None or scope.root_link is not chain):
+        return None
+    if (not isinstance(chain, DeclaredFunctionEntryLink8616)
+            or scope.project is not boundary.project or pipeline.scope.failure is not None):
+        return None
+    projection = getattr(boundary, "_inertia_call_semantic_projection_8616", None)
+    if not _solves_chain_bound_caller_8616(codegen, source, chain.artifact, projection):
+        return None
+    calls = tuple(edge for record in pipeline.view.proof.call_preservations
+                  if (edge := record.selector_projection) is not None and edge.scope is scope
+                  and scope.path_binding.balanced_near_call(edge.callsite_addr, edge.target_addr, edge.next_addr))
+    if not calls:
+        return None
+    context = ScopedCallStackContext8616(
+        chain_artifact=chain.artifact, chain_projection=projection, universal_transfers=True,
+        declared_caller=pipeline.scope, declared_calls=calls,
+    )
+    if context.call_deltas_for(pipeline.scope, source) is None:
+        return None
+    overlay = ScopedCallStackOverlay8616(context, pipeline.scope, source)
+    retain_scoped_call_overlay_8616(codegen, overlay)
+    return overlay
+
+
 def effective_scoped_call_inputs_8616(
     codegen: object, source: IRFunctionArtifact,
     scoped_context: ScopedCallStackContext8616 | None,
@@ -387,6 +420,8 @@ def effective_scoped_call_inputs_8616(
             and type(scoped_caller_scope) is Real16InvocationDomain8616):
         return scoped_context, scoped_caller_scope
     overlay = retained_scoped_call_overlay_8616(codegen, source)
+    if overlay is None and scoped_context is None and scoped_caller_scope is None:
+        overlay = _declared_overlay(codegen, source)
     if overlay is None:
         return None, None
     return overlay.context, overlay.caller_scope

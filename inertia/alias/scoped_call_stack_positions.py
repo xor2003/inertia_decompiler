@@ -155,7 +155,7 @@ class ScopedCallStackPositionResult8616:
         if type(offered_caller_scope) is not Real16InvocationDomain8616:
             return False
         if self.callee_scope is None:
-            # Only a universal-transfer site retains no callee domain.
+            # Universal transfers and root replay both lack a separate callee domain.
             if self.carrier is not None or offered_callee_scope is not None:
                 return False
         elif type(offered_callee_scope) is not Real16InvocationDomain8616:
@@ -421,7 +421,11 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
                 ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND,
                 caller_scope=caller_scope, context=context,
             )
-        net, coordinates, transfer_failure = _universal_transfer_8616(call)
+        coordinates = context.declared_coordinates(call) if context.declared_calls else None
+        if coordinates is None:
+            net, coordinates, transfer_failure = _universal_transfer_8616(call)
+        else:
+            net, transfer_failure = 0, None
         carrier, callee_scope = None, None
     else:
         carrier, net, coordinates, transfer_failure = _bound_transfer_8616(

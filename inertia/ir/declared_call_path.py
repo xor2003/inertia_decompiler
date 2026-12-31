@@ -89,6 +89,7 @@ class _Session:
     probes: ProbeCensus8616 = field(default_factory=ProbeCensus8616)
     calls: list[returns.ReturnReplay8616] = field(default_factory=list)
     visits: list[tuple[int, int, frozenset[str]]] = field(default_factory=list)
+    frames: list[tuple[int, int]] = field(default_factory=list)
     spans: dict[int, bytes] = field(default_factory=dict)
     failure: CallPath8616 | None = None
 
@@ -156,6 +157,7 @@ class _Session:
                               if reg in incoming and result.registers.get(reg) == incoming[reg])
         target = (child.spec.entry_segment << 4) + child.spec.entry_offset
         self.visits.append((site, target, preserved))
+        self.frames.append((incoming["sp"], result.registers["sp"]))
         self.calls.append(replay)
         return site + 3, result
 
@@ -243,6 +245,21 @@ class CallPathBinding8616:
     root: DeclaredFunctionEntryAdmission8616
     visits: tuple[tuple[int, int, frozenset[str]], ...]
     spans: tuple[tuple[int, bytes], ...]
+    frames: tuple[tuple[int, int], ...] = ()
+
+    def balanced_near_call(self, site: int, target: int, continuation: int) -> bool:
+        """Require every executed E8 to return over exactly its own two-byte SS frame."""
+        if continuation != site + 3 or len(self.frames) != len(self.visits):
+            return False
+        found = False
+        for (addr, dest, preserved), (entry, after) in zip(self.visits, self.frames, strict=True):
+            if addr != site:
+                continue
+            if (dest != target or not {"ss", "cs"} <= preserved
+                    or not 0 <= entry <= 0xFFFD or after != entry + 2):
+                return False
+            found = True
+        return found
 
     def current(self, project: object) -> bool:
         """Check every fetched byte again, including ordinary probes and callee arms."""
@@ -271,5 +288,5 @@ def bind_call_path_8616(
     if result.failure is not None or not result.calls or len(session.visits) != len(result.calls):
         return result, None
     return result, CallPathBinding8616(
-        id(project), root, tuple(session.visits), tuple(sorted(session.spans.items())),
+        id(project), root, tuple(session.visits), tuple(sorted(session.spans.items())), tuple(session.frames),
     )
