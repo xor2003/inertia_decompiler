@@ -11,6 +11,7 @@ import json
 from collections import Counter
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
@@ -38,6 +39,7 @@ from tools.dosunit.catalog.real16_kvikdos_input import read_project_input
 if TYPE_CHECKING:
     from angr import Project
 
+    from inertia.ir.entry_domain_call_preservation import Real16InvocationSource8616
     from inertia.validation.declared_entry_premise import EntryPremiseReceipt8616
 
 
@@ -174,9 +176,37 @@ class BootCallStatus(StrEnum):
     CENSUS_MISSING = "census_missing"
     REFUSED = "refused"
     PROVED = "proved"
+    CHILD_BOUND = "child_bound"
+    PARENT_UNBOUND = "parent_unbound"
 
 
-def boot_call(project: Project, root: int, site: int, target: int) -> tuple[BootCallStatus, dict[str, object] | None]:
+def _boot_child_record(
+    project: Project, root: int, source: Real16InvocationSource8616, site: int, child_site: int,
+) -> BootCallStatus:
+    """Probe one nested return without granting any preceding sibling records."""
+    from inertia.ir import entry_domain_call_preservation as owner
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir.real16_invocation_domain import real16_native_census_import_8616
+    from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+
+    boundary = owner._exact_boundary_for_8616(project, root)
+    if boundary is None:
+        return BootCallStatus.CENSUS_MISSING
+    body = real16_native_census_import_8616(project, boundary)
+    if body is None:
+        return BootCallStatus.CENSUS_MISSING
+    resolver = partial(resolve_direct_call_target_from_instruction_8616, project)
+    request = returns.RawBootCallRequest8616(source, site, ())
+    link = returns._descend(project, request, body, boundary, resolver)
+    if link is None:
+        return BootCallStatus.PARENT_UNBOUND
+    record = returns._child_record(project, link, child_site, resolver, ())
+    return BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED
+
+
+def boot_call(
+    project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
+) -> tuple[BootCallStatus, dict[str, object] | None]:
     """Check the raw startup prefix first and use ordinary intake for registered coverage."""
     from inertia.ir.entry_domain_call_preservation import (
         _active_premise_resolution_8616,
@@ -195,6 +225,11 @@ def boot_call(project: Project, root: int, site: int, target: int) -> tuple[Boot
     ]
     if len(matches) != 1:
         return BootCallStatus.EDGE_MISMATCH, None
+    if child_site is not None:
+        with observe_invocation_censuses_8616() as rows:
+            status = _boot_child_record(project, root, source, site, child_site)
+        return status, {"child_site": child_site, "census_summary": census_summary(rows),
+                        "censuses": [asdict(row) for row in rows]}
     domain = _raw_boot_invocation_premise_8616(project, root, site, source)
     if domain is None or domain.failure is Real16InvocationFailure8616.COVERAGE_UNBOUND:
         with _collection_premise_resolution_8616(project):
@@ -226,7 +261,11 @@ def main() -> int:
                         help="Check all guarded targets under one reached memory state, excluding arm effects.")
     mode.add_argument("--switch-entry-guard", action="store_true",
                       help="Check an entry guard without assuming the observed index or other data inputs.")
+    parser.add_argument("--boot-child", type=lambda value: int(value, 0), metavar="SITE",
+                        help="Probe a nested near return in the boot callee with no prior sibling records.")
     args = parser.parse_args()
+    if args.boot_child is not None and args.boot_call is None:
+        parser.error("--boot-child requires --boot-call")
     started = perf_counter()
     binary = args.binary.read_bytes()
     declaration_digest = sha256(args.declaration.read_bytes()).hexdigest()
@@ -241,10 +280,11 @@ def main() -> int:
         "address": args.address,
     }
     if args.boot_call is not None:
-        status, domain = boot_call(project, boot.entry.linear(), args.boot_call, args.address)
-        result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), "domain": domain}
+        status, domain = boot_call(project, boot.entry.linear(), args.boot_call, args.address, child_site=args.boot_child)
+        result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(),
+                  "domain" if args.boot_child is None else "child": domain}
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
-        return int(status is not BootCallStatus.PROVED)
+        return int(status not in (BootCallStatus.PROVED, BootCallStatus.CHILD_BOUND))
     if args.call_path:
         from inertia.ir.declared_call_path import replay_call_path_head_8616
 

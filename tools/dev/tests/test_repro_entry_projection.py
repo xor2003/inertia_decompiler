@@ -249,3 +249,18 @@ def test_boot_call_uses_a_verified_launch_and_exact_target(tmp_path, monkeypatch
         receipt.write_bytes(receipt.read_bytes() + b" ")
         with pytest.raises(ValueError, match="digest mismatch"):
             probe.main()
+
+
+def test_nested_startup_record_exposes_each_census(monkeypatch):
+    """Keep the cost of every replay and reject a site outside the direct caller."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(nested=True)
+    _install(monkeypatch, project, boundary, boot)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, child_site=0x1041)
+    assert status is probe.BootCallStatus.CHILD_BOUND
+    assert evidence["child_site"] == 0x1041
+    assert any(row["callsite_addr"] == 0x1041 for row in evidence["censuses"])
+    assert evidence["census_summary"]["first_exhaustion"] is None
+    status, _ = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, child_site=0x1042)
+    assert status is probe.BootCallStatus.REFUSED
