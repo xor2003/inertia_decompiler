@@ -62,42 +62,44 @@ def _failure(
 
 def _replay(
     ctx: census._PathCensusContext8616, seed: census._PathState8616, admission: DeclaredFunctionEntryAdmission8616,
-) -> ReturnReplay8616:
+    *, continuation: int | None = None, call_handler: indirect._CallHandler8616 | None = None,
+) -> tuple[ReturnReplay8616, census._PathState8616 | None]:
     """Check both the pushed IP at entry and the RET read after the actual stores."""
     spec = admission.spec
     boundary = spec.return_boundary
-    if boundary.kind is not DeclaredEntryReturnKind8616.NEAR or boundary.offset < 3:
-        return ReturnReplay8616(ReturnFailure8616.FRAME)
+    if boundary.kind is not DeclaredEntryReturnKind8616.NEAR or (continuation is None and boundary.offset < 3):
+        return ReturnReplay8616(ReturnFailure8616.FRAME), None
     base = ctx.selector << 4
     head = base + spec.entry_offset
-    continuation = base + boundary.offset
+    if continuation is None:
+        continuation = base + boundary.offset
     site = continuation - 3
     encoded = census._loaded_bytes_8616(ctx.project, site, 3)
     if not isinstance(encoded, bytes):
-        return _failure(ctx, ReturnFailure8616.FRAME)
-    path = indirect._walk_to_stop_8616(ctx, head, seed, admission, stop_at_return=True)
+        return _failure(ctx, ReturnFailure8616.FRAME), None
+    path = indirect._walk_to_stop_8616(ctx, head, seed, admission, stop_at_return=True, call_handler=call_handler)
     if not isinstance(path, indirect._DiscoveryStop8616):
-        return _failure(ctx, ReturnFailure8616.PATH, path)
+        return _failure(ctx, ReturnFailure8616.PATH, path), None
     block = path.block
     artifact = IRFunctionArtifact(head, (block,))
     frame = nested.bound_near_frame_8616(ctx, artifact, site, encoded, continuation, seed.registers, seed.memory)
     if frame is None:
-        return _failure(ctx, ReturnFailure8616.FRAME)
+        return _failure(ctx, ReturnFailure8616.FRAME), None
     ctx.nested_leaf_frame = frame
     transfer = indirect._transfer_discovery_block(ctx, artifact, block, path.state)
     if not isinstance(transfer, tuple):
-        return _failure(ctx, ReturnFailure8616.TRANSFER, transfer)
+        return _failure(ctx, ReturnFailure8616.TRANSFER, transfer), None
     terminal = block.instrs[-1].addr
     if (ctx.machine_bytes.get(terminal) != b"\xc3" or ctx.failures
             or ctx.classified_facts != ctx.materialized_facts):
-        return _failure(ctx, ReturnFailure8616.TRANSFER)
+        return _failure(ctx, ReturnFailure8616.TRANSFER), None
     if census._loaded_bytes_8616(ctx.project, site, 3) != encoded:
-        return _failure(ctx, ReturnFailure8616.STALE)
+        return _failure(ctx, ReturnFailure8616.STALE), None
     # The path transfer retains internal IP temporaries. The authenticated
     # continuation above is the sole externally visible control coordinate.
     registers = tuple(sorted((k, v) for k, v in transfer[1].registers.items() if k not in ("ip", "eip")))
     return ReturnReplay8616(None, 1, 1, 1, 1, 0, callsite=site, continuation=continuation,
-                            return_site=terminal, registers=registers, checked_stores=ctx.checked_stores)
+                            return_site=terminal, registers=registers, checked_stores=ctx.checked_stores), transfer[1]
 
 
 def replay_declared_return_8616(
@@ -110,7 +112,7 @@ def replay_declared_return_8616(
         if prepared is None:
             return ReturnReplay8616(ReturnFailure8616.AUTHORITY)
         ctx, seed, authority = prepared
-        result = _replay(ctx, seed, admission)
+        result, _ = _replay(ctx, seed, admission)
         if result.failure is not None:
             return result
         for addr, data in ctx.machine_bytes.items():

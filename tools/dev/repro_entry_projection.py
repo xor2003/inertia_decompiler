@@ -110,6 +110,8 @@ def main() -> int:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--call-path", action="store_true",
+                      help="Replay a caller and its declared near callees, carrying live memory across returns.")
     mode.add_argument("--near-return", action="store_true",
                       help="Follow one declared path and check its E8 frame through a near RET.")
     mode.add_argument("--switch-dispatch", action="store_true",
@@ -128,6 +130,12 @@ def main() -> int:
         "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
         "address": args.address,
     }
+    if args.call_path:
+        from inertia.ir.declared_call_path import replay_call_path_head_8616
+
+        path = replay_call_path_head_8616(project, args.address)
+        print(json.dumps({**context, "elapsed_s": perf_counter() - started, "call_path": asdict(path)}, sort_keys=True))
+        return int(path.failure is not None)
     if args.near_return:
         from inertia.ir.declared_return_replay import replay_declared_return_head_8616
 

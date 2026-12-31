@@ -357,17 +357,27 @@ def _discovery_step_8616(
     return block, pending and not stop_at_return, None
 
 
+_CallHandler8616 = Callable[
+    [census._PathCensusContext8616, IRFunctionArtifact, IRBlock, DeclaredFunctionEntryAdmission8616 | None],
+    tuple[int, census._PathState8616] | None,
+]
+
+
 def _walk_to_stop_8616(
     ctx: census._PathCensusContext8616, head: int, state: census._PathState8616,
     admission: DeclaredFunctionEntryAdmission8616 | None, *, stop_at_return: bool = False,
+    call_handler: _CallHandler8616 | None = None,
 ) -> _DiscoveryStop8616 | census.Real16InvocationFailure8616 | None:
     """Follow unique proved successors to the first pending block or a declared near return."""
     visited: set[cython.longlong] = set()
     spans: dict[cython.longlong, bytes] = {}
     previous = None
     current = head
-    for _ in range(64):
-        if current in visited or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
+    # A full caller replay may revisit a loop with changed memory. Each
+    # transferred block still charges the local and shared census budgets.
+    cross = _declared_probe_return if call_handler is None else call_handler
+    for _ in range(64 if call_handler is None else ctx.work_limit):
+        if (call_handler is None and current in visited) or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
             return None
         visited.add(current)
         step = _discovery_step_8616(ctx, current, admission, stop_at_return)
@@ -384,7 +394,7 @@ def _walk_to_stop_8616(
             return transfer
         prefix, result = transfer
         if terminal.op == "CALL":
-            resumed = _declared_probe_return(ctx, artifact, block, admission)
+            resumed = cross(ctx, artifact, block, admission)
             if resumed is None:
                 return None
             current, state = resumed
@@ -446,15 +456,17 @@ def _declared_probe_return(
     if admission is None or type(registers) is not dict or memory is None or type(terminal.addr) is not int:
         return None
     spec = admission.spec
-    inventory = collect_switch_inventory_8616(
-        ctx.project, entry=artifact.function_addr, region_start=spec.range_start,
-        region_end=spec.range_end, selector=ctx.selector,
-    )
-    if inventory.failure is not None:
-        return None
-    boundary = exact_function_range_boundary_8616(
-        ctx.project, spec.range_start, spec.range_end, conditional_edges=inventory.inventory.conditional_edges,
-    )
+    boundary = exact_function_range_boundary_8616(ctx.project, spec.range_start, spec.range_end)
+    if boundary is None:
+        inventory = collect_switch_inventory_8616(
+            ctx.project, entry=artifact.function_addr, region_start=spec.range_start,
+            region_end=spec.range_end, selector=ctx.selector,
+        )
+        if inventory.failure is not None:
+            return None
+        boundary = exact_function_range_boundary_8616(
+            ctx.project, spec.range_start, spec.range_end, conditional_edges=inventory.inventory.conditional_edges,
+        )
     if boundary is None:
         return None
     encoded = ctx.machine_bytes.get(terminal.addr)

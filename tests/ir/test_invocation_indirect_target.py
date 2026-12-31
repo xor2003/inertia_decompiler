@@ -28,13 +28,18 @@ SWITCH = bytes.fromhex(
 )
 
 
-def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = b"", helper: int = 0x1100):
+def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = b"", helper: int = 0x1100,
+                  twice: bool = False, loop: bool = False):
     """Build one image holding a declared caller and the guarded CS switch table."""
     _, original, old = _world()
     setup = b"\xb8" + argument.to_bytes(2, "little") if known_argument else bytes.fromhex("a10008")
     caller = setup + bytes.fromhex("50e8e30259c3")
     image = bytearray(0x370 if probe else 0x350)
     image[:2] = bytes.fromhex("0f0b")
+    if twice or loop:
+        caller = (bytes.fromhex("be000056e8e302594683fe0472f5c3") if loop
+                  else setup + bytes.fromhex("50e8e3025950e8de0259c3"))
+        image[0x6d:0x70] = bytes.fromhex("e8b0ff")
     image[0x20:0x20 + len(caller)] = caller
     image[0x70] = 0xC3
     image[0x30A:0x30A + len(SWITCH)] = SWITCH

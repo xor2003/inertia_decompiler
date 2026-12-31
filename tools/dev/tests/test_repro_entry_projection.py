@@ -161,12 +161,14 @@ def test_declared_diagnostics_use_finalized_cli_project(monkeypatch, tmp_path, l
             repro_near_call_stack_effect._probe(binary, declared, [], None)
 
 
-@pytest.mark.parametrize("flag,key", [("--switch-dispatch", "switch_dispatch"), ("--near-return", "near_return")])
+@pytest.mark.parametrize("flag,key", [("--switch-dispatch", "switch_dispatch"), ("--near-return", "near_return"),
+                                      ("--call-path", "call_path")])
 def test_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys, flag, key):
     """A loaded project alone cannot authorize a switch replay."""
     import json
     import sys
 
+    from inertia.ir.declared_call_path import CallPathFailure8616
     from inertia.ir.declared_return_replay import ReturnFailure8616
     from inertia.ir.declared_switch_dispatch import SwitchFailure8616
 
@@ -179,6 +181,10 @@ def test_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys, flag, key):
     assert probe.main() == 1
     report = json.loads(capsys.readouterr().out)
     assert report["address"] == 0x1020
+    if key == "call_path":
+        assert report[key]["failure"] == CallPathFailure8616.AUTHORITY
+        assert report[key]["root"] is None and not report[key]["calls"]
+        return
     expected = ReturnFailure8616.AUTHORITY if key == "near_return" else SwitchFailure8616.AUTHORITY
     assert report[key]["failure"] == expected
     assert not report[key]["registers" if key == "near_return" else "targets"]

@@ -528,3 +528,47 @@ def test_declared_return_replay_rejects_overwritten_return_word(monkeypatch) -> 
     replay = replay_declared_return_8616(project, admission, boot=boot, boot_recompute=_recompute)
     assert replay.failure is ReturnFailure8616.TRANSFER
     assert not replay.registers and replay.continuation is None
+
+
+@pytest.mark.parametrize("case", ["ok", "missing", "changed", "limited", "loop"])
+def test_declared_call_path_carries_return_into_second_call(case: str) -> None:
+    """Only caller state supplies arguments. A callee captured with zero must not reset them."""
+    from inertia.ir.declared_call_path import CallPathFailure8616, replay_call_path_8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    project, boot, old, caller, module, digest = _switch_world(1, twice=case != "loop", loop=case == "loop")
+    base = _switch_admission(boot, old, module, digest, 0)
+    callee = admit_declared_function_entry_8616(
+        replace(base.spec, range_end=TABLE + 8, native_sha256=hashlib.sha256(SWITCH).hexdigest()),
+        source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert callee.complete
+    data = bytes(8) if case == "changed" else SWITCH[-8:]
+    memory = (DeclaredEntryMemory8616(0x2080, bytes.fromhex("7000")),)
+    if case != "missing":
+        memory += (DeclaredEntryMemory8616(TABLE, data),)
+    root = admit_declared_function_entry_8616(
+        replace(old.admission.spec, source_sha256=hashlib.sha256(boot.source).hexdigest(),
+                relocated_sha256=hashlib.sha256(module).hexdigest(), native_sha256=hashlib.sha256(caller).hexdigest(),
+                environment_sha256=digest, range_end=0x1020 + len(caller), memory=memory,
+                registers=(("ds", 0x100), ("sp", 0x80), ("ss", 0x200))),
+        source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert root.complete
+    with segment_call_dependency_traversal_scope_8616(census_work_limit=1 if case == "limited" else None):
+        result = replay_call_path_8616(project, root, (callee,), boot=boot, boot_recompute=_recompute)
+    if case == "loop":
+        assert result.failure is None
+        assert [item.callsite for item in result.calls] == [0x1024] * 4
+        assert [dict(item.registers)["ax"] for item in result.calls] == [10, 21, 22, 6]
+        assert dict(result.root.registers)["si"] == 4
+    elif case == "ok":
+        assert result.failure is None
+        assert [item.callsite for item in result.calls] == [0x1024, 0x1029]
+        assert [dict(item.registers)["ax"] for item in result.calls] == [21, 16]
+        assert dict(result.root.registers)["ax"] == 16
+        assert result.materialized_count == result.classified_fact_count == 3
+    else:
+        assert result.failure is {"limited": CallPathFailure8616.RESOURCE, "changed": CallPathFailure8616.MEMORY,
+                                  "missing": CallPathFailure8616.CALLEE}[case]
+        assert result.root is None and not result.calls and result.materialized_count == 0
