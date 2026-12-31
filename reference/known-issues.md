@@ -12212,3 +12212,20 @@ missing.json, sequence and separate (identical), cell and dos-control.
 149 focused source and installed tests passed, scoped lint passed and
 the 15 baseline ty findings were unchanged. No broad gates. DOS runs
 under .cache/gp93-dos.
+
+### GP94–95, 31 December 2026, DENSW reaches main postprocess
+
+The failing contract moved from declared CFG application to call
+interface stack input evidence. See decompiler_postprocess_stage.py
+at the call_interfaces refusal and inspect the owning input proof
+before changing cleanup. The main partial_payload has all three
+dispatch calls by value. The callee still needs all twelve arms.
+See the plan for exact assumptions and results.
+
+Logs in .cache/agent-tool-output/cov-1224/gp94 (sampled, red, try,
+test, private, 1ff0.json) and gp95 (red, redseal, redcp, tryb, test,
+private, installed, native-1ff0.json, path.json, cell, dos-control).
+Source and installed focused suites each passed 367 with 30 skips
+for the unstaged legacy BITNBR 0x1d43 fixture. Scoped lint passed.
+Scoped ty has 224 findings versus 226 before GP95. No broad gates.
+DOS evidence in .cache/gp95-dos includes DENSW.attempt*/00001ff0.result.json.

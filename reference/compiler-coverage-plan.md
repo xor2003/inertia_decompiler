@@ -30,6 +30,39 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP94–95 Selector consumption of a caller path, 31 December 2026
+
+14626579f reuses a stack probe's paired native rows within one
+caller replay. The current project, fresh helper boundary, return
+coordinates, fetched bytes and each incoming frame must still bind.
+Effects execute anew. The GP93 DENSW probe took 7.36 s in the source
+checkout, down from 24.56 s, with the same declared inputs.
+
+0bf6e76fb lets conditional selector induction discharge a missing
+declared callee through a complete caller path. Each site uses the
+intersection of preserved segments across its actual visits. The
+bound instruction bytes join the fetch set for store separation and
+are checked again when consuming the selector. The proof belongs to
+the exact caller entry. No target-wide summary is published.
+
+The original MS C DENSW 0x1ff0 projection refused at 0x2018 with
+callee_missing. After resolving the switch calls, the existing stack
+probe at 0x1ff6 was still required to have a RET closure. Collection,
+sealing and callsite matching now agree on the original byte-proven
+helper evidence. Controls cover a changed callee arm, a mismatched
+callsite, a missing table, stale helper evidence and wrong scope.
+
+Installed results under the two supplemental GP93 main read windows.
+The call path took 7.72 s (previously 24.83 s). Both control-only
+projections now succeed in 12.49 s combined. The DOS run (70.99 s)
+reached partial main C covering 20 blocks and 134 bytes. All three
+source dispatch call sites survived with one scalar argument each.
+Structuring was conditional and unchanged. Postprocess reported
+changed with call_interfaces: call stack input positions unproven.
+The callee still emits only 37 and -1 conditionally. Neither function
+is accepted. MS C BITNBR passed unconditionally at 255/255 and caught
+all three mutations (254, 2, 2). No new accepted cell.
+
 ### GP93 Caller-driven near returns, 31 December 2026
 
 69a7ca3a7 adds `--call-path` to tools.dev.repro_entry_projection. It
