@@ -30,6 +30,32 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP125 Keep the CFG flag policy through final validation, 31 December 2026
+
+60ed3df1d. SIMPLE 0x2291 recovered the same five call arguments,
+but the late census rebuilt 1087 IR operations against 980. The
+initial lift used proven dead flag writes and the ambient replay
+retained those writes. The mismatch rejected the native caller and
+all five CS checks. The CLI now shares one function policy from
+the initial lift through the final snapshot. It restores the ambient
+view on return. No relaxation of native graph equality or SP evidence.
+
+The real blob test checks a SUB, a call and a later flag overwrite.
+Both exits failed before and passed after, including installed Cython.
+The installed selection passed 151 tests in 11.01 s with one dependency
+warning. Eleven existing spy tests use source twins for internal calls
+that bypass Python monkeypatches under Cython. CLI lint still exits
+nonzero, with unchanged normalized diagnostics (ty reports 313).
+
+At unchanged budgets the installed SIMPLE probe took 37.08 s
+(GP124 28.53 s, GP123 81.28 s). Final binding valid at 5/5 sites,
+no late capture failures. Borland DOS full_program took 97.52 s,
+returned 255/255 and caught RET 254, STORE 4 and BRANCH 3.
+Suite exit 1, conditional, no unconditional credit.
+MS C BITNBR passed unconditionally at 255/255. RET 254, STORE 2
+and BRANCH 2 all failed behavior comparison. See .cache/gp125-dos/
+and .cache/agent-tool-output/cov-1224/gp125/ for retained results.
+
 ### GP124 Declared root paths and mixed stack transfers, 31 December 2026
 
 aa368e728 and 2f7da3259. Prefer a completed declared root execution

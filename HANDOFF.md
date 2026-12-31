@@ -325,11 +325,11 @@ minute, red test, fix at the owning layer, green test, then the cell.
    Main now projects all three stack inputs. Inspect gp96-dos main
    partial_payload and the first scalar call at 0x2018. It reads
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
-   still needs the other eleven results. GP124 now emits conditional C
-   for Borland SIMPLE 0x2291 in 28.53 s with all five scalar calls.
-   Full DOS comparison and three mutation controls passed. Inspect
-   the late CLI snapshot refusal in GP124 of reference/known-issues.md.
-   Preserve budgets and rejection of stale or absent evidence.
+   still needs the other eleven results. GP125 preserves the same CFG
+   flag policy through final replay. SIMPLE 0x2291 retains all five
+   scalar bindings in 37.08 s. DOS and mutation controls pass for
+   conditional Borland SIMPLE and unconditional MS C BITNBR. See
+   GP125 in the plan. Preserve budgets and pursue unconditional proof.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

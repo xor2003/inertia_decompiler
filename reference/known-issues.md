@@ -12793,3 +12793,12 @@ Check the live declared batch consumer and the final snapshot binding
 before attributing this to expiry. Retain rejection of replaced bodies
 and unavailable captures. Require successful validation and unconditional
 full-program acceptance separately from matching DOS behavior.
+
+GP125 resolves the late refusal above. In gp124b/late9-times the
+retained caller stayed stable but native re-import changed the raw
+IR count from 1101 to 1208 and the normalized count from 980 to 1087.
+The same-function flag policy ended before the final census.
+See gp125/verified-times for successful republishing and five valid
+bindings through CLI finish, and gp125/fixed for the 151-test run.
+SIMPLE still depends on declared entry premises. Keep its conditional
+result separate from unconditional acceptance. Broader gates pending.
