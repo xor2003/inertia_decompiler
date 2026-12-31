@@ -11833,3 +11833,29 @@ remaining_proofs=256 and census_work_units=96595. Inspect the two
 separate helper imports during each private feasibility crossing.
 The 19 scoped lint and 498 ty findings are unchanged. No broad gates
 or whole CHARBND rerun. DOS evidence in .cache/gp74-dos.
+
+### GP75 One helper import per feasibility crossing, 31 December 2026
+
+714ffe3e1 shares the authenticated helper body between the fetched-byte
+census and simulation of one scratch CALL. Every subsequent visit imports
+again. Code protection, caller bytes and exit reconciliation remain live.
+This applies to helper certificates across programs. It changes no opcode
+semantics, proof limits or acceptance criteria.
+
+MS C CHARBND.EXE 0x2019, compiled projection in 31.85 s, first exhaustion
+at 0x20ce. The previous helper domain refusal gave way to
+census_work_exceeded (20041/20000 local, 102327/128000 shared, 1688 raw,
+normalized, classified and materialized, zero row failures). This is the
+first observed overrun, not the cost of a completed proof.
+BITNBR passed unconditionally under DOS (255/255). Return, store and
+branch mutations all failed behavior comparison (254, 2, 2).
+The declared CHARBND cell still failed decompilation in 147.32 s.
+Alias consumption refused unknown_refuse at 0x2019. No matrix credit.
+
+Evidence in .cache/agent-tool-output/cov-1224/gp75 (test, installed,
+installed.json, ledger, wide, dos-control) and .cache/gp75-dos.
+93 source and 169 compiled focused tests passed. The two CPU samples
+and opcode table suite passed 1349 tests, excluding two exhaustive runs.
+Scoped lint still reports 19 findings and ty 498. No broad quality gates.
+The source ledger includes nested charges. Use installed.json for local
+work and separate inclusive from exclusive charges before optimizing.

@@ -282,11 +282,24 @@ probe_entry long_shift-bc31-small 0x223e
 
 ## Next bounded repairs
 
-GP74 (3b07c20d6) cleared the MS C char_boundaries census at 0x20b6.
-Use the GP71 command and gp74/installed.json. At 0x20ce the helper
-surface refuses with zero domains left in the diagnostic ledger.
-Inspect duplicate helper imports in feasibility. Preserve every
-source, frame and effect check. CMP16 passed unconditionally.
+GP75 (714ffe3e1) removed the second helper import in scratch CALLs.
+Use the GP71 command and gp75/installed.json. At 0x20ce the compiled
+MS C CHARBND projection now hits census_work_exceeded at 20041/20000.
+Measure repeated scratch transfers by input state and instruction row
+before changing reuse. Do not add nested charges twice. The declared
+cell still refuses Alias consumption at 0x2019. BITNBR and all three
+negative controls behaved as expected.
+
+For a cross-opcode smoke check (43.59 s here), run in Bash with
+PYTHON_JIT=1 and nice -n10, retaining the full log and exit status.
+
+```bash
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m pytest -q --tb=short \
+  tests/frontend/test_x86_16_borrow_80{2,3}86_lifter_corpus.py \
+  tests/frontend/test_x86_16_lifting_opcode_tables.py -k 'not opt_in'
+```
+
+This checks lifting on samples. Keep the DOS and call proof checks separate.
 
 Pick one, reproduce at the earliest failing boundary with a probe under one
 minute, red test, fix at the owning layer, green test, then the cell.

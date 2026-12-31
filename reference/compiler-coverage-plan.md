@@ -30,6 +30,24 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP75 One helper import per feasibility crossing, 31 December 2026
+
+714ffe3e1 shares the authenticated helper body between the fetched-byte
+census and simulation of one scratch CALL. Every subsequent visit imports
+again. Code protection, caller bytes and exit reconciliation remain live.
+This applies to helper certificates across programs. It changes no opcode
+semantics, proof limits or acceptance criteria.
+
+MS C CHARBND.EXE 0x2019, compiled projection in 31.85 s, first exhaustion
+at 0x20ce. The previous helper domain refusal gave way to
+census_work_exceeded (20041/20000 local, 102327/128000 shared, 1688 raw,
+normalized, classified and materialized, zero row failures). This is the
+first observed overrun, not the cost of a completed proof.
+BITNBR passed unconditionally under DOS (255/255). Return, store and
+branch mutations all failed behavior comparison (254, 2, 2).
+The declared CHARBND cell still failed decompilation in 147.32 s.
+Alias consumption refused unknown_refuse at 0x2019. No matrix credit.
+
 ### GP74 Native binding during callee LOAD analysis, 31 December 2026
 
 3b07c20d6 retains full native comparisons already made by the owned
