@@ -37,6 +37,7 @@ from .real16_invocation_domain import (
     _domain_from_derivation_8616,
     _invocation_boot_evidence_8616,
     _invocation_use_bound_8616,
+    _RawBootChildConstruction8616,
     _retain_accepted_chain_parent_replay_8616,
     prove_fresh_real16_chained_invocation_domain_8616,
     real16_native_census_import_8616,
@@ -249,9 +250,21 @@ def _child_record(
     candidates = _child_return_sites(raw)
     if not candidates:
         return None
-    scope = _derive(project, link, body.function_addr, records)
-    if scope is None:
-        return None
+    if link.parent.kind is Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH:
+        caller = _RawBootChildConstruction8616(
+            project, link, site, link.parent.boot, link.parent.boot_recompute,
+            entry_call_preservations=cast(tuple[object, ...], records),
+            declared_services=link.parent.declared_services, required_scope=link.parent,
+        )
+    else:
+        scope = _derive(project, link, body.function_addr, records)
+        if scope is None:
+            return None
+        caller = _DeclaredInvocationConstruction8616(
+            project, link, site, scope.boot, scope.boot_recompute,
+            entry_call_preservations=cast(tuple[object, ...], scope.entry_call_preservations),
+            declared_services=scope.declared_services, required_scope=scope,
+        )
 
     def bind(factory: Callable[[], Real16CallInvocation8616 | None]) -> DirectNearCallTargetBinding8616:
         """Run the native binding before the single-use caller factory."""
@@ -260,11 +273,7 @@ def _child_record(
         )
 
     request = _DeclaredCallChainConstruction8616(
-        _DeclaredInvocationConstruction8616(
-            project, link, site, scope.boot, scope.boot_recompute,
-            entry_call_preservations=cast(tuple[object, ...], scope.entry_call_preservations),
-            declared_services=scope.declared_services, required_scope=scope,
-        ), index, row, block, raw, bounds, bind,
+        caller, index, row, block, raw, bounds, bind,
     )
     return _prove_child_exit(project, candidates, request, resolver)
 

@@ -11070,6 +11070,11 @@ class _DeclaredNearBindingProvider8616(Protocol):
         ...
 
 
+@dataclasses.dataclass(frozen=True)
+class _RawBootChildConstruction8616(_DeclaredInvocationConstruction8616):
+    """Bind a fresh nested prefix to the launch's exact outer CALL domain."""
+
+
 @dataclasses.dataclass(frozen=True, )
 class _DeclaredCallChainConstruction8616:
     """Operation-local inputs; grants neither a premise nor a retained edge."""
@@ -11515,6 +11520,25 @@ def _nested_capture_admitted_8616(
         return True
 
 
+def _construction_scope_matches_8616(
+    target: _DeclaredInvocationConstruction8616,
+    surface: Real16CallChainLink8616,
+    required: Real16InvocationDomain8616,
+) -> bool:
+    """Authenticate the actual outer edge or a separately supplied caller scope."""
+    if (required.project is not target.project or required.boot is not target.boot
+            or required.boot_recompute is not target.boot_recompute
+            or required.declared_services is not target.declared_services):
+        return False
+    if type(target) is _RawBootChildConstruction8616:
+        # The fresh chain derivation below checks the whole path from the
+        # parent through this call, including every prior return record.
+        return (required is surface.parent and required.kind is Real16InvocationKind8616.RAW_BOOT_ENTRY_PATH
+                and target.coverage is None and not target.call_preservations)
+    return (required.chain is surface and required.kind is Real16InvocationKind8616.CALL_CHAINED
+            and required.entry_call_preservations is target.entry_call_preservations and required.complete)
+
+
 def _derive_construction_target_8616(
     target: _DeclaredInvocationConstruction8616,
 ) -> object:
@@ -11536,12 +11560,7 @@ def _derive_construction_target_8616(
     chain_capture = _nested_chain_inputs_8616(surface)
     if chain_capture is None or not _nested_capture_admitted_8616(len(captured) + len(chain_capture)):
         return None
-    if (required.chain is not surface or required.project is not target.project
-        or required.boot is not target.boot or required.boot_recompute is not target.boot_recompute):
-        return None
-    if (required.kind is not Real16InvocationKind8616.CALL_CHAINED
-        or required.entry_call_preservations is not target.entry_call_preservations
-        or required.declared_services is not target.declared_services or not required.complete):
+    if not _construction_scope_matches_8616(target, surface, required):
         return None
     derived = _derive_chained_invocation_domain_8616(
         target.project, target.coverage, target.callsite_addr,

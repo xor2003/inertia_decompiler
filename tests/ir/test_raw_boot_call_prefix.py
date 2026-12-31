@@ -70,7 +70,7 @@ def _recompute(boot: object) -> object:
     return program_from_mz_bytes(boot.source, boot.environment, code_ranges=boot.image.code_ranges)
 
 
-def _prefix_world(*, second_call: bool = False, returns: bool = True) -> tuple:
+def _prefix_world(*, second_call: bool = False, returns: bool = True, nested: bool = False) -> tuple:
     """Retain genuine bytes, frontend census and raw native IR.
 
     ``eb 1e`` at the head jumps to the prior CALL at ``0x1020``; that
@@ -87,6 +87,8 @@ def _prefix_world(*, second_call: bool = False, returns: bool = True) -> tuple:
     image[0x20:0x20 + len(prefix)] = prefix
     head_end = PREFIX_CALL + len(prefix)
     image[0x40] = 0xC3 if returns else 0xF4
+    if nested:
+        image[0x40:0x45] = bytes.fromhex("90e83c00c3")
     image[0x80] = 0xC3
     environment = ProgramEnvironment(
         psp_segment=0xF0, allocation=bytes(0x300),
@@ -101,7 +103,7 @@ def _prefix_world(*, second_call: bool = False, returns: bool = True) -> tuple:
         environment,
         code_ranges=(
             LinearRange(HEAD, head_end - HEAD),
-            LinearRange(0x1040, 1),
+            LinearRange(0x1040, 5 if nested else 1),
             LinearRange(0x1080, 1),
         ),
     )
@@ -808,3 +810,27 @@ def test_prepare_boot_prefix_demands_only_proven_preceding_calls(
     assert demands == [(site, tuple(receipts[earlier] for earlier in expected[:index]))
                        for index, site in enumerate(expected)]
     assert prepared == (() if first_failure is not None else tuple(receipts[site] for site in expected))
+
+
+@pytest.mark.parametrize("changed", [PREFIX_CALL + 1, 0x1042])
+def test_nested_raw_entry_replays_the_call_without_a_redundant_head(monkeypatch, changed):
+    """A raw parent already roots the complete prefix to a nested near call."""
+    from inertia.ir import real16_boot_return as returns
+    from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+
+    project, boundary, raw, boot = _prefix_world(nested=True)
+    source = _install(monkeypatch, project, boundary, boot)
+    resolver = _resolver(project)
+    link = returns._descend(
+        project, returns.RawBootCallRequest8616(source, PREFIX_CALL, ()), raw, boundary, resolver,
+    )
+    assert link is not None
+    with observe_invocation_censuses_8616() as rows:
+        record = returns._child_record(project, link, 0x1041, resolver, ())
+    assert record is not None
+    sites = [(row.function_addr, row.callsite_addr) for row in rows]
+    assert (0x1040, 0x1041) in sites
+    assert (0x1040, 0x1040) not in sites
+    assert sites[:sites.index((0x1040, 0x1041))] == [(HEAD, PREFIX_CALL)]
+    project.loader.memory.store(changed, b"\x3b")
+    assert returns._child_record(project, link, 0x1041, resolver, ()) is None
