@@ -14,6 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from inertia.cli import project_loading
 from inertia.ir.declared_entry_pipeline import (
@@ -32,6 +33,11 @@ from inertia.ir.real16_invocation_domain import (
 )
 from inertia.pipeline.errors import PipelineHardError
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+
+if TYPE_CHECKING:
+    from angr import Project
+
+    from inertia.validation.declared_entry_premise import EntryPremiseReceipt8616
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,62 @@ def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, obj
     }
 
 
+@dataclass(frozen=True)
+class TailPremise:
+    """Isolated declared-prefix timings without a structured body or a tail verdict."""
+
+    prefix_s: float
+    fingerprint_s: float
+    premise_s: float
+    receipt: EntryPremiseReceipt8616 | None
+    censuses: tuple[InvocationCensusObservation8616, ...]
+
+    @property
+    def conditional(self) -> bool:
+        """Return false for a missing or refused entry premise."""
+        from inertia.validation.declared_entry_premise import EntryPremiseStatus8616
+
+        return self.receipt is not None and self.receipt.status is EntryPremiseStatus8616.CONDITIONAL
+
+    def to_dict(self) -> dict[str, object]:
+        """Report only the premise's own census visits alongside the three phase times."""
+        return {
+            "prefix_s": self.prefix_s,
+            "fingerprint_s": self.fingerprint_s,
+            "premise_s": self.premise_s,
+            "structured_body": False,
+            "receipt": self.receipt.to_dict() if self.receipt is not None else None,
+            "census_summary": census_summary(list(self.censuses)),
+            "censuses": [asdict(row) for row in self.censuses],
+        }
+
+
+def tail_premise(project: Project, address: int) -> TailPremise:
+    """Run the production IR prefix through segment state and authenticate its live entry once."""
+    from inertia.structuring.decompiler_structuring_stage import _build_decompiler_structuring_passes
+    from inertia.validation.declared_entry_premise import collect_entry_premise_8616
+    from inertia.validation.tail_validation import fingerprint_x86_16_tail_validation_boundary
+
+    started = perf_counter()
+    project.kb.functions.function(addr=address, create=True)
+    codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=address, statements=None))
+    passes = _build_decompiler_structuring_passes()
+    names = [spec.name for spec in passes]
+    start = names.index("_vex_ir_artifact_8616")
+    stop = names.index("_segment_state_artifact_8616", start)
+    for spec in passes[start:stop + 1]:
+        if spec.needs_project:
+            spec.func(project, codegen)
+        else:
+            spec.func(codegen)
+    attached = perf_counter()
+    fingerprint_x86_16_tail_validation_boundary(project, codegen, mode="live_out")
+    marked = perf_counter()
+    with observe_invocation_censuses_8616() as rows:
+        receipt = collect_entry_premise_8616(project, codegen)
+    return TailPremise(attached - started, marked - attached, perf_counter() - marked, receipt, tuple(rows))
+
+
 def main() -> int:
     """Load an authenticated executable and declaration and emit one JSON diagnostic."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -110,6 +172,8 @@ def main() -> int:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tail-premise", action="store_true",
+                      help="Time the IR prefix, body-free fingerprint and entry proof without validating a function.")
     mode.add_argument("--call-path", action="store_true",
                       help="Replay a caller and its declared near callees, carrying live memory across returns.")
     mode.add_argument("--near-return", action="store_true",
@@ -154,6 +218,11 @@ def main() -> int:
     details: dict[str, object] = {}
     try:
         with observe_invocation_censuses_8616() as censuses:
+            if args.tail_premise:
+                report = tail_premise(project, args.address)
+                print(json.dumps({**context, "elapsed_s": perf_counter() - started, "tail_premise": report.to_dict()},
+                                 sort_keys=True))
+                return int(not report.conditional)
             entry = prepare_declared_entry_pipeline_8616(project, SimpleNamespace(), args.address)
         setup = perf_counter() - started
         if isinstance(entry, DeclaredEntryPipeline8616):

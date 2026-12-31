@@ -6,6 +6,7 @@ from typing import cast
 import pytest
 
 from inertia.pipeline.errors import PipelineHardError
+from tests.ir.test_declared_entry_pipeline_attach import installed_leaf as installed_leaf
 from tools.dev import repro_entry_projection as probe
 
 
@@ -50,7 +51,8 @@ def test_missing_projection_is_not_a_successful_replay(monkeypatch):
         probe.replay(object(), entry, probe.EntryProjectionMode8616.CONTROL_ONLY)
 
 
-def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("tail", [False, True])
+def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp_path, capsys, tail):
     import json
     import sys
     from hashlib import sha256
@@ -59,7 +61,7 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     binary.write_bytes(b"MZ")
     declaration = tmp_path / "fixture.json"
     declaration.write_bytes(b"{}")
-    monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(declaration), "0x42"])
+    monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(declaration), "0x42", *(["--tail-premise"] if tail else [])])
     boot = SimpleNamespace(image=SimpleNamespace(load_segment=0), entry=SimpleNamespace(linear=lambda: 0))
     monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *a: SimpleNamespace(boot=boot))
     monkeypatch.setattr("inertia.cli.project_loading._build_project", lambda *a, **kw: object())
@@ -68,7 +70,7 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     def refuse(*args):
         raise failure
 
-    monkeypatch.setattr(probe, "prepare_declared_entry_pipeline_8616", refuse)
+    monkeypatch.setattr(probe, "tail_premise" if tail else "prepare_declared_entry_pipeline_8616", refuse)
     with pytest.raises(PipelineHardError) as caught:
         probe.main()
     assert caught.value is failure
@@ -188,3 +190,25 @@ def test_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys, flag, key):
     expected = ReturnFailure8616.AUTHORITY if key == "near_return" else SwitchFailure8616.AUTHORITY
     assert report[key]["failure"] == expected
     assert not report[key]["registers" if key == "near_return" else "targets"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_tail_premise_checks_the_live_projection(installed_leaf, monkeypatch, changed):
+    """Measure a real pipeline prefix and reject an image changed before premise consumption."""
+    from inertia.validation import declared_entry_premise
+
+    project, _, _ = installed_leaf
+    observe = declared_entry_premise.collect_entry_premise_8616
+    if changed:
+        def invalidate(project, codegen):
+            project.loader.memory.store(0x1020, b"\x90")
+            return observe(project, codegen)
+
+        monkeypatch.setattr(declared_entry_premise, "collect_entry_premise_8616", invalidate)
+    report = probe.tail_premise(project, 0x1020)
+    assert report.conditional is (not changed)
+    assert report.receipt is not None
+    expected = declared_entry_premise.EntryPremiseStatus8616
+    assert report.receipt.status is (expected.REFUSED if changed else expected.CONDITIONAL)
+    assert report.prefix_s >= 0 and report.fingerprint_s >= 0 and report.premise_s >= 0
+    assert report.to_dict()["receipt"] == report.receipt.to_dict()
