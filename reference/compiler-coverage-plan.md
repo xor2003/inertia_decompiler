@@ -30,6 +30,28 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP118 Shared IR record encoding, 31 December 2026
+
+c9dbc116f extends prepared value encoding to instruction, evidence,
+block and expression nodes. Both traversals now share record builders.
+The mixed graph test failed on repeated lazy IRBinaryValue traversal
+before the change. Scoped lint and ty passed. 279 source graph and
+import tests passed with the dedicated Cython backend in both checkouts.
+
+Logs under .cache/agent-tool-output/cov-1224/gp118. GP100 with
+INERTIA_DEBUG_SCOPED_PROJECTION=1 produced identical conditional
+receipts and census summaries (probe.json and after.json). Prefix
+22.30 to 21.62 s and premise 3.27 to 3.24 s in single runs.
+Repeated 0x22b1 visits each materialized all 1113 facts with different
+work charges. No evidence that the second visit can be discarded.
+
+GP99 SIMPLE took 86.05 s (exit 4). No end-to-end speedup established.
+All five scalar calls survived. Structuring conditional, postprocess
+failed. The first expiry appeared during wrapper validation at 0x22b1.
+BITNBR full_program unconditional in .cache/gp118-dos passed 255/255.
+Return, store and branch mutations all failed behavior at 254, 2 and 2.
+No new accepted cell.
+
 ### GP117 Shared validation comparison, 31 December 2026
 
 80596d8d9 peels one identical field prefix and one matching tagged
