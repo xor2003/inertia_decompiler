@@ -30,6 +30,64 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### How to run one repair from this plan
+
+Start with [the handoff](../HANDOFF.md) and the newest evidence below.
+Check the commit, input hashes and native build against the checkout.
+Use the [execution rules](agent-execution.md) for log capture, ownership,
+resource limits and gate cadence. Keep one writer and freeze the inputs
+while measuring. The dated probes are examples of how to isolate a fault.
+The [acceptance obligations](#scope-and-open-acceptance-obligations)
+still govern every cell.
+
+| Observation | Next action | Evidence to keep |
+|---|---|---|
+| Several programs stop at the same boundary | Group by owning layer, first typed cause and missing fact. Pick the cheapest representative and a different instruction or compiler from that group. | Original case IDs and one counterexample where the fact is absent |
+| The probe disagrees with the worker | Match the binary, receipt, request lifetime, native modules, dependency scope and limits before editing semantics. | First divergent observation in both runs |
+| Shared work runs out | Locate the first exhausted census, follow its parent and child calls, and measure repeated operations. A child can fit locally while its caller exhausts shared work. | Local and shared counts, limit, elapsed time and the first refusal site |
+| A fact is missing or changed | Fix the earliest producer. Test the affected instruction family across widths, operands and segment or flag variants that share that contract. | Red test, green test, and a mutation that must still refuse |
+| A probe passes or moves forward | Replay the original function, then its neighbors and affected DOS cells. Record the next refusal even if total failures stay constant. | Separate probe, function, cell and matrix verdicts |
+
+**Fast iteration.** Aim for a reproducer under one minute. Above two
+minutes isolate a smaller stage. Above five minutes move the run out of
+the edit loop. Use scoped `lint-iteration`, ty and focused pytest with
+the owning tests. Rebuild changed Cython modules and repeat on the
+installed build. Measure the same inputs before and after. Report work
+units separately from wall time. Keep full gates at their documented
+checkpoints.
+
+**Example using GP147.** From the repository root, this Bash probe uses
+the retained GP141f strict input. If it is missing, regenerate the strict
+cell and use its matching executable and launch receipt together. Record
+the new identity before comparing results.
+
+```bash
+case_dir=.cache/gp141f-dos/dense_switch-msc51-small/case-000
+mkdir -p .cache/agent-tool-output
+log_dir=$(mktemp -d .cache/agent-tool-output/boot-return.XXXXXX)
+rc=0
+PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n 10 timeout 55 ./.venv/bin/python -BP \
+  -m tools.dev.repro_entry_projection "$case_dir/DENSW.EXE" \
+  "$case_dir"/*.kvikdos-launch.json 0x12d8 --boot-call 0x129a --boot-return \
+  >"$log_dir/result.json" 2>"$log_dir/stderr.log" || rc=$?
+printf '%s\n' "$rc" >"$log_dir/exit-status"
+printf 'Probe exit %s in %s\n' "$rc" "$log_dir"
+```
+
+At GP147, exit 1 accompanied a typed refusal. Read
+`boot_call.return.census_summary.first_exhaustion` and the corresponding
+row of `boot_call.return.censuses`. Index 13 identified the second call.
+Exit 124 means the external timer expired. A timeout provides no semantic
+verdict. Use `--boot-child 0x138f` in place of `--boot-return` to isolate
+the first child. Its success leaves sibling and enclosing proofs open.
+
+**Close the loop.** Record the commit, exact commands, logs, exit codes,
+five evidence counts, required calls and argument classes, DOS outputs
+and mutation results. Distinguish declared conditional runs from strict
+acceptance. Update the dated entry, [known issues](known-issues.md) and
+handoff with the next reproducible failure. Push verified increments to
+`master` and confirm the remote commit.
+
 ### GP147 Bound repeated startup service searches, 31 December 2026
 
 e2d1afd3b. A valid service component cannot contain the entry. Each
