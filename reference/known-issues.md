@@ -12470,3 +12470,11 @@ and call_deltas_for within a single multi-site observation. Check whether
 one authenticated state map can serve multiple positions without sharing
 across changed inputs, callbacks, deadlines or validation requests.
 Preserve the expiry-between-capture-and-wrapper control and budgets.
+
+GP103 follow-up, gp103/measure.py wraps the native delta projection and
+solver on _lowered_world(0, two_calls=True). Two independent complete
+walks took 1.109 and 1.098 s. Both sites independently projected the
+whole map (0.652 and 0.646 s summed per walk). Both solver calls
+together took under 0.003 s in each walk. Investigate repeated binding
+authentication first. Measure the declared lane separately before
+extrapolating these costs to SIMPLE.
