@@ -378,3 +378,23 @@ def test_alternating_projections_keep_independent_detached_rows():
     assert len(rows) == cache._MAX_RECORDS
     evicted, work = select(first)
     assert evicted[10] is not a[10] and work == cold
+
+
+def test_complete_block_subset_memo_cannot_substitute_another_selection(native_world):
+    """Repeat full blocks only, with separate dictionaries and an exact membership check."""
+    project, boundary = native_world
+    rows = {}
+    subset = frozenset({boundary.addr})
+    with cache.native_import_request_8616():
+        first = _select(project, boundary, subset, census_rows=rows)
+        repeated = _select(project, boundary, subset, census_rows=rows)
+        assert first and repeated
+        assert repeated.blocks is not first.blocks
+        assert repeated.blocks[boundary.addr] is first.blocks[boundary.addr]
+        assert repeated.work_units < first.work_units
+        empty = _select(project, boundary, frozenset(), census_rows=rows)
+        assert empty and not empty.blocks
+        restored = _select(project, boundary, subset, census_rows=rows)
+        assert restored and set(restored.blocks) == subset
+        separate = _select(project, boundary, subset, census_rows={})
+        assert separate and separate.blocks[boundary.addr] is not restored.blocks[boundary.addr]

@@ -5850,6 +5850,41 @@ def _census_helper_callee_bytes_8616(
     return _census_helper_surface_8616(ctx, artifact, boundary)
 
 
+def _helper_return_selection_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, returns: frozenset[int],
+) -> frozenset[int] | None:
+    """Restrict native row copies to predecessors of a single proven continuation.
+
+    This is only a copy hint. The complete fetched-byte census and independent
+    path simulation still own reachability and the effects of every live row.
+    """
+    if len(returns) != 1:
+        return None
+    blocks = artifact.blocks
+    predecessors: dict[int, list[int]] = {block.addr: [] for block in blocks}
+    ctx.work_units += len(blocks)
+    if len(predecessors) != len(blocks) or not returns.issubset(predecessors):
+        return None
+    for block in blocks:
+        ctx.work_units += len(block.successor_addrs)
+        for successor in block.successor_addrs:
+            if successor not in predecessors:
+                return None
+            predecessors[successor].append(block.addr)
+    selected = set(returns)
+    pending = list(returns)
+    while pending:
+        address = pending.pop()
+        ctx.work_units += 1
+        for parent in predecessors[address]:
+            if parent not in selected:
+                selected.add(parent)
+                pending.append(parent)
+    if artifact.function_addr not in selected or len(selected) == len(blocks):
+        return None
+    return frozenset(selected)
+
+
 def _census_helper_surface_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
 ) -> Real16InvocationFailure8616 | None:
@@ -5862,7 +5897,19 @@ def _census_helper_surface_8616(
         if boundary.project is not ctx.project or operator.ne(retained, boundary):
             return Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
         return None
-    native = _native_effect_blocks_8616(ctx, boundary)
+    from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationArtifact8616
+
+    continuation = boundary.near_return_continuations
+    selected = None
+    if type(continuation) is NearReturnContinuationArtifact8616:
+        selected = _helper_return_selection_8616(ctx, artifact, continuation.proven_block_addrs)
+        failure = _census_resource_failure_8616(ctx)
+        if failure is not None:
+            return failure
+    native = (
+        _native_effect_blocks_8616(ctx, boundary) if selected is None
+        else _native_effect_blocks_8616(ctx, boundary, selected_blocks=selected)
+    )
     if isinstance(native, Real16InvocationFailure8616):
         return native
     ctx.native_blocks[callee_addr] = native

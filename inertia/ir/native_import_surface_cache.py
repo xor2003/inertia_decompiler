@@ -272,7 +272,9 @@ def _detach_census_selection_8616(
     # each projection separately and pin its identity until eviction.
     key = id(projection)
     retained = census_rows.get(key) if census_rows is not None else None
-    if retained is not None and retained[0] is projection:
+    # A projection may serve different subsets of whole blocks. Never
+    # substitute an earlier selection or splice independent deepcopy graphs.
+    if retained is not None and retained[0] is projection and retained[1].keys() == cast(dict[int, IRBlock], selected).keys():
         detached = retained[1].copy()
         return detached, len(detached)
     detached = _copy_census_blocks_8616(selected)
@@ -381,7 +383,7 @@ def _request_native_census_blocks_8616(
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
     detached, copy_work = _detach_census_selection_8616(
         projection, selected,
-        census_rows if selected_blocks is None and terminal is None and not prefix_rows else None,
+        census_rows if terminal is None and not prefix_rows else None,
     )
     work_units += copy_work
     if direct_evidence_deadline_expired_8616(project):

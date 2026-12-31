@@ -406,3 +406,24 @@ def test_reconcile_refuses_without_segment_preservation(monkeypatch: pytest.Monk
         record, None, (0x2005,), {0x2005: owner._PathState8616({}, memory)},
         registers, memory) is owner.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     assert registers["ax"] == 1
+
+
+def test_helper_native_selection_preserves_return_predecessors():
+    """Keep every alternative and loop on a return path, without changing the artifact."""
+    blocks = (
+        IRBlock(1, successor_addrs=(2, 3)),
+        IRBlock(2, successor_addrs=(4, 5)),
+        IRBlock(3, successor_addrs=(4,)),
+        IRBlock(4, successor_addrs=(2, 6)),
+        IRBlock(5, successor_addrs=(5,)),
+        IRBlock(6),
+    )
+    artifact = IRFunctionArtifact(1, blocks)
+    ctx = SimpleNamespace(work_units=0)
+    assert owner._helper_return_selection_8616(ctx, artifact, frozenset({6})) == frozenset({1, 2, 3, 4, 6})
+    assert ctx.work_units >= len(blocks)
+    assert artifact.blocks == blocks
+    for exits in (frozenset(), frozenset({7}), frozenset({5, 6})):
+        assert owner._helper_return_selection_8616(ctx, artifact, exits) is None
+    for malformed in ((*blocks, blocks[0]), blocks[1:], (*blocks[:4], blocks[5])):
+        assert owner._helper_return_selection_8616(ctx, IRFunctionArtifact(1, malformed), frozenset({6})) is None
