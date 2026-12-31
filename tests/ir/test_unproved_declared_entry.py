@@ -15,6 +15,7 @@ from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryNonProof8616,
     DeclaredEntryPipeline8616,
     DeclaredEntryPremise8616,
+    DeclaredSelectorWork8616,
     UnprovedDeclaredEntry8616,
     _retained_input_8616,
     declared_entry_non_proof_8616,
@@ -236,6 +237,7 @@ def test_non_proof_projects_open_obligations_and_failed_call_preservations():
     """The diagnostic names each open obligation, each failed call with its callee and the budgets."""
     scope = SimpleNamespace(
         status=InvariantStatus.REFUSED,
+        work_units=10, shared_work_units=42, scoped_call_preservations=(SimpleNamespace(callsite_addr=0x22C0),),
         obligations=(
             Obligation(ObligationKind.DEADLINE_EXCEEDED, 0x228E, 0x22D7, "census deadline exceeded"),
             Obligation(ObligationKind.SEGMENT_WRITE, 0x228E, 0x22A0),
@@ -269,6 +271,7 @@ def test_non_proof_projects_open_obligations_and_failed_call_preservations():
         ),
         ({"callsite_addr": 0x22D7, "callee": 0x2088, "failure": "entry_domain_call_budget_exhausted"},),
         "scope_absent",
+        DeclaredSelectorWork8616(10, 42, (0x22C0,)),
     )
     assert record.to_dict() == {
         "selector_status": "refused",
@@ -285,7 +288,9 @@ def test_non_proof_projects_open_obligations_and_failed_call_preservations():
             {"callsite_addr": 0x22D7, "callee": 0x2088, "failure": "entry_domain_call_budget_exhausted"},
         ],
         "callee": [0x2088],
-        "deadline": {"selector_budget_obligations": ["deadline_exceeded"], "call_budget_exhausted": 1},
+        "deadline": {"selector_budget_obligations": ["deadline_exceeded"], "call_budget_exhausted": 1,
+                     "work_units": 10, "shared_work_units": 42},
+        "selector_scoped_callsites": (0x22C0,),
         "view_failure": "scope_absent",
     }
 
@@ -339,3 +344,26 @@ def test_proven_intake_drops_the_stale_non_proof(installed_leaf):
 
     assert type(codegen._inertia_declared_entry_pipeline_8616) is DeclaredEntryPipeline8616
     assert declared_entry_non_proof_8616(project, 0x1020) is None
+
+
+def test_selector_evidence_distinguishes_local_records_from_admitted_calls():
+    """Partial collection must not look like preservation available to a jump proof."""
+    from inertia.ir.declared_entry_pipeline import declared_selector_evidence_8616
+
+    scope = SimpleNamespace(
+        status=InvariantStatus.REFUSED, work_units=10, shared_work_units=41,
+        scoped_call_preservations=(SimpleNamespace(callsite_addr=0x1010),),
+        obligations=(
+            Obligation(ObligationKind.BUDGET_EXCEEDED, 0x1000, None),
+            Obligation(ObligationKind.DEADLINE_EXCEEDED, 0x1000, 0x1020, "expired"),
+        ),
+    )
+    evidence = declared_selector_evidence_8616(scope)
+    assert evidence["selector_scoped_callsites"] == (0x1010,)
+    assert "call_preservations" not in evidence
+    assert evidence["obligations"][1]["instruction_addr"] == 0x1020
+    assert evidence["deadline"] == {
+        "selector_budget_obligations": ["budget_exceeded", "deadline_exceeded"],
+        "work_units": 10, "shared_work_units": 41,
+    }
+    assert declared_selector_evidence_8616(None) == {}

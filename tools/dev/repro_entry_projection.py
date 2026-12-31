@@ -14,15 +14,14 @@ from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
-from typing import cast
 
 from inertia.cli.real16_declared_project import build_declared_project_8616
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryPipeline8616,
     UnprovedDeclaredEntry8616,
+    declared_selector_evidence_8616,
     prepare_declared_entry_pipeline_8616,
 )
-from inertia.ir.declared_selector_invariant import Obligation
 from inertia.ir.entry_projection_mode import EntryProjectionMode8616, entry_projection_mode_for_scope_8616
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageFailure8616, consume_scoped_ir_boundary_projection_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
@@ -75,11 +74,7 @@ def unproved_details(entry: UnprovedDeclaredEntry8616) -> dict[str, object]:
             selector_status=selector.status.value,
             work_units=selector.work_units,
             shared_work_units=selector.shared_work_units,
-            obligations=[
-                {"kind": item.kind.value, "function_addr": item.function_addr,
-                 "instruction_addr": item.instruction_addr, "detail": item.detail}
-                for item in cast(tuple[Obligation, ...], selector.obligations)
-            ],
+            **declared_selector_evidence_8616(selector),
         )
     return details
 

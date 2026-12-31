@@ -31,6 +31,7 @@ from .declared_selector_invariant import (
     DeclaredSegmentInvariant,
     InvariantStatus,
     Obligation,
+    ObligationKind,
     prove_declared_selector_invariant_8616,
 )
 from .entry_domain_call_preservation import (
@@ -115,6 +116,41 @@ class UnprovedDeclaredEntry8616:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class DeclaredSelectorWork8616:
+    """Diagnostic counters and intermediate callsites, with no proof authority."""
+
+    work_units: int
+    shared_work_units: int
+    scoped_callsites: tuple[int, ...]
+
+
+def _selector_work_8616(scope: DeclaredSegmentInvariant) -> DeclaredSelectorWork8616:
+    """Keep coordinates only, so diagnostics do not pin the producer's call graph."""
+    return DeclaredSelectorWork8616(
+        scope.work_units, scope.shared_work_units,
+        tuple(record.callsite_addr for record in scope.scoped_call_preservations),
+    )
+
+
+def _selector_details_8616(
+    obligations: tuple[dict[str, object], ...], work: DeclaredSelectorWork8616 | None,
+    exhausted: int | None = None,
+) -> dict[str, object]:
+    """Keep selector exhaustion distinct from rejected caller preservation records."""
+    kinds = (ObligationKind.BUDGET_EXCEEDED.value, ObligationKind.DEADLINE_EXCEEDED.value)
+    deadline: dict[str, object] = {
+        "selector_budget_obligations": [row["kind"] for row in obligations if row["kind"] in kinds],
+    }
+    if exhausted is not None:
+        deadline["call_budget_exhausted"] = exhausted
+    details: dict[str, object] = {"obligations": [dict(row) for row in obligations], "deadline": deadline}
+    if work is not None:
+        deadline.update(work_units=work.work_units, shared_work_units=work.shared_work_units)
+        details["selector_scoped_callsites"] = work.scoped_callsites
+    return details
+
+
 @dataclasses.dataclass(frozen=True, )
 class DeclaredEntryNonProof8616:
     """Diagnostics of a declared entry whose premise proof produced no scope.
@@ -131,31 +167,24 @@ class DeclaredEntryNonProof8616:
     selector_obligations: tuple[dict[str, object], ...]
     call_preservation_failures: tuple[dict[str, object], ...]
     view_failure: str | None
+    selector_work: DeclaredSelectorWork8616 | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Project the producer fields that the failure diagnostics contract reads."""
         callees: list[object] = []
-        budget_kinds: list[str] = []
         exhausted: cython.longlong = 0
         item: dict[str, object]
-        for item in builtins.iter(self.selector_obligations):
-            if item["kind"] in {"budget_exceeded", "deadline_exceeded"}:
-                budget_kinds.append(cast(str, item["kind"]))
         for item in builtins.iter(self.call_preservation_failures):
             callees.append(item["callee"])
             if item["failure"] == "entry_domain_call_budget_exhausted":
                 exhausted += 1
         return {
             "selector_status": self.selector_status,
-            "obligations": [dict(item) for item in builtins.iter(self.selector_obligations)],
+            **_selector_details_8616(self.selector_obligations, self.selector_work, exhausted),
             "call_preservations": [
                 dict(item) for item in builtins.iter(self.call_preservation_failures)
             ],
             "callee": callees,
-            "deadline": {
-                "selector_budget_obligations": budget_kinds,
-                "call_budget_exhausted": exhausted,
-            },
             "view_failure": self.view_failure,
         }
 
@@ -182,6 +211,7 @@ def declared_entry_non_proof_from_8616(
         _selector_obligation_details_8616(scope),
         tuple(failures),
         None if entry.view.failure is None else entry.view.failure.value,
+        None if scope is None else _selector_work_8616(scope),
     )
 
 
@@ -543,6 +573,15 @@ def _universal_pending_control_complete_8616(
             and not application.refusals and operator.eq(len(application.applied), len(pending)))
 
 
+def declared_selector_evidence_8616(selector_scope: DeclaredSegmentInvariant | None) -> dict[str, object]:
+    """Explain the selector verdict without promoting internal records to caller evidence."""
+    if selector_scope is None:
+        return {}
+    return _selector_details_8616(
+        _selector_obligation_details_8616(selector_scope), _selector_work_8616(selector_scope),
+    )
+
+
 def _scoped_view_refusal_details_8616(view: object, scope: Real16InvocationDomain8616) -> dict[str, object]:
     """Carry the typed refusal surface of whichever scoped view refused the entry."""
     from .scoped_indirect_target_view import ScopedIndirectTargetView8616
@@ -664,6 +703,7 @@ def _prepare_native_entry_8616(
             "declared entry scoped CFG is unproved", layer="ir", function_addr=spec.range_start,
             details={
                 **_scoped_view_refusal_details_8616(view, scope),
+                **declared_selector_evidence_8616(selector_scope),
                 "selector_status": None if selector_scope is None else selector_scope.status,
                 "call_preservations": tuple({
                     "callsite_addr": record.callsite_addr,
