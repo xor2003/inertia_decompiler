@@ -11699,3 +11699,32 @@ gap. Segment-limit checks now enforce preservation of general registers
 other than the independently checked stack pointer. DOS round trip in
 .cache/gp70-dos/bitfield_neighbors-msc51-small/case-000, 66.99 s.
 No repository-wide gates or full hardware audit were run.
+
+### GP71 Distinguish local and shared exhaustion, 31 December 2026
+
+The selector terminal budget refusal can obscure the first exhausted
+invocation census. tools.dev.repro_entry_projection now emits input
+SHA-256 digests, an index into the unchanged observation list and the
+local and shared excess at the first typed work refusal. Visit counts
+are per (function, callsite). Repeated coordinates do not prove equal
+premises. Never add nested work into an inclusive parent total.
+
+    q=.cache/matrix-1224a
+    cell=char_boundaries-msc51-small
+    nice -n10 env PYTHON_JIT=1 PYTHONHASHSEED=0 PYTHONPATH="$PWD" .venv/bin/python -BP -m tools.dev.repro_entry_projection "$q/build/$cell/case-000/CHARBND.EXE" "$q/decl/$cell/declared-charbnd.json" 0x2019
+
+Binary 368ba09efe4cec5b9138aecb29f66ca1859a170df3fa719f7bc866da792e280a,
+declaration fe8d9460a3782f6adaee976943b8cabed004029617772ac9ae77cb7daf7c0259.
+Under .cache/agent-tool-output/cov-1224/gp71, final.json refused in
+24.39 s setup, exit 1. Index 27, stop 0x2086, instruction 0x206e,
+local 20001/20000, shared 78409/128000. Raw, normalized, classified
+1043 each, materialized 1042, one failure. 0x245e had 28 visits and
+0x2019 at 0x201f had eight. Same inputs at 0x1f60 passed the probe
+in 1.22 s setup (neighbor.json). Six tool tests, scoped lint and ty
+passed. No decompiler behavior or budget changed.
+
+The diagnostic source probe what3 shows the first declined prefix
+crossing uses helper_evidence with no RET closure. Merely admitting
+capture at this point did not help (elig). Investigate reauthentication
+of the helper's live premise, byte census and nested effects before
+attempting reuse. The MS C cell remains unproved.

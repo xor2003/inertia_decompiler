@@ -53,10 +53,13 @@ def test_missing_projection_is_not_a_successful_replay(monkeypatch):
 def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp_path, capsys):
     import json
     import sys
+    from hashlib import sha256
 
     binary = tmp_path / "fixture.exe"
     binary.write_bytes(b"MZ")
-    monkeypatch.setattr(sys, "argv", ["probe", str(binary), "fixture.json", "0x42"])
+    declaration = tmp_path / "fixture.json"
+    declaration.write_bytes(b"{}")
+    monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(declaration), "0x42"])
     boot = SimpleNamespace(image=SimpleNamespace(load_segment=0), entry=SimpleNamespace(linear=lambda: 0))
     monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *a: SimpleNamespace(boot=boot))
     monkeypatch.setattr(probe, "build_declared_project_8616", lambda *a, **kw: object())
@@ -71,6 +74,9 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     assert caught.value is failure
     report = json.loads(capsys.readouterr().out)
     assert report["details"] == {"pending": [67]}
+    assert report["binary_sha256"] == sha256(b"MZ").hexdigest()
+    assert report["declaration_sha256"] == sha256(b"{}").hexdigest()
+    assert report["census_summary"] == {"first_exhaustion": None, "repeated_sites": []}
     assert report["function_addr"] == report["address"] == 66
 
 
@@ -92,3 +98,23 @@ def test_unproved_entry_keeps_selector_budget_and_obligation_coordinates() -> No
     assert report["obligations"] == [
         {"kind": "budget_exceeded", "function_addr": 66, "instruction_addr": None, "detail": "shared"},
     ]
+
+
+def test_first_census_limit_preserves_local_and_shared_order():
+    from dataclasses import replace
+
+    ok = probe.InvocationCensusObservation8616(1, 2, None, None, 20, 20, 80, 100, 1, 1, 1, 1, 0, 0.1)
+    refused = replace(ok, failure=probe.Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED)
+    local = replace(refused, function_addr=3, local_work_units=21, shared_work_units=98)
+    shared = replace(refused, shared_work_units=101)
+    assert probe.census_summary([ok])["first_exhaustion"] is None
+    report = probe.census_summary([ok, ok, local, shared])
+    assert report["first_exhaustion"] == {"index": 2, "local_excess": 1, "shared_excess": 0}
+    assert report["repeated_sites"] == [{"function_addr": 1, "callsite_addr": 2, "visits": 3}]
+    assert probe.census_summary([shared])["first_exhaustion"] == {
+        "index": 0, "local_excess": 0, "shared_excess": 1,
+    }
+    # A nested refusal may surface before the parent's own limits were reached.
+    assert probe.census_summary([refused])["first_exhaustion"] == {
+        "index": 0, "local_excess": 0, "shared_excess": 0,
+    }

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
@@ -24,7 +26,11 @@ from inertia.ir.declared_selector_invariant import Obligation
 from inertia.ir.entry_projection_mode import EntryProjectionMode8616, entry_projection_mode_for_scope_8616
 from inertia.ir.ir_boundary_cfg import IRBoundaryCoverageFailure8616, consume_scoped_ir_boundary_projection_8616
 from inertia.ir.native_import_surface_cache import native_import_request_8616
-from inertia.ir.real16_invocation_domain import observe_invocation_censuses_8616
+from inertia.ir.real16_invocation_domain import (
+    InvocationCensusObservation8616,
+    Real16InvocationFailure8616,
+    observe_invocation_censuses_8616,
+)
 from inertia.pipeline.errors import PipelineHardError
 from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
@@ -78,6 +84,30 @@ def unproved_details(entry: UnprovedDeclaredEntry8616) -> dict[str, object]:
     return details
 
 
+def census_summary(rows: list[InvocationCensusObservation8616]) -> dict[str, object]:
+    """Index the first typed budget refusal without adding overlapping parent and child costs."""
+    visits = Counter((row.function_addr, row.callsite_addr) for row in rows)
+    first = next(
+        (
+            {
+                "index": index,
+                "local_excess": max(0, row.local_work_units - row.local_work_limit),
+                "shared_excess": max(0, row.shared_work_units - row.shared_work_limit),
+            }
+            for index, row in enumerate(rows)
+            if row.failure is Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+        ),
+        None,
+    )
+    return {
+        "first_exhaustion": first,
+        "repeated_sites": [
+            {"function_addr": function, "callsite_addr": site, "visits": count}
+            for (function, site), count in visits.most_common() if count > 1
+        ],
+    }
+
+
 def main() -> int:
     """Load an authenticated executable and declaration and emit one JSON diagnostic."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -86,12 +116,18 @@ def main() -> int:
     parser.add_argument("address", type=lambda value: int(value, 0))
     args = parser.parse_args()
     started = perf_counter()
-    boot = read_declared_real16_input_8616(args.declaration, args.binary.read_bytes()).boot
+    binary = args.binary.read_bytes()
+    declaration_digest = sha256(args.declaration.read_bytes()).hexdigest()
+    boot = read_declared_real16_input_8616(args.declaration, binary).boot
     project = build_declared_project_8616(
         args.binary, args.declaration, force_blob=False, base_addr=boot.image.load_segment << 4,
         entry_point=boot.entry.linear(),
     )
-    context = {"binary": str(args.binary), "declaration": str(args.declaration), "address": args.address}
+    context = {
+        "binary": str(args.binary), "binary_sha256": sha256(binary).hexdigest(),
+        "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
+        "address": args.address,
+    }
     rows: list[Observation] = []
     details: dict[str, object] = {}
     try:
@@ -104,13 +140,13 @@ def main() -> int:
             details = unproved_details(entry)
     except PipelineHardError as error:
         print(json.dumps({
-            **context, "setup_censuses": [asdict(row) for row in censuses],
+            **context, "census_summary": census_summary(censuses), "setup_censuses": [asdict(row) for row in censuses],
             "elapsed_s": perf_counter() - started, "layer": error.layer,
             "function_addr": error.function_addr, "details": error.details, "error": str(error),
         }, default=str), flush=True)
         raise
     print(json.dumps({
-        **context, "setup_censuses": [asdict(row) for row in censuses],
+        **context, "census_summary": census_summary(censuses), "setup_censuses": [asdict(row) for row in censuses],
         "details": details, "setup_s": setup, "entry_type": type(entry).__name__, "observations": [asdict(row) for row in rows],
     }, sort_keys=True))
     return int(not rows or rows[-1].failure is not None)
