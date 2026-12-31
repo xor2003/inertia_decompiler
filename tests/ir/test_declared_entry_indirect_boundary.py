@@ -923,3 +923,24 @@ def test_abstract_switch_graph_rejects_a_changed_unobserved_arm(monkeypatch):
     )
     assert result.failure is SwitchFailure8616.STALE
     assert result.graph is None and not result.targets
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_switch_graph_default_jump_requires_the_exact_native_successor(monkeypatch, changed):
+    """A default-arm relative branch is bound only under the guard's proven CS."""
+    from inertia.ir import invocation_indirect_target as indirect
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    project, boot, admission = _switch_entry(2)
+    if changed:
+        monkeypatch.setattr(indirect, "_return_path_jump_8616", lambda *_args: 0x1323)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.graph is not None
+    if changed:
+        assert result.graph.pending_relative == (0x1330,)
+        assert not result.graph.bound_relative
+    else:
+        assert result.graph.bound_relative == ((0x1330, 0x1321),)
+        assert not result.graph.pending_relative

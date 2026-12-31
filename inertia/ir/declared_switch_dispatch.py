@@ -79,6 +79,7 @@ class GuardedSwitchGraph8616:
     block_sizes: tuple[tuple[int, int], ...]
     successors: tuple[tuple[int, tuple[int, ...]], ...]
     pending_relative: tuple[int, ...]
+    bound_relative: tuple[tuple[int, int], ...] = ()
 
 
 def _pending_control(
@@ -111,8 +112,40 @@ def _pending_control(
     return tuple(sorted(relative))
 
 
+def _bind_default(
+    ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact, guard: SwitchGuard8616,
+    graph: GuardedSwitchGraph8616,
+) -> GuardedSwitchGraph8616:
+    """Carry CS across a unique guard exit only as far as its first relative jump."""
+    from .entry_jump_domain import _instruction_gate_8616
+
+    addr = guard.default_addr
+    if addr not in graph.pending_relative:
+        return graph
+    incoming = tuple(source for source, targets in graph.successors if addr in targets)
+    if incoming != (guard.guard_addr,):
+        return graph
+    block = next(b for b in artifact.blocks if b.addr == addr)
+    # The terminal has its own exact word-transfer proof. All earlier
+    # effects must preserve CS without borrowing a call summary.
+    if any(_instruction_gate_8616(block, addr, i == len(block.instrs) - 1, row, (addr,)) is not None
+           for i, row in enumerate(block.instrs)):
+        return graph
+    native = indirect._native_block(ctx.project, addr)
+    if native is None:
+        return graph
+    fresh, pending = indirect._discovery_block(native)
+    if pending or not fresh.instrs or fresh.instrs[-1].addr != block.instrs[-1].addr:
+        return graph
+    target = indirect._return_path_jump_8616(ctx, native, fresh)
+    if target is None or block.successor_addrs != (target,):
+        return graph
+    return replace(graph, pending_relative=tuple(a for a in graph.pending_relative if a != addr),
+                   bound_relative=((addr, target),))
+
+
 def _bind_graph(
-    project: object, admission: DeclaredFunctionEntryAdmission8616, inventory: SwitchInventory8616,
+    ctx: census._PathCensusContext8616, admission: DeclaredFunctionEntryAdmission8616, inventory: SwitchInventory8616,
     result: SwitchAssessment8616,
 ) -> GuardedSwitchGraph8616 | None:
     """Import every arm independently of the observed path and compare the two partitions."""
@@ -121,6 +154,7 @@ def _bind_graph(
     from .entry_jump_domain import _source_digest_8616
     from .vex_import import raw_x86_16_function_bundle_8616, raw_x86_16_import_bundle_for_artifact_8616
 
+    project = ctx.project
     spec = admission.spec
     head = (spec.entry_segment << 4) + spec.entry_offset
     guard = inventory.guard
@@ -144,7 +178,8 @@ def _bind_graph(
     digest = _source_digest_8616(head, artifact.blocks)
     if not isinstance(digest, str):
         return None
-    return GuardedSwitchGraph8616(head, digest, sizes, successors, pending)
+    graph = GuardedSwitchGraph8616(head, digest, sizes, successors, pending)
+    return _bind_default(ctx, artifact, guard, graph)
 
 
 def _refusal(
@@ -322,7 +357,7 @@ def _with_control_graph(
     """Publish all ordered slots with their native graph or withhold both together."""
     if not _arm_bytes_current(ctx.project, admission, inventory):
         return _refusal(SwitchFailure8616.STALE, inventory)
-    graph = _bind_graph(ctx.project, admission, inventory, result)
+    graph = _bind_graph(ctx, admission, inventory, result)
     resource = census._census_resource_failure_8616(ctx)
     if resource is not None:
         return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
