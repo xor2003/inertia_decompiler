@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP121 Scoped call diagnostics within one AST observation, 31 December 2026
+
+7cda0d9d9. A sampled GP99 worker showed structured AST call diagnostics
+in 383 of 400 samples during the first four seconds after the third
+summary. Each scope's to_dict revalidates its invocation verdict. Start
+the existing declared dependency traversal on the first scoped marker
+and release it when the encoder finishes, including failed observations.
+All markers still serialize their live verdicts. The ordinary declared
+owner supplies the shared work bounds and inherits outer limits. The
+20 s scoped rescue budget is unchanged.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp121. Two wrappers
+replayed the same caller twice before and once after. The snapshot
+matched independent JSON and a fresh observation detected changed code
+bytes. Scoped lint passed, 32 existing ty findings. Installed subset
+61 passed, four frozen CMP16S tests skipped (inputs absent). GP99
+took 76.68 s, exit 4. The gap from third summary to first valid
+binding was 2.65 s versus GP120's 4.74 s in single uninstrumented
+runs. All five scalar calls survived. Structuring conditional,
+postprocess failed. BITNBR full_program unconditional passed 255/255
+in .cache/gp121-dos. Return, store and branch mutations all failed
+behavior at 254, 2 and 2. No new acceptance.
+
 ### GP120 Native inventory growth across calls, 31 December 2026
 
 e64d3ee6c. A canonical warm terminal fetch already owns a detached

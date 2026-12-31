@@ -12759,3 +12759,13 @@ Structuring conditional, postprocess failed. Check the long gap between
 the preceding summary at 106717.32 and the first valid replay binding
 at 106722.06. The next valid binding followed at 106722.90. Keep proof
 checks across intervening transformations and existing budgets.
+
+### GP121, 31 December 2026, final SIMPLE collection still expires
+
+After sharing scoped diagnostic replay per AST observation, the GP99
+run reached final cleanup at 107345.44. At 107347.78 the first capture
+was already unavailable at 0x229b (-0.141 s). Earlier successful input
+checks took 0.98–0.99 s. Inspect overlap between entry-premise and
+call-input traversal in a single tail summary before attempting reuse.
+Recheck live evidence at every independent validation boundary.
+See gp121/verified-times and gp121/verified-err.
