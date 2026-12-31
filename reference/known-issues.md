@@ -11980,3 +11980,31 @@ private, installed, installed.json, records, dos-control) and
 Scoped lint still reports 3 findings. ty decreased from 146 to 142.
 No broad gates. The gp80 join evidence remains historical. Exhaustion
 now happens before the selector reaches the block-head fetch.
+
+### GP82 Scheduled branch observations, 31 December 2026
+
+05d2c4300 reuses the latest callback-free terminal branch observation
+only when both repeat checks permit it. A changed entry invalidates the
+candidate. Every block that withheld a meet input still runs independent
+replay. No opcode, function or compiler exceptions and no budget change.
+
+Borland LONGSHFT.EXE 0x223e completed 11/13 intermediate records, up
+from 10. At 0x23b9 all four counts reached 4765 with zero failures
+and 19568/20000 local work. At 0x23dd the shared census exhausted
+131877/128000, local 8079. No scoped calls survived. On the first ten
+common sites, charged work fell from 109704 to 103969. Single serial
+compiled runs with existing caches took 5.36 vs 5.50 s for those sites
+and 8.67 vs 9.40 s for setup. No wall-time improvement established.
+
+The declared cell failed in 81.39 s with shared work 128004, scope_absent
+and Alias unknown_refuse at 0x223e. Postprocess first failed at 0x2212.
+No new matrix credit.
+MS C BITNBR passed unconditionally (255/255). Return, store and branch
+mutations all failed behavior comparison (254, 2, 2 respectively).
+
+Evidence in .cache/agent-tool-output/cov-1224/gp82 (red, control,
+test, installed, installed.json, records, dos-control) and .cache/gp82-dos.
+Scoped lint passed. Owner ty baseline unchanged at 112 diagnostics.
+104 tests passed in each of source and compiled modes. No broad gates.
+Next isolate repeated outer CALL transfers across stops before widening
+any reuse. Retain nested frame, admission and store checks.

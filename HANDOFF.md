@@ -304,9 +304,9 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP81 Borland long_shift main 0x223e. gp81/installed.json (8.67 s)
-   and gp81/records show 10/13 intermediate records. 0x2371 and 0x2395
-   pass their censuses. 0x23b9 exhausts shared work at 128001. Check
+2. GP82 Borland long_shift main 0x223e. gp82/installed.json (9.40 s)
+   and gp82/records show 11/13 intermediate records. 0x23b9 now passes
+   its census. 0x23dd exhausts shared work at 131877. Check
    repeated outer CALL transfers across successive stops. Preserve fresh
    admission, nested frame and store checks. No scoped calls retained
    after exhaustion. The full cell fails Alias and postprocess.
