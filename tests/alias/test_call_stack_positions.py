@@ -194,3 +194,25 @@ def test_call_position_rejects_competing_net_transfer():
     result = prove_call_stack_position_8616(altered, block.addr, index)
     assert result.proof is None
     assert result.refusal is CallStackPositionRefusal8616.UNPROVEN_EFFECT
+
+
+def test_declared_path_accepts_only_current_balanced_universal_transfer():
+    """A path can include a proven ordinary leaf next to a scoped switch."""
+    from types import SimpleNamespace
+
+    from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
+
+    project, artifact, block, index = _fixture("e80500 83c001 c3 90 89e0 c3", 0x1000)
+    row = block.instrs[index]
+    coords = row.call_stack_effect.stack_coordinates
+    assert coords.has_proven_sp_delta and coords.net_sp_delta == 0
+    path = SimpleNamespace(balanced_near_call=lambda *args: args == (0x1000, 0x1008, 0x1003))
+    edge = SimpleNamespace(scope=SimpleNamespace(path_binding=path), callsite_addr=0x1000,
+                           target_addr=0x1008, next_addr=0x1003)
+    context = ScopedCallStackContext8616(chain_artifact=artifact, declared_calls=(edge,))
+    assert context.declared_coordinates(row) is coords
+    edge.next_addr = 0x1004
+    assert context.declared_coordinates(row) is None
+    edge.next_addr = 0x1003
+    project.loader.memory.store(0x100A, b"\xcb")
+    assert context.declared_coordinates(row) is None

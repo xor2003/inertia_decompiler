@@ -160,10 +160,19 @@ class ScopedCallStackContext8616:
         target = call.args[0] if call.args else None
         if (coords is None or effect is None or coords.source is None or not coords.source.matches_call(call)):
             return None
-        if (coords.callsite_addr != call.addr or coords.return_frame_bytes != 2
-                or coords.refusals != (CallStackCoordinateRefusal8616.CALLEE_STACK_EFFECT_UNPROVEN,)
-                or coords.net_sp_delta is not None or effect.net_stack_delta is not None):
+        if coords.callsite_addr != call.addr or coords.return_frame_bytes != 2:
             return None
+        if coords.refusals == (CallStackCoordinateRefusal8616.CALLEE_STACK_EFFECT_UNPROVEN,):
+            if coords.net_sp_delta is not None or effect.net_stack_delta is not None:
+                return None
+        else:
+            # An ordinary leaf in the same replay may already have a complete
+            # transfer. Recheck its own live source and require agreement with
+            # the balanced frame before checking the declared edge below.
+            from .call_stack_positions import _call_coordinates
+
+            if coords.net_sp_delta != 0 or _call_coordinates(call) is not coords:
+                return None
         if coords.callee_purged_bytes not in (None, 0) or coords.additional_return_bytes not in (None, 0):
             return None
         if (isinstance(target, IRValue) and target.space is MemSpace.CONST
