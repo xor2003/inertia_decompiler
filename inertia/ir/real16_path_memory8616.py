@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import dataclasses
 import operator
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Container, Generator, Iterable, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import field
 from typing import Protocol, cast
 
@@ -92,7 +94,7 @@ class PathMemory8616:
     known: MutableMapping[cython.longlong, cython.longlong] = field(
         default_factory=PersistentBytes8616
     )
-    unknown: object = field(default_factory=set)
+    unknown: set[int] = field(default_factory=set)
     tainted: cython.bint = False
     # Identity of the launch whose external DOS handle bindings still hold.
     initial_device_environment_sha256: str | None = None
@@ -189,7 +191,7 @@ class PathMemory8616:
         self.initial_device_environment_sha256 = None
 
     @cython.ccall
-    def apply_write(self, base: cython.longlong, size: cython.longlong, data: object) -> None:
+    def apply_write(self, base: cython.longlong, size: cython.longlong, data: Sequence[int] | None) -> None:
         """Commit one proven-span write of ``size`` bytes at ``base``.
 
         ``data`` carries the exact written bytes when the store's value
@@ -234,8 +236,8 @@ class PathMemorySnapshot8616:
     register lanes.
     """
 
-    known: object
-    unknown: object
+    known: tuple[tuple[int, int], ...]
+    unknown: tuple[int, ...]
     tainted: cython.bint
     initial_device_environment_sha256: str | None = None
 
@@ -246,7 +248,7 @@ def snapshot_path_memory_8616(
 ) -> PathMemorySnapshot8616:
     """Freeze one overlay into its retained, replayable image."""
     return PathMemorySnapshot8616(
-        known=tuple(sorted(tuple(memory.known.items()))),
+        known=tuple(sorted(memory.known.items())),
         unknown=tuple(sorted(memory.unknown)),
         tainted=memory.tainted,
         initial_device_environment_sha256=memory.initial_device_environment_sha256,
@@ -313,7 +315,7 @@ def meet_path_memory_8616(
 
 @cython.ccall
 def store_atom_clean_8616(
-    atom: object, dirty: object
+    atom: object, dirty: Container[str]
 ) -> cython.bint:
     """Return whether one store-data atom reads no dirty register.
 
@@ -356,13 +358,31 @@ def _path_byte_8616(
         return memory.known[address]
     return initial.byte_at(address)
 
+_DS_READS: ContextVar[set[tuple[int, int]] | None] = ContextVar("ds_reads_8616", default=None)
+
+
+@contextmanager
+def observe_ds_reads_8616() -> Generator[set[tuple[int, int]]]:
+    """Record resolved DS load spans for capture selection, without granting read authority.
+
+    Include known writes as well as initial bytes. Only the caller can
+    distinguish capture candidates from writes and check the replay again.
+    """
+    reads: set[tuple[int, int]] = set()
+    token = _DS_READS.set(reads)
+    try:
+        yield reads
+    finally:
+        _DS_READS.reset(token)
+
+
 
 @cython.ccall
 def path_load_value_8616(
     instruction: IRInstr,
     span: object,
     memory: PathMemory8616,
-    initial: object,
+    initial: InvocationInitialMemory8616 | None,
 ) -> int | None:
     """Read an authenticated LOAD span through the path's must-meet overlay.
 
@@ -388,6 +408,8 @@ def path_load_value_8616(
     ):
         return None
     address = instruction.args[0]
+    if not isinstance(span, tuple) or len(span) != 2:
+        return None
     base, size = span
     if (
         type(base) is not int or type(size) is not int or size not in (1, 2, 4, 8)
@@ -405,6 +427,8 @@ def path_load_value_8616(
         if type(byte) is not int or not 0 <= byte <= 255:
             return None
         value |= byte << (offset * 8)
+    if address.space is MemSpace.DS and (reads := _DS_READS.get()) is not None:
+        reads.add((base, size))
     return value
 
 

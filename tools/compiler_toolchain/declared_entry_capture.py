@@ -104,6 +104,7 @@ class CapturePlan:
     gdb: Path = DEFAULT_GDB
     callee_visits: int = 1
     observe_switch_tables: bool = False
+    observe_ds_reads: bool = False
 
     def __post_init__(self) -> None:
         """Keep ordinals unambiguous across calls to distinct callees."""
@@ -570,13 +571,21 @@ def build_declared_inputs(plan: CapturePlan) -> tuple[Path, ...]:
             _entry_spec(*common, callee, arguments=True, code_segment=code_segment, visit=visit)
             for callee in plan.callees
         ]
-        document = {
+        document: dict[str, object] = {
             "schema": _INPUT_SCHEMA,
             "source_sha256": _sha256(source),
             "program": program,
             "services": [],
             "function_entries": [main_spec.to_dict()] + [callee.to_dict() for callee in callee_specs],
         }
+        if plan.observe_ds_reads and visit == 1:
+            from tools.compiler_toolchain.declared_data_reads import observe_main_data
+
+            main_spec = observe_main_data(
+                plan.exe, source, document, main_spec, callee_specs, main_memory, len(module),
+                _capture_word(main_record, "segments", "ds"),
+            )
+            document["function_entries"] = [main_spec.to_dict()] + [callee.to_dict() for callee in callee_specs]
         output = plan.output_path.with_stem(_visit_phase(plan.output_path.stem, visit))
         output.write_text(json.dumps(document, indent=2) + "\n")
         read_declared_real16_input_8616(output, source)
@@ -597,6 +606,7 @@ def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
         gdb=args.gdb,
         callee_visits=args.callee_visits,
         observe_switch_tables=args.command == "build" and args.observe_switch_tables,
+        observe_ds_reads=args.command == "build" and args.observe_ds_reads,
     )
 
 
@@ -619,6 +629,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="record successive calls to one callee and emit one declaration per visit")
         command.add_argument("--dosbox", type=Path, default=DEFAULT_DOSBOX)
         command.add_argument("--gdb", type=Path, default=DEFAULT_GDB)
+    build.add_argument("--observe-ds-reads", action="store_true",
+                       help="retain captured main DS bytes selected by two matching native call-path replays")
     build.add_argument("--observe-switch-tables", action="store_true",
                        help="observe guarded inline CS tables in authenticated main and callee captures")
     script.add_argument("--mount-dir", type=Path, required=True, help="guest directory mounted as C:")
