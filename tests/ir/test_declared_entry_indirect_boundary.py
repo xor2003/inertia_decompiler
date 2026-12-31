@@ -349,20 +349,23 @@ def test_declared_conditional_boundary_is_the_retained_extent_edge() -> None:
     assert declared_conditional_boundary_8616(project, 0x1020) is None
 
 
-@pytest.mark.parametrize("control", ["valid", "embedded", "straddle", "changed_helper", "missing_table", "helper_overlay"])
+@pytest.mark.parametrize("control", ["valid", "embedded", "wrapped_call", "straddle", "changed_helper", "missing_table", "helper_overlay"])
 def test_probe_before_declared_switch_requires_a_verified_return(control: str) -> None:
     """A real helper can precede a dispatch only under frame, byte and table evidence."""
     probe = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
     if control == "changed_helper":
         probe = b"\x90" + probe[1:]
-    project, boot, old, _, module, digest = _switch_world(2, probe=probe)
+    # A backward call reaches the helper in the declared window, but
+    # under another CS the same displacement can wrap the near IP.
+    helper = 0x1100 if control == "wrapped_call" else 0x1344
+    project, boot, old, _, module, digest = _switch_world(2, probe=probe, helper=helper)
     base = _switch_admission(boot, old, module, digest, 2, table=control != "missing_table")
     memory = base.spec.memory
     end = TABLE + 8 if control == "embedded" else CODE_END
     if control == "straddle":
         end = TABLE + 1
     if control == "helper_overlay":
-        memory = (DeclaredEntryMemory8616(0x1100, b"\x90"), *memory)
+        memory = (DeclaredEntryMemory8616(helper, b"\x90"), *memory)
     spec = replace(
         base.spec, entry_offset=0x304, range_start=0x1304, memory=memory,
         range_end=end, native_sha256=hashlib.sha256(module[0x304:end - 0x1000]).hexdigest(),
@@ -373,12 +376,30 @@ def test_probe_before_declared_switch_requires_a_verified_return(control: str) -
     assert admission.complete
     result = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
     assert registered_decoded_callsite_index_8616(project, spec.range_start) is None
-    if control not in ("valid", "embedded"):
+    if control not in ("valid", "embedded", "wrapped_call"):
         assert result is None
         return
     assert result is not None and result.indirect_target is not None
     assert result.indirect_target.target == 0x1323
-    assert dict(result.indirect_target.native_spans)[0x1100] == probe[:1]
+    assert dict(result.indirect_target.native_spans)[helper] == probe[:1]
     assert result.boundary.conditional_edges == (
         ConditionalIndirectEdge8616(DISPATCH_BLOCK, DISPATCH_INSTRUCTION, 0x1323),
     )
+    artifact = census.real16_native_census_import_8616(project, result.boundary)
+    assert artifact is not None
+    link = census.DeclaredFunctionEntryLink8616(admission, artifact, result.boundary)
+    domain = census.prove_real16_declared_function_entry_domain_8616(
+        project, link, spec.range_start, boot=boot, boot_recompute=_recompute,
+    )
+    assert domain.complete, domain.failure
+    bundle = raw_x86_16_import_bundle_for_artifact_8616(project, result.boundary, artifact)
+    assert bundle is not None
+    view = prove_scoped_indirect_target_view_8616(
+        project, artifact, result.boundary, result.indirect_target, domain, bundle.terminal_evidence,
+    )
+    if control == "wrapped_call":
+        assert not view.complete_for(domain)
+        return
+    assert view.complete_for(domain), view.failure
+    project.loader.memory.store(helper, b"\x90")
+    assert not view.complete_for(domain)

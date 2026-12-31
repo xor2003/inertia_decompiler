@@ -28,19 +28,20 @@ SWITCH = bytes.fromhex(
 )
 
 
-def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = b""):
+def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = b"", helper: int = 0x1100):
     """Build one image holding a declared caller and the guarded CS switch table."""
     _, original, old = _world()
     setup = b"\xb8" + argument.to_bytes(2, "little") if known_argument else bytes.fromhex("a10008")
     caller = setup + bytes.fromhex("50e8e30259c3")
-    image = bytearray(0x350)
+    image = bytearray(0x370 if probe else 0x350)
     image[:2] = bytes.fromhex("0f0b")
     image[0x20:0x20 + len(caller)] = caller
     image[0x70] = 0xC3
     image[0x30A:0x30A + len(SWITCH)] = SWITCH
     if probe:
-        image[0x304:0x30A] = bytes.fromhex("b80000e8f6fd")  # zero allocation, CALL 1100h
-        image[0x100:0x100 + len(probe)] = probe
+        image[0x304:0x30A] = bytes.fromhex("b80000e8") + (helper - 0x130A).to_bytes(2, "little", signed=True)
+        offset = helper - 0x1000
+        image[offset:offset + len(probe)] = probe
     header = bytearray(original.source[:32])
     length = len(header) + len(image)
     header[2:4] = (length % 512).to_bytes(2, "little")
@@ -49,7 +50,7 @@ def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = 
     environment = replace(original.environment, allocation=bytes(0x5000))
     boot = program_from_mz_bytes(bytes(header + image), environment, code_ranges=(
         LinearRange(0x1000, 2), LinearRange(0x1020, len(caller)), LinearRange(0x1070, 1),
-        *((LinearRange(0x1100, len(probe)), LinearRange(0x1304, 53)) if probe else (LinearRange(0x130A, 47),)),
+        *((LinearRange(helper, len(probe)), LinearRange(0x1304, 53)) if probe else (LinearRange(0x130A, 47),)),
     ))
     module = boot.image.chunks[0][1]
     project = angr.Project(io.BytesIO(module), main_opts={

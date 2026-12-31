@@ -10,13 +10,17 @@ Do not perform alias-state ownership, widening, lowering/materialization, struct
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+import builtins
+import dataclasses
+import operator
+from collections.abc import Callable, Mapping, Sized
+from dataclasses import field, replace
 from enum import StrEnum
 from types import MappingProxyType
+from typing import cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 
@@ -50,9 +54,6 @@ from .segment_call_preservation import (
 )
 from .vex_import import IRImportRefusalReason8616, raw_x86_16_import_bundle_for_artifact_8616
 from .vex_terminal_jump import TerminalJumpEvidence8616
-import dataclasses
-import operator
-import builtins
 
 
 class ScopedIndirectTargetFailure8616(StrEnum):
@@ -95,7 +96,7 @@ class ScopedIndirectTargetView8616:
             "authenticated": projection is not None,
             "successors": {} if projection is None else {
                 str(addr): list(targets)
-                for addr, targets in builtins.iter(sorted(tuple(projection.successors.items())))
+                for addr, targets in builtins.iter(sorted(projection.successors.items()))
             },
         }
 
@@ -111,7 +112,7 @@ class ScopedIndirectTargetView8616:
         indirect-target discovery is walked once (``_rediscover_8616``); the
         proof and the application are replayed at every use.
         """
-        if invocation is None or self.failure is not None:
+        if type(invocation) is not Real16InvocationDomain8616 or self.failure is not None:
             return None
         with segment_call_dependency_traversal_scope_8616():
             return _projection(self, invocation)
@@ -146,7 +147,7 @@ def prove_scoped_indirect_target_view_8616(
             view, failure=ScopedIndirectTargetFailure8616.UNPROVED,
             detail="conditional indirect edge did not reauthenticate under the consuming entry",
         )
-    count = 1 + len(projection.applied)
+    count = 1 + len(cast(Sized, projection.applied))
     return replace(view, raw_fact_count=count, normalized_fact_count=count,
                    classified_fact_count=count, materialized_count=count, failure_count=0)
 
@@ -287,7 +288,7 @@ def _effective_block(
     if not any(operator.eq(item.kind, marker) for item in iter(block.refusals)):
         return None
     return replace(
-        block, instrs=tuple(block.instrs[:-1]) + (replace(terminal, args=(IRValue(MemSpace.CONST, const=receipt.target, size=4),)),),
+        block, instrs=(*block.instrs[:-1], replace(terminal, args=(IRValue(MemSpace.CONST, const=receipt.target, size=4),)),),
         refusals=tuple(item for item in iter(block.refusals) if operator.ne(item.kind, marker)),
     )
 
@@ -313,13 +314,20 @@ def _projection(
     effective = _effective_source(view)
     if effective is None:
         return None
+    # The dispatch changes only its terminal JMP. CALL dependencies must
+    # bind the unchanged native rows and survive independent replay without
+    # borrowing CS preservation from the projection being proved.
+    from .entry_jump_transport import universal_entry_call_records_8616
+
+    records = universal_entry_call_records_8616(view.project, view.boundary, view.source_artifact)
     proof = prove_entry_jump_domains_8616(
         effective, native.terminal_evidence, project=view.project, invocation_resolver=view.invocation_resolver,
+        call_preservations=records,
     )
     application = apply_entry_jump_domain_8616(effective, proof, invocation_scope=scope)
     if application.status is EntryJumpDomainApplicationStatus8616.STALE_INPUT:
         return None
-    blocks = application.blocks
+    blocks = cast(tuple[IRBlock, ...], application.blocks)
     if any(block.refusals for block in iter(blocks)):
         return None
     if (not _bound_scope(view, scope) or _effective_source(view) is None
