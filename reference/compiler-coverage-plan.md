@@ -30,6 +30,62 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP110 Reuse positions from this lowering's capture, 31 December 2026
+
+3aefcf58d indexes scoped positions verified during the current entry
+capture for existing wrappers. The source, caller, context, physical
+instruction, binding carrier and callee must match by identity. Expired
+or different evidence cannot supply a position. No index crosses a
+walk. Fresh calls and the universal path keep their usual checks.
+
+The two-site regression failed with four delta maps in 8.12 s before
+the repair. Each walk now requests two maps. Four focused tests passed
+in source (12.74 s) and installed (13.44 s), including byte drift and
+expiry between observation and consumption. Native selection 78 passed
+in 90.11 s. Scoped lint retains 30 diagnostics. ty reports 18 instead
+of 21. Three-run stable lowering median on the declared fixture fell
+from 169.110 to 119.303 ms, one body solve instead of two. Evidence
+under .cache/agent-tool-output/cov-1224/gp110.
+
+
+The first native SIMPLE replay reopened all five call bindings twice
+but lost its scoped evidence before the postprocess baseline. Repeated
+discard recovery then consumed the worker timeout (exit 3, 133.62 s).
+The discard stage now checks the same source-specific expiration rule
+as lowering before retrying cleanup. A replacement IR has its own
+proof obligation. Baseline restoration and validation remain mandatory.
+The test reached direct stack salvage before the repair (5.43 s) and
+skipped it afterwards (5.40 s). Scoped lint and ty remain red with
+the same 37 and 738 diagnostics respectively for this second change.
+
+The 80286, 80386 and opcode table smoke selection passed 1349 tests
+in 43.30 s with two opt-in cases deselected. Replaying the GP49
+candidate masks found no changes across 9874 instructions and 2044
+encodings. Exit 1 retains seven incomplete cells. This check covers
+register masks only and does not establish instruction equivalence.
+
+9732a6751 introduced a direct lowering import that stopped CLI startup.
+0afe67505 moved the retry decision to validation. Runtime architecture
+guard passed. Full architecture-check remains red (arch, archbaseline).
+The revised validation and postprocess scope retains 37 lint and 732 ty
+diagnostics. The native selection passed 36 tests in 26.31 s and the
+installed partial-output selection passed five in 5.86 s.
+
+Borland branches_loops SIMPLE 0x2291, GP99 declared input with the same
+20 s scoped budget and 120 s timeout, returned conditional C (exit 5,
+103.14 s). Both binding checks passed 5/5. The first unavailable
+capture was at 0x229b at wall 99553.23, 1.13 s beyond expiration.
+Postprocess rejected a changed candidate, skipped retries and restored
+the previous output. Both retained verdicts are conditional. The CLI
+rejected a render refresh that lost writes to BP-9 and BP-10. The
+retained calls match simple_control.c in order and scalar class
+(classify(7), sum_to(6), switch_fold(2), classify(-4), classify(0)).
+See verified-{out,err,times} and verified.rc. No new acceptance.
+
+BITNBR bitfield_neighbors@msc51-small passed full_program unconditional
+in .cache/gp110c-dos. DOS returned 255 for both binaries. Return (254),
+store (2) and branch (2) controls all produced behavior_failed.
+
 ### GP109 Build one scoped overlay per proof request, 31 December 2026
 
 5c4a07472 bounds the coordinate, caller and complete-set checks of one

@@ -12619,3 +12619,15 @@ and _collect_plans_8616 on an unchanged scoped lowering. A same-walk
 reuse must preserve actual source and authority identities, expiry,
 physical call and operand checks, mutation controls and the independent
 next walk. No new deadline. Keep GP108 partial diagnostics.
+
+### GP110, 31 December 2026, same-source proof expires at the postprocess baseline
+
+3aefcf58d, 9732a6751 and 0afe67505. Reproduce GP99 SIMPLE 0x2291
+with the existing 20 s opt-in. Both reopening checks now bind 5/5.
+The next collection reports CAPTURE_UNAVAILABLE with source_match=True
+and expired=True. A discarded candidate cannot renew the proof. The
+restored result is conditional at both stages, exit 5 in 103.14 s.
+See cov-1224/gp110/verified-times and verified-err. Investigate the
+interval between the second binding at 99550.18 and baseline collection
+at 99553.23. Check the separate render refresh refusal on BP-9 and
+BP-10 before allowing any new output. Do not promote conditional C.
