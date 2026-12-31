@@ -29,7 +29,7 @@ SWITCH = bytes.fromhex(
 
 
 def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = b"", helper: int = 0x1100,
-                  twice: bool = False, loop: bool = False):
+                  twice: bool = False, loop: bool = False, switch: bytes | None = None):
     """Build one image holding a declared caller and the guarded CS switch table."""
     _, original, old = _world()
     setup = b"\xb8" + argument.to_bytes(2, "little") if known_argument else bytes.fromhex("a10008")
@@ -42,7 +42,11 @@ def _switch_world(argument: int, *, known_argument: bool = True, probe: bytes = 
         image[0x6d:0x70] = bytes.fromhex("e8b0ff")
     image[0x20:0x20 + len(caller)] = caller
     image[0x70] = 0xC3
-    image[0x30A:0x30A + len(SWITCH)] = SWITCH
+    if switch is None:
+        switch = SWITCH
+    if len(switch) != len(SWITCH):
+        raise ValueError("Switch substitution must preserve code and table ranges")
+    image[0x30A:0x30A + len(switch)] = switch
     if probe:
         image[0x304:0x30A] = bytes.fromhex("b80000e8") + (helper - 0x130A).to_bytes(2, "little", signed=True)
         offset = helper - 0x1000

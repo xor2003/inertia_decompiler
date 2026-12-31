@@ -512,6 +512,8 @@ def test_conditional_switch_targets_close_only_the_decoding_inventory() -> None:
     [
         ("83fb01 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", None),
         ("3d0100 7603 e90a00 03c0 93 2effa71300 c3 c3 c3 1000 1100", None),
+        ("3d0200 7203 e90a00 01c0 93 2effa71300 c3 c3 c3 1000 1100", None),
+        ("3d0200 7203 e90a00 d1e0 93 2effa71300 c3 c3 c3 1000 1100", None),
         ("83fb01 7f09 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", "GUARD"),
         ("83f801 7709 d1e3 2effa70f00 c3 c3 c3 0c00 0d00", "GUARD"),
         ("83fb01 7709 d1e3 3effa70f00 c3 c3 c3 0c00 0d00", "DISPATCH"),
@@ -540,6 +542,7 @@ def test_unsigned_switch_inventory_keeps_assumptions(code: str, reason: str | No
         assert result.guard is not None
         assert (result.guard.dispatch_addr, result.guard.index.value) in {(0x1008, "ax"), (0x1005, "bx")}
         assert result.guard.guard_addr == 0x1000
+        assert result.guard.default_addr == (0x1005 if result.guard.index.value == "ax" else 0x100E)
         assert result.guard.instruction_addr == result.inventory.conditional_edges[0].instruction_addr
     else:
         assert result.failure is SwitchInventoryFailure8616[reason]
@@ -598,3 +601,31 @@ def test_switch_guard_must_still_dominate_after_adding_arms(jump: str) -> None:
     else:
         assert result.failure in (SwitchInventoryFailure8616.GUARD, SwitchInventoryFailure8616.INCOMPLETE)
         assert not result.inventory.inventory_complete
+
+
+@pytest.mark.parametrize("compare, branch, scale, accepted", [
+    ("81fb0100", "77", "03db", True),  # <= 1, ADD BX,BX
+    ("83fb02", "73", "01db", True),    # < 2, reversed ADD encoding
+    ("81fb0200", "73", "d1e3", True),
+    ("83fb02", "7d", "01db", False),   # signed GE does not exclude negative words
+    ("83fb02", "73", "01d3", False),   # ADD BX,DX
+    ("83fbff", "73", "d1e3", False),   # sign-extended limit cannot fit a word table
+])
+def test_switch_word_bounds(compare, branch, scale, accepted):
+    """Preserve the exact default edge for equivalent unsigned word guards."""
+    from inertia.frontend.x86_16.frontend_switch_inventory import collect_switch_inventory_8616
+
+    prefix = bytes.fromhex(compare + branch + "09" + scale + "2effa7")
+    arm = len(prefix) + 2
+    data = prefix + bytes([arm + 3, 0, 0xc3, 0xc3, 0xc3, arm, 0, arm + 1, 0])
+    project = _build_project_from_bytes(data, base_addr=0x1000, entry_point=0x1000)
+    result = collect_switch_inventory_8616(
+        project, entry=0x1000, region_start=0x1000, region_end=0x1000+len(data), selector=0x100,
+    )
+    assert not result.inventory.complete
+    if accepted:
+        assert result.failure is None and result.guard is not None
+        assert result.words == (arm, arm + 1)
+        assert result.guard.default_addr == 0x1000 + arm + 2
+    else:
+        assert result.failure is not None and not result.inventory.conditional_edges

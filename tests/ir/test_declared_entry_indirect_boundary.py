@@ -76,7 +76,7 @@ def _switch_admission(boot, old, module, digest, argument: int, *, table: bool =
     spec = replace(
         old.admission.spec, source_sha256=hashlib.sha256(boot.source).hexdigest(),
         relocated_sha256=hashlib.sha256(module).hexdigest(),
-        native_sha256=hashlib.sha256(SWITCH[:47]).hexdigest(), environment_sha256=digest,
+        native_sha256=hashlib.sha256(module[0x30A:0x339]).hexdigest(), environment_sha256=digest,
         entry_offset=0x30A, range_start=HEAD, range_end=CODE_END,
         registers=(("ax", argument), *registers) if known_argument else registers,
         memory=(DeclaredEntryMemory8616(0x207C, frame),
@@ -429,6 +429,7 @@ def test_switch_replays_all_indices_under_explicit_memory(case: str) -> None:
     if case == "complete":
         assert result.failure is None and result.failure_count == 0
         assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+        assert result.guard is not None and result.guard.default_addr == 0x1330
         assert result.normalized_fact_count == result.classified_fact_count == result.materialized_count == 4
     else:
         expected = SwitchFailure8616.TARGET_MISMATCH if case == "changed" else SwitchFailure8616.TARGET_UNKNOWN
@@ -770,3 +771,18 @@ def test_selector_prefers_complete_declared_path_for_distinct_callsites():
         assert target == HEAD and "cs" in kept
     assert not obligations
     assert not demands.attempted
+
+
+@pytest.mark.parametrize("scale", ["01db", "03db"])
+def test_switch_word_bounds_dispatch_replays_native_add(scale: str) -> None:
+    """The strict upper bound and both doubling encodings bind all four table slots."""
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    variant = SWITCH[:8] + bytes.fromhex("83fb04 7319 " + scale) + SWITCH[15:]
+    project, boot, old, _, module, digest = _switch_world(3, switch=variant)
+    admission = _switch_admission(boot, old, module, digest, 3)
+    result = assess_declared_switch_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert result.failure is None and result.observed_index == 3
+    assert result.guard is not None and result.guard.default_addr == 0x1330
+    assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+    assert result.materialized_count == 4 and not result.failure_count

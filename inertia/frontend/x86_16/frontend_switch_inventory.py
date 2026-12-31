@@ -66,6 +66,7 @@ class SwitchGuard8616:
     dispatch_addr: int
     instruction_addr: int
     index: SwitchIndex8616
+    default_addr: int
 
 
 @dataclass(frozen=True)
@@ -91,32 +92,47 @@ def _compared_register(block: DirectCapstoneBlock8616) -> SwitchIndex8616 | None
     if not rows or len(rows[-1].bytes) != 5 or not rows[-1].bytes.startswith(_CS_BX_JUMP):
         return None
     scale = tuple(row.bytes for row in rows[:-1])
-    if scale == (b"\xd1\xe3",):  # SHL BX,1
+    # Both register directions of ADD r16,r16 double the same word as
+    # SHL r16,1. No flags are consumed by the indexed jump itself.
+    if scale in ((b"\xd1\xe3",), (b"\x01\xdb",), (b"\x03\xdb",)):
         return SwitchIndex8616.BX
-    if scale == (b"\x03\xc0", b"\x93"):  # ADD AX,AX then XCHG AX,BX
+    if len(scale) == 2 and scale[0] in (b"\x03\xc0", b"\x01\xc0", b"\xd1\xe0") and scale[1] == b"\x93":
         return SwitchIndex8616.AX
     return None
 
 
-def _count(guard: DirectCapstoneBlock8616, destination: int, register: SwitchIndex8616) -> int | None:
-    """Require the unsigned in-range arm to feed exactly this index computation."""
+def _word_limit(compare: bytes, register: SwitchIndex8616) -> int | None:
+    """Decode CMP of the exact guarded word, including sign extension of imm8."""
+    if register is SwitchIndex8616.AX and compare[:1] == b"\x3d" and len(compare) == 3:
+        return int.from_bytes(compare[1:], "little")
+    modrm = 0xf8 if register is SwitchIndex8616.AX else 0xfb
+    if len(compare) == 4 and compare[:2] == bytes((0x81, modrm)):
+        return int.from_bytes(compare[2:], "little")
+    if len(compare) == 3 and compare[:2] == bytes((0x83, modrm)):
+        return int.from_bytes(compare[2:], "little", signed=True) & 0xffff
+    return None
+
+
+def _guard_range(
+    guard: DirectCapstoneBlock8616, destination: int, register: SwitchIndex8616,
+) -> tuple[int, int] | None:
+    """Return the exclusive index bound and the opposite arm of a short unsigned guard."""
     rows = _rows(guard)
     if len(rows) < 2:
         return None
     compare, edge = rows[-2].bytes, rows[-1].bytes
-    if len(edge) != 2 or edge[0] not in (0x77, 0x76):
+    if len(edge) != 2 or edge[0] not in (0x72, 0x73, 0x76, 0x77):
+        return None
+    limit = _word_limit(compare, register)
+    if limit is None:
         return None
     fallthrough = guard.addr + guard.size
     taken = fallthrough + int.from_bytes(edge[1:], "little", signed=True)
-    inside = fallthrough if edge[0] == 0x77 else taken
+    # JB/JBE branch into the dispatch. JAE/JA branch to the default.
+    inside, default = (taken, fallthrough) if edge[0] in (0x72, 0x76) else (fallthrough, taken)
     if inside != destination or taken == fallthrough:
         return None
-    if register is SwitchIndex8616.AX and compare[:1] == b"\x3d" and len(compare) == 3:
-        return int.from_bytes(compare[1:], "little") + 1
-    modrm = {SwitchIndex8616.AX: 0xf8, SwitchIndex8616.BX: 0xfb}
-    if len(compare) == 3 and compare[:2] == bytes((0x83, modrm[register])):
-        return int.from_bytes(compare[2:], "little", signed=True) + 1
-    return None
+    return limit + int(edge[0] in (0x76, 0x77)), default
 
 
 def _read(memory: _Memory, address: int, size: int) -> bytes | None:
@@ -139,10 +155,16 @@ def _closed_guard(
     blocks = {block.addr: block for block in inventory.blocks if isinstance(block, DirectCapstoneBlock8616)}
     guard = blocks.get(incoming.pop())
     transfer = blocks.get(dispatch.addr)
-    if (guard is None or transfer is None or transfer.bytes != dispatch.bytes
-            or _count(guard, dispatch.addr, register) != count):
+    if guard is None or transfer is None or transfer.bytes != dispatch.bytes:
         return None
-    return SwitchGuard8616(guard.addr, dispatch.addr, _rows(transfer)[-1].address, register)
+    bounds = _guard_range(guard, dispatch.addr, register)
+    if bounds is None or bounds[0] != count:
+        return None
+    default = bounds[1]
+    exits = {target for source, target in inventory.successor_edges if source == guard.addr}
+    if exits != {dispatch.addr, default} or default not in blocks:
+        return None
+    return SwitchGuard8616(guard.addr, dispatch.addr, _rows(transfer)[-1].address, register, default)
 
 
 def collect_switch_inventory_8616(
@@ -167,9 +189,10 @@ def collect_switch_inventory_8616(
     if len(guards) != 1:
         return SwitchInventory8616(raw, selector, SwitchInventoryFailure8616.GUARD)
     guard = guards[0]
-    count = _count(guard, dispatch.addr, register)
-    if count is None or count < 2:
+    bounds = _guard_range(guard, dispatch.addr, register)
+    if bounds is None or bounds[0] < 2:
         return SwitchInventory8616(raw, selector, SwitchInventoryFailure8616.GUARD)
+    count = bounds[0]
     memory = cast(_Project, project).loader.memory
     for block in (guard, dispatch):
         if _read(memory, block.addr, block.size) != block.bytes:
