@@ -62,7 +62,7 @@ _EXTERNAL_OPS_8616 = frozenset({"INT", "INTERRUPT", "SYSCALL", "IRET"})
 _SEEDABLE_REGISTERS_8616 = frozenset(
     member
     for register in builtins.iter(sorted(_GENERAL_WORD_REGISTERS))
-    for member in builtins.iter(cast(frozenset[str], register_value_family_8616(register)))
+    for member in builtins.iter(register_value_family_8616(register))
 )
 
 
@@ -144,8 +144,8 @@ class ScopedCalleeStackPointerResult8616:
             return False
         if not same_real16_entry_scope_8616(offered_scope, self.scope):
             return False
-        if not self.coverage.complete_for(offered_scope):
-            return False
+        # The fresh solve authenticates the exact projection it consumes.
+        # Its closed-body branch also verifies universal coverage.
         failure, transfers, _detail = _scoped_return_transfers_8616(
             self.coverage, offered_scope, self.call_preservations,
         )

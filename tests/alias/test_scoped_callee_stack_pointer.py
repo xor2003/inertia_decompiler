@@ -309,6 +309,14 @@ def test_validated_projection_one_replay(monkeypatch: pytest.MonkeyPatch) -> Non
     assert projection is not None
     assert projection.source_artifact is coverage.artifact
     assert box["replays"] == 1
+    result = prove_scoped_callee_stack_pointer_8616(coverage, scope)
+    assert result.failure is None
+    box["replays"] = 0
+    for expected in (1, 2):
+        assert result.return_sp_delta_for(scope) == 2
+        assert box["replays"] == expected
+    stale = replace(result, coverage=replace(coverage, raw_fact_count=99))
+    assert stale.return_sp_delta_for(scope) is None
 
 
 def test_validated_projection_matches_dual_call(tmp_path: Path) -> None:
