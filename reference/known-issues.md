@@ -12576,3 +12576,30 @@ the artifact and retained marker identities across replay, including
 the final lowering gate and cases where syntax stays unchanged.
 Do not promote an expired publication or reissue a budget for the same
 source. A separate cost remains in repeated map projection per call.
+
+### GP108, 31 December 2026, final structuring restored, Rewrite still refused
+
+GP107 showed five expired markers on a different artifact. The CSE
+producer can republish IR without reporting an AST edit. The narrow
+post-regeneration path now re-enters call lowering for a replaced
+scoped source, leaving same-source expiry alone. The order tests use
+the Python twin for internal spies and inspect. No validation bypass.
+
+GP99 launch after 3a8dcf295: final structuring conditional, then a
+types:call_stack_inputs hard failure before postprocess validation.
+Exit 4 after 89.27 s with only asm fallback. 9c7474aec now retains
+the structured snapshot and rethrows the same exception. Final GP99
+launch exits 4 after 90.40 s with 6122 bytes of diagnostic C. The five
+scalar calls match simple_control.c (7, 6, 2, 0xfffc, 0). The snapshot
+precedes declaration cleanup and is not a recompilation result.
+
+In gp108/final-times the intermediate structuring pass still refused
+the third collection. Source replacement then rematerialized 5/5 at
+97791.06. Final structuring is conditional. At 97802.03 a later
+consumer failed to reopen the contexts (position_unproven, plans=2,
+0x22b1). Postprocess has no completed verdict. No function acceptance.
+
+Next isolate the postprocess pre-validation stack priming and its
+bound argument consumer. Track the new authority deadline at each entry
+and the exact first refusal. Preserve hard errors and the GP108 partial
+snapshot. Keep the original 20 s opt-in budget and 120 s timeout.

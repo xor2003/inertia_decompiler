@@ -30,6 +30,39 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP108 Source-only structuring replay, 31 December 2026
+
+3a8dcf295 asks Lowering to check a replaced scoped source on the
+narrow post-regeneration path even when no syntax changed. A retained
+publication detects replacement but never authorizes the new source.
+An expired overlay for the same artifact gets no new budget. The new
+fixture failed before with the control passing (7.45 s), both passed
+in source in 8.49 s. The installed selection passed 36 in 11.52 s.
+
+6a06f5200 runs internal call spies and inspect-based assertions against
+the matching source module. The same 26 failures reproduced on the old
+and new native builds before this test change. All 34 order tests passed
+in 5.83 s. The combined selection passed 52 in 28.58 s with native
+regeneration checks. An unintended root collection from an empty path
+was interrupted (92 collection errors in 56.09 s). Only explicit file
+selections count here. Scoped lint and ty still report the same 61 and
+66 diagnostics. Logs under .cache/agent-tool-output/cov-1224/gp108.
+
+9c7474aec preserves the pre-Rewrite C snapshot for diagnostics and
+rethrows the original PipelineHardError. Success and failures naming a
+different function do not publish partial text. Four new tests failed
+before (2.98 s), passed in source (3.10 s) and installed (3.73 s).
+24 native postprocess tests passed in 4.11 s. The separate postprocess
+selection retains 37 lint and 732 ty diagnostics, unchanged.
+
+SIMPLE final structuring moved from failed to conditional. Rewrite
+cannot reopen the call contexts. Exit 4 with partial C in 90.40 s
+is an earlier stop, not a speedup. See GP108 in known issues. BITNBR
+bitfield_neighbors@msc51-small passed full_program unconditional on
+both builds. The final run in .cache/gp108b-dos returned 255 for both
+executables. After isolating the second guest directory, return (254),
+store (2) and branch (2) each produced behavior_failed (final-dos/control).
+
 ### GP107 Independent callers with one callee, 31 December 2026
 
 65de94107 keeps both caller provenance and physical CALL checks when
