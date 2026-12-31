@@ -196,3 +196,38 @@ def test_published_replay_yields_no_policy_without_published_evidence() -> None:
         # The live session is the policy here: its own lift consumes its candidates.
         _raw_blocks(project, boundary)
         assert session.materialized_addresses == frozenset({HEAD})
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_cli_keeps_native_flag_view_through_final_validation(early: bool) -> None:
+    """A final census must see the same CFG omissions as the initial lift."""
+    from inertia.cli.cli_decompilation import _DecompileRun8616
+
+    project, function = _project_function()
+    boundary = exact_function_range_boundary_8616(project, HEAD, CALLER_END)
+    assert boundary is not None
+    full = _raw_blocks(project, boundary)[0]
+    observed = []
+
+    class Probe(_DecompileRun8616):
+        def _run_phases_8616(self, phases):
+            for phase in phases:
+                if phase.__name__ == "phase_decompiler_run_8616":
+                    with active_status_flag_lift_context_8616(project, function):
+                        observed.append(_raw_blocks(project, boundary)[0])
+                if phase.__name__ == "phase_render_refresh_8616":
+                    observed.append(_raw_blocks(project, boundary)[0])
+                    if early:
+                        return "early"
+            return None
+
+        def phase_finish_8616(self):
+            observed.append(_raw_blocks(project, boundary)[0])
+            return "done"
+
+    run = Probe(project, None, function, timeout=30, api_style="dos")
+    assert run.run_8616() == ("early" if early else "done")
+    assert len(observed) == (2 if early else 3)
+    assert len(observed[0].instrs) < len(full.instrs)
+    assert all(block.instrs == observed[0].instrs for block in observed)
+    assert _raw_blocks(project, boundary)[0].instrs == full.instrs

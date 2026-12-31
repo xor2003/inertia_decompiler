@@ -4950,6 +4950,21 @@ class _DecompileRun8616:
             self.phase_setup_8616,
             self.phase_prep_span_8616,
             self.phase_guards_8616,
+        ))
+        if result is not None:
+            return result
+        # The native census compares exact IR through the final snapshot.
+        # Keep the same function's CFG-proven flag omissions across relifts.
+        with contextlib.ExitStack() as scopes:
+            with _analysis_timeout(self._remaining_timeout()):
+                scopes.enter_context(active_status_flag_lift_context_8616(self.project, self.function))
+            return self._run_lifted_phases_8616()
+
+    @cython.ccall
+    def _run_lifted_phases_8616(self) -> object:
+        """Run the initial lift and all consumers under one function policy."""
+        result: object
+        result = self._run_phases_8616((
             self.phase_decompiler_run_8616,
             self.phase_no_postprocess_lane_8616,
             self.phase_postprocess_setup_8616,
