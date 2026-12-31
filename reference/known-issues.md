@@ -12173,3 +12173,12 @@ prefix regressions failed (red). The focused compiled checks passed
 installed). Scoped lint passed. The same 15 baseline ty diagnostics
 remain. No broad gates. See native-{captured,original}.json, 1f60.json,
 cell, dos-control and .cache/gp90-dos for the real inputs and outcomes.
+
+### GP91, 31 December 2026, repeated function snapshots
+
+See GP91 in the plan for the capture arguments and remaining proof gap.
+Evidence in .cache/agent-tool-output/cov-1224/gp91 includes red, red2,
+test (12 passed), capture/chain-trace.txt, build, match (14 verified
+documents), replay, switch/, exploratory arms.py and arms, cell and
+dos-control. DOS artifacts are under .cache/gp91-dos. Scoped lint
+passed, with the same 19 baseline ty diagnostics. No broad gates.

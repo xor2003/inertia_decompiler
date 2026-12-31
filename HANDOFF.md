@@ -318,12 +318,11 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP90 dense_switch@msc51-small. Use gp85/capture/declared-densw.json
-   for the supplemental table input. The frozen input lacks those bytes.
-   Use repro_entry_projection --switch-dispatch for all guarded indices.
-   gp90/native-captured.json proves the incoming path for index zero
-   and checks all 12 targets under that memory in 5.02 s. Other caller
-   states still require independent evidence.
+5. GP91 dense_switch@msc51-small. See the plan for --callee-visits 14.
+   gp91/capture has one declaration per visit. The first 12 reach the
+   table in order, then two default paths. gp91/arms.py is exploratory.
+   Bind each return and prove preservation for the loop at 0x2018.
+   The frozen declaration still lacks the table.
    gp87/compiled-1f60.json verifies two control projections. The C is
    conditional on case zero. gp87/compiled-1ff0.json reproduces the
    callee_missing refusal at 0x2018 (11.58 s). Prove all reachable

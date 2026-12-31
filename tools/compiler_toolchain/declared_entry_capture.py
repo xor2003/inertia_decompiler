@@ -102,6 +102,12 @@ class CapturePlan:
     data_spans: tuple[DataSpan, ...] = ()
     dosbox: Path = DEFAULT_DOSBOX
     gdb: Path = DEFAULT_GDB
+    callee_visits: int = 1
+
+    def __post_init__(self) -> None:
+        """Keep ordinals unambiguous across calls to distinct callees."""
+        if self.callee_visits < 1 or (self.callee_visits > 1 and len(self.callees) != 1):
+            raise ValueError("positive visit count required, repeated visits require exactly one callee")
 
     @property
     def config_path(self) -> Path:
@@ -122,6 +128,26 @@ class CapturePlan:
     def output_path(self) -> Path:
         """Return the declared-input document written by :func:`build_declared_input`."""
         return self.capture_dir / f"declared-{self.target_stem.lower()}.json"
+
+
+def _visit_phase(phase: str, visit: int) -> str:
+    """Preserve historical paths for the first stop."""
+    return phase if visit == 1 else f"{phase}-{visit}"
+
+
+def verify_capture_sequence(plan: CapturePlan) -> None:
+    """Reject missing, reordered or mixed-run records before building a repeated capture."""
+    if plan.callee_visits == 1:
+        return
+    callee, = plan.callees
+    phases = [_visit_phase(callee.phase, i) for i in range(1, plan.callee_visits + 1)]
+    run: str | None = None
+    for name in ("initial", plan.main.phase, *phases):
+        record = json.loads((plan.capture_dir / name / "capture.json").read_text())
+        if name == "initial":
+            run = record.get("run")
+        if not isinstance(run, str) or not run or record.get("run") != run or record.get("phase") != name:
+            raise ValueError(f"invalid capture sequence at {name}")
 
 
 def capture_identities(plan: CapturePlan) -> dict[str, str]:
@@ -156,7 +182,7 @@ def capture_script(plan: CapturePlan, identities: dict[str, str]) -> str:
     """Return the GDB script taking one snapshot per phase in a single guest run.
 
     Phases: ``initial`` at the loader entry, ``main`` at ``main``'s first
-    instruction through a restored ``int 3`` probe, then the first entry of
+    instruction through a restored ``int 3`` probe, then the requested entries of
     each callee through an address condition. A snapshot is taken before the
     entry instruction executes; the probe byte is restored first.
     """
@@ -166,13 +192,15 @@ def capture_script(plan: CapturePlan, identities: dict[str, str]) -> str:
             "output": str(plan.capture_dir.resolve()),
             "identities": identities,
             "main_offset": plan.main.offset,
+            "visits": plan.callee_visits,
             "callee_offsets": [callee.offset for callee in plan.callees],
         }
     )
     return f'''set pagination off
 set confirm off
 python
-import gdb, hashlib, json, pathlib
+import gdb, hashlib, json, pathlib, uuid
+run_id = uuid.uuid4().hex
 original_holder = [b""]
 settings = json.loads({settings!r})
 remaining = [len(settings["callee_offsets"])]
@@ -185,6 +213,8 @@ class Entry(gdb.Breakpoint):
     def __init__(self, coordinates, phase):
         super().__init__("{_DECODE_LOOP_LOCATION}", internal=False)
         self.phase = phase
+        self.visit = 1
+        self.base_phase = phase
         self.coordinates = coordinates
         self.condition = None
         if phase.startswith("callee_"):
@@ -200,7 +230,7 @@ class Entry(gdb.Breakpoint):
         registers["eflags"] = number("cpu_regs.flags")
         segments = {{name: number("Segs.val[%d]" % index)
                     for index, name in enumerate(("es", "cs", "ss", "ds", "fs", "gs"))}}
-        record = {{"schema": "{_CAPTURE_SCHEMA}", "identities": settings["identities"],
+        record = {{"run": run_id, "phase": self.phase, "schema": "{_CAPTURE_SCHEMA}", "identities": settings["identities"],
                   "memory_sha256": hashlib.sha256(memory).hexdigest(), "registers": registers,
                   "segments": segments, "eip": number("cpu_regs.ip.dword[0]"),
                   "lazy_flags_type": number("lflags.type"), "loader": self.coordinates}}
@@ -246,8 +276,12 @@ class Entry(gdb.Breakpoint):
             if cseip != expected or seg1 != coordinates["cs"]:
                 return False
             self.snapshot()
-            self.enabled = False
             note("chain-trace.txt", "%s captured eip=%x" % (self.phase, number("cpu_regs.ip.dword[0]")))
+            if self.visit < settings["visits"]:
+                self.visit += 1
+                self.phase = "%s-%d" % (self.base_phase, self.visit)
+                return False
+            self.enabled = False
             remaining[0] -= 1
             if remaining[0] <= 0:
                 gdb.execute("quit")
@@ -382,7 +416,7 @@ def _loaded_module(source: bytes, program: dict[str, object]) -> tuple[bytes, in
 
 def _entry_spec(
     plan: CapturePlan, source: bytes, module: bytes, base: int, environment_digest: str,
-    identities: dict[str, str], extent: EntryExtent, *, arguments: bool, code_segment: int,
+    identities: dict[str, str], extent: EntryExtent, *, arguments: bool, code_segment: int, visit: int = 1,
 ) -> DeclaredFunctionEntrySpec8616:
     """Authenticate one entry capture and bind it to its exact image bytes.
 
@@ -398,7 +432,7 @@ def _entry_spec(
         DeclaredFunctionEntrySpec8616,
     )
 
-    record, memory = _load_capture(plan.capture_dir, extent.phase, identities)
+    record, memory = _load_capture(plan.capture_dir, _visit_phase(extent.phase, visit), identities)
     if record["segments"]["cs"] != code_segment or record["eip"] != extent.offset:
         raise ValueError(f"capture {extent.phase} did not stop at its entry")
     start, end = base + extent.offset, base + extent.end
@@ -445,6 +479,13 @@ def _entry_spec(
 
 
 def build_declared_input(plan: CapturePlan) -> Path:
+    """Write the one planned declaration for single-stop callers."""
+    if plan.callee_visits != 1:
+        raise ValueError("repeated visits require build_declared_inputs")
+    return build_declared_inputs(plan)[0]
+
+
+def build_declared_inputs(plan: CapturePlan) -> tuple[Path, ...]:
     """Authenticate the captured phases and write the declared-input document.
 
     The loader entry becomes the initialized-program environment; ``main``
@@ -455,6 +496,7 @@ def build_declared_input(plan: CapturePlan) -> Path:
     """
     from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
+    verify_capture_sequence(plan)
     source = plan.exe.read_bytes()
     identities = json.loads(plan.identities_path.read_text())
     if identities["source"] != _sha256(source):
@@ -471,20 +513,24 @@ def build_declared_input(plan: CapturePlan) -> Path:
     _require_restored_probe(plan, module, main_memory, base)
     common = (plan, source, module, base, environment_digest, identities)
     main_spec = _entry_spec(*common, plan.main, arguments=False, code_segment=code_segment)
-    callee_specs = [
-        _entry_spec(*common, callee, arguments=True, code_segment=code_segment)
-        for callee in plan.callees
-    ]
-    document = {
-        "schema": _INPUT_SCHEMA,
-        "source_sha256": _sha256(source),
-        "program": program,
-        "services": [],
-        "function_entries": [main_spec.to_dict()] + [callee.to_dict() for callee in callee_specs],
-    }
-    plan.output_path.write_text(json.dumps(document, indent=2) + "\n")
-    read_declared_real16_input_8616(plan.output_path, source)
-    return plan.output_path
+    outputs: list[Path] = []
+    for visit in range(1, plan.callee_visits + 1):
+        callee_specs = [
+            _entry_spec(*common, callee, arguments=True, code_segment=code_segment, visit=visit)
+            for callee in plan.callees
+        ]
+        document = {
+            "schema": _INPUT_SCHEMA,
+            "source_sha256": _sha256(source),
+            "program": program,
+            "services": [],
+            "function_entries": [main_spec.to_dict()] + [callee.to_dict() for callee in callee_specs],
+        }
+        output = plan.output_path.with_stem(_visit_phase(plan.output_path.stem, visit))
+        output.write_text(json.dumps(document, indent=2) + "\n")
+        read_declared_real16_input_8616(output, source)
+        outputs.append(output)
+    return tuple(outputs)
 
 
 def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
@@ -498,6 +544,7 @@ def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
         data_spans=tuple(DataSpan.parse(text) for text in args.data_span),
         dosbox=args.dosbox,
         gdb=args.gdb,
+        callee_visits=args.callee_visits,
     )
 
 
@@ -516,6 +563,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--data-span", action="append", default=[], dest="data_span",
                              help="observed data window phase:offset:size an entry reads from its code "
                                   "segment (e.g. a switch table); repeatable")
+        command.add_argument("--callee-visits", type=int, default=1,
+                             help="record successive calls to one callee and emit one declaration per visit")
         command.add_argument("--dosbox", type=Path, default=DEFAULT_DOSBOX)
         command.add_argument("--gdb", type=Path, default=DEFAULT_GDB)
     script.add_argument("--mount-dir", type=Path, required=True, help="guest directory mounted as C:")
@@ -535,7 +584,8 @@ def main(argv: list[str] | None = None) -> int:
         write_capture_config(plan, args.mount_dir)
         print(write_capture_script(plan))
         return 0
-    print(build_declared_input(plan))
+    for output in build_declared_inputs(plan):
+        print(output)
     return 0
 
 
