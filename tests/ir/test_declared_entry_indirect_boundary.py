@@ -795,6 +795,7 @@ def test_switch_word_bounds_dispatch_replays_native_add(scale: str) -> None:
     assert result.failure is None and result.observed_index == 3
     assert result.guard is not None and result.guard.default_addr == 0x1330
     assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+    assert result.dispatch_keys == (0, 2, 4, 6)
     assert result.materialized_count == 4 and not result.failure_count
 
 
@@ -890,9 +891,11 @@ def test_abstract_switch_graph_binds_every_arm_and_keeps_the_singleton_private(m
     )
     if damage:
         assert result.failure is SwitchFailure8616.GRAPH
+        assert result.dispatch_keys == ()
         assert result.graph is None and not result.targets and not result.materialized_count
         return
     assert result.graph is not None
+    assert result.dispatch_keys == (0, 2, 4, 6)
     assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
     assert dict(result.graph.successors) == {
         HEAD: (0x1317, 0x1330), 0x1317: (0x131E, 0x1323, 0x132A), 0x131E: (0x1321,),
@@ -944,3 +947,29 @@ def test_switch_graph_default_jump_requires_the_exact_native_successor(monkeypat
     else:
         assert result.graph.bound_relative == ((0x1330, 0x1321),)
         assert not result.graph.pending_relative
+
+
+@pytest.mark.parametrize("lost", [None, 0, 65536])
+def test_switch_terminal_key_requires_every_distinct_register_word(monkeypatch, lost):
+    """Do not invent the register value from the slot number when transfer loses it."""
+    from inertia.ir import declared_switch_dispatch as dispatch
+
+    project, boot, admission = _switch_entry(2)
+    transfer = dispatch.indirect._transfer_discovery_block
+
+    def damaged(ctx, artifact, block, state):
+        result = transfer(ctx, artifact, block, state)
+        if block.addr == 0x1317 and state.registers.get("bx") == 3:
+            registers = result[1].registers
+            if lost is None:
+                registers.pop("bx")
+            else:
+                registers["bx"] = lost
+        return result
+
+    monkeypatch.setattr(dispatch.indirect, "_transfer_discovery_block", damaged)
+    result = dispatch.assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.graph is not None
+    assert result.dispatch_keys == ()

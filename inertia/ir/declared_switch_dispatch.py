@@ -64,6 +64,8 @@ class SwitchAssessment8616:
     inventory_failure: SwitchInventoryFailure8616 | None = None
     resource_failure: census.Real16InvocationFailure8616 | None = None
     transfer_failure: census.Real16InvocationFailure8616 | None = None
+    # Index-register words at the terminal jump, in table order. Empty unless injective.
+    dispatch_keys: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -317,6 +319,7 @@ def _evaluate_indices(
     stores = ctx.checked_stores
     artifact = IRFunctionArtifact(head, (block,))
     targets: list[int] = []
+    keys: list[int] = []
     for index, word in enumerate(inventory.words):
         registers = {"cs": ctx.selector, guard.index.value: index}
         state = census._PathState8616(registers, path.state.memory.copy())
@@ -334,11 +337,15 @@ def _evaluate_indices(
         if target != (ctx.selector << 4) + word:
             return _refusal(SwitchFailure8616.TARGET_MISMATCH, inventory, index)
         targets.append(target)
+        key = result[1].registers.get(guard.index.value)
+        if key is not None and 0 <= key <= 0xFFFF:
+            keys.append(key)
     if ctx.classified_facts != ctx.materialized_facts:
         return _refusal(SwitchFailure8616.TRANSFER, inventory)
     count = len(targets)
     return SwitchAssessment8616(None, count, count, count, count, 0, guard, inventory.table_addr, tuple(targets),
-                                observed_index=observed)
+                                observed_index=observed,
+                                dispatch_keys=tuple(keys) if len(set(keys)) == count else ())
 
 
 def _inventory(project: object, admission: DeclaredFunctionEntryAdmission8616) -> SwitchInventory8616:
