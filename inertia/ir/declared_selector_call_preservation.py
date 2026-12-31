@@ -9,12 +9,15 @@ Owns typed Value, Address, Condition, instruction facts, and lossless normalizat
 Do not perform alias-state ownership, widening, lowering/materialization, structuring, rewrite, postprocess, or CLI/reporting work here
 """
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Protocol, cast
+
+import cython
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsite8616,
@@ -42,7 +45,7 @@ from .declared_selector_invariant import (
     consume_declared_selector_cs_preservation_batch_8616,
     selector_callsite_8616,
 )
-from .declared_selector_scoped_callee import scoped_selector_record_facts_8616
+from .declared_selector_scoped_callee import _current_helper_8616, scoped_selector_record_facts_8616
 from .direct_evidence_deadline import (
     deadline_reached_8616,
     direct_evidence_deadline_expired_8616,
@@ -67,9 +70,6 @@ from .segment_call_preservation import segment_call_dependency_traversal_scope_8
 from .segment_effect_closure import SegmentEffectClosureResult8616, prove_segment_effect_closure_8616
 from .segment_state import build_x86_16_segment_state_artifact
 from .source_graph_binding import SourceGraphSerializationError8616, canonical_source_graph_8616
-import dataclasses
-import operator
-import builtins
 
 
 @cython.ccall
@@ -137,7 +137,7 @@ def collect_declared_selector_call_preservations_8616(
         return tuple(_seal_call_8616(
             project, item, admitted[id(item)], index_admitted=index_current,
             budget_exhausted=id(item) in budget_refused,
-            callee_admitted=(True if item.cs_only else callee_verdicts.get(id(item.record.callee), False)))
+            callee_admitted=(True if item.cs_only else callee_verdicts.get(_callee_key_8616(item.record), False)))
                      if isinstance(item, _PreparedCall8616) else item for item in iter(prepared))
 
 
@@ -238,13 +238,13 @@ def _prepare_scoped_record_8616(
     record = records[0]
     if len(records) != 1 or not _scoped_record_matches_8616(record, projection):
         return _refuse_prepared_8616(record)
-    assert record.callee is not None
     position = (_capture_caller_instruction_position_8616(
         record.artifact, record.block, record.instruction) if position is None else position)
     if position is None:
         return _refuse_prepared_8616(record)
     scoped_facts = scoped_selector_record_facts_8616(record)
-    callee_facts = _callee_facts_8616(record.callee)
+    # Helper metadata is charged in scoped_facts. It has no separate RET closure.
+    callee_facts = (0,) if record.callee is None else _callee_facts_8616(record.callee)
     index_facts = _index_facts_8616(record.index)
     units = (_metadata_work_units_8616(scoped_facts)
              + cast(int, callee_facts[-1]) + cast(int, index_facts[-1]) + 1)
@@ -263,13 +263,17 @@ def _scoped_record_matches_8616(
     """Bind the original scoped record to this exact caller instruction."""
     link: object
     link = projection.scope.root_link
-    if link is None or record.required_scope is None or record.selector_projection is not None:
+    if link is None or record.selector_projection is not None:
         return False
     identities = (record.artifact is link.artifact and record.boundary is link.boundary
                   and record.block is projection.block and record.instruction is projection.instruction)
     coordinates = (operator.eq(record.callsite_addr, projection.callsite_addr)
                    and operator.eq(record.target_addr, projection.target_addr))
-    return identities and coordinates and record.callee is not None and record.failure is None
+    if not identities or not coordinates or record.failure is not None:
+        return False
+    if record.required_scope is None:
+        return _current_helper_8616(record)
+    return record.callee is not None
 
 
 def _callee_record_8616(
@@ -458,6 +462,18 @@ def _callee_facts_8616(
 
 
 @cython.ccall
+def _callee_cs_bound_8616(
+    project: object, projection: DeclaredSelectorCallsite8616, callee: SegmentEffectClosureResult8616 | None,
+) -> cython.bint:
+    """Require an exact projected judgement or a project-bound ordinary closure."""
+    if callee is None:
+        return _selector_cs_judgement_8616(projection)
+    return (callee.coverage.artifact.function_addr == projection.target_addr
+            and callee.coverage.boundary.project is project
+            and "cs" in _callee_preserved_registers_8616(callee))
+
+
+@cython.ccall
 def _bound_record_8616(
     project: object, scope: DeclaredSegmentInvariant, index: DecodedDirectCallsiteIndex8616,
     entry: DecodedDirectCallsite8616, projection: DeclaredSelectorCallsite8616,
@@ -500,10 +516,7 @@ def _bound_record_8616(
                or (None if callee is None else _callee_dependency_failure_8616(callee)))
     window = _callsite_window_8616(project, entry)
     operand = instruction.args[0] if instruction.args else None
-    callee_bound = (_selector_cs_judgement_8616(projection) if callee is None else (
-        operator.eq(callee.coverage.artifact.function_addr, projection.target_addr)
-        and callee.coverage.boundary.project is project
-        and "cs" in _callee_preserved_registers_8616(callee)))
+    callee_bound = _callee_cs_bound_8616(project, projection, cast(SegmentEffectClosureResult8616 | None, callee))
     if (failure is not None or window is None or projection.target_addr not in window[2]
             or not callee_bound):
         return _refuse_prepared_8616(result)
@@ -548,17 +561,21 @@ def _callee_facts_match_8616(prepared: _PreparedCall8616) -> cython.bint:
     """Turn malformed owned source serialization into its precise typed non-proof."""
     callee: object
     callee = prepared.record.callee
-    if callee is None:
-        return False
     try:
         if prepared.scoped_facts is not None:
             unchanged: cython.bint = operator.eq(prepared.scoped_facts, scoped_selector_record_facts_8616(prepared.record))
             return unchanged
-        if not _fresh_universal_closure_8616(callee):
+        if callee is None or not _fresh_universal_closure_8616(callee):
             return False
         return operator.eq(prepared.callee_facts, _callee_facts_8616(callee))
     except SourceGraphSerializationError8616:
         return False
+
+
+@cython.ccall
+def _callee_key_8616(record: EntryDomainCallPreservation8616) -> int:
+    """Each helper has its own evidence even though its ordinary closure is absent."""
+    return id(record if record.callee is None else record.callee)
 
 
 @cython.ccall
@@ -571,7 +588,7 @@ def _seal_shared_callees_8616(
     for item in prepared:
         if item.cs_only:
             continue
-        key = id(item.record.callee)
+        key = _callee_key_8616(item.record)
         if key in results or not admitted[id(item)]:
             continue
         if not _charge_collection_8616(project, cast(int, item.callee_facts[-1])):

@@ -88,6 +88,7 @@ class _Session:
     recompute: Callable[[object], object] | None
     probes: ProbeCensus8616 = field(default_factory=ProbeCensus8616)
     calls: list[returns.ReturnReplay8616] = field(default_factory=list)
+    visits: list[tuple[int, int, frozenset[str]]] = field(default_factory=list)
     spans: dict[int, bytes] = field(default_factory=dict)
     failure: CallPath8616 | None = None
 
@@ -139,6 +140,7 @@ class _Session:
         ctx = prepared[0]
         ctx.deadline = min(ctx.deadline, parent.deadline)
         probe = partial(indirect._declared_probe_return, probes=self.probes)
+        incoming = dict(state.registers)
         replay, result = returns._replay(ctx, state, child, continuation=site + 3, call_handler=probe)
         if replay.failure is not None or result is None:
             self.failure = _refused(replay, CallPathFailure8616.CALLEE, site)
@@ -150,6 +152,10 @@ class _Session:
         # internal branch IP retained in the transfer state.
         result.registers.pop("eip", None)
         result.registers["ip"] = site + 3 - (parent.selector << 4)
+        preserved = frozenset(reg for reg in ("cs", "ss", "ds", "es", "fs", "gs")
+                              if reg in incoming and result.registers.get(reg) == incoming[reg])
+        target = (child.spec.entry_segment << 4) + child.spec.entry_offset
+        self.visits.append((site, target, preserved))
         self.calls.append(replay)
         return site + 3, result
 
@@ -185,9 +191,14 @@ def replay_call_path_8616(
     *, boot: object, boot_recompute: Callable[[object], object] | None,
 ) -> CallPath8616:
     """Check a whole declared caller path, preserving actual state through each near return."""
+    return _run_session(_Session(project, root, {}, boot, boot_recompute), children)
+
+
+def _run_session(session: _Session, children: tuple[DeclaredFunctionEntryAdmission8616, ...]) -> CallPath8616:
+    """Keep execution and optional selector evidence on precisely the same replay."""
+    project, root, boot, boot_recompute = session.project, session.root, session.boot, session.recompute
     with declared_entry_dependency_traversal_scope_8616():
         prepared = indirect._declared_discovery_context_8616(project, root, boot, boot_recompute)
-        session = _Session(project, root, {}, boot, boot_recompute)
         if prepared is None or not _bind(session, children):
             return CallPath8616(CallPathFailure8616.AUTHORITY)
         ctx, seed, authority = prepared
@@ -222,3 +233,43 @@ def replay_call_path_head_8616(project: object, head: int) -> CallPath8616:
         return CallPath8616(CallPathFailure8616.AUTHORITY)
     children = tuple(entry for entry in source.function_entries if entry is not root)
     return replay_call_path_8616(project, root, children, boot=source.boot, boot_recompute=source.boot_recompute)
+
+
+@dataclass(frozen=True)
+class CallPathBinding8616:
+    """All executed near calls and native dependencies under one exact caller seed."""
+
+    owner: int
+    root: DeclaredFunctionEntryAdmission8616
+    visits: tuple[tuple[int, int, frozenset[str]], ...]
+    spans: tuple[tuple[int, bytes], ...]
+
+    def current(self, project: object) -> bool:
+        """Check every fetched byte again, including ordinary probes and callee arms."""
+        return id(project) == self.owner and all(
+            census._loaded_bytes_8616(project, addr, len(data)) == data for addr, data in self.spans
+        )
+
+    def preserved(self, head: int, site: int, target: int) -> frozenset[str]:
+        """Intersect segment equality across all visits of this exact root CALL."""
+        spec = self.root.spec
+        if head != (spec.entry_segment << 4) + spec.entry_offset:
+            return frozenset()
+        matches = [values for addr, dest, values in self.visits if addr == site and dest == target]
+        if not matches:
+            return frozenset()
+        return matches[0].intersection(*matches[1:])
+
+
+def bind_call_path_8616(
+    project: object, root: DeclaredFunctionEntryAdmission8616, children: tuple[DeclaredFunctionEntryAdmission8616, ...],
+    *, boot: object, boot_recompute: Callable[[object], object] | None,
+) -> tuple[CallPath8616, CallPathBinding8616 | None]:
+    """Export proof inputs only when the entire root replay and all returns were sealed."""
+    session = _Session(project, root, {}, boot, boot_recompute)
+    result = _run_session(session, children)
+    if result.failure is not None or not result.calls or len(session.visits) != len(result.calls):
+        return result, None
+    return result, CallPathBinding8616(
+        id(project), root, tuple(session.visits), tuple(sorted(session.spans.items())),
+    )

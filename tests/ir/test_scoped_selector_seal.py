@@ -186,3 +186,39 @@ def test_mixed_call_collection_fits_one_native_seal_budget(
         assert records[0] is originals[0] and records[1] is originals[1]
         assert records[2].selector_projection is not None
     assert traversal.census_work_units <= 10000
+
+
+@pytest.mark.parametrize("change", ["none", "callee", "selector", "missing", "stale"])
+def test_helper_seal_rechecks_the_same_unscoped_contract(monkeypatch, change):
+    from types import SimpleNamespace
+
+    from inertia.ir import declared_selector_scoped_callee as scoped
+
+    record = SimpleNamespace(required_scope=None, callee=None, helper_evidence=object(),
+                             selector_projection=None, complete=True)
+    monkeypatch.setattr(scoped, "scoped_selector_records_facts_8616", lambda records: ())
+    if change == "callee":
+        record.callee = object()
+    elif change == "selector":
+        record.selector_projection = object()
+    elif change == "missing":
+        record.helper_evidence = None
+    elif change == "stale":
+        record.complete = False
+    assert bool(scoped.scoped_selector_records_current_8616((record,))) is (change == "none")
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_selector_helper_requires_exact_callsite(changed):
+    from types import SimpleNamespace
+
+    from inertia.ir import declared_selector_call_preservation as owner
+
+    root = SimpleNamespace(artifact=object(), boundary=object())
+    projection = SimpleNamespace(scope=SimpleNamespace(root_link=root), block=object(), instruction=object(),
+                                 callsite_addr=0x2150, target_addr=0x2200)
+    record = SimpleNamespace(artifact=root.artifact, boundary=root.boundary, block=projection.block,
+                             instruction=projection.instruction, callsite_addr=0x2150 + int(changed),
+                             target_addr=0x2200, failure=None, callee=None, required_scope=None,
+                             helper_evidence=object(), selector_projection=None, complete=True)
+    assert bool(owner._scoped_record_matches_8616(record, projection)) is not changed

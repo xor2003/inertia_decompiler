@@ -530,12 +530,8 @@ def test_declared_return_replay_rejects_overwritten_return_word(monkeypatch) -> 
     assert not replay.registers and replay.continuation is None
 
 
-@pytest.mark.parametrize("case", ["ok", "missing", "changed", "limited", "loop"])
-def test_declared_call_path_carries_return_into_second_call(case: str) -> None:
-    """Only caller state supplies arguments. A callee captured with zero must not reset them."""
-    from inertia.ir.declared_call_path import CallPathFailure8616, replay_call_path_8616
-    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
-
+def _path_fixture(case):
+    """One root and one callee with independently captured arguments."""
     project, boot, old, caller, module, digest = _switch_world(1, twice=case != "loop", loop=case == "loop")
     base = _switch_admission(boot, old, module, digest, 0)
     callee = admit_declared_function_entry_8616(
@@ -555,6 +551,16 @@ def test_declared_call_path_carries_return_into_second_call(case: str) -> None:
         source=boot.source, loaded_module=module, environment_sha256=digest,
     )
     assert root.complete
+    return project, boot, root, callee
+
+
+@pytest.mark.parametrize("case", ["ok", "missing", "changed", "limited", "loop"])
+def test_declared_call_path_carries_return_into_second_call(case: str) -> None:
+    """Only caller state supplies arguments. A callee captured with zero must not reset them."""
+    from inertia.ir.declared_call_path import CallPathFailure8616, replay_call_path_8616
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    project, boot, root, callee = _path_fixture(case)
     with segment_call_dependency_traversal_scope_8616(census_work_limit=1 if case == "limited" else None):
         result = replay_call_path_8616(project, root, (callee,), boot=boot, boot_recompute=_recompute)
     if case == "loop":
@@ -608,3 +614,44 @@ def test_reused_probe_checks_live_bytes_and_reexecutes_frame() -> None:
     assert cache.hits == 1
     assert replay(1, changed=True) is None
     assert cache.hits == 1
+
+
+def _selector_path(case):
+    from inertia.ir import declared_selector_invariant as selector
+
+    project, boot, root, callee = _path_fixture(case)
+
+    def resolve(instruction):
+        return resolve_direct_call_target_from_instruction_8616(project, instruction)
+
+    index, pending = build_declared_entry_index_8616(project, (root, callee), resolve, None, boot, _recompute)
+    assert not pending
+    call_owner.install_real16_invocation_source_8616(
+        project, call_owner.Real16InvocationSource8616(boot, _recompute, index, function_entries=(root, callee)),
+    )
+    source = call_owner._invocation_premise_source_8616(project)
+    boundary = exact_function_range_boundary_8616(project, root.spec.range_start, root.spec.range_end)
+    artifact = census.real16_native_census_import_8616(project, boundary)
+    link = census.DeclaredFunctionEntryLink8616(root, artifact, boundary)
+    return project, selector.prove_declared_selector_invariant_8616(project, source, link)
+
+
+@pytest.mark.parametrize("case", ["loop", "missing"])
+def test_selector_path_consumes_only_a_complete_root_replay(case):
+    from inertia.ir import declared_selector_invariant as selector
+
+    project, proof = _selector_path(case)
+    if case == "missing":
+        assert proof.status is selector.InvariantStatus.REFUSED
+        return
+    assert proof.status is selector.InvariantStatus.PROVEN_CONDITIONAL, proof.obligations
+    assert proof.path_binding is not None
+    assert proof.path_binding.current(project)
+    assert len(proof.path_binding.visits) == 4
+    block = census._callsite_block_8616(proof.root_link.artifact, 0x1024)
+    projection = selector.selector_callsite_8616(proof, block, block.instrs[-1], HEAD, 0x1027)
+    assert projection is not None
+    assert selector.consume_declared_selector_cs_preservation_8616(project, projection)
+    project.loader.memory.store(0x131E, b"\x90")
+    assert not proof.path_binding.current(project)
+    assert not selector.consume_declared_selector_cs_preservation_8616(project, projection)

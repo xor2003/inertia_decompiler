@@ -26,6 +26,7 @@ from inertia.frontend.x86_16.frontend_direct_callsite_index import (
 )
 
 from .core import IRFunctionArtifact
+from .declared_call_path import CallPath8616, CallPathBinding8616, bind_call_path_8616
 from .entry_domain_call_preservation import (
     EntryDomainCallPreservation8616,
     Real16InvocationSource8616,
@@ -166,6 +167,7 @@ def _record_facts(
             record.raw_fact_count, record.normalized_fact_count, record.classified_fact_count,
             record.materialized_count, record.failure_count, _shared_index_facts(record.index, seen),
             _binding_facts(binding, seen),
+            deepcopy(record.helper_evidence), id(record.selector_projection),
             None if callee is None else (
                 _callee_facts_8616(callee, seen),
                 _scope_facts(cast(Real16InvocationDomain8616 | None, callee.state.invocation_scope), seen),
@@ -187,6 +189,12 @@ def scoped_selector_records_facts_8616(
 
 
 @cython.ccall
+def _current_helper_8616(record: EntryDomainCallPreservation8616) -> bool:
+    """Authenticate the same byte-proven unscoped helper during collection and sealing."""
+    return (record.required_scope is None and record.callee is None and record.helper_evidence is not None
+            and record.selector_projection is None and record.complete)
+
+
 def scoped_selector_records_current_8616(
     records: tuple[EntryDomainCallPreservation8616, ...],
     *, before: object = None,
@@ -200,7 +208,10 @@ def scoped_selector_records_current_8616(
     if before is None:
         before = scoped_selector_records_facts_8616(records)
     for record in records:
-        if record.required_scope is None or not record.complete_for(record.required_scope):
+        if record.required_scope is None:
+            if not _current_helper_8616(record):
+                return False
+        elif not record.complete_for(record.required_scope):
             return False
     return operator.eq(before, scoped_selector_records_facts_8616(records))
 
@@ -274,6 +285,29 @@ class ScopedSelectorCollection8616:
     records: tuple[EntryDomainCallPreservation8616, ...] = ()
     attempted: cython.bint = False
     facts: object = field(default=())
+    path_result: CallPath8616 | None = None
+    path_binding: CallPathBinding8616 | None = None
+    path_sites: set[tuple[int, int, int]] = field(default_factory=set)
+
+    def replay_segments(self, head: int, site: int, target: int) -> frozenset[str]:
+        """Demand one sealed root path only for a declared missing direct callee."""
+        if self.root is None or self.source is None or self.root.artifact.function_addr != head:
+            return frozenset()
+        if not self.declares_target(target):
+            return frozenset()
+        if self.path_result is None:
+            root = self.root.admission
+            children = tuple(child for child in self.source.function_entries if child is not root)
+            self.path_result, self.path_binding = bind_call_path_8616(
+                self.project, root, children, boot=self.source.boot, boot_recompute=self.source.boot_recompute,
+            )
+        if self.path_binding is None:
+            return frozenset()
+        kept = self.path_binding.preserved(head, site, target)
+        if "cs" not in kept:
+            return frozenset()
+        self.path_sites.add((head, site, target))
+        return kept
 
     def collect(self) -> None:
         """Demand missing boundaries and their CALL prerequisites under shared budgets."""
@@ -302,8 +336,7 @@ class ScopedSelectorCollection8616:
                 # the universal evidence its record contract already defines
                 # (``required_scope`` and ``selector_projection`` both absent),
                 # revalidated through the ordinary complete traversal.
-                if (record.callee is None and record.helper_evidence is not None
-                        and record.selector_projection is None and record.complete):
+                if _current_helper_8616(record):
                     accepted.append(record)
                 continue
             if (type(required.chain) is not DeclaredFunctionEntryLink8616

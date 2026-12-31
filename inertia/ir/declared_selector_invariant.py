@@ -73,6 +73,7 @@ from inertia.ir.core import (
     MemSpace,
     SegmentOrigin,
 )
+from inertia.ir.declared_call_path import CallPathBinding8616, CallPathFailure8616
 from inertia.ir.declared_selector_control_binding import (
     check_bound_control_8616,
     check_scoped_indirect_control_8616,
@@ -324,6 +325,7 @@ class DeclaredSegmentInvariant:
         tuple[ExactFunctionRangeBoundary8616, IRFunctionArtifact], ...
     ] = ()
     scoped_call_preservations: tuple[EntryDomainCallPreservation8616, ...] = ()
+    path_binding: CallPathBinding8616 | None = None
     _identity_index: _SelectorIdentityIndex8616 | None = field(
         init=False, repr=False, compare=False, default=None,
     )
@@ -1630,7 +1632,7 @@ def _record_call(
     if not preserved:
         calls.append(CallJudgement(head, site, target, (), Verdict.REFUSED_UNCLOSED))
         return {}
-    calls.append(CallJudgement(head, site, target, tuple(preserved),
+    calls.append(CallJudgement(head, site, target, tuple(sorted(preserved)),
                                Verdict.PRESERVED))
     state = {name: value for name, value in builtins.iter(state.items()) if name in preserved}
     discovered.append((target, dict(state), site))
@@ -1721,6 +1723,22 @@ def _resolve_callsite(
         )
 
 
+def _resolve_declared_path_8616(
+    scoped_calls: ScopedSelectorCollection8616, head: int, callsite: int, target: int,
+    budget: _Budget, obligations: list[Obligation],
+) -> tuple[int, frozenset[str]] | None:
+    """Resolve a missing declared boundary only under a complete root replay."""
+    preserved = scoped_calls.replay_segments(head, callsite, target)
+    if not budget.charge(0, head):
+        return target, frozenset()
+    if preserved:
+        return target, preserved
+    if scoped_calls.path_result is not None and scoped_calls.path_result.failure is CallPathFailure8616.RESOURCE:
+        obligations.append(Obligation(ObligationKind.BUDGET_EXCEEDED, head, callsite, "caller path census"))
+        return target, frozenset()
+    return None
+
+
 def _resolve_uncached_call_8616(
     project: object, head: int, target: int, callsite: int, budget: _Budget,
     obligations: list[Obligation],
@@ -1746,6 +1764,9 @@ def _resolve_uncached_call_8616(
     if surface is None and scoped_calls is not None:
         resolved = _consume_scoped_record_8616(
             head, target, callsite, scoped_calls, snapshots, consumed, budget)
+        if resolved is not None:
+            return resolved
+        resolved = _resolve_declared_path_8616(scoped_calls, head, callsite, target, budget, obligations)
         if resolved is not None:
             return resolved
     if surface is None:
@@ -1931,6 +1952,25 @@ def _consumed_surface_for_head_8616(
     return None
 
 
+def _proved_probe_8616(
+    project: object, target: int, scoped: EntryDomainCallPreservation8616 | None,
+) -> bool:
+    """A scoped helper still needs the live byte template and no ordinary boundary."""
+    if scoped is not None and (scoped.callee is not None or scoped.helper_evidence is None):
+        return False
+    return _exact_boundary_for_8616(project, target) is None and _byte_proven_probe_target_8616(project, target)
+
+
+def _path_fetches_8616(
+    scoped: ScopedSelectorCollection8616, fetched: set[tuple[int, int]], budget: _Budget, head: int,
+) -> CallPathBinding8616 | None:
+    """Include every replayed arm and helper byte in the store separation check."""
+    path = scoped.path_binding if scoped.path_sites else None
+    if path is not None and budget.charge(len(path.spans) + len(path.visits), head):
+        fetched.update((addr, len(data)) for addr, data in path.spans)
+    return path
+
+
 @cython.ccall
 def _walk_surfaces(
     project: object,
@@ -1982,9 +2022,7 @@ def _walk_surfaces(
             failed += 1
             break
         target, entry, depth, scoped = queue.pop()
-        if (scoped is None and depth > 0
-                and _exact_boundary_for_8616(project, target) is None
-                and _byte_proven_probe_target_8616(project, target)):
+        if depth > 0 and _proved_probe_8616(project, target, scoped):
             # A byte-proven stack-probe helper discharged its caller's call
             # edge by template identity; it is never a function (no closed
             # boundary, ``jmp cx`` tail), so inducing its body is neither
@@ -2023,7 +2061,11 @@ def _walk_surfaces(
             done += 1
         else:
             failed += 1
-        for callee, callee_entry, callsite in discovered:
+        # Replayed callees already ran with their own pushed frames.
+        unvisited = discovered if scoped_calls is None else [
+            row for row in discovered if (target, row[2], row[0]) not in scoped_calls.path_sites
+        ]
+        for callee, callee_entry, callsite in unvisited:
             retained = None if scoped_calls is None else scoped_calls.record(target, callsite)
             queue.append((callee, callee_entry, depth + 1, retained))
     return done, failed
@@ -2340,6 +2382,7 @@ def _prove_invariant_inner(
         fetched=fetched, stores=stores, calls=calls, terminals=terminals,
         geometry=geometry, obligations=obligations, consumed=consumed,
         states=states, snapshots=snapshots, supplied=supplied, scoped_calls=scoped_calls)
+    path_binding = _path_fetches_8616(scoped_calls, fetched, budget, head)
     frozen = frozenset(fetched)
     code_envelope = _fetched_code_envelope(frozen, budget, head)
     judged = [
@@ -2373,6 +2416,8 @@ def _prove_invariant_inner(
     if positive_open:
         _seal_scoped_receipt_8616(project, source, admission, head, budget, obligations,
                                  consumed, snapshots, scoped_calls)
+        if path_binding is not None and not path_binding.current(project):
+            obligations.append(Obligation(ObligationKind.DECLARED_AUTHORITY_STALE, head, None, "caller path changed"))
     if not budget.charge(0, head):
         obligations.extend(budget.obligations)
     index_units = len(states) + len(consumed) + int(link is not None)
@@ -2403,7 +2448,7 @@ def _prove_invariant_inner(
         root_link=link,
         instruction_states=tuple(states.values()),
         consumed_pairs=tuple(consumed.values()),
-        scoped_call_preservations=scoped_calls.records,
+        scoped_call_preservations=scoped_calls.records, path_binding=path_binding,
     )
 
 
@@ -2685,7 +2730,7 @@ def _selector_certificate_facts_8616(
             tuple(sorted(scope.bound_entry_selectors.items())),
             deepcopy((scope.stores, scope.controls, scope.surfaces, scope.obligations,
                       scope.store_rows, scope.call_edges, scope.terminal_edges,
-                      scope.control_geometry, scope.geometry_rows)),
+                      scope.control_geometry, scope.geometry_rows, scope.path_binding)),
             scope.fetched_span_count, scope.consumed_surfaces,
             tuple((id(state), id(state.artifact), id(state.block), id(state.instruction),
                    state.selectors) for state in iter(scope.instruction_states)),
@@ -2856,6 +2901,8 @@ def _selector_batch_scope_8616(
         or scope.project is not project
     ):
         return None
+    if scope.path_binding is not None and not scope.path_binding.current(project):
+        return None
     return scope
 
 
@@ -2963,6 +3010,7 @@ def _consume_selector_callsite_batch_8616(
         not budget.charge(0, scope.declared_entry)
         or direct_evidence_deadline_expired_8616(project)
         or scope.status is not InvariantStatus.PROVEN_CONDITIONAL
+        or (scope.path_binding is not None and not scope.path_binding.current(project))
     ):
         return tuple(verdicts)
     sealed = _seal_selector_batch_surfaces_8616(
