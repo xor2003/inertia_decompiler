@@ -12918,3 +12918,13 @@ native_near_call_entry_boundary_witness_unavailable at 0x11c8.
 Inspect frontend boundary transport and near-call entry context.
 Any conditional decoding still needs independent selector, table
 and edge proofs. Require changed-table refusal and strict DOS controls.
+
+### GP140 Correction to GP139
+
+The missing witness was caused by a provisional boundary escaping the
+universal collector. The registry regression and strict run confirm its
+removal. Boundary transport should continue to refuse unproved edges.
+The outstanding strict failure is the opaque terminal at 0x117a and
+selector-dependent default jump at 0x1177. Preserve raw control and
+require proof of table dependencies. Two declared timeouts preceded
+a successful conditional DOS run at unchanged budgets. See GP140.

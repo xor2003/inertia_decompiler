@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP140 Keep provisional switch inventories local, 31 December 2026
+
+62122f795 corrects GP139. Its universal helper check inadvertently retained
+the 12-edge provisional boundary in the project callsite registry. The
+later near-entry consumer correctly refused that unsupported witness.
+The collector now decodes privately for a universal conditional inventory
+without a registered owner. An existing record still requires the normal
+same-census checks. Tests check registry absence before and after both
+helper acceptance and refusal. Two failed before, 13 passed after.
+
+The GP139 strict DENSW probe now retains the proved CALL and refuses
+terminal_jump_selector_window_unproved at 0x1177 with
+entry_jump_domain_opaque_terminal_on_path at 0x117a. Installed exit 4
+in 9.50 s. The strict suite reproduces both, decompile_failed in 62.83 s.
+Do not weaken boundary transport to accept the old leaked witness.
+
+GP137 declared reruns timed out in 257.42 and 250.40 s under concurrent
+load. No rebuilt executable existed for those attempts. The same budget
+after CPU pressure fell produced full_program conditional in 203.28 s.
+All suite exits 1. DDENS01.C matches GP139 byte for byte. Fresh DOS
+255/255, RET 254, STORE 2 and BRANCH 1 each behavior_failed. The rebuilt
+function matched 16/16. No new acceptance. Native tests 182 passed,
+installed 13 passed, one warning each. Scoped lint passed, scoped ty
+still has 157 baseline diagnostics with no new normalized findings.
+No broad gate. Evidence in .cache/agent-tool-output/cov-1224/gp140,
+.cache/gp140-dos and .cache/gp140{b,c,d}-dos.
+
 ### GP139 Verify the entry helper before switch closure, 31 December 2026
 
 236366d68. For an unresolved caller the boot CS can propose a local

@@ -322,9 +322,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   GP139 strict DENSW binds 0x1116. The 0x117a switch terminal is still
-   opaque. Inspect near_call_entry_context._callee_witness_8616 for the
-   refusal at 0x11c8 -> 0x1110. Preserve all conditional obligations.
+   GP140 corrects GP139 registry leakage. Keep provisional switch
+   boundaries private. Strict DENSW binds 0x1116 but the opaque MOV
+   at 0x117a blocks the selector proof at 0x1177. Inspect raw import
+   for ordinary discovery without an exact conditional boundary.
    GP138 in the coverage plan has the two-second three-call probe.
    GP137 --observe-switch-tables --observe-ds-reads selects CS and DS
    windows from the GP93 snapshots with no manual data spans. All 14
