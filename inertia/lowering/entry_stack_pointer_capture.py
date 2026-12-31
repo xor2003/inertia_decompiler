@@ -483,6 +483,27 @@ def _retained_uses(captures: list[c.CAssignment]) -> tuple[EntryStackPointerUse8
     return cast(tuple[EntryStackPointerUse8616, ...], marker.uses)
 
 
+def _replace_expired_capture_use(
+    use: ScopedCallPositionAuthority8616, source: IRFunctionArtifact,
+    context: ScopedCallStackContext8616, caller: Real16InvocationDomain8616 | None,
+) -> ScopedCallPositionAuthority8616:
+    """Treat expired coordinates only as a layout constraint on a new, independent solve."""
+    old = use.result
+    previous = old.context
+    if previous is None or old.proof is None or not context.bindings or context.bindings is previous.bindings:
+        return use
+    if context.chain_artifact is None or context.chain_artifact is not previous.chain_artifact:
+        return use
+    binding = context.for_callsite(old.proof.callsite_addr)
+    fresh = prove_scoped_call_stack_position_8616(
+        source, old.block_addr, old.instruction_index, caller,
+        None if binding is None else binding.callee_scope, context=context,
+    )
+    if fresh.failure is not None or fresh.proof != old.proof:
+        return use
+    return ScopedCallPositionAuthority8616(fresh)
+
+
 def _reproject_capture_use(
     use: EntryStackPointerUse8616, source: IRFunctionArtifact, context: ScopedCallStackContext8616,
     caller: Real16InvocationDomain8616 | None,
@@ -497,6 +518,8 @@ def _reproject_capture_use(
     old = use.result
     if old.context is None or caller is not old.caller_scope:
         return use
+    if old.context.expired_8616:
+        return _replace_expired_capture_use(use, source, context, caller)
     same_bindings = (bool(context.bindings) and context.bindings is old.context.bindings
                      and context.chain_artifact is old.context.chain_artifact)
     if not same_bindings and not old.context.same_declared_path(context):

@@ -372,19 +372,28 @@ def rescue_scoped_call_overlay_8616(
 def _reproject_retained_overlay(
     codegen: object, source: IRFunctionArtifact,
 ) -> ScopedCallStackOverlay8616 | None:
-    """Recheck retained bindings on a regenerated SSA projection without renewing the deadline."""
-    retained = retained_scoped_call_overlay_8616(codegen)
-    if retained is None or not retained.context.bindings:
+    """Recheck live bindings or independently rescue a different projection after expiry."""
+    boundary = cast(_OverlayCodegenBoundary8616, codegen)
+    retained = getattr(boundary, "_inertia_scoped_call_stack_overlay_8616", None)
+    if type(retained) is not ScopedCallStackOverlay8616 or not retained.context.bindings:
         return None
     context = retained.context
     chain = context.chain_artifact
-    boundary = cast(_OverlayCodegenBoundary8616, codegen)
     pipeline = getattr(boundary, "_inertia_declared_entry_pipeline_8616", None)
     if type(pipeline) is not DeclaredEntryPipeline8616 or pipeline.scope is not retained.caller_scope:
         return None
     projection = getattr(boundary, "_inertia_call_semantic_projection_8616", None)
     if chain is None or source is chain or not _solves_chain_bound_caller_8616(codegen, source, chain, projection):
         return None
+    if context.expired_8616:
+        # The old publication only identifies a regeneration. Never extend its
+        # deadline or carry a binding across it. A new solve needs its own budget.
+        if source is retained.solved_artifact or projection is context.chain_projection:
+            return None
+        rebuilt = rescue_scoped_call_overlay_8616(codegen, source, budget=rescue_budget_seconds_8616())
+        if rebuilt is not None:
+            retain_scoped_call_overlay_8616(codegen, rebuilt)
+        return rebuilt
     fresh = dataclasses.replace(context, chain_projection=projection)
     if fresh.call_deltas_for(retained.caller_scope, source) is None:
         return None
