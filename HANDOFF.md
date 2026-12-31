@@ -318,8 +318,9 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. `dense_switch@msc51-small`: the declared preflight refuses its closure,
-   "declared closure incomplete: pending_heads=[0x1f60]".
+5. GP85 dense_switch@msc51-small. Frozen input lacks table memory.
+   Use gp85/capture/declared-densw.json to reach the actual IR refusal
+   at 0x1f60. Check 0x1fc7 and the pending 0x1fca dispatch before main.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

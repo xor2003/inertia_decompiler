@@ -12063,3 +12063,38 @@ red, test, installed, cell, replay, dos-control), .cache/gp84-dos and
 .cache/gp84-installed. 107 source and 107 compiled tests passed, including
 changed helper, missing table and helper overlay refusals. Scoped lint
 passed. Owner ty remains at 15 diagnostics. No broad gates.
+
+### GP85 Captured inline tables and private decoding, 31 December 2026
+
+The capture converter and invocation seed now distinguish matching data
+observed wholly inside a native extent from a guest write. Admission
+already verifies the bytes against the relocated module. The initial
+memory owner supplies only explicitly observed bytes with the baseline
+disabled. Changed native bytes and windows crossing an extent boundary
+still refuse. Provisional switch inventories no longer register a caller
+index before the entry has evaluated the actual edge.
+
+Rebuild the supplemental DENSW input in a copy of the original capture
+directory with tools.compiler_toolchain.declared_entry_capture build,
+--main main:0xa0:0x126 --callee callee_10:0x10:0xa0
+--data-span callee_10:0x82:24. The only change from the frozen
+declaration was the observed 24-byte window at 0x1fd2. The source probe
+closed the two declared heads in 6.68 s. The selected target was 0x1f71.
+The unmodified declaration still lacks the table premise.
+
+c0ece1fc2. Compiled suite, frozen input harness_failed as expected
+(7.12 s). Supplemental input reached both functions (41.20 s,
+decompile_failed). Dispatch 0x1f60 refused at IR reauthentication
+with foreign_refusal, terminal_jump_selector_window_unproved at 0x1fc7
+and a pending indirect at 0x1fca. Main 0x1ff0 refused at the unproved
+0x2018 call. BITNBR passed unconditionally, 255/255. DOS rejected the
+return, store and branch mutations (254, 2, 2). No new matrix credit.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp85 (red, conflict,
+build0, build, delta, new, original, cell, installed, dos-control) and
+.cache/gp85-{original,dos}. The full capture hash and native bytes were
+checked by the converter. 162 tests per source and compiled lane passed.
+Scoped lint (19 findings) and ty (513) remain unchanged. No broad gates.
+The direct project builder in repro_entry_projection failed earlier than
+the CLI. With project_loading._build_project, loader-1f60.json reproduces
+the actual refusal in 5.12 s.
