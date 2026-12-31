@@ -163,7 +163,12 @@ from .validation_call_multiplicity import (
     CallsiteMultiplicityValidationReport8616,
     validate_required_callsite_multiplicity_8616,
 )
-from .validation_call_stack_inputs import CallStackInputValidation8616, validate_call_stack_inputs_8616
+from .validation_call_stack_inputs import (
+    CallContextRefusal8616,
+    CallStackInputIssue8616,
+    CallStackInputValidation8616,
+    validate_call_stack_inputs_8616,
+)
 from .validation_calls import (
     CallArgumentClassValidationReport8616,
     CallInterfaceValidationReport8616,
@@ -333,6 +338,7 @@ _TAIL_VALIDATION_SEMANTIC_FAILURE_FIELDS = (
     "control_flow_issues",
     "storage_identity_issues",
     "unproven_goto_target_identities",
+    "unavailable_call_captures",
 )
 #: Snapshot-entry field carrying the count of undefined local reads the machine program
 #: makes too (the def-use walk's ``machine_reads`` of the validated AST). Consumers use it
@@ -1484,6 +1490,10 @@ class X86_16TailValidationSummary:
     def_use_machine_reads: tuple[str, ...] = ()
 
     entry_premise: EntryPremiseReceipt8616 | None = None
+
+    #: A rejected capture cannot prove the arguments even when rollback
+    #: restores identical wrappers. Marker addresses are diagnostic only.
+    unavailable_call_captures: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, TailValidationValue]:
         """Return observable fingerprints and a detached conditional receipt."""
@@ -7266,6 +7276,17 @@ class _SummaryValidationReports8616:
 
 
 @cython.ccall
+def _unavailable_call_captures_8616(issues: tuple[CallStackInputIssue8616, ...]) -> tuple[str, ...]:
+    """Retain capture refusals without treating a marker as a proven callsite."""
+    failures: list[str] = []
+    for issue in issues:
+        if issue.reason is CallContextRefusal8616.CAPTURE_UNAVAILABLE:
+            marker = "unknown" if issue.marker_site is None else f"0x{issue.marker_site:x}"
+            failures.append(f"{issue.reason.value}(marker={marker})")
+    return tuple(failures)
+
+
+@cython.ccall
 def _finish_tail_validation_summary_8616(
     summary: X86_16TailValidationSummary,
     codegen: TailValidationValue,
@@ -7640,6 +7661,9 @@ class _TailSummaryBuildRun8616:
             missing_required_calls=self.reports.required_call_report.missing_calls,
             callsite_multiplicity_issues=self.reports.callsite_multiplicity_report.issue_tokens(),
             call_interface_issues=self.reports.call_interface_report.issue_tokens(),
+            unavailable_call_captures=_unavailable_call_captures_8616(
+                self.reports.call_interface_report.architectural_stack_issues,
+            ),
             call_argument_class_issues=self.reports.call_argument_class_report.issue_tokens(),
             function_parameter_issues=self.reports.function_parameter_report.issue_tokens(),
             function_return_class_issues=self.reports.function_return_class_report.issue_tokens(),
@@ -7828,6 +7852,9 @@ def collect_x86_16_tail_validation_summary(
             "missing_required_calls": reports.required_call_report.missing_calls,
             "callsite_multiplicity_issues": reports.callsite_multiplicity_report.issue_tokens(),
             "call_interface_issues": reports.call_interface_report.issue_tokens(),
+            "unavailable_call_captures": _unavailable_call_captures_8616(
+                reports.call_interface_report.architectural_stack_issues,
+            ),
             "call_argument_class_issues": reports.call_argument_class_report.issue_tokens(),
             "function_parameter_issues": reports.function_parameter_report.issue_tokens(),
             "function_return_class_issues": reports.function_return_class_report.issue_tokens(),
@@ -8122,13 +8149,18 @@ def compare_x86_16_tail_validation_summaries(
         before=before,
         scope=TailSemanticFailureScope8616.INTRODUCED,
     )
+    if after.unavailable_call_captures:
+        # Equal missing proof is still missing. Preserve the introduced
+        # interface issues and the absolute refusal for every failed capture.
+        semantic_failures["call_interfaces"] = (
+            *semantic_failures.get("call_interfaces", ()), *after.unavailable_call_captures,
+        )
     unproven_goto_identities = tuple(after.unproven_goto_target_identities)
     if unproven_goto_identities:
         # An unproven computed-goto identity can never certify equality, so an
         # identical unknown marker in before and after must refuse rather than
         # report stable.  The introduced-scope collector above cannot express
         # this: the refusal is forced from the typed after-state evidence.
-        semantic_failures = dict(semantic_failures)
         family = "control_flow_identity"
         semantic_failures[family] = tuple(
             dict.fromkeys(tuple(semantic_failures.get(family, ())) + tuple(unproven_goto_identities))

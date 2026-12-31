@@ -15,13 +15,14 @@ Do not mutate IR, rewrite emitted C, recover semantics, or accept source/COD-bac
 """
 
 from __future__ import annotations
-import cython
 
+import builtins
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from enum import Enum
 from typing import Protocol
-import builtins
+
+import cython
 
 
 class TailSemanticFailureScope8616(Enum):
@@ -100,7 +101,7 @@ def collect_tail_semantic_failures_8616(
     *,
     before: TailSemanticIssueSurface8616 | None = None,
     scope: TailSemanticFailureScope8616 = TailSemanticFailureScope8616.ALL_AFTER,
-) -> object:
+) -> dict[str, tuple[str, ...]]:
     """Collect semantic failures according to one explicit validation scope."""
     after_issues: object
     family: object

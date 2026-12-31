@@ -264,3 +264,33 @@ def test_overlay_request_lifetime(monkeypatch: pytest.MonkeyPatch, expire: bool)
     second = overlays.rescue_scoped_call_overlay_8616(codegen, source, budget=60.0)
     assert second is not None and second is not first
     assert len(requests) == 4 and requests[2] is requests[3] and requests[2] is not requests[0]
+
+
+def test_expired_capture_cannot_certify_unchanged_wrappers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rollback cannot certify equivalent arguments from two unavailable captures."""
+    import time
+
+    from inertia.validation.tail_validation import (
+        collect_x86_16_tail_validation_summary,
+        compare_x86_16_tail_validation_summaries,
+    )
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    collect = collect_x86_16_tail_validation_summary
+    compare = compare_x86_16_tail_validation_summaries
+    live = collect(codegen.project, codegen)
+    assert not compare(live, live)["changed"]
+    clock = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+    expired = collect(codegen.project, codegen)
+    restored = collect(codegen.project, codegen)
+    assert expired.call_interface_issues == restored.call_interface_issues
+    assert expired.unavailable_call_captures == restored.unavailable_call_captures
+    assert not live.unavailable_call_captures
+    assert restored.as_dict()["unavailable_call_captures"] == ("capture_unavailable(marker=0x1023)",)
+    verdict = compare(expired, restored)
+    assert verdict["status"] == "failed"
+    assert verdict["changed"]
+    assert "capture_unavailable(marker=0x1023)" in verdict["semantic_failures"]["call_interfaces"]
