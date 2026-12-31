@@ -431,7 +431,7 @@ def run_source_case(
         "seconds": time.monotonic() - start, "returncode": returncode,
         "command": command, "report": str(report),
         "error": error,
-        "diagnostics": roundtrip_diagnostics(payload),
+        "diagnostics": roundtrip_diagnostics(payload, case_dir=output),
         "inputs": provenance,
         "coverage_scope": verdict.scope.value,
         "coverage_scope_detail": verdict.detail,

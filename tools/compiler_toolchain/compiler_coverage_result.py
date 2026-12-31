@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from tools.compiler_toolchain.conditional_case_status import CaseCompositionStatus
 
@@ -79,7 +80,115 @@ class RoundtripVerdict:
         )
 
 
-def roundtrip_diagnostics(payload: object) -> dict[str, object]:
+def _compact_refusal(row: dict[str, object]) -> dict[str, object]:
+    """Project call dependencies and entry refusals onto the same bounded fields."""
+    keys = ("kind", "failure", "block_addr", "callsite_addr", "detail", "callee_failure",
+            "callee_entry_refusal", "target_failure")
+    return {k: v[:128] if isinstance(v, str) else v for k, v in row.items()
+            if k in keys and type(v) in (str, int)}
+
+
+def _compact_worker_causes(item: dict[str, object]) -> dict[str, object]:
+    """Keep typed causes, coordinates and bounded context, leaving verbose details in the record."""
+    result: dict[str, object] = {}
+    terminal = item.get("terminal")
+    if isinstance(terminal, dict) and isinstance(terminal.get("layer"), str):
+        result["layer"] = terminal["layer"][:96]
+    details = item.get("details")
+    if isinstance(details, dict):
+        if isinstance(details.get("failure"), str):
+            result["failure"] = details["failure"][:128]
+        preservation = details.get("preservation_refusal")
+        if isinstance(preservation, dict):
+            result["preservation_refusal"] = _compact_refusal(preservation)
+        for key in ("entry_jump_refusals", "entry_call_failures", "refusals"):
+            rows = details.get(key)
+            if isinstance(rows, list) and rows:
+                result[key] = [_compact_refusal(row) for row in rows[:3] if isinstance(row, dict)]
+    return result
+
+
+def _worker_record(path: Path) -> tuple[str, object, list[object]]:
+    """Read the final status, duration and diagnostic history from one regular worker record."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Not a regular worker record")
+    record = json.loads(path.read_bytes())
+    if not isinstance(record, dict) or record.get("schema") != 5:
+        raise ValueError("Unknown worker schema")
+    status = record.get("status")
+    if not isinstance(status, str) or not status or len(status) > 96:
+        raise ValueError("Missing worker status")
+    diagnostics = record.get("failure_diagnostics")
+    if not isinstance(diagnostics, list):
+        raise ValueError("Missing worker diagnostics")
+    return status, record.get("elapsed"), diagnostics
+
+
+def _worker_refusal(path: Path) -> dict[str, object] | None:
+    """Project the last diagnostic matching the final status without reclassifying it."""
+    status, elapsed, diagnostics = _worker_record(path)
+    for item in reversed(diagnostics):
+        if not isinstance(item, dict) or item.get("status") != status:
+            continue
+        address = item.get("function_addr")
+        if type(address) is not int or address < 0 or path.name != f"{address:08x}.result.json":
+            raise ValueError("Worker address does not match its record")
+        # The producer owns the verdict. Never reclassify a display status
+        # or resurface an earlier failure after a successful retry.
+        if item.get("unresolved") is False:
+            return None
+        if item.get("unresolved") is not True:
+            raise ValueError("Missing worker verdict")
+        result: dict[str, object] = {
+            "record": f"{path.parent.name}/{path.name}", "function_addr": address, "status": status,
+        }
+        if isinstance(elapsed, (float, int)) and not isinstance(elapsed, bool) and 0 <= elapsed < float("inf"):
+            result["elapsed"] = elapsed
+        result.update(_compact_worker_causes(item))
+        return result
+    raise ValueError("No matching worker diagnostic")
+
+
+def _attempt_records(attempts: list[object], case_dir: Path) -> list[Path]:
+    """Read only immediate attempt directories named in this case report."""
+    paths: set[Path] = set()
+    for attempt in attempts:
+        folder = attempt.get("artifact_dir") if isinstance(attempt, dict) else None
+        if not isinstance(folder, str):
+            continue
+        directory = Path(folder)
+        if (directory.parent == case_dir and directory.name not in ("", "..")
+                and not directory.is_symlink() and directory.is_dir()):
+            paths.update(directory.glob("*.result.json"))
+    return sorted(paths)
+
+
+def _attempt_evidence(profile: dict[str, object], case_dir: Path) -> dict[str, object]:
+    """Keep bounded evidence from completed workers even when their parent timed out."""
+    attempts = profile.get("commands_tried")
+    if not isinstance(attempts, list):
+        return {}
+    failures: list[dict[str, object]] = []
+    invalid = 0
+    for path in _attempt_records(attempts, case_dir):
+        try:
+            failure = _worker_refusal(path)
+        except (OSError, ValueError):
+            invalid += 1
+            continue
+        if failure is not None:
+            failures.append(failure)
+    result: dict[str, object] = {}
+    if failures:
+        result["worker_failures"] = failures[:8]
+        if len(failures) > 8:
+            result["omitted_worker_failures"] = len(failures) - 8
+    if invalid:
+        result["invalid_worker_records"] = invalid
+    return result
+
+
+def roundtrip_diagnostics(payload: object, *, case_dir: Path | None = None) -> dict[str, object]:
     """Keep bounded failure evidence so debugging need not dump legacy profiles."""
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
         return {"report_error": "Expected exactly one case report"}
@@ -100,6 +209,8 @@ def roundtrip_diagnostics(payload: object) -> dict[str, object]:
             value = profile.get(name)
             if type(value) is field_type:
                 recovery[name] = value
+        if case_dir is not None:
+            recovery.update(_attempt_evidence(profile, case_dir))
         if recovery:
             result["decompile_recovery"] = recovery
     fallback = profile.get("fallback_rebuild")

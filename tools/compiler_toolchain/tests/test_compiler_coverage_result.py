@@ -338,3 +338,76 @@ def test_mixed_profile_cannot_inherit_a_conditional_proof(corrupt: object) -> No
         verdict = classify_roundtrip_verdict(payload, "sample", 0)
         assert verdict.outcome is not CoverageOutcome.PASSED
         assert verdict.proof is ProofDischarge.MISSING
+
+
+def test_attempt_evidence_keeps_completed_refusals_on_timeout(tmp_path):
+    """Aggregate timeouts must not hide an earlier completed worker's cause."""
+    folder = tmp_path / "CASE.attempt1-abc"
+    folder.mkdir()
+    row = _row()
+    row["decompile_ok"] = False
+    row["decompile_profile"] = json.dumps({
+        "timeout": True, "commands_tried": [{"artifact_dir": str(folder)}],
+    })
+    failure = {
+        "function_addr": 42, "status": "validation_failed", "unresolved": True,
+        "terminal": {"layer": "semantics", "message": "large text"},
+        "details": {"failure": "artifact_refused", "entry_jump_refusals": [
+            {"kind": "entry_jump_domain_opaque_terminal_on_path", "block_addr": 51, "detail": "x" * 500},
+        ]},
+    }
+    record = {"schema": 5, "status": "validation_failed", "elapsed": 1.5,
+              "failure_diagnostics": [failure]}
+    (folder / "0000002a.result.json").write_text(json.dumps(record))
+    retry = dict(failure, function_addr=43, status="ok", unresolved=False)
+    (folder / "0000002b.result.json").write_text(json.dumps(
+        dict(record, status="ok", failure_diagnostics=[dict(failure, function_addr=43), retry])))
+    (folder / "0000002c.result.json").write_text(json.dumps(record))
+    (folder / "0000002d.result.json").write_text("{")
+    recovery = roundtrip_diagnostics([row], case_dir=tmp_path)["decompile_recovery"]
+    assert recovery["timeout"] is True
+    assert recovery["worker_failures"] == [{
+        "record": "CASE.attempt1-abc/0000002a.result.json", "function_addr": 42,
+        "status": "validation_failed", "elapsed": 1.5, "layer": "semantics",
+        "failure": "artifact_refused", "entry_jump_refusals": [
+            {"kind": "entry_jump_domain_opaque_terminal_on_path", "block_addr": 51, "detail": "x" * 128}],
+    }]
+    assert recovery["invalid_worker_records"] == 2
+    assert "worker_failures" not in roundtrip_diagnostics([row], case_dir=folder)["decompile_recovery"]
+    assert "decompile_recovery" not in roundtrip_diagnostics([dict(row, decompile_ok=True)], case_dir=tmp_path)
+
+
+def test_attempt_evidence_is_bounded_and_ignores_unrelated_attempts(tmp_path):
+    """Only unique current attempt records count, in stable address order."""
+    current = tmp_path / "CASE.attempt1-live"
+    stale = tmp_path / "CASE.attempt1-stale"
+    current.mkdir()
+    stale.mkdir()
+    (stale / "bad.result.json").write_text("{")
+    for address in reversed(range(10)):
+        item = {"function_addr": address, "status": "error", "unresolved": True}
+        (current / f"{address:08x}.result.json").write_text(json.dumps(
+            {"schema": 5, "status": "error", "failure_diagnostics": [item]}))
+    alias = tmp_path / "alias"
+    alias.symlink_to(stale, target_is_directory=True)
+    profile = {"commands_tried": [{"artifact_dir": str(path)} for path in (current, current, alias)]}
+    row = dict(_row(), decompile_ok=False, decompile_profile=json.dumps(profile))
+    recovery = roundtrip_diagnostics([row], case_dir=tmp_path)["decompile_recovery"]
+    assert [item["function_addr"] for item in recovery["worker_failures"]] == list(range(8))
+    assert recovery["omitted_worker_failures"] == 2
+    assert "invalid_worker_records" not in recovery
+
+
+def test_attempt_evidence_exposes_callee_dependency(tmp_path):
+    """Locate a refused call without parsing the worker's terminal message."""
+    attempt = tmp_path / "CASE.attempt1-live"
+    attempt.mkdir()
+    cause = {"callsite_addr": 100, "callee_failure": "entry_domain_call_callee_unresolved"}
+    details = {"failure": "call_preservation_unproved", "preservation_refusal": dict(cause, payload="ignore")}
+    item = {"function_addr": 96, "status": "validation_failed", "unresolved": True, "details": details}
+    (attempt / "00000060.result.json").write_text(json.dumps(
+        {"schema": 5, "status": item["status"], "failure_diagnostics": [item]}))
+    profile = {"commands_tried": [{"artifact_dir": str(attempt)}]}
+    row = dict(_row(), decompile_ok=False, decompile_profile=json.dumps(profile))
+    recovery = roundtrip_diagnostics([row], case_dir=tmp_path)["decompile_recovery"]
+    assert recovery["worker_failures"][0]["preservation_refusal"] == cause
