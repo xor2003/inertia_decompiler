@@ -314,8 +314,8 @@ class BranchSnapshotReplay8616(Enum):
     """Whether branch observations need a second externally observable transfer.
 
     EXECUTABLE_EDGES admits callbacks only along executable edges and
-    retains snapshot replay on reached blocks. The final snapshots must
-    independently confirm every withheld transition.
+    reuses callback-free terminal observations only on blocks that withheld
+    no transition. Every withheld transition requires independent replay.
     PURE_TRANSFER requires a side-effect-free service rejection and an owned
     read-only LOAD reader. CALL/repeat handlers and requested CALL-cut states
     retain ordinary replay. Observations never survive this dataflow request.
@@ -2072,6 +2072,7 @@ class _BranchTransferCollector8616:
     block: IRBlock
     observations: MutableMapping[int, _BranchTransferObservation8616]
     budget: list[int]
+    retained: MutableMapping[int, _BranchTransferObservation8616] | None = None
 
     def __call__(self, instruction: IRInstr, registers: _KbRegs8616, tmps: _KbTmps8616) -> None:
         """Record only the first, terminal branch admitted by the normal walker."""
@@ -2081,7 +2082,10 @@ class _BranchTransferCollector8616:
         live = _cjmp_live_successor_8616(instruction, successors, registers, tmps)
         edges = tuple((self.block.addr, successor) for successor in iter(successors)
                       if live is not None and operator.ne(successor, live))
-        self.observations[self.block.addr] = _BranchTransferObservation8616(edges, 1)
+        observation = _BranchTransferObservation8616(edges, 1)
+        self.observations[self.block.addr] = observation
+        if self.retained is not None:
+            self.retained[self.block.addr] = observation
 
 
 @cython.ccall
@@ -2206,6 +2210,14 @@ class _KbFixpointResult8616:
     infeasible_edges: frozenset[tuple[int, int]]
     withheld_edges: frozenset[tuple[int, int]] = frozenset()
 
+    def require_independent_replay(
+        self, retained: MutableMapping[int, _BranchTransferObservation8616] | None,
+    ) -> None:
+        """Prevent a scheduling decision from serving as its own final certificate."""
+        if retained is not None:
+            for source, _ in self.withheld_edges:
+                retained.pop(source, None)
+
 
 def _completed_transfer_inputs_8616(
     entries: dict[int, _KbPathState8616], dangerous: Collection[int], infeasible_edges: frozenset[tuple[int, int]],
@@ -2227,15 +2239,23 @@ def _fixpoint_branch_sink_8616(
     retained: dict[int, _BranchTransferObservation8616] | None,
     repeat_noop: Callable[[IRBlock], bool] | None,
 ) -> _BranchTransferCollector8616 | None:
-    """Keep fresh transfer observations separate from optional terminal replay."""
+    """Share the latest terminal verdict only when replay has no observable hooks.
+
+    Executable-edge scheduling always needs its own sink. Invalidate the
+    prior replay candidate on every changed entry, even if the new transfer
+    is no longer eligible or never reaches its terminal instruction.
+    """
     sink = _branch_transfer_collector_8616(transfers, block, budget)
-    if sink is not None or retained is None:
+    if retained is None:
         return sink
     retained.pop(block.addr, None)
     if not block.instrs or block.instrs[-1].op != "CJMP" or repeat_noop is None or not repeat_noop(block):
-        return None
+        return sink
     if _kb_snapshot_observed_8616(block, has_load_hook=True, retained_branch=block.instrs[-1]):
-        return None
+        return sink
+    if sink is not None:
+        sink.retained = retained
+        return sink
     return _branch_transfer_collector_8616(retained, block, budget)
 
 
@@ -2861,6 +2881,7 @@ def invocation_feasible_scope_8616(
         )
         if completed is None:
             return publication.finish(live, dead, evaluated, bool(dead))
+        completed.require_independent_replay(retained_terminal)
         cut_states: list[Real16CallCutState8616] = []
         snapshots = (
             []

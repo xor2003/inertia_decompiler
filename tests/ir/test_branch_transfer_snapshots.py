@@ -37,11 +37,11 @@ def _observations(result):
             result.proven_edges, result.converged, result.call_cut)
 
 
-def _long_branch():
+def _long_branch(register: str = "bx"):
     rows = tuple(IRInstr("MOV", IRValue(MemSpace.REG, name="cx", size=2),
                         (_value(i),), size=2, addr=i) for i in range(30))
     return IRFunctionArtifact(0, (
-        IRBlock(0, (*rows, _branch(30, "bx", 0, 35)), successor_addrs=(35, 40)),
+        IRBlock(0, (*rows, _branch(30, register, 0, 35)), successor_addrs=(35, 40)),
         IRBlock(35, (IRInstr("NOP", None, (), addr=35),), successor_addrs=(40,)),
         IRBlock(40, (IRInstr("RET", None, (), addr=40),)),
     ))
@@ -251,20 +251,22 @@ def test_interior_loop_header_skips_unreachable_expensive_body():
     assert (10, 20) in result.infeasible_edges
 
 
-def test_retained_terminal_branch_with_inert_repeat_matches_fresh_replay() -> None:
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_retained_terminal_branch_with_inert_repeat_matches_fresh_replay(scheduled: bool) -> None:
     """A callback-free branch can reuse its last converged integer edge observation."""
     artifact = _long_branch()
     hooks = {"apply_repeat": lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
              "repeat_consult_noop": lambda _: True}
-    full = _run(artifact, **hooks)
-    reused = _run(artifact, retain_pure_terminal=True, **hooks)
+    full = _run(artifact, scheduled=scheduled, **hooks)
+    reused = _run(artifact, scheduled=scheduled, retain_pure_terminal=True, **hooks)
     assert full.converged and reused.converged
     assert _observations(reused) == _observations(full)
     assert reused.evaluated_cjmps == full.evaluated_cjmps
     assert reused.work_units < full.work_units
 
 
-def test_declined_repeat_replays_terminal_branch() -> None:
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_declined_repeat_replays_terminal_branch(scheduled: bool) -> None:
     """The presence of an observable repeat hook preserves its original visit schedule."""
     artifact = _long_branch()
     def observed(retain):
@@ -272,7 +274,8 @@ def test_declined_repeat_replays_terminal_branch() -> None:
         def hook(block, *_):
             visits.append(block.addr)
             return owner.RepeatedStoreStatus8616.NOT_APPLICABLE
-        result = _run(artifact, retain_pure_terminal=retain, apply_repeat=hook, repeat_consult_noop=lambda _: False)
+        result = _run(artifact, scheduled=scheduled, retain_pure_terminal=retain, apply_repeat=hook,
+                      repeat_consult_noop=lambda _: False)
         assert result.converged
         return visits, _observations(result)
     assert observed(True) == observed(False)
@@ -324,3 +327,15 @@ def test_scheduled_edge_requires_agreement_after_callback():
     assert len(calls) >= 2
     assert not actual.converged and not actual.infeasible_edges
     assert actual.live_blocks == frozenset({0, 35, 40})
+
+
+def test_scheduled_withheld_edge_still_needs_independent_replay() -> None:
+    """A branch used to withhold a meet input cannot certify its own decision."""
+    artifact = _long_branch("ax")
+    hooks = {"apply_repeat": lambda *_: owner.RepeatedStoreStatus8616.NOT_APPLICABLE,
+             "repeat_consult_noop": lambda _: True}
+    full = _run(artifact, scheduled=True, **hooks)
+    reused = _run(artifact, scheduled=True, retain_pure_terminal=True, **hooks)
+    assert full.converged and (0, 40) in full.infeasible_edges
+    assert _observations(reused) == _observations(full)
+    assert reused.work_units == full.work_units
