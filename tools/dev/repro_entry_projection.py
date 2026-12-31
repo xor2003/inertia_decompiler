@@ -15,7 +15,7 @@ from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 
-from inertia.cli.real16_declared_project import build_declared_project_8616
+from inertia.cli import project_loading
 from inertia.ir.declared_entry_pipeline import (
     DeclaredEntryPipeline8616,
     UnprovedDeclaredEntry8616,
@@ -114,8 +114,8 @@ def main() -> int:
     binary = args.binary.read_bytes()
     declaration_digest = sha256(args.declaration.read_bytes()).hexdigest()
     boot = read_declared_real16_input_8616(args.declaration, binary).boot
-    project = build_declared_project_8616(
-        args.binary, args.declaration, force_blob=False, base_addr=boot.image.load_segment << 4,
+    project = project_loading._build_project(
+        args.binary, real16_declared_input=args.declaration, force_blob=False, base_addr=boot.image.load_segment,
         entry_point=boot.entry.linear(),
     )
     context = {

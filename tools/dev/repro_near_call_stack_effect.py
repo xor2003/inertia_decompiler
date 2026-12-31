@@ -53,23 +53,21 @@ def _call_report(effect: CalleeStackCallResult8616) -> dict[str, object]:
 
 def _probe(binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None) -> list[dict[str, object]]:
     """Use the production project and proof owners without running the decompiler."""
-    from inertia.cli.real16_declared_project import build_declared_project_8616
+    from inertia.cli import project_loading
     from inertia.semantics.call_stack_coordinates import CallsiteMachineFrameKind8616
     from inertia.semantics.callee_stack_effects import prove_direct_callee_stack_effect_8616
     from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
 
     if declared is None:
-        from inertia.cli.project_loading import _build_project
-
         if linear_base is None:
             raise ValueError("The original image requires a linear load base")
-        project = _build_project(
+        project = project_loading._build_project(
             binary, force_blob=False, base_addr=linear_base, entry_point=0, base_addr_is_linear=True,
         )
     else:
         boot = read_declared_real16_input_8616(declared, binary.read_bytes()).boot
-        project = build_declared_project_8616(
-            binary, declared, force_blob=False, base_addr=boot.image.load_segment << 4,
+        project = project_loading._build_project(
+            binary, real16_declared_input=declared, force_blob=False, base_addr=boot.image.load_segment,
             entry_point=boot.entry.linear(),
         )
     return [

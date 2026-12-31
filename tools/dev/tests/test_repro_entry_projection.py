@@ -62,7 +62,7 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(declaration), "0x42"])
     boot = SimpleNamespace(image=SimpleNamespace(load_segment=0), entry=SimpleNamespace(linear=lambda: 0))
     monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *a: SimpleNamespace(boot=boot))
-    monkeypatch.setattr(probe, "build_declared_project_8616", lambda *a, **kw: object())
+    monkeypatch.setattr("inertia.cli.project_loading._build_project", lambda *a, **kw: object())
     failure = PipelineHardError("refusal", layer="ir", function_addr=66, details={"pending": [67]})
 
     def refuse(*args):
@@ -82,12 +82,24 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
 
 def test_unproved_entry_keeps_selector_budget_and_obligation_coordinates() -> None:
     from inertia.ir.declared_entry_pipeline import UnprovedDeclaredEntry8616
-    from inertia.ir.declared_selector_invariant import InvariantStatus, Obligation, ObligationKind
-
-    selector = SimpleNamespace(
-        status=InvariantStatus.REFUSED, work_units=9, shared_work_units=123,
-        obligations=(Obligation(ObligationKind.BUDGET_EXCEEDED, 66, None, "shared"),),
+    from inertia.ir.declared_selector_invariant import (
+        Cohort,
+        DeclaredSegmentInvariant,
+        InvariantStatus,
+        Obligation,
+        ObligationKind,
     )
+    from inertia.ir.segment_call_preservation import segment_call_dependency_traversal_scope_8616
+
+    with segment_call_dependency_traversal_scope_8616() as traversal:
+        traversal.census_work_units = 123
+        empty = Cohort(0, 0, 0, 0)
+        selector = DeclaredSegmentInvariant(
+            stores=empty, controls=empty, surfaces=empty, store_rows=(), call_edges=(), terminal_edges=(),
+            fetched_span_count=0, bound_entry_selectors={}, declared_entry=66, admission=None,
+            status=InvariantStatus.REFUSED, work_units=9, shared_work_units=0,
+            obligations=(Obligation(ObligationKind.BUDGET_EXCEEDED, 66, None, "shared"),),
+        )
     entry = cast(UnprovedDeclaredEntry8616, SimpleNamespace(
         view=SimpleNamespace(failure=None), selector_scope=selector,
     ))
@@ -118,3 +130,32 @@ def test_first_census_limit_preserves_local_and_shared_order():
     assert probe.census_summary([refused])["first_exhaustion"] == {
         "index": 0, "local_excess": 0, "shared_excess": 0,
     }
+
+
+@pytest.mark.parametrize("lane", ["conditions", "near"])
+def test_declared_diagnostics_use_finalized_cli_project(monkeypatch, tmp_path, lane):
+    """All declared diagnostics require CLI lifter and compiler helper setup."""
+    from inertia.cli import project_loading
+    from tools.dev import repro_condition_registers, repro_near_call_stack_effect
+    from tools.dosunit.catalog import real16_declared_input
+
+    binary, declared = tmp_path / "fixture.exe", tmp_path / "fixture.json"
+    binary.write_bytes(b"MZ")
+    boot = SimpleNamespace(image=SimpleNamespace(load_segment=0x100), entry=SimpleNamespace(linear=lambda: 0x1020))
+
+    def read(*_):
+        return SimpleNamespace(boot=boot)
+
+    def stop(path, *, real16_declared_input, force_blob, base_addr, entry_point):
+        assert (path, real16_declared_input) == (binary, declared)
+        assert (force_blob, base_addr, entry_point) == (False, 0x100, 0x1020)
+        raise PipelineHardError("verified loader", layer="ir", function_addr=0x1020)
+
+    monkeypatch.setattr(project_loading, "_build_project", stop)
+    monkeypatch.setattr(real16_declared_input, "read_declared_real16_input_8616", read)
+    monkeypatch.setattr(repro_condition_registers, "read_declared_real16_input_8616", read)
+    with pytest.raises(PipelineHardError, match="verified loader"):
+        if lane == "conditions":
+            repro_condition_registers._scan(binary, declared)
+        else:
+            repro_near_call_stack_effect._probe(binary, declared, [], None)

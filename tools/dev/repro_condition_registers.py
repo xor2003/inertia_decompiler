@@ -24,7 +24,7 @@ from inertia.alias.condition_register_definition import (
     resolve_condition_register_storage_8616,
 )
 from inertia.alias.register_reaching_source import RegisterReachingSourceVerdict8616
-from inertia.cli.real16_declared_project import build_declared_project_8616
+from inertia.cli import project_loading
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.frontend.x86_16.frontend_instruction_kinds import is_x86_16_call_mnemonic_8616
 from inertia.semantics.caller_return_use_contracts import CallerReturnUseVerdict8616, CallsiteReturnUseKind8616
@@ -253,8 +253,8 @@ def _scan(binary: Path, declared: Path, omit_writes: frozenset[int] = frozenset(
     data = binary.read_bytes()
     declaration = read_declared_real16_input_8616(declared, data)
     boot = declaration.boot
-    project = build_declared_project_8616(
-        binary, declared, force_blob=False, base_addr=boot.image.load_segment << 4,
+    project = project_loading._build_project(
+        binary, real16_declared_input=declared, force_blob=False, base_addr=boot.image.load_segment,
         entry_point=boot.entry.linear(),
     )
     reset_call_preservation_memo_8616()
