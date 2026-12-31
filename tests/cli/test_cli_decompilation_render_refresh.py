@@ -1,4 +1,4 @@
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from angr.analyses.decompiler.structured_codegen.c import (
@@ -13,13 +13,25 @@ from angr.analyses.decompiler.structured_codegen.c import (
 from angr.sim_type import SimTypeChar, SimTypePointer, SimTypeShort
 from angr.sim_variable import SimStackVariable, SimTemporaryVariable
 
-import inertia.postprocess.decompiler_postprocess as postprocess
 from inertia.cli import cli_decompilation
 from inertia.frontend.x86_16.arch_86_16 import Arch86_16
 from inertia.pipeline.contracts import assert_pipeline_contracts_8616
 from inertia.pipeline.errors import PipelineHardError
 from inertia.semantics.compiler_helpers import CompilerHelperEvidenceKind8616
 from inertia.structuring.clinic_option_policy import enforce_x86_16_clinic_options_8616
+from tests.ir.source_module import load_source_module
+
+
+@pytest.fixture(scope="module")
+def cli_decompilation_source() -> ModuleType:
+    """Intercept internal CLI calls that Cython dispatches directly in native builds."""
+    return load_source_module("inertia.cli.cli_decompilation")
+
+
+@pytest.fixture(scope="module")
+def postprocess_source() -> ModuleType:
+    """Allow the collector spies to replace internal postprocess calls."""
+    return load_source_module("inertia.postprocess.decompiler_postprocess")
 
 
 def test_indexed_global_regeneration_replay_delegates_to_stage_owned_order(monkeypatch) -> None:
@@ -106,7 +118,8 @@ def test_callsite_finalization_reapplies_stack_aggregate_facts_when_call_replay_
     assert codegen._inertia_stack_aggregate_decay_render_replay_count_8616 == 1
 
 
-def test_callsite_finalization_does_not_repeat_direct_stack_after_indexed_replay(monkeypatch) -> None:
+def test_callsite_finalization_does_not_repeat_direct_stack_after_indexed_replay(monkeypatch, cli_decompilation_source) -> None:
+    cli_decompilation = cli_decompilation_source
     project = object()
     codegen = SimpleNamespace(
         project=project,
@@ -175,8 +188,9 @@ def test_callsite_finalization_does_not_repeat_direct_stack_after_indexed_replay
 
 
 def test_regenerated_noncall_finalization_cleans_carriers_after_lowering_replay(
-    monkeypatch,
+    monkeypatch, cli_decompilation_source,
 ) -> None:
+    cli_decompilation = cli_decompilation_source
     project = object()
     codegen = SimpleNamespace(
         project=project,
@@ -315,7 +329,8 @@ def test_regeneration_replays_stack_updates_through_structuring_stage(monkeypatc
     assert calls == [(project, codegen, False, False)]
 
 
-def test_regeneration_replays_stack_moves_before_updates(monkeypatch) -> None:
+def test_regeneration_replays_stack_moves_before_updates(monkeypatch, cli_decompilation_source) -> None:
+    cli_decompilation = cli_decompilation_source
     codegen = object()
     calls: list[str] = []
 
@@ -370,7 +385,8 @@ def test_large_regeneration_replays_proven_stack_moves_without_reloads(monkeypat
     assert codegen._inertia_direct_stack_mov_targeted_replay_large_function_8616 == 1
 
 
-def test_regenerate_replays_stack_semantics_after_tree_replacement(monkeypatch) -> None:
+def test_regenerate_replays_stack_semantics_after_tree_replacement(monkeypatch, cli_decompilation_source) -> None:
+    cli_decompilation = cli_decompilation_source
     stale_text = "void f(void) { }\n"
     fresh_text = "void f(void) { i += 1; }\n"
 
@@ -562,7 +578,8 @@ def test_regenerate_does_not_restore_stale_stack_text_over_live_out_identical_as
     ) == (1, 1, 1, 1, 0)
 
 
-def test_render_refresh_live_out_identity_refuses_changed_replay(monkeypatch):
+def test_render_refresh_live_out_identity_refuses_changed_replay(monkeypatch, cli_decompilation_source):
+    cli_decompilation = cli_decompilation_source
     before_summary = object()
     after_summary = object()
     codegen = SimpleNamespace(project=object())
@@ -590,7 +607,8 @@ def test_render_refresh_live_out_identity_refuses_changed_replay(monkeypatch):
     assert evidence.failure_count == 1
 
 
-def test_regenerate_replays_indexed_segmented_globals_after_regeneration(monkeypatch):
+def test_regenerate_replays_indexed_segmented_globals_after_regeneration(monkeypatch, cli_decompilation_source):
+    cli_decompilation = cli_decompilation_source
     stale_text = "void f(void) { MEM_U16(&mem_08F0 + local_0 * 2); }\n"
     fresh_text = "void f(void) { abarWork[local_0] = abarPerm[local_0]; }\n"
 
@@ -662,7 +680,8 @@ def test_regenerate_replays_indexed_segmented_globals_after_regeneration(monkeyp
     assert codegen.text == fresh_text
 
 
-def test_indexed_replay_reapplies_lowering_owned_stack_aggregate_types(monkeypatch) -> None:
+def test_indexed_replay_reapplies_lowering_owned_stack_aggregate_types(monkeypatch, cli_decompilation_source) -> None:
+    cli_decompilation = cli_decompilation_source
     project = SimpleNamespace(_inertia_cod_metadata_by_func_addr_8616={0x1000: "metadata"})
     codegen = SimpleNamespace(project=project, cfunc=SimpleNamespace(addr=0x1000))
     calls: list[tuple[str, object]] = []
@@ -713,7 +732,8 @@ def test_indexed_replay_reapplies_lowering_owned_stack_aggregate_types(monkeypat
     ]
 
 
-def test_regenerate_replays_pointer_arg_indirect_loads_after_regeneration(monkeypatch):
+def test_regenerate_replays_pointer_arg_indirect_loads_after_regeneration(monkeypatch, cli_decompilation_source):
+    cli_decompilation = cli_decompilation_source
     stale_text = "void Swaps(unsigned short *left) { tmp = SEG_U16(ds, 0 + left); }\n"
     fresh_text = "void Swaps(unsigned short *left) { tmp = left[0]; }\n"
 
@@ -785,7 +805,8 @@ def test_regenerate_replays_pointer_arg_indirect_loads_after_regeneration(monkey
     assert codegen.text == fresh_text
 
 
-def test_pointer_arg_indirect_load_stats_fail_when_classified_load_not_materialized(monkeypatch):
+def test_pointer_arg_indirect_load_stats_fail_when_classified_load_not_materialized(monkeypatch, postprocess_source):
+    postprocess = postprocess_source
     class _Codegen(SimpleNamespace):
         def __init__(self):
             super().__init__()
@@ -844,7 +865,8 @@ def test_pointer_arg_indirect_load_stats_fail_when_classified_load_not_materiali
         assert_pipeline_contracts_8616(codegen)
 
 
-def test_pointer_arg_indirect_load_stats_count_existing_indexed_load(monkeypatch):
+def test_pointer_arg_indirect_load_stats_count_existing_indexed_load(monkeypatch, postprocess_source):
+    postprocess = postprocess_source
     class _Codegen(SimpleNamespace):
         def __init__(self):
             super().__init__()
@@ -909,7 +931,8 @@ def test_pointer_arg_indirect_load_stats_count_existing_indexed_load(monkeypatch
     assert_pipeline_contracts_8616(codegen)
 
 
-def test_force_regeneration_prefers_live_cfunc_repr_after_ast_cleanup(monkeypatch):
+def test_force_regeneration_prefers_live_cfunc_repr_after_ast_cleanup(monkeypatch, cli_decompilation_source):
+    cli_decompilation = cli_decompilation_source
     stale_text = "void f(void) { vvar_1 = 1; }\n"
     fresh_text = "void f(void) { return; }\n"
     finalization_calls: list[object] = []
