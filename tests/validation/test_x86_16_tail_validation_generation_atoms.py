@@ -243,3 +243,24 @@ def test_shared_snapshot_sees_in_place_field_schema_change() -> None:
     assert ("b", 2) in builder.atom(first)[2]
     del declaration["b"]
     assert builder.atom(second)[2] == (("a", 3),)
+
+
+def test_generation_queue_compares_only_unresolved_field_payloads() -> None:
+    """Known field and type labels need no separate DAG work items."""
+    from inertia.validation.tail_validation_generation_atoms import (
+        _queue_tuple_comparisons_8616,
+        validation_generation_atoms_equal_8616,
+    )
+
+    pending = []
+    left = (("field", ("dataclass", "demo.State", (1,))),)
+    right = (("field", ("dataclass", "".join(("demo.", "State")), (2,))),)
+    _queue_tuple_comparisons_8616(pending, left, right)
+    assert pending == [((1,), (2,))]
+    assert not validation_generation_atoms_equal_8616(left, right)
+    for changed in (
+        (("other", left[0][1]),),
+        (("field", ("dataclass", "demo.Other", (1,))),),
+        (("field", ("mapping", "demo.State", (1,))),),
+    ):
+        assert not validation_generation_atoms_equal_8616(left, changed)

@@ -498,15 +498,25 @@ def _queue_tuple_comparisons_8616(
         first, second = left[index], right[index]
         if first is second:
             continue
-        # A dataclass field often has identical name and value objects in
-        # both snapshots. Exact tuples compare their elements by identity
-        # before calling equality. No subclass protocol is bypassed.
-        if (
-            type(first) is tuple and type(second) is tuple
-            and len(first) == 2 == len(second)
-            and first[0] is second[0] and first[1] is second[1]
-        ):
-            continue
+        # Peel at most one field and one tagged payload per edge. Keep
+        # branching nodes in the memoized walk even on highly shared DAGs.
+        # Tuple equality skips identical prefixes, including custom objects.
+        if type(first) is tuple and type(second) is tuple:
+            if len(first) == 2 == len(second) and first[0] is second[0]:
+                first, second = first[1], second[1]
+                if first is second:
+                    continue
+            # Only exact strings can be compared out of order here. A
+            # subclass may have side effects and needs the native fallback.
+            if (
+                type(first) is tuple and type(second) is tuple
+                and len(first) == 3 == len(second) and first[0] is second[0]
+            ):
+                label, other_label = first[1], second[1]
+                if type(label) is str and type(other_label) is str and label == other_label:
+                    first, second = first[2], second[2]
+                    if first is second:
+                        continue
         pending.append((first, second))
 
 
