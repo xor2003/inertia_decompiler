@@ -853,3 +853,73 @@ def test_abstract_switch_guard_preserves_exhausted_prefix(monkeypatch) -> None:
     assert result.failure is SwitchFailure8616.RESOURCE
     assert result.resource_failure is Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
     assert not result.targets
+
+
+@pytest.mark.parametrize("damage", [None, "lost_arm", "lost_edge", "missing_dispatch", "wrong_position"])
+def test_abstract_switch_graph_binds_every_arm_and_keeps_the_singleton_private(monkeypatch, damage):
+    """A repeated arm occupies two ordered slots but just one CFG edge."""
+    from inertia.ir import vex_import
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+
+    project, boot, admission = _switch_entry(2)
+    observed = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert observed is not None and len(observed.boundary.conditional_edges) == 1
+    original = vex_import.raw_x86_16_function_bundle_8616
+
+    def distorted(*args, **kwargs):
+        bundle = original(*args, **kwargs)
+        blocks = []
+        for block in bundle.artifact.blocks:
+            if block.addr == 0x132A and damage == "lost_arm":
+                continue
+            if block.addr == 0x1317:
+                if damage == "lost_edge":
+                    block = replace(block, successor_addrs=(0x1323,))
+                if damage == "missing_dispatch":
+                    block = replace(block, refusals=())
+                if damage == "wrong_position":
+                    terminal = replace(block.instrs[-1], addr=0x1317)
+                    block = replace(block, instrs=(*block.instrs[:-1], terminal))
+            blocks.append(block)
+        return replace(bundle, artifact=replace(bundle.artifact, blocks=tuple(blocks)))
+
+    if damage:
+        monkeypatch.setattr(vex_import, "raw_x86_16_function_bundle_8616", distorted)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    if damage:
+        assert result.failure is SwitchFailure8616.GRAPH
+        assert result.graph is None and not result.targets and not result.materialized_count
+        return
+    assert result.graph is not None
+    assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+    assert dict(result.graph.successors) == {
+        HEAD: (0x1317, 0x1330), 0x1317: (0x131E, 0x1323, 0x132A), 0x131E: (0x1321,),
+        0x1321: (0x1337,), 0x1323: (0x1321,), 0x132A: (0x1321,), 0x1330: (0x1321,), 0x1337: (),
+    }
+    assert dict(result.graph.block_sizes)[0x131E] == 3
+    assert result.observed_index is None
+    assert len(observed.boundary.conditional_edges) == 1
+    assert exact_function_range_boundary_8616(project, HEAD, CODE_END) is None
+
+
+def test_abstract_switch_graph_rejects_a_changed_unobserved_arm(monkeypatch):
+    """Changing only an immediate leaves successor and instruction addresses identical."""
+    from inertia.ir import vex_import
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+
+    project, boot, admission = _switch_entry(2)
+    original = vex_import.raw_x86_16_import_bundle_for_artifact_8616
+
+    def change_arm(*args, **kwargs):
+        bound = original(*args, **kwargs)
+        project.loader.memory.store(0x131F, b"\x0b")
+        return bound
+
+    monkeypatch.setattr(vex_import, "raw_x86_16_import_bundle_for_artifact_8616", change_arm)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.failure is SwitchFailure8616.STALE
+    assert result.graph is None and not result.targets

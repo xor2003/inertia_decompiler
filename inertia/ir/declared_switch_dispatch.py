@@ -7,6 +7,7 @@ the guarded transfer to explicit segment, stack and table premises.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -39,6 +40,7 @@ class SwitchFailure8616(StrEnum):
     TARGET_UNKNOWN = "dispatch_target_unknown"
     TARGET_MISMATCH = "dispatch_target_mismatch"
     RESOURCE = "dispatch_resource_exhausted"
+    GRAPH = "switch_graph_unproved"
     STALE = "dispatch_inputs_changed"
 
 
@@ -56,11 +58,93 @@ class SwitchAssessment8616:
     table_addr: int | None = None
     targets: tuple[int, ...] = ()
     failed_index: int | None = None
+    graph: GuardedSwitchGraph8616 | None = None
     observed_index: int | None = None
     entry_registers: tuple[tuple[str, int], ...] = ()
     inventory_failure: SwitchInventoryFailure8616 | None = None
     resource_failure: census.Real16InvocationFailure8616 | None = None
     transfer_failure: census.Real16InvocationFailure8616 | None = None
+
+
+@dataclass(frozen=True)
+class GuardedSwitchGraph8616:
+    """Conditional decoding graph bound to a raw native body, never a singleton invocation.
+
+    Duplicate indices live in the ordered assessment targets. Each successor
+    occurs once here. Relative jumps needing a CS proof stay explicit.
+    """
+
+    head: int
+    source_digest: str
+    block_sizes: tuple[tuple[int, int], ...]
+    successors: tuple[tuple[int, tuple[int, ...]], ...]
+    pending_relative: tuple[int, ...]
+
+
+def _pending_control(
+    artifact: IRFunctionArtifact, guard: SwitchGuard8616,
+) -> tuple[int, ...] | None:
+    """Require exactly the bound indirect terminal and retain relative-window obligations."""
+    from .vex_import import IRImportRefusalReason8616
+    from .vex_terminal_jump import TerminalJumpRefusalReason8616
+
+    relative: list[int] = []
+    dispatches = 0
+    for block in artifact.blocks:
+        if not block.instrs:
+            return None
+        terminal = block.instrs[-1]
+        if block.addr == guard.dispatch_addr:
+            if (terminal.op != "JMP" or terminal.addr != guard.instruction_addr
+                    or terminal.origin is None or not terminal.origin.is_block_next):
+                return None
+            dispatches += 1
+            if len(block.refusals) != 1 or block.refusals[0].kind != IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING:
+                return None
+        elif block.refusals:
+            if (terminal.op != "JMP" or len(block.refusals) != 1
+                    or block.refusals[0].kind != TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED):
+                return None
+            relative.append(block.addr)
+    if dispatches != 1 or tuple(r for b in artifact.blocks for r in b.refusals) != artifact.refusals:
+        return None
+    return tuple(sorted(relative))
+
+
+def _bind_graph(
+    project: object, admission: DeclaredFunctionEntryAdmission8616, inventory: SwitchInventory8616,
+    result: SwitchAssessment8616,
+) -> GuardedSwitchGraph8616 | None:
+    """Import every arm independently of the observed path and compare the two partitions."""
+    from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
+
+    from .entry_jump_domain import _source_digest_8616
+    from .vex_import import raw_x86_16_function_bundle_8616, raw_x86_16_import_bundle_for_artifact_8616
+
+    spec = admission.spec
+    head = (spec.entry_segment << 4) + spec.entry_offset
+    guard = inventory.guard
+    edges = inventory.inventory.conditional_edges
+    if guard is None or head != spec.range_start or tuple(edge.target_addr for edge in edges) != result.targets:
+        return None
+    boundary = exact_function_range_boundary_8616(project, head, spec.range_end, conditional_edges=edges)
+    if boundary is None or boundary.successor_edges != inventory.inventory.successor_edges:
+        return None
+    artifact = raw_x86_16_function_bundle_8616(project, boundary).artifact
+    pending = _pending_control(artifact, guard)
+    if pending is None or raw_x86_16_import_bundle_for_artifact_8616(project, boundary, artifact) is None:
+        return None
+    sizes = tuple(sorted((b.addr, b.size) for b in boundary.blocks if isinstance(b, DirectCapstoneBlock8616)))
+    successors = tuple(sorted((b.addr, tuple(sorted(b.successor_addrs))) for b in artifact.blocks))
+    actual = tuple((source, target) for source, targets in successors for target in targets)
+    if (tuple(a for a, _ in sizes) != tuple(sorted(boundary.block_addrs_set))
+            or tuple(a for a, _ in successors) != tuple(a for a, _ in sizes)
+            or actual != tuple(sorted(boundary.successor_edges))):
+        return None
+    digest = _source_digest_8616(head, artifact.blocks)
+    if not isinstance(digest, str):
+        return None
+    return GuardedSwitchGraph8616(head, digest, sizes, successors, pending)
 
 
 def _refusal(
@@ -96,6 +180,23 @@ def _assess_reached_dispatch(
             or not 0 <= observed < len(inventory.words) or block.instrs[-1].addr != guard.instruction_addr):
         return _refusal(SwitchFailure8616.PREFIX, inventory)
     return _evaluate_indices(ctx, path, head, inventory, guard, observed)
+
+
+def _arm_bytes_current(
+    project: object, admission: DeclaredFunctionEntryAdmission8616, inventory: SwitchInventory8616,
+) -> bool:
+    """Check the entire loaded extent, including arms absent from the observed path."""
+    spec = admission.spec
+    data = census._loaded_bytes_8616(project, spec.range_start, spec.range_end - spec.range_start)
+    if not isinstance(data, bytes) or hashlib.sha256(data).hexdigest() != spec.native_sha256:
+        return False
+    for block in inventory.inventory.blocks:
+        if not isinstance(block, DirectCapstoneBlock8616):
+            return False
+        offset = block.addr - spec.range_start
+        if offset < 0 or block.bytes != data[offset:offset + block.size]:
+            return False
+    return True
 
 
 def _guard_bytes(inventory: SwitchInventory8616, guard: SwitchGuard8616) -> dict[int, bytes]:
@@ -214,6 +315,22 @@ def _inventory(project: object, admission: DeclaredFunctionEntryAdmission8616) -
     )
 
 
+def _with_control_graph(
+    ctx: census._PathCensusContext8616, admission: DeclaredFunctionEntryAdmission8616,
+    inventory: SwitchInventory8616, result: SwitchAssessment8616,
+) -> SwitchAssessment8616:
+    """Publish all ordered slots with their native graph or withhold both together."""
+    if not _arm_bytes_current(ctx.project, admission, inventory):
+        return _refusal(SwitchFailure8616.STALE, inventory)
+    graph = _bind_graph(ctx.project, admission, inventory, result)
+    resource = census._census_resource_failure_8616(ctx)
+    if resource is not None:
+        return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
+    if graph is None:
+        return _refusal(SwitchFailure8616.GRAPH, inventory)
+    return replace(result, graph=graph)
+
+
 def assess_declared_switch_8616(
     project: object, admission: DeclaredFunctionEntryAdmission8616, *,
     boot: object, boot_recompute: Callable[[object], object] | None, abstract_guard: bool = False,
@@ -232,12 +349,18 @@ def assess_declared_switch_8616(
         result = assess(ctx, seed, head, inventory, inventory.guard, admission)
         if result.failure is not None:
             return result
+        if abstract_guard:
+            result = _with_control_graph(ctx, admission, inventory, result)
+            if result.failure is not None:
+                return result
         current = _inventory(project, admission)
         if abstract_guard and not _abstract_bytes_current(ctx, seed, inventory.guard, inventory, current):
             return _refusal(SwitchFailure8616.STALE, inventory)
         if (current != inventory
                 or not indirect._producers_current()
                 or indirect._declared_seed_authority_8616(project, admission, boot, boot_recompute) != authority):
+            return _refusal(SwitchFailure8616.STALE, inventory)
+        if abstract_guard and not _arm_bytes_current(project, admission, current):
             return _refusal(SwitchFailure8616.STALE, inventory)
         resource = census._census_resource_failure_8616(ctx)
         if resource is not None:
