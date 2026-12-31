@@ -19,6 +19,7 @@ import json
 import operator
 import struct
 from collections.abc import Iterable
+from contextlib import ExitStack
 from dataclasses import asdict, field
 from enum import Enum, StrEnum
 from typing import Protocol, cast
@@ -264,6 +265,8 @@ def _type_sizing_8616(value: SimType) -> dict[str, object]:
 class _StructuredASTEncoder8616:
     """Observe AST values; identities only detect recursion during this observation."""
 
+    observation: ExitStack | None = None
+    scoped_replay_started: cython.bint = False
     active: object = field(default_factory=dict)
     node_visits: cython.longlong = 0
     architecture_digests: object = field(default_factory=dict)
@@ -405,6 +408,13 @@ class _StructuredASTEncoder8616:
             }
             return {"global_call_return_store": self.encode(store, path)}
         if type(value) is ScopedCallPositionAuthority8616:
+            if self.observation is not None and not self.scoped_replay_started:
+                # Reuse the declared caller's traversal guard only within this
+                # observation. Each to_dict still checks the live proof channels.
+                from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+                self.observation.enter_context(declared_entry_dependency_traversal_scope_8616())
+                self.scoped_replay_started = True
             result = value.result
             diagnostic = {
                 "position": asdict(value.position) if value.position is not None else None,
@@ -513,9 +523,10 @@ def observe_structured_ast_output_8616(codegen: object) -> StructuredASTObservat
         return StructuredASTObservation8616(None, StructuredASTFailure8616.ROOT_UNAVAILABLE)
     if not isinstance(root, structured_c.CFunction):
         return StructuredASTObservation8616(None, StructuredASTFailure8616.ROOT_UNAVAILABLE)
-    encoder = _StructuredASTEncoder8616()
     try:
-        payload = encoder.encode(root, ("cfunc",))
+        with ExitStack() as observation:
+            encoder = _StructuredASTEncoder8616(observation)
+            payload = encoder.encode(root, ("cfunc",))
         encoded = _fast_json_dumps_8616(payload)
     except _SnapshotBoundaryError8616 as error:
         return StructuredASTObservation8616(None, error.failure, error.path)

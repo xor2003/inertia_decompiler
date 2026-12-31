@@ -1101,3 +1101,36 @@ def test_duplicate_binding_cannot_cover_a_different_callsite() -> None:
     result = lower_call_stack_inputs_8616(
         codegen, scoped_context=context, scoped_caller_scope=parts["caller_domain"])
     assert result.status is CallStackInputStatus8616.REFUSED
+
+
+def test_snapshot_replays_shared_scope_once_per_observation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two distinct wrappers can share caller replay only while observing one AST."""
+    parts, _, codegen, _, _, _ = _lowered_world(0, two_calls=True)
+    bindings = [wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616] for wrapper in _wrappers(codegen)]
+    assert len(bindings) == 2
+    caller = bindings[0].authority.result.caller_scope
+    assert caller is not None and bindings[1].authority.result.caller_scope is caller
+    generator, constant = _actual_ast()
+    constant.tags["bindings"] = tuple(bindings)
+    from inertia.pipeline.structured_ast_output import _StructuredASTEncoder8616
+
+    independent = _StructuredASTEncoder8616().encode(generator.cfunc, ("cfunc",))
+    original = Real16InvocationDomain8616._replay_complete_8616
+    visits = []
+
+    def count(scope):
+        if scope is caller:
+            visits.append(scope)
+        return original(scope)
+
+    monkeypatch.setattr(Real16InvocationDomain8616, "_replay_complete_8616", count)
+    first = observe_structured_ast_output_8616(generator)
+    assert first.complete and first.snapshot is not None
+    assert len(visits) == 1
+    assert json.loads(first.snapshot.payload_json) == json.loads(json.dumps(independent))
+    project = cast(angr.Project, parts["project"])
+    project.loader.memory.store(0x1076, b"\x2b\xd9")
+    second = observe_structured_ast_output_8616(generator)
+    assert second.complete and second.snapshot is not None
+    assert len(visits) == 2
+    assert second.snapshot.digest != first.snapshot.digest
