@@ -30,6 +30,35 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP137 Capture DS observations by checked replay, 31 December 2026
+
+50a8f1694. Rebuild the GP93 captures using declared_entry_capture build
+with --main main:0xa0:0x126 --callee callee_10:0x10:0xa0 --callee-visits 14
+--observe-switch-tables --observe-ds-reads and no --data-span options.
+Only main supplies the live state. A private first replay observes
+successful native DS loads within the captured module's DS window,
+excluding entry extents and existing spans. The narrowed replay must
+match the full ordered call and return evidence and the DS read set.
+No provisional declaration becomes an output. SS is distinct even
+when its selector equals DS. Successful reads can include written
+bytes, so the selection does not claim minimal initial dependencies.
+Without the CS table replay refused callee_return_unproved in 5.52 s
+and published no file.
+
+Installed conversion took 13.33 s. All 14 files match GP93 plus one
+observed word at DS:0x104, verified against the authenticated main
+snapshot. The GP135 suite invocation with gp137/final/declared-densw.json
+passed full_program conditional in 137.37 s overall. DDENS01.C matches
+GP135c byte for byte, including three scalar calls. DOS 255/255.
+Return 254, store 2 and branch 1 each produced behavior_failed. The
+16-input function probe matched 16/16. Exit 1, full_program_accepted
+false. Automatic selection still requires captures and entry bounds.
+The frozen input and strict acceptance are unchanged.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp137 and .cache/gp137-dos.
+Scoped lint and ty passed. Cython selection 178 passed, installed 38
+passed with one third-party warning. No broad gate run.
+
 ### GP136 Observe guarded tables from existing captures, 31 December 2026
 
 7ec199b30. The declared_entry_capture build option --observe-switch-tables

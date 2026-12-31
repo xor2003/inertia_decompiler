@@ -12894,3 +12894,9 @@ DENSW. The expected array in DS still needs its own explicit window.
 This converter does not prove memory at an arbitrary later entry.
 The original frozen diagnostic still refuses dispatch_target_unknown
 in .cache/agent-tool-output/cov-1224/gp136/original.json.
+
+GP137 supersedes the GP136 manual DS window for authenticated
+snapshots. It is optional and cannot prove initial data from the EXE
+alone. The two checked replays depend on the root snapshot and
+declared native entries. The new mode fails without the observed CS
+table on DENSW. See GP137 in the plan for the reproduction and controls.
