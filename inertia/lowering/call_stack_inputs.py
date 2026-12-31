@@ -892,8 +892,10 @@ def _rescue_unproven_positions_8616(
 def _enter_call_dependency_request_8616(request: ExitStack) -> None:
     """Share dependency proofs within one lowering, inheriting any outer limits."""
     # Deferred: the traversal owner imports this package's IR consumers lazily.
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
     from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
+    request.enter_context(native_import_request_8616())
     request.enter_context(declared_entry_dependency_traversal_scope_8616())
 
 

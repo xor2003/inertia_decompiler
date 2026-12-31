@@ -458,11 +458,12 @@ def _validate_call_inputs_8616(
     if scoped_context is None:
         return _validate_call_inputs_under_request_8616(codegen, root, None, None)
     # Deferred: the traversal owner imports this package's IR consumers lazily.
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
     from inertia.ir.segment_call_preservation import (
         declared_entry_dependency_traversal_scope_8616,
     )
 
-    with declared_entry_dependency_traversal_scope_8616():
+    with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
         return _validate_call_inputs_under_request_8616(
             codegen, root, scoped_context, scoped_caller_scope)
 

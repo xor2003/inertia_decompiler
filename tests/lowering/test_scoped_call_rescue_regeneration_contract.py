@@ -159,3 +159,36 @@ def test_rescue_uses_one_dependency_request(monkeypatch: pytest.MonkeyPatch) -> 
     requests.clear()
     lower_call_stack_inputs_8616(codegen)
     assert requests and all(request is not first for request in requests)
+
+
+def test_scoped_native_fact_lifetime(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Standalone proof phases own fresh native facts and respect a surrounding request."""
+    from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
+    from inertia.ir.native_import_surface_cache import native_import_request_8616, native_terminal_fact_store_8616
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    original = ScopedCallStackContext8616.call_deltas_for
+    stores = []
+
+    def observe(self, *args, **kwargs):
+        stores.append(native_terminal_fact_store_8616())
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScopedCallStackContext8616, "call_deltas_for", observe)
+    assert native_terminal_fact_store_8616() is None
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    assert stores[-1] is not None and stores[-2] is stores[-1]
+    planning = stores[-1]
+    assert native_terminal_fact_store_8616() is None
+    stores.clear()
+    root = codegen.cfunc.statements
+    assert not validate_call_stack_inputs_8616(codegen, root).issues
+    assert stores and stores[0] is not None and stores[0] is not planning
+    assert native_terminal_fact_store_8616() is None
+    stores.clear()
+    with native_import_request_8616():
+        outer = native_terminal_fact_store_8616()
+        assert not validate_call_stack_inputs_8616(codegen, root).issues
+        assert stores and all(store is outer for store in stores)
+    assert native_terminal_fact_store_8616() is None
