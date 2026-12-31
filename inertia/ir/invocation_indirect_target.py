@@ -366,9 +366,9 @@ _CallHandler8616 = Callable[
 def _walk_to_stop_8616(
     ctx: census._PathCensusContext8616, head: int, state: census._PathState8616,
     admission: DeclaredFunctionEntryAdmission8616 | None, *, stop_at_return: bool = False,
-    call_handler: _CallHandler8616 | None = None,
+    call_handler: _CallHandler8616 | None = None, stop_before: int | None = None,
 ) -> _DiscoveryStop8616 | census.Real16InvocationFailure8616 | None:
-    """Follow unique proved successors to the first pending block or a declared near return."""
+    """Follow proven successors to the requested block, pending transfer or near return."""
     visited: set[cython.longlong] = set()
     spans: dict[cython.longlong, bytes] = {}
     previous = None
@@ -384,7 +384,7 @@ def _walk_to_stop_8616(
         if step is None:
             return None
         block, stop, expected = step
-        if stop:
+        if stop or current == stop_before:
             return _DiscoveryStop8616(previous, block, state, spans)
         previous = current
         terminal = block.instrs[-1]

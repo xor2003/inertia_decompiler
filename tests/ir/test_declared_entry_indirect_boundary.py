@@ -374,6 +374,16 @@ def test_probe_before_declared_switch_requires_a_verified_return(control: str) -
         spec, source=boot.source, loaded_module=module, environment_sha256=digest,
     )
     assert admission.complete
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    family = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    if control in ("valid", "embedded", "wrapped_call"):
+        assert family.failure is None and family.observed_index is None
+        assert family.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+    else:
+        assert family.failure is not None and not family.targets
     result = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
     assert registered_decoded_callsite_index_8616(project, spec.range_start) is None
     if control not in ("valid", "embedded", "wrapped_call"):
@@ -822,3 +832,24 @@ def test_abstract_switch_guard_rejects_pre_dispatch_table_store():
     )
     assert result.guard is not None
     assert result.failure is not None and not result.targets and not result.entry_registers
+
+
+def test_abstract_switch_guard_preserves_exhausted_prefix(monkeypatch) -> None:
+    """A failed prefix walk after a deadline cannot become a semantic refusal."""
+    from inertia.ir import invocation_indirect_target as indirect
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+    from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616
+
+    project, boot, admission = _switch_entry(2)
+
+    def expired(ctx, *_args, **_kwargs):
+        ctx.deadline = 0.0
+        return None
+
+    monkeypatch.setattr(indirect, "_walk_to_stop_8616", expired)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.failure is SwitchFailure8616.RESOURCE
+    assert result.resource_failure is Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
+    assert not result.targets

@@ -108,19 +108,35 @@ def _guard_bytes(inventory: SwitchInventory8616, guard: SwitchGuard8616) -> dict
     }
 
 
+def _abstract_bytes_current(
+    ctx: census._PathCensusContext8616, seed: census._PathState8616, guard: SwitchGuard8616,
+    before: SwitchInventory8616, after: SwitchInventory8616,
+) -> bool:
+    """Rebind both guard blocks, the walked prefix and any helper outside the declared extent."""
+    required = _guard_bytes(before, guard)
+    if not required or required != _guard_bytes(after, guard) or not required.items() <= ctx.machine_bytes.items():
+        return False
+    for addr, data in ctx.machine_bytes.items():
+        if any(addr + offset in seed.memory.known for offset in range(len(data))):
+            return False
+        if census._loaded_bytes_8616(ctx.project, addr, len(data)) != data:
+            return False
+    return True
+
+
 def _assess_entry_guard(
     ctx: census._PathCensusContext8616, seed: census._PathState8616, head: int,
     inventory: SwitchInventory8616, guard: SwitchGuard8616, admission: DeclaredFunctionEntryAdmission8616,
 ) -> SwitchAssessment8616:
-    """Verify dispatch for any in-range word after an entry-block guard.
+    """Verify dispatch at the first arrival after a proved entry prefix.
 
     Drop all input data except the authenticated table and stack coordinates.
-    The guard is the only predecessor, so its post-state overapproximates
-    every arrival at the dispatch. Neither guard exit is claimed reachable.
+    The guard is the only predecessor. Its post-state covers
+    each initial arrival. Neither guard exit is claimed reachable.
     """
     table = inventory.table_addr
     initial = ctx.initial_memory
-    if head != guard.guard_addr or table is None or initial is None:
+    if table is None or initial is None:
         return _refusal(SwitchFailure8616.PREFIX, inventory)
     data = b"".join(word.to_bytes(2, "little") for word in inventory.words)
     if any(initial.byte_at(table + i) != byte for i, byte in enumerate(data)):
@@ -128,13 +144,20 @@ def _assess_entry_guard(
     registers = {key: seed.registers[key] for key in ("cs", "ss", "sp")}
     ctx.initial_memory = InvocationInitialMemory8616(((table, data),), write_ranges=initial.write_ranges)
     state = census._PathState8616(registers.copy(), path_memory_initial_8616())
-    first = indirect._discovery_step_8616(ctx, head, admission, False)
-    last = indirect._discovery_step_8616(ctx, guard.dispatch_addr, admission, False)
-    if first is None or first[1] or first[0].instrs[-1].op != "CJMP":
+    reached = indirect._walk_to_stop_8616(
+        ctx, head, state, admission, stop_at_return=True, stop_before=guard.guard_addr,
+    )
+    resource = census._census_resource_failure_8616(ctx)
+    if resource is not None:
+        return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
+    if isinstance(reached, census.Real16InvocationFailure8616):
+        return _refusal(SwitchFailure8616.PREFIX, inventory, transfer=reached)
+    if reached is None or reached.block.addr != guard.guard_addr or reached.block.instrs[-1].op != "CJMP":
         return _refusal(SwitchFailure8616.PREFIX, inventory)
+    last = indirect._discovery_step_8616(ctx, guard.dispatch_addr, admission, False)
     if last is None or not last[1] or last[0].instrs[-1].addr != guard.instruction_addr:
         return _refusal(SwitchFailure8616.PREFIX, inventory)
-    block = first[0]
+    block, state = reached.block, reached.state
     transfer = indirect._transfer_discovery_block(ctx, IRFunctionArtifact(head, (block,)), block, state)
     resource = census._census_resource_failure_8616(ctx)
     if resource is not None:
@@ -144,7 +167,7 @@ def _assess_entry_guard(
     if (transfer is None or transfer[1].registers.get("cs") != ctx.selector
             or transfer[1].memory.tainted or ctx.failures):
         return _refusal(SwitchFailure8616.PREFIX, inventory)
-    path = indirect._DiscoveryStop8616(head, last[0], transfer[1], {})
+    path = indirect._DiscoveryStop8616(guard.guard_addr, last[0], transfer[1], {})
     result = _evaluate_indices(ctx, path, head, inventory, guard, None)
     return result if result.failure is not None else replace(result, entry_registers=tuple(registers.items()))
 
@@ -210,8 +233,7 @@ def assess_declared_switch_8616(
         if result.failure is not None:
             return result
         current = _inventory(project, admission)
-        if abstract_guard and (ctx.machine_bytes != _guard_bytes(inventory, inventory.guard)
-                               or ctx.machine_bytes != _guard_bytes(current, inventory.guard)):
+        if abstract_guard and not _abstract_bytes_current(ctx, seed, inventory.guard, inventory, current):
             return _refusal(SwitchFailure8616.STALE, inventory)
         if (current != inventory
                 or not indirect._producers_current()
