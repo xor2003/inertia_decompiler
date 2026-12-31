@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 from inertia.frontend.real16_kvikdos_startup import startup_policy
 from inertia.ir import real16_edge_feasibility8616 as edge
@@ -142,7 +143,7 @@ def queried_service_loop_8616(
     head: int, site: int, excluded: Collection[tuple[int, int]], predecessors: Mapping[int, Sequence[int]],
 ) -> ServiceLoop8616 | None:
     """Locate a cyclic component by its declared service and its admitted incoming and outgoing edges."""
-    sites = {relation.callsite_addr for relation in ctx.declared_services
+    sites = {relation.callsite_addr for relation in cast(Collection[object], ctx.declared_services)
              if isinstance(relation, DeclaredInterruptService8616) and relation.caller_addr == head
              and relation.function == domain.DEVICE_INFO_FUNCTION}
     if not sites:
@@ -172,6 +173,10 @@ def _startup_loop(
 ) -> ServiceLoop8616 | None:
     """Find a unique cyclic DOS interrupt without guessing the runtime AX or handle."""
     ctx.work_units += len(scope)
+    # A valid component excludes the entry and each member needs an
+    # admitted predecessor inside it. Propagate only proved exclusions.
+    # An unseen predecessor (including a back edge) requires the full walk.
+    outside = {head}
     result = None
     for addr in sorted(scope):
         if not blocks[addr].instrs:
@@ -180,6 +185,13 @@ def _startup_loop(
         if call.op != "CALL" or call.addr is None:
             continue
         if domain.interrupt_call_vector_8616(call) != DECLARED_DOS_VECTOR_8616:
+            continue
+        if addr == head:
+            continue
+        preds = predecessors.get(addr, ())
+        ctx.work_units += len(preds)
+        if all(p in outside or p not in scope or (p, addr) in excluded for p in preds):
+            outside.add(addr)
             continue
         candidate = _candidate_loop(ctx, blocks, scope, head, addr, call.addr, excluded, predecessors)
         if candidate is None:
