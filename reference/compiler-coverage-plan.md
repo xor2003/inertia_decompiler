@@ -30,6 +30,35 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP135 MS C dense switch full DOS round trip, 31 December 2026
+
+21de49c6a. The GP96 first call now reads sel at SS:BP-2. Before this
+change main at 0x1ff0 failed GCC with an undeclared ax_3. The cloned
+register use and its unified object were renamed together, but angr
+refresh rebuilt the declaration with a distinct manager key named v27.
+The CLI now synchronizes names only for matching unified register
+identities with a single agreed identifier. The focused regression
+uses CFunction.get_unified_local_vars and keeps another identity
+at the same hardware register untouched.
+
+Run tools.compiler_toolchain.compiler_coverage_suite with the second24
+manifest, dense_switch@msc51-small and GP93 capture/declared-densw.json.
+The first two runs under contention timed out (.cache/gp135-dos and
+.cache/gp135b-dos). The same budgets on a quieter host produced
+.cache/gp135c-dos, passed full_program conditional in 121.65 s overall.
+DOS returned 255/255. All three scalar calls survive. Return, store
+and branch mutations produced 254, 2 and 1, each behavior_failed.
+Suite exit 1, full_program_accepted=false. This uses supplemental
+observations. Frozen DENSW still lacks the table. No matrix promotion.
+
+Receipts in .cache/agent-tool-output/cov-1224/gp135. check1 and check4
+matched the twelve arms and defaults 12, 65533, 32768, 65535 under
+DOS. check4 includes stdint.h before the exact suite function payload.
+The paired diagnostic and 420 s main diagnostic are separate from
+the suite. 18 scoped Cython tests and two installed tests passed with
+one third-party warning. The CLI module retains its baseline four
+Ruff and 37 ty diagnostics. No broad gate was run.
+
 ### GP134 Guarded switch branches reach generated C, 31 December 2026
 
 ea7bcec13. The private Clinic partition can consume the declared

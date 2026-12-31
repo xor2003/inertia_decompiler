@@ -322,11 +322,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   Main now projects all three stack inputs. Inspect gp96-dos main
-   partial_payload and the first scalar call at 0x2018. It reads
-   SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
-   still needs the other eleven results. GP125 preserves the same CFG
-   flag policy through final replay. SIMPLE 0x2291 retains all five
+   GP135 with GP93 input passes full_program conditional. The first
+   scalar call reads SS:BP-2 and all twelve arms reach C. Recheck the
+   frozen input separately. See GP135 in the plan. GP125 preserves
+   the CFG flag policy through final replay. SIMPLE 0x2291 retains all five
    scalar bindings in 37.08 s. DOS and mutation controls pass for
    conditional Borland SIMPLE and unconditional MS C BITNBR. See
    GP125 in the plan. Preserve budgets and pursue unconditional proof.

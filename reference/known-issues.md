@@ -12874,3 +12874,17 @@ invocation proof. The generated arms now agree on all six GP128
 DOS probes, including 0 and 3, under the full suite rebuild.
 See GP134 in the plan for controls. This does not certify universal
 entry semantics, cyclic dispatch, or the frozen DENSW table.
+
+### GP135 DENSW register naming and remaining declaration dependency
+
+GP96 at 0x2018 now consumes sel. GP134 recovers the twelve dispatch
+results. Main retained an undeclared register because the cloned
+unified object and refreshed declaration key had different names.
+21de49c6a closes this on the GP93 declaration. Reproduce in seconds
+with tests/cli/test_cli_local_rewrite_identifiers.py. The suite and
+control paths are in GP135 of the plan. The frozen input still needs
+independent evidence for the table and expected array. The GP128
+function probe needs stdint.h for the suite fragment (check3) and
+cannot link the data-group guard of the standalone full C with its
+generic runtime (check2). Use check4 for the function and gp135c-dos
+for the actual full rebuild with the original data group.
