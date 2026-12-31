@@ -572,3 +572,39 @@ def test_declared_call_path_carries_return_into_second_call(case: str) -> None:
         assert result.failure is {"limited": CallPathFailure8616.RESOURCE, "changed": CallPathFailure8616.MEMORY,
                                   "missing": CallPathFailure8616.CALLEE}[case]
         assert result.root is None and not result.calls and result.materialized_count == 0
+
+
+def test_reused_probe_checks_live_bytes_and_reexecutes_frame() -> None:
+    """Reuse only the helper's native census across independently seeded dispatches."""
+    from functools import partial
+
+    from inertia.ir import invocation_indirect_target as indirect
+    from inertia.ir.real16_nested_return import ProbeCensus8616
+
+    helper = 0x1344
+    probe = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
+    project, boot, old, _, module, digest = _switch_world(2, probe=probe, helper=helper)
+    cache = ProbeCensus8616()
+
+    def replay(argument, *, changed=False):
+        spec = replace(
+            _switch_admission(boot, old, module, digest, argument).spec,
+            entry_offset=0x304, range_start=0x1304,
+            native_sha256=hashlib.sha256(module[0x304:CODE_END - 0x1000]).hexdigest(),
+        )
+        admission = admit_declared_function_entry_8616(
+            spec, source=boot.source, loaded_module=module, environment_sha256=digest,
+        )
+        ctx, seed, _ = indirect._declared_discovery_context_8616(project, admission, boot, _recompute)
+        if changed:
+            project.loader.memory.store(helper, b"\x90")
+        return indirect._walk_to_stop_8616(
+            ctx, 0x1304, seed, admission,
+            call_handler=partial(indirect._declared_probe_return, probes=cache),
+        )
+
+    assert replay(1).state.registers["bx"] == 1
+    assert replay(3).state.registers["bx"] == 3
+    assert cache.hits == 1
+    assert replay(1, changed=True) is None
+    assert cache.hits == 1

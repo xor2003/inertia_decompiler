@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 from typing import cast
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredEntryMemory8616, DeclaredFunctionEntryAdmission8616
@@ -16,6 +17,7 @@ from . import declared_return_replay as returns
 from . import invocation_indirect_target as indirect
 from . import real16_invocation_domain as census
 from .core import IRBlock, IRFunctionArtifact
+from .real16_nested_return import ProbeCensus8616
 from .real16_path_memory8616 import path_memory_initial_8616
 from .segment_call_preservation import declared_entry_dependency_traversal_scope_8616
 
@@ -84,6 +86,7 @@ class _Session:
     children: dict[int, DeclaredFunctionEntryAdmission8616]
     boot: object
     recompute: Callable[[object], object] | None
+    probes: ProbeCensus8616 = field(default_factory=ProbeCensus8616)
     calls: list[returns.ReturnReplay8616] = field(default_factory=list)
     spans: dict[int, bytes] = field(default_factory=dict)
     failure: CallPath8616 | None = None
@@ -114,7 +117,7 @@ class _Session:
         target = base + ((site + 3 - base + int.from_bytes(data[1:], "little", signed=True)) & 0xffff)
         child = self.children.get(target)
         if child is None:
-            return indirect._declared_probe_return(ctx, artifact, block, admission)
+            return indirect._declared_probe_return(ctx, artifact, block, admission, probes=self.probes)
         registers, memory = ctx.callsite_call_state, ctx.callsite_memory
         if not isinstance(registers, dict) or memory is None:
             return None
@@ -135,7 +138,8 @@ class _Session:
             return None
         ctx = prepared[0]
         ctx.deadline = min(ctx.deadline, parent.deadline)
-        replay, result = returns._replay(ctx, state, child, continuation=site + 3)
+        probe = partial(indirect._declared_probe_return, probes=self.probes)
+        replay, result = returns._replay(ctx, state, child, continuation=site + 3, call_handler=probe)
         if replay.failure is not None or result is None:
             self.failure = _refused(replay, CallPathFailure8616.CALLEE, site)
             return None

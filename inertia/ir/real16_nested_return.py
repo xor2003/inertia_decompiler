@@ -6,6 +6,7 @@ Responsibility: Replay a nested near call inside an authenticated return partiti
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import cast
 
 from inertia.frontend.x86_16.frontend_direct_callsite_index import (
@@ -164,10 +165,66 @@ def _frame_holds_continuation_8616(
                for index, byte in enumerate(continuation.to_bytes(2, "little")))
 
 
+@dataclass(frozen=True)
+class _ProbeRows:
+    """Verified helper inputs from this traversal, with no caller state or results."""
+
+    boundary: ExactFunctionRangeBoundary8616
+    artifact: IRFunctionArtifact
+    native: tuple[tuple[int, IRBlock], ...]
+    spans: tuple[tuple[int, bytes], ...]
+    returns: frozenset[int]
+
+
+@dataclass
+class ProbeCensus8616:
+    """Reuse the last helper import inside one caller replay while rebinding each fetch."""
+
+    _last: _ProbeRows | None = None
+    hits: int = 0
+
+    def remember(
+        self, ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, boundary: ExactFunctionRangeBoundary8616,
+    ) -> None:
+        """Retain only fully censused native instructions and return coordinates."""
+        proof = boundary.near_return_continuations
+        if proof is None or not boundary.reachable_instruction_addrs.issubset(ctx.machine_bytes):
+            return
+        spans = tuple((addr, ctx.machine_bytes[addr]) for addr in sorted(boundary.reachable_instruction_addrs))
+        native = cast(dict[int, dict[int, IRBlock]], ctx.native_blocks)
+        self._last = _ProbeRows(boundary, artifact, tuple(native[artifact.function_addr].items()),
+                                spans, frozenset(proof.proven_block_addrs))
+
+    def import_helper(
+        self, ctx: domain._PathCensusContext8616, boundary: ExactFunctionRangeBoundary8616,
+    ) -> IRFunctionArtifact | None:
+        """Require the same project, partition, exits and bytes before using paired native rows."""
+        prior = self._last
+        proof = boundary.near_return_continuations
+        if (prior is None or prior.boundary.project is not ctx.project or prior.boundary != boundary
+                or proof is None or prior.returns != frozenset(proof.proven_block_addrs)):
+            return domain.real16_native_census_import_8616(ctx.project, boundary)
+        ctx.work_units += len(prior.spans) + len(prior.native)
+        if domain._census_resource_failure_8616(ctx) is not None:
+            return None
+        for addr, data in prior.spans:
+            if domain._loaded_bytes_8616(ctx.project, addr, len(data)) != data:
+                return None
+        for block in prior.artifact.blocks:
+            if domain._census_block_bytes_8616(ctx, block, stop_after=None, boundary=boundary) is not None:
+                return None
+        addr = prior.artifact.function_addr
+        cast(dict[int, dict[int, IRBlock]], ctx.native_blocks)[addr] = dict(prior.native)
+        cast(dict[int, ExactFunctionRangeBoundary8616], ctx.native_block_boundaries)[addr] = boundary
+        cast(set[int], ctx.censused_callees).add(addr)
+        self.hits += 1
+        return prior.artifact
+
+
 def _probe_return_surface_8616(
     ctx: domain._PathCensusContext8616, caller: ExactFunctionRangeBoundary8616,
     artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
-    registers: dict[str, int], memory: PathMemory8616,
+    registers: dict[str, int], memory: PathMemory8616, probes: ProbeCensus8616 | None = None,
 ) -> tuple[IRFunctionArtifact, ExactFunctionRangeBoundary8616] | None:
     """Authenticate the nested caller, frame and complete native helper surface."""
     if type(caller) is not ExactFunctionRangeBoundary8616:
@@ -183,7 +240,8 @@ def _probe_return_surface_8616(
     if bound is None or not _frame_holds_continuation_8616(registers, memory, bound[1]):
         return None
     boundary = bound[0]
-    callee = domain.real16_native_census_import_8616(ctx.project, boundary)
+    callee = (domain.real16_native_census_import_8616(ctx.project, boundary) if probes is None
+              else probes.import_helper(ctx, boundary))
     return None if callee is None else (callee, boundary)
 
 
@@ -191,19 +249,21 @@ def cross_chained_probe_8616(
     ctx: domain._PathCensusContext8616, caller: ExactFunctionRangeBoundary8616,
     artifact: IRFunctionArtifact, block: IRBlock, instruction: IRInstr,
     registers: dict[str, int], memory: PathMemory8616, direction: bool | None,
-    returned_state: domain._PathState8616 | None,
+    returned_state: domain._PathState8616 | None, probes: ProbeCensus8616 | None = None,
 ) -> domain.Real16InvocationFailure8616 | None:
     """Replay a probe inside the exact chained caller before crossing a sibling CALL."""
     failure = domain._census_resource_failure_8616(ctx)
     if failure is not None:
         return failure
-    surface = _probe_return_surface_8616(ctx, caller, artifact, block, instruction, registers, memory)
+    surface = _probe_return_surface_8616(ctx, caller, artifact, block, instruction, registers, memory, probes)
     if surface is None:
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     callee, boundary = surface
     failure = domain._census_helper_surface_8616(ctx, callee, boundary)
     if failure is not None:
         return failure
+    if probes is not None:
+        probes.remember(ctx, callee, boundary)
     if not domain._feasibility_code_unmodified_8616(ctx, memory):
         return domain._census_resource_failure_8616(ctx) or domain.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
     seed = domain._PathState8616(dict(registers), memory.copy(), direction)

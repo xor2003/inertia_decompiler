@@ -448,7 +448,7 @@ def _transfer_discovery_block(
 
 def _declared_probe_return(
     ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
-    admission: DeclaredFunctionEntryAdmission8616 | None,
+    admission: DeclaredFunctionEntryAdmission8616 | None, *, probes: nested.ProbeCensus8616 | None = None,
 ) -> tuple[int, census._PathState8616] | None:
     """Use all conditional arms for decoding only. Replay the actual near return."""
     terminal = block.instrs[-1]
@@ -492,7 +492,7 @@ def _declared_probe_return(
     ctx.manifest = fetched
     try:
         failure = nested.cross_chained_probe_8616(
-            ctx, boundary, artifact, block, terminal, state.registers, memory, ctx.callsite_direction, state,
+            ctx, boundary, artifact, block, terminal, state.registers, memory, ctx.callsite_direction, state, probes,
         )
     finally:
         ctx.manifest = protected
