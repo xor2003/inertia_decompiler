@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP83 Fetched code and guest writes, 31 December 2026
+
+c0fe542d0 checks the current fetched-code bounds before scanning individual
+instruction spans. Ordinary and repeated stores, service writes, resize
+metadata and replayed leaf stores use the same half-open overlap check.
+Gaps, overlapping bounds and foreign inputs still require exact checks.
+No change to admission, work limits, materialization or return checks.
+
+On the first eleven LONGSHFT.EXE 0x223e calls, 1382 writes skipped 141804
+span comparisons. A separate exhaustive comparison found no overlap.
+The diagnostic counts measure work avoided, not overall speed. Single
+serial compiled probes with existing caches took 9.40 s before and 9.53 s
+after. Adding the producer to the identity check costs 24 more units
+through 0x23dd (131901/128000 shared). The same 11/13 intermediate records
+completed. At 0x23b9 all four counts remained 4765 with zero failures.
+The next census still refused and no scoped calls survived.
+
+The declared Borland cell failed in 81.92 s. The worker reported shared
+work 128004, scope_absent and Alias unknown_refuse at 0x223e. Postprocess
+first failed at 0x2212. No new matrix credit.
+MS C BITNBR passed with unconditional full-program proof (255/255).
+The return, store and branch controls failed as expected (254, 2, 2).
+
 ### GP82 Scheduled branch observations, 31 December 2026
 
 05d2c4300 reuses the latest callback-free terminal branch observation
