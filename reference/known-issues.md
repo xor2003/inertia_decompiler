@@ -12640,3 +12640,25 @@ still takes 400.31 ms median (gp111/pair.py, gp111/pair). Two calls
 to call_deltas_for cost roughly 305 ms together. Check whether one
 authenticated projection can serve one exact capture, with a new
 projection after source mutation or a new walk and no budget renewal.
+
+### GP112, 31 December 2026, expiry between postprocess checks
+
+563276223. The GP99 SIMPLE run now has a live postprocess baseline at
+100757.43 and five unavailable inputs at 100761.95. Exit 4 regressed
+from GP111 exit 5. Keep the changed comparison visible. Source and
+scope must still be authenticated after any simulation or mutation.
+The restored body has all five scalar calls. See gp112/verified-err,
+verified-out and verified-times. Both GP110 and GP112 spent roughly
+3 s between boundary fingerprint and call input validation.
+
+GP100 tail-premise on the installed build took 3.9144 s for premise
+alone (gp112/probe.json). Three calls on one attachment produced
+identical receipts. Default 4.033 s, native request 4.035 s, native
+plus declared traversal 4.207 s (gp112/testpremise.py, variants.json).
+Adding another outer request does not help. Instrumenting complete_for
+on SegmentEffectClosureResult8616 during that same probe showed 11
+checks of one 0x225a closure costing 1.3467 s in aggregate. 0x2212 and
+0x223a together cost 0.0318 s (gp112/closure.py and closure.err).
+Profile validated_projection_for on the indirect leaf before changing
+the closure owner. Keep independent reauthentication on later walks
+and test native byte, scope, jump target and stack mutation.

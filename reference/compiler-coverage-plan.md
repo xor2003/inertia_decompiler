@@ -30,6 +30,37 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP112 One delta projection per scoped capture, 31 December 2026
+
+563276223 groups positions only for an all-scoped multi-site capture
+with the same source and context. Alias projects the whole-function
+delta map once for that observation. Each retained result still has
+to pass its own carrier, domain, physical instruction and fresh body
+proof. Expiration refuses the group. No map survives the call. Other
+captures keep independent checks.
+
+The focused regression counted two maps instead of one (7.88 s).
+Four focused checks passed in source (16.17 s) and installed (16.82 s),
+including byte drift with two calls. Native alias and lowering selection
+103 passed in 142.65 s. Validation now observes the identities of both
+retained results once per walk, including on the second walk. Scoped
+lint passed. ty retains 13 diagnostics. Using GP111 pair.py in the main
+checkout, three-run median stable replay fell from 400.31 to 269.51 ms.
+Evidence under .cache/agent-tool-output/cov-1224/gp112.
+
+GP99 Borland SIMPLE with unchanged limits took 94.41 s. The stable
+reopening interval fell from 1.74 to 0.87 s. Baseline collection now
+finishes before expiration at wall 100757.43. The next collection
+reports CAPTURE_UNAVAILABLE on all five sites at 100761.95 (1.42 s
+late). The verdict regressed from conditional (exit 5) to partial
+validation failure (exit 4). Structuring remains conditional. The
+postprocess comparison cannot certify a tree whose inputs lost proof.
+All five scalar calls and argument values still match simple_control.c.
+This is diagnostic progress only. Do not count SIMPLE.
+
+BITNBR passed full_program unconditional in .cache/gp112-dos.
+DOS 255/255. Return 254, store 2 and branch 2 all behavior_failed.
+
 ### GP111 Match wrappers by physical site, 31 December 2026
 
 512961bfe indexes plans once by physical callsite, consumes each
