@@ -33,7 +33,7 @@ repeat. The dated entries below retain the evidence for individual cases.
 ### GP121 Scoped call diagnostics within one AST observation, 31 December 2026
 
 7cda0d9d9. A sampled GP99 worker showed structured AST call diagnostics
-in 383 of 400 samples during the first four seconds after the third
+in 382 of 400 samples during the first four seconds after the third
 summary. Each scope's to_dict revalidates its invocation verdict. Start
 the existing declared dependency traversal on the first scoped marker
 and release it when the encoder finishes, including failed observations.
