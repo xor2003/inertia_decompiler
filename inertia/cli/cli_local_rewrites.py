@@ -591,9 +591,56 @@ def _materialize_missing_stack_local_declarations(
     return _impl()
 
 
+def _register_declaration_name_8616(
+    owner: SimRegisterVariable, entries: Iterable[tuple[object, object]],
+) -> str | None:
+    """Require one identifier across the explicitly unified register uses."""
+    names = {
+        cvar.name for cvar, _ in entries
+        if isinstance(cvar, structured_c.CVariable)
+        and isinstance(cvar.unified_variable, SimRegisterVariable)
+        and cvar.unified_variable == owner
+    }
+    if len(names) != 1:
+        return None
+    name = next(iter(names))
+    return name if _is_dedup_identifier(name) else None
+
+
+def _sync_register_declaration_names_8616(cfunc: object, unified_locals: object) -> bool:
+    """Keep both the current and refreshed angr declaration keys named like their uses.
+
+    A cloned AST can reference an equal but distinct unified register.
+    CFunction.refresh replaces its key with the variable manager's object.
+    """
+    if not isinstance(unified_locals, dict):
+        return False
+    manager = _dynamic_codegen_attr(cfunc, "variable_manager", None)
+    resolve = _dynamic_codegen_attr(manager, "unified_variable", None)
+    changed = False
+    for owner, entries in unified_locals.items():
+        if not isinstance(owner, SimRegisterVariable):
+            continue
+        name = _register_declaration_name_8616(owner, entries)
+        if name is None:
+            continue
+        if owner.name != name:
+            owner.name = name
+            changed = True
+        if callable(resolve):
+            for cvar, _ in entries:
+                if isinstance(cvar, structured_c.CVariable) and isinstance(cvar.variable, SimRegisterVariable):
+                    key = resolve(cvar.variable)
+                    if isinstance(key, SimRegisterVariable) and key == owner and key.name != name:
+                        key.name = name
+                        changed = True
+    return changed
+
+
 def _dedupe_codegen_variable_names_8616(
     codegen: object, *, make_unique_identifier: Callable[[str, set[str]], str]
 ) -> cython.bint:
+    """Deduplicate identifiers and keep the renderer's declaration keys coherent."""
     def _impl() -> cython.bint:
         cfunc: object
         name: object
@@ -628,6 +675,7 @@ def _dedupe_codegen_variable_names_8616(
             else:
                 used_names.add(name)
             changed = _apply_dedup_name(variable, cvar, name) or changed
+        changed = _sync_register_declaration_names_8616(cfunc, unified_locals) or changed
 
         if changed:
             sort_local_vars = _dynamic_codegen_attr(cfunc, "sort_local_vars", None)
