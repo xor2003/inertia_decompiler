@@ -327,10 +327,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
    still needs the other eleven results. GP98 restores all five
    scalar calls after expiry and regeneration in Borland SIMPLE
-   0x2291. GP105 reduced standalone validation to 210 ms median. CLI
-   already owned a native request. Third summary loses all five inputs,
-   both stages fail (113.31 s). See GP105 in known-issues.md for the
-   duplicate body checks. Keep GP102 controls and existing budgets.
+   0x2291. GP106 reduced the two-site median from 620 to 496 ms.
+   Third summary loses all five inputs, both stages fail (113.10 s).
+   See GP106 in known-issues.md for distinct caller domains sharing
+   a callee. Keep GP102 and late-map controls and existing budgets.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

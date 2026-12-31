@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP106 Selected stack delta and map lifetime, 31 December 2026
+
+20c26cbad uses the verified whole-map delta for a unique selected
+binding whose offered caller and callee are the retained objects.
+Other offers still require their own proof. No map survives a solve.
+Both the position proof and the direct stack solver now reject a map
+that finished after the deadline. The typed refusal is CONTEXT_EXPIRED
+at the position boundary.
+
+One duplicate-proof control failed before, with the distinct offer
+passing (6.55 s). Both late-map controls failed before (6.26 s).
+All four passed in source (9.53 s) and installed (10.22 s).
+25 native tests passed in 57.72 s. Scoped lint passed. ty still reports
+13 diagnostics in scoped_call_stack_positions.py, down from 17.
+
+The two-call fixture went from six to five delta proofs per walk.
+Median over three walks fell from 619.766 to 495.935 ms. The declared
+one-site fixture still checks two offers because its caller differs.
+See .cache/agent-tool-output/cov-1224/gp106 for logs and probes.
+
+SIMPLE still fails both stages (exit 4, 113.10 s). See GP106 in
+known issues. BITNBR bitfield_neighbors@msc51-small passed full_program
+unconditional in .cache/gp106-dos with 255 for both DOS builds. The
+return (254), store (2) and branch (2) mutations all gave behavior_failed.
+
 ### GP105 Native facts for standalone scoped calls, 31 December 2026
 
 1e1554e8c opens a native import request inside each scoped lowering

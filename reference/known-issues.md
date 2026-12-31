@@ -12528,3 +12528,27 @@ scope objects exactly match the retained binding. Keep distinct offered
 scopes independently verified, all physical CALL checks, the original
 failure distinctions and mutation controls. Measure on multiple sites
 before inferring an end-to-end effect.
+
+### GP106, 31 December 2026, selected transfer shares its own verified map
+
+GP106 closes duplicate net authentication for unique identical offers
+and rejects maps that expire while being calculated. Scoped Alias
+tests cover separate offers, new walks, source drift, revoked siblings
+and expiration during direct and position solves. Run the four focused
+tests with -k 'selected_delta or map_expiry' on
+tests/alias/test_scoped_call_stack_positions.py.
+
+The GP99 SIMPLE 0x2291 launch returns 4 in 113.10 s. All five inputs
+were lost at the third collection, 0.80 s after expiry with matching
+source. Regeneration restored 5/5. Postprocess still reports the missing
+0x229b input. The five scalar GP103 calls survive. No CLI speedup or
+function acceptance claimed.
+
+gp106/identity.py confirms that in the declared single-site fixture
+the overlay's caller is neither the binding's caller nor the callee's
+parent, and even the caller chain objects differ. Preserve independent
+provenance checks. In scoped_callee_stack_effects.py, complete_for
+validates both scopes and the physical CALL, then checks the body under
+only the callee. Next measure authenticating both offers independently
+while solving an identical callee body once within that same proof.
+Retain the separate-callee test and add an invalid second caller control.
