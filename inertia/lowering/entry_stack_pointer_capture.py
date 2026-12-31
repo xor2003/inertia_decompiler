@@ -487,7 +487,7 @@ def _reproject_capture_use(
     use: EntryStackPointerUse8616, source: IRFunctionArtifact, context: ScopedCallStackContext8616,
     caller: Real16InvocationDomain8616 | None,
 ) -> EntryStackPointerUse8616:
-    """Replace a stale declared projection only when both solves prove the same position.
+    """Replace a stale projection only when both solves prove the same position.
 
     Keep every other use intact for the ordinary current-source check. Neither
     an old position nor the shared native caller alone authorizes the capture.
@@ -495,12 +495,16 @@ def _reproject_capture_use(
     if not isinstance(use, ScopedCallPositionAuthority8616) or use.result.artifact is source:
         return use
     old = use.result
-    if old.context is None or old.carrier is not None or not old.context.same_declared_path(context):
+    if old.context is None or caller is not old.caller_scope:
         return use
-    if old.proof is None or old.position_for(old.caller_scope, None) != old.proof:
+    same_bindings = (bool(context.bindings) and context.bindings is old.context.bindings
+                     and context.chain_artifact is old.context.chain_artifact)
+    if not same_bindings and not old.context.same_declared_path(context):
+        return use
+    if old.proof is None or old.position_for(old.caller_scope, old.callee_scope) != old.proof:
         return use
     fresh = prove_scoped_call_stack_position_8616(
-        source, old.block_addr, old.instruction_index, caller, None, context=context,
+        source, old.block_addr, old.instruction_index, caller, old.callee_scope, context=context,
     )
     if fresh.failure is not None or fresh.proof != old.proof:
         return use
@@ -540,7 +544,7 @@ def prepare_entry_stack_pointer_capture_8616(
     if retained is None:
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.INVALID_CAPTURE)
     combined_uses = {*retained, *uses}
-    if scoped_context is not None and scoped_context.declared_calls:
+    if scoped_context is not None:
         combined_uses = {_reproject_capture_use(use, source, scoped_context, scoped_caller_scope)
                          for use in combined_uses}
     if not combined_uses or not all(

@@ -968,8 +968,6 @@ def _regenerate_declared_lane_source(codegen: SimpleNamespace) -> None:
     codegen._inertia_call_semantic_projection_8616 = projection
 
 
-# The red contract of this step (a strict xfail) is kept outside this fast ownership target:
-# tests/lowering/test_scoped_call_rescue_regeneration_contract.py.
 
 
 def test_contexts_that_are_not_this_owners_publications_stay_refused_after_a_regeneration(

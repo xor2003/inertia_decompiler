@@ -369,6 +369,30 @@ def rescue_scoped_call_overlay_8616(
     return None
 
 
+def _reproject_retained_overlay(
+    codegen: object, source: IRFunctionArtifact,
+) -> ScopedCallStackOverlay8616 | None:
+    """Recheck retained bindings on a regenerated SSA projection without renewing the deadline."""
+    retained = retained_scoped_call_overlay_8616(codegen)
+    if retained is None or not retained.context.bindings:
+        return None
+    context = retained.context
+    chain = context.chain_artifact
+    boundary = cast(_OverlayCodegenBoundary8616, codegen)
+    pipeline = getattr(boundary, "_inertia_declared_entry_pipeline_8616", None)
+    if type(pipeline) is not DeclaredEntryPipeline8616 or pipeline.scope is not retained.caller_scope:
+        return None
+    projection = getattr(boundary, "_inertia_call_semantic_projection_8616", None)
+    if chain is None or source is chain or not _solves_chain_bound_caller_8616(codegen, source, chain, projection):
+        return None
+    fresh = dataclasses.replace(context, chain_projection=projection)
+    if fresh.call_deltas_for(retained.caller_scope, source) is None:
+        return None
+    overlay = ScopedCallStackOverlay8616(fresh, retained.caller_scope, source)
+    retain_scoped_call_overlay_8616(codegen, overlay)
+    return overlay
+
+
 def _declared_overlay(codegen: object, source: IRFunctionArtifact) -> ScopedCallStackOverlay8616 | None:
     """Use an already completed root replay only on its original declared caller."""
     boundary = cast(_OverlayCodegenBoundary8616, codegen)
@@ -421,7 +445,7 @@ def effective_scoped_call_inputs_8616(
         return scoped_context, scoped_caller_scope
     overlay = retained_scoped_call_overlay_8616(codegen, source)
     if overlay is None and scoped_context is None and scoped_caller_scope is None:
-        overlay = _declared_overlay(codegen, source)
+        overlay = _reproject_retained_overlay(codegen, source) or _declared_overlay(codegen, source)
     if overlay is None:
         return None, None
     return overlay.context, overlay.caller_scope
