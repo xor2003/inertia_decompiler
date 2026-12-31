@@ -51,7 +51,36 @@ def _call_report(effect: CalleeStackCallResult8616) -> dict[str, object]:
     }
 
 
-def _probe(binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None) -> list[dict[str, object]]:
+def _diagnose_call(effect: CalleeStackCallResult8616, cs: int | None) -> dict[str, object]:
+    """Keep byte observations separate from stack proof and failure provenance."""
+    from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
+    from inertia.semantics.callee_stack_effects import CalleeStackCallFailure8616
+    from inertia.semantics.compiler_helpers import identify_x86_16_compiler_helper_at_8616
+
+    report = _call_report(effect)
+    target = effect.target_addr
+    if effect.failure is not CalleeStackCallFailure8616.BOUNDARY_MISSING or target is None:
+        return report
+    helper = identify_x86_16_compiler_helper_at_8616(effect.project, target)
+    edges = mapped_switch_edges_8616(effect.project, target, cs)
+    report["boundary_observations"] = {
+        "helper": None if helper is None else {
+            "pattern": helper.pattern_name,
+            "matched_bytes": helper.matched_bytes,
+            "kind": helper.kind.name,
+        },
+        "cs_hypothesis": cs,
+        "conditional_edges": [
+            {"block": edge.block_addr, "instruction": edge.instruction_addr, "target": edge.target_addr}
+            for edge in edges
+        ],
+    }
+    return report
+
+
+def _probe(
+    binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None, cs: int | None,
+) -> list[dict[str, object]]:
     """Use the production project and proof owners without running the decompiler."""
     from inertia.cli import project_loading
     from inertia.semantics.call_stack_coordinates import CallsiteMachineFrameKind8616
@@ -71,9 +100,9 @@ def _probe(binary: Path, declared: Path | None, calls: list[list[int]], linear_b
             entry_point=boot.entry.linear(),
         )
     return [
-        _call_report(prove_direct_callee_stack_effect_8616(
+        _diagnose_call(prove_direct_callee_stack_effect_8616(
             project, site, continuation, target, CallsiteMachineFrameKind8616.NEAR,
-        ))
+        ), cs)
         for site, continuation, target in calls
     ]
 
@@ -95,17 +124,21 @@ def main(argv: list[str] | None = None) -> int:
                         metavar=("SITE", "CONTINUATION", "TARGET"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--timeout", type=int, choices=range(1, 46), default=45, metavar="SECONDS")
+    parser.add_argument("--cs-hypothesis", type=_coordinate, help="Inspect conditional switch edges only")
     args = parser.parse_args(argv)
+    if args.cs_hypothesis is not None and not 0 <= args.cs_hypothesis <= 0xFFFF:
+        parser.error("--cs-hypothesis requires a 16-bit selector")
     receipt: dict[str, object] = {
         "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
         "declared_sha256": hashlib.sha256(args.declared.read_bytes()).hexdigest() if args.declared else None,
         "linear_base": args.linear_base,
+        "cs_hypothesis": args.cs_hypothesis,
         "budget_seconds": args.timeout,
         "requested_calls": args.call,
     }
     try:
         calls = run_with_timeout_in_fork(
-            lambda: _probe(args.binary, args.declared, args.call, args.linear_base),
+            lambda: _probe(args.binary, args.declared, args.call, args.linear_base, args.cs_hypothesis),
             timeout=args.timeout,
         )
     except TimeoutError as error:
