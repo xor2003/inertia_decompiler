@@ -415,6 +415,31 @@ def _sp_write(codegen: object, function: StackPointerCaptureFunction8616, entry:
     return assignment
 
 
+def _existing_bindings_are_current_8616(
+    codegen: object, function: StackPointerCaptureFunction8616,
+    wrappers: typing.Sequence[c.CMultiStatementExpression], entry: c.CVariable,
+    plans: tuple[_CallPlan8616, ...], value_uses: dict[int, CallStackValueUse8616],
+) -> cython.bint:
+    """Pair each wrapper once by physical callsite, then verify its full binding."""
+    remaining = {plan.position.callsite_addr: plan for plan in plans}
+    if len(remaining) != len(plans):
+        return False
+    for wrapper in wrappers:
+        marker = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616)
+        if type(marker) is not CallStackInputBinding8616:
+            return False
+        position = call_stack_authority_position_8616(marker.authority)
+        if position is None:
+            return False
+        candidate = remaining.pop(position.callsite_addr, None)
+        if candidate is None or not _existing_binding_is_current(
+            codegen, function, wrapper, entry, candidate.authority,
+            value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN),
+        ):
+            return False
+    return not remaining
+
+
 def _existing_binding_is_current(codegen: object, function: StackPointerCaptureFunction8616,
                                  wrapper: object, entry: c.CVariable, authority: CallStackInputAuthority8616,
                                  *, value_use: CallStackValueUse8616) -> cython.bint:
@@ -1052,9 +1077,8 @@ def _lower_call_stack_inputs_under_request_8616(
         _csi_binding_probe_8616("pre-condition capture=%s wrappers=%d plans=%d"
                                 % (capture is not None, len(wrappers), len(plans)))
         if valid and capture is not None:
-            valid = all(any(_existing_binding_is_current(codegen, function, wrapper, capture.value, plan.authority,
-                                                         value_use=value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN))
-                            for wrapper in iter(wrappers)) for plan in iter(plans))
+            valid = _existing_bindings_are_current_8616(
+                codegen, function, wrappers, capture.value, plans, value_uses)
         _csi_log_8616("binding-valid=%s" % valid, len(sites), len(plans))
         if valid:
             return _outcome(len(sites), len(plans) + probe_consumed, None,

@@ -1068,3 +1068,26 @@ def test_lowering_reuses_only_current_capture(monkeypatch: pytest.MonkeyPatch) -
         assert result.status is CallStackInputStatus8616.STABLE
         assert len(checks) == 2
         assert all(owner is context and source is artifact for owner, source in checks)
+
+
+def test_replay_matches_only_its_callsite(monkeypatch, tmp_path) -> None:
+    """A stable multi-call replay should never attempt a different site's binding."""
+    parts, _, codegen, _, context, _ = _lowered_world(4, two_calls=True)
+    trace = tmp_path / "bindings.log"
+    monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(trace))
+    result = lower_call_stack_inputs_8616(
+        codegen, scoped_context=context, scoped_caller_scope=parts["caller_domain"])
+    assert result.status is CallStackInputStatus8616.STABLE
+    diagnostics = trace.read_text()
+    assert "binding-valid=True sites=2 plans=2" in diagnostics
+    assert "authority-neq" not in diagnostics
+
+
+def test_duplicate_binding_cannot_cover_a_different_callsite() -> None:
+    """Reusing the first site's proof cannot authenticate the second wrapper."""
+    parts, _, codegen, _, context, _ = _lowered_world(4, two_calls=True)
+    first, second = _wrappers(codegen)
+    second.tags[CALL_STACK_INPUT_BINDING_TAG_8616] = first.tags[CALL_STACK_INPUT_BINDING_TAG_8616]
+    result = lower_call_stack_inputs_8616(
+        codegen, scoped_context=context, scoped_caller_scope=parts["caller_domain"])
+    assert result.status is CallStackInputStatus8616.REFUSED
