@@ -537,3 +537,53 @@ def test_expired_context_proves_nothing(tmp_path: Path) -> None:
     assert refused.proof is None
     assert (refused.raw_fact_count, refused.classified_fact_count,
             refused.materialized_count, refused.failure_count) == (1, 0, 0, 1)
+
+
+@pytest.mark.parametrize("distinct", [False, True])
+def test_selected_delta_authentication(monkeypatch: pytest.MonkeyPatch, distinct: bool) -> None:
+    """A retained map proves its own site once, a separate offer needs its own proof."""
+    parts, artifact, block, index, _, _, context = _world(4)
+    original = IRScopedCallStackCoordinates8616.net_sp_delta_for
+    offers = []
+
+    def observe(self, caller, callee):
+        offers.append(callee)
+        return original(self, caller, callee)
+
+    monkeypatch.setattr(IRScopedCallStackCoordinates8616, "net_sp_delta_for", observe)
+    retained = context.bindings[0].callee_scope
+    if distinct:
+        parts["callee_domain"] = replace(retained)
+    for _ in range(2):
+        offers.clear()
+        result = _prove(parts, artifact, block, index, context)
+        assert result.failure is None and result.proof is not None
+        assert result.proof.caller_after_offset == -4
+        assert len(offers) == (2 if distinct else 1)
+        assert offers[0] is parts["callee_domain"]
+        assert offers[-1] is retained
+
+
+@pytest.mark.parametrize("position", [True, False])
+def test_position_refuses_map_expiry(monkeypatch: pytest.MonkeyPatch, position: bool) -> None:
+    """Completing a map after its deadline cannot authorize the selected site."""
+    import time
+
+    parts, artifact, block, index, _, _, context = _world(4)
+    clock = time.monotonic
+    context = replace(context, deadline=clock() + 60)
+    original = ScopedCallStackContext8616.call_deltas_for
+
+    def expire(self, *args, **kwargs):
+        deltas = original(self, *args, **kwargs)
+        assert deltas
+        monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+        return deltas
+
+    monkeypatch.setattr(ScopedCallStackContext8616, "call_deltas_for", expire)
+    if not position:
+        assert solve_scoped_stack_states_8616(artifact, parts["caller_domain"], context=context) is None
+        return
+    result = _prove(parts, artifact, block, index, context)
+    assert result.failure is ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED
+    assert result.proof is None

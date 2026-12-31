@@ -208,6 +208,18 @@ def _scoped_call_target_8616(
     return block, call, None
 
 
+def _map_owns_transfer_8616(
+    context: ScopedCallStackContext8616,
+    selected: ScopedCallEntryBinding8616,
+    caller: Real16InvocationDomain8616,
+    callee: Real16InvocationDomain8616,
+) -> bool:
+    """Only a unique retained offer can take its delta from the whole-map proof."""
+    if selected.caller_scope is not caller or selected.callee_scope is not callee:
+        return False
+    return sum(binding.callsite_addr == selected.callsite_addr for binding in context.bindings) == 1
+
+
 @cython.ccall
 def _scoped_position_evidence_8616(
     call: IRInstr,
@@ -219,7 +231,7 @@ def _scoped_position_evidence_8616(
     int | None,
     ScopedCallStackPositionFailure8616 | None,
 ]:
-    """Authenticate the callsite binding and project the scoped net delta."""
+    """Authenticate the binding. Defer an identical offer to the required whole-map proof."""
     binding: object
     net: object
     binding = context.for_callsite(call.addr)
@@ -234,6 +246,8 @@ def _scoped_position_evidence_8616(
         and same_real16_entry_scope_8616(callee_scope, binding.callee_scope)
     ):
         return carrier, None, ScopedCallStackPositionFailure8616.SOURCE_MISMATCH
+    if _map_owns_transfer_8616(context, binding, caller_scope, callee_scope):
+        return carrier, None, None
     net = carrier.net_sp_delta_for(caller_scope, callee_scope)
     if net is None:
         return carrier, None, ScopedCallStackPositionFailure8616.DELTA_UNPROVEN
@@ -279,7 +293,7 @@ def solve_scoped_stack_states_8616(
     if type(context) is not ScopedCallStackContext8616:
         return None
     deltas = context.call_deltas_for(offered_caller_scope, artifact)
-    if deltas is None:
+    if not isinstance(deltas, dict) or context.expired_8616:
         return None
     return _solve_stack_states(artifact, call_deltas=deltas)
 
@@ -301,7 +315,7 @@ def _bound_transfer_8616(
     carrier, net, evidence_failure = _scoped_position_evidence_8616(
         call, context, caller_scope, callee_scope,
     )
-    if evidence_failure is not None or carrier is None or net is None:
+    if evidence_failure is not None or carrier is None:
         return (carrier, None, None,
                 evidence_failure or ScopedCallStackPositionFailure8616.DELTA_UNPROVEN)
     coordinates = carrier.coordinates
@@ -332,14 +346,44 @@ def _universal_transfer_8616(
     return coordinates.net_sp_delta, coordinates, None
 
 
+def _position_delta_map_8616(
+    artifact: IRFunctionArtifact,
+    call: IRInstr,
+    context: ScopedCallStackContext8616,
+    caller_scope: Real16InvocationDomain8616,
+    callee_scope: Real16InvocationDomain8616 | None,
+    carrier: object,
+    net: object,
+    failure: ScopedCallStackPositionFailure8616 | None,
+) -> tuple[dict[int, int] | None, object, ScopedCallStackPositionFailure8616 | None]:
+    """Consume one live map for both the deferred transfer and the caller solve."""
+    if failure is not None:
+        return None, None, failure
+    deltas = context.call_deltas_for(caller_scope, artifact)
+    if context.expired_8616:
+        return None, None, ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED
+    if not isinstance(deltas, dict):
+        # A refused sibling must not erase the selected transfer's own failure.
+        # This diagnostic replay cannot authorize the solve.
+        if (net is None and type(carrier) is IRScopedCallStackCoordinates8616
+                and carrier.net_sp_delta_for(caller_scope, callee_scope) is None):
+            return None, None, ScopedCallStackPositionFailure8616.DELTA_UNPROVEN
+        return None, None, ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND
+    if net is None:
+        net = deltas.get(call.addr)
+        if net is None:
+            return None, None, ScopedCallStackPositionFailure8616.DELTA_UNPROVEN
+    return deltas, net, None
+
+
 def _scoped_observed_positions_8616(
-    artifact: IRFunctionArtifact, block: object, block_addr: cython.longlong,
-    instruction_index: cython.longlong, call: object,
-    caller_scope: Real16InvocationDomain8616, context: ScopedCallStackContext8616,
+    artifact: IRFunctionArtifact, block: IRBlock, block_addr: cython.longlong,
+    instruction_index: cython.longlong, call: IRInstr,
+    deltas: dict[int, int] | None,
 ) -> tuple[object, object, ScopedCallStackPositionFailure8616 | None]:
-    """Solve the caller's stack state under the overlay: ``(before, entry, failure)``."""
+    """Observe positions from the same authenticated deltas used for the selected transfer."""
     states: object
-    states = solve_scoped_stack_states_8616(artifact, caller_scope, context=context)
+    states = None if deltas is None else _solve_stack_states(artifact, call_deltas=deltas)
     if states is None:
         return None, None, ScopedCallStackPositionFailure8616.CONTEXT_UNBOUND
     predecessors = _predecessor_map(artifact)
@@ -431,6 +475,9 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
         carrier, net, coordinates, transfer_failure = _bound_transfer_8616(
             call, context, caller_scope, callee_scope,
         )
+    deltas, net, transfer_failure = _position_delta_map_8616(
+        artifact, call, context, caller_scope, callee_scope, carrier, net, transfer_failure,
+    )
     if transfer_failure is not None:
         return _failure_result_8616(
             artifact, call, block_addr, instruction_index, transfer_failure,
@@ -438,8 +485,7 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
             carrier=carrier, context=context,
         )
     before, entry, position_failure = _scoped_observed_positions_8616(
-        artifact, block, block_addr, instruction_index, call,
-        caller_scope, context,
+        artifact, block, block_addr, instruction_index, call, deltas,
     )
     if position_failure is not None:
         return _failure_result_8616(
