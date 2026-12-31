@@ -295,12 +295,8 @@ def _detach_census_selection_8616(
 def _publish_census_rows_8616(
     projection: _CensusProjection, selected_blocks: object, terminal: object,
     census_rows: dict[int, tuple[object, dict[int, IRBlock]]] | None,
-    fresh: tuple[dict[int, IRBlock], tuple[tuple[int, int], ...]] | None,
 ) -> tuple[dict[int, IRBlock], tuple[tuple[int, int], ...], int]:
-    """Transfer the fresh clone's selection or detach private projection rows."""
-    if fresh is not None:
-        detached, prefixes = fresh
-        return detached, prefixes, len(detached)
+    """Detach only the selected rows, keeping the projection private."""
     selected, narrowed_prefixes = _select_census_rows_8616(projection.blocks, selected_blocks, terminal)
     inherited_prefixes = tuple(row for row in iter(projection.prefix_rows) if row[0] in selected)
     prefix_rows = inherited_prefixes + tuple(row for row in iter(narrowed_prefixes) if row not in inherited_prefixes)
@@ -317,6 +313,40 @@ def _index_census_rows_8616(rows: tuple[IRBlock, ...]) -> dict[int, IRBlock] | N
         return None
     blocks = {row.addr: row for row in rows}
     return blocks if len(blocks) == len(rows) else None
+
+
+def _fetch_inventory_8616(
+    project: object,
+    boundary: ExactFunctionRangeBoundary8616,
+    fetch: Callable[[object, object], tuple[IRBlock, ...] | None],
+    growing_terminal: cython.bint,
+) -> tuple[tuple[IRBlock, ...] | None, bool]:
+    """Ask the import owner for clone provenance only on terminal growth."""
+    if growing_terminal:
+        from .vex_import import _fetch_terminal_census_rows_8616
+
+        return _fetch_terminal_census_rows_8616(project, boundary, fetch)
+    return fetch(project, boundary), False
+
+
+def _private_inventory_8616(
+    retained: _CensusProjection | None,
+    key: object,
+    blocks: dict[int, IRBlock],
+    selected_blocks: object,
+    terminal: object,
+    detached_hit: cython.bint,
+) -> tuple[dict[int, IRBlock], tuple[tuple[int, int], ...], int]:
+    """Retain an owned whole clone or copy only the requested growth.
+
+    A warm clone is already detached from the native oracle. Its selected
+    and unselected blocks may share descendants, so keep the entire clone
+    private. Indexing and detaching the publication are charged separately.
+    """
+    if detached_hit:
+        return blocks, (), 0
+    selected, prefixes = _select_census_rows_8616(blocks, selected_blocks, terminal)
+    return _grow_census_projection_8616(retained, key, blocks, selected, prefixes)
 
 
 def _request_native_census_blocks_8616(
@@ -338,7 +368,8 @@ def _request_native_census_blocks_8616(
     path state, manifest, or store verdict. All returned rows are detached;
     deliberate mutation of a returned frozen node cannot poison later reuse.
 
-    Inventory growth under an unchanged freshly checked source key reuses the
+    A canonical full clone from a warm terminal fetch becomes the private
+    inventory. Other growth under a freshly checked source key reuses the
     retained projection's already-private full blocks; only new, missing or
     widened rows are freshly detached, and ``work_units`` charges the copying
     actually performed. A retained truncated prefix never satisfies a later
@@ -378,18 +409,11 @@ def _request_native_census_blocks_8616(
     record = session.records.get(slot)
     projection = None if record is None else record.census
     work_units = 0
-    fresh: object = None
     if (projection is None or operator.ne(projection.key, before[0])
             or not _projection_covers_8616(projection, selected_blocks, terminal)):
-        # A growing terminal selection can consume the raw cache hit's own
-        # detached graph. Keep the private projection independently copied.
-        if terminal is not None and census_rows is not None and projection is not None:
-            from .vex_import import _fetch_terminal_census_rows_8616
-
-            rows, detached_hit = _fetch_terminal_census_rows_8616(project, boundary, fetch)
-        else:
-            rows = fetch(project, boundary)
-            detached_hit = False
+        rows, detached_hit = _fetch_inventory_8616(
+            project, boundary, fetch, terminal is not None and census_rows is not None and projection is not None,
+        )
         if rows is None or direct_evidence_deadline_expired_8616(project):
             return None
         after = _source_key_8616(project, boundary, authorities)
@@ -405,10 +429,8 @@ def _request_native_census_blocks_8616(
             projection = _CensusProjection(after[0], after[1], blocks, True, ())
             work_units = len(rows)
         else:
-            selected, prefix_rows = _select_census_rows_8616(blocks, selected_blocks, terminal)
-            fresh = (selected, prefix_rows) if detached_hit else None
-            private_rows, stored_prefixes, growth_work = _grow_census_projection_8616(
-                projection, after[0], blocks, selected, prefix_rows)
+            private_rows, stored_prefixes, growth_work = _private_inventory_8616(
+                projection, after[0], blocks, selected_blocks, terminal, detached_hit)
             if direct_evidence_deadline_expired_8616(project):
                 return None
             key, pinned = _retained_projection_source_8616(projection, after)
@@ -419,7 +441,7 @@ def _request_native_census_blocks_8616(
             # Index every raw block header, but copy only the rows not already private.
             work_units = len(rows) + growth_work
     detached, prefix_rows, copy_work = _publish_census_rows_8616(
-        projection, selected_blocks, terminal, census_rows, fresh,
+        projection, selected_blocks, terminal, census_rows,
     )
     work_units += copy_work
     if direct_evidence_deadline_expired_8616(project):

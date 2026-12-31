@@ -416,8 +416,8 @@ def test_census_memo_caps_total_detached_blocks(monkeypatch):
     assert list(rows) == [id(second)]
 
 
-def test_terminal_growth_can_publish_the_fresh_raw_clone_once(native_world, monkeypatch):
-    """A second terminal only needs to detach growth for the private projection."""
+def test_terminal_growth_detaches_the_selection_once(native_world, monkeypatch):
+    """A second terminal copies its selection once, keeping the full clone private."""
     project, boundary = native_world
     head = boundary.addr
     calls = []
@@ -444,7 +444,7 @@ def test_terminal_growth_can_publish_the_fresh_raw_clone_once(native_world, monk
 
 
 def test_terminal_growth_declines_cold_and_observable_clones(native_world, monkeypatch):
-    """Only an owned cache hit can bypass the final detachment."""
+    """Only an owned cache hit may transfer the private inventory."""
     project, boundary = native_world
     fetch = vex._census_raw_native_blocks_8616
     with cache.native_import_request_8616():
@@ -459,3 +459,30 @@ def test_terminal_growth_declines_cold_and_observable_clones(native_world, monke
         for _ in range(2):
             rows, owned = vex._fetch_terminal_census_rows_8616(project, boundary, fetch)
             assert rows and not owned
+
+
+def test_terminal_growth_retains_unpublished_blocks_from_owned_clone(native_world, monkeypatch):
+    """A later terminal can read a private suffix without another full raw clone."""
+    project, boundary = native_world
+    head = boundary.addr
+    tail = head + 7
+    fetch = vex._fetch_terminal_census_rows_8616
+    hits = []
+
+    def observe(*args):
+        rows, owned = fetch(*args)
+        hits.append(owned)
+        return rows, owned
+
+    monkeypatch.setattr(vex, "_fetch_terminal_census_rows_8616", observe)
+    with cache.native_import_request_8616():
+        first = _select(project, boundary, frozenset({head}), (head, head), census_rows={})
+        assert first and first.prefix_rows == ((head, head),)
+        grown = _select(project, boundary, frozenset({head}), (head, head + 3), census_rows={})
+        assert grown and not grown.prefix_rows and set(grown.blocks) == {head}
+        assert hits == [True]
+        object.__setattr__(grown.blocks[head].instrs[0], "addr", -1)
+        later = _select(project, boundary, None, (tail, tail), census_rows={})
+        assert later and later.prefix_rows == ((tail, tail),)
+        assert later.blocks[head].instrs[0].addr == head
+        assert hits == [True]
