@@ -30,6 +30,36 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP115 Chain measured prefix work, 31 December 2026
+
+61b9f6cbf. An extension moved single-use evidence but returned before
+recording simulation work. A later CALL could never select the new
+prefix. After both post-callback checks, retain the predecessor's
+measured simulation cost plus the resumed CALL and fresh suffix.
+Selection estimates exclude rechecks and synthetic advice. No work
+is credited back, no budget changes and the old facts stay consumed.
+
+The three-call differential failed with 626 followed by zero (2.92 s)
+and passed after the fix (3.21 s). Native prefix and indirect controls
+179 passed in 52.94 s. Scoped lint and ty retain their existing failures.
+See .cache/agent-tool-output/cov-1224/gp115. The GP100 source probe
+(prefix.err, after.err) shows the new 0x22bc capture with 6213 units
+after the 4702-unit 0x22b1 prefix. The final 0x22cd call selects
+0x22bc instead of restarting. Its receipt is identical. Time for the
+last site fell from 0.98 to 0.74 s but local work rose from 10365 to
+13084 units. Check charged work separately from wall time.
+
+Installed subset 30 passed in 7.32 s. GP100 native probe retained the
+GP114 receipt and census summary. Prefix 22.22 s, premise 3.34 s,
+shared work 47122/128000 (previously 43739). GP99 Borland SIMPLE
+0x2291 returned partial C in 83.26 s, exit 4. Both reopening checks
+succeeded. The postprocess baseline was live, but validation of
+optimization:dce saw five expired captures 0.21 s past the deadline.
+The five scalar calls still match simple_control.c. No new acceptance.
+
+BITNBR passed full_program unconditional in .cache/gp115-dos, 255/255.
+Return 254, store 2 and branch 2 all produced behavior_failed.
+
 ### GP114 Indirect callee byte selection, 31 December 2026
 
 The GP100 SIMPLE tail-premise trace separated 19 indirect projections

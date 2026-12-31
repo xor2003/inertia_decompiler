@@ -12690,3 +12690,19 @@ The two late caller sites each run feasibility and crossing. Profile
 the late invocation prefix extension and the preserved-register checks
 before trying to share any more callee work. Byte-copy selection confers
 no branch authority. Keep the jump-table mutation controls.
+
+### GP115, 31 December 2026, a live baseline and an expired DCE check
+
+61b9f6cbf. GP100 source trace now selects 0x22b1 for 0x22bc and
+0x22bc for 0x22cd. Native replay retains the same receipt and census
+summary. A chained extension can take more metered native work even
+when faster. Never treat the retained estimate as available budget.
+See gp115/after.err, probe.json and the prefix budget controls.
+
+GP99 SIMPLE remains partial (structuring conditional, postprocess
+failed). gp115/verified-times shows a live baseline at 103039.94 and
+an expired capture at 103044.52. gp115/verified-err records rejection
+and restoration of optimization:dce. This does not establish a faulty
+DCE transformation. Profile the interval to the next fingerprint at
+103041.44 and the fresh entry proof that follows it. Keep independent
+post-edit validation. The BP-9 and BP-10 render guard remains required.
