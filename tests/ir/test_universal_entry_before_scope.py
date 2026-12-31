@@ -180,3 +180,29 @@ def test_universal_collection_does_not_request_a_conditional_premise(monkeypatch
     assert len(records) == 1
     assert records[0].failure is not None
     assert attempts == [project]
+
+
+@pytest.mark.parametrize("selector,pop,accepted", [(0x100, 0x59, True), (0x101, 0x59, False), (0x100, 0x58, False)])
+def test_switch_inventory_only_binds_byte_proved_entry_probe(selector, pop, accepted):
+    """Keep table edges conditional even when the first CALL preserves CS."""
+    from inertia.cli.project_loading import _build_project_from_bytes
+    from inertia.frontend.x86_16.frontend_function_boundary import mapped_entry_function_boundary_8616
+    from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
+
+    root = 0x1000
+    code = bytes.fromhex("e81300 83fb027309d1e32effa71200 c3c3c3 0f001000")
+    helper = bytes([pop]) + bytes.fromhex("8bdc2bd8720a3b1eb60072048be3ffe1ebfe")
+    project = _build_project_from_bytes(code + helper, base_addr=root, entry_point=root)
+    assert mapped_entry_function_boundary_8616(project, root) is None
+    edges = mapped_switch_edges_8616(project, root, 0x100)
+    assert len(edges) == 2
+    boundary = mapped_entry_function_boundary_8616(project, root, conditional_edges=edges)
+    assert boundary is not None
+    bundle = vex_import.raw_x86_16_function_bundle_8616(project, boundary)
+    records = vex_import._switch_entry_probe_records_8616(project, bundle.artifact, selector)
+    assert bool(records) == accepted
+    if accepted:
+        record, = records
+        assert record.helper_evidence is not None and record.failure is None
+        assert record.boundary.conditional_edges == edges
+    assert mapped_entry_function_boundary_8616(project, root) is None

@@ -1509,6 +1509,44 @@ def _native_census_import_active_8616(project: object) -> cython.bint:
     return depth > 0
 
 
+def _switch_entry_probe_records_8616(
+    project: object, artifact: IRFunctionArtifact, selector: int,
+) -> tuple[EntryDomainCallPreservation8616, ...]:
+    """Bind only byte-proved entry helpers before an unresolved guarded jump.
+
+    The boot selector proposes a decoding window only. No conditional edge
+    is traversed to reach the entry CALL. The ordinary universal collector
+    must still bind the instruction, prove the direct target across possible
+    IP wraps and verify the live helper bytes. Keep the conditional inventory
+    local to those records so later jumps still need independent discharge.
+    """
+    from inertia.frontend.x86_16.frontend_function_boundary import mapped_entry_function_boundary_8616
+    from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
+    from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
+
+    root = artifact.function_addr
+    sites = tuple(
+        instr.addr for block in artifact.blocks if block.addr == root
+        for instr in block.instrs if instr.op == "CALL"
+    )
+    if len(sites) != 1:
+        return ()
+    edges = mapped_switch_edges_8616(project, root, selector)
+    if not edges:
+        return ()
+    boundary = mapped_entry_function_boundary_8616(project, root, conditional_edges=edges)
+    if boundary is None:
+        return ()
+    records = collect_entry_domain_call_preservations_8616(
+        project, artifact, boundary, selected_callsites=sites, universal_only=True,
+        direct_target_resolver=partial(resolve_direct_call_target_from_instruction_8616, project),
+    )
+    return tuple(
+        record for record in cast(tuple[EntryDomainCallPreservation8616, ...], records)
+        if record.failure is None and record.helper_evidence is not None and record.block.addr == root
+    )
+
+
 def _entry_domain_call_preservations_8616(
     project: object,
     function: object,
@@ -1518,11 +1556,10 @@ def _entry_domain_call_preservations_8616(
 ) -> tuple[EntryDomainCallPreservation8616, ...]:
     """Collect bound callsite CS-preservation evidence for the entry proof.
 
-    Only the in-flight domain artifact's own block and instruction objects
-    may carry evidence; a caller whose exact frontend boundary cannot be
-    resolved contributes no records, so every reachable CALL keeps its
-    default refusal. The decoded target resolver is the existing analysis
-    owner, imported lazily to keep this module outside its dependency fan-in.
+    Only the in-flight artifact's own blocks and instructions may carry
+    evidence. Missing exact bounds allow only a separately bound entry
+    helper under a conditional switch inventory. Import the analysis owner
+    lazily to keep this module outside its dependency fan-in.
     """
     boundary: object
     if _native_census_import_active_8616(project):
@@ -1535,7 +1572,22 @@ def _entry_domain_call_preservations_8616(
         return ()
     boundary = entry_domain_caller_boundary_8616(project, function, function_addr)
     if boundary is None:
-        return ()
+        from inertia.frontend.x86_16.frontend_direct_callsite_index import registered_decoded_callsite_index_8616
+
+        from .entry_domain_call_preservation import _function_entry_for_head_8616, _invocation_premise_source_8616
+        from .real16_invocation_domain import Real16InvocationFailure8616, _invocation_boot_evidence_8616
+
+        if (isinstance(function, ExactFunctionRangeBoundary8616) or domain_artifact.function_addr != function_addr
+                or direct_evidence_deadline_expired_8616(project)
+                or registered_decoded_callsite_index_8616(project, function_addr) is not None):
+            return ()
+        source = _invocation_premise_source_8616(project)
+        if source is None or _function_entry_for_head_8616(source, function_addr) is not None:
+            return ()
+        boot = _invocation_boot_evidence_8616(source.boot)
+        if isinstance(boot, Real16InvocationFailure8616):
+            return ()
+        return _switch_entry_probe_records_8616(project, domain_artifact, boot.entry_segment)
     from inertia.lowering.analysis_helpers import resolve_direct_call_target_from_instruction_8616
 
     return tuple(collect_entry_domain_call_preservations_8616(
