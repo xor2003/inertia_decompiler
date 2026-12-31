@@ -1,26 +1,31 @@
 """Layer: IR.
 Responsibility: replay a guarded near switch for every bounded index under
-the memory reached by one declared path. Only the observed index is
-known reachable. Other indices check the transfer under that same memory.
+the memory reached by one declared path or an abstract entry guard.
+Only the observed path establishes reachability. An abstract proof binds
+the guarded transfer to explicit segment, stack and table premises.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
+from inertia.frontend.x86_16.frontend_capstone_block import DirectCapstoneBlock8616
 from inertia.frontend.x86_16.frontend_switch_inventory import (
     SwitchGuard8616,
     SwitchInventory8616,
     SwitchInventoryFailure8616,
+    _rows,
     collect_switch_inventory_8616,
 )
 
 from . import invocation_indirect_target as indirect
 from . import real16_invocation_domain as census
 from .core import IRFunctionArtifact
+from .real16_initial_memory8616 import InvocationInitialMemory8616
+from .real16_path_memory8616 import path_memory_initial_8616
 from .segment_call_preservation import segment_call_dependency_traversal_scope_8616
 
 
@@ -52,6 +57,7 @@ class SwitchAssessment8616:
     targets: tuple[int, ...] = ()
     failed_index: int | None = None
     observed_index: int | None = None
+    entry_registers: tuple[tuple[str, int], ...] = ()
     inventory_failure: SwitchInventoryFailure8616 | None = None
     resource_failure: census.Real16InvocationFailure8616 | None = None
     transfer_failure: census.Real16InvocationFailure8616 | None = None
@@ -92,9 +98,60 @@ def _assess_reached_dispatch(
     return _evaluate_indices(ctx, path, head, inventory, guard, observed)
 
 
+def _guard_bytes(inventory: SwitchInventory8616, guard: SwitchGuard8616) -> dict[int, bytes]:
+    """Bind both native blocks to the exact partition used to decode the unsigned guard."""
+    return {
+        row.address: row.bytes
+        for block in inventory.inventory.blocks
+        if isinstance(block, DirectCapstoneBlock8616) and block.addr in (guard.guard_addr, guard.dispatch_addr)
+        for row in _rows(block)
+    }
+
+
+def _assess_entry_guard(
+    ctx: census._PathCensusContext8616, seed: census._PathState8616, head: int,
+    inventory: SwitchInventory8616, guard: SwitchGuard8616, admission: DeclaredFunctionEntryAdmission8616,
+) -> SwitchAssessment8616:
+    """Verify dispatch for any in-range word after an entry-block guard.
+
+    Drop all input data except the authenticated table and stack coordinates.
+    The guard is the only predecessor, so its post-state overapproximates
+    every arrival at the dispatch. Neither guard exit is claimed reachable.
+    """
+    table = inventory.table_addr
+    initial = ctx.initial_memory
+    if head != guard.guard_addr or table is None or initial is None:
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    data = b"".join(word.to_bytes(2, "little") for word in inventory.words)
+    if any(initial.byte_at(table + i) != byte for i, byte in enumerate(data)):
+        return _refusal(SwitchFailure8616.TARGET_UNKNOWN, inventory)
+    registers = {key: seed.registers[key] for key in ("cs", "ss", "sp")}
+    ctx.initial_memory = InvocationInitialMemory8616(((table, data),), write_ranges=initial.write_ranges)
+    state = census._PathState8616(registers.copy(), path_memory_initial_8616())
+    first = indirect._discovery_step_8616(ctx, head, admission, False)
+    last = indirect._discovery_step_8616(ctx, guard.dispatch_addr, admission, False)
+    if first is None or first[1] or first[0].instrs[-1].op != "CJMP":
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    if last is None or not last[1] or last[0].instrs[-1].addr != guard.instruction_addr:
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    block = first[0]
+    transfer = indirect._transfer_discovery_block(ctx, IRFunctionArtifact(head, (block,)), block, state)
+    resource = census._census_resource_failure_8616(ctx)
+    if resource is not None:
+        return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
+    if isinstance(transfer, census.Real16InvocationFailure8616):
+        return _refusal(SwitchFailure8616.PREFIX, inventory, transfer=transfer)
+    if (transfer is None or transfer[1].registers.get("cs") != ctx.selector
+            or transfer[1].memory.tainted or ctx.failures):
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    path = indirect._DiscoveryStop8616(head, last[0], transfer[1], {})
+    result = _evaluate_indices(ctx, path, head, inventory, guard, None)
+    return result if result.failure is not None else replace(result, entry_registers=tuple(registers.items()))
+
+
 def _evaluate_indices(
     ctx: census._PathCensusContext8616, path: indirect._DiscoveryStop8616, head: int,
-    inventory: SwitchInventory8616, guard: SwitchGuard8616, observed: int,
+    inventory: SwitchInventory8616, guard: SwitchGuard8616, observed: int | None,
 ) -> SwitchAssessment8616:
     """Replay each index independently against the same reached memory."""
     block = path.block
@@ -136,7 +193,7 @@ def _inventory(project: object, admission: DeclaredFunctionEntryAdmission8616) -
 
 def assess_declared_switch_8616(
     project: object, admission: DeclaredFunctionEntryAdmission8616, *,
-    boot: object, boot_recompute: Callable[[object], object] | None,
+    boot: object, boot_recompute: Callable[[object], object] | None, abstract_guard: bool = False,
 ) -> SwitchAssessment8616:
     """Check the transfer for each guarded value and reauthenticate before publication."""
     with segment_call_dependency_traversal_scope_8616():
@@ -148,10 +205,14 @@ def assess_declared_switch_8616(
         if inventory.failure is not None or inventory.guard is None:
             return _refusal(SwitchFailure8616.INVENTORY, inventory)
         head = (ctx.selector << 4) + admission.spec.entry_offset
-        result = _assess_reached_dispatch(ctx, seed, head, inventory, inventory.guard, admission)
+        assess = _assess_entry_guard if abstract_guard else _assess_reached_dispatch
+        result = assess(ctx, seed, head, inventory, inventory.guard, admission)
         if result.failure is not None:
             return result
         current = _inventory(project, admission)
+        if abstract_guard and (ctx.machine_bytes != _guard_bytes(inventory, inventory.guard)
+                               or ctx.machine_bytes != _guard_bytes(current, inventory.guard)):
+            return _refusal(SwitchFailure8616.STALE, inventory)
         if (current != inventory
                 or not indirect._producers_current()
                 or indirect._declared_seed_authority_8616(project, admission, boot, boot_recompute) != authority):
@@ -162,7 +223,9 @@ def assess_declared_switch_8616(
         return result
 
 
-def assess_declared_switch_head_8616(project: object, head: int) -> SwitchAssessment8616:
+def assess_declared_switch_head_8616(
+    project: object, head: int, *, abstract_guard: bool = False,
+) -> SwitchAssessment8616:
     """Resolve a declared head without inferring an admission from executable bytes."""
     from inertia.ir.declared_entry_pipeline import _declared_source_8616
     from inertia.ir.entry_domain_call_preservation import _function_entry_for_head_8616
@@ -170,4 +233,6 @@ def assess_declared_switch_head_8616(project: object, head: int) -> SwitchAssess
     source = _declared_source_8616(project, head)
     if source is None or (admission := _function_entry_for_head_8616(source, head)) is None:
         return _refusal(SwitchFailure8616.AUTHORITY)
-    return assess_declared_switch_8616(project, admission, boot=source.boot, boot_recompute=source.boot_recompute)
+    return assess_declared_switch_8616(
+        project, admission, boot=source.boot, boot_recompute=source.boot_recompute, abstract_guard=abstract_guard,
+    )

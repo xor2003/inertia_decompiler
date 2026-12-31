@@ -164,6 +164,7 @@ def test_declared_diagnostics_use_finalized_cli_project(monkeypatch, tmp_path, l
 
 
 @pytest.mark.parametrize("flag,key", [("--switch-dispatch", "switch_dispatch"), ("--near-return", "near_return"),
+                                      ("--switch-entry-guard", "switch_dispatch"),
                                       ("--call-path", "call_path")])
 def test_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys, flag, key):
     """A loaded project alone cannot authorize a switch replay."""

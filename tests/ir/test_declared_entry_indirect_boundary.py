@@ -786,3 +786,39 @@ def test_switch_word_bounds_dispatch_replays_native_add(scale: str) -> None:
     assert result.guard is not None and result.guard.default_addr == 0x1330
     assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
     assert result.materialized_count == 4 and not result.failure_count
+
+
+@pytest.mark.parametrize("argument,known,table", [(0, False, True), (4, True, True), (2, True, False)])
+def test_abstract_switch_guard_forgets_the_invocation_index(argument, known, table):
+    """Only CS, SS, SP and the declared table may support the entry-wide transfer."""
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    project, boot, old, _, module, digest = _switch_world(argument, known_argument=known)
+    admission = _switch_admission(boot, old, module, digest, argument, known_argument=known, table=table)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.observed_index is None
+    if table:
+        assert result.failure is None
+        assert result.guard is not None and result.guard.default_addr == 0x1330
+        assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+        assert result.entry_registers == (("cs", 0x100), ("ss", 0x200), ("sp", 0x7C))
+        assert result.materialized_count == 4 and not result.failure_count
+    else:
+        assert result.failure is not None and not result.targets and not result.materialized_count
+
+
+def test_abstract_switch_guard_rejects_pre_dispatch_table_store():
+    """An unknown AX write cannot authenticate even an unobserved table word."""
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    # Replace the first eight bytes with a CS store, MOV BX,DX and two NOPs.
+    variant = bytes.fromhex("2e a3 3f03 8bda 9090") + SWITCH[8:]
+    project, boot, old, _, module, digest = _switch_world(2, switch=variant)
+    admission = _switch_admission(boot, old, module, digest, 2)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.guard is not None
+    assert result.failure is not None and not result.targets and not result.entry_registers

@@ -180,6 +180,8 @@ def main() -> int:
                       help="Follow one declared path and check its E8 frame through a near RET.")
     mode.add_argument("--switch-dispatch", action="store_true",
                         help="Check all guarded targets under one reached memory state, excluding arm effects.")
+    mode.add_argument("--switch-entry-guard", action="store_true",
+                      help="Check an entry guard without assuming the observed index or other data inputs.")
     args = parser.parse_args()
     started = perf_counter()
     binary = args.binary.read_bytes()
@@ -207,10 +209,10 @@ def main() -> int:
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "near_return": asdict(return_replay)},
                          sort_keys=True))
         return int(return_replay.failure is not None)
-    if args.switch_dispatch:
+    if args.switch_dispatch or args.switch_entry_guard:
         from inertia.ir.declared_switch_dispatch import assess_declared_switch_head_8616
 
-        result = assess_declared_switch_head_8616(project, args.address)
+        result = assess_declared_switch_head_8616(project, args.address, abstract_guard=args.switch_entry_guard)
         print(json.dumps({**context, "elapsed_s": perf_counter() - started, "switch_dispatch": asdict(result)},
                          sort_keys=True))
         return int(result.failure is not None)
