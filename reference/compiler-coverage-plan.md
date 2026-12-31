@@ -30,6 +30,24 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP146 Match boot probe import lifetime to the function worker, 31 December 2026
+
+8c5e323f9. GP145 measured the raw probe outside a native import
+request. Production function workers already open this scope. Replay
+the same GP145 --boot-return command for the worker context. The
+request owns detached native facts and ends even on a refused source.
+The new lifetime test failed before. All 21 tool tests passed after.
+
+The GP141f DENSW probe exited 1 in 7.49 s under load. See
+.cache/agent-tool-output/cov-1224/gp146/enclosing.json. The 0x129a
+local cost is 3740 instead of 6044. Prior return replay finishes at
+18763 shared units. Charging the 3750 units from edge feasibility
+brings 0x1398 to 22513 of 20000 (first exhaustion at index 13).
+Focus on overlap between feasibility and prior return authentication.
+GP145 declared DOS replay matched 255/255 and 16/16 dispatch inputs.
+Return, store and branch mutations failed at 254, 2 and 1. This
+diagnostic change grants no new decompiler or matrix credit.
+
 ### GP145 Reuse parent authentication within one consumption, 31 December 2026
 
 36f9ed857. For the identical requested scope, replay the child before

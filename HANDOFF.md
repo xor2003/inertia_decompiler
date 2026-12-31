@@ -322,10 +322,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   GP145 replaces --boot-child 0x138f with --boot-return for the
-   enclosing proof. See gp145/installed-return.json, census 11.
-   Standalone consumption fits. Revalidating the prior call during
-   the second traversal exceeds the shared budget.
+   GP146 --boot-return now follows the native import lifetime of the
+   worker. See gp146/enclosing.json, index 13. Earlier replay fits
+   at 18763. Edge feasibility adds 3750 and exhausts shared work at
+   0x1398. GP145 measured the probe outside this request.
    GP144 GP141f --boot-call 0x129a --boot-child 0x138f with target
    0x12d8 now binds the first nested return. Trace 0x1398 using the
    actual prior record in prove_nested_boot_return_8616. Preserve live

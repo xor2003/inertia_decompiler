@@ -12968,3 +12968,8 @@ when proving 0x1398, despite successful standalone consumption.
 Use the GP145 --boot-return replay in the plan. Check repeated parent
 and service work before extending prefix reuse. Preserve invalidation
 on either CALL mutation. Strict dispatch still lacks selector evidence.
+
+GP146 supersedes the GP145 probe location for function workers.
+With native_import_request_8616 active, prior authentication fits.
+The first failure is the 0x1398 feasibility charge at 22513/20000.
+The diagnostic scope change leaves production behavior unchanged.
