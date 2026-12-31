@@ -279,8 +279,8 @@ def _walk(
     Only declared entries may cross a verified probe. Every successor must
     be unique under the live state, including the probe's return frame.
     """
-    path = _walk_to_pending_8616(ctx, head, state, admission)
-    if not isinstance(path, _PendingPath8616):
+    path = _walk_to_stop_8616(ctx, head, state, admission)
+    if not isinstance(path, _DiscoveryStop8616):
         return None
     block = path.block
     artifact = IRFunctionArtifact(head, (block,))
@@ -295,8 +295,8 @@ def _walk(
 
 
 @dataclasses.dataclass(frozen=True)
-class _PendingPath8616:
-    """Live state before the first pending indirect block on one proved path."""
+class _DiscoveryStop8616:
+    """Live state immediately before the requested terminal block."""
 
     predecessor: int | None
     block: IRBlock
@@ -304,12 +304,64 @@ class _PendingPath8616:
     spans: dict[int, bytes]
 
 
-def _walk_to_pending_8616(
+def _return_path_jump_8616(ctx: census._PathCensusContext8616, native: object, block: IRBlock) -> int | None:
+    """Require the exact imported JMP operand and nonwrapping target under the walked CS."""
+    from .entry_jump_domain import _transfer_operand_bound_8616, _word_jump_form_8616
+    from .vex_terminal_jump import TerminalJumpRefusalReason8616
+
+    fresh, _, evidence = _block_to_ir(native)
+    if (evidence is None or evidence.failure is not TerminalJumpRefusalReason8616.SELECTOR_WINDOW_UNPROVED
+            or evidence.refusals != block.refusals or fresh != block or not block.instrs):
+        return None
+    terminal = block.instrs[-1]
+    decoded = evidence.decoded
+    if decoded is None or terminal.op != "JMP" or terminal.addr != decoded.head or not _word_jump_form_8616(decoded):
+        return None
+    if terminal.origin is None or not _transfer_operand_bound_8616(terminal, terminal.origin, decoded):
+        return None
+    base = ctx.selector << 4
+    target = decoded.next_head + decoded.displacement
+    if not base <= decoded.head < decoded.next_head <= base + 0x10000 or not base <= target < base + 0x10000:
+        return None
+    if census._loaded_bytes_8616(ctx.project, decoded.head, len(decoded.encoding)) != decoded.encoding:
+        return None
+    return target
+
+
+class _NativeExtent(Protocol):
+    """Byte length supplied by the native block factory."""
+
+    size: int
+
+
+def _discovery_step_8616(
+    ctx: census._PathCensusContext8616, current: int, admission: DeclaredFunctionEntryAdmission8616 | None,
+    stop_at_return: bool,
+) -> tuple[IRBlock, bool, int | None] | None:
+    """Require supported transfers and keep a returned path inside its declared extent."""
+    native = _native_block(ctx.project, current)
+    if native is None:
+        return None
+    block, pending = _discovery_block(native)
+    if stop_at_return:
+        size = cast(_NativeExtent, native).size
+        if admission is None or not admission.spec.range_start <= current < current + size <= admission.spec.range_end:
+            return None
+        if block.instrs and block.instrs[-1].op == "RET" and not block.refusals:
+            return block, True, None
+        if block.refusals and not pending:
+            expected = _return_path_jump_8616(ctx, native, block)
+            return None if expected is None else (block, False, expected)
+    if not _supported_block(block, admission is not None):
+        return None
+    return block, pending and not stop_at_return, None
+
+
+def _walk_to_stop_8616(
     ctx: census._PathCensusContext8616, head: int, state: census._PathState8616,
-    admission: DeclaredFunctionEntryAdmission8616 | None,
-) -> _PendingPath8616 | census.Real16InvocationFailure8616 | None:
-    """Follow only unique proved successors up to, but excluding, the indirect block."""
-    native: object
+    admission: DeclaredFunctionEntryAdmission8616 | None, *, stop_at_return: bool = False,
+) -> _DiscoveryStop8616 | census.Real16InvocationFailure8616 | None:
+    """Follow unique proved successors to the first pending block or a declared near return."""
     visited: set[cython.longlong] = set()
     spans: dict[cython.longlong, bytes] = {}
     previous = None
@@ -318,14 +370,12 @@ def _walk_to_pending_8616(
         if current in visited or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
             return None
         visited.add(current)
-        native = _native_block(ctx.project, current)
-        if native is None:
+        step = _discovery_step_8616(ctx, current, admission, stop_at_return)
+        if step is None:
             return None
-        block, pending = _discovery_block(native)
-        if not _supported_block(block, admission is not None):
-            return None
-        if pending:
-            return _PendingPath8616(previous, block, state, spans)
+        block, stop, expected = step
+        if stop:
+            return _DiscoveryStop8616(previous, block, state, spans)
         previous = current
         terminal = block.instrs[-1]
         artifact = IRFunctionArtifact(head, (block,))
@@ -341,7 +391,7 @@ def _walk_to_pending_8616(
             continue
         spans.update(ctx.machine_bytes)
         target = _target(block, prefix)
-        if type(target) is not int:
+        if type(target) is not int or (expected is not None and target != expected):
             return None
         current, state = target, result
     return None

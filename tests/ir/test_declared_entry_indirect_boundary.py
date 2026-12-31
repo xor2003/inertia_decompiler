@@ -470,3 +470,61 @@ def test_switch_dispatch_uses_memory_after_overlapping_frame_push() -> None:
     assert result.failure is SwitchFailure8616.PREFIX
     assert result.transfer_failure is Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     assert not result.targets
+
+
+def _near_return_entry(argument: int, *, ip: int = 0x27, table: bool = True):
+    """Save the actual CS-relative E8 continuation, never its linear address."""
+    project, boot, old, _, module, digest = _switch_world(argument)
+    spec = _switch_admission(boot, old, module, digest, argument, table=table).spec
+    frame = ip.to_bytes(2, "little") + argument.to_bytes(2, "little")
+    memory = (DeclaredEntryMemory8616(0x207C, frame), *spec.memory[1:])
+    spec = replace(spec, memory=memory, return_boundary=replace(spec.return_boundary, offset=ip))
+    admission = admit_declared_function_entry_8616(
+        spec, source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert admission.complete
+    return project, boot, admission
+
+
+@pytest.mark.parametrize("argument,expected", [(0, 10), (1, 21), (2, 22), (3, 6), (4, 0xffff)])
+def test_declared_return_replay_checks_actual_frame(argument: int, expected: int) -> None:
+    """Duplicate destinations, distinct AX values and the ordinary default all bind to one E8."""
+    from inertia.ir.declared_return_replay import replay_declared_return_8616
+
+    project, boot, admission = _near_return_entry(argument)
+    replay = replay_declared_return_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert replay.failure is None
+    assert (replay.callsite, replay.continuation, replay.return_site) == (0x1024, 0x1027, 0x1338)
+    assert dict(replay.registers)["ax"] == expected
+    assert dict(replay.registers)["sp"] == 0x7E
+    assert "ip" not in dict(replay.registers)
+    assert replay.raw_fact_count == replay.normalized_fact_count == replay.classified_fact_count
+    assert replay.classified_fact_count == replay.materialized_count > 0
+
+
+@pytest.mark.parametrize("case", ["linear_ip", "not_call", "unknown"])
+def test_declared_return_replay_rejects_unbound_path(case: str) -> None:
+    """A matching stack word alone cannot establish a near call to this head."""
+    from inertia.ir.declared_return_replay import ReturnFailure8616, replay_declared_return_8616
+
+    ip = {"linear_ip": 0x1027, "not_call": 0x28, "unknown": 0x27}[case]
+    project, boot, admission = _near_return_entry(0, ip=ip, table=case != "unknown")
+    replay = replay_declared_return_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert replay.failure is (ReturnFailure8616.PATH if case == "unknown" else ReturnFailure8616.FRAME)
+    assert not replay.registers and replay.materialized_count == 0 and replay.failure_count == 1
+
+
+def test_declared_return_replay_rejects_overwritten_return_word(monkeypatch) -> None:
+    """The incoming E8 still matches, but a store destroys the continuation before RET."""
+    import sys
+
+    from inertia.ir.declared_return_replay import ReturnFailure8616, replay_declared_return_8616
+    from tests.ir import test_invocation_indirect_target as world
+
+    changed = SWITCH[:20] + bytes.fromhex("895602") + SWITCH[23:]  # mov [bp+2], dx
+    monkeypatch.setattr(world, "SWITCH", changed)
+    monkeypatch.setattr(sys.modules[__name__], "SWITCH", changed)
+    project, boot, admission = _near_return_entry(0)
+    replay = replay_declared_return_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert replay.failure is ReturnFailure8616.TRANSFER
+    assert not replay.registers and replay.continuation is None

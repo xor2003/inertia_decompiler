@@ -275,13 +275,24 @@ def _native_leaf_frame_8616(
     """Bind a direct near CALL to its unique successor, callee and pushed IP."""
     site = instruction.addr
     encoded = ctx.machine_bytes.get(site)
+    if len(block.successor_addrs) != 1:
+        return None
+    return bound_near_frame_8616(
+        ctx, proof.callee.coverage.artifact, site, encoded, block.successor_addrs[0], registers, memory,
+    )
+
+
+def bound_near_frame_8616(
+    ctx: domain._PathCensusContext8616, artifact: IRFunctionArtifact, site: int | None,
+    encoded: bytes | None, continuation: int, registers: dict[str, int], memory: PathMemory8616,
+) -> domain.NestedLeafFrame8616 | None:
+    """Bind the native E8 destination and continuation to the actual stacked offset."""
     if type(site) is not int or not encoded or len(encoded) != 3 or encoded[0] != 0xE8:
         return None
     base = ctx.selector << 4
     ip = site + 3 - base
     target = base + ((ip + int.from_bytes(encoded[1:], "little", signed=True)) & 0xFFFF)
-    artifact = proof.callee.coverage.artifact
-    if (not 0 <= ip <= 0xFFFF or block.successor_addrs != (site + 3,)
+    if (not 0 <= ip <= 0xFFFF or continuation != site + 3
             or target != artifact.function_addr or registers.get("cs") != ctx.selector
             or not _frame_holds_continuation_8616(registers, memory, ip)):
         return None

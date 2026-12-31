@@ -76,7 +76,7 @@ def _assess_reached_dispatch(
     inventory: SwitchInventory8616, guard: SwitchGuard8616, admission: DeclaredFunctionEntryAdmission8616,
 ) -> SwitchAssessment8616:
     """Require a concrete guarded index and preserve the path memory at dispatch."""
-    path = indirect._walk_to_pending_8616(ctx, head, seed, admission)
+    path = indirect._walk_to_stop_8616(ctx, head, seed, admission)
     resource = census._census_resource_failure_8616(ctx)
     if resource is not None:
         return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
@@ -93,7 +93,7 @@ def _assess_reached_dispatch(
 
 
 def _evaluate_indices(
-    ctx: census._PathCensusContext8616, path: indirect._PendingPath8616, head: int,
+    ctx: census._PathCensusContext8616, path: indirect._DiscoveryStop8616, head: int,
     inventory: SwitchInventory8616, guard: SwitchGuard8616, observed: int,
 ) -> SwitchAssessment8616:
     """Replay each index independently against the same reached memory."""
