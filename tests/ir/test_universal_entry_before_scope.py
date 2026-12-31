@@ -186,6 +186,7 @@ def test_universal_collection_does_not_request_a_conditional_premise(monkeypatch
 def test_switch_inventory_only_binds_byte_proved_entry_probe(selector, pop, accepted):
     """Keep table edges conditional even when the first CALL preserves CS."""
     from inertia.cli.project_loading import _build_project_from_bytes
+    from inertia.frontend.x86_16.frontend_direct_callsite_index import registered_decoded_callsite_index_8616
     from inertia.frontend.x86_16.frontend_function_boundary import mapped_entry_function_boundary_8616
     from inertia.frontend.x86_16.frontend_switch_inventory import mapped_switch_edges_8616
 
@@ -199,6 +200,7 @@ def test_switch_inventory_only_binds_byte_proved_entry_probe(selector, pop, acce
     boundary = mapped_entry_function_boundary_8616(project, root, conditional_edges=edges)
     assert boundary is not None
     bundle = vex_import.raw_x86_16_function_bundle_8616(project, boundary)
+    assert registered_decoded_callsite_index_8616(project, root) is None
     records = vex_import._switch_entry_probe_records_8616(project, bundle.artifact, selector)
     assert bool(records) == accepted
     if accepted:
@@ -206,3 +208,4 @@ def test_switch_inventory_only_binds_byte_proved_entry_probe(selector, pop, acce
         assert record.helper_evidence is not None and record.failure is None
         assert record.boundary.conditional_edges == edges
     assert mapped_entry_function_boundary_8616(project, root) is None
+    assert registered_decoded_callsite_index_8616(project, root) is None

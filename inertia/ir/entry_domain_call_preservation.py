@@ -63,6 +63,7 @@ from inertia.frontend.x86_16.frontend_direct_callsite_index import (
     DecodedDirectCallsiteIndexStats8616,
     DecodedFarCallTarget8616,
     DirectCallTargetResolver8616,
+    build_boundary_direct_callsite_index_8616,
     decoded_callsite_index_for_boundary_8616,
     registered_decoded_callsite_index_8616,
 )
@@ -5923,6 +5924,23 @@ class _DeclaredRetryWork8616:
         return result
 
 
+def _collection_index_8616(
+    project: object, boundary: ExactFunctionRangeBoundary8616,
+    resolver: DirectCallTargetResolver8616, universal_only: cython.bint,
+) -> DecodedDirectCallsiteIndex8616:
+    """Keep speculative edges local while respecting an existing bound census."""
+    if (
+        universal_only and boundary.conditional_edges
+        and registered_decoded_callsite_index_8616(project, boundary.addr) is None
+    ):
+        return build_boundary_direct_callsite_index_8616(
+            boundary, direct_target_resolver=resolver, retain=False,
+        )
+    return decoded_callsite_index_for_boundary_8616(
+        project, boundary, direct_target_resolver=resolver,
+    ).index
+
+
 def collect_entry_domain_call_preservations_8616(
     project: object,
     artifact: IRFunctionArtifact,
@@ -5939,6 +5957,8 @@ def collect_entry_domain_call_preservations_8616(
     Universal consumers cannot use a caller-specific binding. They retain
     the full first-pass census, including every unresolved call, without
     requesting conditional evidence they would reject at consumption.
+    A universal check on provisional switch edges cannot publish them
+    as the caller boundary for later project-wide lookups.
 
     Returns one typed record per CALL instruction in the artifact; callers
     that cannot produce a complete chain keep their default refusal. The
@@ -5983,9 +6003,7 @@ def collect_entry_domain_call_preservations_8616(
         return _budget_exhausted_call_records_8616(
             artifact, boundary, calls,
         )
-    index = decoded_callsite_index_for_boundary_8616(
-        project, boundary, direct_target_resolver=direct_target_resolver,
-    ).index
+    index = _collection_index_8616(project, boundary, direct_target_resolver, universal_only)
     decoded_by_addr = _decoded_instruction_map_8616(boundary)
     if direct_evidence_deadline_expired_8616(project):
         return _budget_exhausted_call_records_8616(
