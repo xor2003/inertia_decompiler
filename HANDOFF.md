@@ -304,11 +304,12 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. Borland long_shift main 0x223e retains 8/13 calls. See gp77/bc-after.json
-   and gp77/records. Use gp43/pair.py with the bc31-small inputs. 0x234d
-   now passes at 19917. Measure the first exhaustion at 0x2371 using the
-   8.60 s projection. The whole cell still fails postprocess at 0x2212
-   and Alias at 0x223e. Earlier blockers include
+2. GP78 Borland long_shift main 0x223e. Standalone gp78/records shows
+   8/13 calls. gp78/installed.json reaches 0x234d in 17226 local units
+   and exhausts at 0x2371. Compare the 8.36 s projection with the clean
+   serial worker. Identical binary, but 0x2286 lacks a bound 0x2253
+   proof there (APPLICATION_EMPTY). Postprocess still fails at 0x2212.
+   Earlier blockers include
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:

@@ -11891,3 +11891,36 @@ The GP76 row trace groups partial inputs only. Matching registers,
 temporaries and known bytes cannot establish complete transfer identity.
 Scoped lint and ty retain 19 and 498 diagnostics. No broad gates.
 DOS and failure artifacts under .cache/gp77-dos.
+
+### GP78 Nested universal leaf exits, 31 December 2026
+
+8659ad2aa allows a nested leaf to reuse scratch exits only after the
+ordinary census has materialized all its rows. Require the same outer CALL
+object, live SS/SP/IP frame, universal closure, input state, source and
+effect owners. Recheck the inner store slice against the current manifest,
+including overwritten bytes. The ordinary path still authenticates the
+nested call, checks fetched bytes and reconciles the returns. A changed
+entry runs the callee again. No limits changed.
+
+Borland LONGSHFT.EXE main 0x223e, compiled projection 8.36 s. Local work
+at 0x234d fell from 19917 to 17226 with all 3136 rows materialized and
+zero failures. Shared work fell from 91293 to 81885. First local exhaustion
+remains 0x2371 (20041/20000, shared 101926/128000, 2894 raw, normalized,
+classified and materialized, zero row failures). The selector still
+reports cs_unbound at 0x2265. No new matrix credit.
+
+The standalone collector confirmed 8/13 calls. The declared DOS suite
+used identical LONGSHFT.EXE bytes but failed decompilation in 69.82 s.
+At 0x223e the scoped CFG reported APPLICATION_EMPTY. Its first jump refusal
+at 0x2286 lacked a bound proof for 0x2253. Jump counts were 55/13/13/0/13.
+Four tail failures remain, first unresolved 0x2212 (postprocess).
+BITNBR passed unconditionally (255/255), with all three negative controls
+detected (return 254, store 2, branch 2).
+
+Evidence under .cache/agent-tool-output/cov-1224/gp78 and .cache/gp78-dos.
+Source tests 149 passed. Compiled run 302 passed and one test double
+failed on the new caller keyword. After updating the refusal double,
+303 passed (installed-final). Scoped lint and ty retain 19 and 498
+diagnostics. No broad gates. Compare installed.json and records with
+the worker's actual proof consumption before attributing the difference
+to a producer. replay2 is a source-only diagnostic stopped at 0x2371.

@@ -264,7 +264,7 @@ def test_nested_leaf_replays_bytes_already_protected_by_caller(monkeypatch: pyte
         assert binding(instruction, dict(registers), memory.copy())
         assert len(simulations) == 5
 
-        def refuse(ctx, proof, seed):
+        def refuse(ctx, proof, seed, *, caller=None, instruction=None):
             return owner.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
 
         monkeypatch.setattr(owner, "_callee_effects_8616", refuse)
