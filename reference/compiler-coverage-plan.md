@@ -30,6 +30,27 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP105 Native facts for standalone scoped calls, 31 December 2026
+
+1e1554e8c opens a native import request inside each scoped lowering
+and scoped validation walk. Existing outer owners such as the CLI keep
+their session. Standalone walks release facts on exit. The dependency
+traversal, source rebinding, validation checks and deadlines stay intact.
+
+The lifetime control failed before (6.05 s), then passed in source
+(6.30 s) and installed (6.96 s). On the declared CALL fixture the median
+of five separate validation walks fell from 402.335 to 209.600 ms.
+25 native call tests passed in 57.88 s and 28 native fact controls in
+3.35 s including callback mutation. The same scoped lint and ty debt
+remains (30 and 21 diagnostics after location normalization). Logs and
+probes under .cache/agent-tool-output/cov-1224/gp105.
+
+SIMPLE 0x2291 still exits 4 (113.31 s), losing the third observation.
+See GP105 in known issues for timing and repeated body checks. BITNBR
+bitfield_neighbors@msc51-small passed full_program unconditional in
+.cache/gp105-dos. DOS returned 255 for both builds and behavior_failed
+for all three controls (return 254, store 2, branch 2).
+
 ### GP104 One dependency request for recovered calls, 31 December 2026
 
 f3d28d5c9 opens the existing declared dependency traversal after a

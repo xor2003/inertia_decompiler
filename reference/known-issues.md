@@ -12502,3 +12502,29 @@ collections, recording the owning call sites and boundary generations.
 Check whether a caller already owns a validated summary for the same
 observation before changing traversal scope or cache reuse. No budget
 increase, expired receipt reuse or suppression of failed validations.
+
+### GP105, 31 December 2026, standalone scoped validation and SIMPLE
+
+The 63 s diagnostic probe in gp105/blbefore-times correlates the
+baseline, _structuring_codegen_8616 before and after observations
+with the same codegen, root and fingerprint prefix. Four passes ran
+between baseline and the per-pass pair. Equal fingerprints do not
+prove equal authority. An experimental traversal around each summary
+still lost the third observation. Neither diagnostic timeout counts
+as acceptance and no traversal extension was shipped.
+
+1e1554e8c helps direct probes and unit tests. The CLI already owned a
+native request. GP99 launch returned 4 in 113.31 s versus 108.95 s
+in GP104. No CLI speedup claimed. The third collection lost all five
+inputs 2.27 s past deadline. Postprocess reported 0x229b missing.
+Partial C retains classify(7), sum_to(6), switch_fold(2), classify(-4)
+and classify(0) as scalar calls. Both stages failed.
+
+Next check gp105/net.py. Each single-site walk (214 and 215 ms) called
+net_sp_delta_for twice and checked the body twice, first through
+_scoped_position_evidence_8616 and again in call_deltas_for. Consider
+consuming the validated map for the selected site when both offered
+scope objects exactly match the retained binding. Keep distinct offered
+scopes independently verified, all physical CALL checks, the original
+failure distinctions and mutation controls. Measure on multiple sites
+before inferring an end-to-end effect.
