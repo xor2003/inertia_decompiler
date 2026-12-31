@@ -12603,3 +12603,19 @@ Next isolate the postprocess pre-validation stack priming and its
 bound argument consumer. Track the new authority deadline at each entry
 and the exact first refusal. Preserve hard errors and the GP108 partial
 snapshot. Keep the original 20 s opt-in budget and 120 s timeout.
+
+### GP109, 31 December 2026, fifth CALL expires while reopening
+
+With the GP99 budgets SIMPLE took 3.45 s from first universal refusal
+to successful rescue (GP108 final 6.05 s). The third summary at 98178.73
+hit after live checks with no invalid markers. The regenerated source
+materialized 5/5 at 98198.46. Structuring stayed conditional. The later
+consumer reached 4/5 plans before 0x22cd refused with context_expired
+at 98211.54. Exit 4, 86.20 s, partial C still preserves all five scalar
+calls. This timing is not acceptance.
+
+Next measure duplicate proofs between revalidate_entry_stack_pointer_capture_8616
+and _collect_plans_8616 on an unchanged scoped lowering. A same-walk
+reuse must preserve actual source and authority identities, expiry,
+physical call and operand checks, mutation controls and the independent
+next walk. No new deadline. Keep GP108 partial diagnostics.

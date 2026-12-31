@@ -30,6 +30,27 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP109 Build one scoped overlay per proof request, 31 December 2026
+
+5c4a07472 bounds the coordinate, caller and complete-set checks of one
+rescue in the existing dependency and native import scopes. Nothing
+extends the rescue deadline. Refuse a context that expires on the final
+check and retain EXPIRED to prevent another attempt on the same source.
+
+Both controls failed before (6.83 s) and passed in source (6.54 s)
+and installed (7.38 s). Native selection 26 passed in 54.18 s. Scoped
+lint passed. ty still reports six diagnostics in scoped_call_overlay.py
+(previously seven). The declared fixture's two direct overlay builds
+took 116.1 and 115.2 ms before, 55.4 and 55.7 ms after. See
+.cache/agent-tool-output/cov-1224/gp109 for the probes and logs.
+
+SIMPLE now reaches the third summary with live proof, but remains
+conditional at structuring. Later replay expired at the fifth CALL
+(exit 4 in 86.20 s). See GP109 in known issues. BITNBR passed
+full_program unconditional in .cache/gp109-dos with 255 for both DOS
+executables. Return (254), store (2) and branch (2) each produced
+behavior_failed.
+
 ### GP108 Source-only structuring replay, 31 December 2026
 
 3a8dcf295 asks Lowering to check a replaced scoped source on the
