@@ -30,6 +30,25 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP98 Renewing call evidence on a new projection, 31 December 2026
+
+20b147b7b independently rebuilds expired call bindings for a new
+SSA projection of the same declared caller. The old positions constrain
+the wrapper layout. Only the new solve supplies evidence. The same
+artifact, a disabled rescue or a changed projection outside the chain
+cannot renew an expired proof. The focused test advances the clock
+instead of sleeping. Installed Cython ran 23 selected tests in 27.63 s.
+
+Borland SIMPLE main 0x2291 now rematerializes 5/5 calls after regeneration
+and revalidates their bindings. Partial C matches the five source calls
+and their scalar inputs. Structuring validation still fails and
+postprocess remains conditional. No cell promotion. See GP98 in
+[known issues](known-issues.md) for the timing and next reproducer.
+
+The GP98 MS C 5.1 small BITNBR round trip under `.cache/gp98-dos/`
+passed unconditional full-program proof and returned 255/255. Return,
+store and branch controls all failed comparison (254, 2 and 2).
+
 ### GP96–97 Conditional stack inputs across regeneration, 31 December 2026
 
 c750aaf41 records the incoming and returned SP of each completed

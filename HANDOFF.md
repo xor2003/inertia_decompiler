@@ -325,9 +325,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    Main now projects all three stack inputs. Inspect gp96-dos main
    partial_payload and the first scalar call at 0x2018. It reads
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
-   still needs the other eleven results. GP97 also closes the scoped
-   regeneration xfail within budget. Borland SIMPLE 0x2291 still
-   fails beyond that deadline. See GP96–97 in known-issues.md.
+   still needs the other eleven results. GP98 restores all five
+   scalar calls after expiry and regeneration in Borland SIMPLE
+   0x2291. Structuring still fails. Isolate its first invalid
+   snapshot per GP98 in known-issues.md before another replay.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

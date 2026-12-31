@@ -12278,3 +12278,37 @@ completes 51.49 s after the first, outside the old authority's lifetime.
 Binding validation still refuses. Isolate expired-publication
 regeneration before another full replay. Preserve the expiration and
 unrecorded-publication refusal controls.
+
+### GP98, 31 December 2026, SIMPLE reproduces all five calls after regeneration
+
+`20b147b7b` addresses the late regeneration refusal from GP97.
+The focused test
+`tests/lowering/test_scoped_call_rescue_regeneration_contract.py::test_expired_publication_requires_an_independent_rescue`
+failed before the repair (6.39 s) when the expired capture left an
+unowned SP read. It now passes (9.11 s with controls). The test advances
+the monotonic clock by 61 seconds, checks that the old artifact and
+zero budget cannot revive the overlay, and requires distinct new
+bindings and clean validation. Scoped lint passed. The seven ty
+diagnostics on the two production modules are unchanged. No broad gates.
+
+The GP97 executable, declared input, 120 s function timeout and
+20 s opt-in rescue budget were unchanged. See
+`.cache/agent-tool-output/cov-1224/gp98/bl-{times,out,err}`.
+The command took 132.29 s overall and exited 4. The first materialization
+of 5/5 at 91232.28 was followed by a new 5/5 at 91284.17 and a valid
+binding check at 91287.60. The partial C for 0x2291 contains calls
+to 0x2212(7), 0x223a(6), 0x225a(2), 0x2212(0xfffc) and 0x2212(0),
+matching classify, sum_to, switch_fold and both additional classify
+calls in examples/msc6_constructs/simple_control.c. The source digest
+matches first16.json.
+
+The structuring guard reports five invalid and five missing call inputs.
+Postprocess is conditional. At 91308.93, capture republication reports
+source_changed, followed by the universal callee_stack_effect_unproven
+at 0x22b1 and rescue-unavailable. The wall times exceed the lifetime
+of the second overlay by the final recheck. Do not infer that this
+caused the earlier structuring discrepancy. Isolate the first failed
+structuring snapshot with a clock-controlled validation test before
+another function replay. In particular, measure the live proof work
+between TV collections, even when a collection itself reports 0.02 s.
+Do not extend the deadline or revive an expired same-source binding.
