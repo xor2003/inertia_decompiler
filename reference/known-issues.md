@@ -12861,3 +12861,9 @@ source digest, exact partition, ordered slots and current premises
 before using it. Do not attach the additional edges to the singleton
 invocation or to the unconditional Function graph. Check the new
 emitted function with the GP128 DOS vectors and full-program controls.
+
+GP133. SIMPLE at 0x225a still emits only the observed in-range arm.
+Clinic converted six blocks in gp133/probe-times.ail while the guarded
+graph has eight. The frontend must bind the full private partition and
+consume the replayed terminal table index before structuring. Recheck
+all six GP128 DOS inputs and preserve the separate invocation proof.

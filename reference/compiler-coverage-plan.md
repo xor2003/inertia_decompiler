@@ -30,6 +30,25 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP133 Terminal register values for guarded dispatch, 31 December 2026
+
+d883759fd and 4a464c171. The guard distinguishes the compared word
+from the register addressing the table after scaling and exchange.
+Each native transfer contributes its actual terminal table index.
+Only a complete sequence of distinct word values supplies dispatch_keys.
+A missing, duplicate or oversized value withholds the keys even when
+the targets are known. No key is inferred from a slot number.
+
+Installed --switch-entry-guard recorded BX values 0,2,4,6 for SIMPLE
+(2.77 s), and 0 through 22 in steps of two for GP85 DENSW (7.22 s)
+whose guard uses AX. Frozen DENSW still refuses dispatch_target_unknown
+without keys (5.26 s). Scoped lint and ty passed, 150 Cython tests and
+10 installed tests passed with one third-party deprecation warning.
+Receipts under .cache/agent-tool-output/cov-1224/gp133/ax-*.json.
+The GP128 probes rebuilt retained C under DOS. MS C matched 6/6 and
+Borland matched 4/6. Clinic still consumes the observed target alone.
+No acceptance change.
+
 ### GP131–132 Native graph for conditional switch dispatch, 31 December 2026
 
 f2d33a265 and 3c0ac4dd8. The GP129 --switch-entry-guard projection
