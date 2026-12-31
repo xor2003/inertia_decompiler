@@ -6146,7 +6146,7 @@ _CALLEE_LOAD_SOLVER_8616 = invocation_feasible_scope_8616
 _CALLEE_LOAD_BINDER_8616 = _native_block_bound_8616
 
 
-def _callee_load_binding_owned_8616(ctx: _PathCensusContext8616) -> bool:
+def _feasibility_binding_owned_8616(ctx: _PathCensusContext8616) -> bool:
     """Require the owned, non-observable feasibility path for binding reuse."""
     return (
         invocation_feasible_scope_8616 is _CALLEE_LOAD_SOLVER_8616
@@ -6156,11 +6156,11 @@ def _callee_load_binding_owned_8616(ctx: _PathCensusContext8616) -> bool:
     )
 
 
-def _retain_callee_load_bindings_8616(
-    ctx: _PathCensusContext8616, pairs: list[tuple[IRBlock, IRBlock]], owned: bool,
+def _retain_feasibility_bindings_8616(
+    ctx: _PathCensusContext8616 | None, pairs: list[tuple[IRBlock, IRBlock]], owned: bool,
 ) -> None:
-    """Pin only complete frozen pairs already compared for this census's LOAD map."""
-    if not owned or not pairs or not _callee_load_binding_owned_8616(ctx):
+    """Pin only complete frozen pairs already compared for the current feasibility maps."""
+    if ctx is None or not owned or not pairs or not _feasibility_binding_owned_8616(ctx):
         return
     ctx.work_units += len(pairs)
     for block, twin in pairs:
@@ -6190,7 +6190,7 @@ def _callee_feasible_scope_8616(
         terminal = blocks[next(iter(returns))]
         if terminal.instrs and type(terminal.instrs[-1].addr) is int:
             native = ctx.native_blocks.get(artifact.function_addr, {})
-            owned = _callee_load_binding_owned_8616(ctx)
+            owned = _feasibility_binding_owned_8616(ctx)
             pairs = [
                 (block, twin)
                 for block in iter(artifact.blocks)
@@ -6250,7 +6250,7 @@ def _callee_feasible_scope_8616(
                 ),
             )
             ctx.work_units += feasible.work_units
-            _retain_callee_load_bindings_8616(ctx, pairs, owned)
+            _retain_feasibility_bindings_8616(ctx, pairs, owned)
             failure = _callee_resource_failure_8616(ctx)
             if failure is not None:
                 return failure
@@ -7247,6 +7247,7 @@ def _feasibility_call_rows_8616(
     *, call_cut: kb_owner_8616.Real16CallCutRequest8616 | None = None,
     prefix_blocks: Collection[int] = frozenset(),
     load_rows: dict[int, tuple[IRInstr, IRInstr]] | None = None,
+    binding_context: _PathCensusContext8616 | None = None,
 ) -> dict[cython.longlong, tuple[IRBlock, IRInstr]]:
     """Bind each candidate block once for the current LOAD and CALL maps.
 
@@ -7265,6 +7266,8 @@ def _feasibility_call_rows_8616(
     )
     if not calls_needed and load_rows is None:
         return {}
+    owned = binding_context is not None and _feasibility_binding_owned_8616(binding_context)
+    pairs: list[tuple[IRBlock, IRBlock]] = []
     calls: dict[int, tuple[IRBlock, IRInstr]] = {}
     for address in dangerous:
         block = blocks[address]
@@ -7280,11 +7283,14 @@ def _feasibility_call_rows_8616(
         count = len(block.instrs) if stop is None else _native_prefix_count_8616(block, stop)
         if count is None:
             continue
+        if owned and stop is None:
+            pairs.append((block, twin))
         for row, native_row in zip(block.instrs[:count], twin.instrs[:count], strict=True):
             if load_rows is not None and row.op == "LOAD":
                 load_rows[id(row)] = (row, native_row)
             elif calls_needed and row.op == "CALL" and operator.ne(row.addr, callsite_addr):
                 calls[id(row)] = (block, row)
+    _retain_feasibility_bindings_8616(binding_context, pairs, owned)
     return calls
 
 
@@ -8710,7 +8716,7 @@ def _census_invocation_8616(
     call_cut = _prefix_feasibility_request_8616(prefix)
     call_rows = _feasibility_call_rows_8616(
         blocks_by_addr, cast("Mapping[int, IRBlock]", native), dangerous, callsite_addr, call_cut=call_cut,
-        prefix_blocks=truncated, load_rows=load_rows,
+        prefix_blocks=truncated, load_rows=load_rows, binding_context=ctx,
     )
 
     call_binding = _feasibility_call_handler_8616(ctx, artifact, boundary, call_rows)

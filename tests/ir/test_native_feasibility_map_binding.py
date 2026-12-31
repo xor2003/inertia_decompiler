@@ -196,3 +196,35 @@ def test_callee_load_binding_reuses_only_exact_unobserved_pairs(tmp_path, monkey
     assert domain._bind_path_block_before_transfer_8616(
         ctx, artifact, block, None
     ) is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
+
+
+@pytest.mark.parametrize("control", ["whole", "cut", "observed", "changed"])
+def test_caller_binding_requires_a_complete_owned_comparison(tmp_path, monkeypatch, control):
+    """An invocation map can donate a complete pair, never an unchecked suffix."""
+    from inertia.ir import real16_invocation_domain as domain
+
+    ctx, proof = world(tmp_path, SHARED)
+    artifact = proof.callee.coverage.artifact
+    blocks = {b.addr: b for b in artifact.blocks}
+    block = next(b for b in blocks.values() if any(row.op == "LOAD" for row in b.instrs))
+    native = ctx.native_blocks[artifact.function_addr]
+    if control == "changed":
+        native[block.addr] = replace(native[block.addr], instrs=())
+    if control == "observed":
+        original = domain.invocation_feasible_scope_8616
+        monkeypatch.setattr(domain, "invocation_feasible_scope_8616", lambda **kw: original(**kw))
+    cuts = {block.addr} if control == "cut" else set()
+    twin = native[block.addr]
+    domain._feasibility_call_rows_8616(
+        blocks, native, {block.addr}, block.instrs[-1].addr, prefix_blocks=cuts,
+        load_rows={}, binding_context=ctx,
+    )
+    assert ((id(twin), id(block), None) in ctx.binding_verdicts) == (control == "whole")
+    if control == "whole":
+        before = ctx.work_units
+        assert domain._bind_path_block_before_transfer_8616(ctx, artifact, block, None) is None
+        assert ctx.work_units == before + 1
+        native[block.addr] = replace(twin, instrs=())
+        assert domain._bind_path_block_before_transfer_8616(
+            ctx, artifact, block, None,
+        ) is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN
