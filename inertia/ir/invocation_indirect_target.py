@@ -23,10 +23,13 @@ import cython
 
 from inertia.frontend.x86_16.declared_function_entry import DeclaredFunctionEntryAdmission8616
 from inertia.frontend.x86_16.frontend_direct_callsite_index import DecodedDirectCallsite8616
+from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
+from inertia.frontend.x86_16.frontend_switch_inventory import collect_switch_inventory_8616
 from inertia.semantics.direct_near_call_target_binding import prove_direct_near_call_target_binding_from_decoded_8616
 
 from . import real16_edge_feasibility8616 as edges
 from . import real16_invocation_domain as census
+from . import real16_nested_return as nested
 from . import vex_import as importer
 from .core import IRBlock, IRFunctionArtifact, IRValue
 from .real16_fused_caller_prefix import FusedCallerPrefix8616
@@ -38,7 +41,9 @@ from .vex_import import IRImportRefusalReason8616, _block_to_ir
 @cython.ccall
 def _producers() -> tuple[object, ...]:
     """Reuse existing native-import and scalar-effect producer inventories."""
-    return (_block_to_ir, *importer._native_import_producers_8616(), *census._fused_callee_producers_8616())
+    return (collect_switch_inventory_8616, exact_function_range_boundary_8616,
+            nested.cross_chained_probe_8616, nested._probe_return_surface_8616, nested._probe_boundary_8616,
+            nested._frame_holds_continuation_8616, _block_to_ir, *importer._native_import_producers_8616(), *census._fused_callee_producers_8616())
 
 
 _CANONICAL_PRODUCERS = _producers()
@@ -171,7 +176,7 @@ def _discover_declared(
     )
     specification = admission.spec
     head = (specification.entry_segment << 4) + specification.entry_offset
-    walked = _walk(ctx, head, state)
+    walked = _walk(ctx, head, state, admission)
     if walked is None:
         return None
     return _seal_declared_8616(
@@ -254,13 +259,14 @@ def _walk_sealed_8616(
 @cython.ccall
 def _walk(
     ctx: census._PathCensusContext8616, head: cython.longlong, state: census._PathState8616,
+    admission: DeclaredFunctionEntryAdmission8616 | None = None,
 ) -> tuple | None:
     """Visit a bounded unique native path, preserving all scalar/store checks.
 
     Returns ``(head, block, target, spans)`` at the first pending indirect
     terminal whose destination the live state determines, else ``None``.
-    Every visited block must end in a ``CJMP``/``JMP`` the state resolves, so
-    the path to the pending terminal is unique and carries no CALL.
+    Only declared entries may cross a verified probe. Every successor must
+    be unique under the live state, including the probe's return frame.
     """
     native: object
     visited: set[cython.longlong] = set()
@@ -274,20 +280,20 @@ def _walk(
         if native is None:
             return None
         block, pending = _discovery_block(native)
-        if not _supported_block(block):
+        if not _supported_block(block, admission is not None):
             return None
         terminal = block.instrs[-1]
-        ctx.callsite_addr = terminal.addr
-        if census._census_block_bytes_8616(ctx, block, stop_after=None) is not None:
-            return None
         artifact = IRFunctionArtifact(head, (block,))
-        ctx.native_blocks[head] = {block.addr: block}
-        prefix = census._prepare_ordinary_path_block_8616(ctx, artifact, block, state, None)
-        if not isinstance(prefix, FusedCallerPrefix8616):
+        transfer = _transfer_discovery_block(ctx, artifact, block, state)
+        if transfer is None:
             return None
-        result = census._resume_path_block_8616(ctx, artifact, block, prefix, None)
-        if isinstance(result, census.Real16InvocationFailure8616):
-            return None
+        prefix, result = transfer
+        if terminal.op == "CALL":
+            resumed = _declared_probe_return(ctx, artifact, block, admission)
+            if resumed is None:
+                return None
+            current, state = resumed
+            continue
         spans.update(ctx.machine_bytes)
         target = _target(block, prefix)
         if type(target) is not int:
@@ -317,11 +323,88 @@ def _discovery_block(native: object) -> tuple[IRBlock, cython.bint]:
     return block, pending
 
 
-def _supported_block(block: IRBlock) -> cython.bint:
+def _transfer_discovery_block(
+    ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact,
+    block: IRBlock, state: census._PathState8616,
+) -> tuple[FusedCallerPrefix8616, census._PathState8616] | None:
+    """Execute the native rows and retain the terminal state for target evaluation."""
+    ctx.callsite_addr = block.instrs[-1].addr
+    if census._census_block_bytes_8616(ctx, block, stop_after=None) is not None:
+        return None
+    ctx.native_blocks[artifact.function_addr] = {block.addr: block}
+    prefix = census._prepare_ordinary_path_block_8616(ctx, artifact, block, state, None)
+    if not isinstance(prefix, FusedCallerPrefix8616):
+        return None
+    result = census._resume_path_block_8616(ctx, artifact, block, prefix, None)
+    if isinstance(result, census.Real16InvocationFailure8616):
+        return None
+    return prefix, result
+
+
+def _declared_probe_return(
+    ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact, block: IRBlock,
+    admission: DeclaredFunctionEntryAdmission8616 | None,
+) -> tuple[int, census._PathState8616] | None:
+    """Use all conditional arms for decoding only. Replay the actual near return."""
+    terminal = block.instrs[-1]
+    registers, memory = ctx.callsite_call_state, ctx.callsite_memory
+    if admission is None or type(registers) is not dict or memory is None or type(terminal.addr) is not int:
+        return None
+    spec = admission.spec
+    inventory = collect_switch_inventory_8616(
+        ctx.project, entry=artifact.function_addr, region_start=spec.range_start,
+        region_end=spec.range_end, selector=ctx.selector,
+    )
+    if inventory.failure is not None:
+        return None
+    boundary = exact_function_range_boundary_8616(
+        ctx.project, spec.range_start, spec.range_end, conditional_edges=inventory.inventory.conditional_edges,
+    )
+    if boundary is None:
+        return None
+    encoded = ctx.machine_bytes.get(terminal.addr)
+    if not encoded:
+        return None
+    successor = terminal.addr + len(encoded)
+    if not spec.range_start <= successor < spec.range_end:
+        return None
+    state = census._PathState8616(cast(dict[str, int], registers), memory, ctx.callsite_direction)
+    # The walk protects the entire image from new stores. Initial declared
+    # data (including the table) can legitimately lie in that image. For
+    # this read-only crossing check it against the declared code extent
+    # and the helper bytes added by the helper census. Reject any store.
+    protected = ctx.manifest
+    before = ctx.checked_stores
+    ctx.work_units += len(ctx.machine_bytes) + 1
+    if census._census_resource_failure_8616(ctx) is not None:
+        return None
+    # A later call can reuse an already censused helper. Its bytes must
+    # remain protected even if the helper census does not add them again.
+    fetched = {(addr, len(data)) for addr, data in ctx.machine_bytes.items()}
+    fetched.add((spec.range_start, spec.range_end - spec.range_start))
+    ctx.manifest = fetched
+    try:
+        failure = nested.cross_chained_probe_8616(
+            ctx, boundary, artifact, block, terminal, state.registers, memory, ctx.callsite_direction, state,
+        )
+    finally:
+        ctx.manifest = protected
+    if failure is not None or ctx.checked_stores != before:
+        return None
+    ctx.callsite_call_state = None
+    ctx.callsite_memory = None
+    ctx.callsite_direction = None
+    return successor, state
+
+
+def _supported_block(block: IRBlock, declared: bool = False) -> cython.bint:
     """Never skip an unsupported effect or silently cross another call."""
+    if not block.instrs or any(row.op == "CALL" and i + 1 < len(block.instrs) for i, row in enumerate(block.instrs)):
+        return False
+    if block.instrs[-1].op == "CALL":
+        return declared and not block.refusals
     return bool(
-        block.instrs and block.instrs[-1].op in ("CJMP", "JMP")
-        and not any(row.op == "CALL" for row in iter(block.instrs))
+        block.instrs[-1].op in ("CJMP", "JMP")
         and all(item.kind is IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING for item in iter(block.refusals))
     )
 
@@ -368,7 +451,7 @@ def _seal(
     if ctx.failures or operator.ne(ctx.classified_facts, ctx.materialized_facts):
         return None
     return InvocationIndirectTarget8616(
-        invocation, decoded_call, head, block.addr, terminal.addr, target, tuple(sorted(tuple(spans.items()))),
+        invocation, decoded_call, head, block.addr, terminal.addr, target, tuple(sorted(spans.items())),
     )
 
 

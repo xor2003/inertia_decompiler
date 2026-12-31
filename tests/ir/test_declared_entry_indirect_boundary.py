@@ -344,3 +344,34 @@ def test_declared_conditional_boundary_is_the_retained_extent_edge() -> None:
     assert boundary.conditional_edges == resolved.boundary.conditional_edges
     # Premise-free extents and foreign functions are not declared conditional boundaries.
     assert declared_conditional_boundary_8616(project, 0x1020) is None
+
+
+@pytest.mark.parametrize("control", ["valid", "changed_helper", "missing_table", "helper_overlay"])
+def test_probe_before_declared_switch_requires_a_verified_return(control: str) -> None:
+    """A real helper can precede a dispatch only under frame, byte and table evidence."""
+    probe = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
+    if control == "changed_helper":
+        probe = b"\x90" + probe[1:]
+    project, boot, old, _, module, digest = _switch_world(2, probe=probe)
+    base = _switch_admission(boot, old, module, digest, 2, table=control != "missing_table")
+    memory = base.spec.memory
+    if control == "helper_overlay":
+        memory = (DeclaredEntryMemory8616(0x1100, b"\x90"), *memory)
+    spec = replace(
+        base.spec, entry_offset=0x304, range_start=0x1304, memory=memory,
+        native_sha256=hashlib.sha256(module[0x304:0x339]).hexdigest(),
+    )
+    admission = admit_declared_function_entry_8616(
+        spec, source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert admission.complete
+    result = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    if control != "valid":
+        assert result is None
+        return
+    assert result is not None and result.indirect_target is not None
+    assert result.indirect_target.target == 0x1323
+    assert dict(result.indirect_target.native_spans)[0x1100] == probe[:1]
+    assert result.boundary.conditional_edges == (
+        ConditionalIndirectEdge8616(DISPATCH_BLOCK, DISPATCH_INSTRUCTION, 0x1323),
+    )
