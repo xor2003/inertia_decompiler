@@ -30,6 +30,25 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP126 Preserve completed worker failures, 31 December 2026
+
+A failed harness decompilation now reports up to eight final unresolved
+workers under diagnostics.decompile_recovery.worker_failures. Each
+record links to the attempt-relative JSON and keeps the address, elapsed
+time and bounded causes. Omitted and unreadable records have separate
+counts. Only the current report's immediate attempt directories are
+considered. The acceptance classifier never consumes these diagnostics.
+
+Borland branches_loops without a declaration timed out in 127.48 s
+(.cache/gp126-dos) after 0x140a had already refused in 1.50 s.
+A fresh strict run (.cache/gp126b-dos) failed decompilation in 93.43 s.
+Both ran the original under DOS (255), neither reached a rebuild.
+The second report identifies 0x140a and 0x1441. Replaying the final
+diagnostic projection on that report takes 0.08 s including startup
+and also identifies 0x1461 as the caller dependency. Scoped lint and
+ty passed. Result, runner and suite tests passed 116/116 in 28.41 s.
+Evidence under .cache/agent-tool-output/cov-1224/gp126.
+
 ### GP125 Keep the CFG flag policy through final validation, 31 December 2026
 
 60ed3df1d. SIMPLE 0x2291 recovered the same five call arguments,

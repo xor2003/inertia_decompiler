@@ -330,6 +330,8 @@ minute, red test, fix at the owning layer, green test, then the cell.
    scalar bindings in 37.08 s. DOS and mutation controls pass for
    conditional Borland SIMPLE and unconditional MS C BITNBR. See
    GP125 in the plan. Preserve budgets and pursue unconditional proof.
+   For strict Borland SIMPLE use the GP126 three-call reproducer
+   in reference/known-issues.md before repeating the full run.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

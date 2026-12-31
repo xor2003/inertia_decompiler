@@ -12802,3 +12802,22 @@ See gp125/verified-times for successful republishing and five valid
 bindings through CLI finish, and gp125/fixed for the 151-test run.
 SIMPLE still depends on declared entry premises. Keep its conditional
 result separate from unconditional acceptance. Broader gates pending.
+
+### GP126 Borland SIMPLE strict switch dependency
+
+Without a declaration the load base is 0x1100. The terminal jump in
+0x1430 needs a selector window. The entry proof reaches block 0x1417,
+whose last IR operation is MOV. The native transfer at 0x1419 is an
+indirect near jump through CS. Establish the guarded table and incoming
+selector before using its targets. Keep an unknown table unproved.
+The same input's main (0x1441) fails call preservation at 0x1461.
+The following probe takes 2.41 s and exits 4. The first two callees
+prove return SP delta 2. The third refuses boundary_missing. The GP125
+declared result does not supply a premise for this check.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m tools.dev.repro_near_call_stack_effect \
+  .cache/gp126-dos/branches_loops-bc31-small/case-000/SIMPLE.EXE --linear-base 0x1100 \
+  --call 0x144b 0x144e 0x13c2 --call 0x1456 0x1459 0x13ea --call 0x1461 0x1464 0x140a \
+  --out .cache/gp126-near-replay.json
+```
