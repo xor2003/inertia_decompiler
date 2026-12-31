@@ -213,10 +213,17 @@ def _authority_is_current_8616(
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
 ) -> cython.bint:
-    """Reprove the retained authority variant against the current source."""
+    """Use the capture checked in this walk or reprove a distinct authority."""
     position: object
     authority = marker.authority
     if type(authority) is ScopedCallPositionAuthority8616:
+        # The capture observer has already re-proved every use against this
+        # source and scope in this walk. Equality alone cannot share evidence.
+        if (scoped_context is not None and scoped_context is authority.result.context
+                and scoped_caller_scope is authority.result.caller_scope and source is authority.result.artifact):
+            for checked in capture.uses:
+                if checked is authority:
+                    return not scoped_context.expired_8616
         return (authority.is_current_for(
             source, scoped_context=scoped_context,
             scoped_caller_scope=scoped_caller_scope,

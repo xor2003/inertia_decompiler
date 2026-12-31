@@ -997,3 +997,46 @@ def test_contexts_that_are_not_this_owners_publications_stay_refused_after_a_reg
 
     assert consumed == []
     assert _wrappers(codegen) == wrappers
+
+
+def test_validator_authenticates_each_shared_authority_once_per_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both wrappers share their exact proof objects with the observed capture, never with a later walk."""
+    parts, _artifact, codegen, _calls, context, _domains = _lowered_world(0, two_calls=True)
+    caller = parts["caller_domain"]
+    checked = []
+    original = ScopedCallPositionAuthority8616.is_current_for
+
+    def observe(self, *args, **kwargs):
+        checked.append(id(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScopedCallPositionAuthority8616, "is_current_for", observe)
+    for _ in range(2):
+        checked.clear()
+        verdict = validate_scoped_call_stack_inputs_8616(
+            codegen, codegen.cfunc.statements, scoped_context=context, scoped_caller_scope=caller)
+        assert verdict.complete and verdict.materialized_count == 2
+        assert len(checked) == len(set(checked)) == 2
+
+
+def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Identity with a verified capture never extends the underlying proof deadline."""
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    overlay = retained_scoped_call_overlay_8616(codegen)
+    assert overlay is not None
+    clock = time.monotonic
+    original = ScopedCallPositionAuthority8616.is_current_for
+
+    def expire_after_check(self, *args, **kwargs):
+        valid = original(self, *args, **kwargs)
+        monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+        return valid
+
+    monkeypatch.setattr(ScopedCallPositionAuthority8616, "is_current_for", expire_after_check)
+    verdict = validate_scoped_call_stack_inputs_8616(
+        codegen, codegen.cfunc.statements, scoped_context=overlay.context,
+        scoped_caller_scope=overlay.caller_scope)
+    assert overlay.context.expired_8616
+    assert not verdict.complete and verdict.materialized_count == 0
