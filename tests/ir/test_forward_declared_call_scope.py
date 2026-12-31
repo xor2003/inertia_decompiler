@@ -150,19 +150,19 @@ def test_scoped_callee_native_copy_excludes_dead_blocks_but_censuses_their_bytes
     callee_census = domain._census_callee_bytes_8616
     copied = []
 
-    def census_callee(ctx, proof):
+    def census_callee(ctx, proof, consumed=None):
         nonlocal active
         active = True
         try:
-            result = callee_census(ctx, proof)
+            result = callee_census(ctx, proof, consumed)
             if result is None and 0x1050 in ctx.native_blocks:
                 copied.append(frozenset(ctx.native_blocks[0x1050]))
             return result
         finally:
             active = False
 
-    def select(callee, artifact):
-        chosen = selected_native(callee, artifact)
+    def select(callee, artifact, consumed=None):
+        chosen = selected_native(callee, artifact, consumed)
         if active and artifact.function_addr == 0x1050:
             selections.append(chosen)
             if omit_live and isinstance(chosen, frozenset):

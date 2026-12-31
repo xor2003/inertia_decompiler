@@ -312,3 +312,31 @@ def test_leaf_closure_refuses_table_change_during_native_import(monkeypatch):
     closure = prove_segment_effect_closure_8616(coverage, state)
     assert changed
     assert closure.failure is not None
+
+
+def test_indirect_byte_selection_after_consumption_keeps_every_raw_block(monkeypatch):
+    """Copying the full native surface needs no second control projection."""
+    from types import SimpleNamespace
+
+    from inertia.ir import real16_invocation_domain as domain
+
+    view, scope = _native_view()
+    source = view.source_artifact
+    coverage = prove_scoped_ir_boundary_coverage_8616(view.project, view.boundary, source, view)
+    state = build_x86_16_segment_state_artifact(source, scoped_view=view, invocation_scope=scope)
+    closure = prove_segment_effect_closure_8616(coverage, state)
+    assert closure.complete_for(scope)
+    consumed = domain._ConsumedCallBoundary8616(SimpleNamespace(callee=closure), None, None)
+    visits = []
+
+    def refuse(self, *args, **kwargs):
+        visits.append(self)
+        return None
+
+    monkeypatch.setattr(type(view), "cfg_projection_for", refuse)
+    select = domain._callee_selected_native_blocks_8616
+    assert select(closure, source, consumed) == frozenset(block.addr for block in source.blocks)
+    assert not visits
+    assert select(closure, source) is domain.Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    assert visits == [view]
+    assert not closure.complete_for(scope)

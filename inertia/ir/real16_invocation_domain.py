@@ -5545,6 +5545,7 @@ def _universal_callee_native_blocks_8616(
 
 def _callee_selected_native_blocks_8616(
     callee: SegmentEffectClosureResult8616, artifact: IRFunctionArtifact,
+    consumed: _ConsumedCallBoundary8616 | None = None,
 ) -> frozenset[int] | Real16InvocationFailure8616 | None:
     """Select scoped native blocks only under the callee's exact invocation authority."""
     projection: object
@@ -5556,6 +5557,16 @@ def _callee_selected_native_blocks_8616(
     scope = callee.state.invocation_scope
     if scope is None:
         return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
+    if consumed is not None and consumed.proof.callee is callee:
+        from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+
+        # The synchronous boundary just authenticated the indirect callee.
+        # Copy all raw rows here. This grants no reachable edges or returns:
+        # simulation independently replays the live projection before use.
+        if (type(view) is ScopedIndirectTargetView8616
+                and view.source_artifact is artifact and view.invocation_scope is scope
+                and view.boundary is callee.coverage.boundary and view.failure is None):
+            return frozenset(block.addr for block in artifact.blocks)
     projection = view.cfg_projection_for(scope)
     if projection is None or projection.source_artifact is not artifact:
         return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
@@ -5565,6 +5576,7 @@ def _callee_selected_native_blocks_8616(
 def _census_callee_bytes_8616(
     ctx: _PathCensusContext8616,
     proof: _BoundaryProof8616,
+    consumed: _ConsumedCallBoundary8616 | None = None,
 ) -> Real16InvocationFailure8616 | None:
     """Append a complete leaf callee's fetched bytes to the manifest.
 
@@ -5591,7 +5603,9 @@ def _census_callee_bytes_8616(
     if not isinstance(artifact, IRFunctionArtifact):
         return Real16InvocationFailure8616.CALLEE_WRITE_UNPROVEN
     callee_addr = artifact.function_addr
-    selected_blocks = _callee_selected_native_blocks_8616(callee, artifact)
+    selected_blocks = _callee_selected_native_blocks_8616(
+        callee, artifact, consumed if consumed is not None and consumed.proof is proof else None,
+    )
     if isinstance(selected_blocks, Real16InvocationFailure8616):
         return selected_blocks
     censused = callee_addr in ctx.censused_callees
@@ -7809,7 +7823,7 @@ def _apply_feasibility_callee_exit_8616(
     proof = consumed.proof
     settled = _settled_feasibility_callee_8616(ctx, proof, caller, instruction, state)
     if settled is None:
-        if _census_callee_bytes_8616(ctx, proof) is not None:
+        if _census_callee_bytes_8616(ctx, proof, consumed) is not None:
             return False
     else:
         cast("set[tuple[int, int]] | FetchedCodeSpans8616", ctx.manifest).update(settled.fetched)
@@ -8916,7 +8930,7 @@ def _census_path_callees_8616(
                     cast(Real16InvocationDomain8616 | None, scope),
                 ):
                     continue
-            failure = _census_callee_bytes_8616(ctx, proof)
+            failure = _census_callee_bytes_8616(ctx, proof, consumed)
             if failure is not None:
                 return failure
     return None
