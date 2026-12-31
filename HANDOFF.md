@@ -327,10 +327,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
    still needs the other eleven results. GP98 restores all five
    scalar calls after expiry and regeneration in Borland SIMPLE
-   0x2291. GP99 still timed out after a structuring refusal. Run
-   GP100 --tail-premise as documented in known-issues.md. Isolate
-   repeated 0x225a coverage work under 0x22bc and 0x22cd, keeping
-   post-simulation checks and the original deadline.
+   0x2291. GP101 reduced --tail-premise to 35.66 s. Full main now
+   returns partial C in 118.23 s. Isolate the first invalid call
+   observation at structuring per GP101 in known-issues.md. Preserve
+   callback mutation controls, separate replays and the original deadline.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

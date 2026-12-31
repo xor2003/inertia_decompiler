@@ -30,6 +30,24 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP101 Indirect leaf exit projections, 31 December 2026
+
+a02634d53 uses one freshly authenticated indirect projection to check
+both coverage and returning exits when there are no nested call proofs.
+Native producers run before indirect table authentication. A final
+comparison with detached facts checks that the code graph stayed
+current. Later observations and post-simulation checks remain separate.
+
+The installed GP100 SIMPLE probe dropped from 41.89 to 35.66 s.
+Excluding timings the JSON reports are identical. The same function
+replay that timed out in GP99 returned partial C in 118.23 s, still
+failing structuring. Five scalar call inputs match the source.
+See [GP101 evidence](known-issues.md). No additional accepted cell.
+
+The GP101 BITNBR control under `.cache/gp101-dos/` passed unconditional
+full-program proof and DOS comparison at 255/255. Return, store and
+branch mutations failed comparison at 254, 2 and 2.
+
 ### GP100 Isolated entry authentication timing, 31 December 2026
 
 4d8fde526 adds `--tail-premise` to the declared projection probe.

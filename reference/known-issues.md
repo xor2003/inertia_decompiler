@@ -12382,3 +12382,51 @@ Scoped lint and ty passed. Fourteen diagnostic tests passed on the
 installed build in 4.73 s, including native-byte mutation and a hard
 failure preserving the original exception and evidence. This tool-only
 change did not rerun a DOS cell or full gates.
+
+### GP101, 31 December 2026, one exit projection per indirect leaf check
+
+a02634d53. Logs under `.cache/agent-tool-output/cov-1224/gp101/`.
+A source trace of one SIMPLE entry replay (cfgstack) counted 30
+indirect CFG projections. Eleven coverage checks each immediately
+projected a second time for exit selection. For indirect leaves
+without nested call proofs, exit selection can now consume the graph
+just authenticated by coverage. The graph stays local to the check.
+
+Reusing every projection failed the revoked-scope control. Keep the
+second projection for ordinary views and after nested proof callbacks.
+The indirect route must run native producer callbacks before replaying
+the table premise, then seal the live native graph against detached
+facts. A new control changes declared table data during native import
+while leaving the code bytes intact. It failed before the order change
+and now refuses. A second check in the same traversal must project
+again, and modified native bytes must invalidate the closure.
+
+Focused Cython selection (76 passed in 35.17 s):
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m pytest -q --tb=short \
+  tests/ir/test_scoped_indirect_target_view.py \
+  tests/ir/test_x86_16_segment_effect_closure.py \
+  tests/ir/test_x86_16_ir_boundary_cfg.py \
+  tests/ir/test_native_immutable_graph_facts.py \
+  tests/ir/test_invocation_indirect_target.py
+```
+
+Four installed callback and projection checks passed in 9.73 s.
+Scoped lint passed. Scoped ty still reports 44 diagnostics on the
+two IR modules. No broad gates.
+
+Compare gp100 and gp101 installed-probe.json. The prefix took
+32.48 then 27.06 s and the entry premise took 4.79 then 4.00 s.
+The two runs have the same receipt digest, eight census exits and
+43739 shared work units. Removing only timing fields yields an empty
+report.diff. These are individual measurements.
+
+The GP99 launch of SIMPLE 0x2291 with the same 120 s timeout and
+20 s opt-in rescue now exits 4 after 118.23 s. Partial C again has
+the GP98 scalar argument sequence (7, 6, 2, 0xfffc, 0). Structuring
+still reports invalid and missing call inputs. Postprocess is conditional.
+At the end the proof for 0x22b1 remains unavailable. Next isolate
+the first lost call-input observation between the first two TV
+collections. Check the remaining deadline and projection identities
+at each collection before drawing conclusions from the late refusal.
