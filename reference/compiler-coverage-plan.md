@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP147 Bound repeated startup service searches, 31 December 2026
+
+e2d1afd3b. A valid service component cannot contain the entry. Each
+member needs an admitted internal predecessor. Propagate exclusions
+only for proven nonmembers and retain full checks for unknown edges.
+The 32-call chain before a real loop took 3896 units before and 92
+after. Two valid loops still refuse. Scoped Ruff and ty were clean.
+The native selection passed 349 tests and all three new tests passed
+again on the installed extension.
+
+Repeat GP146 with the GP141f receipt. In
+.cache/agent-tool-output/cov-1224/gp147/enclosing.json, replay through
+0x1446 now costs 18156. The 3750 feasibility charge at 0x1398 brings
+shared work to 21906 of 20000 (previously 22513). Exit 1 at index 13.
+No budget change or new matrix credit.
+
+Fresh .cache/gp147-dos DENSW declared full_program was conditional,
+suite exit 1. Generated DDENS01.C matched GP145 byte for byte. DOS
+returned 255/255 with 16/16 dispatch inputs equal. Return, store and
+branch controls all failed as expected at 254, 2 and 1. Strict
+.cache/gp147f-dos exited 1 with terminal_jump_selector_window_unproved.
+No full gates or timing claims.
+
 ### GP146 Match boot probe import lifetime to the function worker, 31 December 2026
 
 8c5e323f9. GP145 measured the raw probe outside a native import

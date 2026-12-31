@@ -12973,3 +12973,8 @@ GP146 supersedes the GP145 probe location for function workers.
 With native_import_request_8616 active, prior authentication fits.
 The first failure is the 0x1398 feasibility charge at 22513/20000.
 The diagnostic scope change leaves production behavior unchanged.
+
+GP147 reduces DENSW shared work to 21906/20000 through service
+component pruning. The 0x1398 feasibility charge is unchanged.
+Strict dispatch still reports terminal_jump_selector_window_unproved.
+See the GP147 plan entry for evidence and control outcomes.
