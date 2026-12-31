@@ -30,6 +30,27 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP111 Match wrappers by physical site, 31 December 2026
+
+512961bfe indexes plans once by physical callsite, consumes each
+candidate once and still checks the entire authority, value use,
+layout and SP writes. A duplicate marker cannot cover a missing site.
+Two-site replay failed before the fix (7.97 s). Three focused tests
+passed in source (16.62 s) and installed (17.67 s). Native 80 passed
+in 98.41 s. Scoped lint and ty unchanged at 30 and 18 diagnostics.
+
+The GP99 Borland SIMPLE run with the same 20 s scoped budget reduced
+authority mismatch probes from 25 to one. Both stable checks matched
+all five sites without probing unrelated calls. Their interval changed
+from 1.75 to 1.74 s. No end-to-end speedup (103.49 s, exit 5). Both
+verdicts remain conditional. All five calls and scalar arguments match
+simple_control.c. First expired capture 0x229b, 1.33 s late. The BP-9
+and BP-10 render refusal remains. No new acceptance.
+
+BITNBR passed unconditional full_program under .cache/gp111-dos.
+DOS 255/255, return 254, store 2 and branch 2 all behavior_failed.
+Evidence under .cache/agent-tool-output/cov-1224/gp111.
+
 ### GP110 Reuse positions from this lowering's capture, 31 December 2026
 
 3aefcf58d indexes scoped positions verified during the current entry

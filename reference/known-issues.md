@@ -12631,3 +12631,12 @@ See cov-1224/gp110/verified-times and verified-err. Investigate the
 interval between the second binding at 99550.18 and baseline collection
 at 99553.23. Check the separate render refresh refusal on BP-9 and
 BP-10 before allowing any new output. Do not promote conditional C.
+
+### GP111, 31 December 2026, repeated whole-function delta projections
+
+SIMPLE remains conditional. See gp111/verified-times. Pairing wrappers
+once removes cross-site mismatches but the two-site stable lowering
+still takes 400.31 ms median (gp111/pair.py, gp111/pair). Two calls
+to call_deltas_for cost roughly 305 ms together. Check whether one
+authenticated projection can serve one exact capture, with a new
+projection after source mutation or a new walk and no budget renewal.
