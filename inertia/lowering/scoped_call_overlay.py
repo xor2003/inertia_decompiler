@@ -278,6 +278,20 @@ def retain_scoped_call_rescue_attempt_8616(
     cast(_OverlayCodegenBoundary8616, codegen)._inertia_scoped_call_rescue_attempt_8616 = attempt
 
 
+def scoped_call_source_replaced_8616(codegen: object) -> bool:
+    """Detect a superseded source without admitting its overlay as live evidence."""
+    from .call_stack_input_contracts import current_call_stack_source_8616
+
+    overlay = getattr(
+        cast(_OverlayCodegenBoundary8616, codegen),
+        "_inertia_scoped_call_stack_overlay_8616", None,
+    )
+    if type(overlay) is not ScopedCallStackOverlay8616:
+        return False
+    source = current_call_stack_source_8616(codegen)
+    return source is not None and overlay.solved_artifact is not source
+
+
 def retained_scoped_call_overlay_8616(
     codegen: object, source: IRFunctionArtifact | None = None,
 ) -> ScopedCallStackOverlay8616 | None:

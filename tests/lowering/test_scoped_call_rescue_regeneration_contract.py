@@ -192,3 +192,29 @@ def test_scoped_native_fact_lifetime(monkeypatch: pytest.MonkeyPatch) -> None:
         assert not validate_call_stack_inputs_8616(codegen, root).issues
         assert stores and all(store is outer for store in stores)
     assert native_terminal_fact_store_8616() is None
+
+
+@pytest.mark.parametrize("replace_source", [True, False])
+def test_narrow_regeneration_rechecks_call_source(monkeypatch: pytest.MonkeyPatch, replace_source: bool) -> None:
+    """Source replacement requires fresh lowering even without a syntax change."""
+    import time
+
+    from inertia.structuring import decompiler_structuring_stage as stage
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    first = retained_scoped_call_overlay_8616(codegen)
+    assert first is not None
+    clock = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+    if replace_source:
+        _regenerate_declared_lane_source(codegen)
+    changed = stage._post_regen_narrow_lowering_replay_8616(stage.StructuringLoweringReplayImpact8616.NONE, codegen)
+    assert changed is replace_source
+    current = retained_scoped_call_overlay_8616(codegen, codegen._inertia_vex_ir_artifact)
+    assert first.context.expired_8616
+    assert (current is not None) is replace_source
+    verdict = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
+    assert bool(verdict.issues) is not replace_source
+    assert not stage._post_regen_narrow_lowering_replay_8616(stage.StructuringLoweringReplayImpact8616.NONE, codegen)

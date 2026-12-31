@@ -4983,12 +4983,17 @@ def _post_regen_narrow_lowering_replay_8616(
     codegen: AngrCodegenSurface,
 ) -> cython.bint:
     """Run the narrower-than-full post-regeneration lowering replay arms."""
-    if (
-        post_codegen_lowering_replay_impact
-        is StructuringLoweringReplayImpact8616.RETURN_LIVENESS_ONLY
-    ):
-        return bool(replay_return_liveness_lowering_8616(codegen).changed)
-    return False
+    from inertia.lowering.scoped_call_overlay import scoped_call_source_replaced_8616
+
+    changed = False
+    if post_codegen_lowering_replay_impact is StructuringLoweringReplayImpact8616.RETURN_LIVENESS_ONLY:
+        changed = bool(replay_return_liveness_lowering_8616(codegen).changed)
+    # Publishing new call effects can replace the solved artifact without
+    # touching syntax. Let Lowering authenticate and rebuild its own contexts.
+    if scoped_call_source_replaced_8616(codegen):
+        result = apply_call_stack_input_lowering_8616(codegen)
+        changed |= result is not None and result.changed
+    return changed
 
 
 @cython.ccall
