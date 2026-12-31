@@ -29,6 +29,7 @@ from inertia.frontend.x86_16.frontend_boundary_transport import (
     restore_function_boundary_8616,
 )
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
+from inertia.frontend.x86_16.frontend_indirect_jump_targets import is_near_word_jump_8616
 from inertia.frontend.x86_16.function_knowledge_base import function_knowledge_base_8616
 from inertia.ir.analysis.alias import storage_of
 from inertia.ir.analysis.stack_frame_ir import build_x86_16_ir_frame_access_artifact
@@ -139,6 +140,7 @@ from .vex_integer_displacement import canonical_vex_integer_displacement_8616
 from .vex_terminal_jump import (
     TerminalJumpEvidence8616,
     TerminalJumpRefusalReason8616,
+    _terminal_encoding_8616,
     terminal_direct_jump_evidence_8616,
 )
 from .vex_types import vex_expr_size_bytes
@@ -1354,6 +1356,17 @@ def _block_successor_addrs_8616(
     return tuple(sorted(dict.fromkeys(successor_addrs)))
 
 
+def _pending_word_jump_8616(
+    block: object, vex: object, instruction_addr: int | None, instruction_size: int | None,
+) -> bool:
+    """Retain a native near-indirect tail even without discovery metadata."""
+    if (instruction_addr is None or instruction_size is None or not 2 <= instruction_size <= 5
+            or _vex_jumpkind(vex) != "Ijk_Boring"):
+        return False
+    encoding = _terminal_encoding_8616(block, instruction_addr, instruction_size)
+    return isinstance(encoding, bytes) and is_near_word_jump_8616(encoding)
+
+
 # This callable is part of the native census cache key. Resolve the same
 # module binding when executing it, including in Cython builds.
 def _block_to_ir(
@@ -1426,6 +1439,8 @@ def _block_to_ir(
         type_environment=type_environment,
     )
     refusals.extend(terminal_jump.refusals)
+    if not return_terminal and not indirect_terminal_pending and not terminal_jump.retain:
+        indirect_terminal_pending = _pending_word_jump_8616(block, vex, instruction_addr, instruction_size)
     terminal = terminal_control_flow_instr_8616(
         vex, instruction_addr,
         retain_boring_transfer=terminal_jump.retain or return_terminal or indirect_terminal_pending,

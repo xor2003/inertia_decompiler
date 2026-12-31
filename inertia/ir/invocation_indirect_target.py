@@ -418,8 +418,11 @@ def _native_block(project: object, address: cython.longlong) -> object | None:
 
 @cython.ccall
 def _discovery_block(native: object) -> tuple[IRBlock, cython.bint]:
-    """Retain a missing terminal only with the explicit pending refusal."""
+    """Reuse a tagged native jump or request explicit discovery for an opaque tail."""
     block, _, _ = _block_to_ir(native)
+    for row in block.refusals:
+        if row.kind is IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING:
+            return block, True
     pending = not block.instrs or block.instrs[-1].op not in ("CJMP", "JMP", "RET", "CALL")
     if pending:
         block, _, _ = _block_to_ir(native, indirect_terminal_pending=True)

@@ -4,28 +4,49 @@
 Layer: Frontend.
 Responsibility: publish typed, conservative targets for exact immediate-stack
 selector transfers into DS-relative near-indirect jumps.
+Recognize unresolved near word jumps for IR discovery.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
+import builtins
+import dataclasses
+import operator
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
 
+import cython
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
-import dataclasses
-import operator
-import builtins
+
+from .parse import _SEGMENT_PREFIX_BY_CODE_8616
 
 __all__ = [
     "ConstantIndirectJumpArtifact8616",
     "ConstantIndirectJumpRecord8616",
     "ConstantIndirectJumpStatus8616",
     "collect_constant_indirect_jump_edges_8616",
+    "is_near_word_jump_8616",
 ]
+
+
+def is_near_word_jump_8616(encoding: bytes) -> bool:
+    """Recognize one complete FF /4 r/m16 transfer without proving its target.
+
+    Only a single optional segment override is supported. Reject other
+    prefixes and require the exact ModR/M displacement even for [disp16].
+    """
+    if not 2 <= len(encoding) <= 5:
+        return False
+    prefix = int(encoding[0] in _SEGMENT_PREFIX_BY_CODE_8616)
+    if len(encoding) < prefix + 2 or encoding[prefix] != 0xFF:
+        return False
+    modrm = encoding[prefix + 1]
+    if modrm & 0x38 != 0x20:
+        return False
+    mod = modrm >> 6
+    displacement = (0, 1, 2, 0)[mod] if modrm != 0x26 else 2
+    return len(encoding) == prefix + 2 + displacement
 
 
 class _MemoryOperandBoundary8616(Protocol):
@@ -404,7 +425,7 @@ def _table_target_candidates_8616(
         )
         if prefix is not None:
             candidates.add(
-                (data_segment, (data_segment << 4) + table_offset, ) + tuple(prefix)
+                (data_segment, (data_segment << 4) + table_offset, *prefix)
             )
     return tuple(sorted(candidates))
 
@@ -480,7 +501,7 @@ def collect_constant_indirect_jump_edges_8616(
     for source, target in successor_edges:
         predecessor_lists.setdefault(target, []).append(source)
     predecessors = {
-        target: tuple(sorted(tuple(set(sources))))
+        target: tuple(sorted(set(sources)))
         for target, sources in builtins.iter(predecessor_lists.items())
     }
     original_project, original_delta = _original_project_context_8616(project)
