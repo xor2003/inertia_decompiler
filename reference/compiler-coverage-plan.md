@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP81 Native terminal projection growth, 31 December 2026
+
+835ddd55b hands a freshly cloned warm native surface to a growing terminal
+census once. The retained projection gets an independent copy of the new
+rows. Cold lifts, replaced producers and ordinary hits keep the previous
+detachment rules. The projection cannot supply a wider prefix on the
+strength of a shorter selection. No budget change.
+
+Borland LONGSHFT.EXE 0x223e, 8.67 s compiled probe. The collector now
+completes 10/13 records (previously 8). At 0x2371 all four counts reached
+4141 with zero failures, 18974 local work. At 0x2395 the counts reached
+4453 with zero failures, 19290 local work. At 0x23b9 local work was
+18036/20000 but shared work reached 128001/128000. The selector refused
+and retained no scoped calls (128004 shared after setup). These ten
+intermediate records do not establish the selector invariant.
+
+The declared long_shift cell failed in 80.31 s. The worker reported
+selector budget exhaustion (132669 shared), scope_absent and Alias
+unknown_refuse at 0x223e. First unresolved postprocess was 0x2212.
+No new matrix credit.
+MS C BITNBR passed unconditionally (255/255) and all three behavior
+mismatches were detected (return 254, store 2, branch 2).
+
 ### GP79–80 Selector refusal evidence, 31 December 2026
 
 959aaf83a and bf213cddf separate the selector's intermediate callsites

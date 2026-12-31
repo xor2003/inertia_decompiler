@@ -11950,3 +11950,33 @@ baseline survey fixture failures by checking the producer snapshot.
 initial compiled run exposed a misplaced fixture marker. installed-final
 records the corrected run. Scoped lint and ty retained 3 and 227 findings.
 No broad gates. The 70.78 s worker and 8.67 s projection agree on the join.
+
+### GP81 Native terminal projection growth, 31 December 2026
+
+835ddd55b hands a freshly cloned warm native surface to a growing terminal
+census once. The retained projection gets an independent copy of the new
+rows. Cold lifts, replaced producers and ordinary hits keep the previous
+detachment rules. The projection cannot supply a wider prefix on the
+strength of a shorter selection. No budget change.
+
+Borland LONGSHFT.EXE 0x223e, 8.67 s compiled probe. The collector now
+completes 10/13 records (previously 8). At 0x2371 all four counts reached
+4141 with zero failures, 18974 local work. At 0x2395 the counts reached
+4453 with zero failures, 19290 local work. At 0x23b9 local work was
+18036/20000 but shared work reached 128001/128000. The selector refused
+and retained no scoped calls (128004 shared after setup). These ten
+intermediate records do not establish the selector invariant.
+
+The declared long_shift cell failed in 80.31 s. The worker reported
+selector budget exhaustion (132669 shared), scope_absent and Alias
+unknown_refuse at 0x223e. First unresolved postprocess was 0x2212.
+No new matrix credit.
+MS C BITNBR passed unconditionally (255/255) and all three behavior
+mismatches were detected (return 254, store 2, branch 2).
+
+Evidence under .cache/agent-tool-output/cov-1224/gp81 (red, test,
+private, installed, installed.json, records, dos-control) and
+.cache/gp81-dos. 55 source tests and 138 compiled tests passed.
+Scoped lint still reports 3 findings. ty decreased from 146 to 142.
+No broad gates. The gp80 join evidence remains historical. Exhaustion
+now happens before the selector reaches the block-head fetch.
