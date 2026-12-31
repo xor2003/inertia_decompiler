@@ -12780,3 +12780,16 @@ summary. The GP121 samples in the pre-change validation interval
 8.40–9.44 s relative to the third summary show scoped callee stack
 coordinate checks outside invocation admission. Reprofile the current
 owner before changing it. Preserve fresh checks for independent requests.
+
+### GP124 SIMPLE final validation refresh
+
+The standalone branches_loops@bc31-small 0x2291 pass now emits
+conditional C. After postprocessing, the CLI refresh in
+_remember_tail_validation_snapshot reaches validate_call_interfaces_8616
+and reports capture_unavailable for 229b, 22a6, 22b1, 22bc and 22cd
+(hex, source_match=True, expired=False). See gp124b/late2-times
+and verified-times under .cache/agent-tool-output/cov-1224.
+Check the live declared batch consumer and the final snapshot binding
+before attributing this to expiry. Retain rejection of replaced bodies
+and unavailable captures. Require successful validation and unconditional
+full-program acceptance separately from matching DOS behavior.

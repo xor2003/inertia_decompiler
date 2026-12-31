@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP124 Declared root paths and mixed stack transfers, 31 December 2026
+
+aa368e728 and 2f7da3259. Prefer a completed declared root execution
+for exact callsite CS preservation. Check universal leaf SP transfers
+against live call coordinates alongside the declared transfers. Keep
+the existing fallback, frame, physical return and freshness checks.
+33a5d0fdc isolates source mocks and checks missing boundary evidence.
+
+For branches_loops@bc31-small, path-backed records rose from 0/5 to
+5/5 and setup fell from 8.671 to 1.637 s. SIMPLE 0x2291 went from
+partial exit 4 in 81.28 s to conditional exit 5 in 28.53 s (120 s
+timeout, 20 s rescue budget). All five scalar arguments survive in
+source order (7, 6, 2, -4, 0). Native checks passed (239 with 30
+skips and one warning, then 24, plus one installed test per change).
+Scoped lint passed with unchanged ty diagnostics.
+
+Real DOS full_program comparison passed in the 78.83 s suite run
+without a rescue override. Original and rebuilt returned 255 with
+matching output. RET (254), STORE (4) and BRANCH (3) each produced
+behavior_failed. The suite exited 1 with proof_discharge=conditional
+and full_program_accepted=false. No unconditional coverage credit.
+See GP124 in known issues for the late CLI validation refusal.
+Evidence in .cache/gp124b-dos/branches_loops-bc31-small/case-000
+and .cache/agent-tool-output/cov-1224/gp124{,b}/.
+
 ### GP123 Single coverage check per stack transfer, 31 December 2026
 
 1c4136581. The scoped SP accessor now uses the fresh solver's own
