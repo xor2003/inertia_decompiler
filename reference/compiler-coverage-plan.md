@@ -30,6 +30,20 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP99 Same-walk call authority checks, 31 December 2026
+
+22390fd8c removes duplicate scoped proof checks within one validator
+walk. The two-call regression counts two checks instead of four.
+A subsequent walk checks both again. Expiry between the capture and
+wrapper still refuses. GP99 BITNBR passed unconditional full-program
+DOS comparison (255/255) and all three mutations failed as expected
+(254, 2, 2) under `.cache/gp99-dos/`.
+
+The first measured SIMPLE tail collection took 2.23 s versus 3.65 s
+previously. The complete function replay timed out, with the earlier
+structuring problem still visible. No new cell or overall speedup
+is claimed. See [GP99 evidence](known-issues.md).
+
 ### GP98 Renewing call evidence on a new projection, 31 December 2026
 
 20b147b7b independently rebuilds expired call bindings for a new

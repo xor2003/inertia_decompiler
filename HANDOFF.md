@@ -327,8 +327,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
    still needs the other eleven results. GP98 restores all five
    scalar calls after expiry and regeneration in Borland SIMPLE
-   0x2291. Structuring still fails. Isolate its first invalid
-   snapshot per GP98 in known-issues.md before another replay.
+   0x2291. GP99 halves the focused proof count, but the real replay
+   times out after a structuring refusal. Isolate the first invalid
+   snapshot and time the work preceding TV full-collect per GP99
+   in known-issues.md before another replay.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

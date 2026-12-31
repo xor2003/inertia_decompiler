@@ -12312,3 +12312,40 @@ structuring snapshot with a clock-controlled validation test before
 another function replay. In particular, measure the live proof work
 between TV collections, even when a collection itself reports 0.02 s.
 Do not extend the deadline or revive an expired same-source binding.
+
+### GP99, 31 December 2026, repeated authority checks and SIMPLE timeout
+
+22390fd8c. The capture observer already checks every scoped use under
+the supplied source, caller and context. The wrapper may consume that
+same authority object during this walk while its deadline is live.
+A distinct object still needs independent proof. Layout, SP equations,
+source checks and subsequent walks remain mandatory.
+
+Before, two wrappers invoked is_current_for four times. Now the two
+objects are checked once each in both consecutive walks. The negative
+test advances the clock after capture verification and the wrapper
+still refuses. Run with PYTHON_JIT=1 and nice 10:
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m pytest -q --tb=short \
+  tests/lowering/test_scoped_call_stack_inputs.py \
+  -k 'authenticates_each or expires_between or forged'
+```
+
+Source red 12.51 s, two source regressions green in 14.83 s.
+Nine Cython checks passed in 49.72 s and the installed three in
+18.59 s. Scoped lint and ty on the validator passed. No full gates.
+
+For the same Borland SIMPLE 0x2291 launch compare
+`.cache/agent-tool-output/cov-1224/gp{98,99}/bl-{times,err}`.
+The first TV full-collect elapsed time fell from 3.65 to 2.23 s.
+The next collection took 0.04 s in both cases, yet GP99 spent 4.55 s
+between the two completion timestamps. The TV timer starts after
+fingerprinting, premise authentication and boundary lookup. Measure
+these separately on a focused fixture before attributing the gap.
+Both rounds materialized five calls, with the same structuring
+call-interface error and two late position refusals at 0x22b1.
+GP99 exited 3 (timeout, 120 s requested, 127 s worker limit,
+133.77 s overall). GP98 exited 4 (validation_failed, 132.29 s).
+GP99 did not produce a new complete C payload. The terminal timeout
+prevents a claim of function improvement or overall speedup.
