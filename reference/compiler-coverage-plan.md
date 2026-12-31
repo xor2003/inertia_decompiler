@@ -30,6 +30,37 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP141 Retain unresolved native FF /4 control, 31 December 2026
+
+4fb9855c1 and 7f2859f99 belong together. Plain VEX block import now
+retains register and memory word JMP expressions with a typed pending
+obligation even without an inventory. The frontend checks the exact
+terminal extent with at most one segment override. No destination is
+inferred. Invocation discovery consumes the same marker without relift.
+Five regressions failed before. All 27 focused cases pass, including
+a Capstone comparison over all 256 ModR/M values and four lengths.
+The discovery consumer change resolved 84 wider test failures.
+
+The first version also exposed the guarded stack probe's JMP CX. GP141b
+timed out under contention. GP141c and d rejected all three main call
+inputs after transfer_unproven at 0x1ff6. The probe contract now binds
+the sole pending return at the end of the matched template while generic
+coverage stays incomplete. A changed tail, displaced extent and extra
+refusal still fail. The focused test went from one failure to 3 passes.
+
+GP141e with GP137 declared input passed full_program conditional in
+150.36 s. DDENS01.C matches GP140d exactly with all three scalar calls.
+Fresh DOS 255/255 and function 16/16. RET 254, STORE 2 and BRANCH 1
+each behavior_failed. GP141f strict decompile_failed in 83.90 s.
+0x117a now reports indirect_terminal_pending and the 0x1177 selector
+proof retains entry_jump_domain_path_refusal_present. Both exits 1.
+
+Native selections 319 before the helper adjustment and 126 after,
+installed 41 and 3 respectively, one warning each. Scoped lint passed.
+Scoped ty still reports the baseline 90, 15 and 20 findings across the
+three checks. No broad gate or new acceptance. Evidence in
+.cache/agent-tool-output/cov-1224/gp141 and .cache/gp141*-dos.
+
 ### GP140 Keep provisional switch inventories local, 31 December 2026
 
 62122f795 corrects GP139. Its universal helper check inadvertently retained

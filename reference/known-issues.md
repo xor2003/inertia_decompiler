@@ -12928,3 +12928,12 @@ The outstanding strict failure is the opaque terminal at 0x117a and
 selector-dependent default jump at 0x1177. Preserve raw control and
 require proof of table dependencies. Two declared timeouts preceded
 a successful conditional DOS run at unchanged budgets. See GP140.
+
+### GP141 Pending switch and authenticated helper return
+
+Ordinary discovery keeps the indirect control expression in 0x117a.
+Strict DENSW still refuses its target and the selector-dependent default
+jump. Any discharge needs independent table, index and selector proof.
+GP141e resolved the main call-position regression in GP141c/d. Keep the
+generic trampoline coverage incomplete and the typed pending marker
+visible. See the GP141 coverage entry for tests and DOS comparisons.
