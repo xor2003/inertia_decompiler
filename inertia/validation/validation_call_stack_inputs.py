@@ -14,6 +14,8 @@ from __future__ import annotations
 import builtins
 import dataclasses
 import operator
+import os
+import time
 from collections.abc import Sequence
 from copy import copy
 from dataclasses import field
@@ -66,6 +68,20 @@ class _ActualCodegenRoot8616(Protocol):
     _inertia_vex_ir_artifact: IRFunctionArtifact | None
 
 
+class CallContextRefusal8616(StrEnum):
+    """First unsatisfied contract while checking one marked call."""
+
+    LAYOUT = "layout"
+    CAPTURE_UNAVAILABLE = "capture_unavailable"
+    POSITION = "position"
+    TEMPORARIES = "temporaries"
+    AUTHORITY = "authority"
+    ENTRY_TEMPORARY = "entry_temporary"
+    CALL_IDENTITY = "call_identity"
+    PRE_WRITE = "pre_write"
+    POST_WRITE = "post_write"
+
+
 class CallStackInputIssueKind8616(StrEnum):
     """Failures of the actual source-required architectural call input."""
 
@@ -80,6 +96,8 @@ class CallStackInputIssue8616:
 
     kind: CallStackInputIssueKind8616
     callsite_addr: int | None
+    reason: CallContextRefusal8616 | None = None
+    marker_site: int | None = None
 
     def token(self) -> str:
         """Adapt structured evidence to the existing tail issue-token boundary."""
@@ -241,29 +259,58 @@ def _verify_context(codegen: object, wrapper: c.CMultiStatementExpression, sourc
                     value_use: CallStackValueUse8616,
                     scoped_context: ScopedCallStackContext8616 | None = None,
                     scoped_caller_scope: Real16InvocationDomain8616 | None = None,
-                    ) -> _VerifiedContext8616 | None:
+                    ) -> _VerifiedContext8616 | CallContextRefusal8616:
     """Close source, immutable input, ordered layout and independent SP equations."""
     layout: object
     position: object
     layout = call_stack_context_layout_8616(wrapper, value_use=value_use)
-    if layout is None or capture is None:
-        return None
+    if layout is None:
+        return CallContextRefusal8616.LAYOUT
+    if capture is None:
+        return CallContextRefusal8616.CAPTURE_UNAVAILABLE
     marker, position = layout.marker, layout.marker.position
-    if position is None or not _declared_temporaries_8616(codegen, wrapper, marker):
-        return None
+    if position is None:
+        return CallContextRefusal8616.POSITION
+    if not _declared_temporaries_8616(codegen, wrapper, marker):
+        return CallContextRefusal8616.TEMPORARIES
     if not _authority_is_current_8616(marker, source, capture, scoped_context, scoped_caller_scope):
-        return None
+        return CallContextRefusal8616.AUTHORITY
     if not call_stack_temporary_8616(capture.value, marker.entry_tmp_id):
-        return None
+        return CallContextRefusal8616.ENTRY_TEMPORARY
     if operator.ne(structured_callsite_addr_8616(layout.call), position.callsite_addr) or operator.ne(direct_call_target_8616(codegen, layout.call), position.target_addr):
-        return None
+        return CallContextRefusal8616.CALL_IDENTITY
     if not _sp_write(layout.pre_write, marker.entry_tmp_id, position.callee_entry_offset):
-        return None
+        return CallContextRefusal8616.PRE_WRITE
     if not _sp_write(layout.post_write, marker.entry_tmp_id, position.caller_after_offset):
-        return None
+        return CallContextRefusal8616.POST_WRITE
     logical = copy(layout.call)
     logical.args = list(layout.original_arguments)
     return _VerifiedContext8616(wrapper, marker, logical)
+
+
+def _rejected_context_8616(
+    wrapper: c.CMultiStatementExpression,
+    source: IRFunctionArtifact,
+    reason: CallContextRefusal8616,
+) -> CallStackInputIssue8616:
+    """Retain a diagnostic site separately from the unproven source address."""
+    marker = wrapper.tags.get(CALL_STACK_INPUT_BINDING_TAG_8616)
+    position = marker.position if type(marker) is CallStackInputBinding8616 else None
+    site = position.callsite_addr if type(position) is CallStackPosition8616 else None
+    path = os.environ.get("INERTIA_DEBUG_PASS_TIMES")
+    if path:
+        authority = marker.authority if type(marker) is CallStackInputBinding8616 else None
+        details = ""
+        if type(authority) is ScopedCallPositionAuthority8616:
+            result = authority.result
+            deadline = result.context.deadline
+            remaining = None if deadline is None else deadline - time.monotonic()
+            details = (f" source_match={result.artifact is source} expired={result.context.expired_8616}"
+                       f" remaining={remaining}")
+        label = "unknown" if site is None else f"0x{site:x}"
+        with open(path, "a") as trace:
+            trace.write(f"[pass] CSI invalid site={label} reason={reason.value}{details} wall={time.perf_counter():.2f}\n")
+    return CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None, reason, site)
 
 
 def _unowned_sp_use(codegen: object, function_addr: cython.longlong, root: object, capture: EntryStackPointerCaptureObservation8616 | None,
@@ -472,8 +519,8 @@ def _validate_call_inputs_under_request_8616(
                                    value_uses.get(id(wrapper), CallStackValueUse8616.UNKNOWN),
                                    scoped_context=scoped_context,
                                    scoped_caller_scope=scoped_caller_scope)
-        if verified is None:
-            issues.append(CallStackInputIssue8616(CallStackInputIssueKind8616.INVALID, None))
+        if isinstance(verified, CallContextRefusal8616):
+            issues.append(_rejected_context_8616(wrapper, source, verified))
             projection = _syntactic_call_projection_8616(wrapper)
         else:
             contexts.append(verified)

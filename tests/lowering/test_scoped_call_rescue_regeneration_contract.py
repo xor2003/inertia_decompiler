@@ -6,13 +6,15 @@ Responsibility: reprove authentic publications after the codegen replaces the so
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from inertia.lowering.call_stack_input_replay import run_call_stack_input_aware_lowering_8616
 from inertia.lowering.call_stack_inputs import lower_call_stack_inputs_8616
 from inertia.lowering.scoped_call_overlay import effective_scoped_call_inputs_8616, retained_scoped_call_overlay_8616
 from inertia.pipeline.call_stack_input_outcome import CallStackInputStatus8616
-from inertia.validation.validation_call_stack_inputs import validate_call_stack_inputs_8616
+from inertia.validation.validation_call_stack_inputs import CallContextRefusal8616, validate_call_stack_inputs_8616
 from tests.lowering.test_scoped_call_stack_inputs import (
     _declared_lane_codegen,
     _regenerate_declared_lane_source,
@@ -110,3 +112,25 @@ def test_warm_tail_summary_rechecks_scoped_authority(monkeypatch: pytest.MonkeyP
         fresh = issues()
         assert fresh and warm == fresh
     assert not issues()
+
+
+def test_invalid_input_observation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Retain the rejected marker site without promoting it to a proven source."""
+    import time
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    trace = tmp_path / "times"
+    monkeypatch.setenv("INERTIA_DEBUG_PASS_TIMES", str(trace))
+    root = codegen.cfunc.statements
+    assert not validate_call_stack_inputs_8616(codegen, root).issues
+    clock = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+    observed = validate_call_stack_inputs_8616(codegen, root)
+    assert observed.issue_tokens() == ("call_stack_input_invalid@unknown", "call_stack_input_missing@0x1023")
+    invalid, missing = observed.issues
+    assert invalid.reason is CallContextRefusal8616.CAPTURE_UNAVAILABLE
+    assert invalid.marker_site == 0x1023
+    assert missing.reason is None
+    assert "site=0x1023 reason=capture_unavailable source_match=True expired=True" in trace.read_text()
