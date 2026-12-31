@@ -322,9 +322,10 @@ def test_foreign_context_and_scope_refuse() -> None:
         assert codegen.cfunc.statements is original and calls[0].args == []
 
 
-def test_byte_drift_revokes_materialized_authority() -> None:
+@pytest.mark.parametrize("two_calls", [False, True])
+def test_byte_drift_revokes_materialized_authority(two_calls: bool) -> None:
     """Source mutation revokes validation and any further lowering."""
-    parts, _art, codegen, _calls, context, _d = _world(0)
+    parts, _art, codegen, _calls, context, _d = _world(0, two_calls=two_calls)
     caller_scope = cast(Real16InvocationDomain8616, parts["caller_domain"])
     lower_call_stack_inputs_8616(
         codegen, scoped_context=context, scoped_caller_scope=caller_scope)
@@ -1004,19 +1005,24 @@ def test_validator_authenticates_each_shared_authority_once_per_walk(monkeypatch
     parts, _artifact, codegen, _calls, context, _domains = _lowered_world(0, two_calls=True)
     caller = parts["caller_domain"]
     checked = []
-    original = ScopedCallPositionAuthority8616.is_current_for
+    from inertia.alias.scoped_call_stack_positions import ScopedCallStackPositionResult8616
+
+    expected = {id(wrapper.tags[CALL_STACK_INPUT_BINDING_TAG_8616].authority.result)
+                for wrapper in _wrappers(codegen)}
+    original = ScopedCallStackPositionResult8616._accepts_scopes
 
     def observe(self, *args, **kwargs):
         checked.append(id(self))
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(ScopedCallPositionAuthority8616, "is_current_for", observe)
+    monkeypatch.setattr(ScopedCallStackPositionResult8616, "_accepts_scopes", observe)
     for _ in range(2):
         checked.clear()
         verdict = validate_scoped_call_stack_inputs_8616(
             codegen, codegen.cfunc.statements, scoped_context=context, scoped_caller_scope=caller)
         assert verdict.complete and verdict.materialized_count == 2
-        assert len(checked) == len(set(checked)) == 2
+        assert len(checked) == 2
+        assert set(checked) == expected
 
 
 @pytest.mark.parametrize("lowering", [False, True])
@@ -1051,7 +1057,7 @@ def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(
 
 
 def test_lowering_reuses_only_current_capture(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stable replay needs one map per checked position, fresh on each walk."""
+    """A stable replay needs one map for all checked positions, fresh on each walk."""
     parts, artifact, codegen, _, context, _ = _lowered_world(4, two_calls=True)
     original = ScopedCallStackContext8616.call_deltas_for
     checks = []
@@ -1066,7 +1072,7 @@ def test_lowering_reuses_only_current_capture(monkeypatch: pytest.MonkeyPatch) -
         result = lower_call_stack_inputs_8616(
             codegen, scoped_context=context, scoped_caller_scope=parts["caller_domain"])
         assert result.status is CallStackInputStatus8616.STABLE
-        assert len(checks) == 2
+        assert len(checks) == 1
         assert all(owner is context and source is artifact for owner, source in checks)
 
 

@@ -29,6 +29,7 @@ from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
 from inertia.alias.scoped_call_stack_positions import (
     ScopedCallStackPositionResult8616,
     prove_scoped_call_stack_position_8616,
+    scoped_capture_positions_current_8616,
 )
 from inertia.ir.core import IRFunctionArtifact
 from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
@@ -449,6 +450,21 @@ def _use_order(use: EntryStackPointerUse8616) -> tuple[cython.longlong, cython.l
     return (1, position.block_addr, position.instruction_index, position.callsite_addr, position.target_addr)
 
 
+def _capture_uses_current_8616(
+    source: IRFunctionArtifact,
+    uses: tuple[EntryStackPointerUse8616, ...],
+    context: ScopedCallStackContext8616 | None,
+    caller: Real16InvocationDomain8616 | None,
+) -> cython.bint:
+    """Group only identical-source scoped uses within this capture observation."""
+    if len(uses) > 1 and type(context) is ScopedCallStackContext8616 and type(caller) is Real16InvocationDomain8616:
+        results = tuple(use.result for use in uses if type(use) is ScopedCallPositionAuthority8616
+                        and use.result.context is context and use.result.artifact is source)
+        if len(results) == len(uses):
+            return scoped_capture_positions_current_8616(source, caller, context, results)
+    return all(_use_is_current(source, use, context, caller) for use in uses)
+
+
 @cython.ccall
 def _use_is_current(
     source: IRFunctionArtifact,
@@ -570,8 +586,8 @@ def prepare_entry_stack_pointer_capture_8616(
     if scoped_context is not None:
         combined_uses = {_reproject_capture_use(use, source, scoped_context, scoped_caller_scope)
                          for use in combined_uses}
-    if not combined_uses or not all(
-            _use_is_current(source, use, scoped_context, scoped_caller_scope) for use in iter(combined_uses)):
+    if not combined_uses or not _capture_uses_current_8616(
+            source, tuple(combined_uses), scoped_context, scoped_caller_scope):
         return EntryStackPointerCaptureResult8616(None, 0, False, EntryStackPointerCaptureFailure8616.SOURCE_CHANGED)
     combined = tuple(sorted(combined_uses, key=_use_order))
     marker = EntryStackPointerCapture8616(function.addr, combined)
@@ -667,8 +683,8 @@ def observe_entry_stack_pointer_capture_8616(
     captures = [node for node in builtins.iter(_iter_c_nodes_deep_8616(function.statements))
                 if isinstance(node, c.CAssignment) and _CAPTURE_TAG in node.tags]
     uses = _retained_uses(captures)
-    if (len(captures) != 1 or not uses or not all(
-            _use_is_current(source, use, scoped_context, scoped_caller_scope) for use in iter(uses))):
+    if (len(captures) != 1 or not uses or not _capture_uses_current_8616(
+            source, tuple(uses), scoped_context, scoped_caller_scope)):
         return None
     expected = runtime_gp_state_expr_8616("sp", codegen=codegen, function_addr=function.addr)
     if expected is None:

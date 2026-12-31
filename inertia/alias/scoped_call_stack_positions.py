@@ -148,23 +148,13 @@ class ScopedCallStackPositionResult8616:
         A universal-transfer site has no retained callee domain, so the
         offered one must be absent too.
         """
-        if not self._retained_position_is_accepted() or self.proof is None:
-            return False
         if self.artifact is None or self.context is None:
             return False
         if type(offered_caller_scope) is not Real16InvocationDomain8616:
             return False
-        if self.callee_scope is None:
-            # Universal transfers and root replay both lack a separate callee domain.
-            if self.carrier is not None or offered_callee_scope is not None:
-                return False
-        elif type(offered_callee_scope) is not Real16InvocationDomain8616:
+        if offered_callee_scope is not None and type(offered_callee_scope) is not Real16InvocationDomain8616:
             return False
-        if not (
-            same_real16_entry_scope_8616(offered_caller_scope, self.caller_scope)
-            and (self.callee_scope is None or same_real16_entry_scope_8616(
-                offered_callee_scope, self.callee_scope))
-        ):
+        if not self._accepts_scopes(offered_caller_scope, offered_callee_scope):
             return False
         fresh = prove_scoped_call_stack_position_8616(
             self.artifact, self.block_addr, self.instruction_index,
@@ -172,6 +162,25 @@ class ScopedCallStackPositionResult8616:
             context=self.context,
         )
         return fresh.failure is None and operator.eq(fresh.proof, self.proof)
+
+    def _accepts_scopes(
+        self, offered_caller_scope: Real16InvocationDomain8616,
+        offered_callee_scope: Real16InvocationDomain8616 | None,
+    ) -> cython.bint:
+        """Check retained evidence and both domains before a fresh solve."""
+        if not self._retained_position_is_accepted() or self.proof is None:
+            return False
+        if self.callee_scope is None:
+            # Universal transfers and root replay both lack a separate callee domain.
+            if self.carrier is not None or offered_callee_scope is not None:
+                return False
+        elif type(offered_callee_scope) is not Real16InvocationDomain8616:
+            return False
+        return (
+            same_real16_entry_scope_8616(offered_caller_scope, self.caller_scope)
+            and (self.callee_scope is None or same_real16_entry_scope_8616(
+                offered_callee_scope, self.callee_scope))
+        )
 
     def position_for(
         self,
@@ -360,11 +369,12 @@ def _position_delta_map_8616(
     carrier: object,
     net: object,
     failure: ScopedCallStackPositionFailure8616 | None,
+    capture_deltas: dict[int, int] | None,
 ) -> tuple[dict[int, int] | None, object, ScopedCallStackPositionFailure8616 | None]:
     """Consume one live map for both the deferred transfer and the caller solve."""
     if failure is not None:
         return None, None, failure
-    deltas = context.call_deltas_for(caller_scope, artifact)
+    deltas = capture_deltas if capture_deltas is not None else context.call_deltas_for(caller_scope, artifact)
     if context.expired_8616:
         return None, None, ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED
     if not isinstance(deltas, dict):
@@ -415,6 +425,7 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
     caller_scope: Real16InvocationDomain8616 | None,
     callee_scope: Real16InvocationDomain8616 | None,
     context: ScopedCallStackContext8616 | None,
+    capture_deltas: dict[int, int] | None = None,
 ) -> ScopedCallStackPositionResult8616:
     """Body of one scoped position proof; the public owner supplies the traversal.
 
@@ -481,7 +492,7 @@ def _prove_scoped_call_stack_position_under_traversal_8616(
             call, context, caller_scope, callee_scope,
         )
     deltas, net, transfer_failure = _position_delta_map_8616(
-        artifact, call, context, caller_scope, callee_scope, carrier, net, transfer_failure,
+        artifact, call, context, caller_scope, callee_scope, carrier, net, transfer_failure, capture_deltas,
     )
     if transfer_failure is not None:
         return _failure_result_8616(
@@ -549,3 +560,42 @@ def prove_scoped_call_stack_position_8616(
             artifact, block_addr, instruction_index,
             caller_scope, callee_scope, context,
         )
+
+
+def scoped_capture_positions_current_8616(
+    artifact: IRFunctionArtifact,
+    caller: Real16InvocationDomain8616,
+    context: ScopedCallStackContext8616,
+    results: tuple[ScopedCallStackPositionResult8616, ...],
+) -> cython.bint:
+    """Authenticate one capture's delta map once, solving each position independently.
+
+    The map never leaves this check. Every site must belong to this exact
+    source and context, retain its carrier and reprove the full SP position.
+    """
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    if type(context) is not ScopedCallStackContext8616 or type(caller) is not Real16InvocationDomain8616:
+        return False
+    if not results or context.expired_8616:
+        return False
+    with declared_entry_dependency_traversal_scope_8616():
+        deltas = context.call_deltas_for(caller, artifact)
+        if not isinstance(deltas, dict) or context.expired_8616:
+            return False
+        for result in results:
+            if result.artifact is not artifact or result.context is not context or result.proof is None:
+                return False
+            binding = context.for_callsite(result.proof.callsite_addr)
+            if (None if binding is None else binding.carrier) is not result.carrier:
+                return False
+            callee = None if binding is None else binding.callee_scope
+            if not result._accepts_scopes(caller, callee):
+                return False
+            fresh = _prove_scoped_call_stack_position_under_traversal_8616(
+                artifact, result.block_addr, result.instruction_index,
+                caller, callee, context, deltas,
+            )
+            if fresh.failure is not None or fresh.proof != result.proof:
+                return False
+        return not context.expired_8616
