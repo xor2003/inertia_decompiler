@@ -1747,13 +1747,13 @@ def _resolve_uncached_call_8616(
     universal: dict[int, frozenset[str]] | None,
     snapshots: dict[tuple[int, int], ScopedNativeSurfaceSnapshot8616] | None,
 ) -> tuple[int, frozenset[str]]:
-    """Prefer a declared invocation's own record and otherwise try a universal proof."""
+    """Prefer one complete declared root replay before per-callee discovery."""
     if scoped_calls is not None and scoped_calls.declares_target(target):
-        # A declared callee's only honest preservation evidence is
-        # invocation-scoped — a scope-free universal closure cannot prove
-        # entry provenance — so its caller-scoped record is consulted
-        # before the universal surface. Non-declared targets keep the
-        # original surface-first ordering exactly.
+        # The root replay binds actual incoming frames across distinct calls.
+        # Only a sealed visit proving CS can serve this specific callsite.
+        resolved = _resolve_declared_path_8616(scoped_calls, head, callsite, target, budget, obligations)
+        if resolved is not None:
+            return resolved
         resolved = _consume_scoped_record_8616(
             head, target, callsite, scoped_calls, snapshots, consumed, budget)
         if resolved is not None:
@@ -1764,9 +1764,6 @@ def _resolve_uncached_call_8616(
     if surface is None and scoped_calls is not None:
         resolved = _consume_scoped_record_8616(
             head, target, callsite, scoped_calls, snapshots, consumed, budget)
-        if resolved is not None:
-            return resolved
-        resolved = _resolve_declared_path_8616(scoped_calls, head, callsite, target, budget, obligations)
         if resolved is not None:
             return resolved
     if surface is None:

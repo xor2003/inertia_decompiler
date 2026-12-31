@@ -745,3 +745,28 @@ def test_declared_call_positions_survive_only_a_reproved_projection():
     project.loader.memory.store(0x131E, b"\x90")
     assert _reproject_capture_use(use, current, second, entry.scope) is use
     assert second.call_deltas_for(entry.scope, current) is None
+
+
+def test_selector_prefers_complete_declared_path_for_distinct_callsites():
+    """Two calls to a declared switch retain the exact caller path and frames."""
+    from inertia.ir import declared_selector_invariant as selector
+    from inertia.ir.declared_selector_scoped_callee import ScopedSelectorCollection8616
+
+    project, proof = _selector_path("ok")
+    assert proof.status is selector.InvariantStatus.PROVEN_CONDITIONAL, proof.obligations
+    binding = proof.path_binding
+    assert binding is not None and binding.current(project)
+    assert binding.balanced_near_call(0x1024, HEAD, 0x1027)
+    assert binding.balanced_near_call(0x1029, HEAD, 0x102C)
+    assert not binding.balanced_near_call(0x1024, HEAD, 0x102C)
+
+    demands = ScopedSelectorCollection8616(project, proof.source, proof.root_link)
+    budget = selector._Budget(float("inf"), selector._SHARED_WORK_LIMIT_8616)
+    obligations = []
+    for site in (0x1024, 0x1029):
+        target, kept = selector._resolve_uncached_call_8616(
+            project, proof.declared_entry, HEAD, site, budget, obligations, {}, demands, {}, {},
+        )
+        assert target == HEAD and "cs" in kept
+    assert not obligations
+    assert not demands.attempted
