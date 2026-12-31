@@ -30,6 +30,30 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP144 Consume the nested startup return within budget, 31 December 2026
+
+1e7911269. Repeat GP143's GP141f probe with 0x12d8 --boot-call 0x129a
+--boot-child 0x138f. The scoped return consumer now authenticates the
+child before comparing its unregistered caller. Child replay forces
+current parent evidence. The remaining identity, call-edge and closure
+checks can reuse the traversal verdict only with live channels intact.
+The shortened fixture previously replayed the caller four times for
+three child checks. Counts now match. Mutating either displacement
+still invalidates construction.
+
+Installed exit 0, child_bound in 24.54 s. The first derivation took
+18630 units and both subsequent passes 18458 each within their original
+20000-unit budgets. The next enclosing return remains unproved. The
+source probe of the suffix reached 0x1398 but exceeded shared work
+replaying 0x138f with the preceding return in scope. Do not claim that
+the independent first child proves the sibling, main or dispatch.
+
+Native selection 313 passed, installed focused 2 passed, one warning per
+run. Scoped lint passed. Scoped ty diagnostics fell from 157 to 155.
+Retained GP141e DOS comparison 255/255, RET 254, STORE 2, BRANCH 1
+each behavior_failed. Rebuilt function 16/16. No full gate or additional
+strict acceptance. Evidence in .cache/agent-tool-output/cov-1224/gp144.
+
 ### GP143 Eliminate the redundant nested startup head replay, 31 December 2026
 
 e1b431ae6 and e71d29415. For GP141f DENSW.EXE and its launch JSON run

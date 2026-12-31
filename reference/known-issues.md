@@ -12952,3 +12952,11 @@ derivation through 0x1446 fits, but a subsequent replay of 0x138f reaches
 23479 shared units. See GP143 for the exact short probe and observation
 order. Require a bound child record under unchanged limits and retain
 refusals on modified outer and nested calls before replaying main.
+
+### GP144 First nested startup record bound, second pending
+
+GP143 child replay now binds 0x138f under unchanged limits. The enclosing
+return needs the second site 0x1398 with the first return consumed.
+The GP144 suffix probe reports shared work exhaustion in this replay.
+Require both records and the full authenticated return before moving
+the startup frontier. Keep the independent first-child check.
