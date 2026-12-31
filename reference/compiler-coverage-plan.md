@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP131–132 Native graph for conditional switch dispatch, 31 December 2026
+
+f2d33a265 and 3c0ac4dd8. The GP129 --switch-entry-guard projection
+now binds ordered table slots to a full native block partition. The
+graph stores each distinct edge once. Both native imports, the decoded
+edges, the pending terminal and all loaded arm bytes must agree. One
+unobserved immediate changing after the import invalidates the graph
+even if the partition remains identical. A relative jump in a unique
+default successor can bind under the incoming CS when preceding
+effects preserve it and its native near target matches. Unresolved
+relative obligations remain in pending_relative. Raw IR stays intact.
+
+Installed SIMPLE at 0x225a (6.85 s) has 8 blocks, 4 table slots,
+3 distinct dispatch successors and a bound 0x2280 to 0x2271 default
+jump. GP85 DENSW at 0x1f60 (9.25 s) has 19 blocks, 12 slots and
+a bound 0x1fc7 to 0x1fb9 jump. Neither graph retains a pending relative
+jump. Frozen DENSW (5.46 s) refuses dispatch_target_unknown without
+publishing any graph. The scoped Cython tests passed 151/151 with
+one warning, installed checks 8/8. Scoped lint and ty passed.
+
+Receipts under .cache/agent-tool-output/cov-1224/gp131 and gp132.
+The GP128 DOS probes recompiled retained sources. MS C still matches
+6/6 and Borland still fails on 0 and 3. These conditional graphs are
+separate from Clinic's observed invocation. No acceptance change.
+
 ### GP129–130 Guarded dispatch independent of the observed word, 31 December 2026
 
 99b888484 and 5889b0943. Use the existing entry projection diagnostic

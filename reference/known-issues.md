@@ -12854,3 +12854,10 @@ PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection 
   .cache/gp126-dos/branches_loops-bc31-small/case-000/SIMPLE.EXE \
   .cache/decl-SIMPLE-bc31/declared-simple.json 0x225a --switch-entry-guard
 ```
+
+GP131–132 now records the complete conditional graph. The next gap
+is the Clinic consumer. Rebuild the native surface and verify its
+source digest, exact partition, ordered slots and current premises
+before using it. Do not attach the additional edges to the singleton
+invocation or to the unconditional Function graph. Check the new
+emitted function with the GP128 DOS vectors and full-program controls.
