@@ -419,7 +419,7 @@ def test_helper_native_selection_preserves_return_predecessors():
         IRBlock(6),
     )
     artifact = IRFunctionArtifact(1, blocks)
-    ctx = SimpleNamespace(work_units=0)
+    ctx = SimpleNamespace(work_units=0, helper_return_hints={})
     assert owner._helper_return_selection_8616(ctx, artifact, frozenset({6})) == frozenset({1, 2, 3, 4, 6})
     assert ctx.work_units >= len(blocks)
     assert artifact.blocks == blocks
@@ -498,3 +498,25 @@ def test_scratch_helper_authenticates_once_per_live_crossing(monkeypatch: pytest
     intact, current = True, False
     assert not cross()
     assert events == ["import"]
+
+
+def test_helper_copy_hint_reuses_only_identical_return_graphs() -> None:
+    """Reimports can change instructions, edges, entry or continuation independently."""
+    blocks = (IRBlock(1, successor_addrs=(2, 3)), IRBlock(2), IRBlock(3))
+    ctx = SimpleNamespace(work_units=0, helper_return_hints={})
+
+    def select(graph=blocks, head=1, terminal=2):
+        return owner._helper_return_selection_8616(
+            ctx, IRFunctionArtifact(head, graph), frozenset({terminal}),
+        )
+
+    assert select() == {1, 2}
+    first = ctx.work_units
+    changed_body = (replace(blocks[0], instrs=(IRInstr("MOV", None, ()),)), *blocks[1:])
+    assert select(changed_body) == {1, 2}
+    assert 0 < ctx.work_units - first < first
+    assert select(terminal=3) == {1, 3}
+    assert select(head=3) is None
+    assert select() == {1, 2}
+    assert select((*blocks[:2], IRBlock(3, successor_addrs=(2,)))) is None
+    assert select((*blocks[:2], IRBlock(3, successor_addrs=(4,)))) is None

@@ -1663,6 +1663,10 @@ class _PathCensusContext8616:
     prefix_simulation_work: cython.longlong = 0
     prefix_boot_recompute: Callable[[object], object] | None = field(default=None, repr=False)
     prefix_terminal_call: _PrefixTerminalCall8616 | None = None
+    #: One copy hint shared by sibling scratch contexts. No IR or effects are retained.
+    helper_return_hints: dict[
+        tuple[int, frozenset[int], tuple[tuple[int, tuple[int, ...]], ...]], frozenset[int]
+    ] = field(default_factory=dict, repr=False, compare=False)
     #: Last complete ordinary leaf whose entire row ledger this census owns.
     materialized_leaf: IRFunctionArtifact | None = None
     #: Scratch only. Every successful ordinary store records its exact interval.
@@ -5861,16 +5865,35 @@ def _helper_return_selection_8616(
     if len(returns) != 1:
         return None
     blocks = artifact.blocks
-    predecessors: dict[int, list[int]] = {block.addr: [] for block in blocks}
+    # Imports can rebuild every block. Compare the entire current topology,
+    # including duplicate addresses and edges entering the previous slice.
     ctx.work_units += len(blocks)
-    if len(predecessors) != len(blocks) or not returns.issubset(predecessors):
+    graph = tuple((block.addr, tuple(block.successor_addrs)) for block in blocks)
+    key = (artifact.function_addr, returns, graph)
+    prior = ctx.helper_return_hints.get(key)
+    if prior is not None:
+        return prior
+    result = _helper_predecessor_slice_8616(ctx, artifact.function_addr, returns, graph)
+    if result is not None:
+        ctx.helper_return_hints.clear()
+        ctx.helper_return_hints[key] = result
+    return result
+
+
+def _helper_predecessor_slice_8616(
+    ctx: _PathCensusContext8616, head: int, returns: frozenset[int],
+    graph: tuple[tuple[int, tuple[int, ...]], ...],
+) -> frozenset[int] | None:
+    """Walk all predecessors or decline the copy hint for an incomplete or unsliced graph."""
+    predecessors: dict[int, list[int]] = {address: [] for address, _ in graph}
+    if len(predecessors) != len(graph) or not returns.issubset(predecessors):
         return None
-    for block in blocks:
-        ctx.work_units += len(block.successor_addrs)
-        for successor in block.successor_addrs:
+    for address, successors in graph:
+        ctx.work_units += len(successors)
+        for successor in successors:
             if successor not in predecessors:
                 return None
-            predecessors[successor].append(block.addr)
+            predecessors[successor].append(address)
     selected = set(returns)
     pending = list(returns)
     while pending:
@@ -5880,7 +5903,7 @@ def _helper_return_selection_8616(
             if parent not in selected:
                 selected.add(parent)
                 pending.append(parent)
-    if artifact.function_addr not in selected or len(selected) == len(blocks):
+    if head not in selected or len(selected) == len(graph):
         return None
     return frozenset(selected)
 
