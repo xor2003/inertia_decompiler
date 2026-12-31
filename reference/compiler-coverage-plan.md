@@ -30,6 +30,34 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP143 Eliminate the redundant nested startup head replay, 31 December 2026
+
+e1b431ae6 and e71d29415. For GP141f DENSW.EXE and its launch JSON run
+tools.dev.repro_entry_projection with 0x12d8 --boot-call 0x129a
+--boot-child 0x138f. This checks a child with no earlier sibling records.
+It does not establish the enclosing return. The prefix to 0x138f consumes
+eight modeled services. Its nested CALL enters 0x1434 and returns at 0x1446.
+
+Originally, constructing the child independently demanded 0x12d8 as
+an intermediate endpoint and then replayed its prefix. That hit 20001
+shared work units before the child. Raw boot construction now binds the
+identical outer domain and uses the chain's forced live parent replay.
+It still checks the native caller, prior records, exact CALL and child
+after callbacks. Changed outer and inner displacements both refuse.
+Other caller scopes retain their existing required-entry authentication.
+
+Installed 27.15 s, exit 1. The first 0x1446 derivation now fits at
+18630/20000. The later verification reaches census_work_exceeded at
+0x138f with 23479/20000 (observation 9, local excess zero). No budget
+change. No completed child record, strict acceptance or broad gate.
+
+296 native tests passed. Installed 2 focused tests and 18 diagnostic
+tests passed, one warning per run. Diagnostic lint and ty passed. IR
+lint and ty still fail with the same normalized findings (490 ty).
+Retained GP141e replay matched 255/255 in DOS, RET 254, STORE 2,
+BRANCH 1 all behavior_failed. Function rebuild matched 16/16.
+Evidence under .cache/agent-tool-output/cov-1224/gp143.
+
 ### GP142 Isolate the strict startup dependency, 31 December 2026
 
 cd8d8c6e5. Run tools.dev.repro_entry_projection with GP141f case-000

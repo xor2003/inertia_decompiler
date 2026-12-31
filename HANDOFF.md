@@ -322,6 +322,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
+   GP143 reproduces nested startup cost with 0x12d8 --boot-call 0x129a
+   --boot-child 0x138f (GP141f launch). First return derivation fits.
+   Trace the subsequent 0x138f replay in the return collector. Keep
+   independent byte checks and the 20000-unit shared budget.
    GP142 strict boot reaches 0x129a with CS 0x110. The later main call
    at 0x12b3 refuses at 0x129a -> 0x12d8. Use the two --boot-call
    probes in the plan before working on call preservation and services.

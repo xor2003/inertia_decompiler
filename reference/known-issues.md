@@ -12944,3 +12944,11 @@ The raw startup prefix to main stops at 0x129a. Entry to that call
 is independently proved. Inspect the callee at 0x12d8 for incomplete
 service and segment effects. Recheck the exact main prefix before
 attempting to use any boot coordinates at dispatch. See GP142.
+
+### GP143 Nested startup return consumption still exceeds shared work
+
+Eight service consumptions reach the 0x138f prefix. The initial child
+derivation through 0x1446 fits, but a subsequent replay of 0x138f reaches
+23479 shared units. See GP143 for the exact short probe and observation
+order. Require a bound child record under unchanged limits and retain
+refusals on modified outer and nested calls before replaying main.
