@@ -8149,12 +8149,6 @@ def compare_x86_16_tail_validation_summaries(
         before=before,
         scope=TailSemanticFailureScope8616.INTRODUCED,
     )
-    if after.unavailable_call_captures:
-        # Equal missing proof is still missing. Preserve the introduced
-        # interface issues and the absolute refusal for every failed capture.
-        semantic_failures["call_interfaces"] = (
-            *semantic_failures.get("call_interfaces", ()), *after.unavailable_call_captures,
-        )
     unproven_goto_identities = tuple(after.unproven_goto_target_identities)
     if unproven_goto_identities:
         # An unproven computed-goto identity can never certify equality, so an

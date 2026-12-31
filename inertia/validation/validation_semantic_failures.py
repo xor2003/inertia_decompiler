@@ -36,55 +36,60 @@ class TailSemanticIssueSurface8616(Protocol):
     """Owned semantic-issue fields consumed from a validation summary."""
 
     @property
-    def def_use_issues(self) -> object:
+    def def_use_issues(self) -> tuple[str, ...]:
         """Return structured def-use failures."""
         ...
 
     @property
-    def missing_required_calls(self) -> object:
+    def missing_required_calls(self) -> tuple[str, ...]:
         """Return missing binary-required calls."""
         ...
 
     @property
-    def callsite_multiplicity_issues(self) -> object:
+    def callsite_multiplicity_issues(self) -> tuple[str, ...]:
         """Return exact machine-callsite overmaterialization failures."""
         ...
 
     @property
-    def call_interface_issues(self) -> object:
+    def call_interface_issues(self) -> tuple[str, ...]:
         """Return call-interface failures."""
         ...
 
     @property
-    def call_argument_class_issues(self) -> object:
+    def call_argument_class_issues(self) -> tuple[str, ...]:
         """Return value-versus-pointer argument failures."""
         ...
 
     @property
-    def function_parameter_issues(self) -> object:
+    def function_parameter_issues(self) -> tuple[str, ...]:
         """Return function-parameter failures."""
         ...
 
     @property
-    def function_return_class_issues(self) -> object:
+    def function_return_class_issues(self) -> tuple[str, ...]:
         """Return function-return-class failures."""
         ...
 
     @property
-    def control_flow_issues(self) -> object:
+    def control_flow_issues(self) -> tuple[str, ...]:
         """Return control-flow failures."""
         ...
 
     @property
-    def storage_identity_issues(self) -> object:
+    def storage_identity_issues(self) -> tuple[str, ...]:
         """Return storage-identity failures."""
+        ...
+
+    @property
+    def unavailable_call_captures(self) -> tuple[str, ...]:
+        """Return absolute call proof refusals, including unchanged markers."""
         ...
 
 
 @cython.ccall
-def _introduced_issues_8616(before: object, after: object) -> tuple[str, ...]:
+def _introduced_issues_8616(before: tuple[str, ...], after: tuple[str, ...]) -> tuple[str, ...]:
     """Return deterministic multiset additions from ``before`` to ``after``."""
-    issue: object
+    issue: str
     remaining = Counter(before)
     introduced: list[str] = []
     for issue in after:
@@ -103,9 +108,9 @@ def collect_tail_semantic_failures_8616(
     scope: TailSemanticFailureScope8616 = TailSemanticFailureScope8616.ALL_AFTER,
 ) -> dict[str, tuple[str, ...]]:
     """Collect semantic failures according to one explicit validation scope."""
-    after_issues: object
-    family: object
-    prior_issues: object
+    after_issues: tuple[str, ...]
+    family: str
+    prior_issues: tuple[str, ...]
     after_fields = (
         ("def_use", after.def_use_issues),
         ("required_calls", after.missing_required_calls),
@@ -138,6 +143,12 @@ def collect_tail_semantic_failures_8616(
         )
         if selected:
             failures[family] = selected
+    if after.unavailable_call_captures:
+        # Missing authority cannot prove equivalence even when both trees
+        # retained the same rejected marker after rollback.
+        failures["call_interfaces"] = (
+            *failures.get("call_interfaces", ()), *after.unavailable_call_captures,
+        )
     return failures
 
 

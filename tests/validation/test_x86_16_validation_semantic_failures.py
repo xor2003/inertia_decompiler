@@ -19,6 +19,7 @@ def _summary(**overrides: tuple[str, ...]) -> SimpleNamespace:
         "missing_required_calls": (),
         "callsite_multiplicity_issues": (),
         "call_interface_issues": (),
+        "unavailable_call_captures": (),
         "call_argument_class_issues": (),
         "function_parameter_issues": (),
         "function_return_class_issues": (),
@@ -111,3 +112,31 @@ def test_semantic_failures_survive_tail_validation_snapshot_round_trip() -> None
     assert format_x86_16_tail_validation_diff(dict(extracted["structuring"])) == (
         "function_return_class: unresolved-return-class:ax"
     )
+
+
+def test_missing_capture_is_absolute_for_cached_and_direct_comparisons() -> None:
+    """The final gate retains the same refusal as the intermediate comparator."""
+    from inertia.validation.tail_validation import (
+        X86_16TailValidationSummary,
+        build_x86_16_tail_validation_cached_result,
+        compare_x86_16_tail_validation_summaries,
+    )
+
+    refusal = "capture_unavailable(marker=0x1023)"
+    issue = "call_stack_input_invalid@unknown"
+    summary = X86_16TailValidationSummary(
+        (), (), (), (), (), (), (), (), call_interface_issues=(issue,), unavailable_call_captures=(refusal,),
+    )
+    owner = SimpleNamespace()
+    direct = compare_x86_16_tail_validation_summaries(summary, summary)
+    for scope in TailSemanticFailureScope8616:
+        for _ in range(2):
+            verdict = build_x86_16_tail_validation_cached_result(
+                owner=owner, stage="postprocess", mode="live_out",
+                before_fingerprint="same", after_fingerprint="same",
+                before_summary=summary, after_summary=summary,
+                semantic_failure_scope=scope,
+            )
+            assert verdict["status"] == direct["status"] == "failed"
+            expected = (issue, refusal) if scope is TailSemanticFailureScope8616.ALL_AFTER else (refusal,)
+            assert verdict["semantic_failures"]["call_interfaces"] == expected

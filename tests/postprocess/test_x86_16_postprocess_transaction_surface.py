@@ -81,6 +81,10 @@ def test_transaction_keeps_actual_baseline_issues(monkeypatch, change):
 
 
 def test_rollback_collects_actual_restored_issues(monkeypatch):
+    # Compiled same-module calls bypass the rollback and salvage spies.
+    from tests.ir.source_module import load_source_module
+
+    stage = load_source_module("inertia.postprocess.decompiler_postprocess_stage")
     codegen = _codegen()
     owner = SimpleNamespace(project=codegen.project, codegen=codegen)
     before = _summary(owner.project, codegen)
