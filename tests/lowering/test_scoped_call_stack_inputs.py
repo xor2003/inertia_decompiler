@@ -87,6 +87,7 @@ from inertia.semantics.scoped_call_stack_coordinates import (
     prove_scoped_call_stack_coordinates_8616,
 )
 from inertia.validation.validation_call_stack_inputs import (
+    CallContextRefusal8616,
     CallStackInputValidation8616,
     ScopedCallStackInputValidation8616,
     validate_call_stack_inputs_8616,
@@ -1054,6 +1055,9 @@ def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(
         scoped_caller_scope=overlay.caller_scope)
     assert overlay.context.expired_8616
     assert not verdict.complete and verdict.materialized_count == 0
+    assert [(issue.reason, issue.marker_site) for issue in verdict.issues if issue.reason is not None] == [
+        (CallContextRefusal8616.CAPTURE_UNAVAILABLE, 0x1023),
+    ]
 
 
 def test_lowering_reuses_only_current_capture(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -224,14 +224,14 @@ def _sp_value(expression: object, equation: _SpEquation8616, depth: cython.longl
 
 
 @cython.ccall
-def _authority_is_current_8616(
+def _authority_refusal_8616(
     marker: CallStackInputBinding8616,
     source: IRFunctionArtifact,
     capture: EntryStackPointerCaptureObservation8616,
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
-) -> cython.bint:
-    """Use the capture checked in this walk or reprove a distinct authority."""
+) -> CallContextRefusal8616 | None:
+    """Distinguish an expired observed capture from a mismatched authority."""
     position: object
     authority = marker.authority
     if type(authority) is ScopedCallPositionAuthority8616:
@@ -241,16 +241,24 @@ def _authority_is_current_8616(
                 and scoped_caller_scope is authority.result.caller_scope and source is authority.result.artifact):
             for checked in capture.uses:
                 if checked is authority:
-                    return not scoped_context.expired_8616
-        return (authority.is_current_for(
+                    # The capture was live on observation. Expiry during this
+                    # walk must reach the same absolute refusal as a missing capture.
+                    if scoped_context.expired_8616:
+                        return CallContextRefusal8616.CAPTURE_UNAVAILABLE
+                    return None
+        if authority.is_current_for(
             source, scoped_context=scoped_context,
             scoped_caller_scope=scoped_caller_scope,
-        ) and authority in capture.uses)
+        ) and authority in capture.uses:
+            return None
+        return CallContextRefusal8616.AUTHORITY
     position = marker.position
     if type(authority) is not CallStackPosition8616 or position is None:
-        return False
+        return CallContextRefusal8616.AUTHORITY
     fresh = prove_call_stack_position_8616(source, position.block_addr, position.instruction_index).proof
-    return bool(operator.eq(fresh, position) and authority in capture.uses)
+    if operator.eq(fresh, position) and authority in capture.uses:
+        return None
+    return CallContextRefusal8616.AUTHORITY
 
 
 @cython.ccall
@@ -273,8 +281,9 @@ def _verify_context(codegen: object, wrapper: c.CMultiStatementExpression, sourc
         return CallContextRefusal8616.POSITION
     if not _declared_temporaries_8616(codegen, wrapper, marker):
         return CallContextRefusal8616.TEMPORARIES
-    if not _authority_is_current_8616(marker, source, capture, scoped_context, scoped_caller_scope):
-        return CallContextRefusal8616.AUTHORITY
+    refusal = _authority_refusal_8616(marker, source, capture, scoped_context, scoped_caller_scope)
+    if refusal is not None:
+        return refusal
     if not call_stack_temporary_8616(capture.value, marker.entry_tmp_id):
         return CallContextRefusal8616.ENTRY_TEMPORARY
     if operator.ne(structured_callsite_addr_8616(layout.call), position.callsite_addr) or operator.ne(direct_call_target_8616(codegen, layout.call), position.target_addr):
