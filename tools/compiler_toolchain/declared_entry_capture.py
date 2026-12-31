@@ -413,14 +413,15 @@ def _entry_spec(
     if arguments:
         declared_memory.append(DeclaredEntryMemory8616(stack + 2, memory[stack + 2:stack + 8]))
     for span in plan.data_spans:
-        # Declared data windows are observed bytes outside the native extent:
-        # the entry census refuses an overlay over the function it proves.
+        # Embedded tables are explicit read premises. The full extent
+        # already matched the relocated module above. Keep a window
+        # wholly inside or outside so its write policy is unambiguous.
         if span.phase != extent.phase:
             continue
         span_start, span_end = base + span.offset, base + span.offset + span.size
-        if start < span_end and span_start < end:
+        if start < span_end and span_start < end and not (start <= span_start and span_end <= end):
             raise ValueError(
-                f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps the native extent")
+                f"data span {span.phase}:{span.offset:#x}:{span.size} straddles the native extent")
         if any(item.address < span_end and span_start < item.address + len(item.data)
                for item in declared_memory):
             raise ValueError(f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps declared memory")

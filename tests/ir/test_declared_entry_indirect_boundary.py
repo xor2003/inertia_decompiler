@@ -29,7 +29,10 @@ from inertia.frontend.x86_16.declared_function_entry import (
     DeclaredEntryReturnKind8616,
     admit_declared_function_entry_8616,
 )
-from inertia.frontend.x86_16.frontend_direct_callsite_index import build_boundary_direct_callsite_index_8616
+from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    build_boundary_direct_callsite_index_8616,
+    registered_decoded_callsite_index_8616,
+)
 from inertia.frontend.x86_16.frontend_function_boundary import exact_function_range_boundary_8616
 from inertia.frontend.x86_16.frontend_instruction_reachability import ConditionalIndirectEdge8616
 from inertia.ir import declared_entry_pipeline as pipeline
@@ -346,7 +349,7 @@ def test_declared_conditional_boundary_is_the_retained_extent_edge() -> None:
     assert declared_conditional_boundary_8616(project, 0x1020) is None
 
 
-@pytest.mark.parametrize("control", ["valid", "changed_helper", "missing_table", "helper_overlay"])
+@pytest.mark.parametrize("control", ["valid", "embedded", "straddle", "changed_helper", "missing_table", "helper_overlay"])
 def test_probe_before_declared_switch_requires_a_verified_return(control: str) -> None:
     """A real helper can precede a dispatch only under frame, byte and table evidence."""
     probe = bytes.fromhex("598bdc2bd8720a3b1eb60072048be3ffe1ebfe")
@@ -355,18 +358,22 @@ def test_probe_before_declared_switch_requires_a_verified_return(control: str) -
     project, boot, old, _, module, digest = _switch_world(2, probe=probe)
     base = _switch_admission(boot, old, module, digest, 2, table=control != "missing_table")
     memory = base.spec.memory
+    end = TABLE + 8 if control == "embedded" else CODE_END
+    if control == "straddle":
+        end = TABLE + 1
     if control == "helper_overlay":
         memory = (DeclaredEntryMemory8616(0x1100, b"\x90"), *memory)
     spec = replace(
         base.spec, entry_offset=0x304, range_start=0x1304, memory=memory,
-        native_sha256=hashlib.sha256(module[0x304:0x339]).hexdigest(),
+        range_end=end, native_sha256=hashlib.sha256(module[0x304:end - 0x1000]).hexdigest(),
     )
     admission = admit_declared_function_entry_8616(
         spec, source=boot.source, loaded_module=module, environment_sha256=digest,
     )
     assert admission.complete
     result = declared_entry_boundary_8616(project, admission, boot=boot, boot_recompute=_recompute)
-    if control != "valid":
+    assert registered_decoded_callsite_index_8616(project, spec.range_start) is None
+    if control not in ("valid", "embedded"):
         assert result is None
         return
     assert result is not None and result.indirect_target is not None

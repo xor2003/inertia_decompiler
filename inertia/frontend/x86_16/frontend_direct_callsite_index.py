@@ -79,6 +79,7 @@ def build_boundary_direct_callsite_index_8616(
     boundary: ExactFunctionRangeBoundary8616,
     *,
     direct_target_resolver: DirectCallTargetResolver8616,
+    retain: bool = True,
 ) -> DecodedDirectCallsiteIndex8616:
     """Index the exact reachable decoded census, without optional catalogs.
 
@@ -87,6 +88,8 @@ def build_boundary_direct_callsite_index_8616(
     embedded data or unreachable instructions. The supplied target resolver
     owns decoded near/far target interpretation, as in the general index API.
     Malformed retained boundaries are contract errors and fail loudly.
+    For provisional decoding hypotheses use ``retain=False``. All checks
+    still run, but only the final boundary may own the project record.
     """
     addresses: object
     blocks = tuple(cast(_BoundaryBlock8616, block) for block in iter(boundary.blocks))
@@ -108,7 +111,8 @@ def build_boundary_direct_callsite_index_8616(
         direct_target_resolver=direct_target_resolver,
         instruction_address_resolver=_boundary_instruction_address_8616,
     )
-    retain_decoded_callsite_index_8616(boundary.project, boundary, index)
+    if retain:
+        retain_decoded_callsite_index_8616(boundary.project, boundary, index)
     return index
 
 

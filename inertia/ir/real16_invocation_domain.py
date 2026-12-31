@@ -10114,10 +10114,14 @@ def _declared_entry_state_8616(
     registers["cs"] = specification.entry_segment
     memory = path_memory_initial_8616()
     for span in specification.memory:
-        # Declared application memory may override writable module data, but
-        # must not overlay this complete native function. Every fetched callee
-        # is checked separately against the same original declaration.
-        if span.address < specification.range_end and specification.range_start < span.address + len(span.data):
+        # Revalidation above requires any in-extent bytes to equal the
+        # authenticated native image. A wholly embedded observation is
+        # available through the initial-memory authority, not a guest
+        # write. Do not drop the writable portion of a straddling span.
+        end = span.address + len(span.data)
+        if specification.range_start <= span.address and end <= specification.range_end:
+            continue
+        if span.address < specification.range_end and specification.range_start < end:
             return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
         memory.apply_write(span.address, len(span.data), span.data)
     return (

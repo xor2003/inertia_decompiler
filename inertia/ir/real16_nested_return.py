@@ -8,7 +8,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import cast
 
-from inertia.frontend.x86_16.frontend_direct_callsite_index import DirectCallTargetResolver8616
+from inertia.frontend.x86_16.frontend_direct_callsite_index import (
+    DirectCallTargetResolver8616,
+    build_boundary_direct_callsite_index_8616,
+)
 from inertia.frontend.x86_16.frontend_function_boundary import ExactFunctionRangeBoundary8616
 from inertia.frontend.x86_16.frontend_near_return_continuation import NearReturnContinuationArtifact8616
 
@@ -110,9 +113,16 @@ def _probe_boundary_8616(
     """Bind a current direct near edge to its caller's decoded frame proof."""
     project = boundary.project
     resolver = cast(DirectCallTargetResolver8616, preservation._premise_target_resolver_8616(project))
-    index = preservation.decoded_callsite_index_for_boundary_8616(
-        project, boundary, direct_target_resolver=resolver,
-    ).index
+    if boundary.conditional_edges:
+        # The provisional inventory may include every table arm. Only
+        # the final scoped boundary may occupy the caller's index slot.
+        index = build_boundary_direct_callsite_index_8616(
+            boundary, direct_target_resolver=resolver, retain=False,
+        )
+    else:
+        index = preservation.decoded_callsite_index_for_boundary_8616(
+            project, boundary, direct_target_resolver=resolver,
+        ).index
     row = preservation._decoded_entry_for_callsite_8616(
         index, boundary, preservation._decoded_instruction_map_8616(boundary), site, resolver,
     )
