@@ -80,3 +80,33 @@ def test_expired_publication_requires_an_independent_rescue(monkeypatch: pytest.
     assert first.context.expired_8616
     verdict = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
     assert not verdict.issue_tokens() and verdict.materialized_count == 1
+
+
+@pytest.mark.parametrize("expire", [True, False], ids=["expiry", "withdrawal"])
+def test_warm_tail_summary_rechecks_scoped_authority(monkeypatch: pytest.MonkeyPatch, expire: bool) -> None:
+    """A cached success must track both proof revocation and renewed availability."""
+    import time
+
+    from inertia.validation.tail_validation import collect_x86_16_tail_validation_summary
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+
+    def issues() -> tuple[str, ...]:
+        return collect_x86_16_tail_validation_summary(codegen.project, codegen).call_interface_issues
+
+    assert not issues()
+    assert not issues()
+    assert codegen._inertia_tail_validation_last_summary_cache_hit
+    with monkeypatch.context() as change:
+        if expire:
+            clock = time.monotonic
+            change.setattr(time, "monotonic", lambda: clock() + 61)
+        else:
+            change.delattr(codegen, "_inertia_scoped_call_stack_overlay_8616")
+        warm = issues()
+        codegen._inertia_tail_validation_summary_cache["boundary_entries"].clear()
+        fresh = issues()
+        assert fresh and warm == fresh
+    assert not issues()

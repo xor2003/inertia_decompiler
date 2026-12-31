@@ -84,6 +84,7 @@ from inertia.lowering.indexed_global_evidence import IndexedSegmentedGlobalEvide
 from inertia.lowering.real_mode_linear import DirectStackMoveFact8616
 from inertia.lowering.return_type_evidence import function_result_is_proven_unobserved_8616
 from inertia.lowering.runtime_segment_access import WRITING_UNARY_OPS_8616, offset_expression_is_pure_8616
+from inertia.lowering.scoped_call_overlay import retained_scoped_call_overlay_8616
 from inertia.lowering.segmented_global_loads import (
     DwordGlobalZeroTestEvidence8616,
     IndexedGlobalReadCarrierMaterializationRecord8616,
@@ -7705,6 +7706,45 @@ def _cached_boundary_summary_8616(
     return summary
 
 
+def _summary_call_inputs_8616(
+    codegen: TailValidationValue,
+    root: TailValidationValue,
+    checked: CallStackInputValidation8616 | None = None,
+) -> CallStackInputValidation8616:
+    """Validate once per collection, including when scoped cache lookup misses."""
+    if checked is not None:
+        return checked
+    with span("x86_16.tail_validation.summary.call_stack_inputs"):
+        return validate_call_stack_inputs_8616(codegen, root)
+
+
+def _validated_boundary_key_8616(
+    boundary_context: _TailValidationBoundaryContext8616 | None,
+    premise: EntryPremiseReceipt8616 | None,
+    codegen: TailValidationValue,
+    root: TailValidationValue,
+) -> tuple[tuple[object, ...] | None, CallStackInputValidation8616 | None]:
+    """Separate scoped and universal cache entries and share validation on a miss."""
+    boundary_cache_key = boundary_context.summary_cache_key(premise) if boundary_context is not None else None
+    # A stable tree can outlive its scoped proof. Recheck live authority before
+    # reuse and keep only detached evidence in the key, never the caller graph.
+    architectural_inputs: CallStackInputValidation8616 | None = None
+    if boundary_cache_key is not None and retained_scoped_call_overlay_8616(codegen) is not None:
+        architectural_inputs = _summary_call_inputs_8616(codegen, root)
+        scope = architectural_inputs.scope
+        if scope is None:
+            boundary_cache_key = None
+        else:
+            boundary_cache_key += (
+                architectural_inputs.raw_fact_count,
+                architectural_inputs.materialized_count,
+                architectural_inputs.issues,
+                scope.bound_callsites,
+                scope.transfer_callsites,
+            )
+    return boundary_cache_key, architectural_inputs
+
+
 def collect_x86_16_tail_validation_summary(
     project: TailValidationValue,
     codegen: TailValidationValue,
@@ -7745,9 +7785,11 @@ def collect_x86_16_tail_validation_summary(
         root=root,
     )
     boundary_entries = cache.get("boundary_entries")
-    boundary_cache_key = boundary_context.summary_cache_key(premise) if boundary_context is not None else None
     cache["last_collected_boundary"] = summary_boundary_fingerprint
     started_at = time.perf_counter()
+    boundary_cache_key, architectural_inputs = _validated_boundary_key_8616(
+        boundary_context, premise, codegen, root,
+    )
     boundary_cached_summary = _cached_boundary_summary_8616(
         boundary_entries, boundary_cache_key, started_at=started_at,
     )
@@ -7763,8 +7805,7 @@ def collect_x86_16_tail_validation_summary(
     # but semantic guards depend on that detail. Include their current
     # results in cache identity so a rewritten definition or callsite cannot
     # reuse a stale failure/success from an observably equivalent tree.
-    with span("x86_16.tail_validation.summary.call_stack_inputs"):
-        architectural_inputs = validate_call_stack_inputs_8616(codegen, root)
+    architectural_inputs = _summary_call_inputs_8616(codegen, root, architectural_inputs)
     root = architectural_inputs.root
     with span("x86_16.tail_validation.summary.required_call_surface"):
         query_index = StructuredAstQueryIndex8616.build(root)
