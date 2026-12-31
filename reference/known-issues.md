@@ -11803,3 +11803,33 @@ retain 22 lint and 571 ty findings identical after normalizing locations.
 No broad gates run. The instrumented measure.py varied the diagnostic
 work limit and is excluded from acceptance. All installed evidence
 used unchanged proof budgets. DOS artifacts are in .cache/gp73-dos.
+### GP74 Native binding during callee LOAD analysis, 31 December 2026
+
+3b07c20d6 retains full native comparisons already made by the owned
+callee LOAD map. The same frozen pair in the same census can reuse
+the verdict. LOAD callbacks still recheck the current instruction.
+A replaced solver cannot publish the verdict and a new native block
+must bind again. The proof limits are unchanged.
+
+The GP71 CHARBND entry probe now completes the 0x20b6 census in 18655
+local units (82945 shared), all four fact counts 1744 and no failures.
+The installed probe took 26.58 s and exited 1. The next stop, 0x20ce,
+reports call_boundary_unproven after 13034 local units. The installed
+selector reports cs_unbound at 0x20d1. An instrumented source replay
+found zero remaining domains in the helper surface rejection. The entry
+and full cell remain unproved. No new matrix credit.
+
+Strict word_comparisons@msc51-small passed in 100.33 s with 8/8
+functions and unconditional full-program proof. DOS returned 255
+for both binaries. Return, store and branch mutations returned 254,
+4 and 1 respectively, all behavior_failed.
+
+GP74 logs under .cache/agent-tool-output/cov-1224/gp74 include red,
+test and compiled (92 passed each), installed (168 passed),
+source.json (36.40 s, selector deadline), installed.json, records,
+ledger and cmp16-msc51/controls.json. The diagnostic ledger at the
+first helper rejection reported remaining_domains=0, remaining_closures=64,
+remaining_proofs=256 and census_work_units=96595. Inspect the two
+separate helper imports during each private feasibility crossing.
+The 19 scoped lint and 498 ty findings are unchanged. No broad gates
+or whole CHARBND rerun. DOS evidence in .cache/gp74-dos.

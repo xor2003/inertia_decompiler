@@ -30,6 +30,27 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP74 Native binding during callee LOAD analysis, 31 December 2026
+
+3b07c20d6 retains full native comparisons already made by the owned
+callee LOAD map. The same frozen pair in the same census can reuse
+the verdict. LOAD callbacks still recheck the current instruction.
+A replaced solver cannot publish the verdict and a new native block
+must bind again. The proof limits are unchanged.
+
+The GP71 CHARBND entry probe now completes the 0x20b6 census in 18655
+local units (82945 shared), all four fact counts 1744 and no failures.
+The installed probe took 26.58 s and exited 1. The next stop, 0x20ce,
+reports call_boundary_unproven after 13034 local units. The installed
+selector reports cs_unbound at 0x20d1. An instrumented source replay
+found zero remaining domains in the helper surface rejection. The entry
+and full cell remain unproved. No new matrix credit.
+
+Strict word_comparisons@msc51-small passed in 100.33 s with 8/8
+functions and unconditional full-program proof. DOS returned 255
+for both binaries. Return, store and branch mutations returned 254,
+4 and 1 respectively, all behavior_failed.
+
 ### GP73 Return-path feasibility in MS C helpers, 31 December 2026
 
 The GP72 native selection is a hint for the helper feasibility walk.
