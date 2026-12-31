@@ -318,15 +318,13 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP92 dense_switch@msc51-small. GP91 captured all 14 entries.
-   Use --near-return on each declaration. gp92/check.py checks the
-   returned registers and frame. Next prove the caller reaches these
-   states from main, including the memory carried around the loop.
-   The frozen declaration still lacks the table.
-   gp87/compiled-1f60.json verifies two control projections. The C is
-   conditional on case zero. gp87/compiled-1ff0.json reproduces the
-   callee_missing refusal at 0x2018 (11.58 s). Prove all reachable
-   dispatch arms before using the function for the whole loop.
+5. GP93 dense_switch@msc51-small. Replay 0x1ff0 with --call-path
+   and gp93/capture/declared-densw.json. The main path through all 14
+   calls returns 255 in 24.83 s under the two additional read windows
+   listed in the plan. The frozen input lacks these observations.
+   Next bind the path to the selector and CFG consumers at 0x2018.
+   Preserve all arms and both defaults. The ordinary dispatch output
+   is still conditional on index zero.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

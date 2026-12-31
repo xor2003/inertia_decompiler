@@ -12197,3 +12197,18 @@ native-run, native-round/, 1f60.json, cell, dos-control. 143 source
 tests passed before the CLI shadowing fix, then 11 focused checks
 and 143 installed tests passed. Scoped lint passed, with 15 existing
 ty findings unchanged. No broad gates. DOS runs under .cache/gp92-dos.
+
+### GP93, 31 December 2026, caller loop through declared near calls
+
+The prior probe required a switch inventory even for an ordinary caller.
+The caller's table observation also appeared as a write over the callee.
+Use the regular exact boundary first and check embedded data against
+the loaded image under authenticated child extents. See the plan for
+the remaining conditional CFG and preservation gap.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp93 includes red,
+try, test, private, installed, capture/declared-densw.json, native.json,
+missing.json, sequence and separate (identical), cell and dos-control.
+149 focused source and installed tests passed, scoped lint passed and
+the 15 baseline ty findings were unchanged. No broad gates. DOS runs
+under .cache/gp93-dos.

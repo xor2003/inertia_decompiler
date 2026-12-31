@@ -30,6 +30,37 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP93 Caller-driven near returns, 31 December 2026
+
+69a7ca3a7 adds `--call-path` to tools.dev.repro_entry_projection. It
+walks one declared caller with direct near callees and checked helper
+probes. The root supplies all input state. A callee receives the actual
+pushed frame and returns its live state, including memory, to the next
+caller block. Each function uses the ordinary local census limit under
+one shared declared-entry traversal and deadline. A missing read,
+changed embedded observation or exhausted budget withholds the path.
+
+MS C DENSW.EXE, main at 0x1ff0. Rebuild the GP91 declarations with
+additional --data-span main:130:24 and --data-span main:1666:24 for
+the CS switch table and the expected words at 0x25d2. Both are explicit
+observations from main's snapshot. The original GP91 declaration
+without these two root observations refused at 0x2018 in 6.26 s even
+though the callee still declared the table.
+
+The installed probe took 24.83 s. It computed the 12 consecutive calls
+at 0x2018 and the two default calls, then returned 255 from main.
+The callsites, continuations, RET sites and full published register
+sets matched all 14 GP92 individual replays byte for byte. Focused
+tests cover a reused loop site, feeding a result into the next call,
+and negative controls. This is conditional execution under explicit
+inputs. The generated CFG still needs preservation records bound to
+the caller proof and a representation of all switch successors.
+
+DENSW still failed after 56.20 s at main's 0x2018 preservation
+obligation. Dispatch tails remained conditional and unchanged. MS C
+BITNBR passed unconditionally (255/255) and rejected all three
+corruptions (254, 2, 2). No additional matrix acceptance.
+
 ### GP92 Checked near returns, 31 December 2026
 
 6672a5636 adds `--near-return` to tools.dev.repro_entry_projection.
