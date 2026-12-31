@@ -4,7 +4,7 @@ import ast
 import inspect
 import textwrap
 from dataclasses import replace
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -17,8 +17,17 @@ from inertia.structuring.pass_effects import (
 from tests.ir.test_declared_entry_pipeline_attach import installed_leaf as installed_leaf
 
 
-def test_standalone_stack_semantics_always_prepares_once(monkeypatch):
+@pytest.fixture(scope="module")
+def source_stage() -> ModuleType:
+    """Exercise internal call spies and AST inspection on the matching Python source."""
+    from tests.ir.source_module import load_source_module
+
+    return load_source_module(stage.__name__)
+
+
+def test_standalone_stack_semantics_always_prepares_once(source_stage, monkeypatch):
     """Independent consumers cannot inherit another operation's preparation."""
+    stage = source_stage
     calls = []
     monkeypatch.setattr(stage, '_prepare_structuring_stack_semantics_8616', lambda *args: calls.append('prepare'))
     monkeypatch.setattr(stage, '_lower_prepared_structuring_stack_semantics_8616', lambda *args: calls.append('lower') or False)
@@ -31,8 +40,9 @@ def test_standalone_stack_semantics_always_prepares_once(monkeypatch):
 
 @pytest.mark.parametrize('mutation', [None, 'source', 'ir', 'ssa', 'effects', 'outputs', 'projection',
                                      'indexed_ir', 'indexed_alias', 'stack_alias', 'numeric_returns', 'context'])
-def test_local_prefix_reuse_requires_unchanged_native_projections(installed_leaf, monkeypatch, mutation):
+def test_local_prefix_reuse_requires_unchanged_native_projections(source_stage, installed_leaf, monkeypatch, mutation):
     """A genuine native prefix can be reused only until an owned input changes."""
+    stage = source_stage
     project, codegen, _ = installed_leaf
     prepared = stage._prepare_structuring_stack_semantics_8616(project, codegen)
     assert prepared is not None
@@ -64,8 +74,9 @@ def test_local_prefix_reuse_requires_unchanged_native_projections(installed_leaf
     assert calls == (['lower'] if mutation is None else ['prepare', 'lower'])
 
 
-def test_baseline_prefix_prepares_once_before_segment_consumers(installed_leaf, monkeypatch):
+def test_baseline_prefix_prepares_once_before_segment_consumers(source_stage, installed_leaf, monkeypatch):
     """The actual baseline orchestration passes its local receipt to lowering."""
+    stage = source_stage
     project, codegen, _ = installed_leaf
     calls = []
     original = stage._prepare_structuring_stack_semantics_8616
@@ -99,8 +110,9 @@ def test_baseline_prefix_prepares_once_before_segment_consumers(installed_leaf, 
     assert calls == ['prepare', 'continue']
 
 
-def test_baseline_removes_legacy_duplicate_native_producers(installed_leaf, monkeypatch):
+def test_baseline_removes_legacy_duplicate_native_producers(source_stage, installed_leaf, monkeypatch):
     """Restoring only the old continuation doubles all five native producers."""
+    stage = source_stage
     project, codegen, _ = installed_leaf
     counts = {}
     producers = (
@@ -150,8 +162,9 @@ def test_baseline_removes_legacy_duplicate_native_producers(installed_leaf, monk
 
 
 @pytest.mark.parametrize('mode', ['current', 'legacy', 'effects', 'alias', 'context'])
-def test_baseline_retains_original_prefix_receipt_through_lowering_replay(installed_leaf, monkeypatch, mode):
+def test_baseline_retains_original_prefix_receipt_through_lowering_replay(source_stage, installed_leaf, monkeypatch, mode):
     """One baseline shares its original receipt; changed inputs still reprepare."""
+    stage = source_stage
     project, codegen, _ = installed_leaf
     prepared_receipts = []
     actual_prepare = stage._prepare_structuring_stack_semantics_8616
@@ -191,8 +204,9 @@ def test_baseline_retains_original_prefix_receipt_through_lowering_replay(instal
     assert len(prepared_receipts) == (1 if mode == 'current' else 2)
 
 
-def test_direct_stack_ownership_observes_typed_conditions(monkeypatch) -> None:
+def test_direct_stack_ownership_observes_typed_conditions(source_stage, monkeypatch) -> None:
     """Transfer ConditionIR before choosing a structured stack-move owner."""
+    stage = source_stage
     project = SimpleNamespace()
     function = SimpleNamespace(addr=0x4010)
     codegen = SimpleNamespace(cfunc=SimpleNamespace(addr=0x4010))
@@ -236,8 +250,9 @@ def test_direct_stack_ownership_observes_typed_conditions(monkeypatch) -> None:
     assert events == ["condition-transfer", "stack-owner-bind"]
 
 
-def test_call_return_conditions_are_rebound_after_all_lowering(monkeypatch) -> None:
+def test_call_return_conditions_are_rebound_after_all_lowering(source_stage, monkeypatch) -> None:
     """Keep call conditions bound when a later Lowering pass rebuilds their AST."""
+    stage = source_stage
     no_change_passes = (
         "materialize_annotated_stack_prototype_8616",
         "_materialize_structuring_callsite_prototypes_8616",
@@ -300,8 +315,9 @@ def _is_named_span_call(expression: ast.expr) -> bool:
     )
 
 
-def test_shared_tail_ownership_closes_the_final_structuring_ast() -> None:
+def test_shared_tail_ownership_closes_the_final_structuring_ast(source_stage) -> None:
     """Keep shared-tail ownership after every pass that can rebuild call nodes."""
+    stage = source_stage
     source = textwrap.dedent(inspect.getsource(stage._decompile_structuring_8616))
     span_lines: dict[str, int] = {}
     for node in ast.walk(ast.parse(source)):
@@ -320,8 +336,9 @@ def test_shared_tail_ownership_closes_the_final_structuring_ast() -> None:
     assert final_shared_tail < span_lines["x86_16.structuring.validation.after_fingerprint"]
 
 
-def test_post_regeneration_uses_one_full_lowering_replay() -> None:
+def test_post_regeneration_uses_one_full_lowering_replay(source_stage) -> None:
     """Do not duplicate direct and segmented lowering immediately before full replay."""
+    stage = source_stage
     source = textwrap.dedent(inspect.getsource(stage._decompile_structuring_8616))
     called_names = tuple(
         node.func.id
@@ -417,8 +434,9 @@ def test_return_closure_replays_segment_owner_only_after_mutation(
 
 
 @pytest.mark.parametrize(("stop_at_cleanup", "trace"), [(False, False), (True, False), (True, True)])
-def test_word_projection_widening_precedes_first_condition_ownership(monkeypatch, tmp_path, stop_at_cleanup, trace):
+def test_word_projection_widening_precedes_first_condition_ownership(source_stage, monkeypatch, tmp_path, stop_at_cleanup, trace):
     """Preserve lowering order and select the same cleanup with or without tracing."""
+    stage = source_stage
     from angr.analyses.decompiler.structured_codegen.c import CVariable
 
     from inertia.lowering import real_mode_linear
