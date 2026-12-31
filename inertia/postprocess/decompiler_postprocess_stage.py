@@ -20599,6 +20599,14 @@ def _collect_discard_salvages_8616(
             "Skipped postprocess rollback salvage because architectural call positions remain unproven"
         )
         return salvages
+    # Cleanup cannot renew a scoped proof on the restored IR generation.
+    from inertia.lowering.scoped_call_overlay import scoped_call_source_expired_8616
+
+    if scoped_call_source_expired_8616(self.codegen):
+        log.warning(
+            "Skipped postprocess rollback salvage because the current scoped call proof expired"
+        )
+        return salvages
     if not destructive_discard_delta:
         salvages.direct_stack_updates = _salvage_direct_stack_update_after_discard_8616(
             self,

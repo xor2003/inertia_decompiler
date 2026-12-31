@@ -28,3 +28,41 @@ def test_success_does_not_publish_partial_text() -> None:
     with stage._retain_structured_partial_8616(project, SimpleNamespace(text="before"), 0x1020):
         pass
     assert project._inertia_partial_codegen_text is None
+
+
+def test_expired_current_proof_stops_discard_retries(monkeypatch):
+    import time
+    from unittest.mock import Mock
+
+    from inertia.lowering.call_stack_inputs import lower_call_stack_inputs_8616
+    from inertia.lowering.scoped_call_overlay import scoped_call_source_expired_8616
+    from inertia.pipeline.call_stack_input_outcome import CallStackInputStatus8616
+    from tests.lowering.test_scoped_call_stack_inputs import (
+        _declared_lane_codegen,
+        _regenerate_declared_lane_source,
+    )
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    codegen._inertia_structuring_validation_failed = False
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    assert not scoped_call_source_expired_8616(codegen)
+    clock = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+    log = Mock()
+    result = stage._collect_discard_salvages_8616(
+        SimpleNamespace(codegen=codegen),
+        validation_mode=None,
+        snapshot_function_info={},
+        destructive_discard_delta=False,
+        destructive_salvage_family=None,
+        function=None,
+        log=log,
+    )
+    assert result == stage._DiscardSalvageResult8616()
+    log.warning.assert_called_once_with(
+        "Skipped postprocess rollback salvage because the current scoped call proof expired"
+    )
+    assert scoped_call_source_expired_8616(codegen)
+    _regenerate_declared_lane_source(codegen)
+    assert not scoped_call_source_expired_8616(codegen)

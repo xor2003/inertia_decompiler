@@ -279,6 +279,23 @@ def retain_scoped_call_rescue_attempt_8616(
     cast(_OverlayCodegenBoundary8616, codegen)._inertia_scoped_call_rescue_attempt_8616 = attempt
 
 
+def scoped_call_source_expired_8616(
+    codegen: object, source: IRFunctionArtifact | None = None,
+) -> bool:
+    """Report deadline exhaustion only for the exact retained IR generation."""
+    from .call_stack_input_contracts import current_call_stack_source_8616
+
+    overlay = getattr(
+        cast(_OverlayCodegenBoundary8616, codegen),
+        "_inertia_scoped_call_stack_overlay_8616", None,
+    )
+    if type(overlay) is not ScopedCallStackOverlay8616:
+        return False
+    if source is None:
+        source = current_call_stack_source_8616(codegen)
+    return overlay.solved_artifact is source and overlay.context.expired_8616
+
+
 def scoped_call_source_replaced_8616(codegen: object) -> bool:
     """Detect a superseded source without admitting its overlay as live evidence."""
     from .call_stack_input_contracts import current_call_stack_source_8616
@@ -345,17 +362,12 @@ def rescue_scoped_call_overlay_8616(
     inventory: object
     overlay: object
     status: object
-    stale: object
     if budget <= 0.0 or retained_scoped_call_rescue_attempt_8616(codegen, source) is not None:
         return None
     # Current codegen attachments are the third-party boundary; owned
     # contracts below are inspected directly, never reconstructed.
     boundary = cast(_OverlayCodegenBoundary8616, codegen)
-    stale = getattr(
-        boundary, "_inertia_scoped_call_stack_overlay_8616", None,
-    )
-    if (type(stale) is ScopedCallStackOverlay8616 and stale.solved_artifact is source
-            and stale.context.expired_8616):
+    if scoped_call_source_expired_8616(codegen, source):
         retain_scoped_call_rescue_attempt_8616(codegen, ScopedCallRescueAttempt8616(
             source, ScopedCallRescueStatus8616.EXPIRED))
         return None
