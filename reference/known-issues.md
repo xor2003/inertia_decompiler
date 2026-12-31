@@ -12160,3 +12160,16 @@ installed, native-{captured,original}.json, 1f60.json, cell, dos-control)
 passed 115 tests in source and installed runs. Scoped lint passed.
 The 15 scoped ty diagnostics match the baseline after normalizing line
 numbers. DOS artifacts are under .cache/gp89-dos. No broad gates.
+
+### GP90, 31 December 2026, dispatch prefix replay
+
+The GP89 probe could publish a complete target map even for a default
+argument. daac0ec6e requires a reached dispatch and reports the actual
+index separately. See the plan for the remaining caller obligation.
+
+Evidence in .cache/agent-tool-output/cov-1224/gp90. Three initial
+prefix regressions failed (red). The focused compiled checks passed
+8 tests (private), source and installed suites passed 119 each (test,
+installed). Scoped lint passed. The same 15 baseline ty diagnostics
+remain. No broad gates. See native-{captured,original}.json, 1f60.json,
+cell, dos-control and .cache/gp90-dos for the real inputs and outcomes.

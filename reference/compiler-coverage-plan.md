@@ -30,6 +30,30 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP90 Reached switch memory, 31 December 2026
+
+daac0ec6e splits native indirect discovery just before the pending
+block. The ordinary single-target proof and the all-index diagnostic
+share the walk. The latter now requires the decoded guard as the actual
+predecessor, a proved CS and an in-range register. A default-only
+path or an unknown argument no longer produces a target map. A frame
+push aliasing the table through another SS selector fails earlier
+with code_write_violation, now retained as transfer_failure.
+
+MS C DENSW.EXE, 0x1f60, GP85 declaration. The installed diagnostic
+replayed the stack probe and reached the AX guard with observed_index
+zero. All twelve transfers checked under the reached memory in 5.02 s.
+The frozen declaration refused at index zero in 4.85 s. These times
+include project startup. The two ordinary projections took 7.12 s.
+Other indices remain hypothetical under that memory. Prove the
+distinct caller states, arm effects and default before widening the
+single-edge projection or consuming it for the call at 0x2018.
+
+DENSW still failed after 56.13 s. Both dispatch tails stayed conditional
+and unchanged. The MS C BITNBR full cycle passed unconditionally at
+255/255 and caught the return (254), store (2) and branch (2) changes.
+Matrix acceptance counts are unchanged.
+
 ### GP88–89 Guarded CS table diagnostics, 31 December 2026
 
 134e2e262 rechecks the unsigned guard against the final instruction
