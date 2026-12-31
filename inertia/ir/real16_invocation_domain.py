@@ -5983,7 +5983,7 @@ def _simulate_helper_surface_8616(
         return_rows.append(terminal)
     if len(return_rows) != len(returns):
         return Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
-    feasible = _callee_feasible_scope_8616(ctx, artifact, returns, seed)
+    feasible = _callee_feasible_scope_8616(ctx, artifact, returns, seed, helper_return=True)
     if isinstance(feasible, Real16InvocationFailure8616):
         return feasible
     scope_blocks, dead_edges = feasible
@@ -6085,17 +6085,50 @@ def _callee_feasibility_work_limit_8616(
             else remaining // _CALLEE_UNORDERED_FEASIBILITY_WORK_DIVISOR_8616)
 
 
-def _callee_feasible_scope_8616(
-    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
-    returns: object, seed: _PathState8616,
-    *, transfer_order: object = None,
-) -> object:
-    """Prune a shared-return callee under its own seed without dropping required exits."""
-    native: object
+def _helper_return_scope_8616(
+    ctx: _PathCensusContext8616, scope: frozenset[int],
+    predecessors: dict[int, tuple[int, ...]], native: dict[int, IRBlock],
+    head: int, terminal: int,
+) -> frozenset[int]:
+    """Validate the proposed helper slice against the current full predecessor map.
+
+    The native index is a hint only. If any edge can enter the slice from
+    outside, solve the complete graph. No excluded edge is declared dead.
+    """
+    if len(native) >= len(scope) or head not in native or terminal not in native:
+        return scope
+    selected = frozenset(native)
+    ctx.work_units += len(selected)
+    for address in selected:
+        if address not in scope or address not in predecessors:
+            return scope
+        incoming = predecessors[address]
+        ctx.work_units += len(incoming)
+        for parent in incoming:
+            if parent not in selected:
+                return scope
+    return selected
+
+
+def _callee_resource_failure_8616(ctx: _PathCensusContext8616) -> Real16InvocationFailure8616 | None:
+    """Preserve deadline precedence at callee feasibility checkpoints."""
     if time.monotonic() > ctx.deadline:
         return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
     if _census_work_exceeded_8616(ctx):
         return Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
+    return None
+
+
+def _callee_feasible_scope_8616(
+    ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
+    returns: object, seed: _PathState8616,
+    *, transfer_order: object = None, helper_return: bool = False,
+) -> object:
+    """Prune a shared-return callee under its own seed without dropping required exits."""
+    native: object
+    failure = _callee_resource_failure_8616(ctx)
+    if failure is not None:
+        return failure
     scope = frozenset(block.addr for block in iter(artifact.blocks))
     dead_edges: frozenset[tuple[cython.longlong, cython.longlong]] = frozenset()
     # The return-summary consumer still requires every original return exit.
@@ -6131,9 +6164,18 @@ def _callee_feasible_scope_8616(
             # Unordered refinement is optional. Offer only part of the
             # remaining work so the required callee census can still run.
             # Actual work, including any boundary overshoot, stays charged.
+            predecessors = build_x86_16_ir_predecessor_map(artifact)
+            dangerous = scope
+            if helper_return and len(blocks) == len(artifact.blocks):
+                dangerous = _helper_return_scope_8616(
+                    ctx, scope, predecessors, native, artifact.function_addr, terminal.addr,
+                )
+                failure = _callee_resource_failure_8616(ctx)
+                if failure is not None:
+                    return failure
             feasible = invocation_feasible_scope_8616(
-                artifact=artifact, dangerous=scope,
-                predecessor_map=build_x86_16_ir_predecessor_map(artifact),
+                artifact=artifact, dangerous=dangerous,
+                predecessor_map=predecessors,
                 head_addr=artifact.function_addr, call_block_addr=terminal.addr,
                 callsite_addr=terminal.instrs[-1].addr,
                 seed=seed.registers, seed_memory=seed.memory, seed_direction=seed.direction, read_load=read_load,
@@ -6154,11 +6196,10 @@ def _callee_feasible_scope_8616(
                 ),
             )
             ctx.work_units += feasible.work_units
-            if time.monotonic() > ctx.deadline:
-                return Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
-            if _census_work_exceeded_8616(ctx):
-                return Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
-            if returns <= feasible.live_blocks:
+            failure = _callee_resource_failure_8616(ctx)
+            if failure is not None:
+                return failure
+            if returns <= feasible.live_blocks and (dangerous is scope or feasible.infeasible_edges):
                 scope = feasible.live_blocks
                 dead_edges = frozenset(feasible.infeasible_edges)
     return scope, dead_edges

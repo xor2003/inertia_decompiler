@@ -398,3 +398,19 @@ def test_complete_block_subset_memo_cannot_substitute_another_selection(native_w
         assert restored and set(restored.blocks) == subset
         separate = _select(project, boundary, subset, census_rows={})
         assert separate and separate.blocks[boundary.addr] is not restored.blocks[boundary.addr]
+
+
+def test_census_memo_caps_total_detached_blocks(monkeypatch):
+    """Small projections may coexist, but cannot pin unlimited detached rows."""
+    monkeypatch.setattr(cache, "_MAX_BLOCKS", 3)
+    rows = {}
+    blocks = {n: IRBlock(n) for n in range(4)}
+    first = cache._CensusProjection(object(), (), blocks, True, ())
+    second = replace(first, key=object())
+    select = cache._detach_census_selection_8616
+    select(first, {0: blocks[0], 1: blocks[1]}, rows)
+    select(second, {2: blocks[2], 3: blocks[3]}, rows)
+    assert list(rows) == [id(second)]
+    result, _ = select(first, blocks, rows)
+    assert set(result) == set(blocks)
+    assert list(rows) == [id(second)]

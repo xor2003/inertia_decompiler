@@ -256,7 +256,7 @@ def test_helper_exits_simulate_only_proven_returns(monkeypatch: pytest.MonkeyPat
         replace(callee_boundary, near_return_continuations=_Continuation8616()))
     feasible = []
     monkeypatch.setattr(owner, "_callee_feasible_scope_8616",
-                        lambda ctx, art, ret, seed: feasible.append(ret) or ((0x2000, 0x2005), ()))
+                        lambda ctx, art, ret, seed, *, helper_return: feasible.append(ret if helper_return else None) or ((0x2000, 0x2005), ()))
     seed = owner._PathState8616({"cs": 0x200, "sp": 0x80}, owner.PathMemory8616())
     exit_state = owner._PathState8616({"ax": 7, "cx": 0x3000}, owner.PathMemory8616())
     monkeypatch.setattr(owner, "_simulate_scope_8616",
@@ -323,7 +323,7 @@ def test_cross_call_consumes_helper_and_applies_returned_effects(
         monkeypatch, callee,
         replace(callee_boundary, near_return_continuations=_Continuation8616()))
     monkeypatch.setattr(owner, "_callee_feasible_scope_8616",
-                        lambda ctx, art, ret, seed: ((0x2000, 0x2005), ()))
+                        lambda ctx, art, ret, seed, *, helper_return: ((0x2000, 0x2005), ()))
     exit_memory = owner.PathMemory8616(known={0x4000: 0xAA})
     exit_state = owner._PathState8616({"ax": 7, "bx": 3}, exit_memory)
     monkeypatch.setattr(owner, "_simulate_scope_8616",
@@ -427,3 +427,18 @@ def test_helper_native_selection_preserves_return_predecessors():
         assert owner._helper_return_selection_8616(ctx, artifact, exits) is None
     for malformed in ((*blocks, blocks[0]), blocks[1:], (*blocks[:4], blocks[5])):
         assert owner._helper_return_selection_8616(ctx, IRFunctionArtifact(1, malformed), frozenset({6})) is None
+
+
+def test_helper_return_scope_requires_complete_predecessor_closure():
+    """A copied subset must contain every route to the exit, even via a cycle."""
+    ctx = SimpleNamespace(work_units=0)
+    predecessors = {1: (), 2: (1, 3), 3: (2,), 4: (2,), 5: (1,)}
+    complete = frozenset(predecessors)
+    rows = {1: IRBlock(1), 2: IRBlock(2), 3: IRBlock(3), 4: IRBlock(4)}
+    select = owner._helper_return_scope_8616
+    assert select(ctx, complete, predecessors, rows, 1, 4) == frozenset(rows)
+    assert ctx.work_units >= len(rows)
+    for missing in rows:
+        partial = {key: value for key, value in rows.items() if key != missing}
+        assert select(ctx, complete, predecessors, partial, 1, 4) == complete
+    assert select(ctx, complete, predecessors, {**rows, 7: IRBlock(7)}, 1, 4) == complete

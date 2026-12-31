@@ -37,7 +37,9 @@ from .source_graph_binding import ImmutableSourceGraphFacts8616
 
 T = typing.TypeVar("T")
 
-_MAX_RECORDS = 4
+# Two caller variants, their callees and two helper return premises can
+# coexist without increasing the aggregate native block limit.
+_MAX_RECORDS = 6
 _MAX_BLOCKS = 256
 
 
@@ -279,9 +281,12 @@ def _detach_census_selection_8616(
         return detached, len(detached)
     detached = _copy_census_blocks_8616(selected)
     work_units = len(detached) + sum(len(block.instrs) for block in builtins.iter(detached.values()))
-    if census_rows is not None:
-        if len(census_rows) >= _MAX_RECORDS:
-            del census_rows[next(iter(census_rows))]
+    if census_rows is not None and len(detached) <= _MAX_BLOCKS:
+        census_rows.pop(key, None)
+        retained_blocks = sum(len(saved) for _, saved in builtins.iter(census_rows.values()))
+        while census_rows and (len(census_rows) >= _MAX_RECORDS or retained_blocks + len(detached) > _MAX_BLOCKS):
+            oldest = next(iter(census_rows))
+            retained_blocks -= len(census_rows.pop(oldest)[1])
         census_rows[key] = (projection, detached.copy())
         work_units += len(detached)
     return detached, work_units
