@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -103,6 +103,7 @@ class CapturePlan:
     dosbox: Path = DEFAULT_DOSBOX
     gdb: Path = DEFAULT_GDB
     callee_visits: int = 1
+    observe_switch_tables: bool = False
 
     def __post_init__(self) -> None:
         """Keep ordinals unambiguous across calls to distinct callees."""
@@ -366,10 +367,19 @@ def _load_capture(capture_dir: Path, phase: str, identities: dict[str, str]) -> 
     return record, memory
 
 
+def _capture_word(record: dict[str, object], group: str, field: str, bits: int = 16) -> int:
+    """Read an unsigned capture field without coercing malformed values."""
+    fields = record.get(group)
+    value = fields.get(field) if isinstance(fields, dict) else None
+    if type(value) is not int or not 0 <= value < 1 << bits:
+        raise ValueError(f"expected unsigned {bits}-bit capture field {group}.{field}")
+    return value
+
+
 def _entry_registers(record: dict[str, object]) -> dict[str, int]:
     """Project the captured general and segment registers as 16-bit constraints."""
-    registers = {name: record["registers"]["e" + name] & 0xFFFF for name in ("ax", "bx", "cx", "dx", "sp", "bp", "si", "di")}
-    registers.update({name: record["segments"][name] for name in ("ss", "ds", "es", "fs", "gs")})
+    registers = {name: _capture_word(record, "registers", "e" + name, 32) & 0xFFFF for name in ("ax", "bx", "cx", "dx", "sp", "bp", "si", "di")}
+    registers.update({name: _capture_word(record, "segments", name) for name in ("ss", "ds", "es", "fs", "gs")})
     return registers
 
 
@@ -391,7 +401,10 @@ def _program_environment(plan: CapturePlan, source: bytes, identities: dict[str,
     initial, initial_memory = _load_capture(plan.capture_dir, "initial", identities)
     program = convert_capture(source, initial, initial_memory, identities)
     vector = initial_memory[0x21 * 4:0x21 * 4 + 4]
-    program["environment"]["dos_vectors"] = {
+    environment = program["environment"]
+    if not isinstance(environment, dict):
+        raise ValueError("invalid capture environment")
+    environment["dos_vectors"] = {
         "dos_entry": {
             "segment": int.from_bytes(vector[2:], "little"),
             "offset": int.from_bytes(vector[:2], "little"),
@@ -411,7 +424,10 @@ def _loaded_module(source: bytes, program: dict[str, object]) -> tuple[bytes, in
 
     boot = program_from_mz_bytes(source, parse_program_manifest(program).environment)
     module = mz_invocation_source_8616(source, boot.image.load_segment).module
-    return module, boot.image.load_segment << 4, declared_environment_digest_8616(boot.environment)
+    digest = declared_environment_digest_8616(boot.environment)
+    if not isinstance(module, bytes) or not isinstance(digest, str):
+        raise ValueError("unavailable relocated module or environment digest")
+    return module, boot.image.load_segment << 4, digest
 
 
 def _entry_spec(
@@ -433,7 +449,7 @@ def _entry_spec(
     )
 
     record, memory = _load_capture(plan.capture_dir, _visit_phase(extent.phase, visit), identities)
-    if record["segments"]["cs"] != code_segment or record["eip"] != extent.offset:
+    if _capture_word(record, "segments", "cs") != code_segment or record["eip"] != extent.offset:
         raise ValueError(f"capture {extent.phase} did not stop at its entry")
     start, end = base + extent.offset, base + extent.end
     if memory[start:end] != module[extent.offset:extent.end]:
@@ -456,9 +472,12 @@ def _entry_spec(
         if start < span_end and span_start < end and not (start <= span_start and span_end <= end):
             raise ValueError(
                 f"data span {span.phase}:{span.offset:#x}:{span.size} straddles the native extent")
-        if any(item.address < span_end and span_start < item.address + len(item.data)
-               for item in declared_memory):
-            raise ValueError(f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps declared memory")
+        for item in declared_memory:
+            payload = item.data
+            if not isinstance(payload, bytes):
+                raise ValueError("invalid declared memory payload")
+            if item.address < span_end and span_start < item.address + len(payload):
+                raise ValueError(f"data span {span.phase}:{span.offset:#x}:{span.size} overlaps declared memory")
         declared_memory.append(DeclaredEntryMemory8616(span_start, memory[span_start:span_end]))
     return DeclaredFunctionEntrySpec8616(
         version=1,
@@ -476,6 +495,35 @@ def _entry_spec(
         memory=tuple(declared_memory),
         return_boundary=DeclaredEntryReturn8616(DeclaredEntryReturnKind8616.NEAR, code_segment, return_ip),
     )
+
+
+def guarded_table_spans(plan: CapturePlan, module: bytes, base: int, selector: int) -> tuple[DataSpan, ...]:
+    """Locate CS tables for observation without using executable bytes as entry memory.
+
+    The capture converter currently requires module-relative entry offsets.
+    Only a matching CS base can supply those offsets to the native decoder.
+    """
+    from inertia.cli.project_loading import _build_project_from_bytes
+    from inertia.frontend.x86_16.frontend_switch_inventory import collect_switch_inventory_8616
+
+    if selector << 4 != base:
+        return ()
+    project = _build_project_from_bytes(module, base_addr=base, entry_point=base + plan.main.offset)
+    spans: list[DataSpan] = []
+    for extent in (plan.main, *plan.callees):
+        start, end = base + extent.offset, base + extent.end
+        inventory = collect_switch_inventory_8616(
+            project, entry=start, region_start=start, region_end=end, selector=selector,
+        )
+        table = inventory.table_addr
+        size = len(inventory.words) * 2
+        if inventory.failure is not None or table is None or not start <= table < table + size <= end:
+            continue
+        for phase in (plan.main.phase, extent.phase):
+            span = DataSpan(phase, table - base, size)
+            if span not in spans and span not in plan.data_spans:
+                spans.append(span)
+    return tuple(spans)
 
 
 def build_declared_input(plan: CapturePlan) -> Path:
@@ -505,12 +553,15 @@ def build_declared_inputs(plan: CapturePlan) -> tuple[Path, ...]:
     module, base, environment_digest = _loaded_module(source, program)
     main_record, main_memory = _load_capture(plan.capture_dir, plan.main.phase, identities)
     initial = json.loads((plan.capture_dir / "initial/capture.json").read_text())
-    if main_record["loader"]["load_segment"] != initial["loader"]["load_segment"]:
+    if _capture_word(main_record, "loader", "load_segment") != _capture_word(initial, "loader", "load_segment"):
         raise ValueError("main was captured under a different load segment")
-    code_segment = initial["segments"]["cs"]
-    if main_record["segments"]["cs"] != code_segment or main_record["eip"] != plan.main.offset:
+    code_segment = _capture_word(initial, "segments", "cs")
+    if _capture_word(main_record, "segments", "cs") != code_segment or main_record["eip"] != plan.main.offset:
         raise ValueError("the main capture did not stop at main's entry")
     _require_restored_probe(plan, module, main_memory, base)
+    if plan.observe_switch_tables:
+        tables = guarded_table_spans(plan, module, base, code_segment)
+        plan = replace(plan, data_spans=(*tables, *plan.data_spans))
     common = (plan, source, module, base, environment_digest, identities)
     main_spec = _entry_spec(*common, plan.main, arguments=False, code_segment=code_segment)
     outputs: list[Path] = []
@@ -545,6 +596,7 @@ def _plan_from_args(args: argparse.Namespace) -> CapturePlan:
         dosbox=args.dosbox,
         gdb=args.gdb,
         callee_visits=args.callee_visits,
+        observe_switch_tables=args.command == "build" and args.observe_switch_tables,
     )
 
 
@@ -567,6 +619,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="record successive calls to one callee and emit one declaration per visit")
         command.add_argument("--dosbox", type=Path, default=DEFAULT_DOSBOX)
         command.add_argument("--gdb", type=Path, default=DEFAULT_GDB)
+    build.add_argument("--observe-switch-tables", action="store_true",
+                       help="observe guarded inline CS tables in authenticated main and callee captures")
     script.add_argument("--mount-dir", type=Path, required=True, help="guest directory mounted as C:")
     args = parser.parse_args(argv)
     plan = _plan_from_args(args)

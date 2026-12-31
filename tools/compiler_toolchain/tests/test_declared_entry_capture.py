@@ -103,3 +103,35 @@ def test_repeated_entry_reads_the_selected_stack_and_keeps_shared_data_window(tm
     ]
     with pytest.raises(ValueError, match="repeated visits"):
         capture.build_declared_input(plan)
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_observe_guarded_table_in_caller_and_callee(tmp_path, signed):
+    """Use the final native inventory and deduplicate an existing observation."""
+    prefix = bytes.fromhex("83fb02" + ("7d" if signed else "73") + "09d1e32effa7")
+    arm = len(prefix) + 2
+    data = prefix + bytes([arm + 3, 0, 0xc3, 0xc3, 0xc3, arm, 0, arm + 1, 0])
+    main = capture.EntryExtent("main", len(data), len(data) + 1)
+    callee = capture.EntryExtent("callee_0", 0, len(data))
+    plan = capture.CapturePlan(tmp_path / "sample.exe", tmp_path, "SAMPLE", main, (callee,))
+    spans = capture.guarded_table_spans(plan, data + b"\xc3", 0x1000, 0x100)
+    if signed:
+        assert spans == ()
+        return
+    assert spans == (capture.DataSpan("main", arm + 3, 4), capture.DataSpan("callee_0", arm + 3, 4))
+    from dataclasses import replace
+
+    repeated = replace(plan, data_spans=spans)
+    assert capture.guarded_table_spans(repeated, data + b"\xc3", 0x1000, 0x100) == ()
+    assert capture.guarded_table_spans(plan, data + b"\xc3", 0x1000, 0x102) == ()
+
+
+@pytest.mark.parametrize("bad", [True, -1, 1 << 32, "0", None])
+def test_entry_capture_refuses_invalid_register_before_truncation(bad):
+    record = {
+        "registers": dict.fromkeys(("eax", "ebx", "ecx", "edx", "esp", "ebp", "esi", "edi"), 0),
+        "segments": dict.fromkeys(("ss", "ds", "es", "fs", "gs"), 0),
+    }
+    record["registers"]["esp"] = bad
+    with pytest.raises(ValueError, match=r"registers\.esp"):
+        capture._entry_registers(record)
