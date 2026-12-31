@@ -12900,3 +12900,12 @@ snapshots. It is optional and cannot prove initial data from the EXE
 alone. The two checked replays depend on the root snapshot and
 declared native entries. The new mode fails without the observed CS
 table on DENSW. See GP137 in the plan for the reproduction and controls.
+
+### GP138 Strict dense switch caller boundary
+
+At 0x1110 the entry jump domain refuses the call at 0x1116 before
+dispatch at 0x1177. The callee bytes match a stack probe. Check the
+exact caller boundary gate in IR import and independently prove the
+selector and table dependencies. Keep altered helpers and signed guards
+refused. Closure needs the undeclared DOS round trip and controls.
+See GP138 in the compiler coverage plan for the focused reproducer.

@@ -30,6 +30,23 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP138 Separate missing near-call boundaries, 31 December 2026
+
+5bfc36b08. Strict dense_switch@msc51-small still fails decompilation.
+Reproduce with tools.dev.repro_near_call_stack_effect DENSW.EXE
+--linear-base 0x1100 --cs-hypothesis 0x110 --call 0x1116 0x1119 0x146e
+--call 0x11a6 0x11a9 0x146e --call 0x11c8 0x11cb 0x1110 --out near.json.
+Exit 4 in 2.01 s. Both calls to 0x146e match 17 stack-probe bytes.
+The last target has 12 conditional edges under that CS hypothesis.
+All original call records and first refusal match after removing the
+observations. No stack delta or selector preservation follows from them.
+
+Scoped lint and ty passed. Installed tests 3 passed with one warning.
+DOS replay of retained GP137 conditional output matched 255/255 and
+16/16 function vectors. RET 254, STORE 2, BRANCH 1 all failed behavior.
+No new strict acceptance or broad gate. Evidence under
+.cache/agent-tool-output/cov-1224/gp138 and .cache/gp138-dos.
+
 ### GP137 Capture DS observations by checked replay, 31 December 2026
 
 50a8f1694. Rebuild the GP93 captures using declared_entry_capture build
