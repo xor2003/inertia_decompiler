@@ -193,7 +193,8 @@ def test_declared_pipeline_proves_the_switch_head_through_its_indirect_view() ->
     assert projection.call_targets == ()
 
 
-def test_declared_switch_entry_binds_its_dispatch_terminal_in_private_clinic_control() -> None:
+@pytest.mark.parametrize("stale", [False, True])
+def test_declared_switch_entry_binds_its_dispatch_terminal_in_private_clinic_control(stale) -> None:
     """The converted AIL dispatch block follows the conditional edge, not the table read."""
     project, _admission, _resolved = _installed_switch_entry(2)
     entry = pipeline.prepare_declared_entry_pipeline_8616(project, object(), HEAD)
@@ -208,18 +209,36 @@ def test_declared_switch_entry_binds_its_dispatch_terminal_in_private_clinic_con
     clinic._blocks_by_addr_and_size = {}
     prepare_clinic_scoped_partition_8616(clinic, entry)
     begin_clinic_entry_jump_conversion_8616(clinic)
-    for native in boundary.blocks:
+    for native in clinic._func_graph.nodes:
         block = project.factory.block(native.addr, size=native.size)
         clinic._blocks_by_addr_and_size[(block.addr, block.size)] = _convert(clinic, block)
+    if stale:
+        from inertia.pipeline.errors import PipelineHardError
+
+        project.loader.memory.store(0x131F, b"\x0b")
+        with pytest.raises(PipelineHardError):
+            transport_clinic_scoped_control_8616(clinic, entry)
+        assert not list(graph.edges)
+        return
     transport_clinic_scoped_control_8616(clinic, entry)
     dispatch = clinic._blocks_by_addr_and_size[(DISPATCH_BLOCK, DISPATCH_INSTRUCTION - DISPATCH_BLOCK + 5)]
-    assert isinstance(dispatch.statements[-1].target, ailment.Expr.Const)
-    assert dispatch.statements[-1].target.value == 0x1323
+    assert isinstance(dispatch.statements[-1], ailment.Stmt.ConditionalJump)
+    by_addr = {block.addr: block for block in clinic._blocks_by_addr_and_size.values()}
+    for key, target in zip((0, 2, 4, 6), (0x131E, 0x1323, 0x1323, 0x132A), strict=True):
+        current = dispatch
+        for _ in range(4):
+            jump = current.statements[-1]
+            assert isinstance(jump, ailment.Stmt.ConditionalJump)
+            assert jump.condition.op == "CmpEQ"
+            reg, expected = jump.condition.operands
+            assert (reg.reg_offset, reg.bits) == (project.arch.registers["bx"][0], 16)
+            branch = jump.true_target if key == expected.value else jump.false_target
+            current = by_addr[branch.value]
+            if current.addr in (0x131E, 0x1323, 0x132A):
+                break
+        assert current.addr == target
     projected = entry.view.cfg_projection_for(entry.scope)
-    assert projected is not None
-    assert {(a.addr, b.addr) for a, b in clinic._func_graph.edges} == {
-        (a, b) for a, successors in projected.successors.items() for b in successors
-    }
+    assert projected.successors[DISPATCH_BLOCK] == (0x1323,)
     assert graph is not clinic._func_graph
     assert not list(graph.edges)
 

@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from angr import ailment
 
     from inertia.ir.declared_entry_pipeline import DeclaredEntryInput8616, DeclaredEntryPipeline8616
+    from inertia.ir.declared_switch_dispatch import SwitchAssessment8616
     from inertia.ir.entry_jump_domain import AdmittedScopedCallTarget8616, AdmittedTerminalJump8616
     from inertia.ir.entry_jump_transport import EntryJumpTransportProof8616
     from inertia.ir.near_call_entry_pipeline import NativeNearCallPipeline8616
@@ -131,10 +132,17 @@ def transport_clinic_scoped_control_8616(
     graph = boundary._func_graph.copy()
     nodes = {node.addr: node for node in iter(graph.nodes)}
     expected = {block.addr for block in iter(projection.blocks)}
+    switch = receipt.switch if type(receipt) is ClinicScopedPartition8616 else None
+    successors = projection.successors
+    from .clinic_switch_control import expand_clinic_switch_8616, verified_switch_edges_8616
+
+    if switch is not None:
+        successors = verified_switch_edges_8616(entry.view, projection, switch)
+        expected = set(successors)
     if (operator.ne(len(nodes), len(graph.nodes)) or operator.ne(set(nodes), expected)
             or any(projection.pending.values())):
         raise PipelineHardError("scoped Clinic block census differs", layer="frontend")
-    edges = {(addr, target) for addr, targets in builtins.iter(projection.successors.items()) for target in iter(targets)}
+    edges = {(addr, target) for addr, targets in builtins.iter(successors.items()) for target in iter(targets)}
     if any(target not in nodes for _, target in iter(edges)) or any(
         (source.addr, target.addr) not in edges for source, target in iter(graph.edges)
     ):
@@ -145,6 +153,7 @@ def transport_clinic_scoped_control_8616(
     for source, target in edges:
         if not graph.has_edge(nodes[source], nodes[target]):
             graph.add_edge(nodes[source], nodes[target], type="transition")
+    expand_clinic_switch_8616(switch, graph, converted, boundary.project, boundary._ail_manager.next_atom)
     boundary._func_graph = graph
     boundary._blocks_by_addr_and_size = converted
     retain_declared_entry_pipeline_8616(clinic, entry)
@@ -328,13 +337,20 @@ def prepare_clinic_scoped_partition_8616(
     nodes = {block.addr: BlockNode(block.addr, block.size) for block in iter(decoded_blocks)}
     if operator.ne(len(nodes), len(native.blocks)) or operator.ne(set(nodes), set(projection.successors)):
         raise PipelineHardError("scoped Clinic native partition differs", layer="frontend")
+    from .clinic_switch_control import clinic_switch_8616
+
+    switch = clinic_switch_8616(entry.view, projection)
+    successors = projection.successors
+    if switch is not None and switch.graph is not None:
+        nodes = {addr: BlockNode(addr, size) for addr, size in switch.graph.block_sizes}
+        successors = dict(switch.graph.successors)
     graph.add_nodes_from(nodes.values())
-    for addr, targets in projection.successors.items():
+    for addr, targets in successors.items():
         for target in targets:
             graph.add_edge(nodes[addr], nodes[target], type="transition")
     receipt = ClinicScopedPartition8616(
         entry, boundary.project, boundary.function,
-        _graph_surface(boundary.function.graph), _graph_surface(graph),
+        _graph_surface(boundary.function.graph), _graph_surface(graph), switch,
     )
     boundary._func_graph = graph
     # Dynamic boundary: retain this typed conditional receipt on third-party Clinic.
@@ -454,6 +470,13 @@ def _require_handoff_partition_8616(
             or receipt.function is not boundary.function
             or operator.ne(receipt.source_graph, _graph_surface(boundary.function.graph))):
         raise PipelineHardError("Clinic entry handoff partition differs", layer="frontend")
+    if receipt.switch is not None:
+        from .clinic_switch_control import verified_switch_edges_8616
+
+        projection = entry.view.cfg_projection_for(entry.scope)
+        if projection is None:
+            raise PipelineHardError("Clinic switch handoff lost scope", layer="frontend")
+        verified_switch_edges_8616(entry.view, projection, receipt.switch)
 
 
 @dataclasses.dataclass(frozen=True, )
@@ -464,6 +487,7 @@ class ClinicScopedPartition8616:
     function: object
     source_graph: ClinicControlSurface8616
     consuming_graph: ClinicControlSurface8616
+    switch: SwitchAssessment8616 | None = None
 
     def authenticates(self, clinic: object, context: ClinicConversionContext8616) -> cython.bint:
         """Check both graph snapshots and their exact typed entry authority."""
