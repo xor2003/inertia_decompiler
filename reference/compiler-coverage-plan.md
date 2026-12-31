@@ -30,6 +30,22 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP103 First rejected call contract, 31 December 2026
+
+c966f48fb retains the first failing validation check and the untrusted
+marker site separately. The original invalid and missing tokens remain
+unchanged. INERTIA_DEBUG_PASS_TIMES records source identity, expiry
+and monotonic time left for rejected scoped markers. The expiry control
+failed before (6.67 s), passed in source (6.56 s) and installed (7.36 s).
+140 native call tests passed in 126.55 s. Scoped lint and ty on the
+validation owner passed. See .cache/agent-tool-output/cov-1224/gp103.
+
+SIMPLE 0x2291 still fails both stages (exit 4, 114.14 s). All observed
+rejections had matching source and expired authority. See GP103 in
+known issues. BITNBR bitfield_neighbors@msc51-small passed full_program
+unconditional in .cache/gp103-dos. DOS returned 255 for both builds and
+behavior_failed for return (254), store (2) and branch (2) mutations.
+
 ### GP102 Scoped call proof lifetime in tail summaries, 31 December 2026
 
 6b481f101 separates scoped and universal boundary entries. A live

@@ -12452,3 +12452,21 @@ remaining authority lifetime and whether the solved artifact still
 matches. Separate expiration from a changed proof before optimizing.
 Keep the same budgets and warm/cold controls. Logs in
 .cache/agent-tool-output/cov-1224/gp102/bl-{times,out,err}.
+
+### GP103, 31 December 2026, SIMPLE proof expires during validation
+
+GP99 launch unchanged. In gp103/bl-times the first failed observation
+at 94420.90 follows a successful collection at 94417.61. All five
+markers still name the current source, but capture is unavailable
+0.43 s past the deadline. After regeneration, 0x22b1, 0x22bc and 0x22cd
+fail authority checks 0.033 to 0.035 s after expiry. Across both stages
+40 capture_unavailable and three authority observations report expired
+with matching source. These are repeated observations over five sites.
+The GP102 scalar calls remain in partial C. No function acceptance.
+
+Run test_invalid_input_observation in the scoped rescue regeneration
+tests to check the diagnostic. Next measure solve_scoped_stack_states_8616
+and call_deltas_for within a single multi-site observation. Check whether
+one authenticated state map can serve multiple positions without sharing
+across changed inputs, callbacks, deadlines or validation requests.
+Preserve the expiry-between-capture-and-wrapper control and budgets.
