@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP104 One dependency request for recovered calls, 31 December 2026
+
+f3d28d5c9 opens the existing declared dependency traversal after a
+universal refusal obtains a scoped overlay. The plan and entry capture
+share that traversal, which closes on return or error. Explicit scopes
+still start before revalidation. No overlay, proof or deadline is
+extended into a later lowering. Universal success needs no traversal.
+
+The two-call GP103 probe suggested delta authentication. A separate
+62 s diagnostic run of SIMPLE (timeout, not acceptance) showed one
+binding and five delta projections each during planning and capture.
+Four capture projections took about 0.8 s each. The same dependencies
+inside the validation traversal took about 0.24 s after the first.
+
+The new dependency identity control failed before in 6.33 s and passed
+in source (6.58 s) and installed (7.46 s). Native selection 24 passed
+in 71.01 s. Scoped lint and ty remain red with the same 30 and 21
+diagnostics respectively after location normalization. Evidence under
+.cache/agent-tool-output/cov-1224/gp104.
+
+Full SIMPLE 0x2291 still exits 4 in 108.95 s versus GP103 114.14 s.
+Capture after rescue took 1.44 s versus 4.31 s. The third collection
+loses the five inputs. See GP104 in known issues for both stage failures.
+BITNBR bitfield_neighbors@msc51-small passed full_program unconditional
+in .cache/gp104-dos with 255 for both builds. Return (254), store (2)
+and branch (2) each failed the behavioral comparison as required.
+
 ### GP103 First rejected call contract, 31 December 2026
 
 c966f48fb retains the first failing validation check and the untrusted

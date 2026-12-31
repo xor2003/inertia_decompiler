@@ -327,10 +327,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
    still needs the other eleven results. GP98 restores all five
    scalar calls after expiry and regeneration in Borland SIMPLE
-   0x2291. GP103 identified expiry with matching source at every rejected
-   wrapper (first miss 0.43 s past deadline). Both stages fail in 114.14 s.
-   See GP103 in known-issues.md for the multi-call solve measurement.
-   Keep GP102 warm/cold controls and the existing budgets.
+   0x2291. GP104 cut capture after rescue from 4.31 to 1.44 s.
+   Third summary collection now loses all five scoped inputs. Both
+   stages still fail in 108.95 s. See GP104 in known-issues.md for
+   the next measurement. Keep GP102 controls and existing budgets.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

@@ -12478,3 +12478,27 @@ whole map (0.652 and 0.646 s summed per walk). Both solver calls
 together took under 0.003 s in each walk. Investigate repeated binding
 authentication first. Measure the declared lane separately before
 extrapolating these costs to SIMPLE.
+
+### GP104, 31 December 2026, recovered call planning shares a traversal
+
+f3d28d5c9 closes the request split between rescued planning and entry
+capture. Reproduce with test_rescue_uses_one_dependency_request in the
+scoped rescue regeneration tests. For SIMPLE 0x2291 the interval from
+rescue:None to materialized dropped from 4.31 s to 1.44 s in matched
+GP99 launches with the original 20 s rescue and 120 s function limits.
+The first two summary collections now both reach validation with live
+inputs. The third loses all five at 94979.75, 0.49 s after expiry.
+The second collection took 5.25 s including premise work even though
+its semantic cache hit. Preserve GP102 fresh authority checks on reuse.
+
+After regeneration 0x22cd loses authority at 95019.38. Postprocess
+reports four missing inputs (0x229b, 0x22a6, 0x22b1, 0x22bc) versus
+two in GP103. All rejected markers name matching source with expired
+authority. Partial C retains the five GP103 scalar calls. Exit 4 after
+108.95 s, both stages failed. Timing affects the failing subset.
+
+Next isolate why _structuring_codegen_8616 needs three summary
+collections, recording the owning call sites and boundary generations.
+Check whether a caller already owns a validated summary for the same
+observation before changing traversal scope or cache reuse. No budget
+increase, expired receipt reuse or suppression of failed validations.
