@@ -12888,3 +12888,9 @@ function probe needs stdint.h for the suite fragment (check3) and
 cannot link the data-group guard of the standalone full C with its
 generic runtime (check2). Use check4 for the function and gp135c-dos
 for the actual full rebuild with the original data group.
+
+GP136 removes manual table offsets for authenticated captures of
+DENSW. The expected array in DS still needs its own explicit window.
+This converter does not prove memory at an arbitrary later entry.
+The original frozen diagnostic still refuses dispatch_target_unknown
+in .cache/agent-tool-output/cov-1224/gp136/original.json.

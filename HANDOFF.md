@@ -322,6 +322,9 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
+   GP136 automatically selects the two table windows with
+   --observe-switch-tables. Keep --data-span main:1666:24 for the
+   expected array. The output matches all 14 GP93 declarations.
    GP135 with GP93 input passes full_program conditional. The first
    scalar call reads SS:BP-2 and all twelve arms reach C. Recheck the
    frozen input separately. See GP135 in the plan. GP125 preserves

@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP136 Observe guarded tables from existing captures, 31 December 2026
+
+7ec199b30. The declared_entry_capture build option --observe-switch-tables
+uses the frontend inventory to locate a complete in-extent CS word
+table. Main and the owning entry each obtain their own bytes from
+authenticated snapshots. The executable supplies coordinates only.
+The option leaves unsupported forms alone and avoids exact duplicate
+windows. The default remains off. Reject noninteger and out-of-width
+register fields before projecting 16-bit values.
+
+Reproduce GP93 from a copy of its capture phases with --main
+main:0xa0:0x126 --callee callee_10:0x10:0xa0 --callee-visits 14
+--data-span main:1666:24 --observe-switch-tables. Only the expected
+array still needs an explicit window. All 14 files matched GP93
+byte for byte in 2.44 s. No new observation was added to frozen DENSW.
+The switch-entry guard reported 12 slots and 19 blocks with this
+selection, dispatch_target_unknown with no data windows. The latter
+probe used the same GP93 captures, not the original frozen file.
+
+Evidence in .cache/agent-tool-output/cov-1224/gp136. 19 installed
+tests passed in 1.92 s with one third-party warning. Scoped Ruff and
+ty passed. Replayed the GP135c executables under DOS with 255/255
+and detected 254, 2 and 1 in the three controls. This reused the
+identical declaration's rebuild and adds no new acceptance.
+
 ### GP135 MS C dense switch full DOS round trip, 31 December 2026
 
 21de49c6a. The GP96 first call now reads sel at SS:BP-2. Before this
