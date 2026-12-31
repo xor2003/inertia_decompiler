@@ -11728,3 +11728,40 @@ crossing uses helper_evidence with no RET closure. Merely admitting
 capture at this point did not help (elig). Investigate reauthentication
 of the helper's live premise, byte census and nested effects before
 attempting reuse. The MS C cell remains unproved.
+### GP72 Return-path native copies, 31 December 2026
+
+ae00d728c limits detached native IR for authenticated helper calls to
+the predecessors of a single proven continuation. This changes copying
+only. Every block still participates in the byte census. Simulation
+still checks feasibility, effects and binding to native rows. The
+selection includes cycles and all predecessor alternatives. Broken
+graphs and missing or multiple returns retain full copies. Repeated
+selections of complete blocks can share detached rows only inside a
+census for the same projection identity and exact block keys. Indexes
+are separate. Truncated prefixes still get independent copies.
+
+On the GP71 MS C char_boundaries probe the 41-block helper has three
+return-path blocks. Shared work through 0x206e fell from 57263 to 39765
+with identical materialization counts. The stop at 0x2086 now succeeds
+with 17659/20000 local work and 58569 shared. Raw, normalized, classified
+and materialized counts are each 1179 with zero failures. The first
+local exhaustion moved to 0x209e (20001/20000, shared 79696/128000)
+at 0x1f66 in 0x1f60. Inspect repeated feasibility and helper crossings
+there. The final observed 0x20ce now reports call_boundary_unproven.
+Setup took 27.08 s vs 24.39 s before. No wall-time improvement claimed.
+
+The declared second24 replay rebuilt the identical input and returned
+255 under DOS. Five helper functions were conditional. Main 0x2019
+still refused at IR with five budget obligations. The suite exited 1,
+decompile_failed in 141.78 s. No rebuilt behavior or cell credit.
+
+The strict MS C bitfield_neighbors control passed full_program with
+unconditional proof. Original and rebuilt returned 255. DOSBox caught
+all three mutations (254, 2, 2). The matrix denominator is unchanged.
+
+Evidence in .cache/agent-tool-output/cov-1224/gp72 includes red, red2,
+fulltest and compiled (47 passed each), installed (138 passed),
+installed.json, subset.json, bitnbr-msc51/controls.json. The two IR
+modules have the same 22 lint findings and 571 ty diagnostics as before
+after normalizing line numbers. Both checks remain red. DOS artifacts
+are under .cache/gp72-dos. Repository-wide gates were not run.

@@ -282,6 +282,12 @@ probe_entry long_shift-bc31-small 0x223e
 
 ## Next bounded repairs
 
+GP72 (ae00d728c) moved the first MS C char_boundaries census failure
+from 0x2086 to 0x209e, inside the call at 0x1f66. Reproduce with the
+GP71 command in known issues. Compare gp72/installed.json and keep the
+full byte census, current source authentication and all effect checks.
+The declared cell still fails. BITNBR stayed unconditional.
+
 Pick one, reproduce at the earliest failing boundary with a probe under one
 minute, red test, fix at the owning layer, green test, then the cell.
 
