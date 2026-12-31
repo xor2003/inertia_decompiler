@@ -99,13 +99,32 @@ JSON and pickle boundaries unchanged.
 - stale `test.so` masking edited source → `provenance` shows the executed
   module kind/origin/hash.
 
-## Currently unwired
+## Declared selector evidence
 
-Producer-side typed fields (`obligations`, `admission`, `deadline`, `callee`,
-`scope_consumed`, `evidence_received`) are not emitted by `inertia/ir/` today —
-they appear in `missing_diagnostics` and the integration handoff lists the
-exact hooks. Deadline/timeout records without a `deadline` detail key report
-`deadline_exhaustion_detail` as missing.
+Both the scoped CFG refusal and retained non-proof include the selector
+obligations, work counters and intermediate callsites when a selector
+receipt exists. The focused `tools.dev.repro_entry_projection` command
+uses the same projection. Compare the following fields for the same EXE
+and declaration.
+
+- `selector_scoped_callsites` identifies intermediate records by address.
+  A refused selector cannot publish these as admitted `call_preservations`.
+- `deadline.selector_budget_obligations` lists actual exhaustion kinds.
+  Check `work_units` and `shared_work_units` inside `deadline`. An empty
+  list can accompany a semantic refusal. Different processes may consume
+  different amounts of shared work.
+- A refused block-head fetch can carry `incoming_cs` on its obligation.
+  Each pair contains the predecessor address and its exit CS value.
+  A null selector is unknown. Only visited predecessors are listed.
+  Use these edges to locate the upstream loss of evidence. No edge is
+  pruned and no missing selector is filled from another path.
+
+## Remaining reporting gaps
+
+Other refusal paths can still lack `obligations`, `admission`, `deadline`,
+`callee`, `scope_consumed` or `evidence_received`. The report identifies
+missing fields in `missing_diagnostics`. Deadline/timeout records without
+a `deadline` detail key report `deadline_exhaustion_detail` as missing.
 
 ## Native deployment
 

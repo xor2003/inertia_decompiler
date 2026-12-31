@@ -304,11 +304,12 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP78 Borland long_shift main 0x223e. Standalone gp78/records shows
-   8/13 calls. gp78/installed.json reaches 0x234d in 17226 local units
-   and exhausts at 0x2371. Compare the 8.36 s projection with the clean
-   serial worker. Identical binary, but 0x2286 lacks a bound 0x2253
-   proof there (APPLICATION_EMPTY). Postprocess still fails at 0x2212.
+2. GP80 Borland long_shift main 0x223e. gp80/installed.json (8.67 s) and
+   .cache/gp80-dos/long_shift-bc31-small/case-000/LONGSHFT.dec.err.txt
+   agree on eight intermediate calls. At 0x2265 six of fourteen incoming
+   CS values are unknown, beginning at 0x2380 after 0x2371. Use gp78/replay2
+   for costs. 0x2253 preserves CS. A refused selector publishes no calls.
+   Postprocess still fails at 0x2212.
    Earlier blockers include
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).

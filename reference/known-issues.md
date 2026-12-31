@@ -11924,3 +11924,29 @@ failed on the new caller keyword. After updating the refusal double,
 diagnostics. No broad gates. Compare installed.json and records with
 the worker's actual proof consumption before attributing the difference
 to a producer. replay2 is a source-only diagnostic stopped at 0x2371.
+
+### GP79–80 Selector refusal evidence, 31 December 2026
+
+959aaf83a and bf213cddf separate the selector's intermediate callsites
+from admitted preservation evidence and report visited predecessor CS
+values on a failed block-head fetch. No proof or budget rule changed.
+
+Borland LONGSHFT.EXE 0x223e, standalone projection 8.67 s. Both the
+projection and the clean worker retained the first eight callsites
+through 0x234d. Both refused CS at 0x2265. Eight incoming exits carried
+501 and six were unknown. The first unknown by address was 0x2380 after
+0x2371. The standalone run also reported selector budget exhaustion
+(6384 local, 128118 shared). The full worker did not (6603 local,
+120059 shared). The earlier missing proof at 0x2253 was downstream of
+the selector refusal. The scoped view received no admitted records.
+The declared cell still failed decompilation. No matrix credit.
+BITNBR passed unconditionally under DOS (255/255). Return, store and
+branch mutations failed behavior comparison (254, 2, 2).
+
+Evidence under .cache/agent-tool-output/cov-1224/gp79 and gp80, plus
+.cache/gp80-dos. GP79 passed 102 tests in both modes. GP80 fixed seven
+baseline survey fixture failures by checking the producer snapshot.
+143 passed in each mode, nine skips for unstaged BITNBR 0x1d43. The
+initial compiled run exposed a misplaced fixture marker. installed-final
+records the corrected run. Scoped lint and ty retained 3 and 227 findings.
+No broad gates. The 70.78 s worker and 8.67 s projection agree on the join.

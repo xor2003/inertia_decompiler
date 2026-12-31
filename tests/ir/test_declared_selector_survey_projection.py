@@ -367,7 +367,6 @@ def test_reinduction_retains_earliest_source_snapshot(monkeypatch: pytest.Monkey
     assert initial.graph != later.graph
 
 
-@pytest.mark.usefixtures("_survey_callbacks")
 def _bind_survey_fixture(
     monkeypatch: pytest.MonkeyPatch, project: object, artifact: IRFunctionArtifact,
     boundary: ExactFunctionRangeBoundary8616,
@@ -389,6 +388,7 @@ def _bind_survey_fixture(
     monkeypatch.setattr(owner, 'closed_ir_boundary_cfg_8616', lambda *args: True)
 
 
+@pytest.mark.usefixtures("_survey_callbacks")
 def test_refused_machine_preparation_never_runs_native_survey(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
