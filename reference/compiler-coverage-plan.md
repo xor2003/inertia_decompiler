@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP139 Verify the entry helper before switch closure, 31 December 2026
+
+236366d68. For an unresolved caller the boot CS can propose a local
+conditional inventory. Only a single CALL in the entry block with a
+fresh universal byte-proved helper record can contribute. No candidate
+edge or boot selector becomes a proven destination. Exact conflicting
+bounds, registered or declared ownership and expired budgets still stop
+the fallback. Altered POP and wrong selector controls produce no record.
+
+GP138 strict DENSW.EXE --addr 0x1110 on the same kvikdos launch moved
+from entry_jump_domain_call_on_path at 0x1116 to
+entry_jump_domain_opaque_terminal_on_path (0x117a ends in MOV).
+Installed probe exit 4 in 8.38 s. The full strict suite still reports
+native_near_call_entry_boundary_witness_unavailable from 0x11c8 to
+0x1110. Both 0x1110 and 0x11a0 validation_failed. Exit 1 in 51.85 s.
+The GP137 declared run retained byte-identical DDENS01.C and three
+scalar calls, full_program conditional, exit 1 in 121.87 s. DOS 255/255
+and function 16/16. RET 254, STORE 2, BRANCH 1 all behavior_failed.
+
+Source 3 failed before, 13 passed after. Native 160 and installed 13
+passed, one warning each. Scoped lint passed. Scoped ty still reports
+73 preexisting diagnostics with no new normalized findings. No broad
+gate or new acceptance. Evidence under .cache/agent-tool-output/cov-1224/gp139,
+.cache/gp139-dos and .cache/gp139b-dos.
+
 ### GP138 Separate missing near-call boundaries, 31 December 2026
 
 5bfc36b08. Strict dense_switch@msc51-small still fails decompilation.

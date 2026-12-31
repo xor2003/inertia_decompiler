@@ -12909,3 +12909,12 @@ exact caller boundary gate in IR import and independently prove the
 selector and table dependencies. Keep altered helpers and signed guards
 refused. Closure needs the undeclared DOS round trip and controls.
 See GP138 in the compiler coverage plan for the focused reproducer.
+
+### GP139 Strict switch entry witness remains unavailable
+
+The GP138 CALL gate at 0x1116 now accepts the byte-proved helper.
+The 0x117a terminal is opaque. The strict suite retains
+native_near_call_entry_boundary_witness_unavailable at 0x11c8.
+Inspect frontend boundary transport and near-call entry context.
+Any conditional decoding still needs independent selector, table
+and edge proofs. Require changed-table refusal and strict DOS controls.

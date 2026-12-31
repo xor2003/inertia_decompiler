@@ -322,9 +322,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   GP138 strict DENSW still refuses CS preservation at 0x1116. See
-   the coverage plan for the 2 s three-call probe. Check the caller
-   boundary prerequisite in vex_import before inferring any stack effect.
+   GP139 strict DENSW binds 0x1116. The 0x117a switch terminal is still
+   opaque. Inspect near_call_entry_context._callee_witness_8616 for the
+   refusal at 0x11c8 -> 0x1110. Preserve all conditional obligations.
+   GP138 in the coverage plan has the two-second three-call probe.
    GP137 --observe-switch-tables --observe-ds-reads selects CS and DS
    windows from the GP93 snapshots with no manual data spans. All 14
    declarations include one additional observed DS word. The generated
