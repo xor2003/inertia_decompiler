@@ -7730,6 +7730,20 @@ def _cached_boundary_summary_8616(
     return summary
 
 
+def _summary_entry_traversal_8616(codegen: TailValidationValue) -> contextlib.AbstractContextManager[object]:
+    """Share the declared replay budget between premise and scoped input checks.
+
+    Both checks still consume their own live authority. Only the owning IR
+    traversal can recall an enrolled verdict after checking its dependencies.
+    Universal summaries have no declared call overlay and open no traversal.
+    """
+    if retained_scoped_call_overlay_8616(codegen) is None:
+        return contextlib.nullcontext()
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    return declared_entry_dependency_traversal_scope_8616()
+
+
 def _summary_call_inputs_8616(
     codegen: TailValidationValue,
     root: TailValidationValue,
@@ -7797,39 +7811,40 @@ def collect_x86_16_tail_validation_summary(
     summary_boundary_fingerprint = boundary_fingerprint
     if summary_boundary_fingerprint is None:
         summary_boundary_fingerprint = fingerprint_x86_16_tail_validation_boundary(project, codegen, mode=mode)
-    premise = collect_entry_premise_8616(project, codegen)
-    root = _codegen_root(codegen)
-    if root is None:
-        return X86_16TailValidationSummary((), (), (), (), (), (), (), (), entry_premise=premise)
+    with _summary_entry_traversal_8616(codegen):
+        premise = collect_entry_premise_8616(project, codegen)
+        root = _codegen_root(codegen)
+        if root is None:
+            return X86_16TailValidationSummary((), (), (), (), (), (), (), (), entry_premise=premise)
 
-    boundary_context = _consume_tail_validation_boundary_context_8616(
-        codegen,
-        mode=mode,
-        boundary_fingerprint=summary_boundary_fingerprint,
-        root=root,
-    )
-    boundary_entries = cache.get("boundary_entries")
-    cache["last_collected_boundary"] = summary_boundary_fingerprint
-    started_at = time.perf_counter()
-    boundary_cache_key, architectural_inputs = _validated_boundary_key_8616(
-        boundary_context, premise, codegen, root,
-    )
-    boundary_cached_summary = _cached_boundary_summary_8616(
-        boundary_entries, boundary_cache_key, started_at=started_at,
-    )
-    if boundary_cached_summary is not None:
-        return _finish_tail_validation_summary_8616(
-            boundary_cached_summary,
+        boundary_context = _consume_tail_validation_boundary_context_8616(
             codegen,
-            cache,
-            cache_hit=True,
-            cache_key=f"tail_validation.summary.boundary:{summary_boundary_fingerprint}",
+            mode=mode,
+            boundary_fingerprint=summary_boundary_fingerprint,
+            root=root,
         )
-    # Observable fingerprints intentionally canonicalize structural detail,
-    # but semantic guards depend on that detail. Include their current
-    # results in cache identity so a rewritten definition or callsite cannot
-    # reuse a stale failure/success from an observably equivalent tree.
-    architectural_inputs = _summary_call_inputs_8616(codegen, root, architectural_inputs)
+        boundary_entries = cache.get("boundary_entries")
+        cache["last_collected_boundary"] = summary_boundary_fingerprint
+        started_at = time.perf_counter()
+        boundary_cache_key, architectural_inputs = _validated_boundary_key_8616(
+            boundary_context, premise, codegen, root,
+        )
+        boundary_cached_summary = _cached_boundary_summary_8616(
+            boundary_entries, boundary_cache_key, started_at=started_at,
+        )
+        if boundary_cached_summary is not None:
+            return _finish_tail_validation_summary_8616(
+                boundary_cached_summary,
+                codegen,
+                cache,
+                cache_hit=True,
+                cache_key=f"tail_validation.summary.boundary:{summary_boundary_fingerprint}",
+            )
+        # Observable fingerprints intentionally canonicalize structural detail,
+        # but semantic guards depend on that detail. Include their current
+        # results in cache identity so a rewritten definition or callsite cannot
+        # reuse a stale failure/success from an observably equivalent tree.
+        architectural_inputs = _summary_call_inputs_8616(codegen, root, architectural_inputs)
     root = architectural_inputs.root
     with span("x86_16.tail_validation.summary.required_call_surface"):
         query_index = StructuredAstQueryIndex8616.build(root)

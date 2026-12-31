@@ -294,3 +294,48 @@ def test_expired_capture_cannot_certify_unchanged_wrappers(monkeypatch: pytest.M
     assert verdict["status"] == "failed"
     assert verdict["changed"]
     assert "capture_unavailable(marker=0x1023)" in verdict["semantic_failures"]["call_interfaces"]
+
+
+def test_summary_shares_live_caller_only_during_one_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Entry and call-input checks share replay, including on a warm summary cache."""
+    from inertia.ir.real16_invocation_domain import Real16InvocationDomain8616
+    from inertia.validation import tail_validation as validation
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    overlay = retained_scoped_call_overlay_8616(codegen)
+    assert overlay is not None
+    caller = overlay.caller_scope
+    original = Real16InvocationDomain8616._replay_complete_8616
+    premise = validation.collect_entry_premise_8616
+    visits = []
+
+    def count(scope):
+        if scope is caller:
+            visits.append(scope)
+        return original(scope)
+
+    def check_caller(project, current):
+        # This small fixture supplies no segment artifact. Exercise its real
+        # caller proof at the point where a declared premise consumes it.
+        assert caller.complete
+        return premise(project, current)
+
+    monkeypatch.setattr(Real16InvocationDomain8616, "_replay_complete_8616", count)
+    monkeypatch.setattr(validation, "collect_entry_premise_8616", check_caller)
+    for expected in (1, 2):
+        result = validation.collect_x86_16_tail_validation_summary(codegen.project, codegen)
+        assert not result.unavailable_call_captures
+        assert not result.call_interface_issues
+        assert len(visits) == expected
+
+    def drift_after_entry(project, current):
+        receipt = check_caller(project, current)
+        project.loader.memory.store(0x1076, b"\x2b\xd9")
+        return receipt
+
+    monkeypatch.setattr(validation, "collect_entry_premise_8616", drift_after_entry)
+    drifted = validation.collect_x86_16_tail_validation_summary(codegen.project, codegen)
+    assert drifted.call_interface_issues
+    assert validation.compare_x86_16_tail_validation_summaries(result, drifted)["changed"]
