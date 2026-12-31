@@ -12937,3 +12937,10 @@ jump. Any discharge needs independent table, index and selector proof.
 GP141e resolved the main call-position regression in GP141c/d. Keep the
 generic trampoline coverage incomplete and the typed pending marker
 visible. See the GP141 coverage entry for tests and DOS comparisons.
+
+### GP142 Strict DENSW startup dependency
+
+The raw startup prefix to main stops at 0x129a. Entry to that call
+is independently proved. Inspect the callee at 0x12d8 for incomplete
+service and segment effects. Recheck the exact main prefix before
+attempting to use any boot coordinates at dispatch. See GP142.

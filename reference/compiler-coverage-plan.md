@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP142 Isolate the strict startup dependency, 31 December 2026
+
+cd8d8c6e5. Run tools.dev.repro_entry_projection with GP141f case-000
+DENSW.EXE and its content-addressed kvikdos launch JSON. Use exact
+linear destinations and sites. No function-entry declaration is added.
+The input reader verifies the runner projection and the near call must
+match exactly one boot caller row by encoded destination.
+
+- 0x12d8 --boot-call 0x129a proves the prefix in 7.88 s installed.
+  CS 0x110, SS and DS 0x174. Counts 669/669/669/669/0, exit 0.
+- 0x11a0 --boot-call 0x12b3 refuses call_boundary_unproven at 0x129a
+  in block 0x1298, head 0x1226. Counts 669/669/669/668/1, exit 1
+  in 4.47 s installed. A proved input to the earlier CALL does not
+  authorize carrying its state through the callee to main or dispatch.
+
+The probe tries the raw startup prefix before registered intake when
+coverage is unbound or missing. Tests cover a real small MZ launch,
+an adjacent wrong target, altered receipt and the optional GP138 CS
+argument. Scoped lint and ty passed. 20 tests passed in both trees
+with one warning. GP141e retained DOS replay 255/255, RET 254, STORE 2,
+BRANCH 1 each behavior_failed. Function rebuild 16/16. No new cell
+acceptance or broad gate. Evidence in .cache/agent-tool-output/cov-1224/gp142.
+
 ### GP141 Retain unresolved native FF /4 control, 31 December 2026
 
 4fb9855c1 and 7f2859f99 belong together. Plain VEX block import now
