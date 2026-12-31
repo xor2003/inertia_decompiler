@@ -30,6 +30,34 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP113 Direct interning of prepared IR values, 31 December 2026
+
+897e29159 uses the graph traversal's existing dependency and cycle
+checks for IRValue nodes. Prepared and lazy encoding share field
+validation, canonical record keys, identity retention and publication.
+No cross-capture state. A source-lane test observed the redundant
+lazy calls before the change (1.75 s). Seven focused checks passed
+in 1.91 s. Scoped lint and ty passed. Native selection in the build
+checkout passed 291 tests in 32.59 s.
+
+GP100 premise profiling in gp113/graph.err recorded 79 canonical entry
+graph encodings in 921 ms, including 45 ms in JSON. The source twin
+recorded 1091 values among 2046 nodes for the 0x225a graph. The isolated
+native bench.py uses 1091 values, either leaves or sharing indices.
+In the same checkout the seven-repeat median per traversal fell from
+2.300 to 1.904 ms for leaves and 4.523 to 4.072 ms for indexed values.
+This measurement is local to encoding. See the retained reports under
+.cache/agent-tool-output/cov-1224/gp113.
+
+Installed selection 291 passed in 31.80 s. GP100 live premise receipt
+identical to GP112 (eight census visits, 3.779 s versus 3.914 s).
+GP99 Borland SIMPLE 0x2291 with unchanged limits returned partial C
+(exit 4, 93.17 s). Structuring conditional, postprocess failed.
+First capture unavailable at 101571.62, 0.95 s beyond expiration.
+All five scalar calls still match simple_control.c. No new acceptance.
+BITNBR passed unconditional full_program under .cache/gp113-dos.
+DOS 255/255. Return 254, store 2 and branch 2 all behavior_failed.
+
 ### GP112 One delta projection per scoped capture, 31 December 2026
 
 563276223 groups positions only for an all-scoped multi-site capture

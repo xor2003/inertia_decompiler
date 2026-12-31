@@ -12662,3 +12662,18 @@ checks of one 0x225a closure costing 1.3467 s in aggregate. 0x2212 and
 Profile validated_projection_for on the indirect leaf before changing
 the closure owner. Keep independent reauthentication on later walks
 and test native byte, scope, jump target and stack mutation.
+
+### GP113, 31 December 2026, SIMPLE postprocess still exceeds the scoped deadline
+
+897e29159. See gp113/verified-times and verified-err. Both reopening
+checks matched all five sites, then collection at 101567.13 had live
+proof. Collection at 101571.62 had expired proof. GP103 marker sites
+remain untrusted. The five invalid@unknown tokens are intentional.
+Do not substitute diagnostic addresses for authenticated callsites.
+
+In gp113/graph.err, 19 cfg_projection_for calls took 1554 ms total
+including two native bundle checks per projection (352 ms total),
+proof (394 ms) and application (207 ms). These times overlap the 921 ms
+of canonical source encoding. GP113 targets encoding only. Trace the
+callers of those 19 projections within one premise observation next.
+Preserve the post-simulation, source drift and table mutation checks.
