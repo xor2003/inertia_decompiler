@@ -12706,3 +12706,21 @@ and restoration of optimization:dce. This does not establish a faulty
 DCE transformation. Profile the interval to the next fingerprint at
 103041.44 and the fresh entry proof that follows it. Keep independent
 post-edit validation. The BP-9 and BP-10 render guard remains required.
+
+### GP116, 31 December 2026, equal unavailable captures no longer compare stable
+
+gp116/blbefore and gp116/diag returned conditional even though both
+baseline and restored wrappers lacked authority. This is not positive
+evidence. The new two-collection unit reproduces the invalid stability
+without timing pressure. The cached-result control checks cold and warm
+comparisons under both failure scopes. GP103 marker addresses remain
+diagnostic. On 8192f38ab see gp116b/verified-err and verified-times.
+First expiry 0.124 s before observation, not a bound on the remaining
+verification time. No evidence yet that DCE itself loses the arguments.
+
+GP116 instrumentation found DCE execution much cheaper than validation.
+The interval from baseline to the next fingerprint includes unaccounted
+rollback preparation. INERTIA_DEBUG_TIMING alone did not expose the
+pre-validation counters in the captured worker output. Inspect snapshot
+costs and call reauthentication with a scoped probe. Keep independent
+after-state validation, including after rollback.

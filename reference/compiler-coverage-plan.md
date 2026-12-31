@@ -30,6 +30,38 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP116 Missing capture cannot prove equality, 31 December 2026
+
+6f0d717be and 8192f38ab. With the GP99 input, slower diagnostic
+runs could expire before both baseline and restoration. Comparing
+only newly introduced failures then let identical unverified call
+wrappers report stable and the terminal status become conditional.
+DCE took about 75 ms in gp116/spans.jsonl.1190733. Its validation
+summary took 3748 ms. These instrumented spans are diagnostic only.
+
+A call capture refusal now survives direct comparison, both cache
+scopes and rollback. Tail summaries and their cache descriptors carry
+unavailable_call_captures derived from typed call issues. Marker sites
+label rejected wrappers only. Existing GP103 invalid and missing tokens
+remain unchanged. Other issues keep their existing comparison policy.
+
+Red tests reproduced stable instead of failed (7.81 s) and a cached
+result losing refusal details (2.77 s). Nineteen focused tests passed
+in 25.27 s. The native selection plus one source-level rollback spy
+passed 374 in 32.04 s. Compiled intra-module calls bypassed that test's
+salvage mock. Scoped lint passed. The semantic collector is clean under
+ty, tail_validation.py retains 57 diagnostics. See gp116 and gp116b
+under .cache/agent-tool-output/cov-1224.
+
+Installed subset five passed in 11.80 s. GP99 SIMPLE with the unchanged
+budget returned partial C in 82.68 s (exit 4). Structuring conditional,
+postprocess failed. The summary names all five rejected markers. First
+expired capture 0x229b at 104267.10, 0.124 s late. All five scalar call
+arguments still match simple_control.c. No new acceptance.
+
+BITNBR full_program unconditional passed in .cache/gp116b-dos (255/255).
+Return 254, store 2 and branch 2 all produced behavior_failed.
+
 ### GP115 Chain measured prefix work, 31 December 2026
 
 61b9f6cbf. An extension moved single-use evidence but returned before
