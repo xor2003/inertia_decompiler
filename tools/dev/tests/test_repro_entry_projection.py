@@ -63,7 +63,7 @@ def test_setup_refusal_preserves_structured_cause_and_exception(monkeypatch, tmp
     declaration.write_bytes(b"{}")
     monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(declaration), "0x42", *(["--tail-premise"] if tail else [])])
     boot = SimpleNamespace(image=SimpleNamespace(load_segment=0), entry=SimpleNamespace(linear=lambda: 0))
-    monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *a: SimpleNamespace(boot=boot))
+    monkeypatch.setattr(probe, "read_project_input", lambda *a: SimpleNamespace(boot=boot))
     monkeypatch.setattr("inertia.cli.project_loading._build_project", lambda *a, **kw: object())
     failure = PipelineHardError("refusal", layer="ir", function_addr=66, details={"pending": [67]})
 
@@ -178,7 +178,7 @@ def test_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys, flag, key):
     binary = tmp_path / "fixture.exe"
     binary.write_bytes(b"MZ")
     boot = SimpleNamespace(image=SimpleNamespace(load_segment=0x100), entry=SimpleNamespace(linear=lambda: 0x1020))
-    monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *_: SimpleNamespace(boot=boot))
+    monkeypatch.setattr(probe, "read_project_input", lambda *_: SimpleNamespace(boot=boot))
     monkeypatch.setattr(probe.project_loading, "_build_project", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(binary), "0x1020", flag])
     assert probe.main() == 1
@@ -213,3 +213,39 @@ def test_tail_premise_checks_the_live_projection(installed_leaf, monkeypatch, ch
     assert report.receipt.status is (expected.REFUSED if changed else expected.CONDITIONAL)
     assert report.prefix_s >= 0 and report.fingerprint_s >= 0 and report.premise_s >= 0
     assert report.to_dict()["receipt"] == report.receipt.to_dict()
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_boot_call_uses_a_verified_launch_and_exact_target(tmp_path, monkeypatch, capsys, offset):
+    """A nearby label cannot substitute for the encoded near-call destination."""
+    import json
+    import struct
+    import sys
+
+    from tools.compiler_toolchain.tests.test_static_launch_services import _test_launch
+    from tools.dosunit.catalog.real16_kvikdos_input import write_launch_receipt
+
+    data = bytearray(128)
+    struct.pack_into("<14H", data, 0, 0x5A4D, 128, 1, 0, 2, 8, 65535, 5, 32, 0, 3, 1, 28, 0)
+    data[51:56] = bytes.fromhex("e80100c3c3")
+    binary = tmp_path / "TEST.EXE"
+    binary.write_bytes(data)
+    launch = _test_launch(tmp_path, bytes(data))
+    boot = launch.program_boot(binary)
+    receipt = write_launch_receipt(tmp_path, launch, boot)
+    root = boot.entry.linear()
+    monkeypatch.setattr(sys, "argv", ["repro", str(binary), str(receipt), hex(root + 4 + offset),
+                                     "--boot-call", hex(root)])
+    code = probe.main()
+    result = json.loads(capsys.readouterr().out)["boot_call"]
+    assert code == offset, result["domain"]["failure"] if result["domain"] else result["status"]
+    assert result["site"] == root
+    if offset:
+        assert result["status"] == "edge_mismatch"
+        assert result["domain"] is None
+    else:
+        assert result["status"] == "proved"
+        assert result["domain"]["callsite_addr"] == root
+        receipt.write_bytes(receipt.read_bytes() + b" ")
+        with pytest.raises(ValueError, match="digest mismatch"):
+            probe.main()

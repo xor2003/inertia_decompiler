@@ -1,6 +1,6 @@
 """Layer: developer diagnostics.
 
-Responsibility: time native boundary consumption for one declared function.
+Responsibility: time native boundary consumption for one authenticated startup call or declared function.
 This isolates replay cost without changing proof budgets or accepting a cell.
 """
 
@@ -10,6 +10,7 @@ import argparse
 import json
 from collections import Counter
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
@@ -32,7 +33,7 @@ from inertia.ir.real16_invocation_domain import (
     observe_invocation_censuses_8616,
 )
 from inertia.pipeline.errors import PipelineHardError
-from tools.dosunit.catalog.real16_declared_input import read_declared_real16_input_8616
+from tools.dosunit.catalog.real16_kvikdos_input import read_project_input
 
 if TYPE_CHECKING:
     from angr import Project
@@ -165,6 +166,47 @@ def tail_premise(project: Project, address: int) -> TailPremise:
     return TailPremise(attached - started, marked - attached, perf_counter() - marked, receipt, tuple(rows))
 
 
+class BootCallStatus(StrEnum):
+    """Separate missing inventory from a rejected startup path."""
+
+    SOURCE_MISSING = "source_missing"
+    EDGE_MISMATCH = "edge_mismatch"
+    CENSUS_MISSING = "census_missing"
+    REFUSED = "refused"
+    PROVED = "proved"
+
+
+def boot_call(project: Project, root: int, site: int, target: int) -> tuple[BootCallStatus, dict[str, object] | None]:
+    """Check the raw startup prefix first and use ordinary intake for registered coverage."""
+    from inertia.ir.entry_domain_call_preservation import (
+        _active_premise_resolution_8616,
+        _collection_premise_resolution_8616,
+        _invocation_premise_source_8616,
+        _raw_boot_invocation_premise_8616,
+        _registered_invocation_premise_8616,
+    )
+
+    source = _invocation_premise_source_8616(project)
+    if source is None:
+        return BootCallStatus.SOURCE_MISSING, None
+    matches = [
+        row for row in source.callsite_index.for_encoded_target(target)
+        if row.caller_start == root and row.callsite_addr == site
+    ]
+    if len(matches) != 1:
+        return BootCallStatus.EDGE_MISMATCH, None
+    domain = _raw_boot_invocation_premise_8616(project, root, site, source)
+    if domain is None or domain.failure is Real16InvocationFailure8616.COVERAGE_UNBOUND:
+        with _collection_premise_resolution_8616(project):
+            resolution = _active_premise_resolution_8616(project)
+            assert resolution is not None
+            domain = _registered_invocation_premise_8616(project, root, site, source, resolution)
+    if domain is None:
+        return BootCallStatus.CENSUS_MISSING, None
+    status = BootCallStatus.PROVED if domain.complete else BootCallStatus.REFUSED
+    return status, domain.to_dict()
+
+
 def main() -> int:
     """Load an authenticated executable and declaration and emit one JSON diagnostic."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -172,6 +214,8 @@ def main() -> int:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--boot-call", type=lambda value: int(value, 0), metavar="SITE",
+                      help="Prove the boot prefix to SITE calling the exact address argument.")
     mode.add_argument("--tail-premise", action="store_true",
                       help="Time the IR prefix, body-free fingerprint and entry proof without validating a function.")
     mode.add_argument("--call-path", action="store_true",
@@ -186,7 +230,7 @@ def main() -> int:
     started = perf_counter()
     binary = args.binary.read_bytes()
     declaration_digest = sha256(args.declaration.read_bytes()).hexdigest()
-    boot = read_declared_real16_input_8616(args.declaration, binary).boot
+    boot = read_project_input(args.declaration, args.binary, binary).boot
     project = project_loading._build_project(
         args.binary, real16_declared_input=args.declaration, force_blob=False, base_addr=boot.image.load_segment,
         entry_point=boot.entry.linear(),
@@ -196,6 +240,11 @@ def main() -> int:
         "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
         "address": args.address,
     }
+    if args.boot_call is not None:
+        status, domain = boot_call(project, boot.entry.linear(), args.boot_call, args.address)
+        result = {"status": status, "site": args.boot_call, "root": boot.entry.linear(), "domain": domain}
+        print(json.dumps({**context, "elapsed_s": perf_counter() - started, "boot_call": result}, sort_keys=True))
+        return int(status is not BootCallStatus.PROVED)
     if args.call_path:
         from inertia.ir.declared_call_path import replay_call_path_head_8616
 

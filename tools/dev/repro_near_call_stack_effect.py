@@ -79,7 +79,7 @@ def _diagnose_call(effect: CalleeStackCallResult8616, cs: int | None) -> dict[st
 
 
 def _probe(
-    binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None, cs: int | None,
+    binary: Path, declared: Path | None, calls: list[list[int]], linear_base: int | None, cs: int | None = None,
 ) -> list[dict[str, object]]:
     """Use the production project and proof owners without running the decompiler."""
     from inertia.cli import project_loading
