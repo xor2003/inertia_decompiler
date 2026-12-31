@@ -435,3 +435,38 @@ def test_switch_replays_all_indices_under_explicit_memory(case: str) -> None:
         assert result.failure is expected and result.failure_count == 1
         assert result.failed_index == (0 if case == "absent" else 3)
         assert not result.targets and result.materialized_count == 0
+
+
+@pytest.mark.parametrize("argument,known", [(4, True), (0, False), (3, True)])
+def test_switch_dispatch_requires_a_proved_path_to_the_guard(argument: int, known: bool) -> None:
+    """Neither the default path nor a missing argument proves dispatch reachability."""
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+
+    project, boot, admission = _switch_entry(argument, known_argument=known)
+    result = assess_declared_switch_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    if known and argument == 3:
+        assert result.failure is None and result.observed_index == 3
+        assert result.targets[argument] == 0x132A
+    else:
+        assert result.failure is SwitchFailure8616.PREFIX
+        assert result.materialized_count == 0 and not result.targets
+
+
+def test_switch_dispatch_uses_memory_after_overlapping_frame_push() -> None:
+    """PUSH BP aliases the last CS word even when the live argument is zero."""
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+    from inertia.ir.real16_invocation_domain import Real16InvocationFailure8616
+
+    project, boot, old, _, module, digest = _switch_world(0)
+    base = _switch_admission(boot, old, module, digest, 0)
+    registers = (("ax", 0), ("bp", 0x31e), ("ds", 0x100), ("sp", 0x241), ("ss", 0x110))
+    memory = (DeclaredEntryMemory8616(TABLE, SWITCH[-8:]), DeclaredEntryMemory8616(TABLE + 8, b"\x27\x10\x00\x00"))
+    admission = admit_declared_function_entry_8616(
+        replace(base.spec, memory=memory, registers=registers),
+        source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert admission.complete
+    result = assess_declared_switch_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert result.failure is SwitchFailure8616.PREFIX
+    assert result.transfer_failure is Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    assert not result.targets

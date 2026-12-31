@@ -110,7 +110,7 @@ def main() -> int:
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
     parser.add_argument("--switch-dispatch", action="store_true",
-                        help="Check all guarded targets under declared memory, excluding prior writes and arm effects.")
+                        help="Check all guarded targets under one reached memory state, excluding arm effects.")
     args = parser.parse_args()
     started = perf_counter()
     binary = args.binary.read_bytes()

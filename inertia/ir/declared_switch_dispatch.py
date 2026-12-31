@@ -1,7 +1,7 @@
 """Layer: IR.
 Responsibility: replay a guarded near switch for every bounded index under
-explicit declared memory. This checks the indexed transfer only. It does
-not prove a caller reaches the guard or preserves the table before use.
+the memory reached by one declared path. Only the observed index is
+known reachable. Other indices check the transfer under that same memory.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ class SwitchFailure8616(StrEnum):
 
     AUTHORITY = "declared_authority_unproved"
     INVENTORY = "switch_inventory_unproved"
+    PREFIX = "dispatch_prefix_unproved"
     TRANSFER = "dispatch_transfer_unproved"
     TARGET_UNKNOWN = "dispatch_target_unknown"
     TARGET_MISMATCH = "dispatch_target_mismatch"
@@ -50,45 +51,66 @@ class SwitchAssessment8616:
     table_addr: int | None = None
     targets: tuple[int, ...] = ()
     failed_index: int | None = None
+    observed_index: int | None = None
     inventory_failure: SwitchInventoryFailure8616 | None = None
     resource_failure: census.Real16InvocationFailure8616 | None = None
+    transfer_failure: census.Real16InvocationFailure8616 | None = None
 
 
 def _refusal(
     reason: SwitchFailure8616, inventory: SwitchInventory8616 | None = None, index: int | None = None,
     resource: census.Real16InvocationFailure8616 | None = None,
+    transfer: census.Real16InvocationFailure8616 | None = None,
 ) -> SwitchAssessment8616:
     """Keep the failing index and input count. Classify only a sealed inventory."""
     if inventory is None:
         return SwitchAssessment8616(reason, 0, 0, 0, 0, 1)
     return SwitchAssessment8616(
         reason, len(inventory.words), index or 0, 0, 0, 1, inventory.guard, inventory.table_addr,
-        failed_index=index, inventory_failure=inventory.failure, resource_failure=resource,
+        failed_index=index, inventory_failure=inventory.failure, resource_failure=resource, transfer_failure=transfer,
     )
 
 
-def _evaluate_indices(
+def _assess_reached_dispatch(
     ctx: census._PathCensusContext8616, seed: census._PathState8616, head: int,
-    inventory: SwitchInventory8616, guard: SwitchGuard8616,
+    inventory: SwitchInventory8616, guard: SwitchGuard8616, admission: DeclaredFunctionEntryAdmission8616,
 ) -> SwitchAssessment8616:
-    """Execute the same native block with independent index values and no other GP facts."""
-    native = indirect._native_block(ctx.project, guard.dispatch_addr)
-    if native is None:
-        return _refusal(SwitchFailure8616.TRANSFER, inventory)
-    block, pending = indirect._discovery_block(native)
-    if (not pending or not indirect._supported_block(block)
-            or block.addr != guard.dispatch_addr or block.instrs[-1].addr != guard.instruction_addr):
-        return _refusal(SwitchFailure8616.TRANSFER, inventory)
+    """Require a concrete guarded index and preserve the path memory at dispatch."""
+    path = indirect._walk_to_pending_8616(ctx, head, seed, admission)
+    resource = census._census_resource_failure_8616(ctx)
+    if resource is not None:
+        return _refusal(SwitchFailure8616.RESOURCE, inventory, resource=resource)
+    if isinstance(path, census.Real16InvocationFailure8616):
+        return _refusal(SwitchFailure8616.PREFIX, inventory, transfer=path)
+    if path is None or path.predecessor != guard.guard_addr or path.block.addr != guard.dispatch_addr:
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    block = path.block
+    observed = path.state.registers.get(guard.index.value)
+    if (path.state.registers.get("cs") != ctx.selector or observed is None
+            or not 0 <= observed < len(inventory.words) or block.instrs[-1].addr != guard.instruction_addr):
+        return _refusal(SwitchFailure8616.PREFIX, inventory)
+    return _evaluate_indices(ctx, path, head, inventory, guard, observed)
+
+
+def _evaluate_indices(
+    ctx: census._PathCensusContext8616, path: indirect._PendingPath8616, head: int,
+    inventory: SwitchInventory8616, guard: SwitchGuard8616, observed: int,
+) -> SwitchAssessment8616:
+    """Replay each index independently against the same reached memory."""
+    block = path.block
+    stores = ctx.checked_stores
     artifact = IRFunctionArtifact(head, (block,))
     targets: list[int] = []
     for index, word in enumerate(inventory.words):
         registers = {"cs": ctx.selector, guard.index.value: index}
-        state = census._PathState8616(registers, seed.memory.copy())
+        state = census._PathState8616(registers, path.state.memory.copy())
         result = indirect._transfer_discovery_block(ctx, artifact, block, state)
         resource = census._census_resource_failure_8616(ctx)
         if resource is not None:
             return _refusal(SwitchFailure8616.RESOURCE, inventory, index, resource)
-        if result is None or ctx.checked_stores or ctx.failures:
+        if isinstance(result, census.Real16InvocationFailure8616):
+            return _refusal(SwitchFailure8616.TRANSFER, inventory, index, transfer=result)
+        if result is None or ctx.checked_stores != stores or ctx.failures:
             return _refusal(SwitchFailure8616.TRANSFER, inventory, index)
         target = indirect._target(block, result[0])
         if target is None:
@@ -99,7 +121,8 @@ def _evaluate_indices(
     if ctx.classified_facts != ctx.materialized_facts:
         return _refusal(SwitchFailure8616.TRANSFER, inventory)
     count = len(targets)
-    return SwitchAssessment8616(None, count, count, count, count, 0, guard, inventory.table_addr, tuple(targets))
+    return SwitchAssessment8616(None, count, count, count, count, 0, guard, inventory.table_addr, tuple(targets),
+                                observed_index=observed)
 
 
 def _inventory(project: object, admission: DeclaredFunctionEntryAdmission8616) -> SwitchInventory8616:
@@ -124,7 +147,8 @@ def assess_declared_switch_8616(
         inventory = _inventory(project, admission)
         if inventory.failure is not None or inventory.guard is None:
             return _refusal(SwitchFailure8616.INVENTORY, inventory)
-        result = _evaluate_indices(ctx, seed, (ctx.selector << 4) + admission.spec.entry_offset, inventory, inventory.guard)
+        head = (ctx.selector << 4) + admission.spec.entry_offset
+        result = _assess_reached_dispatch(ctx, seed, head, inventory, inventory.guard, admission)
         if result.failure is not None:
             return result
         current = _inventory(project, admission)

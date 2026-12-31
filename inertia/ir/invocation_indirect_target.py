@@ -279,9 +279,40 @@ def _walk(
     Only declared entries may cross a verified probe. Every successor must
     be unique under the live state, including the probe's return frame.
     """
+    path = _walk_to_pending_8616(ctx, head, state, admission)
+    if not isinstance(path, _PendingPath8616):
+        return None
+    block = path.block
+    artifact = IRFunctionArtifact(head, (block,))
+    transfer = _transfer_discovery_block(ctx, artifact, block, path.state)
+    if not isinstance(transfer, tuple):
+        return None
+    target = _target(block, transfer[0])
+    if type(target) is not int:
+        return None
+    path.spans.update(ctx.machine_bytes)
+    return (head, block, target, path.spans)
+
+
+@dataclasses.dataclass(frozen=True)
+class _PendingPath8616:
+    """Live state before the first pending indirect block on one proved path."""
+
+    predecessor: int | None
+    block: IRBlock
+    state: census._PathState8616
+    spans: dict[int, bytes]
+
+
+def _walk_to_pending_8616(
+    ctx: census._PathCensusContext8616, head: int, state: census._PathState8616,
+    admission: DeclaredFunctionEntryAdmission8616 | None,
+) -> _PendingPath8616 | census.Real16InvocationFailure8616 | None:
+    """Follow only unique proved successors up to, but excluding, the indirect block."""
     native: object
     visited: set[cython.longlong] = set()
     spans: dict[cython.longlong, bytes] = {}
+    previous = None
     current = head
     for _ in range(64):
         if current in visited or not (ctx.selector << 4) <= current < (ctx.selector << 4) + 0x10000:
@@ -293,11 +324,14 @@ def _walk(
         block, pending = _discovery_block(native)
         if not _supported_block(block, admission is not None):
             return None
+        if pending:
+            return _PendingPath8616(previous, block, state, spans)
+        previous = current
         terminal = block.instrs[-1]
         artifact = IRFunctionArtifact(head, (block,))
         transfer = _transfer_discovery_block(ctx, artifact, block, state)
-        if transfer is None:
-            return None
+        if not isinstance(transfer, tuple):
+            return transfer
         prefix, result = transfer
         if terminal.op == "CALL":
             resumed = _declared_probe_return(ctx, artifact, block, admission)
@@ -309,8 +343,6 @@ def _walk(
         target = _target(block, prefix)
         if type(target) is not int:
             return None
-        if pending:
-            return (head, block, target, spans)
         current, state = target, result
     return None
 
@@ -337,18 +369,20 @@ def _discovery_block(native: object) -> tuple[IRBlock, cython.bint]:
 def _transfer_discovery_block(
     ctx: census._PathCensusContext8616, artifact: IRFunctionArtifact,
     block: IRBlock, state: census._PathState8616,
-) -> tuple[FusedCallerPrefix8616, census._PathState8616] | None:
+) -> tuple[FusedCallerPrefix8616, census._PathState8616] | census.Real16InvocationFailure8616 | None:
     """Execute the native rows and retain the terminal state for target evaluation."""
     ctx.callsite_addr = block.instrs[-1].addr
     if census._census_block_bytes_8616(ctx, block, stop_after=None) is not None:
         return None
     ctx.native_blocks[artifact.function_addr] = {block.addr: block}
     prefix = census._prepare_ordinary_path_block_8616(ctx, artifact, block, state, None)
+    if isinstance(prefix, census.Real16InvocationFailure8616):
+        return prefix
     if not isinstance(prefix, FusedCallerPrefix8616):
         return None
     result = census._resume_path_block_8616(ctx, artifact, block, prefix, None)
     if isinstance(result, census.Real16InvocationFailure8616):
-        return None
+        return result
     return prefix, result
 
 
