@@ -264,3 +264,18 @@ def test_nested_startup_record_exposes_each_census(monkeypatch):
     assert evidence["census_summary"]["first_exhaustion"] is None
     status, _ = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, child_site=0x1042)
     assert status is probe.BootCallStatus.REFUSED
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_boot_return_checks_the_enclosing_exit(monkeypatch, returns):
+    """A bound call alone cannot prove a return from a halted callee."""
+    from tests.ir.test_raw_boot_call_prefix import HEAD, PREFIX_CALL, _install, _prefix_world
+
+    project, boundary, _, boot = _prefix_world(returns=returns, nested=returns)
+    _install(monkeypatch, project, boundary, boot)
+    status, evidence = probe.boot_call(project, HEAD, PREFIX_CALL, 0x1040, prove_return=True)
+    if returns:
+        assert status is probe.BootCallStatus.RETURN_PROVED
+        assert evidence["censuses"][-1]["callsite_addr"] == 0x1044
+    else:
+        assert status is not probe.BootCallStatus.RETURN_PROVED

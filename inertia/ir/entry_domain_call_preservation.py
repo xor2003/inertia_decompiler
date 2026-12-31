@@ -512,7 +512,8 @@ class EntryDomainCallPreservation8616:
             return False
         with segment_call_dependency_traversal_scope_8616():
             required = self.required_scope
-            if required is not None and not same_real16_entry_scope_8616(invocation_scope, required):
+            defer_self = required is not None and invocation_scope is required
+            if required is not None and not defer_self and not same_real16_entry_scope_8616(invocation_scope, required):
                 if __debug__ and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
                     import sys as _sys
                     print(f"[cf-dbg] site={self.callsite_addr:#x} complete_for=False scope_mismatch", file=_sys.stderr, flush=True)
@@ -521,7 +522,11 @@ class EntryDomainCallPreservation8616:
             if __debug__ and _pf is not None and __import__("os").environ.get("INERTIA_DEBUG_TIMING"):
                 import sys as _sys
                 print(f"[cf-dbg] site={self.callsite_addr:#x} complete_for=False failure={_pf} callee={self.callee is not None}", file=_sys.stderr, flush=True)
-            return _pf is None
+            # Exact identity still requires authentication. Check it after
+            # the child has freshly replayed its parent in this traversal.
+            return _pf is None and (
+                not defer_self or same_real16_entry_scope_8616(invocation_scope, required)
+            )
 
     @property
     def preserved_registers(self) -> object:

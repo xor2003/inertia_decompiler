@@ -833,5 +833,10 @@ def test_nested_raw_entry_replays_the_call_without_a_redundant_head(monkeypatch,
     assert (0x1040, 0x1040) not in sites
     assert sites[:sites.index((0x1040, 0x1041))] == [(HEAD, PREFIX_CALL)]
     assert sites.count((0x1040, 0x1041)) == sites.count((0x1080, 0x1080)), sites
+    with observe_invocation_censuses_8616() as consumption:
+        assert record.complete_for(record.required_scope)
+    replayed = [(row.function_addr, row.callsite_addr) for row in consumption]
+    assert replayed.count((0x1040, 0x1041)) == replayed.count((0x1080, 0x1080)) == 1, replayed
     project.loader.memory.store(changed, b"\x3b")
+    assert not record.complete_for(record.required_scope)
     assert returns._child_record(project, link, 0x1041, resolver, ()) is None
