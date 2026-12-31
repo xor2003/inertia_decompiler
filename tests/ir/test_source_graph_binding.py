@@ -1005,9 +1005,9 @@ def test_prepared_values_do_not_reenter_lazy_builders(monkeypatch) -> None:
     calls = []
     original = encoder_type._intern_node
 
-    def watch(self, node, build):
+    def watch(self, node):
         calls.append(node)
-        return original(self, node, build)
+        return original(self, node)
 
     monkeypatch.setattr(encoder_type, "_intern_node", watch)
     prepared = encoder_type()
@@ -1015,3 +1015,20 @@ def test_prepared_values_do_not_reenter_lazy_builders(monkeypatch) -> None:
     assert [prepared._value(node) for node in (left, right, leaf)] == expected
     assert prepared.records == lazy.records
     assert not calls
+
+
+def test_prepared_instruction_graph_uses_only_ready_records(monkeypatch) -> None:
+    """All prepared instruction families share one traversal and encoding."""
+    encoder_type = _load_source_graph_binding_source_lane()._SourceGraphEncoder8616
+    blocks = _rich_blocks()
+    lazy = encoder_type()
+    expected = [lazy.block(block) for block in blocks]
+
+    def unexpected(*args):
+        pytest.fail(f"repeated lazy traversal for {type(args[1]).__name__}")
+
+    monkeypatch.setattr(encoder_type, "_intern_node", unexpected)
+    prepared = encoder_type()
+    prepared.prepare(blocks)
+    assert [prepared.block(block) for block in blocks] == expected
+    assert prepared.records == lazy.records
