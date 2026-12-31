@@ -1019,7 +1019,10 @@ def test_validator_authenticates_each_shared_authority_once_per_walk(monkeypatch
         assert len(checked) == len(set(checked)) == 2
 
 
-def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("lowering", [False, True])
+def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(
+    monkeypatch: pytest.MonkeyPatch, lowering: bool,
+) -> None:
     """Identity with a verified capture never extends the underlying proof deadline."""
     monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
     codegen, _ = _declared_lane_codegen(4)
@@ -1035,8 +1038,33 @@ def test_validator_refuses_when_authority_expires_between_capture_and_wrapper(mo
         return valid
 
     monkeypatch.setattr(ScopedCallPositionAuthority8616, "is_current_for", expire_after_check)
+    if lowering:
+        result = lower_call_stack_inputs_8616(codegen)
+        assert overlay.context.expired_8616
+        assert result.status is CallStackInputStatus8616.REFUSED and not result.stats.materialized_count
+        return
     verdict = validate_scoped_call_stack_inputs_8616(
         codegen, codegen.cfunc.statements, scoped_context=overlay.context,
         scoped_caller_scope=overlay.caller_scope)
     assert overlay.context.expired_8616
     assert not verdict.complete and verdict.materialized_count == 0
+
+
+def test_lowering_reuses_only_current_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stable replay needs one map per checked position, fresh on each walk."""
+    parts, artifact, codegen, _, context, _ = _lowered_world(4, two_calls=True)
+    original = ScopedCallStackContext8616.call_deltas_for
+    checks = []
+
+    def project(self, caller, source):
+        checks.append((self, source))
+        return original(self, caller, source)
+
+    monkeypatch.setattr(ScopedCallStackContext8616, "call_deltas_for", project)
+    for _ in range(2):
+        checks.clear()
+        result = lower_call_stack_inputs_8616(
+            codegen, scoped_context=context, scoped_caller_scope=parts["caller_domain"])
+        assert result.status is CallStackInputStatus8616.STABLE
+        assert len(checks) == 2
+        assert all(owner is context and source is artifact for owner, source in checks)

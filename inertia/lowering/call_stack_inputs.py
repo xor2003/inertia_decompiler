@@ -62,6 +62,7 @@ from .call_stack_byte_arguments import project_call_stack_byte_arguments_8616
 from .call_stack_word_arguments import project_call_stack_word_arguments_8616
 from .entry_stack_pointer_capture import (
     EntryStackPointerCapture8616,
+    EntryStackPointerCaptureObservation8616,
     ScopedCallPositionAuthority8616,
     StackPointerCaptureFunction8616,
     entry_stack_pointer_projection_8616,
@@ -656,11 +657,31 @@ def discard_call_context_result_8616(wrapper: object, codegen: object) -> cython
     return True
 
 
+def _checked_capture_positions_8616(
+    capture: EntryStackPointerCaptureObservation8616 | None,
+    source: IRFunctionArtifact,
+    context: ScopedCallStackContext8616 | None,
+    caller: Real16InvocationDomain8616 | None,
+) -> dict[tuple[int, int], ScopedCallPositionAuthority8616]:
+    """Index scoped positions authenticated by this lowering's capture observation only."""
+    checked: dict[tuple[int, int], ScopedCallPositionAuthority8616] = {}
+    if capture is None or context is None or caller is None:
+        return checked
+    for use in capture.uses:
+        if type(use) is not ScopedCallPositionAuthority8616:
+            continue
+        result = use.result
+        if result.artifact is source and result.context is context and result.caller_scope is caller:
+            checked[(result.block_addr, result.instruction_index)] = use
+    return checked
+
+
 @cython.ccall
 def _site_authority_8616(
     source: IRFunctionArtifact, block: IRBlock, index: cython.longlong,
-    scoped_context: object,
+    scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
+    checked: ScopedCallPositionAuthority8616 | None,
 ) -> CallStackInputAuthority8616 | None:
     """Authenticate one CALL's position under universal or scoped evidence.
 
@@ -676,6 +697,10 @@ def _site_authority_8616(
     binding = scoped_context.for_callsite(call.addr)
     if binding is None and not scoped_context.universal_transfers:
         return None
+    if (checked is not None and checked.result.call is call and not scoped_context.expired_8616
+            and checked.result.carrier is (None if binding is None else binding.carrier)
+            and checked.result.callee_scope is (None if binding is None else binding.callee_scope)):
+        return checked
     result = prove_scoped_call_stack_position_8616(
         source, block.addr, index, scoped_caller_scope,
         None if binding is None else binding.callee_scope,
@@ -775,6 +800,7 @@ def _collect_plans_8616(
     value_uses: dict[int, CallStackValueUse8616],
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
+    capture: EntryStackPointerCaptureObservation8616 | None = None,
 ) -> tuple[tuple[_CallPlan8616, ...], CallStackInputFailure8616 | None, cython.longlong]:
     """Require a complete function-wide set of source- and type-bound calls.
 
@@ -793,6 +819,7 @@ def _collect_plans_8616(
     plans: list[_CallPlan8616] = []
     probe_consumed: cython.longlong = 0
     consumed = _consumed_probe_callsites_8616(codegen)
+    checked = _checked_capture_positions_8616(capture, source, scoped_context, scoped_caller_scope)
     for block, index, instruction in sites:
         if instruction.addr is None:
             return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY, probe_consumed
@@ -804,7 +831,7 @@ def _collect_plans_8616(
                 continue
             return tuple(plans), CallStackInputFailure8616.CALL_IDENTITY, probe_consumed
         authority = _site_authority_8616(
-            source, block, index, scoped_context, scoped_caller_scope)
+            source, block, index, scoped_context, scoped_caller_scope, checked.get((block.addr, index)))
         position = None if authority is None else call_stack_authority_position_8616(authority)
         if (
             position is not None
@@ -940,7 +967,7 @@ def _lower_call_stack_inputs_under_request_8616(
     scoped_caller_scope: Real16InvocationDomain8616 | None,
 ) -> CallStackInputResult8616 | None:
     """The lowering body under already resolved scoped inputs."""
-    capture: object
+    capture: EntryStackPointerCaptureObservation8616 | None
     captured: object
     failure: object
     function: object
@@ -1000,7 +1027,7 @@ def _lower_call_stack_inputs_under_request_8616(
     _ph_material = 0.0
     value_uses = call_stack_value_uses_8616(function.statements)
     plans, failure, probe_consumed = _collect_plans_8616(
-        codegen, source, nodes, sites, value_uses, scoped_context, scoped_caller_scope)
+        codegen, source, nodes, sites, value_uses, scoped_context, scoped_caller_scope, capture if wrappers else None)
     _ph_collect = _ph_time.perf_counter() - _ph_t0
     if failure is CallStackInputFailure8616.POSITION_UNPROVEN and scoped_context is None:
         # Universal first: only a refused universal proof asks the declared
