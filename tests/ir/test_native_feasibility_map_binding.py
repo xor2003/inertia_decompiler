@@ -168,3 +168,31 @@ def test_joint_maps_never_publish_unchecked_suffix_rows_from_a_whole_twin():
     )
     assert not calls
     assert set(loads) == {id(rows[1])}
+
+
+@pytest.mark.parametrize("replace_solver", [False, True])
+def test_callee_load_binding_reuses_only_exact_unobserved_pairs(tmp_path, monkeypatch, replace_solver):
+    """The solver cannot confer native identity on a replacement block or callback."""
+    from inertia.ir import real16_invocation_domain as domain
+
+    ctx, proof = world(tmp_path, SHARED)
+    artifact = proof.callee.coverage.artifact
+    native = ctx.native_blocks[artifact.function_addr]
+    block = next(b for b in artifact.blocks if any(row.op == "LOAD" for row in b.instrs))
+    twin = native[block.addr]
+    seed = domain._PathState8616({}, domain.PathMemory8616())
+    original = domain.invocation_feasible_scope_8616
+    if replace_solver:
+        monkeypatch.setattr(domain, "invocation_feasible_scope_8616", lambda **kw: original(**kw))
+    result = domain._callee_feasible_scope_8616(ctx, artifact, frozenset(proof.callee.return_block_addrs), seed)
+    assert not isinstance(result, domain.Real16InvocationFailure8616)
+    key = (id(twin), id(block), None)
+    assert (key in ctx.binding_verdicts) is not replace_solver
+    if not replace_solver:
+        before = ctx.work_units
+        assert domain._bind_path_block_before_transfer_8616(ctx, artifact, block, None) is None
+        assert ctx.work_units == before + 1
+    native[block.addr] = replace(twin, instrs=())
+    assert domain._bind_path_block_before_transfer_8616(
+        ctx, artifact, block, None
+    ) is domain.Real16InvocationFailure8616.NATIVE_EFFECT_UNPROVEN

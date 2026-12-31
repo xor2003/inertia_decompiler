@@ -6119,6 +6119,32 @@ def _callee_resource_failure_8616(ctx: _PathCensusContext8616) -> Real16Invocati
     return None
 
 
+_CALLEE_LOAD_SOLVER_8616 = invocation_feasible_scope_8616
+_CALLEE_LOAD_BINDER_8616 = _native_block_bound_8616
+
+
+def _callee_load_binding_owned_8616(ctx: _PathCensusContext8616) -> bool:
+    """Require the owned, non-observable feasibility path for binding reuse."""
+    return (
+        invocation_feasible_scope_8616 is _CALLEE_LOAD_SOLVER_8616
+        and _native_block_bound_8616 is _CALLEE_LOAD_BINDER_8616
+        and (ctx.initial_memory is None or type(ctx.initial_memory) is InvocationInitialMemory8616)
+        and _CANONICAL_SNAPSHOT_CHECK_8616()
+    )
+
+
+def _retain_callee_load_bindings_8616(
+    ctx: _PathCensusContext8616, pairs: list[tuple[IRBlock, IRBlock]], owned: bool,
+) -> None:
+    """Pin only complete frozen pairs already compared for this census's LOAD map."""
+    if not owned or not pairs or not _callee_load_binding_owned_8616(ctx):
+        return
+    ctx.work_units += len(pairs)
+    for block, twin in pairs:
+        key = (id(twin), id(block), None)
+        ctx.binding_verdicts.setdefault(key, _NativeBlockVerdict8616(twin, block, True))
+
+
 def _callee_feasible_scope_8616(
     ctx: _PathCensusContext8616, artifact: IRFunctionArtifact,
     returns: object, seed: _PathState8616,
@@ -6141,12 +6167,18 @@ def _callee_feasible_scope_8616(
         terminal = blocks[next(iter(returns))]
         if terminal.instrs and type(terminal.instrs[-1].addr) is int:
             native = ctx.native_blocks.get(artifact.function_addr, {})
-            load_rows = {
-                id(row): (row, native_row)
+            owned = _callee_load_binding_owned_8616(ctx)
+            pairs = [
+                (block, twin)
                 for block in iter(artifact.blocks)
                 if any(type(row) is IRInstr and row.op == "LOAD" for row in iter(block.instrs))
-                if _native_block_bound_8616(native.get(block.addr), block)
-                for row, native_row in builtins.iter(zip(block.instrs, native[block.addr].instrs, strict=True))
+                for twin in (native.get(block.addr),)
+                if _native_block_bound_8616(twin, block)
+            ]
+            load_rows = {
+                id(row): (row, native_row)
+                for block, twin in pairs
+                for row, native_row in builtins.iter(zip(block.instrs, twin.instrs, strict=True))
                 if row.op == "LOAD"
             }
 
@@ -6190,12 +6222,12 @@ def _callee_feasible_scope_8616(
                 ),
                 branch_snapshot_replay=(
                     BranchSnapshotReplay8616.PURE_TRANSFER
-                    if _CANONICAL_SNAPSHOT_CHECK_8616()
-                    and (ctx.initial_memory is None or type(ctx.initial_memory) is InvocationInitialMemory8616)
+                    if owned
                     else BranchSnapshotReplay8616.OBSERVABLE
                 ),
             )
             ctx.work_units += feasible.work_units
+            _retain_callee_load_bindings_8616(ctx, pairs, owned)
             failure = _callee_resource_failure_8616(ctx)
             if failure is not None:
                 return failure
