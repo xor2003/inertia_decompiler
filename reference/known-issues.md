@@ -12098,3 +12098,21 @@ Scoped lint (19 findings) and ty (513) remain unchanged. No broad gates.
 The direct project builder in repro_entry_projection failed earlier than
 the CLI. With project_loading._build_project, loader-1f60.json reproduces
 the actual refusal in 5.12 s.
+
+### GP86 Reproduce declared IR failures with CLI setup, 31 December 2026
+
+92268d2b2 routes the entry projection, condition register and near-call
+diagnostics through the normal declared CLI loader. The previous direct
+builder missed final lifter and helper setup. On GP85's supplemental MS C
+DENSW input it failed before the worker's actual IR refusal.
+
+With the same executable and declaration, tools.dev.repro_entry_projection
+now reproduces the 0x1f60 scoped CFG refusal in 4.95 s and reports the
+missing 0x1f60 callee at 0x2018 in 11.45 s for 0x1ff0 (exit 1 each).
+This isolates errors from the 41.20 s full case. No change to acceptance.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp86. Entry receipts
+1f60.json and 1ff0.json, near_call_stack_effect.json (0x1f66, exit 4,
+boundary_missing, 1.99 s) and condition_registers.json (exit 1, incomplete
+0x1f60, 2.26 s). Direct near-call proof is separate from the conditional
+probe replay. 20 tests passed. Scoped lint and ty passed. No broad gates.

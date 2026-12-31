@@ -30,6 +30,18 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP86 Reproduce declared IR failures with CLI setup, 31 December 2026
+
+92268d2b2 routes the entry projection, condition register and near-call
+diagnostics through the normal declared CLI loader. The previous direct
+builder missed final lifter and helper setup. On GP85's supplemental MS C
+DENSW input it failed before the worker's actual IR refusal.
+
+With the same executable and declaration, tools.dev.repro_entry_projection
+now reproduces the 0x1f60 scoped CFG refusal in 4.95 s and reports the
+missing 0x1f60 callee at 0x2018 in 11.45 s for 0x1ff0 (exit 1 each).
+This isolates errors from the 41.20 s full case. No change to acceptance.
+
 ### GP85 Captured inline tables and private decoding, 31 December 2026
 
 The capture converter and invocation seed now distinguish matching data

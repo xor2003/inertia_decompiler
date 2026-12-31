@@ -321,6 +321,8 @@ minute, red test, fix at the owning layer, green test, then the cell.
 5. GP85 dense_switch@msc51-small. Frozen input lacks table memory.
    Use gp85/capture/declared-densw.json to reach the actual IR refusal
    at 0x1f60. Check 0x1fc7 and the pending 0x1fca dispatch before main.
+   GP86 repro_entry_projection now matches CLI setup. See gp86/1f60.json
+   (4.95 s) and gp86/1ff0.json (11.45 s). Use the supplemental input.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).
