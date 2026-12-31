@@ -262,3 +262,53 @@ def test_a_settled_rediscovery_is_not_served_for_changed_bytes():
         assert view.cfg_projection_for(scope) is not None
         view.project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
         assert view.cfg_projection_for(scope) is None
+
+
+def test_leaf_closure_consumes_one_live_projection_per_check(monkeypatch):
+    """Use the coverage projection once for exits, never after a new consumption begins."""
+    view, scope = _native_view()
+    coverage = prove_scoped_ir_boundary_coverage_8616(view.project, view.boundary, view.source_artifact, view)
+    state = build_x86_16_segment_state_artifact(view.source_artifact, scoped_view=view, invocation_scope=scope)
+    closure = prove_segment_effect_closure_8616(coverage, state)
+    assert not state.call_preservations
+    visits = []
+    original = type(view).cfg_projection_for
+
+    def observe(self, *args, **kwargs):
+        visits.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(view), "cfg_projection_for", observe)
+    with segment_call_dependency_traversal_scope_8616():
+        for expected in (1, 2):
+            assert closure.complete_for(scope)
+            assert len(visits) == expected
+        view.project.loader.memory.store(view.discovery.instruction_addr, b"\x90")
+        assert not closure.complete_for(scope)
+
+
+def test_leaf_closure_refuses_table_change_during_native_import(monkeypatch):
+    """An unchanged code graph cannot seal a table premise revoked by the native producer."""
+    parent, _ = _fixture(2)
+    admission = parent.chain.admission
+    view, scope = _native_view(parent=parent)
+    coverage = prove_scoped_ir_boundary_coverage_8616(view.project, view.boundary, view.source_artifact, view)
+    state = build_x86_16_segment_state_artifact(view.source_artifact, scoped_view=view, invocation_scope=scope)
+    original = census.real16_native_census_import_8616
+    changed = []
+
+    def revoke(project, boundary):
+        artifact = original(project, boundary)
+        if boundary is view.boundary and not changed:
+            changed.append(True)
+            memory = tuple(
+                replace(span, data=bytes.fromhex("1e0323031e032a03")) if span.address == 0x1339 else span
+                for span in admission.spec.memory
+            )
+            object.__setattr__(admission.spec, "memory", memory)
+        return artifact
+
+    monkeypatch.setattr(census, "real16_native_census_import_8616", revoke)
+    closure = prove_segment_effect_closure_8616(coverage, state)
+    assert changed
+    assert closure.failure is not None

@@ -800,6 +800,7 @@ def _scoped_evidence_projection_8616(
         ScopedFunctionCFGProjection8616,
         ScopedFunctionIRView8616,
     )
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
 
     view = _typed_scoped_view_8616(scoped_view)
     if view is None or view.failure is not None:
@@ -822,6 +823,15 @@ def _scoped_evidence_projection_8616(
         or consuming_scope.project is not project
     ):
         return IRBoundaryCoverageFailure8616.SCOPED_SCOPE_UNBOUND, None
+    # Indirect discovery depends on data outside the raw code graph. Finish
+    # native producer callbacks before checking the table and invocation.
+    # The indirect projection reimports its own bytes at both ends. Seal
+    # the live graph against the detached native facts after that replay.
+    before = None
+    facts = None
+    if type(scoped_view) is ScopedIndirectTargetView8616:
+        before = _capture_scoped_native_surface_8616(boundary, artifact)
+        facts = _prepare_scoped_native_rebind_8616(project, boundary, artifact, before=before)
     projection = (scoped_view.cfg_projection_for(consuming_scope, mode=projection_mode)
                   if type(scoped_view) is ScopedFunctionIRView8616
                   else scoped_view.cfg_projection_for(
@@ -846,7 +856,8 @@ def _scoped_evidence_projection_8616(
     )
     if census_failure is not None:
         return census_failure, None
-    native_failure = _scoped_native_failure_8616(project, boundary, artifact)
+    native_failure = (_scoped_native_rebind_failure_8616(boundary, artifact, facts, before)
+                      if facts is not None else _scoped_native_failure_8616(project, boundary, artifact))
     return native_failure, projection if native_failure is None else None
 
 

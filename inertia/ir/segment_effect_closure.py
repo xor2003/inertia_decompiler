@@ -15,24 +15,26 @@ structuring, rewrite, postprocess, or CLI/reporting work here.
 """
 
 from __future__ import annotations
-import typing
-import cython
 
-from dataclasses import dataclass
-from enum import StrEnum
-from typing import TYPE_CHECKING
+import builtins
 import dataclasses
 import operator
-import builtins
-Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
+import typing
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from .real16_invocation_domain import Real16InvocationDomain8616
+import cython
 
 from .core import IRBlock, IRFunctionArtifact, SegmentOrigin
 from .ir_boundary_cfg import IRBoundaryCoverageResult8616
 from .segment_state import SegmentStateArtifact
 from .segment_state_transfer import SEGMENT_REGISTERS
+
+if TYPE_CHECKING:
+    from .real16_invocation_domain import Real16InvocationDomain8616
+    from .scoped_function_ir_view import EntryJumpConsumingScope8616, ScopedFunctionCFGProjection8616
+else:
+    Real16InvocationDomain8616 = typing.TypeVar("Real16InvocationDomain8616")
 
 
 class SegmentEffectClosureFailure8616(StrEnum):
@@ -87,16 +89,17 @@ class SegmentEffectClosureResult8616:
 
 def _consuming_entry_8616(
     state: SegmentStateArtifact,
-) -> object:
+) -> EntryJumpConsumingScope8616 | None:
     """Return the conditional entry a scoped closure's evidence is consumed under.
 
     A near-call scope is a distinct conditional premise: the retained
     coverage and view consume their own entry, and the near-call scope never
     stands in for an invocation domain.
     """
+    # The state owner exposes both scopes through Cython forward declarations.
     if state.near_call_scope is not None:
-        return state.near_call_scope
-    return state.invocation_scope
+        return typing.cast("EntryJumpConsumingScope8616", state.near_call_scope)
+    return typing.cast("EntryJumpConsumingScope8616 | None", state.invocation_scope)
 
 
 def _closure_evidence_8616(
@@ -106,7 +109,8 @@ def _closure_evidence_8616(
     """Require a bound complete state census and classified returning exits."""
     candidates: object
     owner: object
-    if not coverage.complete_for(_consuming_entry_8616(state)):
+    failure, projection = coverage.validated_projection_for(_consuming_entry_8616(state))
+    if failure is not None:
         return SegmentEffectClosureFailure8616.COVERAGE_INCOMPLETE, (), ()
     artifact: IRFunctionArtifact = coverage.artifact
     owner = state.source_artifact
@@ -117,11 +121,16 @@ def _closure_evidence_8616(
     if state.entry_context is not None:
         # A theorem for one incoming CALL is not a universal callee summary.
         return SegmentEffectClosureFailure8616.CONTEXTUAL_ENTRY, (), ()
+    from .scoped_indirect_target_view import ScopedIndirectTargetView8616
+
+    reuse_projection = type(state.scoped_view) is ScopedIndirectTargetView8616 and not state.call_preservations
     if any(not proof.complete_for(state.invocation_scope) or proof.caller.artifact is not artifact for proof in iter(state.call_preservations)):
         return SegmentEffectClosureFailure8616.CALL_EVIDENCE_STALE, (), ()
     if not _state_census_complete_8616(artifact, state):
         return SegmentEffectClosureFailure8616.STATE_CENSUS_INCOMPLETE, (), ()
-    candidates = _return_candidates_8616(coverage, state)
+    # Only indirect coverage seals its projection after native callbacks.
+    # Nested call proofs can still invalidate it before exit selection.
+    candidates = _return_candidates_8616(coverage, state, projection if reuse_projection else None)
     if candidates is None:
         return SegmentEffectClosureFailure8616.RETURN_EXIT_UNPROVEN, (), ()
     exit_addrs, exits, live_blocks = candidates
@@ -155,7 +164,8 @@ def _state_census_complete_8616(
 def _return_candidates_8616(
     coverage: IRBoundaryCoverageResult8616,
     state: SegmentStateArtifact,
-) -> object:
+    projection: ScopedFunctionCFGProjection8616 | None,
+) -> tuple[frozenset[int], tuple[IRBlock, ...], frozenset[int]] | None:
     """Select closed CFG exits, preserving raw instruction identities.
 
     A scoped pending edge has no successor claim: it must not become a
@@ -166,7 +176,6 @@ def _return_candidates_8616(
     the scoped route, so a conditionally discharged terminal is read
     from the authenticated surface — never from the retained raw JMP.
     """
-    projection: object
     view: object
     artifact = coverage.artifact
     view = state.scoped_view
@@ -175,7 +184,8 @@ def _return_candidates_8616(
             block for block in iter(artifact.blocks) if not block.successor_addrs
         )
         return frozenset(block.addr for block in iter(exits)), exits, frozenset(block.addr for block in iter(artifact.blocks))
-    projection = view.cfg_projection_for(_consuming_entry_8616(state))
+    if projection is None:
+        projection = view.cfg_projection_for(_consuming_entry_8616(state))
     if projection is None or projection.source_artifact is not artifact:
         return None
     block_addrs = frozenset(block.addr for block in iter(artifact.blocks))
@@ -186,7 +196,7 @@ def _return_candidates_8616(
         return None
     exits = tuple(
         block
-        for block in iter(projection.blocks)
+        for block in iter(typing.cast(tuple[IRBlock, ...], projection.blocks))
         if block.addr in live_blocks and not projection.successors[block.addr]
     )
     return frozenset(block.addr for block in iter(exits)), exits, live_blocks
@@ -196,7 +206,7 @@ def _return_candidates_8616(
 def _bounded_closure_evidence_8616(
     coverage: IRBoundaryCoverageResult8616,
     state: SegmentStateArtifact,
-) -> object:
+) -> tuple[SegmentEffectClosureFailure8616 | None, tuple[int, ...], tuple[int, ...]]:
     """Run local closure evidence under one shared bounded traversal.
 
     Revalidating supplied ``call_preservations`` invokes each proof's
