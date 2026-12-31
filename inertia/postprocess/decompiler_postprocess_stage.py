@@ -58,7 +58,7 @@ import re
 import sys
 import time
 import typing
-from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Generator, Iterable, Mapping, MutableMapping
 from dataclasses import field
 from typing import Any, cast
 
@@ -19130,6 +19130,20 @@ def _finalize_failed_postprocess_validation_8616(
     )
     return _should_return
 
+
+@contextlib.contextmanager
+def _retain_structured_partial_8616(project: object, codegen: object, func_addr: int) -> Generator[None]:
+    """Preserve pre-Rewrite C for CLI diagnostics without handling the terminal failure."""
+    # angr may never return its Decompiler object if baseline priming fails.
+    before = getattr(codegen, "text", None)
+    try:
+        yield
+    except PipelineHardError as error:
+        if error.function_addr in (None, func_addr) and isinstance(before, str) and before.strip():
+            cast(Any, project)._inertia_partial_codegen_text = before
+        raise
+
+
 def _decompile_8616(self: StructuredAstValue) -> None:
     """Run the x86-16 core, structuring, postprocess, and validation pipeline."""
 
@@ -19150,6 +19164,9 @@ def _decompile_8616(self: StructuredAstValue) -> None:
 
             # Baseline priming mutates call nodes too, so Rewrite must own the
             # validated Structuring version before either postprocess path starts.
+            production_scopes.enter_context(
+                _retain_structured_partial_8616(self.project, self.codegen, func_addr),
+            )
             production_scopes.enter_context(
                 function_rewrite_production_scope_8616(self.project, func_addr, self.codegen),
             )

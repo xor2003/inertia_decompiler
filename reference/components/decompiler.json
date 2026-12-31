@@ -884,6 +884,7 @@
     "tests/postprocess/test_x86_16_postprocess_rollback_snapshot_cache.py",
     "tests/postprocess/test_x86_16_postprocess_runtime_config.py",
     "tests/postprocess/test_x86_16_postprocess_snapshot.py",
+    "tests/postprocess/test_structured_partial_output.py",
     "tests/postprocess/test_x86_16_postprocess_validation_policy.py",
     "tests/ir/test_x86_16_premise_collection_budget.py",
     "tests/structuring/test_x86_16_pretest_condition_surface.py",
