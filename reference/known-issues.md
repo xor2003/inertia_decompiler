@@ -12552,3 +12552,27 @@ validates both scopes and the physical CALL, then checks the body under
 only the callee. Next measure authenticating both offers independently
 while solving an identical callee body once within that same proof.
 Retain the separate-callee test and add an invalid second caller control.
+
+### GP107, 31 December 2026, caller binding and callee body separated
+
+GP107 closes duplicate body checks on the declared one-site fixture.
+The selected position still requires the offered caller and the map's
+retained caller to authenticate the same CALL. Invalid callers, changed
+bytes and a distinct callee all have controls. Scope and deadline
+policies are unchanged. See test_same_callee_distinct_callers and
+test_selected_delta_authentication in the Alias position tests.
+
+The GP99 SIMPLE launch returns 4 in 110.22 s. All five scalar GP103
+calls survive, but both stages report five missing inputs. At the third
+collection (gp107/bl-times, 96593.30) the original source still matches
+and capture is unavailable 0.006 s past deadline. This is time since
+expiry, not the cost of completing the remaining checks. After the pass
+sequence at 96609.13 all five expired markers also name a different
+source. At 96623.22 and 96626.09 fresh materialization and binding
+succeed. The later collection again loses all five to expiry.
+
+Next isolate changed source at final structuring validation. Trace
+the artifact and retained marker identities across replay, including
+the final lowering gate and cases where syntax stays unchanged.
+Do not promote an expired publication or reissue a budget for the same
+source. A separate cost remains in repeated map projection per call.

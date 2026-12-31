@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP107 Independent callers with one callee, 31 December 2026
+
+65de94107 keeps both caller provenance and physical CALL checks when
+the selected site belongs to a unique binding with the exact same
+callee. Only the complete map's body proof supplies the delta. A
+distinct offered callee still gets its own body solve. A binding
+check alone grants no stack position. The controls reject either
+caller independently and recheck changed source bytes on the next walk.
+
+Before the repair the common-body control saw two solves and failed
+while both refusal controls passed (7.20 s). All three passed in source
+(6.97 s) and installed (7.73 s). Native Alias, Semantics and lowering
+selection 47 passed in 89.34 s. Scoped lint passed. The same 14 ty
+diagnostics remain across the two production files.
+
+Three-walk medians on the GP106 fixtures in this run:
+one site 221.303 to 154.049 ms (two body checks to one), two sites
+563.642 to 446.783 ms (five net projections to four). Each site still
+requests its own full map. Logs and probes under
+.cache/agent-tool-output/cov-1224/gp107.
+
+SIMPLE still fails both stages (exit 4, 110.22 s). See GP107 in known
+issues for the changed source after the third collection. BITNBR
+bitfield_neighbors@msc51-small passed full_program unconditional in
+.cache/gp107-dos. DOS returned 255 for both builds and behavior_failed
+for the return (254), store (2) and branch (2) controls.
+
 ### GP106 Selected stack delta and map lifetime, 31 December 2026
 
 20c26cbad uses the verified whole-map delta for a unique selected
