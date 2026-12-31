@@ -279,3 +279,26 @@ def test_boot_return_checks_the_enclosing_exit(monkeypatch, returns):
         assert evidence["censuses"][-1]["callsite_addr"] == 0x1044
     else:
         assert status is not probe.BootCallStatus.RETURN_PROVED
+
+
+def test_boot_call_matches_worker_native_request_lifetime(monkeypatch):
+    """Even a refused source runs in a bounded request and releases its facts."""
+    from inertia.ir import entry_domain_call_preservation as entries
+    from inertia.ir import native_import_surface_cache as cache
+
+    sessions = []
+
+    def missing_source(project):
+        sessions.append(cache._ACTIVE.get())
+        return None
+
+    monkeypatch.setattr(entries, "_invocation_premise_source_8616", missing_source)
+    for _ in range(2):
+        assert probe.boot_call(object(), 1, 2, 3) == (probe.BootCallStatus.SOURCE_MISSING, None)
+        assert cache._ACTIVE.get() is None
+    assert all(session is not None for session in sessions)
+    assert sessions[0] is not sessions[1]
+    with cache.native_import_request_8616():
+        parent = cache._ACTIVE.get()
+        probe.boot_call(object(), 1, 2, 3)
+        assert sessions[-1] is parent

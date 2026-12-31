@@ -208,6 +208,7 @@ def _boot_return_status(
     return BootCallStatus.CHILD_BOUND if record is not None else BootCallStatus.REFUSED
 
 
+@native_import_request_8616()
 def boot_call(
     project: Project, root: int, site: int, target: int, *, child_site: int | None = None,
     prove_return: bool = False,
