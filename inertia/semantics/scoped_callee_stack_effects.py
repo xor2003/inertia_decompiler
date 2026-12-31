@@ -154,15 +154,23 @@ class ScopedCalleeStackCallResult8616:
         Alias body re-solves under the offered callee scope — byte drift or
         a foreign chain revokes the verdict.
         """
+        if not self.binding_current_for(offered_caller_scope, offered_callee_scope):
+            return False
+        return self.body is not None and self.body.complete_for(offered_callee_scope)
+
+    def binding_current_for(
+        self,
+        offered_caller_scope: object,
+        offered_callee_scope: object,
+    ) -> cython.bint:
+        """Check the scopes and physical CALL only. A stack delta still requires the body proof."""
         if not self._retained_call_is_accepted() or self.body is None:
             return False
         if self.caller_scope is None or self.callee_scope is None:
             return False
         if not self._offered_scopes_bind_8616(offered_caller_scope, offered_callee_scope):
             return False
-        if not self._call_identity_is_current():
-            return False
-        return self.body.complete_for(offered_callee_scope)
+        return self._call_identity_is_current()
 
     def _offered_scopes_bind_8616(
         self,

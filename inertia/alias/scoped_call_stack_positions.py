@@ -211,11 +211,10 @@ def _scoped_call_target_8616(
 def _map_owns_transfer_8616(
     context: ScopedCallStackContext8616,
     selected: ScopedCallEntryBinding8616,
-    caller: Real16InvocationDomain8616,
     callee: Real16InvocationDomain8616,
 ) -> bool:
-    """Only a unique retained offer can take its delta from the whole-map proof."""
-    if selected.caller_scope is not caller or selected.callee_scope is not callee:
+    """Only the exact callee of a unique binding can use the map's body proof."""
+    if selected.callee_scope is not callee:
         return False
     return sum(binding.callsite_addr == selected.callsite_addr for binding in context.bindings) == 1
 
@@ -231,7 +230,7 @@ def _scoped_position_evidence_8616(
     int | None,
     ScopedCallStackPositionFailure8616 | None,
 ]:
-    """Authenticate the binding. Defer an identical offer to the required whole-map proof."""
+    """Authenticate the binding. Defer the same callee body to the required whole-map proof."""
     binding: object
     net: object
     binding = context.for_callsite(call.addr)
@@ -246,7 +245,13 @@ def _scoped_position_evidence_8616(
         and same_real16_entry_scope_8616(callee_scope, binding.callee_scope)
     ):
         return carrier, None, ScopedCallStackPositionFailure8616.SOURCE_MISMATCH
-    if _map_owns_transfer_8616(context, binding, caller_scope, callee_scope):
+    if _map_owns_transfer_8616(context, binding, callee_scope):
+        # The map authenticates its retained caller. A separate offered
+        # caller must independently bind this same physical CALL and callee.
+        if caller_scope is not binding.caller_scope:
+            effect = carrier.effect
+            if effect is None or not effect.binding_current_for(caller_scope, callee_scope):
+                return carrier, None, ScopedCallStackPositionFailure8616.DELTA_UNPROVEN
         return carrier, None, None
     net = carrier.net_sp_delta_for(caller_scope, callee_scope)
     if net is None:

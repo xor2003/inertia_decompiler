@@ -587,3 +587,43 @@ def test_position_refuses_map_expiry(monkeypatch: pytest.MonkeyPatch, position: 
     result = _prove(parts, artifact, block, index, context)
     assert result.failure is ScopedCallStackPositionFailure8616.CONTEXT_EXPIRED
     assert result.proof is None
+
+
+@pytest.mark.parametrize("reject", ["neither", "offered", "retained"])
+def test_same_callee_distinct_callers(monkeypatch: pytest.MonkeyPatch, reject: str) -> None:
+    """Both callers must authenticate before their common body can justify a position."""
+    parts, artifact, block, index, _, carrier, context = _world(4)
+    retained = context.bindings[0].caller_scope
+    offered = replace(retained)
+    parts["caller_domain"] = offered
+    effect = carrier.effect
+    assert effect is not None and effect.body is not None
+    bind = type(effect)._offered_scopes_bind_8616
+    solve = type(effect.body).complete_for
+    callers = []
+    bodies = []
+
+    def inspect_binding(self, caller, callee):
+        callers.append(caller)
+        if (reject == "offered" and caller is offered) or (reject == "retained" and caller is retained):
+            return False
+        return bind(self, caller, callee)
+
+    def inspect_body(self, scope):
+        bodies.append(scope)
+        return solve(self, scope)
+
+    monkeypatch.setattr(type(effect), "_offered_scopes_bind_8616", inspect_binding)
+    monkeypatch.setattr(type(effect.body), "complete_for", inspect_body)
+    result = _prove(parts, artifact, block, index, context)
+    assert callers[0] is offered
+    if reject != "offered":
+        assert callers[1] is retained
+    if reject != "neither":
+        assert result.failure is not None and result.proof is None
+        return
+    assert result.proof is not None and result.proof.caller_after_offset == -4
+    assert len(bodies) == 1 and bodies[0] is context.bindings[0].callee_scope
+    project = cast(angr.Project, parts["project"])
+    project.loader.memory.store(0x1076, b"\x2b\xd9")
+    assert _prove(parts, artifact, block, index, context).proof is None
