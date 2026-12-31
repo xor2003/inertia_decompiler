@@ -442,3 +442,59 @@ def test_helper_return_scope_requires_complete_predecessor_closure():
         partial = {key: value for key, value in rows.items() if key != missing}
         assert select(ctx, complete, predecessors, partial, 1, 4) == complete
     assert select(ctx, complete, predecessors, {**rows, 7: IRBlock(7)}, 1, 4) == complete
+
+
+def test_scratch_helper_authenticates_once_per_live_crossing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Share one import inside a crossing, never across writes or later refusals."""
+    from tests.ir.source_module import load_source_module
+
+    live = load_source_module("inertia.ir.real16_invocation_domain")
+    consumed = SimpleNamespace(proof=None, preserved_registers={"cs"}, scope=None, selector_scope=None)
+    monkeypatch.setattr(live, "_consume_cross_call_boundary_8616", lambda *a: consumed)
+    monkeypatch.setattr(live, "_selector_incoming_state_bound_8616", lambda *a: True)
+    monkeypatch.setattr(live, "_call_scope_uses_owned_identity_8616", lambda *a: False)
+    project, caller, call, proof, _ = _helper_world()
+    consumed.proof = proof
+    ctx = _ctx(project=project, entry_call_preservations=(proof,))
+    state = live._PathState8616({"cs": 0x200}, live.PathMemory8616())
+    callee, boundary = _callee_world()
+    events = []
+    current = True
+    intact = True
+
+    def authenticate(context, record):
+        assert context is ctx and record is proof
+        events.append("import")
+        if not current:
+            return live.Real16InvocationFailure8616.CALL_BOUNDARY_UNPROVEN
+        return callee, boundary, None
+
+    def census(context, body, bounds):
+        assert body is callee and bounds is boundary
+        events.append("census")
+
+    def simulate(context, body, bounds, seed):
+        assert body is callee and bounds is boundary and seed is state
+        events.append("simulate")
+        return frozenset({0x2005}), {0x2005: seed}
+
+    monkeypatch.setattr(live, "_helper_callee_surface_8616", authenticate)
+    monkeypatch.setattr(live, "_census_helper_surface_8616", census)
+    monkeypatch.setattr(live, "_simulate_helper_surface_8616", simulate)
+    monkeypatch.setattr(live, "_feasibility_code_unmodified_8616", lambda *a, **kw: intact)
+    monkeypatch.setattr(live, "_feasibility_callsite_bytes_current_8616", lambda *a: True)
+    monkeypatch.setattr(live, "_reconcile_call_exit_8616", lambda *a, **kw: events.append("meet"))
+
+    def cross():
+        return live._feasibility_call_effect_8616(ctx, caller, caller.blocks[0], call, state)
+
+    assert cross()
+    assert events == ["import", "census", "simulate", "meet"]
+    events.clear()
+    intact = False
+    assert not cross()
+    assert events == ["import", "census"]
+    events.clear()
+    intact, current = True, False
+    assert not cross()
+    assert events == ["import"]

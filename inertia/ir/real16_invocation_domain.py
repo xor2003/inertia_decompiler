@@ -7696,7 +7696,6 @@ def _feasibility_call_effect_8616(
     when the crossing first ran. Only a crossing that applied settles.
     """
     consumed: _ConsumedCallBoundary8616 | None
-    settled: _SettledFeasibilityCrossing8616 | None
     consumed = _consume_cross_call_boundary_8616(ctx, artifact, block, instruction)
     if consumed is None or consumed.preserved_registers is None or "cs" not in consumed.preserved_registers:
         return False
@@ -7716,28 +7715,38 @@ def _feasibility_call_effect_8616(
             required = proof.required_scope
             if required is None or state.direction is not required.callsite_direction:
                 return False
-    settled = _settled_feasibility_callee_8616(ctx, proof, artifact, instruction, state)
-    if settled is None:
-        if _census_callee_bytes_8616(ctx, proof) is not None:
-            return False
-    else:
-        # A settled callee's fetched bytes stay protected under this crossing's spans.
-        cast("set[tuple[int, int]] | FetchedCodeSpans8616", ctx.manifest).update(settled.fetched)
+    if callee is None:
+        return _apply_feasibility_helper_8616(ctx, block, instruction, consumed, state, caller_range)
+    return _apply_feasibility_callee_exit_8616(ctx, artifact, block, instruction, state, consumed, caller_range)
+
+
+@cython.ccall
+def _apply_feasibility_helper_8616(
+    ctx: _PathCensusContext8616, block: IRBlock, instruction: IRInstr, consumed: _ConsumedCallBoundary8616,
+    state: _PathState8616, caller_range: ScratchCallerRange8616 | None,
+) -> bool:
+    """Use one live import for census and simulation. Helpers never settle across crossings."""
+    surface = _helper_callee_surface_8616(ctx, consumed.proof)
+    if isinstance(surface, Real16InvocationFailure8616):
+        return False
+    body, boundary, _scope = cast(tuple[IRFunctionArtifact, ExactFunctionRangeBoundary8616, object], surface)
+    if _census_helper_surface_8616(ctx, body, boundary) is not None:
+        return False
     if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
         return False
-    # Bind this detached replay to its own authenticated caller row.
-    # A parent crossing cannot authorize the scoped return partition.
-    ctx.crossing_row = (block, instruction, proof)
-    return _apply_feasibility_callee_exit_8616(
-        ctx, proof, artifact, instruction, state, settled, consumed,
-    )
+    ctx.crossing_row = (block, instruction, consumed.proof)
+    derived = _simulate_helper_surface_8616(ctx, body, boundary, state)
+    if isinstance(derived, Real16InvocationFailure8616):
+        return False
+    returns, exits = derived
+    return _meet_feasibility_exits_8616(ctx, instruction, consumed, state, returns, exits)
 
 
 @cython.ccall
 def _apply_feasibility_callee_exit_8616(
-    ctx: _PathCensusContext8616, proof: _BoundaryProof8616, caller: IRFunctionArtifact,
-    instruction: IRInstr, state: _PathState8616, settled: _SettledFeasibilityCrossing8616 | None,
-    consumed: _ConsumedCallBoundary8616,
+    ctx: _PathCensusContext8616, caller: IRFunctionArtifact, block: IRBlock,
+    instruction: IRInstr, state: _PathState8616,
+    consumed: _ConsumedCallBoundary8616, caller_range: ScratchCallerRange8616 | None,
 ) -> cython.bint:
     """Reconcile the callee's exits into the crossing's state and settle the crossing.
 
@@ -7747,6 +7756,16 @@ def _apply_feasibility_callee_exit_8616(
     settled state is restored into ``state`` and the retained exits are
     reconciled afresh under the record this crossing just authenticated.
     """
+    proof = consumed.proof
+    settled = _settled_feasibility_callee_8616(ctx, proof, caller, instruction, state)
+    if settled is None:
+        if _census_callee_bytes_8616(ctx, proof) is not None:
+            return False
+    else:
+        cast("set[tuple[int, int]] | FetchedCodeSpans8616", ctx.manifest).update(settled.fetched)
+    if not _feasibility_code_unmodified_8616(ctx, state.memory, caller_range=caller_range):
+        return False
+    ctx.crossing_row = (block, instruction, proof)
     derived: object
     exits: object
     return_block_addrs: object
@@ -7769,10 +7788,7 @@ def _apply_feasibility_callee_exit_8616(
             for address, exit_state in settled.exits.items()
         }
         return_block_addrs = cast(SegmentEffectClosureResult8616, proof.callee).return_block_addrs
-    if not (_feasibility_callsite_bytes_current_8616(ctx, instruction) and _reconcile_call_exit_8616(
-            proof, consumed.scope, return_block_addrs, exits, state.registers, state.memory,
-            selector_scope=consumed.selector_scope, returned_state=state,
-    ) is None):
+    if not _meet_feasibility_exits_8616(ctx, instruction, consumed, state, return_block_addrs, exits):
         return False
     if settled is None:
         _settle_feasibility_crossing_8616(
@@ -7780,6 +7796,18 @@ def _apply_feasibility_callee_exit_8616(
             exits,
         )
     return True
+
+
+@cython.ccall
+def _meet_feasibility_exits_8616(
+    ctx: _PathCensusContext8616, instruction: IRInstr, consumed: _ConsumedCallBoundary8616,
+    state: _PathState8616, return_block_addrs: object, exits: object,
+) -> bool:
+    """Check live call bytes and reconcile every proven return under this crossing's scope."""
+    return _feasibility_callsite_bytes_current_8616(ctx, instruction) and _reconcile_call_exit_8616(
+        consumed.proof, consumed.scope, return_block_addrs, exits, state.registers, state.memory,
+        selector_scope=consumed.selector_scope, returned_state=state,
+    ) is None
 
 
 @cython.ccall
