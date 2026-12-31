@@ -159,3 +159,23 @@ def test_declared_diagnostics_use_finalized_cli_project(monkeypatch, tmp_path, l
             repro_condition_registers._scan(binary, declared)
         else:
             repro_near_call_stack_effect._probe(binary, declared, [], None)
+
+
+def test_switch_cli_refuses_undeclared_head(monkeypatch, tmp_path, capsys):
+    """A loaded project alone cannot authorize a switch replay."""
+    import json
+    import sys
+
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616
+
+    binary = tmp_path / "fixture.exe"
+    binary.write_bytes(b"MZ")
+    boot = SimpleNamespace(image=SimpleNamespace(load_segment=0x100), entry=SimpleNamespace(linear=lambda: 0x1020))
+    monkeypatch.setattr(probe, "read_declared_real16_input_8616", lambda *_: SimpleNamespace(boot=boot))
+    monkeypatch.setattr(probe.project_loading, "_build_project", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(sys, "argv", ["probe", str(binary), str(binary), "0x1020", "--switch-dispatch"])
+    assert probe.main() == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["address"] == 0x1020
+    assert report["switch_dispatch"]["failure"] == SwitchFailure8616.AUTHORITY
+    assert not report["switch_dispatch"]["targets"]

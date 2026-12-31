@@ -136,10 +136,29 @@ def _discover_declared(
     boot_recompute: Callable[[object], object] | None,
 ) -> DeclaredEntryIndirectTarget8616 | None:
     """Authenticate the declaration, seed its state, then evaluate the prefix."""
+    prepared = _declared_discovery_context_8616(project, admission, boot, boot_recompute)
+    if prepared is None:
+        return None
+    ctx, state, seed_authority = prepared
+    specification = admission.spec
+    head = (specification.entry_segment << 4) + specification.entry_offset
+    walked = _walk(ctx, head, state, admission)
+    if walked is None:
+        return None
+    return _seal_declared_8616(
+        ctx, admission, boot, boot_recompute, seed_authority,
+        walked[0], walked[1], walked[2], walked[3],
+    )
+
+
+def _declared_discovery_context_8616(
+    project: object, admission: DeclaredFunctionEntryAdmission8616,
+    boot: object, boot_recompute: Callable[[object], object] | None,
+) -> tuple[census._PathCensusContext8616, census._PathState8616, object] | None:
+    """Bind fresh native discovery to exactly the declared entry and memory policy."""
     selector: object
     evidence: object
     seeded: object
-    walked: object
     if not _producers_current() or type(admission) is not DeclaredFunctionEntryAdmission8616:
         return None
     evidence = census._invocation_boot_evidence_8616(boot)
@@ -174,15 +193,7 @@ def _discover_declared(
         failures=0, work_units=0, work_limit=census._CENSUS_WORK_LIMIT_8616,
         deadline=census._census_deadline_8616(), initial_memory=initial_memory,
     )
-    specification = admission.spec
-    head = (specification.entry_segment << 4) + specification.entry_offset
-    walked = _walk(ctx, head, state, admission)
-    if walked is None:
-        return None
-    return _seal_declared_8616(
-        ctx, admission, boot, boot_recompute, seed_authority,
-        walked[0], walked[1], walked[2], walked[3],
-    )
+    return ctx, state, seed_authority
 
 
 def _discover(

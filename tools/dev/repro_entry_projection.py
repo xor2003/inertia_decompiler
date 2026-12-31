@@ -109,6 +109,8 @@ def main() -> int:
     parser.add_argument("binary", type=Path)
     parser.add_argument("declaration", type=Path)
     parser.add_argument("address", type=lambda value: int(value, 0))
+    parser.add_argument("--switch-dispatch", action="store_true",
+                        help="Check all guarded targets under declared memory, excluding prior writes and arm effects.")
     args = parser.parse_args()
     started = perf_counter()
     binary = args.binary.read_bytes()
@@ -123,6 +125,13 @@ def main() -> int:
         "declaration": str(args.declaration), "declaration_sha256": declaration_digest,
         "address": args.address,
     }
+    if args.switch_dispatch:
+        from inertia.ir.declared_switch_dispatch import assess_declared_switch_head_8616
+
+        result = assess_declared_switch_head_8616(project, args.address)
+        print(json.dumps({**context, "elapsed_s": perf_counter() - started, "switch_dispatch": asdict(result)},
+                         sort_keys=True))
+        return int(result.failure is not None)
     rows: list[Observation] = []
     details: dict[str, object] = {}
     try:

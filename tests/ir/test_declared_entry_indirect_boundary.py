@@ -403,3 +403,35 @@ def test_probe_before_declared_switch_requires_a_verified_return(control: str) -
     assert view.complete_for(domain), view.failure
     project.loader.memory.store(helper, b"\x90")
     assert not view.complete_for(domain)
+
+
+@pytest.mark.parametrize("case", ["complete", "partial", "changed", "absent"])
+def test_switch_replays_all_indices_under_explicit_memory(case: str) -> None:
+    """An unobserved arm must bind even if the selected entry would never read it."""
+    from inertia.ir.declared_switch_dispatch import SwitchFailure8616, assess_declared_switch_8616
+
+    project, boot, old, _, module, digest = _switch_world(0)
+    base = _switch_admission(boot, old, module, digest, 0, table=False)
+    data = SWITCH[-8:]
+    if case == "partial":
+        data = data[:-1]
+    if case == "changed":
+        data = data[:-2] + data[:2]
+    memory = base.spec.memory
+    if case != "absent":
+        memory = (*memory, DeclaredEntryMemory8616(TABLE, data))
+    admission = admit_declared_function_entry_8616(
+        replace(base.spec, memory=memory), source=boot.source, loaded_module=module, environment_sha256=digest,
+    )
+    assert admission.complete
+    result = assess_declared_switch_8616(project, admission, boot=boot, boot_recompute=_recompute)
+    assert result.raw_fact_count == 4
+    if case == "complete":
+        assert result.failure is None and result.failure_count == 0
+        assert result.targets == (0x131E, 0x1323, 0x1323, 0x132A)
+        assert result.normalized_fact_count == result.classified_fact_count == result.materialized_count == 4
+    else:
+        expected = SwitchFailure8616.TARGET_MISMATCH if case == "changed" else SwitchFailure8616.TARGET_UNKNOWN
+        assert result.failure is expected and result.failure_count == 1
+        assert result.failed_index == (0 if case == "absent" else 3)
+        assert not result.targets and result.materialized_count == 0
