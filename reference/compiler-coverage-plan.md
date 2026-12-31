@@ -30,6 +30,24 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP123 Single coverage check per stack transfer, 31 December 2026
+
+1c4136581. The scoped SP accessor now uses the fresh solver's own
+validated projection. The closed body route checks universal coverage.
+A second access replays again and corrupted coverage counts refuse.
+Logs in .cache/agent-tool-output/cov-1224/gp123. One access made two
+projection calls before and one after. Scoped lint and ty passed.
+107 Cython tests passed in 129.54 s, installed focused test in 6.33 s.
+GP99 SIMPLE retained five scalar calls but expired at 0x229b (-1.466 s)
+and exited 4 in 81.28 s. Structuring conditional, postprocess failed.
+BITNBR full_program unconditional passed 255/255 in .cache/gp123-dos.
+Return 254, store 2 and branch 2 all failed behavior. No new acceptance.
+
+The same input with tools.dev.repro_entry_projection --call-path
+completed in 0.816 s (direct.json). All five calls and the root
+materialized with six raw, normalized and classified facts, zero
+failures. Compare the selector's choice of evidence for this input.
+
 ### GP122 One declared traversal per scoped summary, 31 December 2026
 
 edfcc00dd. GP121 diagnostic replay in a separate checkout placed a
