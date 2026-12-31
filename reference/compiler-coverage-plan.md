@@ -30,6 +30,29 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP129–130 Guarded dispatch independent of the observed word, 31 December 2026
+
+99b888484 and 5889b0943. Use the existing entry projection diagnostic
+with --switch-entry-guard. The prefix starts with CS, SS, SP, the
+authenticated table bytes and the original write permissions. All
+other incoming data is unknown. Walk to the guard, crossing only
+checked transfers and verified probe returns. Use the guard's post-state
+for the per-index native replay. Recheck the two decoded blocks, prefix,
+external helper bytes and original authority. A resource failure or
+unknown word withholds the entire set. The result states no observed
+index. It proves a conditional transfer on first arrival, without
+asserting any index is reachable or certifying the effects of the arms.
+
+Installed Cython measurements under .cache/agent-tool-output/cov-1224/gp130:
+Borland SIMPLE 0x225a with the GP127 declaration 4/4 (8.35 s),
+MS C DENSW 0x1f60 with GP85 supplemental observations 12/12 (13.41 s).
+Frozen DENSW still rejects the unknown table (0/12, 6.20 s). The native
+selection passed 143 tests with one warning. Installed subset 12 passed.
+Scoped lint passed. The 15 existing ty diagnostics in invocation_indirect_target
+are unchanged. Recompiled GP128 DOS vectors from the retained C sources:
+Borland SIMPLE still differs on 0 and 3, MS C SIMPLE matches 6/6.
+No change to C generation or unconditional acceptance.
+
 ### GP128 DOS function vectors, 31 December 2026
 
 The original SIMPLE main calls switch_fold only with 2. Run both C

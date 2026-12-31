@@ -12841,3 +12841,16 @@ private CFG consumes only that edge. Keep its scope intact and require
 independent evidence before offering the other successors. The two
 additional inputs are outside the declared invocation. Matching them
 is a generalization check, not a condition of that invocation alone.
+
+GP129–130 establishes input-independent dispatch under fixed table and
+stack premises. Replay Borland with the command below. For MS C use
+.cache/matrix-1224a/build/dense_switch-msc51-small/case-000/DENSW.EXE,
+.cache/agent-tool-output/cov-1224/gp85/capture/declared-densw.json and
+0x1f60. A fresh multi-edge CFG still needs this evidence rebound to its
+native arm blocks and validated independently of the singleton view.
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m tools.dev.repro_entry_projection \
+  .cache/gp126-dos/branches_loops-bc31-small/case-000/SIMPLE.EXE \
+  .cache/decl-SIMPLE-bc31/declared-simple.json 0x225a --switch-entry-guard
+```
