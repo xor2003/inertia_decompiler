@@ -52,7 +52,7 @@ class SwitchInventoryFailure8616(StrEnum):
 
 
 class SwitchIndex8616(StrEnum):
-    """Word register compared before the table offset is scaled."""
+    """Word register used in a switch comparison or table lookup."""
 
     AX = "ax"
     BX = "bx"
@@ -67,6 +67,7 @@ class SwitchGuard8616:
     instruction_addr: int
     index: SwitchIndex8616
     default_addr: int
+    table_index: SwitchIndex8616 = SwitchIndex8616.BX
 
 
 @dataclass(frozen=True)

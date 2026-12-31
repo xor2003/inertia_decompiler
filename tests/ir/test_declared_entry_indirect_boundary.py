@@ -973,3 +973,19 @@ def test_switch_terminal_key_requires_every_distinct_register_word(monkeypatch, 
     )
     assert result.graph is not None
     assert result.dispatch_keys == ()
+
+
+def test_switch_terminal_keys_follow_exchange_after_ax_guard():
+    """AX decides the guard but the CS-relative table is indexed through BX."""
+    from inertia.ir.declared_switch_dispatch import assess_declared_switch_8616
+
+    variant = SWITCH[:6] + bytes.fromhex("92 83f803 771a d1e0 93") + SWITCH[15:]
+    project, boot, old, _, module, digest = _switch_world(3, switch=variant)
+    admission = _switch_admission(boot, old, module, digest, 3)
+    result = assess_declared_switch_8616(
+        project, admission, boot=boot, boot_recompute=_recompute, abstract_guard=True,
+    )
+    assert result.failure is None and result.guard is not None
+    assert result.guard.index.value == "ax"
+    assert result.dispatch_keys == (0, 2, 4, 6)
+    assert result.guard.table_index.value == "bx"
