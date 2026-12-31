@@ -16,6 +16,7 @@ import logging
 import operator
 import os
 import typing
+from contextlib import ExitStack
 from typing import Protocol, cast
 
 import cython
@@ -845,6 +846,7 @@ def _collect_plans_8616(
 
 
 def _rescue_unproven_positions_8616(
+    request: ExitStack,
     codegen: object, source: IRFunctionArtifact, nodes: tuple[object, ...],
     sites: list[tuple[IRBlock, int, IRInstr]], value_uses: dict[int, CallStackValueUse8616],
     plans: tuple[_CallPlan8616, ...], failure: CallStackInputFailure8616 | None, probe_consumed: cython.longlong,
@@ -867,6 +869,9 @@ def _rescue_unproven_positions_8616(
     if overlay is None:
         _csi_log_8616("rescue-unavailable", len(sites), len(plans))
         return None, None, plans, failure, probe_consumed
+    # The universal attempt had no scoped dependencies. Start their
+    # lifetime only after rescue and keep it through capture preparation.
+    _enter_call_dependency_request_8616(request)
     plans, failure, probe_consumed = _collect_plans_8616(
         codegen, source, nodes, sites, value_uses, overlay.context, overlay.caller_scope)
     expired = overlay.context.expired_8616
@@ -882,6 +887,14 @@ def _rescue_unproven_positions_8616(
     retain_scoped_call_overlay_8616(codegen, overlay)
     _csi_log_8616("rescue:None", len(sites), len(plans))
     return overlay.context, overlay.caller_scope, plans, failure, probe_consumed
+
+
+def _enter_call_dependency_request_8616(request: ExitStack) -> None:
+    """Share dependency proofs within one lowering, inheriting any outer limits."""
+    # Deferred: the traversal owner imports this package's IR consumers lazily.
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    request.enter_context(declared_entry_dependency_traversal_scope_8616())
 
 
 def lower_call_stack_inputs_8616(
@@ -903,27 +916,23 @@ def lower_call_stack_inputs_8616(
     path.
 
     A lowering that proves positions under scoped inputs is one declared-entry
-    dependency request: its fifteen proofs (capture revalidation, the plan
-    collection and the capture preparation) re-validate the same caller and
-    callee domains and recall those verdicts after the first proof. The
-    universal lowering opens no request and is unchanged.
+    dependency request. Explicit scoped inputs start it before capture
+    revalidation. A rescued lowering starts it after acquiring the overlay
+    and shares it across planning and capture. A universal lowering that
+    needs no rescue opens no dependency request.
     """
     source = current_call_stack_source_8616(codegen)
     scoped_context, scoped_caller_scope = effective_scoped_call_inputs_8616(
         codegen, source, scoped_context, scoped_caller_scope)
-    if scoped_context is None:
-        return _lower_call_stack_inputs_under_request_8616(codegen, None, None)
-    # Deferred: the traversal owner imports this package's IR consumers lazily.
-    from inertia.ir.segment_call_preservation import (
-        declared_entry_dependency_traversal_scope_8616,
-    )
-
-    with declared_entry_dependency_traversal_scope_8616():
+    with ExitStack() as request:
+        if scoped_context is not None:
+            _enter_call_dependency_request_8616(request)
         return _lower_call_stack_inputs_under_request_8616(
-            codegen, scoped_context, scoped_caller_scope)
+            request, codegen, scoped_context, scoped_caller_scope)
 
 
 def _lower_call_stack_inputs_under_request_8616(
+    request: ExitStack,
     codegen: object,
     scoped_context: ScopedCallStackContext8616 | None,
     scoped_caller_scope: Real16InvocationDomain8616 | None,
@@ -996,7 +1005,7 @@ def _lower_call_stack_inputs_under_request_8616(
         # lane for a rescue, and only a complete one changes the outcome.
         (scoped_context, scoped_caller_scope, plans, failure, probe_consumed,
          ) = _rescue_unproven_positions_8616(
-            codegen, source, nodes, sites, value_uses, plans, failure, probe_consumed)
+            request, codegen, source, nodes, sites, value_uses, plans, failure, probe_consumed)
         _ph_collect = _ph_time.perf_counter() - _ph_t0
     if failure is not None:
         return _failed_collection_outcome_8616(sites, len(plans), probe_consumed, failure)

@@ -134,3 +134,28 @@ def test_invalid_input_observation(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert invalid.marker_site == 0x1023
     assert missing.reason is None
     assert "site=0x1023 reason=capture_unavailable source_match=True expired=True" in trace.read_text()
+
+
+def test_rescue_uses_one_dependency_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rescued planning and capture share one request, never a later lowering."""
+    from inertia.alias.scoped_call_stack_context import ScopedCallStackContext8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    monkeypatch.setenv("INERTIA_SCOPED_CALL_RESCUE_BUDGET", "60")
+    codegen, _ = _declared_lane_codegen(4)
+    original = ScopedCallStackContext8616.call_deltas_for
+    requests = []
+
+    def observe(self, *args, **kwargs):
+        with declared_entry_dependency_traversal_scope_8616() as request:
+            requests.append(request)
+            return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScopedCallStackContext8616, "call_deltas_for", observe)
+    assert lower_call_stack_inputs_8616(codegen).status is CallStackInputStatus8616.MATERIALIZED
+    assert len(requests) >= 2
+    assert requests[-2] is requests[-1]
+    first = requests[-1]
+    requests.clear()
+    lower_call_stack_inputs_8616(codegen)
+    assert requests and all(request is not first for request in requests)
