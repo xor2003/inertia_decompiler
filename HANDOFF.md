@@ -318,14 +318,16 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP95 dense_switch@msc51-small. Replay 0x1ff0 with --call-path
+5. GP96 dense_switch@msc51-small. Replay 0x1ff0 with --call-path
    and gp93/capture/declared-densw.json. The main path through all 14
    calls returns 255 in 7.72 s under the two additional read windows
    listed in the plan. The frozen input lacks these observations.
-   The main CFG now projects. Inspect gp95-dos main partial_payload.
-   All three scalar dispatch calls survive. Postprocess reports changed
-   because call stack input positions are unproved. Dispatch still
-   needs the other eleven results.
+   Main now projects all three stack inputs. Inspect gp96-dos main
+   partial_payload and the first scalar call at 0x2018. It reads
+   SS:BP-4 instead of the required SS:BP-2 after sel = i. Dispatch
+   still needs the other eleven results. GP97 also closes the scoped
+   regeneration xfail within budget. Borland SIMPLE 0x2291 still
+   fails beyond that deadline. See GP96–97 in known-issues.md.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

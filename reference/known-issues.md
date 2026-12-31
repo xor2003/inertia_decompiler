@@ -12229,3 +12229,52 @@ Source and installed focused suites each passed 367 with 30 skips
 for the unstaged legacy BITNBR 0x1d43 fixture. Scoped lint passed.
 Scoped ty has 224 findings versus 226 before GP95. No broad gates.
 DOS evidence in .cache/gp95-dos includes DENSW.attempt*/00001ff0.result.json.
+
+### GP96–97, 31 December 2026, call arguments after stack position recovery
+
+GP96 DENSW.EXE SHA-256
+`f5ab481c3376bc0c3c6b71b5fbcb4698f12def0c0c13901489021d3de8ed737e`.
+Use `.cache/gp96-dos/dense_switch-msc51-small/case-000/DENSW.attempt*/00001ff0.result.json`
+and `DENSW.dec.err.txt`. The conditional main projection has unchanged
+structuring and failed postprocess. The argument source guard reports
+`stack-dependency-mismatch` for argument zero at 0x2018 to 0x1f60.
+The source writes i into volatile sel and calls dispatch(sel). Partial C
+writes local_4 to local_2 but takes the first argument from local_4
+(SS:BP-4). Native evidence requires SS:BP-2. The other two sites
+read local_2. Find the first argument producer that loses the intervening
+stack read. Keep the source guard intact. The DOS cell stopped at
+decompile_failed after 97.98 s. The GP96 debug run also recorded later
+context_unbound refusals. This is not a successful function validation.
+
+Fast checks from the repository root:
+
+```sh
+PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m pytest -q --tb=short \
+  tests/ir/test_declared_entry_indirect_boundary.py \
+  tests/lowering/test_scoped_call_rescue_regeneration_contract.py \
+  tests/lowering/test_scoped_call_stack_inputs.py \
+  -k 'selector_path or scoped_frame_coordinates or survive_only or regenerat or expired_overlay or rescue_is_off'
+```
+
+GP96 focused Cython tests passed 133 with one pre-existing strict xfail
+before the additional two-projection regression. Four focused path checks
+then passed on the installed build in 7.23 s. GP97 closed that xfail for
+an in-budget regeneration. Its old and new binding objects must be identical
+and the original deadline must survive. The scope change, mutated byte,
+missing publication and expired overlay controls still refuse.
+Scoped ty reported 27 diagnostics for GP96 and seven on the narrower GP97
+surface, unchanged against their respective baselines. No broad gates.
+
+The Borland 3.1 small SIMPLE.EXE at 0x2291 remains unaccepted.
+SHA-256 `db648516dff460be1d1c631a492bb010975dd21cf4b197d2496644a50d5b86ab`.
+See `.cache/agent-tool-output/cov-1224/gp96/bl{before,after}-{times,err}`.
+Both runs used the retained declared input, 120 s function limit and
+the existing 20 s diagnostic rescue budget. Both exited 4 (110.95 s
+before, 100.31 s after). These are single runs, not a speed benchmark.
+The initial collection lacks positions. The first successful rescue
+materializes 5/5. Structuring later reports five missing call inputs
+at 229b, 22a6, 22b1, 22bc and 22cd. The subsequent successful rescue
+completes 51.49 s after the first, outside the old authority's lifetime.
+Binding validation still refuses. Isolate expired-publication
+regeneration before another full replay. Preserve the expiration and
+unrecorded-publication refusal controls.

@@ -30,6 +30,38 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP96–97 Conditional stack inputs across regeneration, 31 December 2026
+
+c750aaf41 records the incoming and returned SP of each completed
+direct near call. A zero net transfer before caller cleanup requires a
+balanced two-byte frame and unchanged SS and CS on every visit, the
+same E8 target and continuation, a current declared selector proof
+and a matching physical CALL. The only missing coordinate may be
+the callee stack effect. The universal solver remains unchanged.
+
+The loop regression projects the same native caller twice. A different
+invocation or changed native byte invalidates reuse. 0ef4aed20 also
+rechecks ordinary retained scoped bindings against a regenerated SSA
+projection without restarting their deadline. Both old and new solves
+must authorize the same position. An unrecorded publication still refuses.
+The former strict xfail now passes. The installed Cython selection passed
+22 tests in 22.37 s. Scoped lint passed. Scoped ty debt is unchanged.
+No full gates or additional accepted cells.
+
+GP96 MS C 5.1 small DOS evidence under `.cache/gp96-dos/`:
+
+- DENSW used the same GP93 declared input and extra windows. The three
+  physical dispatch sites in main have 14 completed visits. All three
+  scalar calls survive in the partial payload. Main fails the argument
+  source guard at 0x2018. See [known issues](known-issues.md).
+  Dispatch still lacks eleven case results. No rebuilt DOS comparison.
+- BITNBR passed full-program unconditional proof and DOS 255/255.
+  Return, store and branch mutations failed comparison at 254, 2 and 2.
+
+The Borland 3.1 small SIMPLE main replay still fails after the
+original scoped budget expires. No expired proof was reused. See
+[known issues](known-issues.md) for the before/after evidence.
+
 ### GP94–95 Selector consumption of a caller path, 31 December 2026
 
 14626579f reuses a stack probe's paired native rows within one
