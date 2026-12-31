@@ -332,7 +332,8 @@ minute, red test, fix at the owning layer, green test, then the cell.
    after expiration (exit 4 in 82.68 s). See GP116 in known-issues.md
    for timing and diagnostic controls. GP119 preserves the absolute
    capture refusal even during a wrapper walk. SIMPLE still exits 4
-   in 81.21 s. See GP118–119 in known-issues.md. Preserve budgets.
+   in 80.73 s after GP120. See GP120 in known-issues.md for the gap
+   before the first valid replay binding. Preserve existing budgets.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).

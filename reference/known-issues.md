@@ -12748,3 +12748,14 @@ unaccepted. The GP118 tail premise diagnostic measured 3.025 s in
 scoped input consumption alone. Profile per-callee work and native
 import reuse within the current traversal. Independent consumers
 still require fresh authentication.
+
+### GP120, 31 December 2026, SIMPLE expiry after cleanup
+
+The GP99 replay under gp120/verified-times completed full collections
+at 106726.28 and 106730.56 with no capture refusals. Final lowering
+replay ended at 106731.00. The next fingerprint finished at 106731.02,
+followed by capture_unavailable at 0x229b at 106733.28, 2.343 s late.
+Structuring conditional, postprocess failed. Check the long gap between
+the preceding summary at 106717.32 and the first valid replay binding
+at 106722.06. The next valid binding followed at 106722.90. Keep proof
+checks across intervening transformations and existing budgets.

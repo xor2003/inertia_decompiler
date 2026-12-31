@@ -30,6 +30,33 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP120 Native inventory growth across calls, 31 December 2026
+
+e64d3ee6c. A canonical warm terminal fetch already owns a detached
+whole-function clone. Keep it private under the existing source,
+producer, deadline and capacity guards. Publish a detached selection
+even when the consumer requests only a prefix. A selected block may
+share descendants with an unselected block. Cold lifts and replacement
+callbacks still require the original selective private copy.
+
+Logs in .cache/agent-tool-output/cov-1224/gp120. The terminal growth
+regression observed two full hits before and one after, including
+deliberate mutation of an earlier publication. All three growth tests
+passed on source. 123 native tests passed in both checkouts. Scoped
+lint removed one complexity finding. Two existing generic syntax
+findings and 69 existing ty diagnostics remain.
+
+GP100 --tail-premise with INERTIA_DEBUG_SCOPED_PROJECTION=1 on GP99
+matched the GP118 receipt and all five counts in each of eight rows.
+Compare candidate.json with gp118/after.json. Work charges changed
+with actual copies (largest local charge 15403 to 15712 of 20000).
+No exhaustion. Premise 3.24 to 2.99 s in single runs. GP99 SIMPLE
+took 80.73 s and exited 4. Five scalar calls survived but validation
+still failed. No end-to-end speedup or new acceptance claimed.
+
+BITNBR full_program unconditional passed 255/255 in .cache/gp120-dos.
+Return, store and branch controls failed behavior at 254, 2 and 2.
+
 ### GP119 Expiry during a wrapper walk, 31 December 2026
 
 dde904714. GP118 first expired 6.5 ms into overtime at the third
