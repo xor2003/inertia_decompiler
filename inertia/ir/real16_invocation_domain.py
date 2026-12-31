@@ -8544,12 +8544,15 @@ def _execute_prefix_extension_8616(
     ctx.materialized_facts, old.materialized_facts = old.materialized_facts, set()
     ctx.checked_stores = old.checked_stores
     ctx.entry_call_pool_consulted |= old.entry_call_pool_consulted
+    before = ctx.work_units
     resumed = _resume_terminal_call_8616(ctx, artifact, terminal, state)
     if isinstance(resumed, Real16InvocationFailure8616):
         return resumed
+    resumed_work = ctx.work_units - before
     failure = _prefix_after_callbacks_8616(ctx, data)
     if failure is not None:
         return failure
+    before = ctx.work_units
     exits = _simulate_scope_8616(
         ctx, artifact, suffix, artifact.function_addr, seed,
         stop_after=ctx.callsite_addr, callsite_addr=ctx.callsite_addr,
@@ -8558,8 +8561,15 @@ def _execute_prefix_extension_8616(
     )
     if isinstance(exits, Real16InvocationFailure8616):
         return exits
+    suffix_work = ctx.work_units - before
     failure = _prefix_after_callbacks_8616(ctx, data)
-    return failure if failure is not None else True
+    if failure is not None:
+        return failure
+    # A later cut can save the whole simulated path. Count only actual
+    # simulation, excluding admission and native rechecks. This estimate
+    # neither transfers work credits nor reopens the consumed prefix.
+    ctx.prefix_simulation_work = old.prefix_simulation_work + resumed_work + suffix_work
+    return True
 
 
 @dataclasses.dataclass(frozen=True)

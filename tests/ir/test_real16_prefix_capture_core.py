@@ -461,6 +461,10 @@ def test_three_call_native_extension_matches_ordinary_full_census(monkeypatch, r
     assert all(data.fact_ownership is not None for data in retained)
     assert not retained[0].context.prefix_consumed
     assert retained[1].context.prefix_consumed
+    # A successful continuation can itself seed a later CALL. The artificial
+    # selection advice above must never become simulated or charged work.
+    prior = retained[1].context.prefix_simulation_work
+    assert 0 < prior < retained[2].simulation_work < resumed_work
     assert all(not stage for stage in (
         retained[1].context.raw_facts, retained[1].context.normalized_facts,
         retained[1].context.classified_facts, retained[1].context.materialized_facts,
