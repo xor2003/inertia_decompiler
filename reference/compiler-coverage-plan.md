@@ -30,6 +30,34 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP92 Checked near returns, 31 December 2026
+
+6672a5636 adds `--near-return` to tools.dev.repro_entry_projection.
+A single declared path checks an unprefixed E8 at the declared
+continuation minus three, its CS-relative destination, the incoming
+SS:SP word, the actual C3 read after stores and the resulting CS and
+SP. Only a matching frame publishes post-return registers. Internal
+IP temporaries do not supply the continuation. A selector-dependent
+backward JMP needs the original operand, decoded bytes, a nonwrapping
+target in the live CS and agreement with the transferred value.
+
+MS C DENSW.EXE at 0x1f60 using the GP91 declarations. All 14 replays
+passed (38.73 s source, 38.29 s installed). The first 12 bind E8 at
+0x2018 to 0x201b. The two default paths bind 0x203e to 0x2041 and
+0x2058 to 0x205b. All returned at 0x1fef with eight checked stores,
+SP advanced by two, unchanged SS/BP/SI/DI/DS/ES and the GP91 expected
+AX results. Both ordinary control projections still passed in 6.95 s.
+
+This establishes individual returns under observed inputs. It does
+not show the caller reaches those states in order or that every
+memory change is safe to carry across loop iterations. No scoped
+preservation record is minted from these diagnostics.
+
+DENSW still failed at main's 0x2018 call after 55.68 s. Both dispatch
+tails stayed conditional and unchanged. MS C BITNBR passed the full
+cycle unconditionally at 255/255 and rejected all three mutations
+(return 254, store 2, branch 2). No new accepted cell.
+
 ### GP91 Repeated declared entries, 31 December 2026
 
 The capture adapter accepts --callee-visits N for one callee. It

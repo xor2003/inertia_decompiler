@@ -12182,3 +12182,18 @@ test (12 passed), capture/chain-trace.txt, build, match (14 verified
 documents), replay, switch/, exploratory arms.py and arms, cell and
 dos-control. DOS artifacts are under .cache/gp91-dos. Scoped lint
 passed, with the same 19 baseline ty diagnostics. No broad gates.
+
+### GP92, 31 December 2026, declared near return replay
+
+The GP91 exploratory walk did not check the saved word or resolve a
+selector-dependent relative JMP. Use --near-return instead. The
+synthetic switch's old 0x1027 linear word is a negative control. Only
+offset 0x27 binds the actual caller in CS 0x100. A store to [BP+2]
+also prevents publication even when the entry frame matched.
+
+See GP92 in the plan. Evidence under .cache/agent-tool-output/cov-1224/gp92
+includes red, try, test, cli, private, installed, check.py, run,
+native-run, native-round/, 1f60.json, cell, dos-control. 143 source
+tests passed before the CLI shadowing fix, then 11 focused checks
+and 143 installed tests passed. Scoped lint passed, with 15 existing
+ty findings unchanged. No broad gates. DOS runs under .cache/gp92-dos.

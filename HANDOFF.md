@@ -318,10 +318,10 @@ minute, red test, fix at the owning layer, green test, then the cell.
    (`carry_predicate_mi…`), `long_arith@bc31-small` (`carrier_assignment…`).
 4. Function-parameter class mismatch in Postprocess: `nested_struct` under
    both compilers (`function-parameter:class-mismatch … expected-class=pointer`).
-5. GP91 dense_switch@msc51-small. See the plan for --callee-visits 14.
-   gp91/capture has one declaration per visit. The first 12 reach the
-   table in order, then two default paths. gp91/arms.py is exploratory.
-   Bind each return and prove preservation for the loop at 0x2018.
+5. GP92 dense_switch@msc51-small. GP91 captured all 14 entries.
+   Use --near-return on each declaration. gp92/check.py checks the
+   returned registers and frame. Next prove the caller reaches these
+   states from main, including the memory carried around the loop.
    The frozen declaration still lacks the table.
    gp87/compiled-1f60.json verifies two control projections. The C is
    conditional on case zero. gp87/compiled-1ff0.json reproduces the
