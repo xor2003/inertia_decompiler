@@ -2781,6 +2781,7 @@ def _callee_complete_in_scope_8616(
     parent_surface: object
     from .real16_invocation_domain import (
         Real16CallChainLink8616,
+        Real16InvocationDomain8616,
         _retained_parent_census_surface_8616,
         real16_scope_crosses_call_8616,
         same_real16_entry_scope_8616,
@@ -2795,6 +2796,8 @@ def _callee_complete_in_scope_8616(
     if caller_scope is None:
         return False
     if caller_scope.coverage is None:
+        if type(callee_scope) is not Real16InvocationDomain8616:
+            return False
         link = callee_scope.chain
         parent_surface = _retained_parent_census_surface_8616(caller_scope)
         return (
@@ -2807,6 +2810,10 @@ def _callee_complete_in_scope_8616(
             and operator.eq(link.parent.callsite_addr, result.callsite_addr)
             and result.entry is not None
             and _transported_edge_bound_8616(result.boundary.project, link.callsite, result.entry)
+            # The current child derivation forces its parent after native
+            # callbacks. Enroll both before checking caller identity so
+            # the same traversal can revalidate their live channels.
+            and callee_scope.complete
             and same_real16_entry_scope_8616(caller_scope, link.parent)
             and link.complete
             and callee.complete_for(callee_scope)

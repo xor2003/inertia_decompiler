@@ -832,5 +832,6 @@ def test_nested_raw_entry_replays_the_call_without_a_redundant_head(monkeypatch,
     assert (0x1040, 0x1041) in sites
     assert (0x1040, 0x1040) not in sites
     assert sites[:sites.index((0x1040, 0x1041))] == [(HEAD, PREFIX_CALL)]
+    assert sites.count((0x1040, 0x1041)) == sites.count((0x1080, 0x1080)), sites
     project.loader.memory.store(changed, b"\x3b")
     assert returns._child_record(project, link, 0x1041, resolver, ()) is None
