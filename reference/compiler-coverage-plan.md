@@ -30,6 +30,36 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP73 Return-path feasibility in MS C helpers, 31 December 2026
+
+The GP72 native selection is a hint for the helper feasibility walk.
+Before restricting the walk, check the full current predecessor map.
+Require the head, the single proven return and every incoming route,
+including cycles. Missing predecessors, duplicate blocks or a missing
+terminal keep the full scope. Only the ordinary solver can prove dead
+edges. A restricted walk without such evidence cannot narrow the live
+scope. The complete byte census and the budgets remain unchanged.
+
+Raising the cache capacity alone to eight did not clear 0x209e on the
+GP72 probe. The restricted walk alone brought 0x2086 to 14959 units
+but still exhausted the next census. Together, six raw variants and
+the restricted walk cleared 0x209e. The request retains at most 256
+native blocks and the separate per-census detached index now also
+enforces a total of 256 blocks. An oversized selection is still returned
+but cannot evict a resident selection or enter that index.
+
+Under a1407bfac the original GP71 entry probe took 26.79 s in the
+installed build. The 0x209e census used 18877/20000 local units and
+70503/128000 shared. All four fact counts reached 1608 with zero
+failures. The first exhaustion is now 0x20b6 at instruction 0x209e,
+20001 local, 91630 shared, 1607 materialized of 1608 classified.
+0x20ce still reports call_boundary_unproven. The entry probe exited 1.
+The whole CHARBND cell was not rerun after GP72. No acceptance credit.
+
+The strict MS C bitfield_neighbors full program passed unconditionally
+again. Original and rebuild returned 255. DOSBox detected all three
+mutations at 254, 2 and 2. The matrix count is unchanged.
+
 ### GP72 Return-path native copies, 31 December 2026
 
 ae00d728c limits detached native IR for authenticated helper calls to
