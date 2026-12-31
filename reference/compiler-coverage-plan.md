@@ -30,6 +30,25 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP145 Reuse parent authentication within one consumption, 31 December 2026
+
+36f9ed857. For the identical requested scope, replay the child before
+checking the live caller channels. The child already forces the current
+parent. Changing either CALL operand still invalidates the record.
+Both nested tests failed before and passed after. The native selection
+passed 313 tests. Standalone consumption used 18458 of 20000 units.
+
+Repeat GP144 with --boot-return in place of --boot-child 0x138f.
+The installed probe refused in 15.21 s. Census 11 at 0x138f first
+exceeded shared work (20001 of 20000) during the 0x1398 traversal.
+See .cache/agent-tool-output/cov-1224/gp145/installed-return.json.
+No budget changes. Fresh .cache/gp145-dos declared DENSW passed
+conditionally, with identical generated C to GP141e, DOS 255/255
+and 16/16 function inputs equal. Return, store and branch changes
+produced 254, 2 and 1, all behavior_failed. Strict .cache/gp145f-dos
+still failed decompilation with terminal_jump_selector_window_unproved.
+No matrix credit.
+
 ### GP144 Consume the nested startup return within budget, 31 December 2026
 
 1e7911269. Repeat GP143's GP141f probe with 0x12d8 --boot-call 0x129a

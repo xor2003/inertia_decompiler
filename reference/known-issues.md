@@ -12960,3 +12960,11 @@ return needs the second site 0x1398 with the first return consumed.
 The GP144 suffix probe reports shared work exhaustion in this replay.
 Require both records and the full authenticated return before moving
 the startup frontier. Keep the independent first-child check.
+
+### GP145 DENSW enclosing startup return
+
+The IR entry census exhausts shared work at the prior call 0x138f
+when proving 0x1398, despite successful standalone consumption.
+Use the GP145 --boot-return replay in the plan. Check repeated parent
+and service work before extending prefix reuse. Preserve invalidation
+on either CALL mutation. Strict dispatch still lacks selector evidence.
