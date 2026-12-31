@@ -12038,3 +12038,28 @@ test, private, installed, installed.json, records, dos-control) and
 (exit 4). 114 source and 114 compiled tests passed. Scoped lint still
 has 19 findings. Owner ty decreased from 498 to 494 with no new findings.
 No broad gates. Further store scans are not the bottleneck on this input.
+
+### GP84 Probes before declared switches, 31 December 2026
+
+7303e7713 admits a declared dispatch prefix through an authenticated
+near stack probe. The complete conditional switch inventory supplies
+decoding context only. The decoded call, frame, helper body and return
+are checked again under the actual state. The probe may not store. The
+table read still needs explicit input evidence and only the evaluated
+edge can be published. Transported caller discovery remains unchanged.
+
+The real MS C DENSW.EXE preflight stopped at the CALL at 0x1f66 before
+the change. The source probe now returns to 0x1f69 and reaches 0x1fca
+through 0x1fc2. The frozen declaration supplies the return frame and
+arguments but no table memory. Twelve words occupy 0x1fd2..0x1fe9
+inside the declared 0x1f60..0x1fef extent. The original suite remains
+harness_failed, closure_refused, pending head 0x1f60 (5.88 s before,
+7.12 s after). No new matrix credit.
+MS C BITNBR remained unconditional, 255/255, with all three controls
+detected (return 254, store 2, branch 2).
+
+Evidence in .cache/agent-tool-output/cov-1224/gp84 (probe, finalprobe,
+red, test, installed, cell, replay, dos-control), .cache/gp84-dos and
+.cache/gp84-installed. 107 source and 107 compiled tests passed, including
+changed helper, missing table and helper overlay refusals. Scoped lint
+passed. Owner ty remains at 15 diagnostics. No broad gates.
