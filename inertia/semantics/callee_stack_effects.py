@@ -36,12 +36,13 @@ from inertia.ir.function_ir_registry import (
 )
 from inertia.ir.function_ssa_registry import function_boundary_at_address_8616
 from inertia.ir.ir_boundary_cfg import prove_ir_boundary_coverage_8616
-from inertia.ir.vex_import import build_x86_16_ir_function_artifact
+from inertia.ir.vex_import import IRImportRefusalReason8616, build_x86_16_ir_function_artifact
 
 from .bp_call_preservation import _exact_boundary_8616
 from .call_return_segment import collect_return_segment_frames_8616
 from .callsite_summary import CallsiteMachineFrameKind8616, CallsiteSummary8616, build_callsite_summary_inventory_8616
 from .compiler_helpers import (
+    CompilerHelperEvidence8616,
     CompilerHelperEvidenceKind8616,
     identify_x86_16_compiler_helper_at_8616,
 )
@@ -268,6 +269,26 @@ def callee_stack_word_replacement_proven_8616(project: object, target: int) -> b
     return body is not None and prove_callee_stack_input_prefix_8616(body, 2).complete
 
 
+def _only_probe_return_pending_8616(
+    artifact: IRFunctionArtifact, evidence: CompilerHelperEvidence8616,
+) -> bool:
+    """Match the sole unresolved JMP to the byte-verified probe's final word.
+
+    The helper template binds the popped continuation at this site only.
+    Generic boundary coverage keeps the original pending target and refusal.
+    """
+    if artifact.function_addr != evidence.addr or len(artifact.refusals) != 1:
+        return False
+    marker = artifact.refusals[0]
+    if marker.kind is not IRImportRefusalReason8616.INDIRECT_TERMINAL_PENDING:
+        return False
+    for block in artifact.blocks:
+        if block.addr == marker.block_addr and block.instrs and block.refusals == (marker,):
+            terminal = block.instrs[-1]
+            return terminal.op == "JMP" and terminal.addr == evidence.addr + evidence.matched_bytes - 2
+    return False
+
+
 def stack_probe_trampoline_proof_8616(
     project: object, summary: object, allocation: cython.longlong,
 ) -> object:
@@ -304,7 +325,7 @@ def stack_probe_trampoline_proof_8616(
         # contract is this proof's authority and the carried coverage keeps
         # the generic path's honest typed refusal instead of a fake closure.
         artifact = build_x86_16_ir_function_artifact(project, boundary)
-        if artifact is None or artifact.refusals:
+        if artifact is None or (artifact.refusals and not _only_probe_return_pending_8616(artifact, evidence)):
             return None
     coverage = prove_ir_boundary_coverage_8616(project, boundary, artifact)
     exit_block = artifact.blocks[0].addr if artifact.blocks else summary.target_addr
