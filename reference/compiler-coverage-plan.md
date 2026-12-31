@@ -30,6 +30,20 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP100 Isolated entry authentication timing, 31 December 2026
+
+4d8fde526 adds `--tail-premise` to the declared projection probe.
+It runs the IR prefix through segment state, fingerprints a codegen
+with no structured body and then consumes the live entry premise.
+The report separates those times and includes the premise census
+rows in exit order. Only a conditional receipt yields exit zero.
+This diagnostic cannot establish tail equivalence or cell acceptance.
+
+Borland SIMPLE 0x2291 took 41.89 s on the installed build, including
+32.48 s for the prefix and 4.79 s for the premise. Two later callsites
+dominate the eight recorded visits. See [GP100 in known issues](known-issues.md)
+for the command and controls. The GP99 timeout remains open.
+
 ### GP99 Same-walk call authority checks, 31 December 2026
 
 22390fd8c removes duplicate scoped proof checks within one validator

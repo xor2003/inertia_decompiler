@@ -12349,3 +12349,36 @@ GP99 exited 3 (timeout, 120 s requested, 127 s worker limit,
 133.77 s overall). GP98 exited 4 (validation_failed, 132.29 s).
 GP99 did not produce a new complete C payload. The terminal timeout
 prevents a claim of function improvement or overall speedup.
+
+### GP100, 31 December 2026, SIMPLE premise replay isolated
+
+Run from the checkout with the GP97 binary and declaration.
+
+```sh
+PYTHON_JIT=1 PYTHONHASHSEED=0 nice -n10 .venv/bin/python -BP \
+  -m tools.dev.repro_entry_projection \
+  .cache/sweep-1221b/branches_loops_bc31_small/case-000/SIMPLE.EXE \
+  .cache/decl-SIMPLE-bc31/declared-simple.json 0x2291 --tail-premise
+```
+
+4d8fde526. Evidence in `.cache/agent-tool-output/cov-1224/gp100/`.
+The installed-probe.json receipt is conditional with no census failures.
+Eight census exits include two at 0x22b1. The last two, 0x22bc and
+0x22cd, took 1.76 and 1.58 s. Shared work ended at 43739/128000.
+Nested visit times and work counters can overlap. The 0.00047 s
+body-free fingerprint is not a measurement of the full structured AST.
+The 4.79 s live entry authentication alone can account for a gap of
+the size seen before GP99 TV full-collect. Profile the actual boundary
+before assigning the entire delay to that cause.
+
+The single-consumption stack trace in srcstack observed 11 coverage
+projections of the 0x225a callee via SegmentEffectClosureResult8616.complete_for.
+They include checking feasibility, crossing, reconciling the exit and
+checking path callees. Target repeated work inside those checks.
+Retain reauthentication after simulation and mutation controls for the
+native image, the consuming entry and the proof itself.
+
+Scoped lint and ty passed. Fourteen diagnostic tests passed on the
+installed build in 4.73 s, including native-byte mutation and a hard
+failure preserving the original exception and evidence. This tool-only
+change did not rerun a DOS cell or full gates.
