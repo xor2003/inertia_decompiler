@@ -12735,3 +12735,16 @@ boundaries before attributing this to an opcode. See gp117/verified-times
 and verified-err under .cache/agent-tool-output/cov-1224. Structuring
 conditional, postprocess failed. The partial C retains classify(7),
 sum_to(6), switch_fold(2), classify(-4) and classify(0) as scalar calls.
+
+### GP118–119, 31 December 2026, capture validity across a walk
+
+GP118 SIMPLE first expired on the third call. The owner in
+validation_call_stack_inputs returned AUTHORITY for the exact observed
+capture, losing the absolute capture refusal. GP119 closes that case
+with a deterministic clock test at marker 0x1023. The later GP119
+integration expired before the first call. It verifies the missing
+capture path only. The 20 s budget is unchanged and SIMPLE remains
+unaccepted. The GP118 tail premise diagnostic measured 3.025 s in
+scoped input consumption alone. Profile per-callee work and native
+import reuse within the current traversal. Independent consumers
+still require fresh authentication.

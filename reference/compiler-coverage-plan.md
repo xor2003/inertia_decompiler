@@ -30,6 +30,25 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP119 Expiry during a wrapper walk, 31 December 2026
+
+dde904714. GP118 first expired 6.5 ms into overtime at the third
+wrapper, 0x22b1. The generic authority refusal did not enter GP116's
+absolute capture checks. Return CAPTURE_UNAVAILABLE for the observed
+identical authority when its deadline expires during the walk.
+Keep distinct authority checks and their mismatch reason.
+
+Under .cache/agent-tool-output/cov-1224/gp119, red2 and green show
+the deterministic expires_between_capture_and_wrapper regression.
+Scoped lint and ty passed. 400 tests passed on Cython in 102.36 s.
+Installed subset two passed in 7.46 s. GP99 SIMPLE expired before
+the first wrapper this time (0x229b, -2.725 s). Exit 4 in 81.21 s,
+structuring conditional, postprocess failed. All five scalar calls
+survived. See verified-times, verified-out and verified-err.
+BITNBR full_program unconditional passed 255/255 in .cache/gp119-dos.
+Return 254, store 2 and branch 2 all yielded behavior_failed.
+No new acceptance.
+
 ### GP118 Shared IR record encoding, 31 December 2026
 
 c9dbc116f extends prepared value encoding to instruction, evidence,
