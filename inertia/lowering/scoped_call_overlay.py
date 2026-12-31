@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import time
+from collections.abc import Iterable
 from dataclasses import field
 from enum import StrEnum
 from typing import Protocol, cast
@@ -211,7 +212,7 @@ def _solves_chain_bound_caller_8616(
 
 
 def build_scoped_call_overlay_8616(
-    codegen: object, source: IRFunctionArtifact, records: object, *,
+    codegen: object, source: IRFunctionArtifact, records: Iterable[EntryDomainCallPreservation8616], *,
     caller_scope: object,
     chain_projection: CallSemanticProjection8616 | None,
     deadline: float | None = None,
@@ -261,7 +262,7 @@ def build_scoped_call_overlay_8616(
         chain_projection=chain_projection, universal_transfers=True,
         deadline=deadline,
     )
-    if context is None:
+    if context is None or context.expired_8616:
         return None
     return ScopedCallStackOverlay8616(context, caller_scope, source)
 
@@ -364,14 +365,20 @@ def rescue_scoped_call_overlay_8616(
     if type(pipeline) is not DeclaredEntryPipeline8616:
         return None
     deadline = time.monotonic() + budget
-    overlay = build_scoped_call_overlay_8616(
-        codegen, source, pipeline.view.proof.call_preservations,
-        caller_scope=pipeline.scope,
-        chain_projection=getattr(
-            boundary, "_inertia_call_semantic_projection_8616", None,
-        ),  # Dynamic boundary: third-party angr codegen attachment
-        deadline=deadline,
-    )
+    # Binding each retained CALL and checking the complete set form one
+    # proof request. No admission survives into planning or validation.
+    from inertia.ir.native_import_surface_cache import native_import_request_8616
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    with native_import_request_8616(), declared_entry_dependency_traversal_scope_8616():
+        overlay = build_scoped_call_overlay_8616(
+            codegen, source, pipeline.view.proof.call_preservations,
+            caller_scope=pipeline.scope,
+            chain_projection=getattr(
+                boundary, "_inertia_call_semantic_projection_8616", None,
+            ),  # Dynamic boundary: third-party angr codegen attachment
+            deadline=deadline,
+        )
     if overlay is not None:
         return overlay
     inventory = callsite_summary_inventory_8616(codegen)

@@ -218,3 +218,49 @@ def test_narrow_regeneration_rechecks_call_source(monkeypatch: pytest.MonkeyPatc
     verdict = validate_call_stack_inputs_8616(codegen, codegen.cfunc.statements)
     assert bool(verdict.issues) is not replace_source
     assert not stage._post_regen_narrow_lowering_replay_8616(stage.StructuringLoweringReplayImpact8616.NONE, codegen)
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_overlay_request_lifetime(monkeypatch: pytest.MonkeyPatch, expire: bool) -> None:
+    """One request spans binding and context proof, never a later rescue or a late result."""
+    import time
+
+    import inertia.lowering.scoped_call_overlay as overlays
+    from inertia.ir.segment_call_preservation import declared_entry_dependency_traversal_scope_8616
+
+    codegen, _ = _declared_lane_codegen(4)
+    source = codegen._inertia_vex_ir_artifact
+    coordinates = overlays.prove_scoped_call_stack_coordinates_8616
+    context = overlays.prove_scoped_call_stack_context_8616
+    clock = time.monotonic
+    requests = []
+
+    def record_coordinates(*args, **kwargs):
+        with declared_entry_dependency_traversal_scope_8616() as request:
+            requests.append(request)
+            return coordinates(*args, **kwargs)
+
+    def record_context(*args, **kwargs):
+        with declared_entry_dependency_traversal_scope_8616() as request:
+            requests.append(request)
+            result = context(*args, **kwargs)
+            assert result is not None
+            if expire:
+                monkeypatch.setattr(time, "monotonic", lambda: clock() + 61)
+            return result
+
+    monkeypatch.setattr(overlays, "prove_scoped_call_stack_coordinates_8616", record_coordinates)
+    monkeypatch.setattr(overlays, "prove_scoped_call_stack_context_8616", record_context)
+    first = overlays.rescue_scoped_call_overlay_8616(codegen, source, budget=60.0)
+    if expire:
+        assert first is None
+        attempt = overlays.retained_scoped_call_rescue_attempt_8616(codegen, source)
+        assert attempt is not None and attempt.status is overlays.ScopedCallRescueStatus8616.EXPIRED
+        assert overlays.rescue_scoped_call_overlay_8616(codegen, source, budget=60.0) is None
+        assert len(requests) == 2
+        return
+    assert first is not None
+    assert len(requests) == 2 and requests[0] is requests[1]
+    second = overlays.rescue_scoped_call_overlay_8616(codegen, source, budget=60.0)
+    assert second is not None and second is not first
+    assert len(requests) == 4 and requests[2] is requests[3] and requests[2] is not requests[0]
