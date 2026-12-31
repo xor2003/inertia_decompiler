@@ -532,3 +532,34 @@ def test_code_envelope_refuses_foreign_extents_and_exhausted_budget():
     assert not _check(ctx, _memory({_CALLER_RANGE.end: 1}))
     manifest.update(((0, True),))
     assert not manifest.disjoint((_CALLER_RANGE.end, _CALLER_RANGE.end + 1))
+
+
+def test_store_manifest_skips_only_proven_disjoint_walks(monkeypatch):
+    """An exterior write needs no scan, while gaps and newly fetched code do."""
+    manifest = owner.FetchedCodeSpans8616(((100, 3), (110, 2)))
+    scan = type(manifest).__iter__
+    visits = []
+
+    def observe(self):
+        visits.append(self)
+        return scan(self)
+
+    monkeypatch.setattr(type(manifest), "__iter__", observe)
+    overlaps = owner._manifest_overlaps_write_8616
+    assert not overlaps(manifest, 98, 100)
+    assert not overlaps(manifest, 112, 117)
+    assert not visits
+    assert not overlaps(manifest, 103, 110)
+    assert visits
+    assert overlaps(manifest, 99, 101)
+    assert overlaps(manifest, 111, 113)
+    manifest.add((115, 1))
+    assert overlaps(manifest, 112, 117)
+
+
+def test_store_manifest_requires_canonical_bounds(monkeypatch):
+    """A foreign manifest or replaced separation predicate cannot hide code."""
+    manifest = owner.FetchedCodeSpans8616(((50, 2),))
+    monkeypatch.setattr(type(manifest), "disjoint", lambda *_: True)
+    for spans in (manifest, {(50, 2)}, [(50, 2)]):
+        assert owner._manifest_overlaps_write_8616(spans, 51, 53)

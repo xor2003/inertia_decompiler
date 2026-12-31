@@ -3665,6 +3665,22 @@ def _native_store_span_8616(
     return native
 
 
+_FETCHED_SPANS_DISJOINT_8616 = FetchedCodeSpans8616.disjoint
+
+
+@cython.ccall
+def _manifest_overlaps_write_8616(manifest: object, base: int, end: int) -> cython.bint:
+    """Check a half-open write against current code, scanning gaps and foreign spans."""
+    if (type(manifest) is FetchedCodeSpans8616
+            and FetchedCodeSpans8616.disjoint is _FETCHED_SPANS_DISJOINT_8616
+            and _FETCHED_SPANS_DISJOINT_8616(manifest, (base, end))):
+        return False
+    for start, extent in cast(Iterable[tuple[int, int]], manifest):
+        if base < start + extent and start < end:
+            return True
+    return False
+
+
 @cython.ccall
 def _census_store_8616(
     ctx: _PathCensusContext8616,
@@ -3683,8 +3699,6 @@ def _census_store_8616(
     """
     encoded: object
     span: object
-    extent: object
-    start: object
     if len(instruction.args) != 2 or instruction.dst is not None:
         return Real16InvocationFailure8616.PATH_EFFECT_UNPROVEN
     if type(instruction.addr) is not int:
@@ -3698,9 +3712,8 @@ def _census_store_8616(
     if span is None:
         return Real16InvocationFailure8616.STORE_ADDRESS_UNPROVEN
     base, size = span
-    for start, extent in ctx.manifest:
-        if base < start + extent and base + size > start:
-            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    if _manifest_overlaps_write_8616(ctx.manifest, base, base + size):
+        return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     ctx.checked_stores += 1
     if ctx.scratch_writes is not None:
         ctx.scratch_writes.append((base, size))
@@ -4543,13 +4556,10 @@ def _apply_service_byte_write_8616(
     if size <= 0:
         return Real16InvocationFailure8616.DECLARED_SERVICE_UNPROVEN
     block: object
-    extent: object
     fetched: object
-    start: object
     write_end = slot_linear + size
-    for start, extent in ctx.manifest:
-        if slot_linear < start + extent and start < write_end:
-            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    if _manifest_overlaps_write_8616(ctx.manifest, slot_linear, write_end):
+        return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     for block in artifact.blocks:
         for fetched in block.instrs:
             if (
@@ -4727,9 +4737,7 @@ def _resize_metadata_write_8616(
     response records no write.
     """
     block: object
-    extent: object
     fetched: object
-    start: object
     if updated == current:
         return None
     changed = [
@@ -4738,9 +4746,8 @@ def _resize_metadata_write_8616(
     write_base = surface.metadata_linear + changed[0]
     write = updated[changed[0] : changed[-1] + 1]
     write_end = write_base + len(write)
-    for start, extent in ctx.manifest:
-        if write_base < start + extent and start < write_end:
-            return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
+    if _manifest_overlaps_write_8616(ctx.manifest, write_base, write_end):
+        return Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     for block in artifact.blocks:
         for fetched in block.instrs:
             if (
@@ -6622,7 +6629,7 @@ def _apply_repeated_store_8616(
         return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.CENSUS_WORK_EXCEEDED
     if time.monotonic() > ctx.deadline:
         return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.CENSUS_DEADLINE_EXCEEDED
-    if effect.size and any(effect.base < start + size and start < effect.base + effect.size for start, size in iter(ctx.manifest)):
+    if effect.size and _manifest_overlaps_write_8616(ctx.manifest, effect.base, effect.base + effect.size):
         return RepeatedStoreStatus8616.REFUSED, Real16InvocationFailure8616.CODE_WRITE_VIOLATION
     memory.apply_write(effect.base, effect.size, effect.data)
     if effect.size:
@@ -7660,9 +7667,8 @@ def _materialized_leaf_exits_8616(
     if _census_resource_failure_8616(ctx) is not None:
         return None
     for base, size in writes:
-        for start, extent in cast(Iterable[tuple[int, int]], ctx.manifest):
-            if base < start + extent and base + size > start:
-                return None
+        if _manifest_overlaps_write_8616(ctx.manifest, base, base + size):
+            return None
     exits = {
         address: _PathState8616(dict(state.registers), state.memory.copy(), state.direction)
         for address, state in settled.exits.items()
@@ -13338,7 +13344,7 @@ def _fused_callee_producers_8616() -> tuple[object, ...]:
         caller_prefix_owner_8616.fused_caller_prefix_producers_8616,
         *caller_prefix_owner_8616.fused_caller_prefix_producers_8616(),
         frozen_dispatch_lookup, scalar_owner_8616.frozen_dispatch_lookup, kb_owner_8616.frozen_dispatch_lookup,
-        _simulate_instruction_8616, _census_store_8616, _eval_value_8616,
+        _simulate_instruction_8616, _census_store_8616, _manifest_overlaps_write_8616, _eval_value_8616,
         _native_store_span_8616, _store_span_8616, _store_data_bytes_8616, _address_domain16_8616,
         _eval_atom_8616, _eval_unary_op_8616, _eval_convert_unary_8616,
         _eval_binary_op_8616, _eval_comparison_or_product_8616, _eval_base_plain_8616,
