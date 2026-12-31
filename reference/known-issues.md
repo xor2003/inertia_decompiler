@@ -11859,3 +11859,35 @@ and opcode table suite passed 1349 tests, excluding two exhaustive runs.
 Scoped lint still reports 19 findings and ty 498. No broad quality gates.
 The source ledger includes nested charges. Use installed.json for local
 work and separate inclusive from exclusive charges before optimizing.
+
+### GP76–77 Helper topology and native caller comparisons, 31 December 2026
+
+bab420f4f shares a single helper copy hint across sibling scratch contexts
+only for an identical head, continuation and full ordered successor graph.
+The helper bytes, native effects and live predecessor closure remain checked.
+f9b5fea16 retains the complete frozen pairs compared for caller LOAD/CALL
+maps under the owned solver. A partial cutoff never supplies a whole-block
+verdict. Changed native objects still require fresh comparisons.
+
+Borland LONGSHFT.EXE (0x223e) on the same binary and declaration gained
+one successful record, 8/13. At 0x2329 work fell from 18411 to 17498.
+At 0x234d all four fact counts reached 3136, zero failures, work 19917
+local and 91293 shared. First exhaustion moved to 0x2371 (20001 local,
+111294 shared, 2203 classified, 2202 materialized, one refusal).
+The MS C CHARBND projection at 0x20b6 fell from 18655 through 18270 to
+17843. Its next stop 0x20ce still exceeds the local bound. Limits unchanged.
+BITNBR passed unconditionally in DOS (255/255). Return, store and branch
+mutations failed behavior comparison (254, 2, 2).
+Declared long_shift@bc31-small still failed decompilation in 78.35 s.
+The first unresolved function was 0x2212 in postprocess. Four functions
+failed tail validation and 0x223e refused Alias consumption (unknown_refuse).
+No new matrix credit.
+
+Evidence under .cache/agent-tool-output/cov-1224/gp76 and gp77.
+Source tests passed 94 and 176, compiled selections 170 and 252.
+gp77/bc-before.json and bc-after.json share both SHA-256 identities.
+gp77/records counts completed calls. Use installed.json for CHARBND.
+The GP76 row trace groups partial inputs only. Matching registers,
+temporaries and known bytes cannot establish complete transfer identity.
+Scoped lint and ty retain 19 and 498 diagnostics. No broad gates.
+DOS and failure artifacts under .cache/gp77-dos.

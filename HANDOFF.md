@@ -282,13 +282,11 @@ probe_entry long_shift-bc31-small 0x223e
 
 ## Next bounded repairs
 
-GP75 (714ffe3e1) removed the second helper import in scratch CALLs.
-Use the GP71 command and gp75/installed.json. At 0x20ce the compiled
-MS C CHARBND projection now hits census_work_exceeded at 20041/20000.
-Measure repeated scratch transfers by input state and instruction row
-before changing reuse. Do not add nested charges twice. The declared
-cell still refuses Alias consumption at 0x2019. BITNBR and all three
-negative controls behaved as expected.
+GP76–77 (bab420f4f, f9b5fea16) reuse identical helper topology and
+whole caller bindings. MS C CHARBND still reaches census_work_exceeded
+at 0x20ce. See gp77/installed.json. GP76 rows2 is diagnostic only.
+The repeated transfers include non-leaf calls. Preserve source, frame,
+branch, store and return checks. BITNBR passed all controls.
 
 For a cross-opcode smoke check (43.59 s here), run in Bash with
 PYTHON_JIT=1 and nice -n10, retaining the full log and exit status.
@@ -306,14 +304,11 @@ minute, red test, fix at the owning layer, green test, then the cell.
 
 1. The branch and final replay above, then the duplicate byte/word save in
    `sortdemo_patterns-bc31-small` at 0x2238 (function 0x2224).
-2. GP48 (`0d3483be8`) retains 7/13 long_shift main calls. Use
-   gp43/pair.py (gp48/long) and gp48/after.py for work by stop.
-   0x2329 costs 19117 of 20000, 0x234d still runs out. Capture
-   now declines non-leaf prefixes early. At 0x234d inspect the
-   5244 units spent inside scratch calls, especially the repeated
-   outer crossing around the settled inner leaf. Preserve fresh
-   source, branch, frame, write and return evidence. The actual
-   DOS case still fails and enum_union_overlay remains conditional.
+2. Borland long_shift main 0x223e retains 8/13 calls. See gp77/bc-after.json
+   and gp77/records. Use gp43/pair.py with the bc31-small inputs. 0x234d
+   now passes at 19917. Measure the first exhaustion at 0x2371 using the
+   8.60 s projection. The whole cell still fails postprocess at 0x2212
+   and Alias at 0x223e. Earlier blockers include
    `call_stack_input_missing`: `bounded_recursion` under both compilers,
    `long_shift@bc31-small` (Postprocess).
 3. Carry-bit Lowering that classifies but does not materialize:
