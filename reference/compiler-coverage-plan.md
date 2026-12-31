@@ -30,6 +30,31 @@ repeat. The dated entries below retain the evidence for individual cases.
    recompile, execution and negative-control requirements. Preserve failures
    and partial results in [known issues](known-issues.md).
 
+### GP127 Both exits of a guarded switch, 31 December 2026
+
+c58acd27e. The frontend retains the out-of-range successor of the
+unsigned guard alongside its dispatch block. Both must survive final
+partitioning. The default successor may itself be a branch. Strict and
+inclusive unsigned comparisons, full-word immediates and both register
+directions of ADD for doubling are covered. Native replay checks all
+four slots for both BX ADD encodings. Signed guards, wrong operands,
+unreadable tables and guard bypasses still refuse. This is conditional
+inventory evidence only.
+
+Scoped lint and ty passed. Native selection 123 passed, one warning
+in 25.74 s. Installed selection 22 passed in 5.57 s. On Borland SIMPLE,
+0x225a replays 4/4 slots, including a shared arm, default successor
+0x2280. On MS C DENSW 0x1f60 the GP85 supplemental input replays
+12/12 slots, default successor 0x1fc7. The frozen input still refuses
+dispatch_target_unknown at index zero and publishes no targets.
+
+Borland SIMPLE full_program with declared input returned 255/255 in
+144.86 s under the original budgets. The comparator rejected RET 254,
+STORE 4 and BRANCH 3. Suite exit 1, conditional. The generated function
+still handles all in-range inputs as the selected middle arm, so this
+does not prove the original switch over other inputs. No strict credit.
+Evidence in .cache/agent-tool-output/cov-1224/gp127 and .cache/gp127-dos.
+
 ### GP126 Preserve completed worker failures, 31 December 2026
 
 A failed harness decompilation now reports up to eight final unresolved

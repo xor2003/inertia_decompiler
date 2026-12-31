@@ -12821,3 +12821,15 @@ PYTHON_JIT=1 nice -n10 .venv/bin/python -BP -m tools.dev.repro_near_call_stack_e
   --call 0x144b 0x144e 0x13c2 --call 0x1456 0x1459 0x13ea --call 0x1461 0x1464 0x140a \
   --out .cache/gp126-near-replay.json
 ```
+
+### GP127 Ordered dispatch evidence and missing arms
+
+With declared Borland SIMPLE at 0x225a the observed input 2 selects
+0x2273. The conditional replay returns ordered slots 0x226e, 0x2273,
+0x2273, 0x227a and the guard's other successor 0x2280. In
+.cache/gp127-dos/branches_loops-bc31-small/case-000/SIMPLE.conditional.c
+the generated in-range expression still adds 20 for every index.
+The original returns 10 for zero and doubles three. Retain these as
+controls for CFG recovery. The replay holds prefix memory fixed across
+indices. Do not publish those slots as universally reachable without a
+separate selector, input and table stability proof. GP126 remains open.

@@ -332,6 +332,8 @@ minute, red test, fix at the owning layer, green test, then the cell.
    GP125 in the plan. Preserve budgets and pursue unconditional proof.
    For strict Borland SIMPLE use the GP126 three-call reproducer
    in reference/known-issues.md before repeating the full run.
+   GP127 binds both guard exits. Verify SIMPLE indices 0 and 3 before
+   claiming complete switch recovery. See GP127 in known issues.
 6. A destructive rejected postprocess delta (`cond_side_effects@msc51-small`,
    `long_arith@msc51-small`) and the two `library_call_boundary` cells
    (replayed arguments lack call contexts; gcc syntax errors).
